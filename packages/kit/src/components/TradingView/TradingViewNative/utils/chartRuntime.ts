@@ -11,6 +11,8 @@ import {
   type ITradingViewNativeViewportPointRange,
   type ITradingViewNativeViewportRequest,
   clampTradingViewNativePanOffset,
+  clampTradingViewNativeZoomScale,
+  getTradingViewNativeCenterPointIndex,
   getTradingViewNativePanOffsetAfterDataUpdate,
   getTradingViewNativePanPosition,
   getTradingViewNativeViewportForPointRange,
@@ -106,8 +108,10 @@ function getHiddenCrosshair(
 
 export function createTradingViewNativeChartRuntimeState({
   initialRightOffset,
+  initialZoomScale = TRADING_VIEW_NATIVE_DEFAULT_ZOOM_SCALE,
 }: {
   initialRightOffset?: ITradingViewNativeInitialRightOffset;
+  initialZoomScale?: number;
 } = {}): ITradingViewNativeChartRuntimeState {
   'worklet';
 
@@ -135,8 +139,32 @@ export function createTradingViewNativeChartRuntimeState({
         : {}),
       ...(initialRightOffset ? { initialRightOffsetResolved: true } : {}),
       offset: 0,
-      zoomScale: TRADING_VIEW_NATIVE_DEFAULT_ZOOM_SCALE,
+      zoomScale: Number.isFinite(initialZoomScale)
+        ? clampTradingViewNativeZoomScale(initialZoomScale)
+        : TRADING_VIEW_NATIVE_DEFAULT_ZOOM_SCALE,
     },
+  };
+}
+
+/**
+ * `viewport` as a plot draws it that is `scale` times as wide: the same
+ * candles in view, with the newest one as far from the end of the plot.
+ */
+export function scaleTradingViewNativeViewport(
+  viewport: ITradingViewNativeChartRuntimeViewport,
+  scale: number,
+): ITradingViewNativeChartRuntimeViewport {
+  const { initialRightOffset, offset, zoomScale } = viewport;
+  return {
+    ...viewport,
+    initialRightOffset: initialRightOffset?.referenceWidth
+      ? {
+          ...initialRightOffset,
+          referenceWidth: initialRightOffset.referenceWidth * scale,
+        }
+      : initialRightOffset,
+    offset: offset * scale,
+    zoomScale: zoomScale * scale,
   };
 }
 
@@ -316,10 +344,12 @@ export function getTradingViewNativeViewportRequestEvent({
 export function getTradingViewNativeChartRuntimeVisiblePointRange({
   chartWidth,
   pointCount,
+  rightOverlayWidth,
   state,
 }: {
   chartWidth: number;
   pointCount: number;
+  rightOverlayWidth?: number;
   state: ITradingViewNativeChartRuntimeState;
 }) {
   'worklet';
@@ -332,7 +362,11 @@ export function getTradingViewNativeChartRuntimeVisiblePointRange({
     zoomScale: state.viewport.zoomScale,
   };
   return {
-    ...getTradingViewNativeVisiblePointRange(viewport),
+    ...getTradingViewNativeVisiblePointRange({
+      ...viewport,
+      rightOverlayWidth,
+    }),
+    centerIndex: getTradingViewNativeCenterPointIndex(viewport),
     followsLive: getTradingViewNativePanPosition(viewport).followsLive,
   };
 }

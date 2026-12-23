@@ -28,6 +28,7 @@ import {
   EUpdateErrorCode,
   createUpdateError,
   getUpdateError,
+  isRetryableUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -45,7 +46,10 @@ import { buildSoftwareUpdateParams } from './updateAnalytics';
 // applied via a pending install task on restart instead of a "ready" dialog.
 import { showUpdateDialogUI } from './updateDialogs';
 import { isAutoUpdateStrategy, isForceUpdateStrategy } from './updateStrategy';
-import { useDownloadPackage } from './useDownloadPackage';
+import {
+  runWithInstallPackageLock,
+  useDownloadPackage,
+} from './useDownloadPackage';
 
 // Module-level guard so the first-launch dispatch effect fires exactly
 // once across the lifetime of the app, even if AppUpdateForeground is
@@ -189,7 +193,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     [holdDeferredGuides],
   );
   const {
-    downloadPackage,
+    downloadPackage: downloadUpdatePackage,
     verifyPackage,
     verifyASC,
     downloadASC,
@@ -245,6 +249,15 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       }, 0);
     },
     [appUpdateInfo.updateStrategy, navigation, scheduleUpdateUi],
+  );
+
+  const downloadPackage = useCallback(
+    () =>
+      downloadUpdatePackage({
+        onForceUpdate: (latestVersion) =>
+          toUpdatePreviewPage(true, { latestVersion, isForceUpdate: true }),
+      }),
+    [downloadUpdatePackage, toUpdatePreviewPage],
   );
 
   // OK-55397: silent updates no longer show a "ready" dialog. The downloaded
@@ -419,7 +432,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         .finally(releaseStartup);
     };
 
-    const scheduleFetchUpdateInfo = () => {
+    const scheduleFetchUpdateInfo = (backgroundSyncOnly = false) => {
       if (cancelled || hasTriggeredUpdateCheck || cleanupUpdateCheck) return;
       awaitingUpdateCheck = true;
       const triggerFetch = (trigger: string) => {
@@ -427,6 +440,56 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         hasTriggeredUpdateCheck = true;
         cleanupUpdateCheck?.();
         cleanupUpdateCheck = undefined;
+        if (backgroundSyncOnly) {
+          void backgroundApiProxy.serviceAppUpdate
+            .fetchAppUpdateInfo(true)
+            .then((response) => {
+              if (cancelled || isShowForceUpdatePreviewPage || !response) {
+                return;
+              }
+              if (
+                response.status !== EAppUpdateStatus.done &&
+                response.status !== EAppUpdateStatus.ready &&
+                isForceUpdateStrategy(response.updateStrategy)
+              ) {
+                isShowForceUpdatePreviewPage = true;
+                toUpdatePreviewPage(true, {
+                  ...response,
+                  isForceUpdate: true,
+                });
+                return;
+              }
+              const { shouldUpdate } = isNeedUpdate({
+                latestVersion: response.latestVersion,
+                jsBundleVersion: response.jsBundleVersion,
+                status: response.status,
+              });
+              const updateStrategy =
+                response.updateStrategy ?? EUpdateStrategy.manual;
+              if (
+                shouldUpdate &&
+                response.status === EAppUpdateStatus.notify &&
+                !isAutoUpdateStrategy(updateStrategy) &&
+                (platformEnv.isNative || platformEnv.isDesktop)
+              ) {
+                scheduleUpdateUi(() => {
+                  showUpdateDialog(false, response);
+                }, 200);
+              }
+            })
+            .catch((syncError: unknown) => {
+              const classified = getUpdateError(syncError, 'download');
+              const httpPart =
+                classified.httpStatus !== undefined
+                  ? ` httpStatus=${classified.httpStatus}`
+                  : '';
+              defaultLogger.app.appUpdate.log(
+                `cold-start background sync failed while paused: code=${classified.code}${httpPart}`,
+              );
+            })
+            .finally(releaseStartup);
+          return;
+        }
         fetchUpdateInfo(trigger);
       };
       cleanupUpdateCheck = runAfterTokensDone({
@@ -591,6 +654,23 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         void verifyASC();
       } else if (info.status === EAppUpdateStatus.verifyPackage) {
         void verifyPackage();
+      } else if (
+        info.status === EAppUpdateStatus.verifyASCFailed &&
+        getUpdateFileType(info) === EUpdateFileType.jsBundle &&
+        info.updateError &&
+        isRetryableUpdateError(info.updateError)
+      ) {
+        const resumeStep =
+          await backgroundApiProxy.serviceAppUpdate.shouldResumeStalledDownload();
+        if (cancelled) return;
+        if (resumeStep === 'verifyASC') {
+          void verifyASC();
+        }
+        // Always arm initial background sync & periodic update checks
+        // immediately (independent of resumed verification completion, so a
+        // stalled bridge call never delays periodic checks or discovery of
+        // repaired diff metadata / newer mandatory releases).
+        scheduleFetchUpdateInfo(true);
       } else if (info.status === EAppUpdateStatus.ready) {
         if (isShowForceUpdatePreviewPage) return;
         const fileType = getUpdateFileType(info);
@@ -600,8 +680,12 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               info.downloadedEvent?.signature &&
               info.downloadedEvent?.sha256
             ) {
-              void BundleUpdate.installBundle(info.downloadedEvent).catch(
-                async (error: unknown) => {
+              const bundleEvent = info.downloadedEvent;
+              void runWithInstallPackageLock(async () => {
+                try {
+                  await BundleUpdate.installBundle(bundleEvent);
+                  return { lockUntilRestart: true };
+                } catch (error: unknown) {
                   const installError = getUpdateError(error, 'install');
                   defaultLogger.app.appUpdate.endInstallPackage(
                     false,
@@ -624,8 +708,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                       .invalidateCorruptedReadyPackage?.(installError, info)
                       .catch(() => undefined);
                   }
-                },
-              );
+                  return { lockUntilRestart: false };
+                }
+              });
             } else {
               defaultLogger.app.appUpdate.endInstallPackage(
                 false,
@@ -715,7 +800,34 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   // never starts a second download.
   useEffect(() => {
     if (!enabled) return undefined;
-    const handler = (payload: { decision: string }) => {
+    const handler = (payload: {
+      decision: string;
+      step?: 'downloadPackage' | 'verifyASC';
+    }) => {
+      if (payload?.step === 'verifyASC') {
+        defaultLogger.app.appUpdate.log(
+          `StartAutoDownloadUpdate received → foreground verifyASC (${payload.decision})`,
+        );
+        void (async () => {
+          const info =
+            await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+          if (
+            info.status === EAppUpdateStatus.verifyASCFailed &&
+            getUpdateFileType(info) === EUpdateFileType.jsBundle &&
+            Boolean(info.downloadedEvent) &&
+            Boolean(
+              info.updateError && isRetryableUpdateError(info.updateError),
+            )
+          ) {
+            const resumeStep =
+              await backgroundApiProxy.serviceAppUpdate.shouldResumeStalledDownload();
+            if (resumeStep === 'verifyASC') {
+              await verifyASC();
+            }
+          }
+        })();
+        return;
+      }
       defaultLogger.app.appUpdate.log(
         `StartAutoDownloadUpdate received → foreground downloadPackage (${payload?.decision})`,
       );
@@ -737,7 +849,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     return () => {
       appEventBus.off(EAppEventBusNames.StartAutoDownloadUpdate, handler);
     };
-  }, [downloadPackage, enabled]);
+  }, [downloadPackage, enabled, verifyASC]);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -780,10 +892,12 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         void downloadPackage();
       } else if (step === 'downloadASC') {
         void downloadASC();
+      } else if (step === 'verifyASC') {
+        void verifyASC();
       }
     });
     return () => sub.remove();
-  }, [downloadASC, downloadPackage, enabled]);
+  }, [downloadASC, downloadPackage, enabled, verifyASC]);
 }
 
 /**

@@ -28,6 +28,7 @@ import Animated, {
 import {
   ActionList,
   Button,
+  Haptics,
   Icon,
   NavBackButton,
   NavCloseButton,
@@ -40,16 +41,33 @@ import {
   glassBarItem,
   usePreventRemove,
 } from '@onekeyhq/components';
+import type { IAutoSizeExternalInput } from '@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { AutoSizeAmountInput } from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
 import {
-  NativeAmountKeypad,
-  applyAmountKeypadKey,
-} from '@onekeyhq/kit/src/components/NativeAmountKeypad';
+  AmountKeypad,
+  AmountKeypadPanel,
+  AmountKeypadShortcut,
+  AmountRejectShake,
+  useAmountKeypadFit,
+} from '@onekeyhq/kit/src/components/AmountKeypad';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
+import {
+  MOTION_BLOCK_ENTERING,
+  MOTION_BLOCK_EXITING,
+  MOTION_EASE_IN_OUT,
+  MOTION_EASE_OUT,
+  MOTION_EASE_PRESS,
+  MOTION_ENTER_MS,
+  MOTION_EXIT_MS,
+  MOTION_MICRO_ENTERING_AFTER_EXIT,
+  MOTION_MICRO_EXITING,
+  MOTION_PRESS_MS,
+} from '@onekeyhq/kit/src/utils/motionTokens';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
-import { SendAutoSizeAmountInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IOnramperLogContext } from '@onekeyhq/shared/src/logger/scopes/fiatCrypto/scenes/onramper';
@@ -70,20 +88,6 @@ import type {
 
 import { BuyActionZone } from '../../components/Headless/BuyActionZone';
 import { CheckoutInfoCard } from '../../components/Headless/CheckoutInfoCard';
-import {
-  MOTION_BLOCK_ENTERING,
-  MOTION_BLOCK_EXITING,
-  MOTION_EASE_IN_OUT,
-  MOTION_EASE_OUT,
-  MOTION_EASE_PRESS,
-  MOTION_ENTER_MS,
-  MOTION_EXIT_MS,
-  MOTION_MICRO_ENTERING,
-  MOTION_MICRO_ENTERING_AFTER_EXIT,
-  MOTION_MICRO_EXITING,
-  MOTION_PRESS_MS,
-} from '../../components/Headless/motionTokens';
-import { PresetRow } from '../../components/Headless/PresetRow';
 import { getProviderDisplayName } from '../../components/Headless/ProviderLogo';
 import { EBuyActionState } from '../../components/Headless/types';
 import { useOnramperCheckout } from '../../components/Headless/useOnramperCheckout';
@@ -114,6 +118,11 @@ const HEADLESS_BUY_BUTTON_STYLES: Record<
     borderRadius: 28,
   },
 };
+
+// Quick amounts, in the review button's place while the amount is empty
+const PRESET_AMOUNTS = [50, 100, 200];
+// The room the amount keeps above the keypad before the keys get shorter
+const KEYPAD_MIN_AMOUNT_ROOM = 220;
 
 // Two-state screen: the amount block (big fiat figure + ≈crypto estimate)
 // persists across both states, centered in the space the lower half leaves;
@@ -185,25 +194,39 @@ function HeadlessBuyPage() {
 
   const handleAmountChange = useCallback((value: string) => {
     // USD input → 2 decimal places.
-    if (!validateAmountInput(value, 2)) {
-      return;
-    }
+    if (!validateAmountInput(value, 2)) return false;
     setAmountText(value);
+    return true;
   }, []);
 
-  // Dep-free functional updaters: the memoized keypad's cells sit on the
-  // typing hot path and must not re-render per keystroke.
-  const handleKeyPress = useCallback((key: string) => {
-    setAmountText((prev) => {
-      const next = applyAmountKeypadKey(prev, key);
-      // USD input → 2 decimal places.
-      return validateAmountInput(next, 2) ? next : prev;
-    });
+  // Bumped to shake the amount when it refuses a key or a paste
+  const [amountRejectTick, setAmountRejectTick] = useState(0);
+  const handleAmountReject = useCallback(() => {
+    setAmountRejectTick((tick) => tick + 1);
   }, []);
-
-  const handleBackspaceLongPress = useCallback(() => {
-    setAmountText('');
-  }, []);
+  const amountEditor = useAmountEditor(amountText);
+  const amountTextRef = useRef(amountText);
+  amountTextRef.current = amountText;
+  const handleAmountExternalInput = useCallback(
+    (input: IAutoSizeExternalInput) => {
+      const options = { maxDecimals: 2, accept: handleAmountChange };
+      const result =
+        input.type === 'paste'
+          ? amountEditor.applyPaste(amountTextRef.current, input.text, {
+              ...options,
+              trimExcessZeros: true,
+            })
+          : amountEditor.applyKey(amountTextRef.current, input.key, options);
+      if (result.status === 'rejected') {
+        if (input.type === 'paste') Haptics.warning();
+        handleAmountReject();
+      }
+    },
+    [amountEditor, handleAmountChange, handleAmountReject],
+  );
+  const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({
+    minAmountRoom: KEYPAD_MIN_AMOUNT_ROOM,
+  });
 
   const amount = Number(amountText) || 0;
 
@@ -1001,56 +1024,70 @@ function HeadlessBuyPage() {
               goes through shadow-tree updates and can perturb the SIBLING
               block below mid-transition (the bottom button jolted). The
               inner wrapper alone is what makes the centered amount glide. */}
-          <Stack flex={1} jc="center">
+          <Stack
+            flex={1}
+            jc="center"
+            onLayout={mode === 'input' ? onAmountAreaLayout : undefined}
+          >
             <Animated.View layout={heroLayout}>
               {/* Separate from the layout-animated wrapper above: the press
                   scale must not fight the hero's glide. */}
               <Animated.View style={amountPressStyle}>
-                <SendAutoSizeAmountInput
-                  value={amountText}
-                  onChange={handleAmountChange}
-                  justifyContent="center"
-                  inputProps={{
-                    placeholder: '0',
-                    // The keypad below is the only input path, iPad included:
-                    // an editable field there kept its own cleaned-up text
-                    // ("$" or "," typed into it) after the keypad or a preset
-                    // changed the amount, so the hero could show a different
-                    // amount than the one quoted and paid.
-                    editable: false,
-                    keyboardType: 'decimal-pad',
-                    leftAddOnProps: {
-                      label: '$',
-                      pr: '$0',
-                      pl: '$0',
-                      mr: '$-2',
-                    },
-                  }}
-                  valueProps={estimateValueProps}
-                  extraContent={
-                    // alignSelf breaks out of the root Stack's ai="center":
-                    // without a definite slot width the text measures unbounded
-                    // and a long message runs off-screen instead of wrapping.
-                    // $8 = two $bodySm lines (2 × $4 lineHeight, same s() scale);
-                    // numberOfLines truncates copy that outgrows the slot.
-                    <Stack h="$8" jc="center" alignSelf="stretch">
-                      {/* The line the page opens with is part of the page;
-                        only later changes fade. */}
-                      <LayoutAnimationConfig skipEntering>
-                        {heroNoticeKind ? (
-                          <Animated.View
-                            key={heroNoticeKind}
-                            entering={MOTION_MICRO_ENTERING_AFTER_EXIT}
-                            exiting={MOTION_MICRO_EXITING}
-                          >
-                            {heroNotice}
-                          </Animated.View>
-                        ) : null}
-                      </LayoutAnimationConfig>
-                    </Stack>
-                  }
-                  width="100%"
-                />
+                {/* Refusals shake the amount */}
+                <AmountRejectShake trigger={amountRejectTick}>
+                  <AutoSizeAmountInput
+                    value={amountText}
+                    onChange={handleAmountChange}
+                    justifyContent="center"
+                    inputProps={{
+                      placeholder: '0',
+                      // Never editable, iPad included: an editable field kept
+                      // its own cleaned-up text ("$" or "," typed into it)
+                      // after the keypad or a preset changed the amount, so
+                      // the hero could show a different amount than the one
+                      // quoted and paid. Paste and a hardware keyboard come in
+                      // through onExternalInput instead.
+                      editable: false,
+                      keyboardType: 'decimal-pad',
+                      leftAddOnProps: {
+                        label: '$',
+                        pr: '$0',
+                        pl: '$0',
+                        mr: '$-2',
+                      },
+                    }}
+                    valueProps={estimateValueProps}
+                    extraContent={
+                      // alignSelf breaks out of the root Stack's ai="center":
+                      // without a definite slot width the text measures unbounded
+                      // and a long message runs off-screen instead of wrapping.
+                      // $8 = two $bodySm lines (2 × $4 lineHeight, same s() scale);
+                      // numberOfLines truncates copy that outgrows the slot.
+                      <Stack h="$8" jc="center" alignSelf="stretch">
+                        {/* The line the page opens with is part of the page;
+                          only later changes fade. */}
+                        <LayoutAnimationConfig skipEntering>
+                          {heroNoticeKind ? (
+                            <Animated.View
+                              key={heroNoticeKind}
+                              entering={MOTION_MICRO_ENTERING_AFTER_EXIT}
+                              exiting={MOTION_MICRO_EXITING}
+                            >
+                              {heroNotice}
+                            </Animated.View>
+                          ) : null}
+                        </LayoutAnimationConfig>
+                      </Stack>
+                    }
+                    // Only while the amount is being edited: in review a key
+                    // must not change the amount under the order
+                    editor={mode === 'input' ? amountEditor : undefined}
+                    onExternalInput={
+                      mode === 'input' ? handleAmountExternalInput : undefined
+                    }
+                    width="100%"
+                  />
+                </AmountRejectShake>
               </Animated.View>
               {mode === 'review' ? (
                 // In review the amount is a way back to editing it — where
@@ -1138,21 +1175,16 @@ function HeadlessBuyPage() {
               entering={MOTION_BLOCK_ENTERING}
               exiting={MOTION_BLOCK_EXITING}
             >
-              <YStack gap="$3">
-                {/* One slot, two states: presets while the amount is empty
-                    (tapping one jumps straight to review); a typed amount
-                    morphs the slot into the preview CTA. Clearing the amount
-                    brings the presets back. Both render at the large-button
-                    height, so the swap never reflows the keypad below, and
-                    each fades in place. Not when the whole input block
-                    arrives: it fades in as one. */}
-                <LayoutAnimationConfig skipEntering>
-                  {amount > 0 ? (
-                    <Animated.View
-                      key="review-cta"
-                      entering={MOTION_MICRO_ENTERING}
-                      exiting={MOTION_MICRO_EXITING}
-                    >
+              {/* One slot over the keypad: the preset amounts while the
+                  amount is empty (tapping one jumps straight to review), the
+                  review button once there is one. The panel brings its own
+                  side padding, so it spans the page's, and it ends right on
+                  the safe area, where the send page's keypad does. */}
+              <YStack mx="$-5" mb="$-3">
+                <AmountKeypadPanel
+                  showAction={amount > 0}
+                  action={
+                    <Stack px="$5">
                       <Button
                         testID="headless-buy-review"
                         size="large"
@@ -1164,21 +1196,29 @@ function HeadlessBuyPage() {
                           id: ETranslations.global_review_order,
                         })}
                       </Button>
-                    </Animated.View>
-                  ) : (
-                    <Animated.View
-                      key="presets"
-                      entering={MOTION_MICRO_ENTERING}
-                      exiting={MOTION_MICRO_EXITING}
+                    </Stack>
+                  }
+                  shortcuts={PRESET_AMOUNTS.map((value) => (
+                    <AmountKeypadShortcut
+                      key={value}
+                      testID={`fiat-preset-${value}`}
+                      onPress={() => handlePresetSelect(String(value))}
                     >
-                      <PresetRow onSelect={handlePresetSelect} />
-                    </Animated.View>
-                  )}
-                </LayoutAnimationConfig>
-                <NativeAmountKeypad
-                  onKeyPress={handleKeyPress}
-                  onBackspaceLongPress={handleBackspaceLongPress}
-                />
+                      {`$${value}`}
+                    </AmountKeypadShortcut>
+                  ))}
+                >
+                  <AmountKeypad
+                    testID="headless-buy-keypad"
+                    editor={amountEditor}
+                    value={amountText}
+                    onChange={handleAmountChange}
+                    maxDecimals={2}
+                    onReject={handleAmountReject}
+                    accessibilityAnnouncement={`$${amountText || '0'}`}
+                    size={keypadSize}
+                  />
+                </AmountKeypadPanel>
               </YStack>
             </Animated.View>
           )}

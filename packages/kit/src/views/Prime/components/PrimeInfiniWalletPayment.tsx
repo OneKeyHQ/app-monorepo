@@ -13,11 +13,12 @@ import type { ReactElement, ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Badge,
   Button,
   Dialog,
   Icon,
+  Notice,
+  NoticeGroup,
   Page,
   SizableText,
   Skeleton,
@@ -495,9 +496,10 @@ function PrimeInfiniPaymentCompletionStatus({
             })}
           </SizableText>
           {hasError ? (
-            <Alert
+            <Notice
               testID="prime-infini-payment-completion-error"
               type="critical"
+              announce
               title={intl.formatMessage({
                 id: ETranslations.global_failed,
               })}
@@ -581,7 +583,7 @@ function PrimeInfiniPaymentUnavailableSelection({
           <PrimeInfiniSelectorChevron />
         </ListItem>
       </YStack>
-      <Alert type="critical" title={errorTitle} />
+      <Notice type="critical" title={errorTitle} />
       <PrimeInfiniPaymentFooter
         onConfirmText={intl.formatMessage({
           id: ETranslations.global_retry,
@@ -641,30 +643,32 @@ function PrimeInfiniExistingPaymentChoice({
   return (
     <>
       <YStack gap="$4">
-        <Alert
-          type="warning"
-          title={intl.formatMessage({
-            id: ETranslations.prime_unfinished_payment__title,
-          })}
-          description={intl.formatMessage({
-            id: ETranslations.prime_unfinished_payment__desc,
-          })}
-        />
-        {isPaymentStateStale ? (
-          // The amounts below come from the local record because the server
-          // could not be reached for this invoice. Presenting them as current
-          // would let someone read a stale "0 confirming" as proof they never
-          // paid, which is exactly the judgement this screen asks them to make.
-          <Alert
-            type="critical"
+        <NoticeGroup>
+          <Notice
+            type="warning"
             title={intl.formatMessage({
-              id: ETranslations.prime_payment_refresh_failed__title,
+              id: ETranslations.prime_unfinished_payment__title,
             })}
             description={intl.formatMessage({
-              id: ETranslations.prime_payment_stale__desc,
+              id: ETranslations.prime_unfinished_payment__desc,
             })}
           />
-        ) : null}
+          {isPaymentStateStale ? (
+            // The amounts below come from the local record because the server
+            // could not be reached for this invoice. Presenting them as current
+            // would let someone read a stale "0 confirming" as proof they never
+            // paid, which is exactly the judgement this screen asks them to make.
+            <Notice
+              type="critical"
+              title={intl.formatMessage({
+                id: ETranslations.prime_payment_refresh_failed__title,
+              })}
+              description={intl.formatMessage({
+                id: ETranslations.prime_payment_stale__desc,
+              })}
+            />
+          ) : null}
+        </NoticeGroup>
         <YStack
           gap="$3"
           p="$4"
@@ -4314,36 +4318,38 @@ function PrimeInfiniWalletPaymentContent({
         />
       </YStack>
 
-      {accountId && !isOwnAccount ? (
-        <Alert
-          type="critical"
-          title={intl.formatMessage({
-            id: ETranslations.perp_trade_button_account_unsupported,
-          })}
-        />
-      ) : null}
-      {accountSyncFailed || hasBalanceError ? (
-        <Alert
-          type="warning"
-          title={
-            balanceErrorMessage ??
-            intl.formatMessage({ id: ETranslations.global_failed })
-          }
-        />
-      ) : null}
+      <NoticeGroup>
+        {accountId && !isOwnAccount ? (
+          <Notice
+            type="warning"
+            title={intl.formatMessage({
+              id: ETranslations.perp_trade_button_account_unsupported,
+            })}
+          />
+        ) : null}
+        {accountSyncFailed || hasBalanceError ? (
+          <Notice
+            type="critical"
+            title={
+              balanceErrorMessage ??
+              intl.formatMessage({ id: ETranslations.global_failed })
+            }
+          />
+        ) : null}
 
-      {inlinePaymentErrorTitle ? (
-        <Alert type="critical" title={inlinePaymentErrorTitle} />
-      ) : null}
+        {inlinePaymentErrorTitle ? (
+          <Notice type="critical" announce title={inlinePaymentErrorTitle} />
+        ) : null}
 
-      {isCurrentBalanceInsufficient ? (
-        <Alert
-          type="critical"
-          title={intl.formatMessage({
-            id: ETranslations.swap_page_button_insufficient_balance,
-          })}
-        />
-      ) : null}
+        {isCurrentBalanceInsufficient ? (
+          <Notice
+            type="critical"
+            title={intl.formatMessage({
+              id: ETranslations.swap_page_button_insufficient_balance,
+            })}
+          />
+        ) : null}
+      </NoticeGroup>
 
       {platformEnv.isDev && displayPayment ? (
         <YStack testID="prime-infini-payment-id" gap="$1">

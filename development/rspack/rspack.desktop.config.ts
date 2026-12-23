@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { rspack } from '@rspack/core';
+import stringify from 'fast-safe-stringify';
 import { merge } from 'webpack-merge';
 
 import { nodeEnv } from './constant';
@@ -18,7 +19,27 @@ import type {
 
 const BUILD_BUNDLE_UPDATE = process.env.BUILD_BUNDLE_UPDATE === 'true';
 
-function copyRecursiveSync(src: string, dest: string): void {
+// Installer-only icon assets excluded from app.asar by electron-builder-files.config.js.
+// Omitted only from OTA bundle output (FileHashMetadataPlugin) while preserving
+// runtime icons (512x512.png, favicon/**) and leaving installer packaging untouched.
+const OTA_EXCLUDED_INSTALLER_ICONS = new Set([
+  'static/images/icons/512x512.icns',
+  'static/images/icons/512x512@2x.png',
+  'static/images/icons/background.tiff',
+  'static/images/icons/dmg.icns',
+  'static/images/icons/icon.icns',
+  'static/images/icons/installerIcon.ico',
+  'static/images/icons/installerSidebar.bmp',
+]);
+
+function copyRecursiveSync(
+  src: string,
+  dest: string,
+  shouldSkip?: (srcPath: string) => boolean,
+): void {
+  if (shouldSkip?.(src)) {
+    return;
+  }
   const exists = fs.existsSync(src);
   const stats = exists && fs.statSync(src);
   const isDirectory = exists && stats && stats.isDirectory();
@@ -28,6 +49,7 @@ function copyRecursiveSync(src: string, dest: string): void {
       copyRecursiveSync(
         path.join(src, childItemName),
         path.join(dest, childItemName),
+        shouldSkip,
       );
     });
   } else {
@@ -59,6 +81,15 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
           copyRecursiveSync(
             path.join(srcStaticPath, 'images'),
             path.join(destStaticPath, 'images'),
+            (candidateSrc) => {
+              const relFromStatic = path
+                .relative(srcStaticPath, candidateSrc)
+                .split(path.sep)
+                .join('/');
+              return OTA_EXCLUDED_INSTALLER_ICONS.has(
+                `static/${relFromStatic}`,
+              );
+            },
           );
         }
 
@@ -71,11 +102,17 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
 
         const metadata: Record<string, string> = {};
 
-        const isIgnoreFile = (filePath: string): boolean => {
+        const isIgnoreFile = (relativePath: string): boolean => {
           return (
-            filePath.endsWith('.DS_Store') ||
-            filePath.endsWith('.js.LICENSE.txt') ||
-            filePath.endsWith('.js.map')
+            relativePath.endsWith('.DS_Store') ||
+            relativePath.endsWith('.js.LICENSE.txt') ||
+            relativePath.endsWith('.LICENSE.txt') ||
+            relativePath.endsWith('.js.map') ||
+            relativePath.endsWith('.css.map') ||
+            relativePath === 'metadata.json' ||
+            OTA_EXCLUDED_INSTALLER_ICONS.has(relativePath) ||
+            relativePath === 'static/bin' ||
+            relativePath.startsWith('static/bin/')
           );
         };
 
@@ -83,7 +120,7 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
           try {
             const stats = fs.statSync(filePath);
             if (stats.isFile()) {
-              if (isIgnoreFile(filePath)) {
+              if (isIgnoreFile(relativePath)) {
                 return;
               }
               const fileContent = fs.readFileSync(filePath);
@@ -91,14 +128,17 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
                 .createHash('sha512')
                 .update(fileContent)
                 .digest('hex');
-              metadata[relativePath] = hash;
+              const normalizedRelPath = relativePath.split(path.sep).join('/');
+              metadata[normalizedRelPath] = hash;
             } else if (stats.isDirectory()) {
-              const files = fs.readdirSync(filePath);
+              const files = fs.readdirSync(filePath).toSorted();
               files.forEach((file) => {
-                if (!isIgnoreFile(file)) {
-                  const fullPath = path.join(filePath, file);
-                  const relPath = path.join(relativePath, file);
-                  hashFile(fullPath, relPath);
+                const relPath = path
+                  .join(relativePath, file)
+                  .split(path.sep)
+                  .join('/');
+                if (!isIgnoreFile(relPath)) {
+                  hashFile(path.join(filePath, file), relPath);
                 }
               });
             }
@@ -118,8 +158,18 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
 
         hashFile(outputPath, '');
 
+        const sortedMetadata: Record<string, string> = {};
+        Object.keys(metadata)
+          .toSorted()
+          .forEach((key) => {
+            sortedMetadata[key] = metadata[key];
+          });
+
         const metadataPath = path.join(outputPath, 'metadata.json');
-        fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2));
+        fs.writeFileSync(
+          metadataPath,
+          stringify.stableStringify(sortedMetadata, undefined, 2),
+        );
         callback();
       },
     );
@@ -163,9 +213,25 @@ export function createDesktopConfig({
         commonDesktopConfig,
         {
           optimization: {
+            moduleIds: 'deterministic',
+            chunkIds: 'deterministic',
             // The wasm glue and its .wasm URL reference each other; RealContentHashPlugin cannot order the cycle.
             realContentHash: false,
             runtimeChunk: 'single',
+            splitChunks: {
+              cacheGroups: {
+                phosphorLitRuntime: {
+                  // WalletConnect loads icons individually. Their packaged Lit
+                  // runtime is shared by those asynchronous imports.
+                  test: /[\\/]node_modules[\\/]@phosphor-icons[\\/]webcomponents[\\/]dist[\\/]node_modules[\\/]/,
+                  name: 'vendor-phosphor-lit',
+                  chunks: 'async' as const,
+                  enforce: true,
+                  priority: 25,
+                  reuseExistingChunk: true,
+                },
+              },
+            },
           },
           output: {
             crossOriginLoading: 'anonymous',

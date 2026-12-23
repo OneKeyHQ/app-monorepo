@@ -1,6 +1,14 @@
-import { memo, startTransition, useCallback, useEffect, useRef } from 'react';
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 
 import { isEqual, noop } from 'lodash';
+import { AppState } from 'react-native';
 
 import { useUpdateEffect } from '@onekeyhq/components';
 import {
@@ -17,6 +25,7 @@ import {
   usePerpsActiveAccountRefreshHookAtom,
   usePerpsActiveAssetAtom,
   usePerpsActiveOrderBookOptionsAtom,
+  usePerpsBalanceNeedsMarksAtom,
   usePerpsWebSocketConnectedAtom,
   useTradingModeAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/perps';
@@ -29,15 +38,25 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import floatingChart from '@onekeyhq/shared/src/modules/FloatingChart';
 import {
   markPerpsColdStartPerf,
   markPerpsColdStartPerfOnce,
   resetPerpsColdStartPerfSession,
 } from '@onekeyhq/shared/src/performance/perpsColdStartPerf';
+import {
+  recordPerpsCensus,
+  startPerpsCensusTimer,
+} from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { useDebugHooksDepsChangedChecker } from '@onekeyhq/shared/src/utils/debug/debugUtils';
+import {
+  type IPerpsAllDexsAssetCtxsSyncState,
+  type IPerpsAllDexsAssetCtxsUpdate,
+  reducePerpsAllDexsAssetCtxsUpdate,
+} from '@onekeyhq/shared/src/utils/perpsAllDexsAssetCtxsSync';
 import { isPerpsUniverseCacheComplete } from '@onekeyhq/shared/src/utils/perpsDexUtils';
 import { getPerpsOrderBookTickOptionsWithCache } from '@onekeyhq/shared/src/utils/perpsOrderBookTickOptionsCache';
 import { normalizePerpsAccountAddress } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -58,11 +77,11 @@ import type {
 import type {
   EPerpsSubscriptionCategory,
   IPerpOrderBookTickOptionPersist,
+  IPerpsPositionSession,
 } from '@onekeyhq/shared/types/hyperliquid/types';
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
-import { useHandleAppStateActive } from '../../../hooks/useHandleAppStateActive';
 import useListenTabFocusState from '../../../hooks/useListenTabFocusState';
 import { useLocaleVariant } from '../../../hooks/useLocaleVariant';
 import { useNetworkRestore } from '../../../hooks/useNetworkRestore';
@@ -75,6 +94,7 @@ import {
   useHyperliquidActions,
   useTradeRouteViewStateAtom,
 } from '../../../states/jotai/contexts/hyperliquid';
+import { capturePerpsInstrumentChangeGuard } from '../../../states/jotai/contexts/hyperliquid/actions';
 import {
   useOrderBookTickOptionsAtom,
   usePerpsActiveAssetCtxColdCacheAtom,
@@ -90,6 +110,7 @@ import {
 
 import {
   buildInitialTradeInstrumentSwitchParams,
+  requestPerpsAssetCtxsSnapshot,
   resolveInitialPreferredInstrument,
   shouldCheckPerpsAccountStatusOnFocus,
   shouldRunPerpsAccountSelect,
@@ -345,6 +366,13 @@ function useHyperliquidEventBusListener() {
   // ~500ms and causes high fan-out market row updates.
   const assetCtxsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const assetCtxsDirtyRef = useRef<IWsAllDexsAssetCtxs | null>(null);
+  // Snapshot rebuilt from bg's full/patch pushes; see perpsAllDexsAssetCtxsSync.
+  const assetCtxsSyncRef = useRef<IPerpsAllDexsAssetCtxsSyncState | null>(null);
+  const assetCtxsResyncRef = useRef<{ requestedAt: number; loggedAt?: number }>(
+    {
+      requestedAt: 0,
+    },
+  );
 
   const previousL2BookRef = useRef<IBook | null>(null);
   const l2BookTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -355,19 +383,36 @@ function useHyperliquidEventBusListener() {
   const allMidsDirtyRef = useRef<IWsAllMids | null>(null);
 
   useEffect(() => {
-    const dispatchL2Book = (book: IBook) =>
+    const requestAssetCtxsSnapshot = (stage: 'mount' | 'patchMismatch') => {
+      void requestPerpsAssetCtxsSnapshot({
+        state: assetCtxsResyncRef.current,
+        stage,
+        request: () =>
+          backgroundApiProxy.serviceHyperliquidSubscription.requestAllDexsAssetCtxsSnapshot(),
+        reportFailure: (params) =>
+          defaultLogger.perp.common.assetCtxsSnapshotRequestFailed(params),
+      });
+    };
+    const dispatchL2Book = (book: IBook) => {
+      recordPerpsCensus(`main.dispatch.${ESubscriptionType.L2_BOOK}`);
       void actions.current.updateL2Book(book);
+    };
     const handleDataUpdate = (payload: unknown) => {
       const eventPayload = payload as {
         type: EPerpsSubscriptionCategory;
         subType: ESubscriptionType;
         data: any;
         metadata?: { source?: string; timestamp?: number };
+        positionSession?: IPerpsPositionSession;
+        positionConfirmation?: string;
       };
       const { subType, data } = eventPayload;
       markPerpsColdStartPerfOnce(`event_bus_first_${subType}`, {
         source: eventPayload.metadata?.source,
       });
+      const stopHandlerTimer = startPerpsCensusTimer(
+        `main.handlerMs.${subType}`,
+      );
 
       try {
         switch (subType) {
@@ -376,7 +421,12 @@ function useHyperliquidEventBusListener() {
               allMidsDirtyRef,
               allMidsTimerRef,
               HIGH_FREQ_CHANNEL_THROTTLE_MS,
-              (mids) => void actions.current.updateAllMids(mids),
+              (mids) => {
+                recordPerpsCensus(
+                  `main.dispatch.${ESubscriptionType.ALL_MIDS}`,
+                );
+                void actions.current.updateAllMids(mids);
+              },
               data as IWsAllMids,
             );
             break;
@@ -389,6 +439,8 @@ function useHyperliquidEventBusListener() {
           case ESubscriptionType.ALL_DEXS_CLEARINGHOUSE_STATE: {
             void actions.current.updateAllDexsClearinghouseState(
               data as IWsAllDexsClearinghouseState,
+              eventPayload.positionSession,
+              eventPayload.positionConfirmation,
             );
             break;
           }
@@ -416,12 +468,27 @@ function useHyperliquidEventBusListener() {
           }
 
           case ESubscriptionType.ALL_DEXS_ASSET_CTXS: {
+            const update = data as IPerpsAllDexsAssetCtxsUpdate;
+            const nextSync = reducePerpsAllDexsAssetCtxsUpdate(
+              assetCtxsSyncRef.current,
+              update,
+            );
+            if (!nextSync) {
+              requestAssetCtxsSnapshot('patchMismatch');
+              break;
+            }
+            assetCtxsSyncRef.current = nextSync;
             scheduleThrottledDispatch(
               assetCtxsDirtyRef,
               assetCtxsTimerRef,
               ASSET_CTXS_THROTTLE_MS,
-              (ctxs) => void actions.current.updateAllDexsAssetCtxs(ctxs),
-              data as IWsAllDexsAssetCtxs,
+              (ctxs) => {
+                recordPerpsCensus(
+                  `main.dispatch.${ESubscriptionType.ALL_DEXS_ASSET_CTXS}`,
+                );
+                void actions.current.updateAllDexsAssetCtxs(ctxs);
+              },
+              nextSync.snapshot,
             );
             break;
           }
@@ -478,7 +545,10 @@ function useHyperliquidEventBusListener() {
               bboDirtyRef,
               bboTimerRef,
               HIGH_FREQ_CHANNEL_THROTTLE_MS,
-              (bbo) => void actions.current.updateBbo(bbo),
+              (bbo) => {
+                recordPerpsCensus(`main.dispatch.${ESubscriptionType.BBO}`);
+                void actions.current.updateBbo(bbo);
+              },
               data as IWsBbo,
             );
             break;
@@ -513,6 +583,7 @@ function useHyperliquidEventBusListener() {
       } catch (error) {
         console.error('Failed to process data update:', error);
       }
+      stopHandlerTimer();
     };
 
     const handleConnectionChange = (payload: unknown) => {
@@ -542,6 +613,10 @@ function useHyperliquidEventBusListener() {
       EAppEventBusNames.HyperliquidConnectionChange,
       handleConnectionChange,
     );
+    // bg only sends patches after its first push; a listener that mounts
+    // later needs the current snapshot to apply them to.
+    assetCtxsSyncRef.current = null;
+    requestAssetCtxsSnapshot('mount');
 
     // Capture actions at effect setup so the cleanup path does not access
     // ref.current directly (react-hooks lint). The store-recreation case
@@ -856,6 +931,15 @@ function useHyperliquidAccountSelect() {
   }, [isFocused, checkPerpsAccountStatus]);
 }
 
+// The floating window of the web and the desktop app shows the account's
+// positions, orders and fills wherever the user is in the app, so the data
+// keeps flowing while it is open, as on the Perp route.
+function useHasFloatingChart() {
+  return Boolean(
+    useSyncExternalStore(floatingChart.subscribe, floatingChart.getState).host,
+  );
+}
+
 function WebSocketSubscriptionUpdate() {
   const [loadingInfo] = usePerpsAccountLoadingInfoAtom();
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
@@ -900,9 +984,13 @@ function WebSocketSubscriptionUpdate() {
   tradeRouteViewStateRef.current = tradeRouteViewState;
   const syncSequenceRef = useRef(0);
 
+  const [balanceNeedsMarks] = usePerpsBalanceNeedsMarksAtom();
+  const hasFloatingChart = useHasFloatingChart();
   const subscriptionPlan = planTradeSubscriptions({
     activeInstrument: activeTradeInstrumentRef.current,
     hasAccount: !!accountAddress,
+    hasFloatingChart,
+    balanceNeedsMarks,
     orderBookOptions: activeOrderBookOptionsRef.current,
     viewState: tradeRouteViewStateRef.current,
   });
@@ -1006,7 +1094,7 @@ function WebSocketSubscriptionUpdate() {
   return null;
 }
 
-function useHyperliquidSymbolSelect() {
+export function useHyperliquidSymbolSelect() {
   const actions = useHyperliquidActions();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [, setActiveAssetCtxColdCache] = usePerpsActiveAssetCtxColdCacheAtom();
@@ -1020,6 +1108,7 @@ function useHyperliquidSymbolSelect() {
       return;
     }
     isInitializingRef.current = true;
+    const isInstrumentCurrent = capturePerpsInstrumentChangeGuard();
     markPerpsColdStartPerf('initial_symbol_start', {
       activeCoin: activeTradeInstrumentRef.current?.coin,
     });
@@ -1171,6 +1260,12 @@ function useHyperliquidSymbolSelect() {
         instrumentMode: activeTradeInstrumentRef.current?.mode,
         instrumentCoin: activeTradeInstrumentRef.current?.coin,
       });
+      if (!isInstrumentCurrent()) {
+        if (claimed) {
+          await actions.current.hydrateUnresolvedActivePerp();
+        }
+        return;
+      }
       if (!switchParams) {
         return;
       }
@@ -1393,50 +1488,72 @@ function AutoPauseSubscriptions() {
   // BG confirmed a liveness recovery while the focus derivation still read
   // blurred; unlock/app-resume then treat Perp as focused until a real edge.
   const recoveredWhileBlurredRef = useRef(false);
+  const hasFloatingChart = useHasFloatingChart();
+  const hasFloatingChartRef = useRef(hasFloatingChart);
+  hasFloatingChartRef.current = hasFloatingChart;
   useListenTabFocusState(ETabRoutes.Perp, (isFocus: boolean) => {
     const nextFocused = resolvePerpRouteFocused(isFocus);
     const isFocusPrev = isFocusedRef.current;
     isFocusedRef.current = nextFocused;
     if (isFocusPrev !== nextFocused) {
       recoveredWhileBlurredRef.current = false;
-      void onFocusHandler({ isFocus: isFocusedRef.current });
+      void onFocusHandler({
+        isFocus: isFocusedRef.current || hasFloatingChartRef.current,
+      });
     }
   });
-
-  const handleAppActiveFromBackground = useCallback(() => {
-    if (isFocusedRef.current || recoveredWhileBlurredRef.current) {
-      // Native doesn't set lastFocusStateRef to false on background,
-      // so reset it here to prevent dedup guard from blocking resume
-      lastFocusStateRef.current = false;
-      void onFocusHandler({ isFocus: true });
-    }
-  }, [onFocusHandler]);
-
-  useHandleAppStateActive(
-    platformEnv.isNative ? handleAppActiveFromBackground : undefined,
-  );
-
-  // Desktop / web: keep the subscription live as long as the Perp route
-  // is mounted. Browser-tab hidden, window blur, switching to another OS
-  // app, same-origin iframe focus — none of these should pause the data
-  // flow. Only in-app navigation away from Perp (handled by
-  // useListenTabFocusState above) or auto-lock triggers a pause. On
-  // native the OS itself suspends JS in the background and resume is
-  // handled by useHandleAppStateActive.
 
   const [isLocked] = useAppIsLockedAtom();
   const isLockedRef = useRef(isLocked);
   isLockedRef.current = isLocked;
 
   useEffect(() => {
+    if (!platformEnv.isNative) return;
+    let backgrounded = AppState.currentState === 'background';
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'background' && !backgrounded) {
+        backgrounded = true;
+        if (isFocusedRef.current || recoveredWhileBlurredRef.current) {
+          // The socket can keep delivering frames while the native UI is suspended.
+          void backgroundApiProxy.serviceHyperliquidSubscription.disableSubscriptionsHandler();
+        }
+      } else if (state === 'active' && backgrounded) {
+        backgrounded = false;
+        if (
+          !isLockedRef.current &&
+          (isFocusedRef.current || recoveredWhileBlurredRef.current)
+        ) {
+          lastFocusStateRef.current = false;
+          void onFocusHandler({ isFocus: true });
+        }
+      }
+    });
+    return () => listener.remove();
+  }, [onFocusHandler]);
+
+  useEffect(() => {
     if (isLocked) {
       void onFocusHandler({ isFocus: false });
     } else {
       void onFocusHandler({
-        isFocus: isFocusedRef.current || recoveredWhileBlurredRef.current,
+        isFocus:
+          isFocusedRef.current ||
+          recoveredWhileBlurredRef.current ||
+          hasFloatingChartRef.current,
       });
     }
   }, [isLocked, onFocusHandler]);
+
+  // The lock closes the floating window, and the lock's own pause stands.
+  useEffect(() => {
+    if (isLockedRef.current) return;
+    void onFocusHandler({
+      isFocus:
+        isFocusedRef.current ||
+        recoveredWhileBlurredRef.current ||
+        hasFloatingChart,
+    });
+  }, [hasFloatingChart, onFocusHandler]);
 
   useEffect(() => {
     // Drop the pending pause timer so it cannot tear the recovery down, and

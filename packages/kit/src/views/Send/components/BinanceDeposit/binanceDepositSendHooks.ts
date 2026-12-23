@@ -49,7 +49,7 @@ export function buildBinanceDepositSendHooks({
   const verify = async (
     prepared?: {
       nativeMaxSendAmount?: string;
-      unsignedTxs?: IUnsignedTxPro[];
+      unsignedTxs?: readonly IUnsignedTxPro[];
     },
     isPreSign?: boolean,
   ) => {
@@ -124,7 +124,7 @@ export function buildBinanceDepositSendHooks({
     // it the check does not pass.
     onBeforeSend: (prepared?: {
       nativeMaxSendAmount?: string;
-      unsignedTxs?: IUnsignedTxPro[];
+      unsignedTxs?: readonly IUnsignedTxPro[];
     }) => verify(prepared, true),
     // Best effort after the broadcast. The confirm page treats a throwing
     // success callback as a failed send, so nothing escapes from here.

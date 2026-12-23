@@ -11,8 +11,6 @@ import {
 
 import { StyleSheet, View } from 'react-native';
 import Animated, {
-  Extrapolation,
-  interpolate,
   interpolateColor,
   runOnJS,
   useAnimatedReaction,
@@ -33,6 +31,8 @@ import { getConfig, useTheme } from '../../shared/tamagui';
 import { getFontToken } from '../../utils/getFontSize';
 import { fs } from '../../utils/scale';
 import { webFontFamily } from '../../utils/webFontFamily';
+
+import { AnimatedTabIndicator } from './AnimatedTabIndicator';
 
 import type {
   IListViewRef,
@@ -57,6 +57,14 @@ type IReadonlySharedValue<T> = { readonly value: T };
 
 const TAB_HOVER_STYLE = { bg: '$bgHover' } as const;
 const TAB_PRESS_STYLE = { bg: '$bgActive' } as const;
+// Focused pill. Web/desktop: a light gray chip (the sidebar's selected gray)
+// with the regular label color, so the balance stays the page's darkest
+// element. Native keeps the inverse pill.
+const PILL_FOCUSED_BG = platformEnv.isNative ? 'bgPrimary' : 'bgActive';
+const PILL_FOCUSED_TEXT = platformEnv.isNative ? 'textInverse' : 'text';
+// Web: the other pills are subdued, so the selection does not rest on the
+// chip's faint gray alone.
+const PILL_IDLE_TEXT = platformEnv.isNative ? 'text' : 'textSubdued';
 const TAB_LIST_VIEW_STYLE = { flexShrink: 1 } as const;
 const TAB_LIST_FILL_AVAILABLE_SPACE_STYLE = {
   flexGrow: 1,
@@ -75,6 +83,9 @@ const DIRECT_TAB_PRESS_ANIMATION_DURATION = 220;
 const DIRECT_TAB_PRESS_NATIVE_SYNC_TIMEOUT = 900;
 const DIRECT_TAB_PRESS_SETTLE_TIMEOUT = 450;
 const TAB_BAR_POSITION = platformEnv.isNative ? 'relative' : 'sticky';
+const TAB_LABEL_STYLE = !platformEnv.isNative
+  ? ({ userSelect: 'none' } as const)
+  : undefined;
 
 export type ITabBarVariant = 'default' | 'pill' | 'text';
 export type IDirectTabPressAnimationMode = 'timing' | 'instant';
@@ -103,8 +114,12 @@ function AnimatedTabBarItemText({
 }) {
   const theme = useTheme();
   const isTextVariant = variant === 'text';
-  const activeColor = isTextVariant ? theme.text.val : theme.textInverse.val;
-  const inactiveColor = isTextVariant ? theme.textSubdued.val : theme.text.val;
+  const activeColor = isTextVariant
+    ? theme.text.val
+    : theme[PILL_FOCUSED_TEXT].val;
+  const inactiveColor = isTextVariant
+    ? theme.textSubdued.val
+    : theme[PILL_IDLE_TEXT].val;
 
   const animatedColorStyle = useAnimatedStyle(() => {
     const color = interpolateColor(
@@ -154,7 +169,7 @@ function AnimatedTabBarItemText({
   }, [isTextVariant, isFocused]);
 
   const combinedStyle = useMemo(
-    () => [baseTextStyle, animatedColorStyle],
+    () => [baseTextStyle, animatedColorStyle, TAB_LABEL_STYLE],
     [baseTextStyle, animatedColorStyle],
   );
 
@@ -201,7 +216,7 @@ export function TabBarItem({
     // by AnimatedPillIndicator — items should be transparent so it shows through.
     let pillBg: string = 'transparent';
     if (!animatedPillIndicator && isFocused) {
-      pillBg = '$bgPrimary';
+      pillBg = `$${PILL_FOCUSED_BG}`;
     }
 
     const useAnimatedText =
@@ -240,7 +255,11 @@ export function TabBarItem({
         ) : (
           <SizableText
             size={resolvedTextSize}
-            color={isFocused ? '$textInverse' : '$text'}
+            color={
+              isFocused
+                ? (`$${PILL_FOCUSED_TEXT}` as const)
+                : (`$${PILL_IDLE_TEXT}` as const)
+            }
             userSelect="none"
           >
             {displayLabel}
@@ -316,6 +335,7 @@ export function TabBarItem({
           isFocused ? (focusedTextSize ?? resolvedTextSize) : resolvedTextSize
         }
         color={isFocused ? '$text' : '$textSubdued'}
+        userSelect={TAB_LABEL_STYLE?.userSelect}
       >
         {displayLabel}
       </SizableText>
@@ -379,7 +399,7 @@ function AnimatedTabBarItem({
   );
 
   const combinedTextStyle = useMemo(
-    () => [animatedTextStyles.text, animatedTextStyle],
+    () => [animatedTextStyles.text, animatedTextStyle, TAB_LABEL_STYLE],
     [animatedTextStyle],
   );
 
@@ -403,83 +423,6 @@ function AnimatedTabBarItem({
   );
 }
 
-function AnimatedIndicator({
-  indexDecimal,
-  itemsLayout,
-}: {
-  indexDecimal: IReadonlySharedValue<number>;
-  itemsLayout: IItemLayout[];
-}) {
-  const theme = useTheme();
-  const indicatorColor = theme.text.val;
-
-  // Store layout data as SharedValues to avoid worklet recreation on re-render.
-  const xValuesSV = useSharedValue<number[]>([]);
-  const widthValuesSV = useSharedValue<number[]>([]);
-  const countSV = useSharedValue(0);
-
-  if (
-    itemsLayout.length !== countSV.value ||
-    itemsLayout.some(
-      (v, i) =>
-        xValuesSV.value[i] !== v.x || widthValuesSV.value[i] !== v.width,
-    )
-  ) {
-    xValuesSV.value = itemsLayout.map((v) => v.x);
-    widthValuesSV.value = itemsLayout.map((v) => v.width);
-    countSV.value = itemsLayout.length;
-  }
-
-  const animatedStyle = useAnimatedStyle(() => {
-    const count = countSV.value;
-    const xs = xValuesSV.value;
-    const ws = widthValuesSV.value;
-
-    if (count < 2) {
-      return count === 1
-        ? { transform: [{ translateX: xs[0] }], width: ws[0] }
-        : {};
-    }
-    const inputRange = xs.map((_, i) => i);
-    const translateX = interpolate(
-      indexDecimal.value,
-      inputRange,
-      xs,
-      Extrapolation.CLAMP,
-    );
-    const width = interpolate(
-      indexDecimal.value,
-      inputRange,
-      ws,
-      Extrapolation.CLAMP,
-    );
-    return { transform: [{ translateX }], width };
-  });
-
-  const indicatorBaseStyle = useMemo(
-    () => ({
-      position: 'absolute' as const,
-      bottom: 0,
-      left: 0,
-      height: 2,
-      borderRadius: 1,
-      backgroundColor: indicatorColor,
-    }),
-    [indicatorColor],
-  );
-
-  const combinedIndicatorStyle = useMemo(
-    () => [indicatorBaseStyle, animatedStyle],
-    [indicatorBaseStyle, animatedStyle],
-  );
-
-  if (itemsLayout.length === 0) {
-    return null;
-  }
-
-  return <Animated.View style={combinedIndicatorStyle} />;
-}
-
 function AnimatedPillTabBarItem({
   name,
   index,
@@ -498,8 +441,8 @@ function AnimatedPillTabBarItem({
   }, [name, onPress]);
 
   const theme = useTheme();
-  const activeColor = theme.textInverse.val;
-  const inactiveColor = theme.text.val;
+  const activeColor = theme[PILL_FOCUSED_TEXT].val;
+  const inactiveColor = theme[PILL_IDLE_TEXT].val;
 
   const animatedTextStyle = useAnimatedStyle(() => {
     const color = interpolateColor(
@@ -519,7 +462,7 @@ function AnimatedPillTabBarItem({
   );
 
   const combinedPillTextStyle = useMemo(
-    () => [animatedTextStyles.text, animatedTextStyle],
+    () => [animatedTextStyles.text, animatedTextStyle, TAB_LABEL_STYLE],
     [animatedTextStyle],
   );
 
@@ -551,7 +494,7 @@ function AnimatedPillIndicator({
   itemsLayout: IItemLayout[];
 }) {
   const theme = useTheme();
-  const bgColor = theme.bgPrimary.val;
+  const bgColor = theme[PILL_FOCUSED_BG].val;
 
   // Store layout edges as SharedValues so the worklet never needs to be
   // recreated when itemsLayout changes — all reads stay on the UI thread.
@@ -1564,7 +1507,7 @@ export function TabBar({
               {tabItems}
               {itemsLayout.length === tabNames.length &&
               !hideActiveIndicator ? (
-                <AnimatedIndicator
+                <AnimatedTabIndicator
                   indexDecimal={animatedDefaultIndexDecimal}
                   itemsLayout={itemsLayout}
                 />

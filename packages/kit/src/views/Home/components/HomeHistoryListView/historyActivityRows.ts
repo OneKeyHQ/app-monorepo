@@ -1,9 +1,13 @@
 import BigNumber from 'bignumber.js';
 
+import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
+import type { INativeListTokenFallbackTheme } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
 import {
   MAX_DISPLAYED_TRANSFERS,
+  formatIndexedHistoryTitle,
   formatTransferOverflowLabel,
+  getHistoryApprovalDisplay,
 } from '@onekeyhq/kit/src/components/TxAction/consts';
 import { getTxActionTokenApproveInfo } from '@onekeyhq/kit/src/components/TxAction/TxActionTokenApprove';
 import {
@@ -12,6 +16,7 @@ import {
   getTxActionTransferInfo,
   groupTransfersByToken,
 } from '@onekeyhq/kit/src/components/TxAction/TxActionTransfer';
+import { formatHistoryNumber } from '@onekeyhq/kit/src/utils/nativeListText';
 import {
   resolvePrivacyChainTargetDisplay,
   toPrivacyChainLocalWalletDisplay,
@@ -22,10 +27,10 @@ import {
   getStarknetHistoryOperationTitle,
 } from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
 import { getHistoryTxDisplayStatus } from '@onekeyhq/shared/src/utils/historyUtils';
-import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   collectPrivacyChainOwnAddresses,
   getPrivacyChainPublicDisplayAddress,
@@ -40,7 +45,6 @@ import { EOnChainHistoryTxType } from '@onekeyhq/shared/types/history';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EKytRiskLevel } from '@onekeyhq/shared/types/kyt';
 import {
-  EApproveType,
   EDecodedTxActionType,
   EDecodedTxStatus,
   EReplaceTxType,
@@ -54,6 +58,9 @@ import type {
   ValueTextSegment,
 } from '@onekeyfe/react-native-native-list';
 import type { IntlShape } from 'react-intl';
+
+// Kept for existing Home callers; the formatter lives with NativeList text helpers.
+export { formatHistoryNumber };
 
 export type IHistoryAmount = {
   key: string;
@@ -72,53 +79,32 @@ export type IHistoryNetworkBadge = {
   backgroundColor?: string;
 };
 
-export function formatHistoryNumber(
-  value: string | undefined,
-  options: {
+// `letter.size` is the circle the web history renderer draws: 40 for a single
+// token, 24 inside a send/receive pair and 20 for a table amount.
+function tokenVisual(
+  uri?: string,
+  isNFT?: boolean,
+  letter?: {
     symbol?: string;
-    currency?: string;
-    balance?: boolean;
-    hideValue?: boolean;
-    signs?: boolean;
+    size: number;
+    theme?: INativeListTokenFallbackTheme;
   },
-): Pick<IHistoryAmount, 'text' | 'textSegments'> {
-  if (options.hideValue) {
-    return {
-      text:
-        options.balance && options.symbol ? `**** ${options.symbol}` : '****',
-    };
-  }
-  if (!value || value === '-') return { text: '-' };
-  // Multi-asset summaries contain localized descriptions, not numeric values.
-  if (new BigNumber(value).isNaN()) return { text: value };
-  const rendered = numberFormatAsRenderText(value, {
-    formatter: options.balance ? 'balance' : 'value',
-    formatterOptions: {
-      tokenSymbol: options.symbol,
-      currency: options.currency,
-      showPlusMinusSigns: options.signs,
-    },
-  });
-  if (typeof rendered === 'string') return { text: rendered };
-  const textSegments = rendered.map<ValueTextSegment>((part) =>
-    typeof part === 'string'
-      ? { text: part }
-      : {
-          text: String(part.value),
-          ...(part.type === 'sub' ? { style: 'subscript' as const } : {}),
-        },
-  );
-  return { text: textSegments.map((part) => part.text).join(''), textSegments };
-}
-
-function tokenVisual(uri?: string, isNFT?: boolean): LeadingVisual {
+): LeadingVisual {
+  const fallbackIcon = {
+    name: isNFT ? 'ImageSquareWavesOutline' : 'CryptoCoinOutline',
+  };
   return {
     kind: 'token',
     ...(uri ? { image: { uri, width: 40, height: 40 } } : {}),
     shape: isNFT ? 'rounded' : 'circle',
-    fallbackIcon: {
-      name: isNFT ? 'ImageSquareWavesOutline' : 'CryptoCoinOutline',
-    },
+    ...(!isNFT && letter?.theme
+      ? getNativeListTokenFallback({
+          symbol: letter.symbol,
+          size: letter.size,
+          theme: letter.theme,
+          fallbackIcon,
+        })
+      : { fallbackIcon }),
   };
 }
 
@@ -128,12 +114,14 @@ function expandedAmounts({
   intl,
   currency,
   hideValue,
+  tokenFallbackTheme,
 }: {
   sends: IDecodedTxTransferInfo[];
   receives: IDecodedTxTransferInfo[];
   intl: IntlShape;
   currency: string;
   hideValue: boolean;
+  tokenFallbackTheme?: INativeListTokenFallbackTheme;
 }): IHistoryAmount[] {
   const transfers = [...sends, ...receives];
   const visibleCount =
@@ -159,7 +147,11 @@ function expandedAmounts({
           hideValue,
           signs: true,
         }),
-        leading: tokenVisual(transfer.icon, transfer.isNFT),
+        leading: tokenVisual(transfer.icon, transfer.isNFT, {
+          symbol: transfer.symbol,
+          size: 20,
+          theme: tokenFallbackTheme,
+        }),
         tone: receive ? 'positive' : 'primary',
         secondaryText: fiat
           ? formatHistoryNumber(fiat, { currency, hideValue }).text
@@ -184,6 +176,31 @@ function expandedAmounts({
   return result;
 }
 
+// Stacked rows send their second line (fiat, the sent side, the approved
+// amount) as a secondary-tone entry, which only Web draws at 14/20. The iOS and
+// Android renderers draw every entry as a 16/24 line plus a 2pt gap, which
+// makes the amounts 6pt taller than the title and description beside them.
+// There the second line goes in `secondaryText` instead, which they draw at
+// 14/20; Web hides `secondaryText` in stacked rows.
+function foldSecondaryAmount(amounts: IHistoryAmount[]): IHistoryAmount[] {
+  const [primary, secondary, ...rest] = amounts;
+  if (
+    !primary ||
+    secondary?.tone !== 'secondary' ||
+    secondary.leading ||
+    primary.secondaryText !== undefined ||
+    rest.length
+  )
+    return amounts;
+  return [
+    {
+      ...primary,
+      secondaryText: secondary.text,
+      secondaryTextSegments: secondary.textSegments,
+    },
+  ];
+}
+
 function buildHistoryActivityRowUnchecked({
   history,
   intl,
@@ -194,6 +211,7 @@ function buildHistoryActivityRowUnchecked({
   currency,
   isAllNetworks,
   networkBadge,
+  tokenFallbackTheme,
 }: {
   history: IAccountHistoryTx;
   intl: IntlShape;
@@ -204,6 +222,8 @@ function buildHistoryActivityRowUnchecked({
   currency: string;
   isAllNetworks?: boolean;
   networkBadge?: IHistoryNetworkBadge;
+  // Inverse colors for a token's letter fallback (web lists only).
+  tokenFallbackTheme?: INativeListTokenFallbackTheme;
 }): {
   row: ActivityRow & {
     amounts: IHistoryAmount[];
@@ -235,6 +255,7 @@ function buildHistoryActivityRowUnchecked({
       ? buildPrivateSendDisplaySends({
           decodedTx,
           sends: info.sends,
+          isIndexedHistory: history.isLocalCreated === false,
           networkLogoURI: decodedTx.networkLogoURI,
         })
       : info.sends;
@@ -289,6 +310,7 @@ function buildHistoryActivityRowUnchecked({
       leading = tokenVisual(
         info.sendNFTIcon || info.sendTokenIcon,
         !!info.sendNFTIcon,
+        { symbol: info.sendTokenSymbol, size: 40, theme: tokenFallbackTheme },
       );
     } else if (receiveOnly) {
       title = label(ETranslations.global_receive);
@@ -296,15 +318,26 @@ function buildHistoryActivityRowUnchecked({
       leading = tokenVisual(
         info.receiveNFTIcon || info.receiveTokenIcon,
         !!info.receiveNFTIcon,
+        {
+          symbol: info.receiveTokenSymbol,
+          size: 40,
+          theme: tokenFallbackTheme,
+        },
       );
     } else {
       leading = tokenVisual(
         info.sendNFTIcon || info.sendTokenIcon,
         !!(info.sendNFTIcon || info.receiveNFTIcon),
+        { symbol: info.sendTokenSymbol, size: 24, theme: tokenFallbackTheme },
       );
       secondaryLeading = tokenVisual(
         info.receiveNFTIcon || info.receiveTokenIcon,
         !!(info.sendNFTIcon || info.receiveNFTIcon),
+        {
+          symbol: info.receiveTokenSymbol,
+          size: 24,
+          theme: tokenFallbackTheme,
+        },
       );
     }
     if (tableLayout) {
@@ -337,7 +370,14 @@ function buildHistoryActivityRowUnchecked({
             },
           ];
       }
-      amounts = expandedAmounts({ sends, receives, intl, currency, hideValue });
+      amounts = expandedAmounts({
+        sends,
+        receives,
+        intl,
+        currency,
+        hideValue,
+        tokenFallbackTheme,
+      });
     } else {
       const makeChange = (
         transfers: IDecodedTxTransferInfo[],
@@ -403,8 +443,15 @@ function buildHistoryActivityRowUnchecked({
       decodedTx.status !== EDecodedTxStatus.Pending &&
       info.label &&
       !localWallet
-    )
-      title = info.label;
+    ) {
+      title =
+        formatIndexedHistoryTitle({
+          history,
+          action,
+          intl,
+          directionTitle: sendOnly || receiveOnly ? title : undefined,
+        }) ?? info.label;
+    }
     if (!info.label && decodedTx.actions[0]?.assetTransfer?.isInternalSwap)
       title = label(ETranslations.global_swap);
     else if (
@@ -414,27 +461,28 @@ function buildHistoryActivityRowUnchecked({
       title = decodedTx.actions[0].assetTransfer.internalStakingLabel ?? '';
   } else if (action.type === EDecodedTxActionType.TOKEN_APPROVE) {
     const info = getTxActionTokenApproveInfo(common);
-    const increase =
-      info.approveType === EApproveType.IncreaseAllowance ||
-      info.approveType === EApproveType.IncreaseApproval;
+    const {
+      increase,
+      revoke,
+      title: approvalTitle,
+    } = getHistoryApprovalDisplay(action.tokenApprove, intl);
     const unlimited =
       info.approveIsMax ||
       (increase && !new BigNumber(info.approveAmount).isFinite());
-    const revoke = !increase && new BigNumber(info.approveAmount).eq(0);
-    let approvalTitleKey = ETranslations.global_approve;
-    if (revoke) approvalTitleKey = ETranslations.global_revoke_approve;
-    else if (increase)
-      approvalTitleKey = ETranslations.approve_edit_increase_allowance;
-    title =
-      info.approveLabel ||
-      intl.formatMessage(
-        {
-          id: approvalTitleKey,
-        },
-        { symbol: info.approveSymbol },
-      );
+    const approvalLabel =
+      history.isLocalCreated === false &&
+      decodedTx.payload?.type === EOnChainHistoryTxType.Approve &&
+      decodedTx.payload.label === info.approveLabel
+        ? undefined
+        : info.approveLabel;
+    title = approvalLabel || approvalTitle;
     address = info.approveSpender;
-    leading = tokenVisual(info.approveIcon);
+    // Table rows draw the approval token as a 20px amount icon.
+    leading = tokenVisual(info.approveIcon, false, {
+      symbol: info.approveSymbol,
+      size: tableLayout ? 20 : 40,
+      theme: tokenFallbackTheme,
+    });
     icon = revoke ? 'ShieldCheckDoneOutline' : 'UnlockedOutline';
     let value: Pick<IHistoryAmount, 'text' | 'textSegments'>;
     if (unlimited) {
@@ -470,10 +518,12 @@ function buildHistoryActivityRowUnchecked({
   } else {
     const functionCall = action.functionCall;
     const unknown = action.unknownAction;
-    title = functionCall
-      ? (functionCall.functionName ?? '')
-      : unknown?.label ||
-        label(ETranslations.transaction__contract_interaction);
+    title =
+      formatIndexedHistoryTitle({ history, action, intl }) ??
+      (functionCall
+        ? (functionCall.functionName ?? '')
+        : unknown?.label ||
+          label(ETranslations.transaction__contract_interaction));
     address = functionCall ? (functionCall.to ?? '') : (unknown?.to ?? '');
     leading = {
       kind: 'token',
@@ -594,6 +644,7 @@ function buildHistoryActivityRowUnchecked({
   // and never reads it out of the string, so the boundary is kept here.
   const descriptionPrefix = timeText && shortAddress ? `${timeText} • ` : '';
   const description = `${descriptionPrefix}${shortAddress || timeText}`;
+  const nativeStacked = platformEnv.isNative && !tableLayout;
   return {
     address,
     descriptionPrefix,
@@ -604,7 +655,7 @@ function buildHistoryActivityRowUnchecked({
       secondaryLeading: tableLayout ? undefined : secondaryLeading,
       title,
       description,
-      amounts,
+      amounts: nativeStacked ? foldSecondaryAmount(amounts) : amounts,
       badges,
       presentation: tableLayout ? 'table' : 'stacked',
       opacity:
@@ -615,7 +666,10 @@ function buildHistoryActivityRowUnchecked({
       style: {
         container: TOKEN_ROW_CONTAINER_STYLE,
         horizontalPadding: 12,
-        verticalPadding: 12,
+        // Stacked iOS and Android rows match the Spot token rows (8 + 44 + 8
+        // = 60pt); native table rows (wide iPads) keep their 12. Web history
+        // rows pad themselves and ignore this.
+        verticalPadding: nativeStacked ? 8 : 12,
         lineGap: tableLayout ? 4 : 0,
         title: {
           fontSize: tableLayout ? 14 : 16,
@@ -624,6 +678,15 @@ function buildHistoryActivityRowUnchecked({
           lines: 1,
         },
         description: { fontSize: 14, lineHeight: 20, lines: 1 },
+        // Native renderers center glyphs only in lines given an explicit
+        // height. The title and description have one; without it the amounts
+        // sit about 2pt lower than the text beside them.
+        ...(nativeStacked
+          ? {
+              primaryAmount: { lineHeight: 24 },
+              secondaryAmount: { lineHeight: 20 },
+            }
+          : {}),
       },
     },
   };

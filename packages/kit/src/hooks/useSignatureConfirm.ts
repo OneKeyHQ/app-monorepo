@@ -1,28 +1,50 @@
 /* eslint-disable @typescript-eslint/no-shadow */
 import { useCallback } from 'react';
 
+import { StackActions } from '@react-navigation/native';
 import { isEmpty, noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
+import { isNativeTablet } from '@onekeyhq/components';
 import type {
   IEncodedTx,
   IUnsignedMessage,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
+import {
+  getDevSettingsNewConfirmLayout,
+  useDevSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
   IApproveInfo,
   ITransferInfo,
   ITransferPayload,
   IWrappedInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  InvalidLightningPaymentRequest,
+  OneKeyLocalError,
+} from '@onekeyhq/shared/src/errors';
+import { dismissKeyboardWithDelay } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalRoutes,
   EModalSignatureConfirmRoutes,
+  ERootRoutes,
 } from '@onekeyhq/shared/src/routes';
-import type { IPreSendActionContext } from '@onekeyhq/shared/src/routes';
+import type {
+  IModalSignatureConfirmParamList,
+  IPreSendActionContext,
+  ISignatureConfirmOpening,
+} from '@onekeyhq/shared/src/routes';
+import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
+import {
+  getLightningInvoiceNetwork,
+  normalizeLightningInput,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import type {
   IFeeInfoUnit,
@@ -37,6 +59,8 @@ import type {
 } from '@onekeyhq/shared/types/tx';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
+import { captureEarnWindowReturnOnSend } from '../views/Earn/earnWindowReturn';
+import { getWalletSendPreview } from '../views/SignatureConfirm/pageModel/signatureConfirmPageModel';
 
 import {
   requestTxConfirmation,
@@ -72,16 +96,22 @@ type IBuildUnsignedTxParams = {
     // The native amount a Max send carries once its fee is taken out here.
     nativeMaxSendAmount?: string;
     // The transactions as they are about to be signed.
-    unsignedTxs?: IUnsignedTxPro[];
+    unsignedTxs?: readonly IUnsignedTxPro[];
   }) => void | Promise<void>;
+  preserveBatchTxIds?: boolean;
   onBeforePreActions?: (
     context?: IPreSendActionContext,
   ) => void | Promise<void>;
+  onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
   reviewQuoteValidUntil?: number;
   isNavigationCurrent?: () => boolean;
   broadcastDeadline?: number;
   beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
   sameModal?: boolean;
+  // With sameModal, on a phone with the new layout: the confirmation floats over the form it is opened from and leaves
+  // with it once sent, as the wallet's own send does (isInternalTransfer), for a form whose request isn't one (a private
+  // send, a Lightning address). A form whose cancel answers a site must not: the sheet's ✕ goes back to the form.
+  floatsOverForm?: boolean;
   popStack?: boolean;
   transactionStep?: { step: number; total: number };
   prerequisites?: { isCurrent: () => boolean };
@@ -100,6 +130,62 @@ type IBuildUnsignedTxParams = {
   // Callers with scenarios not derivable from those flags (perps, dapp) must set it explicitly.
   gasAccountScenario?: IGasAccountScenario;
 };
+
+type ITxConfirmParams =
+  IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxConfirm];
+
+// How long a request that comes first waits for the sheet before it to be gone. The sheet takes 250 ms to slide down on
+// Android and leaves at once on iPhone.
+const OPENING_CLOSE_TIMEOUT_MS = 1000;
+
+// The sheet the wallet's own send opens on at once (S1.3): its page waits for the built request, which settles it once.
+function createConfirmOpening({
+  preview,
+  onLeftBuilt,
+}: {
+  preview: ISignatureConfirmOpening['preview'];
+  // The page was left with its request built but not yet taken over: nothing is sent.
+  onLeftBuilt: (built: ITxConfirmParams) => void;
+}) {
+  let resolveRequest: (built: ITxConfirmParams | undefined) => void = noop;
+  const request = new Promise<ITxConfirmParams | undefined>((resolve) => {
+    resolveRequest = resolve;
+  });
+  let resolveClosed: () => void = noop;
+  const closed = new Promise<void>((resolve) => {
+    resolveClosed = resolve;
+  });
+  let hasLeft = false;
+  let builtParams: ITxConfirmParams | undefined;
+  const opening: ISignatureConfirmOpening = {
+    preview,
+    request,
+    onLeave: () => {
+      hasLeft = true;
+      if (builtParams) {
+        onLeftBuilt(builtParams);
+      }
+    },
+    onClosed: () => resolveClosed(),
+  };
+  // Whether the page was still there to take it.
+  const settle = (built: ITxConfirmParams | undefined) => {
+    if (hasLeft) {
+      if (built) {
+        onLeftBuilt(built);
+      }
+      resolveRequest(undefined);
+      return false;
+    }
+    builtParams = built;
+    resolveRequest(built);
+    return true;
+  };
+  // A page that never got to the screen never leaves it either, so the wait for it ends on its own.
+  const waitClosed = () =>
+    Promise.race([closed, timerUtils.wait(OPENING_CLOSE_TIMEOUT_MS)]);
+  return { opening, settle, waitClosed };
+}
 
 function resolveGasAccountScenario(
   params: IBuildUnsignedTxParams,
@@ -149,11 +235,56 @@ type IUseSignatureConfirmResult = {
   normalizeTxConfirm: INavigationToTxConfirm;
 };
 
+// A confirmation the wallet opens itself gets a sheet of its own, as a site's request does
+// (navigateModalFromBackground). Navigating to the sheet's route would reuse a sheet already on top (a site's request
+// that arrived while this one was built, or the wallet's last one still sliding away) and put this request in its place.
+export function pushOwnConfirmSheet(
+  navigation: Pick<ReturnType<typeof useAppNavigation>, 'dispatch'>,
+  params: object,
+) {
+  navigation.dispatch(StackActions.push(ERootRoutes.ConfirmSheet, params));
+}
+
+// iPhone floats the new confirm page in its own sheet and Android phones attach one to the bottom. Tablets keep the
+// modal. The page from before the redesign, which a developer can switch back to, keeps the modal everywhere.
+export function useIsConfirmSheetEnabled() {
+  const [devSettings] = useDevSettingsPersistAtom();
+  return (
+    Boolean(
+      (platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad) ||
+      (platformEnv.isNativeAndroid && !isNativeTablet()),
+    ) && getDevSettingsNewConfirmLayout(devSettings)
+  );
+}
+
+type ISignatureConfirmModalParams = {
+  screen: keyof IModalSignatureConfirmParamList;
+  params?: IModalSignatureConfirmParamList[keyof IModalSignatureConfirmParamList];
+};
+
+// For a confirmation opened on its own, over the page it comes from: in the confirm sheet on a phone, as every
+// confirmation is there; a modal elsewhere.
+export function usePushSignatureConfirmModal() {
+  const navigation = useAppNavigation();
+  const isConfirmSheetEnabled = useIsConfirmSheetEnabled();
+  return useCallback(
+    (params: ISignatureConfirmModalParams) => {
+      if (isConfirmSheetEnabled) {
+        navigation.pushConfirmSheet(EModalRoutes.SignatureConfirmModal, params);
+      } else {
+        navigation.pushModal(EModalRoutes.SignatureConfirmModal, params);
+      }
+    },
+    [isConfirmSheetEnabled, navigation],
+  );
+}
+
 function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
   const { accountId, networkId } = params;
 
   const navigation = useAppNavigation();
   const intl = useIntl();
+  const isConfirmSheetEnabled = useIsConfirmSheetEnabled();
 
   const normalizeTxConfirm: INavigationToTxConfirm = useCallback(
     async function confirm(
@@ -162,17 +293,20 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
     ) {
       const {
         sameModal,
+        floatsOverForm: floatsOverOtherForm,
         popStack,
         transactionStep,
         prerequisites,
-        onSuccess,
-        onLateBroadcastAccepted,
+        onSuccess: onSuccessBase,
+        onLateBroadcastAccepted: onLateBroadcastAcceptedBase,
         onFail,
         onConfirmationFail,
         onSafePreSendFail,
         onCancel,
         onBeforeSend,
+        preserveBatchTxIds,
         onBeforePreActions,
+        onPreActionsLifecycle,
         reviewQuoteValidUntil,
         isNavigationCurrent,
         broadcastDeadline,
@@ -193,6 +327,79 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
       let transferPayload = transferPayloadBase;
       if (isNavigationCurrent && !isNavigationCurrent()) {
         return;
+      }
+      const markEarnSent =
+        stakingInfo && !signOnly
+          ? captureEarnWindowReturnOnSend(stakingInfo.label, {
+              accountId,
+              networkId,
+            })
+          : undefined;
+      const onSuccess: typeof onSuccessBase = markEarnSent
+        ? (data) => {
+            markEarnSent();
+            onSuccessBase?.(data);
+          }
+        : onSuccessBase;
+      const onLateBroadcastAccepted: typeof onLateBroadcastAcceptedBase =
+        markEarnSent
+          ? (fact) => {
+              if (
+                fact.accountId === accountId &&
+                fact.networkId === networkId &&
+                fact.txid
+              ) {
+                markEarnSent();
+              }
+              return onLateBroadcastAcceptedBase?.(fact);
+            }
+          : onLateBroadcastAcceptedBase;
+      const floatsOverForm = Boolean(
+        sameModal &&
+        isConfirmSheetEnabled &&
+        (params.isInternalTransfer || floatsOverOtherForm),
+      );
+      // The wallet's own send of a token opens its sheet at once, on what its form knew, while the request is built
+      // (S1.3).
+      const preview =
+        floatsOverForm &&
+        !params.isInternalSwap &&
+        !approvesInfo?.length &&
+        (unsignedTxsFromParams?.length ?? 1) === 1
+          ? getWalletSendPreview({
+              transferPayload: transferPayloadBase,
+              transferInfo: transfersInfo?.[0],
+            })
+          : undefined;
+      let settleOpening:
+        | ((confirmParams: ITxConfirmParams | undefined) => boolean)
+        | undefined;
+      let waitOpeningClosed: (() => Promise<unknown>) | undefined;
+      if (preview) {
+        // The form stays on screen under the sheet, and so would its keyboard.
+        await dismissKeyboardWithDelay();
+        const { opening, settle, waitClosed } = createConfirmOpening({
+          preview,
+          onLeftBuilt: (built) => {
+            void backgroundApiProxy.serviceSend
+              .releaseUnsignedTxs({
+                networkId,
+                accountId,
+                unsignedTxs: built.unsignedTxs,
+              })
+              .catch(noop);
+            onCancel?.();
+          },
+        });
+        settleOpening = settle;
+        waitOpeningClosed = waitClosed;
+        pushOwnConfirmSheet(navigation, {
+          screen: EModalRoutes.SignatureConfirmModal,
+          params: {
+            screen: EModalSignatureConfirmRoutes.TxConfirm,
+            params: { accountId, networkId, unsignedTxs: [], opening },
+          },
+        });
       }
       try {
         let unsignedTxs: IUnsignedTxPro[] = [];
@@ -287,6 +494,16 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
               key: ETranslations.tx_confirm_waiting__desc,
             });
           }
+          // Another request comes first: the sheet this one opened on closes, and each opens one of its own. Left
+          // meanwhile, neither does.
+          if (settleOpening && !settleOpening(undefined)) {
+            onCancel?.();
+            return;
+          }
+          // The request that comes first opens in the form's own modal, under the sheet. Opened while the sheet is still
+          // sliding down (Android), it would take the focus back to the modal and the stack would drop the sheet
+          // mid-way; so it opens once the sheet has gone.
+          await waitOpeningClosed?.();
           const isCurrent =
             prerequisites?.isCurrent ?? isNavigationCurrent ?? (() => true);
           const { unsignedTx: prerequisite, pendingTxid } =
@@ -365,61 +582,71 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         }
 
         if (isNavigationCurrent && !isNavigationCurrent()) {
+          settleOpening?.(undefined);
           return;
         }
         const gasAccountScenario = resolveGasAccountScenario(params);
+        const confirmParams = {
+          accountId,
+          networkId,
+          unsignedTxs,
+          onSuccess,
+          onLateBroadcastAccepted,
+          onFail: onConfirmationFail ?? onFail,
+          onSafePreSendFail,
+          onCancel,
+          onBeforeSend,
+          preserveBatchTxIds,
+          onBeforePreActions,
+          onPreActionsLifecycle,
+          reviewQuoteValidUntil,
+          broadcastDeadline,
+          beforeBroadcastAction,
+          transferPayload,
+          signOnly,
+          useFeeInTx,
+          feeInfoEditable,
+          gasAccountScenario,
+          ...(popStack !== undefined ? { popStack } : {}),
+          ...(transactionStep ? { transactionStep } : {}),
+        };
 
-        if (sameModal) {
-          navigation.push(target, {
-            accountId,
-            networkId,
-            unsignedTxs,
-            onSuccess,
-            onLateBroadcastAccepted,
-            onFail: onConfirmationFail ?? onFail,
-            onSafePreSendFail,
-            onCancel,
-            onBeforeSend,
-            onBeforePreActions,
-            reviewQuoteValidUntil,
-            broadcastDeadline,
-            beforeBroadcastAction,
-            transferPayload,
-            signOnly,
-            useFeeInTx,
-            feeInfoEditable,
-            gasAccountScenario,
-            ...(popStack !== undefined ? { popStack } : {}),
-            ...(transactionStep ? { transactionStep } : {}),
+        // The wallet's own send floats over its form instead of taking its place (T1.3), several requests at once in
+        // today's list.
+        if (settleOpening) {
+          settleOpening({ ...confirmParams, isOverSendForm: true });
+        } else if (floatsOverForm) {
+          // The form stays on screen under the sheet, and so would its keyboard.
+          await dismissKeyboardWithDelay();
+          // Left while the keyboard went away (another stake picked, the page closed): nothing opens.
+          if (isNavigationCurrent && !isNavigationCurrent()) return;
+          pushOwnConfirmSheet(navigation, {
+            screen: EModalRoutes.SignatureConfirmModal,
+            params: {
+              screen: target,
+              params: { ...confirmParams, isOverSendForm: true },
+            },
+          });
+        } else if (sameModal) {
+          navigation.push(target, confirmParams);
+        } else if (isConfirmSheetEnabled) {
+          // On a phone every other confirmation floats too, over the page it is opened from (an Earn page, a swap), that
+          // page's keyboard put away first.
+          await dismissKeyboardWithDelay();
+          if (isNavigationCurrent && !isNavigationCurrent()) return;
+          navigation.pushConfirmSheet(EModalRoutes.SignatureConfirmModal, {
+            screen: target,
+            params: confirmParams,
           });
         } else {
           navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
             screen: target,
-            params: {
-              accountId,
-              networkId,
-              unsignedTxs,
-              onSuccess,
-              onLateBroadcastAccepted,
-              onFail: onConfirmationFail ?? onFail,
-              onSafePreSendFail,
-              onCancel,
-              onBeforeSend,
-              onBeforePreActions,
-              reviewQuoteValidUntil,
-              broadcastDeadline,
-              beforeBroadcastAction,
-              transferPayload,
-              signOnly,
-              useFeeInTx,
-              feeInfoEditable,
-              gasAccountScenario,
-              ...(popStack !== undefined ? { popStack } : {}),
-              ...(transactionStep ? { transactionStep } : {}),
-            },
+            params: confirmParams,
           });
         }
       } catch (e: any) {
+        // The sheet the request opened on closes; the error shows on the form as before.
+        settleOpening?.(undefined);
         if (onFail) {
           onFail(e);
         } else {
@@ -427,80 +654,27 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         }
       }
     },
-    [accountId, navigation, networkId],
+    [accountId, isConfirmSheetEnabled, navigation, networkId],
   );
 
   const lightningSignatureConfirm: INavigationToTxConfirm = useCallback(
     async (params: IBuildUnsignedTxParams) => {
-      const { onSuccess, onFail, onConfirmationFail, onCancel } = params;
-
-      const { transfersInfo } = params;
+      const { onFail, transfersInfo } = params;
       if (!transfersInfo?.length || transfersInfo?.length > 1) {
         throw new OneKeyLocalError(
           'Only one transfer is supported for lightning send',
         );
       }
-      const [transferInfo] = transfersInfo;
-      const { to: toVal } = transferInfo;
-
-      try {
-        const lnurlDetails =
-          await backgroundApiProxy.serviceLightning.findAndValidateLnurl({
-            toVal,
-            networkId,
-          });
-
-        if (lnurlDetails) {
-          switch (lnurlDetails.tag) {
-            case 'login':
-              navigation.push(EModalSignatureConfirmRoutes.LnurlAuth, {
-                networkId,
-                accountId,
-                lnurlDetails,
-                isSendFlow: true,
-              });
-              break;
-            case 'payRequest':
-              navigation.push(EModalSignatureConfirmRoutes.LnurlPayRequest, {
-                networkId,
-                accountId,
-                transfersInfo,
-                lnurlDetails,
-                onSuccess,
-                onFail: onConfirmationFail ?? onFail,
-                onCancel,
-                isSendFlow: true,
-              });
-              break;
-            case 'withdrawRequest':
-              navigation.push(EModalSignatureConfirmRoutes.LnurlWithdraw, {
-                networkId,
-                accountId,
-                lnurlDetails,
-                onSuccess,
-                onFail: onConfirmationFail ?? onFail,
-                onCancel,
-                isSendFlow: true,
-              });
-              break;
-            default:
-              throw new OneKeyLocalError('Unsupported LNURL tag');
-          }
-          return;
-        }
-      } catch (e: any) {
-        console.log('lightningSendConfirm error: ', e);
-        if (onFail) {
-          onFail(e);
-        } else {
-          throw e;
-        }
+      const invoice = normalizeLightningInput(transfersInfo[0].to);
+      if (!getLightningInvoiceNetwork(invoice)) {
+        const error = new InvalidLightningPaymentRequest();
+        if (!onFail) throw error;
+        onFail(error);
+        return;
       }
-
-      // send invoice
       await normalizeTxConfirm(params);
     },
-    [accountId, navigation, networkId, normalizeTxConfirm],
+    [normalizeTxConfirm],
   );
 
   const navigationToTxConfirm: INavigationToTxConfirm = useCallback(
@@ -544,7 +718,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           onCancel,
         });
       } else {
-        navigation.pushModal(EModalRoutes.SignatureConfirmModal, {
+        const modalParams = {
           screen: target,
           params: {
             accountId,
@@ -558,10 +732,21 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
             onFail,
             onCancel,
           },
-        });
+        };
+        if (isConfirmSheetEnabled) {
+          // A message the wallet asks for floats as a site's does (T1.14), over the page it is asked from.
+          void dismissKeyboardWithDelay().then(() =>
+            navigation.pushConfirmSheet(
+              EModalRoutes.SignatureConfirmModal,
+              modalParams,
+            ),
+          );
+        } else {
+          navigation.pushModal(EModalRoutes.SignatureConfirmModal, modalParams);
+        }
       }
     },
-    [navigation],
+    [isConfirmSheetEnabled, navigation],
   );
 
   // Promise-based version of navigationToMessageConfirm

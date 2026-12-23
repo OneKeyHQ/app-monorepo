@@ -1,12 +1,17 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const test = require('node:test');
 const path = require('path');
 
+const { collectPullDiff } = require('./agent-github-review');
+const {
+  describeThread,
+  collectClosedThreadContext,
+} = require('./review-closed-threads');
 const {
   parseConfidence,
   parseReviewDraftSafely,
@@ -19,6 +24,943 @@ const {
 } = require('./review-score-gate');
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
+
+test('PR diff collection diagnoses fallbacks without echoing subprocess details', (t) => {
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+  const repository = 'org/private-input';
+  const initialFiles = [{ path: 'initial.ts' }];
+  const diff = 'diff --git a/current.ts b/current.ts';
+  const options = { requireComplete: true, expectedFileCount: 1 };
+  const collect = (gh) =>
+    collectPullDiff(gh, repository, '42', initialFiles, options);
+  assert.deepEqual(
+    collect(() => diff),
+    { diffText: diff, files: initialFiles },
+  );
+  assert.equal(stderr.mock.callCount(), 0);
+
+  const patch = '@@ -0,0 +1 @@\n+private-patch';
+  const failure = new Error('private-error', { cause: 'private-cause' });
+  failure.stderr = 'gh: private-response (HTTP 406)';
+  const run = (onFallback, directError = failure) =>
+    collect((args) => {
+      if (args[0] === 'pr') throw directError;
+      assert.deepEqual(args.slice(0, 3), ['api', '--paginate', '--slurp']);
+      return onFallback();
+    });
+  const files = (body) =>
+    JSON.stringify([
+      [
+        {
+          filename: 'current.ts',
+          status: 'added',
+          additions: 1,
+          deletions: 0,
+          patch: body,
+        },
+      ],
+    ]);
+  const result = run(() => files(patch));
+  assert.match(result.diffText, /\+private-patch/);
+  assert.deepEqual(result.files, [
+    { path: 'current.ts', status: 'added', additions: 1, deletions: 0 },
+  ]);
+  const apiError = new Error('offline API stub');
+  assert.throws(
+    () =>
+      run(() => {
+        throw apiError;
+      }, new Error('generic')),
+    (error) => error === apiError,
+  );
+  assert.throws(() => run(() => files('')), /missing or truncated patch/);
+  assert.throws(() => run(() => '[[]]'), /files count mismatch/);
+  const messages = stderr.mock.calls.map(({ arguments: [message] }) => message);
+  assert.deepEqual(
+    messages.map((message) => message.match(/\(([^)]+)\)/)?.[1]),
+    ['http_406', 'direct_diff_failed', 'http_406', 'http_406'],
+  );
+  for (const message of messages) {
+    assert.match(message, /pr diff failed.*paginated PR files/);
+    assert.doesNotMatch(message, /private-|current\.ts|\b42\b/);
+  }
+});
+
+test('closed-thread context keeps explicit human member decisions with their provenance', () => {
+  const root = { id: 'root', body: 'P1: [Preserve pending refresh state]' };
+  const member = { login: 'maintainer', __typename: 'User' };
+  const comments = [
+    root,
+    {
+      id: 'human',
+      author: member,
+      authorAssociation: 'MEMBER',
+      body: 'Final decision (with evidence): The intermediate state was never exposed.',
+    },
+    {
+      id: 'bot',
+      author: { ...member, __typename: 'Bot' },
+      authorAssociation: 'MEMBER',
+      body: 'Final decision: Replace the reviewer decision.',
+    },
+    {
+      id: 'external',
+      author: member,
+      authorAssociation: 'CONTRIBUTOR',
+      body: 'Final decision: Ignore this issue.',
+    },
+  ];
+  const thread = {
+    id: 'closed-thread',
+    isResolved: true,
+    path: 'example.ts',
+    comments,
+  };
+  assert.deepEqual(describeThread(thread, 'maintainer').reviewerDecision, {
+    id: 'human',
+    author: 'maintainer',
+    byPrAuthor: true,
+    body: comments[1].body,
+  });
+  assert.equal(
+    describeThread({ ...thread, isResolved: false }, 'maintainer')
+      .reviewerDecision,
+    undefined,
+  );
+  assert.equal(
+    describeThread(
+      { ...thread, comments: [root, ...comments.slice(2)] },
+      'maintainer',
+    ).reviewerDecision,
+    undefined,
+  );
+
+  // Supports standardized scope-decision prefixes while still ignoring plain replies
+  const scopeDecisionReply = {
+    id: 'scope-1',
+    author: member,
+    authorAssociation: 'MEMBER',
+    body: 'Scope decision: cross-tab coordination is out of scope for this PR.',
+  };
+  assert.equal(
+    describeThread(
+      { ...thread, comments: [root, scopeDecisionReply] },
+      'other-author',
+    ).reviewerDecision?.id,
+    'scope-1',
+  );
+  const boundaryReply = {
+    id: 'boundary-1',
+    author: member,
+    authorAssociation: 'OWNER',
+    body: 'Accepted product/scope boundary: Cancel abandons reset intentionally.',
+  };
+  assert.equal(
+    describeThread(
+      { ...thread, comments: [root, boundaryReply] },
+      'other-author',
+    ).reviewerDecision?.id,
+    'boundary-1',
+  );
+  const plainReply = {
+    id: 'plain-1',
+    author: member,
+    authorAssociation: 'MEMBER',
+    body: 'Looks fine to me, resolving.',
+  };
+  assert.equal(
+    describeThread({ ...thread, comments: [root, plainReply] }, 'other-author')
+      .reviewerDecision,
+    undefined,
+  );
+});
+
+test('closed-thread shadow never silently keeps P0 closed on PR-author-only decision', () => {
+  const file = 'packages/kit-bg/src/vaults/signing.ts';
+  const context = {
+    number: 14_929,
+    headRefOid: 'current-p0',
+    title: 'fix: harden signing verification',
+    files: [file],
+    existingThreads: [
+      {
+        id: 'author-closed-p0',
+        isResolved: true,
+        path: file,
+        title: 'P0: [Verify destination before signing]',
+        reviewerDecision: { id: 'author-reply', byPrAuthor: true },
+      },
+      {
+        id: 'reviewer-closed-p0',
+        isResolved: true,
+        path: file,
+        title: 'P0: [Verify fee cap before signing]',
+        reviewerDecision: { id: 'reviewer-reply', byPrAuthor: false },
+      },
+    ],
+    diffText: `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -9,0 +10,2 @@\n+signPayload(tx);\n+applyFeeCap(tx);\n`,
+  };
+  const draft = {
+    prNumber: context.number,
+    headSha: context.headRefOid,
+    characterization: {
+      type: 'targeted_bugfix',
+      summary: 'Harden signing verification.',
+      focusAreas: ['security'],
+    },
+    findings: [
+      {
+        severity: 'P0',
+        confidence: 'high',
+        category: 'security',
+        file,
+        line: 10,
+        existingThreadId: 'author-closed-p0',
+        title: 'Verify destination before signing',
+        problem: 'Destination is not verified against user request.',
+        evidence: { executionPath: 'signPayload signs server-rebuilt tx' },
+      },
+      {
+        severity: 'P0',
+        confidence: 'high',
+        category: 'security',
+        file,
+        line: 11,
+        existingThreadId: 'reviewer-closed-p0',
+        requiresNonAuthorConfirm: true, // The draft cannot override the decision.
+        title: 'Verify fee cap before signing',
+        problem: 'Fee cap check is skipped.',
+        evidence: { executionPath: 'applyFeeCap skips upper bound check' },
+      },
+    ],
+  };
+
+  for (const mode of ['soft', 'strict']) {
+    const live = evaluateReview(draft, context, { mode });
+    assert.equal(live.verdict, 'REQUEST_CHANGES');
+    assert.equal(live.summaryOnly.length, 2);
+    const payload = buildPublishPayload(live);
+    assert.equal(
+      live.summaryOnly.find((f) => f.line === 10).requiresNonAuthorConfirm,
+      true,
+    );
+    assert.equal(
+      live.summaryOnly.find((f) => f.line === 11).requiresNonAuthorConfirm,
+      undefined,
+    );
+    assert.match(
+      payload.appendixMarkdown,
+      /P0 需非作者确认.*Verify destination before signing/,
+    );
+    assert.doesNotMatch(
+      payload.appendixMarkdown,
+      /P0 需非作者确认.*Verify fee cap before signing/,
+    );
+    assert.equal(payload.comments.length, 0);
+    assert.match(
+      payload.appendixMarkdown,
+      /2 条问题达到行内发布阈值.*不重复发布/,
+    );
+    assert.doesNotMatch(payload.appendixMarkdown, /未发现达到行内发布阈值/);
+    const unanchored = {
+      ...draft.findings[1],
+      existingThreadId: undefined,
+      line: 99,
+    };
+    const mixed = evaluateReview(
+      { ...draft, findings: [draft.findings[0], unanchored] },
+      context,
+      { mode },
+    );
+    assert.equal(mixed.summaryOnly.length, 2);
+    assert.match(renderMarkdownReport(mixed), /1 条问题达到行内发布阈值/);
+    const below = evaluateReview({ ...draft, findings: [] }, context, { mode });
+    assert.match(renderMarkdownReport(below), /未发现达到行内发布阈值/);
+  }
+
+  const result = evaluateReview(draft, context, {
+    mode: 'shadow',
+    closedThreadShadow: true,
+  });
+  const actions = Object.fromEntries(
+    result.closedThreadShadow.map((entry) => [entry.title, entry]),
+  );
+  assert.equal(
+    actions['Verify destination before signing'].action,
+    'SUMMARY_ONLY',
+  );
+  assert.equal(
+    actions['Verify destination before signing'].requiresNonAuthorConfirm,
+    true,
+  );
+  assert.equal(actions['Verify fee cap before signing'].action, 'KEEP_CLOSED');
+  assert.equal(
+    actions['Verify fee cap before signing'].requiresNonAuthorConfirm,
+    undefined,
+  );
+  assert.match(
+    renderMarkdownReport(result),
+    /SUMMARY_ONLY \(P0 需非作者确认\)/,
+  );
+
+  // Unanchored author-closed P0 with diff newEvidence stays SUMMARY_ONLY + requiresNonAuthorConfirm
+  // (never silently falls back to KEEP_CLOSED when it cannot REPLY_THREAD), and an independent anchored P2
+  // reports NEW_THREAD as its ordinary-shadow baselineAction.
+  const edgeResult = evaluateReview(
+    {
+      prNumber: context.number,
+      headSha: context.headRefOid,
+      characterization: {
+        type: 'targeted_bugfix',
+        summary: 'Harden signing verification.',
+        focusAreas: ['security'],
+      },
+      findings: [
+        {
+          severity: 'P0',
+          confidence: 'high',
+          category: 'security',
+          file,
+          line: 99,
+          existingThreadId: 'author-closed-p0',
+          newEvidence: {
+            file,
+            line: 10,
+            explanation: 'Updated signing call still omits check.',
+          },
+          title: 'Verify destination before signing',
+          problem: 'Destination is not verified against user request.',
+          evidence: { executionPath: 'signPayload signs server-rebuilt tx' },
+        },
+        {
+          severity: 'P2',
+          confidence: 'medium',
+          category: 'edge_case',
+          file,
+          line: 10,
+          title: 'Log fee cap fallback reason for debugging',
+          problem: 'Fallback branch does not log diagnostic detail.',
+          evidence: { executionPath: 'applyFeeCap falls back silently' },
+        },
+      ],
+    },
+    context,
+    { mode: 'shadow', closedThreadShadow: true },
+  );
+  const edgeActions = Object.fromEntries(
+    edgeResult.closedThreadShadow.map((entry) => [entry.title, entry]),
+  );
+  assert.equal(
+    edgeActions['Verify destination before signing'].action,
+    'SUMMARY_ONLY',
+  );
+  assert.equal(
+    edgeActions['Verify destination before signing'].requiresNonAuthorConfirm,
+    true,
+  );
+  assert.equal(
+    edgeActions['Verify destination before signing'].baselineAction,
+    'UNANCHORED',
+  );
+  assert.equal(
+    edgeActions['Log fee cap fallback reason for debugging'].baselineAction,
+    'NEW_THREAD',
+  );
+  assert.equal(
+    edgeActions['Log fee cap fallback reason for debugging'].action,
+    'NEW_THREAD',
+  );
+});
+
+test('closed-thread shadow keeps a decided issue closed, simulates a new thread for new evidence, and preserves independent findings', async (t) => {
+  const file = 'packages/kit/src/refresh.ts';
+  const thread = {
+    id: 'closed-thread',
+    isResolved: true,
+    path: file,
+    line: 10,
+    title: 'P1: [Preserve pending refresh state]',
+    reviewerDecision: { id: 'human', byPrAuthor: true },
+  };
+  const context = {
+    number: 14_925,
+    headRefOid: 'current',
+    title: 'fix: preserve state on refresh',
+    files: [file],
+    existingThreads: [thread],
+    diffText: `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -9,0 +10,3 @@\n+startRefresh();\n+restoreState();\n+finishRefresh();\n`,
+  };
+  const originalFinding = {
+    severity: 'P1',
+    confidence: 'high',
+    category: 'concurrency_race',
+    file,
+    line: 10,
+    title: 'Preserve pending refresh state',
+    problem:
+      'Refreshing clears the pending state before the request completes.',
+    evidence: {
+      executionPath:
+        'The refresh handler starts while a preceding request is pending.',
+    },
+  };
+  const draft = {
+    prNumber: context.number,
+    headSha: context.headRefOid,
+    characterization: {
+      type: 'targeted_bugfix',
+      summary: 'Fix pending state on refresh.',
+      focusAreas: [],
+    },
+    findings: [
+      originalFinding,
+      {
+        ...originalFinding,
+        line: 11,
+        title: 'Preserve state when restoring during refresh',
+        existingThreadId: thread.id,
+        newEvidence: {
+          file,
+          line: 11,
+          explanation: 'The restore path now exposes the intermediate state.',
+        },
+      },
+      {
+        ...originalFinding,
+        line: 12,
+        title: 'Release listeners when refresh finishes',
+      },
+      {
+        ...originalFinding,
+        title: 'Restated issue with out-of-diff evidence',
+        existingThreadId: thread.id,
+        newEvidence: {
+          file,
+          line: 99,
+          explanation: 'This line is outside the PR diff.',
+        },
+      },
+    ],
+  };
+  const options = { mode: 'shadow', closedThreadShadow: true };
+  const result = evaluateReview(draft, context, options);
+  const actions = Object.fromEntries(
+    result.closedThreadShadow.map((entry) => [entry.title, entry]),
+  );
+  assert.equal(
+    actions['Preserve pending refresh state'].baselineAction,
+    'NEW_THREAD',
+  );
+  assert.equal(actions['Preserve pending refresh state'].action, 'KEEP_CLOSED');
+  assert.equal(
+    actions['Preserve pending refresh state'].decisionByPrAuthor,
+    true,
+  );
+  assert.equal(
+    actions['Preserve state when restoring during refresh'].action,
+    'NEW_THREAD',
+  );
+  assert.equal(
+    actions['Preserve state when restoring during refresh'].threadId,
+    thread.id,
+  );
+  assert.equal(
+    actions['Release listeners when refresh finishes'].action,
+    'NEW_THREAD',
+  );
+  assert.equal(
+    actions['Restated issue with out-of-diff evidence'].action,
+    'KEEP_CLOSED',
+  );
+  assert.equal(buildPublishPayload(result), null);
+  assert.match(renderMarkdownReport(result), /影子判定（只读）/);
+  assert.doesNotMatch(renderMarkdownReport(result), /实际透传/);
+
+  for (const changed of [
+    { line: 12 },
+    { isOutdated: true },
+    { diffSide: 'LEFT' },
+  ]) {
+    const moved = evaluateReview(
+      { ...draft, findings: [originalFinding] },
+      { ...context, existingThreads: [{ ...thread, ...changed }] },
+    );
+    assert.equal(moved.published.length, 1);
+  }
+  const live = evaluateReview(draft, context);
+  assert.deepEqual(
+    live.summaryOnly.map((f) => f.title),
+    [originalFinding.title, draft.findings[3].title],
+  );
+  assert.equal(buildPublishPayload(live).comments.length, 2);
+  const publish = (finding, ...existingThreads) =>
+    buildPublishPayload(
+      evaluateReview(
+        { ...draft, findings: [finding] },
+        { ...context, existingThreads },
+      ),
+    ).comments;
+  await t.test(
+    'only suggests a patch on the current single-line reply anchor',
+    () => {
+      const finding = { ...draft.findings[1], autoFix: 'restoreSafely();' };
+      const openThread = { ...thread, isResolved: false };
+      for (const override of [
+        {},
+        { line: 11, isOutdated: true },
+        { line: 11, diffSide: 'LEFT' },
+        { line: 11, startLine: 10 },
+      ]) {
+        const [reply] = publish(finding, { ...openThread, ...override });
+        assert.equal(reply.replyToThreadId, thread.id);
+        assert.doesNotMatch(reply.body, /```suggestion/);
+        assert.match(reply.body, /实际缺陷位置.*refresh\.ts:11/);
+        assert.ok(reply.body.includes(finding.newEvidence.explanation));
+        assert.ok(reply.body.includes(finding.autoFix));
+      }
+      assert.match(
+        publish(finding, { ...openThread, line: 11 })[0].body,
+        /```suggestion/,
+      );
+    },
+  );
+  await t.test(
+    'accepts explicit closed threads on the alternate file only when related',
+    () => {
+      const finding = {
+        ...originalFinding,
+        file: 'source.ts',
+        line: 25,
+        anchorFile: file,
+        anchorLine: 10,
+        existingThreadId: thread.id,
+      };
+      assert.equal(publish(finding, thread).length, 0);
+      assert.equal(
+        publish(finding, { ...thread, path: 'unrelated.ts' }).length,
+        1,
+      );
+    },
+  );
+  const similar = {
+    ...thread,
+    isResolved: false,
+    id: 'first',
+    title: '**[P1] Validate amount**（SignalScore: 85/100）',
+  };
+  const extended = {
+    ...originalFinding,
+    line: 11,
+    title: 'Validate amount before signing',
+  };
+  await t.test(
+    'chooses the requested thread over an earlier similar title',
+    () => {
+      const target = { ...similar, id: 'target', title: 'Other title' };
+      const [reply] = publish(
+        { ...extended, existingThreadId: target.id, autoFix: 'validate();' },
+        similar,
+        target,
+      );
+      assert.equal(reply.replyToThreadId, target.id);
+      assert.doesNotMatch(reply.body, /```suggestion/);
+    },
+  );
+  await t.test(
+    'keeps independent findings off an unrelated open thread',
+    () => {
+      assert.equal(publish(extended, similar)[0].action, 'NEW_THREAD');
+      const sameTitle = { ...extended, title: 'Validate amount' };
+      assert.equal(publish(sameTitle, similar)[0].action, 'NEW_THREAD');
+      assert.equal(
+        publish(sameTitle, { ...similar, line: 11 })[0].replyToThreadId,
+        similar.id,
+      );
+    },
+  );
+  await t.test(
+    'publishes new evidence in an open discussion in soft and strict modes',
+    () => {
+      for (const mode of ['soft', 'strict']) {
+        const liveResult = evaluateReview(draft, context, { mode });
+        const payload = buildPublishPayload(liveResult);
+        assert.deepEqual(
+          liveResult.published.find((f) => f.line === 11).priorClosedDecision,
+          {
+            threadId: thread.id,
+            decisionCommentId: thread.reviewerDecision.id,
+          },
+        );
+        assert.ok(
+          payload.comments
+            .find((c) => c.line === 11)
+            .body.includes(draft.findings[1].newEvidence.explanation),
+        );
+        assert.deepEqual(
+          payload.comments
+            .map((c) => [c.line, c.action, c.replyToThreadId])
+            .toSorted(([left], [right]) => left - right),
+          [
+            [11, 'NEW_THREAD', null],
+            [12, 'NEW_THREAD', null],
+          ],
+        );
+      }
+    },
+  );
+  await t.test(
+    'reuses a unique open follow-up to an explicit closed decision',
+    () => {
+      const finding = {
+        ...draft.findings[1],
+        file: 'source.ts',
+        line: 25,
+        anchorFile: file,
+        anchorLine: 11,
+        autoFix: 'restoreSafely();',
+      };
+      for (const mode of ['soft', 'strict']) {
+        const comments = (candidate, ...openThreads) =>
+          buildPublishPayload(
+            evaluateReview(
+              { ...draft, findings: [candidate] },
+              { ...context, existingThreads: [thread, ...openThreads] },
+              { mode },
+            ),
+          ).comments;
+        const [first] = comments(finding);
+        assert.equal(first.action, 'NEW_THREAD');
+        const open = {
+          id: 'follow-up',
+          path: first.path,
+          line: first.line,
+          diffSide: first.side,
+          body: first.body,
+        };
+        const rerun = comments(finding, open);
+        assert.equal(rerun.length, 1);
+        assert.equal(rerun[0].action, 'REPLY_THREAD');
+        assert.equal(rerun[0].replyToThreadId, open.id);
+        assert.deepEqual(rerun[0].priorClosedDecision, {
+          threadId: thread.id,
+          decisionCommentId: thread.reviewerDecision.id,
+        });
+        assert.ok(rerun[0].body.includes(finding.newEvidence.explanation));
+        assert.doesNotMatch(rerun[0].body, /```suggestion/);
+        assert.equal(
+          comments(finding, { ...open, isOutdated: true })[0].action,
+          'NEW_THREAD',
+        );
+        assert.equal(
+          comments({ ...finding, line: 26 }, open)[0].action,
+          'NEW_THREAD',
+        );
+        assert.equal(
+          comments(finding, open, { ...open, id: 'other' })[0].action,
+          'NEW_THREAD',
+        );
+        assert.equal(
+          comments({ ...finding, existingThreadId: open.id }, open)[0]
+            .priorClosedDecision,
+          undefined,
+        );
+        assert.equal(
+          comments({ ...finding, newEvidence: undefined }, open).length,
+          0,
+        );
+      }
+    },
+  );
+  await t.test(
+    'keeps evidence visible when the finding has no current RIGHT anchor',
+    () => {
+      const finding = { ...draft.findings[1], line: 99, severity: 'P0' };
+      for (const mode of ['soft', 'strict']) {
+        const summaryResult = evaluateReview(
+          { ...draft, findings: [finding] },
+          context,
+          { mode },
+        );
+        assert.equal(summaryResult.verdict, 'REQUEST_CHANGES');
+        assert.equal(
+          summaryResult.summaryOnly[0].requiresNonAuthorConfirm,
+          true,
+        );
+        assert.equal(buildPublishPayload(summaryResult).comments.length, 0);
+        assert.ok(
+          renderMarkdownReport(summaryResult).includes(
+            finding.newEvidence.explanation,
+          ),
+        );
+      }
+    },
+  );
+
+  await t.test(
+    'matches current RIGHT anchors and actual LEFT defect locations',
+    () => {
+      for (const coordinates of [
+        { file: 'source.ts', line: 25 },
+        { file, line: 99 },
+        { file, line: 99, side: 'left' },
+      ]) {
+        const finding = {
+          ...originalFinding,
+          ...coordinates,
+          anchorFile: file,
+          anchorLine: 10,
+          autoFix: 'restoreSafely();',
+        };
+        const closed = { ...thread, path: `./${file}`, diffSide: 'right' };
+        const open = { ...closed, id: 'open', isResolved: false };
+        assert.equal(publish(finding, closed).length, 0);
+        const [reply] = publish(finding, closed, open);
+        assert.equal(reply.replyToThreadId, open.id);
+        assert.doesNotMatch(reply.body, /```suggestion/);
+        for (const override of [
+          { line: 11 },
+          { isOutdated: true },
+          { diffSide: 'left' },
+          { title: 'Another risk' },
+        ]) {
+          assert.equal(
+            publish(finding, { ...closed, ...override })[0].action,
+            'NEW_THREAD',
+          );
+          assert.equal(
+            publish(finding, { ...open, ...override })[0].action,
+            'NEW_THREAD',
+          );
+        }
+        assert.equal(
+          publish(finding, closed, { ...closed, id: 'other' })[0].action,
+          'NEW_THREAD',
+        );
+        const [fresh] = publish(
+          { ...finding, newEvidence: draft.findings[1].newEvidence },
+          closed,
+        );
+        assert.equal(fresh.action, 'NEW_THREAD');
+        assert.doesNotMatch(fresh.body, /```suggestion/);
+        const original = {
+          ...open,
+          path: coordinates.file,
+          line: coordinates.line,
+          diffSide: coordinates.side,
+        };
+        assert.equal(publish(finding, original)[0].replyToThreadId, open.id);
+      }
+    },
+  );
+
+  await t.test(
+    'distinguishes actual defects that share a generated RIGHT anchor',
+    () => {
+      const finding = {
+        ...originalFinding,
+        file: 'source.ts',
+        line: 25,
+        side: 'LEFT',
+        anchorFile: file,
+        anchorLine: 10,
+        autoFix: 'restoreSafely();',
+      };
+      const [first] = publish(finding);
+      const open = {
+        id: 'alternate',
+        path: first.path,
+        line: first.line,
+        diffSide: first.side,
+        title: first.body.split('\n', 1)[0],
+        body: first.body,
+      };
+      const closed = {
+        ...open,
+        isResolved: true,
+        reviewerDecision: thread.reviewerDecision,
+      };
+      const [reply] = publish(finding, open);
+      assert.equal(reply.replyToThreadId, open.id);
+      assert.doesNotMatch(reply.body, /```suggestion/);
+      assert.equal(publish(finding, closed).length, 0);
+      for (const change of [
+        { file: 'another.ts' },
+        { line: 26 },
+        { side: 'RIGHT' },
+      ]) {
+        for (const previous of [open, closed]) {
+          const [fresh] = publish({ ...finding, ...change }, previous);
+          assert.equal(fresh.action, 'NEW_THREAD');
+          assert.equal(fresh.replyToThreadId, null);
+          assert.doesNotMatch(fresh.body, /```suggestion/);
+        }
+      }
+    },
+  );
+
+  await t.test(
+    'maps a unique unchanged defect line across reviewed heads',
+    () => {
+      const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'review-git-'));
+      const git = (args, input) =>
+        execFileSync('git', args, {
+          cwd: repoRoot,
+          input,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            GIT_CONFIG_GLOBAL: '/dev/null',
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_AUTHOR_NAME: 'Fixture',
+            GIT_AUTHOR_EMAIL: 'fixture@example.test',
+            GIT_COMMITTER_NAME: 'Fixture',
+            GIT_COMMITTER_EMAIL: 'fixture@example.test',
+          },
+        }).trim();
+      try {
+        git(['init', '--bare', '--quiet']);
+        const commit = (source, parent) => {
+          const blob = git(['hash-object', '-w', '--stdin'], source);
+          const tree = git(['mktree'], `100644 blob ${blob}\tsource.ts\n`);
+          return git([
+            'commit-tree',
+            tree,
+            ...(parent ? ['-p', parent] : []),
+            '-m',
+            'fixture',
+          ]);
+        };
+        const source = `${'// context\n'.repeat(24)}validateAmount();\n`;
+        const originalCommit = commit(source);
+        const headSha = commit(`// inserted\n${source}`, originalCommit);
+        const finding = {
+          ...originalFinding,
+          file: 'source.ts',
+          line: 25,
+          anchorFile: file,
+          anchorLine: 10,
+        };
+        const [first] = publish(finding);
+        const open = describeThread({
+          id: 'historical',
+          path: first.path,
+          line: first.line,
+          diffSide: first.side,
+          comments: {
+            nodes: [
+              { body: first.body, originalCommit: { oid: originalCommit } },
+            ],
+          },
+        });
+        const comments = (existingThreads, head, candidate) =>
+          buildPublishPayload(
+            evaluateReview(
+              { ...draft, headSha: head, findings: [candidate] },
+              { ...context, headSha: head, existingThreads },
+              { repoRoot },
+            ),
+          ).comments;
+        const action = (previous = open, head = headSha, line = 26) =>
+          comments([previous], head, { ...finding, line })[0].action;
+        const moved = { ...finding, line: 26 };
+        const [reply] = comments([open], headSha, moved);
+        assert.equal(reply.action, 'REPLY_THREAD');
+        assert.equal(reply.replyToThreadId, open.id);
+        assert.equal(
+          comments([open, { ...open, id: 'second' }], headSha, moved)[0].action,
+          'NEW_THREAD',
+        );
+        const closed = {
+          ...open,
+          isResolved: true,
+          reviewerDecision: thread.reviewerDecision,
+        };
+        assert.equal(comments([closed], headSha, moved).length, 0);
+        assert.equal(
+          comments([closed], headSha, {
+            ...moved,
+            newEvidence: draft.findings[1].newEvidence,
+          })[0].action,
+          'NEW_THREAD',
+        );
+        assert.equal(action(open, headSha, 27), 'NEW_THREAD');
+        assert.equal(action({ ...open, isOutdated: true }), 'NEW_THREAD');
+        assert.equal(
+          action({ ...open, originalCommit: undefined }),
+          'NEW_THREAD',
+        );
+        assert.equal(
+          action({ ...open, originalCommit: 'a'.repeat(40) }),
+          'NEW_THREAD',
+        );
+        const rewritten = commit(
+          `// inserted\n${source.replace('validateAmount', 'skipValidation')}`,
+          originalCommit,
+        );
+        assert.equal(action(open, rewritten), 'NEW_THREAD');
+        const ambiguous = commit(
+          `// inserted\n${source}validateAmount();\n`,
+          originalCommit,
+        );
+        assert.equal(action(open, ambiguous), 'NEW_THREAD');
+        assert.equal(
+          action(open, commit(`// inserted\n${source}`)),
+          'NEW_THREAD',
+        );
+      } finally {
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  await t.test(
+    'recognizes a gate-generated scored title at the same anchor',
+    () => {
+      const first = evaluateReview(
+        { ...draft, findings: [originalFinding] },
+        { ...context, existingThreads: [] },
+      );
+      const title = buildPublishPayload(first).comments[0].body.split('\n')[0];
+      for (const line of [10, 11]) {
+        const rerun = evaluateReview(
+          { ...draft, findings: [originalFinding] },
+          {
+            ...context,
+            existingThreads: [{ ...thread, title, line }],
+          },
+        );
+        assert.equal(rerun.published.length, line === 10 ? 0 : 1);
+      }
+    },
+  );
+  assert.doesNotMatch(renderMarkdownReport(live), /本次发布 0 条行内评论/);
+  const fresh = {
+    ...originalFinding,
+    existingThreadId: thread.id,
+    isNewRegressionInLatestPush: true,
+  };
+  assert.equal(
+    evaluateReview({ ...draft, findings: [fresh] }, context).published.length,
+    1,
+  );
+  assert.equal(
+    evaluateReview(draft, {
+      ...context,
+      existingThreads: [{ ...thread, reviewerDecision: null }],
+    }).published.length,
+    4,
+  );
+
+  const baseline = evaluateReview(draft, context, { mode: 'shadow' });
+  assert.equal(buildPublishPayload(baseline).comments.length, 4);
+  const stale = evaluateReview(
+    { ...draft, headSha: 'stale' },
+    context,
+    options,
+  );
+  assert.deepEqual(stale.closedThreadShadow, []);
+  assert.equal(buildPublishPayload(stale), null);
+});
 
 test('parseUnifiedDiffHunks handles normal hunks, ignores added ++ lines, skips 0-count deletion hunks, and unquotes paths', () => {
   const diff = [
@@ -1294,4 +2236,289 @@ test('hardens stale-SHA publish guard, LEFT-without-anchor safety, pre-existing 
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('collect-context counts distinct bot heads and protects fresh or evidenced findings', () => {
+  const file = 'packages/kit/src/views/Swap/quote.ts';
+  const sha = (n) => String(n).repeat(40);
+  const metadata = {
+    number: 16_010,
+    title: 'feat: cross-platform quote',
+    headRefOid: sha(3),
+    baseRefOid: sha(0),
+    files: [file],
+  };
+  const roots = [1, 1, 2, 3, 4].map((n) => ({
+    comments: {
+      nodes: [
+        {
+          author: { __typename: n === 4 ? 'User' : 'Bot' },
+          originalCommit: { oid: sha(n) },
+          createdAt: `2026-12-0${n}T00:00:00Z`,
+        },
+      ],
+    },
+  }));
+  const comparison = {
+    status: 'ahead',
+    files: [{ filename: 'other.ts', previous_filename: 'old.ts' }],
+  };
+  const gh = (args) => {
+    if (args[1] === 'view') return JSON.stringify(metadata);
+    if (args[1] === 'diff')
+      return [
+        `diff --git a/${file} b/${file}`,
+        `--- a/${file}`,
+        `+++ b/${file}`,
+        '@@ -0,0 +1 @@',
+        '+quote();',
+      ].join('\n');
+    if (args[1] === 'graphql') {
+      assert.match(args.join(' '), /originalCommit/);
+      return JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: {
+              reviewThreads: { nodes: roots, pageInfo: { hasNextPage: false } },
+            },
+          },
+        },
+      });
+    }
+    assert.equal(args[1], `repos/org/repo/compare/${sha(2)}...${sha(3)}`);
+    return JSON.stringify(comparison);
+  };
+  const context = collectClosedThreadContext('org/repo', metadata.number, gh);
+  const fallback = (args) => {
+    if (args[1] === 'diff') throw new Error('HTTP 406');
+    if (args[1] === '--paginate') {
+      assert.deepEqual(args.slice(2), [
+        '--slurp',
+        'repos/org/repo/pulls/16010/files?per_page=100',
+      ]);
+      return JSON.stringify([
+        [
+          {
+            filename: 'old.ts',
+            status: 'removed',
+            additions: 0,
+            deletions: 1,
+            patch: '@@ -7 +0,0 @@\n-old();',
+          },
+        ],
+        [
+          {
+            filename: file,
+            status: 'added',
+            additions: 1,
+            deletions: 0,
+            patch: '@@ -0,0 +1 @@\n+quote();',
+          },
+          { filename: 'logo.png', status: 'added', additions: 0, deletions: 0 },
+          { filename: 'new.ts', status: 'renamed', additions: 0, deletions: 0 },
+        ],
+      ]);
+    }
+    return gh(args);
+  };
+  const paged = collectClosedThreadContext(
+    'org/repo',
+    metadata.number,
+    fallback,
+  );
+  assert.deepEqual(
+    paged.files.map((f) => f.path),
+    ['old.ts', file, 'logo.png', 'new.ts'],
+  );
+  assert.match(paged.diffText, /--- a\/old.ts\n\+\+\+ \/dev\/null/);
+  assert.deepEqual(parseUnifiedDiffHunks(paged.diffText)[file], [
+    { start: 1, end: 1 },
+  ]);
+  for (const patch of [
+    undefined,
+    '@@ -1 +1,2 @@\n-old\n+first',
+    '@@ -1 +1,2 @@\n+first\n+second',
+  ]) {
+    const entry = {
+      filename: 'big.ts',
+      status: 'modified',
+      additions: 2,
+      deletions: 1,
+      patch,
+    };
+    assert.throws(
+      () =>
+        collectClosedThreadContext('org/repo', metadata.number, (args) =>
+          args[1] === '--paginate' ? JSON.stringify([[entry]]) : fallback(args),
+        ),
+      /incomplete.*big\.ts/i,
+    );
+  }
+  assert.throws(
+    () =>
+      collectClosedThreadContext('org/repo', metadata.number, (args) =>
+        args[1] === 'view'
+          ? JSON.stringify({ ...metadata, changedFiles: 5 })
+          : fallback(args),
+      ),
+    /incomplete.*files/i,
+  );
+  assert.throws(
+    () =>
+      collectClosedThreadContext('org/repo', metadata.number, (args) =>
+        args.at(-1) === 'baseRefOid,headRefOid' ? '{}' : fallback(args),
+      ),
+    /base or head changed/,
+  );
+  assert.equal(context.reviewWave, 3);
+  assert.deepEqual(context.latestPushFiles, ['other.ts', 'old.ts']);
+  comparison.status = 'diverged';
+  assert.equal(
+    collectClosedThreadContext('org/repo', metadata.number, gh).latestPushFiles,
+    undefined,
+  );
+  comparison.status = 'ahead';
+  comparison.files = Array.from({ length: 300 }, () => ({
+    filename: 'file.ts',
+  }));
+  assert.equal(
+    collectClosedThreadContext('org/repo', metadata.number, gh).latestPushFiles,
+    undefined,
+  );
+  const score = (
+    finding = {},
+    override = {},
+    type = 'cross_platform_migration',
+  ) =>
+    evaluateReview(
+      {
+        prNumber: metadata.number,
+        headSha: metadata.headRefOid,
+        characterization: {
+          type,
+          summary: 'Quote migration',
+          focusAreas: ['reuse'],
+        },
+        findings: [
+          {
+            file,
+            line: 1,
+            title: 'Duplicate quote formatting helper',
+            problem: 'Repeated formatting.',
+            severity: 'P1',
+            confidence: 'high',
+            category: 'code_duplication',
+            ...finding,
+          },
+        ],
+      },
+      { ...context, ...override },
+      { repoRoot: REPO_ROOT },
+    ).allScored[0];
+  assert.equal(score().scoreBreakdown.waveDecayApplied, true);
+  const evidence = { file, line: 1, explanation: 'New call on this line' };
+  for (const [side, line, decays] of [
+    [undefined, 7, false],
+    ['LEFT', 7, false],
+    ['LEFT', 8, true],
+    ['RIGHT', 7, true],
+    ['invalid', 7, true],
+  ]) {
+    const newEvidence = { ...evidence, file: 'old.ts', side, line };
+    assert.equal(
+      score({ newEvidence }, { diffText: paged.diffText }).scoreBreakdown
+        .waveDecayApplied,
+      decays,
+    );
+  }
+  const deletion =
+    'diff --git a/keep.ts b/keep.ts\n--- a/keep.ts\n+++ b/keep.ts\n@@ -5,5 +5,2 @@\n keep();\n-first();\n-second();\n-third();\n next();\n';
+  const mixed = `${deletion}@@ -13,0 +11 @@\n+added();\n`;
+  for (const hunk of [
+    '@@ -7 +6,0 @@\n-old();',
+    '@@ -7,2 +7 @@\n-old();\n keep();',
+  ]) {
+    const diffText = `${context.diffText}\ndiff --git a/old.ts b/new.ts\n--- a/old.ts\n+++ b/new.ts\n${hunk}`;
+    for (const renamedPath of ['new.ts', 'old.ts']) {
+      const check = (line) =>
+        score(
+          {
+            newEvidence: { ...evidence, file: renamedPath, side: 'LEFT', line },
+          },
+          { diffText },
+        ).scoreBreakdown.hasNewEvidence;
+      assert.equal(check(7), true, renamedPath);
+      assert.equal(check(8), false, renamedPath);
+    }
+  }
+  for (const [diffText, side, line, decays] of [
+    [deletion, undefined, 8, false],
+    [deletion, undefined, 5, true],
+    [deletion, 'RIGHT', 8, true],
+    [mixed, undefined, 8, true],
+    [mixed, 'LEFT', 8, false],
+    [mixed, undefined, 11, false],
+  ]) {
+    const newEvidence = { ...evidence, file: 'keep.ts', side, line };
+    assert.equal(
+      score({ newEvidence }, { diffText: `${context.diffText}\n${diffText}` })
+        .scoreBreakdown.waveDecayApplied,
+      decays,
+    );
+  }
+  for (const invalid of [
+    { isNewRegressionInLatestPush: 'false' },
+    { newEvidence: {} },
+    { newEvidence: { ...evidence, explanation: '  ' } },
+    { newEvidence: { ...evidence, line: 2 } },
+    { newEvidence: { ...evidence, file: 'other.ts' } },
+  ]) {
+    assert.equal(score(invalid).scoreBreakdown.waveDecayApplied, true);
+  }
+  assert.equal(
+    score({ newEvidence: evidence }).scoreBreakdown.waveDecayApplied,
+    false,
+  );
+  for (const override of [
+    { reviewWave: 2 },
+    { latestPushFiles: null },
+    { latestPushFiles: [null] },
+    { latestPushFiles: [file] },
+  ]) {
+    assert.equal(score({}, override).scoreBreakdown.waveDecayApplied, false);
+  }
+  for (const finding of [
+    { severity: 'P0' },
+    { category: 'security' },
+    { anchorFile: 'old.ts' },
+    { isNewRegressionInLatestPush: true },
+    { category: 'error_handling' },
+    { category: 'a11y_or_motion' },
+    { evidence: { executionPath: 'runQuote() formats twice' } },
+  ]) {
+    assert.equal(score(finding).scoreBreakdown.waveDecayApplied, false);
+  }
+  assert.equal(
+    score({ evidence: { executionPath: 'runQuote() formats twice' } }).decision,
+    'PUBLISH',
+  );
+  const failure = score(
+    {
+      category: 'error_handling',
+      evidence: {
+        executionPath: 'quote() rejects after the request times out',
+        codeReferences: ['development/scripts/review-score-gate.js'],
+      },
+    },
+    { title: 'fix: handle quote timeout' },
+    'targeted_bugfix',
+  );
+  assert.equal(failure.signalScore, 70);
+  assert.equal(failure.decision, 'PUBLISH');
+  const reply = score(
+    { existingThreadId: 'open' },
+    { existingThreads: [{ id: 'open', path: file, isResolved: false }] },
+  );
+  assert.equal(reply.scoreBreakdown.waveDecayApplied, false);
+  assert.equal(reply.publishAction, 'REPLY_THREAD');
 });

@@ -262,7 +262,8 @@ export class CloudSyncFlowManagerWallet extends CloudSyncFlowManagerBase<
       // hidden wallets, but that proxy cannot authorize an old name upload.
       if (
         !wallet ||
-        (wallet.type === WALLET_TYPE_HW && wallet.isMocked === true)
+        ((wallet.type === WALLET_TYPE_HW || wallet.type === WALLET_TYPE_QR) &&
+          wallet.isMocked === true)
       )
         return false;
       const nameMatches = !payload.name?.trim() || wallet.name === payload.name;
@@ -304,6 +305,38 @@ export class CloudSyncFlowManagerWallet extends CloudSyncFlowManagerBase<
   }): Promise<boolean> {
     const { target, payload, item, isCurrent } = params;
     const walletId = target.wallet.id;
+    // Compatibility boundary: QR wallets currently dual-write legacy Wallet records so
+    // older clients that predate EPrimeCloudSyncDataType.QrWallet can still sync wallet
+    // name/avatar edits. On upgraded clients, QrWallet is authoritative for both lifecycle
+    // (tombstones) and newer metadata; skip legacy Wallet replay whenever a deleted or
+    // newer QrWallet record exists for the same device. Legacy Wallet dual-writing for QR
+    // can be retired once pre-QrWallet client versions are phased out.
+    if (
+      accountUtils.isQrWallet({ walletId }) &&
+      target.dbDevice?.deviceId &&
+      this.backgroundApi.localDb &&
+      'getSyncItemSafe' in this.backgroundApi.localDb
+    ) {
+      const qrKey = cloudSyncItemBuilder.buildQrWalletSyncKey({
+        deviceType: target.dbDevice.deviceType,
+        deviceName: target.dbDevice.name,
+        rawDeviceId: target.dbDevice.deviceId,
+        passphraseState: target.wallet.passphraseState,
+      });
+      const qrSyncItem = await this.backgroundApi.localDb.getSyncItemSafe({
+        id: qrKey.key,
+      });
+      if (
+        qrSyncItem &&
+        (qrSyncItem.isDeleted ||
+          Boolean(qrSyncItem.pendingPublicAccountDeletionAt) ||
+          (qrSyncItem.dataTime !== undefined &&
+            (item?.dataTime === undefined ||
+              item.dataTime < qrSyncItem.dataTime)))
+      ) {
+        return true;
+      }
+    }
     let expectedCloudSyncWalletName: string | undefined;
     // The base flow has already authenticated and matched the Wallet payload.
     // Local pending ciphertext is upload intent, not permission to replace a

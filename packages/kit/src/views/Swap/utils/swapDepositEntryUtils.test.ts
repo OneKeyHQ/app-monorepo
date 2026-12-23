@@ -61,6 +61,44 @@ describe('openSwapDepositEntry', () => {
     });
   });
 
+  it("hands a stock buy's swap request to the selector, and nothing otherwise", () => {
+    const pushModal = jest.fn();
+    const navigation = { pushModal } as unknown as INavigation;
+    const stockTopUp = {
+      stockFunding: { accountKey: 'wallet|account', indexedAccountId: 'a' },
+      payToken: token,
+      fromAmount: '45.33',
+    };
+    openSwapDepositEntry({ navigation, token, accountInfo, stockTopUp });
+    openSwapDepositEntry({ navigation, token, accountInfo });
+    expect(pushModal.mock.calls[0][1]).toEqual(
+      expect.objectContaining({
+        params: expect.objectContaining({ stockTopUp }),
+      }),
+    );
+    expect(pushModal.mock.calls[1][1]).toEqual(
+      expect.objectContaining({
+        params: expect.not.objectContaining({ stockTopUp: expect.anything() }),
+      }),
+    );
+  });
+
+  it.each(['form', 'orderDetail'] as const)(
+    'attributes a TWAP top up from %s once',
+    (twapEntry) => {
+      const navigation = { pushModal: jest.fn() } as unknown as INavigation;
+      openSwapDepositEntry({ navigation, token, accountInfo, twapEntry });
+      expect(mockBuyOnLowBalance).toHaveBeenCalledTimes(1);
+      expect(mockBuyOnLowBalance).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: 'swap',
+          swapType: 'twap',
+          entry: twapEntry,
+        }),
+      );
+    },
+  );
+
   it('skips the funnel event for always-visible entries', () => {
     const pushModal = jest.fn();
     const navigation = { pushModal } as unknown as INavigation;

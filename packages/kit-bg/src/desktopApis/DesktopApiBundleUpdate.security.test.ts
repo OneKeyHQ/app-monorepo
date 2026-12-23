@@ -327,7 +327,7 @@ test('rejects a managed ZIP symlink escaping the download root', async () => {
     api.verifyBundleASC({
       latestVersion: '6.6.0',
       bundleVersion: '123',
-      sha256: 'hash',
+      sha256: crypto.createHash('sha256').update('untouched').digest('hex'),
       signature: 'signature',
     }),
     { code: EUpdateErrorCode.securityRejected, step: 'verifyASC' },
@@ -419,7 +419,10 @@ test.each([false, true])(
         api.verifyBundleASC({
           latestVersion: identity.appVersion,
           bundleVersion: identity.bundleVersion,
-          sha256: 'unused',
+          sha256: crypto
+            .createHash('sha256')
+            .update('managed ZIP')
+            .digest('hex'),
           skipGPGVerification: true,
         }),
         { code: EUpdateErrorCode.securityRejected, step: 'verifyASC' },
@@ -432,6 +435,86 @@ test.each([false, true])(
       } else {
         process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION = previous;
       }
+    }
+  },
+);
+
+test.each([
+  { description: 'publishes a verified bundle', validHash: true },
+  { description: 'discards staging on a hash mismatch', validHash: false },
+])(
+  '$description after verifying files in a sibling directory',
+  async ({ validHash }) => {
+    const identity = { appVersion: '6.6.0', bundleVersion: '123' };
+    const extractDir = getBundleExtractDir(identity);
+    const content = '<html>fresh bundle</html>';
+    const metadata = JSON.stringify({
+      'index.html': crypto
+        .createHash('sha512')
+        .update(validHash ? content : 'different content')
+        .digest('hex'),
+    });
+    const zip = new AdmZip();
+    zip.addFile('metadata.json', Buffer.from(metadata));
+    zip.addFile('build/index.html', Buffer.from(content));
+    const zipPath = path.join(api.getDownloadDir(), '6.6.0-123.zip');
+    zip.writeZip(zipPath);
+    jest.spyOn(openpgp, 'readCleartextMessage').mockResolvedValue({
+      verify: async () => [{ verified: Promise.resolve(true) }],
+      getText: () =>
+        JSON.stringify({
+          ...identity,
+          fileName: 'metadata.json',
+          sha256: crypto.createHash('sha256').update(metadata).digest('hex'),
+          appType: 'electron',
+        }),
+    } as unknown as openpgp.CleartextMessage);
+
+    const finalVisibilityDuringHash: boolean[] = [];
+    const { createHash } = crypto;
+    jest
+      .spyOn(crypto, 'createHash')
+      .mockImplementation((algorithm, options) => {
+        if (algorithm === 'sha512') {
+          finalVisibilityDuringHash.push(fs.existsSync(extractDir));
+        }
+        return createHash(algorithm, options);
+      });
+    const rename = jest.spyOn(fs, 'renameSync');
+    const verification = api.verifyBundleASC({
+      latestVersion: identity.appVersion,
+      bundleVersion: identity.bundleVersion,
+      sha256: crypto
+        .createHash('sha256')
+        .update(fs.readFileSync(zipPath))
+        .digest('hex'),
+      signature: 'signed metadata',
+    });
+    if (validHash) {
+      await expect(verification).resolves.toBeUndefined();
+    } else {
+      await expectUpdateError(verification, {
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'verifyASC',
+      });
+    }
+
+    expect(mockExtractAllToSpy).toHaveBeenCalledTimes(1);
+    const stagingDir = mockExtractAllToSpy.mock.calls[0][0] as string;
+    expect(path.dirname(stagingDir)).toBe(
+      path.join(path.dirname(extractDir), '.diff-staging'),
+    );
+    expect(stagingDir).not.toBe(extractDir);
+    expect(finalVisibilityDuringHash).toEqual([false]);
+    expect(fs.existsSync(stagingDir)).toBe(false);
+    if (validHash) {
+      expect(rename).toHaveBeenCalledWith(stagingDir, extractDir);
+      expect(
+        fs.readFileSync(path.join(extractDir, 'build', 'index.html'), 'utf8'),
+      ).toBe(content);
+    } else {
+      expect(rename).not.toHaveBeenCalled();
+      expect(fs.existsSync(extractDir)).toBe(false);
     }
   },
 );
@@ -696,7 +779,8 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
   );
   const inactiveDir = getBundleExtractDir({ appVersion, bundleVersion });
   fs.mkdirSync(inactiveDir, { recursive: true });
-  fs.writeFileSync(path.join(inactiveDir, 'stale.txt'), 'stale');
+  const existingFile = path.join(inactiveDir, 'stale.txt');
+  fs.writeFileSync(existingFile, 'stale');
   const destZip = path.join(
     api.getDownloadDir(),
     `${appVersion}-${bundleVersion}.zip`,
@@ -714,12 +798,18 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
 
   // 1. Reject an oversized central-directory count before getEntries allocates.
   const oversizedZip = Buffer.from(originalZip);
-  const eocdOffset = oversizedZip.lastIndexOf(
+  const endOfCentralDirectoryOffset = oversizedZip.lastIndexOf(
     Buffer.from([0x50, 0x4b, 0x05, 0x06]),
   );
-  expect(eocdOffset).toBeGreaterThanOrEqual(0);
-  oversizedZip.writeUInt16LE(MAX_BUNDLE_ENTRY_COUNT + 1, eocdOffset + 8);
-  oversizedZip.writeUInt16LE(MAX_BUNDLE_ENTRY_COUNT + 1, eocdOffset + 10);
+  expect(endOfCentralDirectoryOffset).toBeGreaterThanOrEqual(0);
+  oversizedZip.writeUInt16LE(
+    MAX_BUNDLE_ENTRY_COUNT + 1,
+    endOfCentralDirectoryOffset + 8,
+  );
+  oversizedZip.writeUInt16LE(
+    MAX_BUNDLE_ENTRY_COUNT + 1,
+    endOfCentralDirectoryOffset + 10,
+  );
   fs.writeFileSync(destZip, oversizedZip);
   await expectUpdateError(
     api.verifyBundleASC({
@@ -732,7 +822,7 @@ test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed by
   );
   expect(mockGetEntriesOverride).not.toHaveBeenCalled();
   expect(mockExtractAllToSpy).not.toHaveBeenCalled();
-  expect(fs.existsSync(inactiveDir)).toBe(false);
+  expect(fs.readFileSync(existingFile, 'utf8')).toBe('stale');
   fs.writeFileSync(destZip, originalZip);
 
   // 2. Single entry size > MAX_BUNDLE_UNCOMPRESSED_BYTES

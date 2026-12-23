@@ -177,18 +177,28 @@ export function InformationPanel({
   const currencyInfo = useCurrency();
   const shouldReserveConvertedPrice =
     platformEnv.isNative && currencyInfo.id !== 'usd';
-  const { tokenDetail, networkId, isPreviewTokenDetail, isStockToken } =
-    useMarketDetailDisplayData();
+  const {
+    tokenDetail,
+    networkId,
+    tokenAddress: routeTokenAddress,
+    isNative,
+    isPreviewTokenDetail,
+    isStockToken,
+  } = useMarketDetailDisplayData();
   const btcMetadata = useBtcMetadataContext();
   const isMobileLayout = platformEnv.isNative || mobileDetailKind !== undefined;
   // Read before the early returns below; only the mobile header shows it.
   const rangePriceChange = useMarketSimpleChartRangePriceChange('token');
   const priceChangeLabelId = useMarketPriceChangeLabelId('token');
-  const tokenAddress = tokenDetail?.address;
+  // The route names a contract before its detail lands, so the security
+  // request starts with the page instead of after the detail response.
+  const tokenAddress =
+    tokenDetail?.address ?? (isNative ? '' : routeTokenAddress);
 
   const { securityData } = useTokenSecurity({
     tokenAddress: pendingMarketAsset ? '' : (tokenAddress ?? ''),
     networkId: pendingMarketAsset ? '' : (networkId ?? ''),
+    isDetailReady: Boolean(tokenDetail),
   });
 
   if (
@@ -261,7 +271,9 @@ export function InformationPanel({
       ai="flex-start"
       width="100%"
     >
-      <YStack>
+      {/* A long price change runs on below the audit badge, which it would
+          otherwise push out of a narrow column. */}
+      <YStack {...(isMobileLayout ? { flexShrink: 1, minWidth: 0 } : null)}>
         <YStack pointerEvents="none">
           {isPreviewTokenDetail || pendingMarketAsset ? (
             <BaseMarketTokenPrice

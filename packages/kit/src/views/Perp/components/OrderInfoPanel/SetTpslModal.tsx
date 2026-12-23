@@ -21,6 +21,7 @@ import {
   useHyperliquidActions,
   usePerpsActiveOpenOrdersAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -35,21 +36,25 @@ import {
   parseDexCoin,
   validateSizeInput,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { useEnsureTradingEnabled } from '../../hooks/useEnableTradingWithDepositFallback';
-import { usePerpsAccountScopedActivePositions } from '../../hooks/usePerpsAccountScopedActivePositions';
-import { usePerpsAccountScopedCacheAddress } from '../../hooks/usePerpsAccountScopedCacheAddress';
+import { usePerpsAccountScopedPositionsState } from '../../hooks/usePerpsAccountScopedActivePositions';
+import { useIsPerpsAccountSelectionResolved } from '../../hooks/usePerpsAccountScopedCacheAddress';
 import { usePerpsMidPrice } from '../../hooks/usePerpsMidPrice';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { isPerpsAccountAddressMatched } from '../../utils/accountScopedData';
 import {
-  PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+  PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
   usePerpDialogButtonSize,
 } from '../PerpDialogLayout';
+import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../PerpsSlider';
+import { SimpleTpslPnl } from '../Simple/SimpleTpsl';
 import { TradingGuardWrapper } from '../TradingGuardWrapper';
+import { getSizeKeypadShortcuts } from '../TradingPanel/inputs/sizeKeypadShortcuts';
 import { TpslInput } from '../TradingPanel/inputs/TpslInput';
 import { TradingFormInput } from '../TradingPanel/inputs/TradingFormInput';
 
@@ -123,11 +128,11 @@ function MarkPrice({ coin }: { coin: string }) {
 }
 
 function CancelOrderButton({
-  disabled,
+  isSimple,
   label,
   onPress,
 }: {
-  disabled: boolean;
+  isSimple: boolean;
   label: string;
   onPress?: () => void;
 }) {
@@ -137,16 +142,15 @@ function CancelOrderButton({
       size="small"
       variant="secondary"
       ml="$2"
-      minWidth={56}
-      height={24}
+      minWidth={isSimple ? 68 : 56}
+      height={isSimple ? 32 : 24}
       px="$2.5"
-      disabled={disabled}
       onPress={onPress}
       flexShrink={0}
     >
       <SizableText
-        size="$bodySmMedium"
-        color={disabled ? '$textDisabled' : '$text'}
+        size={isSimple ? '$bodyMdMedium' : '$bodySmMedium'}
+        color="$text"
       >
         {label}
       </SizableText>
@@ -169,62 +173,89 @@ function getOrderTriggerRelation(
     : ETranslations.perp_tp_sl_below;
 }
 
-function ExistingTpslOrderSummary({
-  relationLabel,
-  triggerPx,
-  pnlLabel,
-  pnlValue,
-  disabled,
-  cancelLabel,
-  onCancel,
-}: {
-  relationLabel: string;
-  triggerPx: string;
-  pnlLabel: string;
-  pnlValue: string;
-  disabled: boolean;
-  cancelLabel: string;
-  onCancel: () => void;
-}) {
+interface IExistingTpslOrder {
+  kind: 'tp' | 'sl';
+  order: IPerpsFrontendOrder;
+  position: IPerpsAssetPosition['position'];
+}
+
+function ProTpslPnl({ kind, order, position }: IExistingTpslOrder) {
+  const intl = useIntl();
+  const size = new BigNumber(position.szi || '0');
+  const pnlValue = calculateProfitLoss({
+    entryPrice: position.entryPx,
+    exitPrice: order.triggerPx,
+    amount: size.abs(),
+    side: size.gt(0) ? 'long' : 'short',
+  });
   const isNegative = pnlValue.startsWith('-');
   const formattedPnlValue = isNegative
     ? `-$${pnlValue.slice(1)}`
     : `$${pnlValue}`;
 
   return (
+    <XStack alignItems="center" justifyContent="flex-end" gap="$1.5">
+      <SizableText size="$bodySm" color="$textSubdued">
+        {intl.formatMessage({
+          id:
+            kind === 'tp'
+              ? ETranslations.perp_tp_sl_profit
+              : ETranslations.perp_tp_sl_loss,
+        })}
+      </SizableText>
+      <SizableText
+        size="$bodyMdMedium"
+        color={isNegative ? '$red11' : '$green11'}
+      >
+        {formattedPnlValue}
+      </SizableText>
+    </XStack>
+  );
+}
+
+function ExistingTpslOrderSummary({
+  isSimple,
+  kind,
+  order,
+  position,
+  onCancel,
+}: IExistingTpslOrder & {
+  isSimple: boolean;
+  onCancel: () => void;
+}) {
+  const intl = useIntl();
+  return (
     <YStack gap="$1.5" py="$1">
       <XStack alignItems="center" justifyContent="space-between" gap="$3">
         <XStack alignItems="center" gap="$2" flex={1} minWidth={0}>
           <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
-            {relationLabel}
+            {intl.formatMessage({ id: getOrderTriggerRelation(order, kind) })}
           </SizableText>
           <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
-            {triggerPx}
+            {order.triggerPx}
           </SizableText>
         </XStack>
         <CancelOrderButton
-          disabled={disabled}
-          label={cancelLabel}
+          isSimple={isSimple}
+          label={intl.formatMessage({
+            id: ETranslations.perp_open_orders_cancel,
+          })}
           onPress={onCancel}
         />
       </XStack>
-      <XStack alignItems="center" justifyContent="flex-end" gap="$1.5">
-        <SizableText size="$bodySm" color="$textSubdued">
-          {pnlLabel}
-        </SizableText>
-        <SizableText
-          size="$bodyMdMedium"
-          color={isNegative ? '$red11' : '$green11'}
-        >
-          {formattedPnlValue}
-        </SizableText>
-      </XStack>
+      {isSimple ? (
+        <SimpleTpslPnl order={order} position={position} />
+      ) : (
+        <ProTpslPnl kind={kind} order={order} position={position} />
+      )}
     </YStack>
   );
 }
 
 const SetTpslForm = memo(
   ({
+    tradingUiMode,
+    expectedAccountAddress,
     coin,
     szDecimals,
     assetId,
@@ -234,6 +265,7 @@ const SetTpslForm = memo(
     onClose = () => {},
   }: ISetTpslFormProps) => {
     const intl = useIntl();
+    const isPositionSessionCurrent = usePerpsPositionSessionGuard();
     const dialogButtonSize = usePerpDialogButtonSize();
     const hyperliquidActions = useHyperliquidActions();
     const ensureTradingEnabled = useEnsureTradingEnabled();
@@ -245,17 +277,35 @@ const SetTpslForm = memo(
     const latestMidPriceRef = useRef(midPrice);
     latestMidPriceRef.current = midPrice;
 
-    const activePositions = usePerpsAccountScopedActivePositions();
+    const { activePositions, accountAddress: positionsOwner } =
+      usePerpsAccountScopedPositionsState();
     const [activeAccount] = usePerpsActiveAccountAtom();
+    const selectionResolved = useIsPerpsAccountSelectionResolved();
     const [activeOpenOrders] = usePerpsActiveOpenOrdersAtom();
-    const accountScopedAddress = usePerpsAccountScopedCacheAddress();
-    const canSubmitForScopedAccount = isPerpsAccountAddressMatched({
-      activeAccountAddress: activeAccount?.accountAddress,
-      dataAccountAddress: accountScopedAddress,
-    });
     const currentPosition = useMemo(() => {
+      if (
+        !isPositionSessionCurrent() ||
+        !selectionResolved ||
+        !isPerpsAccountAddressMatched({
+          activeAccountAddress: expectedAccountAddress,
+          dataAccountAddress: activeAccount.accountAddress,
+        }) ||
+        !isPerpsAccountAddressMatched({
+          activeAccountAddress: expectedAccountAddress,
+          dataAccountAddress: positionsOwner,
+        })
+      )
+        return undefined;
       return activePositions.find((p) => p.position.coin === coin)?.position;
-    }, [activePositions, coin]);
+    }, [
+      isPositionSessionCurrent,
+      selectionResolved,
+      expectedAccountAddress,
+      activeAccount.accountAddress,
+      positionsOwner,
+      activePositions,
+      coin,
+    ]);
 
     useEffect(() => {
       if (!currentPosition || new BigNumber(currentPosition.szi || '0').eq(0)) {
@@ -332,35 +382,17 @@ const SetTpslForm = memo(
     latestTpslOrdersRef.current = currentTpslOrders;
     const { tpOrder, slOrder } = currentTpslOrders;
 
-    const expectedProfit = useMemo(() => {
-      if (tpOrder && currentPosition) {
-        return calculateProfitLoss({
-          entryPrice: currentPosition.entryPx,
-          exitPrice: tpOrder.triggerPx,
-          amount: positionSize,
-          side: isLongPosition ? 'long' : 'short',
-        });
-      }
-      return null;
-    }, [tpOrder, positionSize, currentPosition, isLongPosition]);
-    const expectedLoss = useMemo(() => {
-      if (slOrder && currentPosition) {
-        return calculateProfitLoss({
-          entryPrice: currentPosition.entryPx,
-          exitPrice: slOrder.triggerPx,
-          amount: positionSize,
-          side: isLongPosition ? 'long' : 'short',
-        });
-      }
-      return null;
-    }, [slOrder, positionSize, currentPosition, isLongPosition]);
-
     const handleCancelOrder = useCallback(
       async (order: IPerpsFrontendOrder) => {
-        if (!canSubmitForScopedAccount) {
+        const expectedSigner = hyperliquidActions.current.getOrderSigner();
+        if (!expectedSigner) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.active_trading_account_changed__msg,
+            }),
+          });
           return;
         }
-
         try {
           await ensureTradingEnabled();
           const symbolMeta =
@@ -371,7 +403,11 @@ const SetTpslForm = memo(
             console.warn(`Token info not found for coin: ${order.coin}`);
             return;
           }
+          if (!isPositionSessionCurrent()) return;
           await hyperliquidActions.current.cancelOrder({
+            expectedAccountAddress,
+            expectedSigner,
+            tradingUiMode,
             orders: [
               {
                 assetId: symbolMeta.assetId,
@@ -383,7 +419,14 @@ const SetTpslForm = memo(
           console.error('SetTpslModal handleCancelOrder error:', error);
         }
       },
-      [canSubmitForScopedAccount, ensureTradingEnabled, hyperliquidActions],
+      [
+        isPositionSessionCurrent,
+        expectedAccountAddress,
+        ensureTradingEnabled,
+        hyperliquidActions,
+        intl,
+        tradingUiMode,
+      ],
     );
 
     const entryPrice = useMemo(() => {
@@ -459,7 +502,8 @@ const SetTpslForm = memo(
         if (numericValue.isNaN()) {
           return;
         }
-        if (numericValue.gt(positionSize)) {
+        const exceedsPosition = numericValue.gt(positionSize);
+        if (exceedsPosition) {
           numericValue = positionSize;
         }
         const percentage = positionSize.gt(0)
@@ -468,7 +512,11 @@ const SetTpslForm = memo(
 
         setFormData((prev) => ({
           ...prev,
-          amount: numericValue.toFixed(),
+          // The next keypad press builds on this text, including a trailing decimal.
+          amount:
+            platformEnv.isNative && !exceedsPosition
+              ? processedValue
+              : numericValue.toFixed(),
           percentage: Math.min(100, Math.max(0, percentage)),
         }));
       },
@@ -495,12 +543,10 @@ const SetTpslForm = memo(
 
     const handleSubmit = useCallback(async () => {
       try {
-        if (!canSubmitForScopedAccount) {
-          return;
-        }
         setIsSubmitting(true);
 
         await ensureTradingEnabled();
+        if (!isPositionSessionCurrent()) return;
         const scopeChangeErrorTitle = getPositionTpslScopeChangeErrorTitle({
           initialScopeKey: initialScopeKeyRef.current,
           currentScopeKey: latestScopeKeyRef.current,
@@ -529,7 +575,7 @@ const SetTpslForm = memo(
         const tpslAmountBN = new BigNumber(tpslAmount);
 
         if (configureAmount) {
-          if (!tpslAmount || tpslAmountBN.lte(0)) {
+          if (!tpslAmountBN.isFinite() || tpslAmountBN.lte(0)) {
             Toast.error({
               title: intl.formatMessage({
                 id: ETranslations.perp_tp_sl_error_enter,
@@ -561,9 +607,10 @@ const SetTpslForm = memo(
         }
 
         await hyperliquidActions.current.setPositionTpsl({
+          tradingUiMode,
           assetId,
-          expectedAccountAddress: activeAccount?.accountAddress ?? '',
-          positionSize: tpslAmount,
+          expectedAccountAddress,
+          positionSize: tpslAmountBN.toFixed(),
           isBuy: isLongPosition,
           tpTriggerPx: submission.tpTriggerPx,
           slTriggerPx: submission.slTriggerPx,
@@ -575,6 +622,8 @@ const SetTpslForm = memo(
         setIsSubmitting(false);
       }
     }, [
+      isPositionSessionCurrent,
+      tradingUiMode,
       configureAmount,
       formData.amount,
       calculatedAmount,
@@ -587,8 +636,7 @@ const SetTpslForm = memo(
       hyperliquidActions,
       onClose,
       intl,
-      canSubmitForScopedAccount,
-      activeAccount?.accountAddress,
+      expectedAccountAddress,
       tpOrder,
       slOrder,
     ]);
@@ -605,7 +653,7 @@ const SetTpslForm = memo(
           size={dialogButtonSize}
           variant="primary"
           onPress={handleSubmit}
-          disabled={!canSubmitForScopedAccount || !isValidForm || isSubmitting}
+          disabled={!isValidForm || isSubmitting}
           loading={isSubmitting}
         >
           {intl.formatMessage({
@@ -662,27 +710,15 @@ const SetTpslForm = memo(
             </XStack>
           </YStack>
           <Divider />
-          {!tpOrder ? null : (
-            <YStack gap="$1">
-              {expectedProfit ? (
-                <ExistingTpslOrderSummary
-                  relationLabel={intl.formatMessage({
-                    id: getOrderTriggerRelation(tpOrder, 'tp'),
-                  })}
-                  triggerPx={tpOrder.triggerPx}
-                  pnlLabel={intl.formatMessage({
-                    id: ETranslations.perp_tp_sl_profit,
-                  })}
-                  pnlValue={expectedProfit}
-                  disabled={!canSubmitForScopedAccount}
-                  cancelLabel={intl.formatMessage({
-                    id: ETranslations.perp_open_orders_cancel,
-                  })}
-                  onCancel={() => handleCancelOrder(tpOrder)}
-                />
-              ) : null}
-            </YStack>
-          )}
+          {tpOrder ? (
+            <ExistingTpslOrderSummary
+              isSimple={tradingUiMode === 'simple'}
+              kind="tp"
+              order={tpOrder}
+              position={currentPosition}
+              onCancel={() => handleCancelOrder(tpOrder)}
+            />
+          ) : null}
           <TpslInput
             price={entryPrice}
             side={isLongPosition ? 'long' : 'short'}
@@ -701,27 +737,15 @@ const SetTpslForm = memo(
             hiddenTp={!!tpOrder}
             hiddenSl={!!slOrder}
           />
-          {!slOrder ? null : (
-            <YStack gap="$1">
-              {expectedLoss ? (
-                <ExistingTpslOrderSummary
-                  relationLabel={intl.formatMessage({
-                    id: getOrderTriggerRelation(slOrder, 'sl'),
-                  })}
-                  triggerPx={slOrder.triggerPx}
-                  pnlLabel={intl.formatMessage({
-                    id: ETranslations.perp_tp_sl_loss,
-                  })}
-                  pnlValue={expectedLoss}
-                  disabled={!canSubmitForScopedAccount}
-                  cancelLabel={intl.formatMessage({
-                    id: ETranslations.perp_open_orders_cancel,
-                  })}
-                  onCancel={() => handleCancelOrder(slOrder)}
-                />
-              ) : null}
-            </YStack>
-          )}
+          {slOrder ? (
+            <ExistingTpslOrderSummary
+              isSimple={tradingUiMode === 'simple'}
+              kind="sl"
+              order={slOrder}
+              position={currentPosition}
+              onCancel={() => handleCancelOrder(slOrder)}
+            />
+          ) : null}
 
           <YStack alignItems="flex-start" gap="$2" width="100%">
             <Checkbox
@@ -752,6 +776,13 @@ const SetTpslForm = memo(
                       (formData.percentage > 0 ? calculatedAmount : '')
                     }
                     onChange={handleAmountChange}
+                    keypadShortcuts={getSizeKeypadShortcuts({
+                      intl,
+                      maxAmount: positionSize,
+                      decimals: szDecimals,
+                      onAmountChange: handleAmountChange,
+                      onPercent: handlePercentageChange,
+                    })}
                     suffix={displayName}
                     validator={(value: string) => {
                       const processedValue = value.replace(/。/g, '.');
@@ -798,7 +829,8 @@ function SetTpslModal() {
   const route =
     useRoute<RouteProp<IModalPerpParamList, EModalPerpRoutes.MobileSetTpsl>>();
 
-  const { coin, szDecimals, assetId } = route.params;
+  const { coin, szDecimals, assetId, tradingUiMode, expectedAccountAddress } =
+    route.params;
   const navigation = useNavigation();
   const handleClose = useCallback(() => {
     navigation.goBack();
@@ -807,7 +839,7 @@ function SetTpslModal() {
     <PerpsAccountSelectorProviderMirror>
       <PerpsProviderMirror>
         <Page
-          scrollEnabled
+          scrollEnabled={!platformEnv.isNative}
           scrollProps={{ keyboardShouldPersistTaps: 'handled' }}
         >
           <Page.Header
@@ -815,14 +847,21 @@ function SetTpslModal() {
               id: ETranslations.perp_tp_sl_position,
             })}
           />
-          <Page.Body px="$4" flex={0}>
-            <SetTpslForm
-              coin={coin}
-              szDecimals={szDecimals}
-              assetId={assetId}
-              inPage
-              onClose={handleClose}
-            />
+          <Page.Body
+            px={platformEnv.isNative ? 0 : '$4'}
+            flex={platformEnv.isNative ? 1 : 0}
+          >
+            <PerpKeyboardAwareDialogContent inPage>
+              <SetTpslForm
+                expectedAccountAddress={expectedAccountAddress}
+                tradingUiMode={tradingUiMode}
+                coin={coin}
+                szDecimals={szDecimals}
+                assetId={assetId}
+                inPage
+                onClose={handleClose}
+              />
+            </PerpKeyboardAwareDialogContent>
           </Page.Body>
         </Page>
       </PerpsProviderMirror>
@@ -832,11 +871,13 @@ function SetTpslModal() {
 
 export default SetTpslModal;
 export function showSetTpslDialog({
+  tradingUiMode,
   coin,
   szDecimals,
   assetId,
   presetTriggerPrice,
   presetTpsl,
+  expectedAccountAddress,
   intl,
 }: ISetTpslParams & { intl: IntlShape }) {
   const dialogInstance = Dialog.show({
@@ -849,20 +890,24 @@ export function showSetTpslDialog({
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
-          <SetTpslForm
-            coin={coin}
-            szDecimals={szDecimals}
-            assetId={assetId}
-            presetTriggerPrice={presetTriggerPrice}
-            presetTpsl={presetTpsl}
-            onClose={() => {
-              void dialogInstance.close();
-            }}
-          />
+          <PerpKeyboardAwareDialogContent>
+            <SetTpslForm
+              expectedAccountAddress={expectedAccountAddress}
+              tradingUiMode={tradingUiMode}
+              coin={coin}
+              szDecimals={szDecimals}
+              assetId={assetId}
+              presetTriggerPrice={presetTriggerPrice}
+              presetTpsl={presetTpsl}
+              onClose={() => {
+                void dialogInstance.close();
+              }}
+            />
+          </PerpKeyboardAwareDialogContent>
         </PerpsProviderMirror>
       </PerpsAccountSelectorProviderMirror>
     ),
-    contentContainerProps: PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+    contentContainerProps: PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
     showFooter: false,
     onClose: () => {
       void dialogInstance.close();

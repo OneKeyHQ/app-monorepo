@@ -1,6 +1,11 @@
+import { Mutex } from 'async-mutex';
+
+import { storageHub } from '@onekeyhq/shared/src/storage/appStorage';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import type { ITransferRecipient } from '@onekeyhq/shared/types/history';
 
-import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
+import { getSimpleDbEntityKey } from '../base/simpleDbFacadeCompatibility';
+import { createMapStore } from '../mapStore/createMapStore';
 
 export interface ITransferRecipientsCacheEntry {
   accountId: string;
@@ -13,13 +18,14 @@ export interface ITransferRecipientsCacheEntry {
   updatedAt: number;
 }
 
-export interface ITransferRecipientsCacheDBStruct {
-  // key: `${accountId}__${networkId}__${limit}`
-  entries: Record<string, ITransferRecipientsCacheEntry>;
-}
-
 // Keep the cache bounded; the newest entries win.
 export const TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES = 30;
+const TRANSFER_RECIPIENTS_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const LEGACY_SIMPLE_DB_ENTITY_NAME = 'transferRecipientsCache';
+
+function getLegacySimpleDbStorage() {
+  return storageHub.$webStorageSimpleDB || storageHub.appStorage;
+}
 
 export function buildTransferRecipientsCacheKey({
   accountId,
@@ -34,16 +40,43 @@ export function buildTransferRecipientsCacheKey({
 }
 
 /**
+ * Dedicated per-key map store for `/transfer-recipient` responses.
+ *
+ * Why migrated out of `onekey-app-storage-v1` (SimpleDbEntityBase):
+ * - Previously stored all accounts' recipient lists in one JSON blob inside the
+ *   shared `onekey-app-storage-v1` MMKV file, so updating one account rewrote
+ *   all sibling entries and competed with durable user settings/state.
+ *
+ * Trade-offs:
+ * - Background-owned `createMapStore` vs UI-owned `SnapshotCache` vs SQLite:
+ *   - `SnapshotCache` is owned by the UI runtime (its web/extension backend is
+ *     primed by UI entry points, not the extension background worker, and its
+ *     key charset rejects apostrophes present in HD derivation account IDs).
+ *   - `createMapStore` is background-owned (`kit-bg`): on native it opens a
+ *     dedicated lazy MMKV instance (`onekey-map-transfer-recipients-cache`) on
+ *     first use (0 startup cost), accepts arbitrary string keys (including HD
+ *     derivation paths), writes per key, and honors Travel Mode masking; on
+ *     Desktop/Web/Extension it reads/writes directly through `IndexedDBPromised`
+ *     so Extension MV3 Service Worker restarts retain cached entries.
+ * - No read-time legacy migration: entries are purely rebuildable cold-start
+ *   UI caches refreshed from `/transfer-recipient`; skipping migration avoids
+ *   touching legacy SimpleDB on the hot path, while `clear()` removes the
+ *   legacy key from `$webStorageSimpleDB || appStorage` on a best-effort basis.
+ */
+const transferRecipientsMapStore =
+  createMapStore<ITransferRecipientsCacheEntry>({
+    namespace: 'transfer-recipients-cache',
+  });
+
+/**
  * Last successful `/transfer-recipient` answer per account + network.
  *
  * The Send address page paints this list at once on a cold start and
  * refreshes from the API in the background, so the "Recent" tab does not sit
  * on a skeleton for the whole server round trip (OK-63452).
  */
-export class SimpleDbEntityTransferRecipientsCache extends SimpleDbEntityBase<ITransferRecipientsCacheDBStruct> {
-  entityName = 'transferRecipientsCache';
-
-  override enableCache = false;
+export class SimpleDbEntityTransferRecipientsCache {
+  private readonly mutex = new Mutex();
 
   async getEntry({
     accountId,
@@ -54,35 +87,65 @@ export class SimpleDbEntityTransferRecipientsCache extends SimpleDbEntityBase<IT
     networkId: string;
     limit: number;
   }): Promise<ITransferRecipientsCacheEntry | undefined> {
-    const rawData = await this.getRawData();
-    return rawData?.entries?.[
-      buildTransferRecipientsCacheKey({ accountId, networkId, limit })
-    ];
+    const key = buildTransferRecipientsCacheKey({
+      accountId,
+      networkId,
+      limit,
+    });
+    const entry = await transferRecipientsMapStore.get(key);
+    if (!entry) {
+      return undefined;
+    }
+    if (Date.now() - entry.updatedAt > TRANSFER_RECIPIENTS_CACHE_MAX_AGE_MS) {
+      return undefined;
+    }
+    return entry;
   }
 
   async setEntry(
     entry: Omit<ITransferRecipientsCacheEntry, 'updatedAt'>,
   ): Promise<void> {
     const key = buildTransferRecipientsCacheKey(entry);
-    await this.setRawData((rawData) => {
-      const entries: Record<string, ITransferRecipientsCacheEntry> = {
-        ...rawData?.entries,
-        [key]: { ...entry, updatedAt: Date.now() },
-      };
-      const keys = Object.keys(entries);
-      if (keys.length > TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES) {
-        keys
-          .toSorted((a, b) => entries[a].updatedAt - entries[b].updatedAt)
-          .slice(0, keys.length - TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES)
-          .forEach((staleKey) => {
-            delete entries[staleKey];
-          });
+    await this.mutex.runExclusive(async () => {
+      await transferRecipientsMapStore.set(key, {
+        ...entry,
+        updatedAt: Date.now(),
+      });
+      const allKeys = await transferRecipientsMapStore.keys();
+      if (allKeys.length > TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES) {
+        const allEntries = await transferRecipientsMapStore.entries();
+        if (allEntries.length > TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES) {
+          const staleKeys = allEntries
+            .toSorted(([, a], [, b]) => a.updatedAt - b.updatedAt)
+            .slice(0, allEntries.length - TRANSFER_RECIPIENTS_CACHE_MAX_ENTRIES)
+            .map(([entryKey]) => entryKey);
+          for (const staleKey of staleKeys) {
+            await transferRecipientsMapStore.delete(staleKey);
+          }
+        }
       }
-      return { entries };
     });
   }
 
   async clear(): Promise<void> {
-    await this.setRawData({ entries: {} });
+    await this.mutex.runExclusive(async () => {
+      await transferRecipientsMapStore.clear();
+      // Best-effort cleanup of any legacy record left in SimpleDB storage
+      // (`OneKeySimpleDB` on web/desktop/ext or `onekey-app-storage-v1` on native),
+      // gated by Travel Mode persistence just like `transferRecipientsMapStore`.
+      const environment = await travelModeManager.getRuntimeEnvironment();
+      await environment.persistence.run({
+        operation: async () => {
+          try {
+            await getLegacySimpleDbStorage().removeItem(
+              getSimpleDbEntityKey(LEGACY_SIMPLE_DB_ENTITY_NAME),
+            );
+          } catch {
+            // Ignore cleanup failures for already-absent or unavailable legacy store.
+          }
+        },
+        onBlocked: () => undefined,
+      });
+    });
   }
 }

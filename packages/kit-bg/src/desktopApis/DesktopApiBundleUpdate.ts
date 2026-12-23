@@ -1,29 +1,20 @@
 import fs from 'fs';
 import path from 'path';
 
-import AdmZip from 'adm-zip';
+import {
+  BundleUpdateNode,
+  BundleUpdateNodeError,
+} from '@onekeyfe/react-native-bundle-update/node';
 import { app } from 'electron';
 import logger from 'electron-log/main';
-import semver from 'semver';
 
 import {
   calculateSHA256,
-  checkFileSha512,
-  getBundleDirName,
   getBundleExtractDir,
-  lastSHA256FailureReason,
-  parseMetadataBuffer,
-  readMetadataFileSha256,
-  readVerifiedMetadataFile,
   testExtractedSha256FromVerifyAscFile,
-  verifyMetadataFileSha256,
-  verifySha256,
 } from '@onekeyhq/desktop/app/bundle';
 import { ipcMessageKeys } from '@onekeyhq/desktop/app/config';
-import {
-  assertSafeBundleVersion,
-  resolveBundlePath,
-} from '@onekeyhq/desktop/app/libs/bundlePaths';
+import { PUBLIC_KEY } from '@onekeyhq/desktop/app/constant/gpg';
 import { restartAppForBundleUpdate as restartAppForBundleUpdateImpl } from '@onekeyhq/desktop/app/libs/bundleUpdateRestart';
 import * as store from '@onekeyhq/desktop/app/libs/store';
 import {
@@ -36,19 +27,26 @@ import {
   createUpdateError,
   getUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
-import type { TUpdateErrorStep } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import type {
   IDownloadPackageParams,
-  IUpdateDownloadedEvent,
   IUpdateOperationParams,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/type';
 import type { IDesktopStoreUpdateBundleData } from '@onekeyhq/shared/types/desktop';
 
 import { requestUpdateUrl } from './electronUpdateRequest';
-import { downloadNodeFile, stripSensitiveHeaders } from './nodeDownload';
+import { downloadNodeFile } from './nodeDownload';
 
 import type { IDesktopApi } from './base/types';
+import type { IBundleUpdateIdentity } from '@onekeyfe/react-native-bundle-update/node';
 import type { BrowserWindow } from 'electron';
+
+export {
+  DIFF_DOWNLOAD_DIR_NAME,
+  DIFF_STAGING_DIR_NAME,
+  MAX_BUNDLE_ENTRY_COUNT,
+  MAX_BUNDLE_UNCOMPRESSED_BYTES,
+  MAX_CONTROL_JSON_BYTES,
+} from '@onekeyfe/react-native-bundle-update/node';
 
 export interface IUpdateProgressUpdate {
   percent: number;
@@ -58,274 +56,14 @@ export interface IUpdateProgressUpdate {
   transferred: number;
 }
 
-// Retained exports for callers that classify HTTP failures and retry delays.
-const BUNDLE_RETRY_BASE_DELAY_MS = 500;
-const BUNDLE_RETRY_MAX_DELAY_MS = 1000 * 10;
-
-export const MAX_BUNDLE_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
-export const MAX_BUNDLE_ENTRY_COUNT = 4096;
-
-// OCDS §4 failure classification. Every non-2xx HTTP status resolves to exactly
-// one of two classes with opposite recoveries: a Permanent failure means the
-// concurrent path is unusable for this object (fall back / give up), a
-// Transient failure means retry-in-place keeping artifacts. The mapping follows
-// the §4 default rule exactly:
-//   4xx → permanent, EXCEPT 408 / 429 → transient
-//   5xx → transient, EXCEPT 501 / 505 → permanent
-//   anything else / unknown → permanent
-// The test keeps this classification aligned with the shared updater DTO
-// retry allowlist.
-// Exported so the test exercises the shipped code, not a re-implemented copy.
-export function classifyHttpStatus(status: number): 'permanent' | 'transient' {
-  if (status >= 400 && status <= 499) {
-    // 408 (request timeout) and 429 (throttled) are retryable. 416
-    // (range-not-satisfiable on a resume request) is Transient too: the size
-    // must be re-evaluated and the request re-issued — a bare 416 must NEVER
-    // discard the resumable bytes already on disk (OCDS §4).
-    if (status === 408 || status === 416 || status === 429) return 'transient';
-    return 'permanent';
-  }
-  if (status >= 500 && status <= 599) {
-    if (status === 501 || status === 505) return 'permanent';
-    return 'transient';
-  }
-  // Unknown / unexpected (e.g. a stray 3xx that was not a redirect, or 0) is
-  // classified Permanent so the "exactly one of two classes" property holds.
-  return 'permanent';
-}
-
-// OCDS §5.4 backoff with jitter. Exponential growth capped at
-// BUNDLE_RETRY_MAX_DELAY_MS, then up to ±50% jitter so concurrent segments do
-// not retry in lockstep.
-export function computeBackoffMs(retry: number): number {
-  const base = Math.min(
-    BUNDLE_RETRY_BASE_DELAY_MS * 2 ** retry,
-    BUNDLE_RETRY_MAX_DELAY_MS,
-  );
-  const jitter = base * (Math.random() - 0.5);
-  return Math.max(0, Math.round(base + jitter));
-}
-
-// OCDS §5.4: a `Retry-After` header (delta-seconds or an HTTP-date) overrides
-// the computed backoff. Returns null when absent/unparseable so the caller
-// falls back to computeBackoffMs.
-export function retryAfterMsFromHeader(
-  header: string | string[] | undefined,
-): number | null {
-  if (!header) return null;
-  const raw = Array.isArray(header) ? header[0] : header;
-  if (!raw) return null;
-  const seconds = Number(raw);
-  if (Number.isFinite(seconds)) {
-    return Math.max(0, seconds * 1000);
-  }
-  const dateMs = Date.parse(raw);
-  if (Number.isFinite(dateMs)) {
-    return Math.max(0, dateMs - Date.now());
-  }
-  return null;
-}
-
-// OCDS §5.5 Content-Range validation for a segment 206 response. The probe
-// (§5.1) already accepts only `bytes <start>-<end>/<total>` with a concrete
-// numeric total, so a segment body is accepted only when its window matches the
-// requested range exactly and its total agrees with the probe total. A `*`
-// total, a multi-range/multipart body, or any disagreement is rejected.
-export function validateSegmentContentRange(opts: {
-  contentRange: string | string[] | undefined;
-  contentType: string | string[] | undefined;
-  rangeStart: number;
-  rangeEnd: number;
-  expectedTotal: number;
-}): { ok: true } | { ok: false; reason: string } {
-  const { contentRange, contentType, rangeStart, rangeEnd, expectedTotal } =
-    opts;
-  const type = (
-    Array.isArray(contentType) ? contentType[0] : (contentType ?? '')
-  ).toLowerCase();
-  if (type.includes('multipart/byteranges')) {
-    return { ok: false, reason: 'multipart/byteranges body' };
-  }
-  const rangeHeader = Array.isArray(contentRange)
-    ? contentRange[0]
-    : contentRange;
-  if (typeof rangeHeader !== 'string') {
-    return { ok: false, reason: 'missing content-range' };
-  }
-  const match = rangeHeader.match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
-  if (!match) {
-    return { ok: false, reason: `unparseable content-range "${rangeHeader}"` };
-  }
-  const start = parseInt(match[1], 10);
-  const end = parseInt(match[2], 10);
-  const totalRaw = match[3];
-  if (totalRaw === '*') {
-    return { ok: false, reason: 'unknown (*) content-range total' };
-  }
-  const total = parseInt(totalRaw, 10);
-  if (start !== rangeStart || end !== rangeEnd) {
-    return {
-      ok: false,
-      reason: `content-range window ${start}-${end} != requested ${rangeStart}-${rangeEnd}`,
-    };
-  }
-  if (total !== expectedTotal) {
-    return {
-      ok: false,
-      reason: `content-range total ${total} != probe total ${expectedTotal}`,
-    };
-  }
-  return { ok: true };
-}
-
-// OCDS §5.6 single-stream resume guard: parse only the *start* of a 206
-// Content-Range so we can confirm the server resumed at exactly the offset we
-// asked for before appending. Returns null when absent/unparseable.
-export function contentRangeStart(
-  contentRange: string | string[] | undefined,
-): number | null {
-  const raw = Array.isArray(contentRange) ? contentRange[0] : contentRange;
-  if (typeof raw !== 'string') return null;
-  const match = raw.match(/^bytes\s+(\d+)-/i);
-  if (!match) return null;
-  const start = parseInt(match[1], 10);
-  return Number.isFinite(start) ? start : null;
-}
-
-// Keep the download boundary limited to the shared updater payload.
-function wrapDownloadError(error: unknown) {
-  return createUpdateError(getUpdateError(error, 'download'));
-}
-
-function assertUpdateBundleVersion(
-  value: unknown,
-  step: TUpdateErrorStep,
-): asserts value is string {
-  try {
-    assertSafeBundleVersion(value);
-  } catch {
-    throw createUpdateError({ code: EUpdateErrorCode.invalidArgument, step });
-  }
-}
-
-function wrapBundleError(error: unknown, step: TUpdateErrorStep) {
-  const known = getUpdateError(error, step);
-  if (known.code !== EUpdateErrorCode.unknown) return createUpdateError(known);
-  const errno = (error as NodeJS.ErrnoException | undefined)?.code;
-  if (errno === 'ENOENT' || errno === 'ENOTDIR') {
-    return createUpdateError({ code: EUpdateErrorCode.packageMissing, step });
-  }
-  if (['EACCES', 'EPERM', 'ENOSPC', 'EIO', 'EROFS'].includes(errno ?? '')) {
-    return createUpdateError({ code: EUpdateErrorCode.storageError, step });
-  }
-  if (error instanceof SyntaxError) {
-    return createUpdateError({ code: EUpdateErrorCode.integrityFailed, step });
-  }
-  return createUpdateError({ code: EUpdateErrorCode.unknown, step });
-}
-
-function wrapSignedMetadataError(error: unknown, step: TUpdateErrorStep) {
-  if (
-    error instanceof OneKeyLocalError &&
-    getUpdateError(error, step).code === EUpdateErrorCode.unknown
-  ) {
-    return createUpdateError({ code: EUpdateErrorCode.integrityFailed, step });
-  }
-  return wrapBundleError(error, step);
-}
-
-async function verifySignedMetadata(
-  params: Parameters<typeof verifyMetadataFileSha256>[0],
-  step: TUpdateErrorStep,
-) {
-  try {
-    if (
-      !fs.existsSync(path.join(getBundleExtractDir(params), 'metadata.json'))
-    ) {
-      throw createUpdateError({ code: EUpdateErrorCode.packageMissing, step });
-    }
-    await verifyMetadataFileSha256(params);
-  } catch (error) {
-    throw wrapSignedMetadataError(error, step);
-  }
-}
-
-async function readSignedMetadata(
-  params: Parameters<typeof readVerifiedMetadataFile>[0],
-  step: TUpdateErrorStep,
-): Promise<Record<string, string>> {
-  try {
-    const metadataFilePath =
-      params.metadataPath ??
-      path.join(getBundleExtractDir(params), 'metadata.json');
-    if (!fs.existsSync(metadataFilePath)) {
-      throw createUpdateError({ code: EUpdateErrorCode.packageMissing, step });
-    }
-    return await readVerifiedMetadataFile({
-      ...params,
-      metadataPath: metadataFilePath,
-    });
-  } catch (error) {
-    throw wrapSignedMetadataError(error, step);
-  }
-}
-
-function readUnsignedMetadata(
-  metadataFilePath: string,
-  step: TUpdateErrorStep,
-): Record<string, string> {
-  if (!fs.existsSync(metadataFilePath)) {
-    throw createUpdateError({ code: EUpdateErrorCode.packageMissing, step });
-  }
-  const raw = fs.readFileSync(metadataFilePath);
-  try {
-    return parseMetadataBuffer(raw);
-  } catch (error) {
-    throw wrapSignedMetadataError(error, step);
-  }
-}
-
 class DesktopApiAppBundleUpdate {
   desktopApi: IDesktopApi;
 
-  private verifiedBundleSignatures = new Map<string, string>();
+  private bundleUpdate: BundleUpdateNode;
 
-  private getBundleSignatureCacheKey(
-    appVersion: string,
-    bundleVersion: string,
-  ): string {
-    return `${appVersion}:${bundleVersion}`;
-  }
+  private pendingClear?: Promise<void>;
 
-  get isDownloading(): boolean {
-    return this.cancelByDest.size > 0;
-  }
-
-  // OCDS §5.8 per-destination single-flight. A second request with the same
-  // content hash joins the writer; a different hash cannot write that ZIP.
-  // The entry is always deleted on settle (finally)
-  // so a crashed/rejected run never permanently wedges a destination — the
-  // in-memory map is the reclaimable lock (the process restarting clears it
-  // entirely, which is the desktop equivalent of stale-lock recovery).
-  private inflightDownloads = new Map<
-    string,
-    { sha256: string; run: Promise<IUpdateDownloadedEvent> }
-  >();
-
-  // OCDS §5.8: cancellation wired per-destination so cancelling one dest does
-  // not tear down an unrelated concurrent run.
-  private cancelByDest = new Map<string, () => void>();
-
-  private cacheClearPromise: Promise<void> | undefined;
-
-  private isSkipGPGAllowed(_skipGPGVerification?: boolean) {
-    return (
-      process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION === 'true' &&
-      Boolean(
-        store.getDevSettingsEnabled?.() && store.getSkipGPGVerification?.(),
-      )
-    );
-  }
+  private activeOperations = 0;
 
   constructor({
     desktopApi,
@@ -334,1271 +72,207 @@ class DesktopApiAppBundleUpdate {
     stallTimeoutMs?: number;
   }) {
     this.desktopApi = desktopApi;
+    this.bundleUpdate = this.createBundleUpdate();
+  }
+
+  private createBundleUpdate(): BundleUpdateNode {
+    return new BundleUpdateNode({
+      userDataDir: () => app.getPath('userData'),
+      appVersion: () => app.getVersion(),
+      buildNumber: () => process.env.BUILD_NUMBER ?? '',
+      publicKey: PUBLIC_KEY,
+      store,
+      logger,
+      restart: () => this.restartAppForBundleUpdate(),
+      builtInBuildDir: () => {
+        const appPath = app.getAppPath?.();
+        return appPath ? path.join(appPath, 'build') : '';
+      },
+      resourcesDir: () =>
+        typeof process.resourcesPath === 'string' ? process.resourcesPath : '',
+      download: (options) =>
+        downloadNodeFile({ ...options, transport: requestUpdateUrl }),
+      onProgress: (event) => {
+        const window = this.getMainWindow();
+        window?.webContents.send(ipcMessageKeys.UPDATE_DOWNLOADING, event);
+        updateWindowProgressBar(window, event.percent);
+      },
+      onDownloadStateChange: () => clearWindowProgressBar(this.getMainWindow()),
+      isDevelopmentVerificationOverrideEnabled: () => this.isSkipGPGAllowed(),
+    });
+  }
+
+  private async runManagedOperation<T>(
+    operation: (sdk: BundleUpdateNode) => Promise<T>,
+  ): Promise<T> {
+    while (this.pendingClear) {
+      // eslint-disable-next-line no-await-in-loop
+      await this.pendingClear;
+    }
+    const sdk = this.bundleUpdate;
+    this.activeOperations += 1;
+    try {
+      return await this.withUpdateError(() => operation(sdk));
+    } finally {
+      this.activeOperations -= 1;
+    }
+  }
+
+  private runClearBarrier<T>(
+    clearOp: (sdk: BundleUpdateNode) => Promise<T>,
+  ): Promise<T> {
+    const prev = this.pendingClear;
+    const execute = async (): Promise<T> => {
+      const current = this.bundleUpdate;
+      let result: T;
+      try {
+        result = await this.withUpdateError(() => clearOp(current));
+      } catch (error) {
+        const classified = getUpdateError(error, 'cleanup');
+        logger.warn('bundle-cleanup', 'clear barrier failed', {
+          code: classified.code,
+        });
+        throw error;
+      }
+      // SDK 6.9.0-18 clearDownload() removes the persisted diff descriptor but
+      // retains in-memory diffFallbackTargets on the BundleUpdateNode instance.
+      // Recreate the adapter's SDK instance once the barrier finishes idle so a
+      // repaired diff can run in the same process without affecting installed
+      // bundles or active operations.
+      if (
+        this.bundleUpdate === current &&
+        this.activeOperations === 0 &&
+        !current.isDownloading
+      ) {
+        this.bundleUpdate = this.createBundleUpdate();
+      }
+      return result;
+    };
+    const run = prev ? prev.then(execute) : execute();
+    const barrier = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.pendingClear = barrier;
+    return run.finally(() => {
+      if (this.pendingClear === barrier) {
+        this.pendingClear = undefined;
+      }
+    });
+  }
+
+  get isDownloading() {
+    return this.bundleUpdate.isDownloading;
+  }
+
+  private isSkipGPGAllowed() {
+    return (
+      process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION === 'true' &&
+      Boolean(
+        store.getDevSettingsEnabled?.() && store.getSkipGPGVerification?.(),
+      )
+    );
   }
 
   private getMainWindow(): BrowserWindow | undefined {
     return globalThis.$desktopMainAppFunctions?.getSafelyMainWindow?.();
   }
 
-  private async verifyAndResolve(filePath: string, sha256: string) {
-    return new Promise<boolean>((resolve, reject) => {
-      setTimeout(() => {
-        const verified = verifySha256(filePath, sha256);
-        if (!verified) {
-          // Capture the side-channel reason verifySha256 stamped — splits the
-          // mixpanel "Downloaded file is not valid" bucket into actionable
-          // subtypes (FILE_NOT_FOUND / PERMISSION_DENIED / IS_DIRECTORY /
-          // OOM / IO_<code> / MISMATCH) that match the iOS/Android nitro
-          // module subtypes so cross-platform funnels can compare apples-to-
-          // apples.
-          reject(
-            createUpdateError({
-              code: EUpdateErrorCode.integrityFailed,
-              step: 'download',
-            }),
-          );
-          return;
-        }
-        resolve(true);
-      }, 1000);
-    });
+  private async withUpdateError<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      if (error instanceof BundleUpdateNodeError) {
+        throw createUpdateError(
+          getUpdateError(error, error.data.updateError.step),
+        );
+      }
+      throw error;
+    }
   }
 
   getDownloadDir() {
-    const tempDir = path.join(
-      app.getPath('userData'),
-      'onekey-bundle-download',
-    );
-    if (!fs.existsSync(tempDir)) {
-      fs.mkdirSync(tempDir, { recursive: true });
-    }
-    logger.info('bundle-download-getDownloadDir', tempDir);
-    return tempDir;
+    return this.bundleUpdate.getDownloadDir();
   }
 
-  // The destination zip path for a (appVersion, bundleVersion) pair.
-  private getDestZipPath(
-    params?: Pick<IDownloadPackageParams, 'latestVersion' | 'bundleVersion'>,
-  ): string | null {
-    const { latestVersion: appVersion, bundleVersion } = params || {};
-    assertSafeBundleVersion(appVersion);
-    assertSafeBundleVersion(bundleVersion);
-    return resolveBundlePath(
-      this.getDownloadDir(),
-      `${appVersion}-${bundleVersion}.zip`,
-    );
+  getBundleBuildPath(params: IBundleUpdateIdentity) {
+    return this.bundleUpdate.getBundleBuildPath(params);
   }
 
-  // Public entry point. OCDS §5.8 per-destination single-flight: a second
-  // download() for the same destination JOINS the in-flight run instead of
-  // co-writing the same artifacts; a different destination proceeds
-  // independently. The map entry is removed on settle so a crashed/rejected run
-  // never wedges the destination (in-memory map = reclaimable lock).
-  async downloadBundle(
-    params: IDownloadPackageParams,
-  ): Promise<IUpdateDownloadedEvent> {
-    try {
-      return await this.downloadBundleInternal(params);
-    } catch (error) {
-      throw wrapBundleError(error, 'download');
-    }
+  getMetadataFilePath(params: IBundleUpdateIdentity) {
+    return this.bundleUpdate.getMetadataFilePath(params);
   }
 
-  private async downloadBundleInternal(
-    params: IDownloadPackageParams,
-  ): Promise<IUpdateDownloadedEvent> {
-    while (this.cacheClearPromise) await this.cacheClearPromise;
-    const safeParams = params || ({} as IDownloadPackageParams);
-    assertUpdateBundleVersion(safeParams.latestVersion, 'download');
-    assertUpdateBundleVersion(safeParams.bundleVersion, 'download');
-    const destKey = this.getDestZipPath(safeParams);
-    const validSha256 =
-      typeof safeParams.sha256 === 'string' &&
-      /^[a-fA-F0-9]{64}$/.test(safeParams.sha256)
-        ? safeParams.sha256.toLowerCase()
-        : null;
-    // No usable key (missing version/sha256 params): skip single-flight bookkeeping
-    // and let the downstream validation produce the canonical error.
-    if (!destKey || !validSha256) {
-      return this.runDownloadBundle(safeParams);
-    }
-    const existing = this.inflightDownloads.get(destKey);
-    if (existing) {
-      if (existing.sha256 !== validSha256) {
-        throw createUpdateError({
-          code: EUpdateErrorCode.incompatible,
-          step: 'download',
-        });
-      }
-      logger.info(
-        'bundle-download',
-        'Joining in-flight download for same destination',
-      );
-      return existing.run;
-    }
-    const run = this.runDownloadBundle(safeParams).finally(() => {
-      this.inflightDownloads.delete(destKey);
-      this.cancelByDest.delete(destKey);
-    });
-    this.inflightDownloads.set(destKey, { sha256: validSha256, run });
-    return run;
+  downloadBundle(params: IDownloadPackageParams) {
+    return this.runManagedOperation((sdk) => sdk.downloadBundle(params));
   }
 
-  // The shared downloader owns range selection, resume, and integrity checks.
-  private async runDownloadBundle(
-    params: IDownloadPackageParams,
-  ): Promise<IUpdateDownloadedEvent> {
-    const {
-      latestVersion,
-      bundleVersion,
-      downloadUrl,
-      sha256,
-      signature,
-      fileSize,
-      headers,
-    } = params || {};
-    if (
-      !latestVersion ||
-      !bundleVersion ||
-      !downloadUrl ||
-      typeof sha256 !== 'string' ||
-      !/^[a-fA-F0-9]{64}$/.test(sha256)
-    ) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.invalidArgument,
-        step: 'download',
-      });
-    }
-    const filePath = this.getDestZipPath(params);
-    if (!filePath)
-      throw createUpdateError({
-        code: EUpdateErrorCode.invalidArgument,
-        step: 'download',
-      });
-    const controller = new AbortController();
-    const cancel = () => controller.abort();
-    this.cancelByDest.set(filePath, cancel);
-    if (this.cancelByDest.size === 1)
-      clearWindowProgressBar(this.getMainWindow());
-    try {
-      await downloadNodeFile({
-        url: downloadUrl,
-        targetPath: filePath,
-        identity: `bundle:${latestVersion}:${bundleVersion}:${sha256}`,
-        headers: stripSensitiveHeaders(headers ?? {}),
-        expectedBytes:
-          typeof fileSize === 'number' &&
-          Number.isSafeInteger(fileSize) &&
-          fileSize > 0
-            ? fileSize
-            : undefined,
-        expectedSha256: sha256,
-        transport: requestUpdateUrl,
-        signal: controller.signal,
-        onProgress: (progress) => {
-          this.getMainWindow()?.webContents.send(
-            ipcMessageKeys.UPDATE_DOWNLOADING,
-            { ...progress, latestVersion, bundleVersion },
-          );
-          updateWindowProgressBar(this.getMainWindow(), progress.percent);
-        },
-      });
-      return {
-        downloadUrl,
-        latestVersion,
-        bundleVersion,
-        sha256,
-        signature,
-      };
-    } catch (error) {
-      throw wrapDownloadError(error);
-    } finally {
-      this.cancelByDest.delete(filePath);
-      if (!this.isDownloading) clearWindowProgressBar(this.getMainWindow());
-    }
+  verifyBundle(params: IUpdateOperationParams) {
+    return this.runManagedOperation((sdk) => sdk.verifyBundle(params));
   }
 
-  getBundleBuildPath({
-    appVersion,
-    bundleVersion,
-  }: {
-    appVersion: string;
-    bundleVersion: string;
-  }) {
-    return path.join(
-      getBundleExtractDir({ appVersion, bundleVersion }),
-      'build',
-    );
+  downloadBundleASC(params: IUpdateOperationParams) {
+    return this.runManagedOperation((sdk) => sdk.downloadBundleASC(params));
   }
 
-  getMetadataFilePath({
-    appVersion,
-    bundleVersion,
-  }: {
-    appVersion: string;
-    bundleVersion: string;
-  }) {
-    return path.join(
-      getBundleExtractDir({ appVersion, bundleVersion }),
-      'metadata.json',
-    );
+  verifyBundleASC(params: IUpdateOperationParams) {
+    return this.runManagedOperation((sdk) => sdk.verifyBundleASC(params));
   }
 
-  async verifyBundle(params: IUpdateOperationParams) {
-    try {
-      await this.verifyBundleInternal(params);
-    } catch (error) {
-      throw wrapBundleError(error, 'verifyPackage');
-    }
+  isBundleExists(appVersion: string, bundleVersion: string) {
+    return this.bundleUpdate.isBundleExists(appVersion, bundleVersion);
   }
 
-  private async verifyBundleInternal(params: IUpdateOperationParams) {
-    const {
-      sha256,
-      latestVersion: appVersion,
-      bundleVersion,
-      signature,
-      skipGPGVerification,
-    } = params || {};
-    assertUpdateBundleVersion(appVersion, 'verifyPackage');
-    assertUpdateBundleVersion(bundleVersion, 'verifyPackage');
-    const allowSkipGPG = this.isSkipGPGAllowed(skipGPGVerification);
-    if (
-      !sha256 ||
-      !appVersion ||
-      !bundleVersion ||
-      (!signature && !allowSkipGPG)
-    ) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.invalidArgument,
-        step: 'verifyPackage',
-      });
-    }
-    if (!allowSkipGPG) {
-      await verifySignedMetadata(
-        {
-          appVersion,
-          bundleVersion,
-          signature: signature!,
-        },
-        'verifyPackage',
-      );
-    }
+  listLocalBundles() {
+    return this.bundleUpdate.listLocalBundles();
   }
 
-  /**
-   * Verify the bundle using ASC (Apple Software Certificate) signature
-   * This method validates the digital signature of the downloaded bundle
-   * to ensure it comes from a trusted source and hasn't been tampered with
-   *
-   * @param params - Bundle release identity and signature info
-   * @returns Promise that resolves when verification is complete
-   */
-  async downloadBundleASC(params: IUpdateOperationParams) {
-    const {
-      sha256,
-      latestVersion: appVersion,
-      bundleVersion,
-      signature,
-      skipGPGVerification,
-    } = params || {};
-    assertUpdateBundleVersion(appVersion, 'downloadASC');
-    assertUpdateBundleVersion(bundleVersion, 'downloadASC');
-    const allowSkipGPG = this.isSkipGPGAllowed(skipGPGVerification);
-    if (
-      !sha256 ||
-      !appVersion ||
-      !bundleVersion ||
-      (!signature && !allowSkipGPG)
-    ) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.invalidArgument,
-        step: 'downloadASC',
-      });
-    }
+  pruneStaleAppVersionBundles() {
+    return this.bundleUpdate.pruneStaleAppVersionBundles();
   }
 
-  async verifyBundleASC(params: IUpdateOperationParams) {
-    try {
-      await this.verifyBundleASCInternal(params);
-    } catch (error) {
-      throw wrapBundleError(error, 'verifyASC');
-    }
-  }
-
-  private async verifyBundleASCInternal(params: IUpdateOperationParams) {
-    const {
-      sha256,
-      latestVersion: appVersion,
-      bundleVersion,
-      signature,
-      skipGPGVerification,
-    } = params || {};
-    assertUpdateBundleVersion(appVersion, 'verifyASC');
-    assertUpdateBundleVersion(bundleVersion, 'verifyASC');
-    const downloadedFile = this.getDestZipPath({
-      latestVersion: appVersion,
-      bundleVersion,
-    });
-    const allowSkipGPG = this.isSkipGPGAllowed(skipGPGVerification);
-    if (
-      !downloadedFile ||
-      !sha256 ||
-      !appVersion ||
-      !bundleVersion ||
-      (!signature && !allowSkipGPG)
-    ) {
-      logger.error('bundle-verifyASC', 'Invalid parameters', {
-        downloadedFile,
-        sha256,
-        appVersion,
-        bundleVersion,
-        hasSignature: !!signature,
-        skipGPGVerification,
-        allowSkipGPG,
-      });
-      throw createUpdateError({
-        code: EUpdateErrorCode.invalidArgument,
-        step: 'verifyASC',
-      });
-    }
-    if (fs.existsSync(downloadedFile)) {
-      const resolvedRoot = fs.realpathSync(this.getDownloadDir());
-      const resolvedFile = fs.realpathSync(downloadedFile);
-      if (!resolvedFile.startsWith(`${resolvedRoot}${path.sep}`)) {
-        throw createUpdateError({
-          code: EUpdateErrorCode.securityRejected,
-          step: 'verifyASC',
-        });
-      }
-    }
-    if (!fs.existsSync(downloadedFile)) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.packageMissing,
-        step: 'verifyASC',
-      });
-    }
-    if (!allowSkipGPG) {
-      const isBundleVerified = verifySha256(downloadedFile, sha256);
-      if (!isBundleVerified) {
-        // Keep detailed SHA failures local; the bridge reports one fixed code.
-        const reason = lastSHA256FailureReason() ?? 'MISMATCH';
-        logger.error(
-          'bundle-verifyASC',
-          `SHA256 verification failed (reason=${reason})`,
-        );
-        let code = EUpdateErrorCode.storageError;
-        if (reason === 'FILE_NOT_FOUND') {
-          code = EUpdateErrorCode.packageMissing;
-        } else if (reason === 'MISMATCH' || reason === 'FILE_EMPTY') {
-          code = EUpdateErrorCode.integrityFailed;
-        }
-        throw createUpdateError({
-          code,
-          step: 'verifyASC',
-        });
-      }
-      try {
-        await readMetadataFileSha256(signature!, {
-          appVersion,
-          bundleVersion,
-        });
-      } catch (error) {
-        throw wrapSignedMetadataError(error, 'verifyASC');
-      }
-    }
-    const extractDir = getBundleExtractDir({
-      appVersion,
-      bundleVersion,
-    });
-    if (fs.lstatSync(extractDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.securityRejected,
-        step: 'verifyASC',
-      });
-    }
-    const activeBundle = store.getUpdateBundleData();
-    const fallbackBundles = store.getFallbackUpdateBundleData();
-    const isInstalled =
-      (activeBundle?.appVersion === appVersion &&
-        activeBundle.bundleVersion === bundleVersion) ||
-      (Array.isArray(fallbackBundles) &&
-        fallbackBundles.some(
-          (entry) =>
-            entry?.appVersion === appVersion &&
-            entry.bundleVersion === bundleVersion,
-        ));
-    if (isInstalled) {
-      const metadataFilePath = this.getMetadataFilePath({
-        appVersion,
-        bundleVersion,
-      });
-      const metadata = !allowSkipGPG
-        ? await readSignedMetadata(
-            {
-              appVersion,
-              expectedAppVersion: appVersion,
-              bundleVersion,
-              signature: signature!,
-              metadataPath: metadataFilePath,
-            },
-            'verifyASC',
-          )
-        : readUnsignedMetadata(metadataFilePath, 'verifyASC');
-      if (!allowSkipGPG && signature) {
-        this.verifiedBundleSignatures.set(
-          this.getBundleSignatureCacheKey(appVersion, bundleVersion),
-          signature,
-        );
-      }
-      this.verifyAllExtractedFiles(extractDir, metadata, extractDir);
-      return;
-    }
-
-    try {
-      const zip = new AdmZip(downloadedFile);
-      if (zip.getEntryCount() > MAX_BUNDLE_ENTRY_COUNT) {
-        throw createUpdateError({
-          code: EUpdateErrorCode.securityRejected,
-          step: 'verifyASC',
-        });
-      }
-      const entries = zip.getEntries();
-      if (entries.length > MAX_BUNDLE_ENTRY_COUNT) {
-        throw createUpdateError({
-          code: EUpdateErrorCode.securityRejected,
-          step: 'verifyASC',
-        });
-      }
-      const resolvedExtractDir = path.resolve(extractDir);
-      let totalUncompressedBytes = 0;
-      // Validate all zip entries for path traversal and uncompressed size quotas before extraction
-      for (const entry of entries) {
-        const entryPath = path.resolve(resolvedExtractDir, entry.entryName);
-        if (
-          !entryPath.startsWith(resolvedExtractDir + path.sep) &&
-          entryPath !== resolvedExtractDir
-        ) {
-          logger.error(
-            'bundle-verifyASC',
-            `Path traversal detected in zip entry: ${entry.entryName}`,
-          );
-          throw createUpdateError({
-            code: EUpdateErrorCode.securityRejected,
-            step: 'verifyASC',
-          });
-        }
-        const entrySize = entry.header.size;
-        const compressedSize = entry.header.compressedSize;
-        if (
-          !Number.isFinite(entrySize) ||
-          entrySize < 0 ||
-          entrySize > MAX_BUNDLE_UNCOMPRESSED_BYTES
-        ) {
-          throw createUpdateError({
-            code: EUpdateErrorCode.securityRejected,
-            step: 'verifyASC',
-          });
-        }
-        if (
-          !Number.isFinite(compressedSize) ||
-          compressedSize < 0 ||
-          compressedSize > MAX_BUNDLE_UNCOMPRESSED_BYTES
-        ) {
-          throw createUpdateError({
-            code: EUpdateErrorCode.securityRejected,
-            step: 'verifyASC',
-          });
-        }
-        // adm-zip does not cap inflation when the advertised size is zero.
-        if (!entry.isDirectory && entrySize === 0) {
-          const compressed = entry.getCompressedData();
-          const canonicalEmptyDeflate =
-            entry.header.method === 8 &&
-            compressed.length === 2 &&
-            compressed[0] === 0x03 &&
-            compressed[1] === 0x00;
-          const storedEmpty =
-            entry.header.method === 0 && compressed.length === 0;
-          if (!canonicalEmptyDeflate && !storedEmpty) {
-            throw createUpdateError({
-              code: EUpdateErrorCode.securityRejected,
-              step: 'verifyASC',
-            });
-          }
-        }
-        totalUncompressedBytes += entrySize;
-        if (totalUncompressedBytes > MAX_BUNDLE_UNCOMPRESSED_BYTES) {
-          throw createUpdateError({
-            code: EUpdateErrorCode.securityRejected,
-            step: 'verifyASC',
-          });
-        }
-      }
-      const metadataEntry = entries.find(
-        (e) =>
-          !e.isDirectory &&
-          e.entryName.replace(/\\/g, '/').replace(/^\.\//, '') ===
-            'metadata.json',
-      );
-      if (!metadataEntry || !(metadataEntry.header.size > 0)) {
-        throw createUpdateError({
-          code: EUpdateErrorCode.packageMissing,
-          step: 'verifyASC',
-        });
-      }
-      fs.rmSync(extractDir, { recursive: true, force: true });
-      if (!allowSkipGPG) {
-        if (typeof zip.extractEntryTo === 'function') {
-          zip.extractEntryTo(metadataEntry, extractDir, false, true);
-        } else if (typeof metadataEntry.getData === 'function') {
-          fs.mkdirSync(extractDir, { recursive: true });
-          fs.writeFileSync(
-            this.getMetadataFilePath({ appVersion, bundleVersion }),
-            metadataEntry.getData(),
-          );
-        }
-        await verifySignedMetadata(
-          {
-            appVersion,
-            expectedAppVersion: appVersion,
-            bundleVersion,
-            signature: signature!,
-          },
-          'verifyASC',
-        );
-      }
-      zip.extractAllTo(extractDir, true);
-    } catch (error) {
-      logger.error('Failed to extract bundle zip file:', error);
-      // Cleanup partially extracted directory
-      if (fs.existsSync(extractDir)) {
-        fs.rmSync(extractDir, { recursive: true, force: true });
-      }
-      throw error;
-    }
-
-    try {
-      const metadataFilePath = this.getMetadataFilePath({
-        appVersion,
-        bundleVersion,
-      });
-      logger.info('bundle-verifyBundleASC', metadataFilePath, allowSkipGPG);
-      // Verify all extracted files against metadata SHA512 hashes using the
-      // same verified metadata buffer (no second read from disk).
-      let metadata: Record<string, string>;
-      if (!allowSkipGPG) {
-        metadata = await readSignedMetadata(
-          {
-            appVersion,
-            expectedAppVersion: appVersion,
-            bundleVersion,
-            signature: signature!,
-            metadataPath: metadataFilePath,
-          },
-          'verifyASC',
-        );
-        if (signature) {
-          this.verifiedBundleSignatures.set(
-            this.getBundleSignatureCacheKey(appVersion, bundleVersion),
-            signature,
-          );
-        }
-      } else {
-        metadata = readUnsignedMetadata(metadataFilePath, 'verifyASC');
-      }
-      this.verifyAllExtractedFiles(extractDir, metadata, extractDir);
-    } catch (error) {
-      // Cleanup extracted directory on verification failure
-      if (fs.existsSync(extractDir)) {
-        fs.rmSync(extractDir, { recursive: true, force: true });
-      }
-      throw error;
-    }
-  }
-
-  private verifyAllExtractedFiles(
-    dirPath: string,
-    metadata: Record<string, string>,
-    baseDir: string,
-  ) {
-    const verifiedFiles = new Set<string>();
-    this.walkAndVerifyFiles(dirPath, metadata, baseDir, verifiedFiles);
-
-    // Security: Verify completeness — every file in metadata must exist on disk
-    const metadataKeys = Object.keys(metadata);
-    for (const key of metadataKeys) {
-      if (!verifiedFiles.has(key)) {
-        logger.error(
-          'bundle-verify',
-          `File listed in metadata but missing on disk: ${key}`,
-        );
-        throw createUpdateError({
-          code: EUpdateErrorCode.integrityFailed,
-          step: 'verifyPackage',
-        });
-      }
-    }
-  }
-
-  private walkAndVerifyFiles(
-    dirPath: string,
-    metadata: Record<string, string>,
-    baseDir: string,
-    verifiedFiles: Set<string>,
-  ) {
-    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(dirPath, entry.name);
-      // Security: Reject symbolic links to prevent symlink attacks
-      if (entry.isSymbolicLink()) {
-        logger.error('bundle-verify', `Symbolic link detected: ${entry.name}`);
-        throw createUpdateError({
-          code: EUpdateErrorCode.securityRejected,
-          step: 'verifyPackage',
-        });
-      }
-      if (entry.isDirectory()) {
-        this.walkAndVerifyFiles(fullPath, metadata, baseDir, verifiedFiles);
-      } else {
-        if (!entry.isFile()) {
-          logger.error(
-            'bundle-verify',
-            `Non-regular file detected: ${entry.name}`,
-          );
-          throw createUpdateError({
-            code: EUpdateErrorCode.securityRejected,
-            step: 'verifyPackage',
-          });
-        }
-        if (
-          !(dirPath === baseDir && entry.name === 'metadata.json') &&
-          entry.name !== '.DS_Store'
-        ) {
-          // Strict contract: only files under "build/" are allowed to be hashed
-          // by metadata. Any extra root-level file is treated as verification failure.
-          const relativePath = path
-            .relative(path.join(baseDir, 'build'), fullPath)
-            .split(path.sep)
-            .join('/');
-          const expectedSha512 =
-            Object.prototype.hasOwnProperty.call(metadata, relativePath) &&
-            typeof metadata[relativePath] === 'string'
-              ? metadata[relativePath]
-              : undefined;
-          if (!expectedSha512) {
-            logger.error(
-              'bundle-verify',
-              `File on disk not found in metadata: ${relativePath}`,
-            );
-            throw createUpdateError({
-              code: EUpdateErrorCode.integrityFailed,
-              step: 'verifyPackage',
-            });
-          }
-          const isSha512Matched = checkFileSha512(fullPath, expectedSha512);
-          if (!isSha512Matched) {
-            logger.error(
-              'bundle-verify',
-              `SHA512 mismatch for ${relativePath}`,
-            );
-            throw createUpdateError({
-              code: EUpdateErrorCode.integrityFailed,
-              step: 'verifyPackage',
-            });
-          }
-          verifiedFiles.add(relativePath);
-        }
-      }
-    }
-  }
-
-  async isBundleExists(
-    appVersion: string,
-    bundleVersion: string,
-  ): Promise<boolean> {
-    const extractDir = getBundleExtractDir({ appVersion, bundleVersion });
-    return fs.existsSync(extractDir);
-  }
-
-  async listLocalBundles(): Promise<
-    { appVersion: string; bundleVersion: string }[]
-  > {
-    const bundleDir = getBundleDirName();
-    if (!fs.existsSync(bundleDir)) {
-      return [];
-    }
-    const entries = fs.readdirSync(bundleDir, { withFileTypes: true });
-    const results: { appVersion: string; bundleVersion: string }[] = [];
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        const lastDash = entry.name.lastIndexOf('-');
-        if (lastDash > 0) {
-          const appVersion = entry.name.substring(0, lastDash);
-          const bundleVersion = entry.name.substring(lastDash + 1);
-          if (appVersion && bundleVersion) {
-            results.push({ appVersion, bundleVersion });
-          }
-        }
-      }
-    }
-    return results;
-  }
-
-  // Parse "{appVersion}-{bundleVersion}" using the IDENTICAL convention as
-  // listLocalBundles(): split on the LAST dash so semver appVersions that
-  // themselves contain dashes (e.g. "6.4.0-beta") stay intact and behavior
-  // matches the rest of the codebase.
-  private parseAppVersionFromName(name: string): string | null {
-    // Strip the known download-artifact suffixes so the same parser works for
-    // both extract dir names and download file names.
-    let base = name;
-    for (const suffix of ['.progress.json', '.partial', '.zip'] as const) {
-      if (base.endsWith(suffix)) {
-        base = base.slice(0, -suffix.length);
-      }
-    }
-    const lastDash = base.lastIndexOf('-');
-    if (lastDash <= 0) {
-      return null;
-    }
-    const appVersion = base.substring(0, lastDash);
-    const bundleVersion = base.substring(lastDash + 1);
-    if (!appVersion || !bundleVersion) {
-      return null;
-    }
-    return appVersion;
-  }
-
-  /**
-   * Prune downloaded OTA artifacts whose appVersion != the running native
-   * binary version (app.getVersion()). KEEP everything matching the current
-   * appVersion (current + same-version fallbacks + pending install — OTA never
-   * crosses native version). Cleans:
-   *   - onekey-bundle/{appV}-{bV}/                         (extract dirs)
-   *   - onekey-bundle-download/{appV}-{bV}.zip(.partial)(.progress.json)
-   *   - store fallback entries with appV != currentAppV   (disk<->store sync)
-   *
-   * Safety net: never deletes the current appVersion's artifacts, and never
-   * the active currentBundleVersion from getUpdateBundleData(). Tolerates
-   * already-missing files (fs.rmSync force:true).
-   *
-   * @returns count of deleted version directories.
-   */
-  async pruneStaleAppVersionBundles(): Promise<number> {
-    const currentAppV = app.getVersion();
-    // The active install — its dir must survive even if it somehow shared an
-    // appVersion mismatch (defense in depth; it will normally match currentAppV).
-    const activeBundleData = store.getUpdateBundleData();
-    const activeAppV = activeBundleData?.appVersion;
-    const activeBundleV = activeBundleData?.bundleVersion;
-
-    let deletedDirCount = 0;
-
-    // 1) Extract dirs: onekey-bundle/{appV}-{bV}/
-    const bundleDir = getBundleDirName();
-    if (fs.existsSync(bundleDir)) {
-      const entries = fs.readdirSync(bundleDir, { withFileTypes: true });
-      for (const entry of entries) {
-        const appV = entry.isDirectory()
-          ? this.parseAppVersionFromName(entry.name)
-          : null;
-        // Safety net: keep current appVersion AND the active install dir.
-        const isActiveInstall = Boolean(
-          activeAppV &&
-          activeBundleV &&
-          entry.name === `${activeAppV}-${activeBundleV}`,
-        );
-        if (appV && appV !== currentAppV && !isActiveInstall) {
-          const dirPath = path.join(bundleDir, entry.name);
-          try {
-            fs.rmSync(dirPath, { recursive: true, force: true });
-            deletedDirCount += 1;
-            logger.info(
-              'bundle-prune',
-              `Deleted stale extract dir: ${entry.name}`,
-            );
-          } catch (error) {
-            logger.error(
-              'bundle-prune',
-              `Failed to delete stale extract dir ${entry.name}:`,
-              error,
-            );
-          }
-        }
-      }
-    }
-
-    // 2) Download artifacts: onekey-bundle-download/{appV}-{bV}.zip(.partial)(.progress.json)
-    const downloadDir = this.getDownloadDir();
-    if (fs.existsSync(downloadDir)) {
-      const downloadEntries = fs.readdirSync(downloadDir, {
-        withFileTypes: true,
-      });
-      for (const entry of downloadEntries) {
-        const appV = entry.isFile()
-          ? this.parseAppVersionFromName(entry.name)
-          : null;
-        // Safety net: never delete current appVersion's download artifacts.
-        if (appV && appV !== currentAppV) {
-          const filePath = path.join(downloadDir, entry.name);
-          try {
-            fs.rmSync(filePath, { force: true });
-            logger.info(
-              'bundle-prune',
-              `Deleted stale download artifact: ${entry.name}`,
-            );
-          } catch (error) {
-            logger.error(
-              'bundle-prune',
-              `Failed to delete stale download artifact ${entry.name}:`,
-              error,
-            );
-          }
-        }
-      }
-    }
-
-    // 3) Store fallback entries: drop appVersion != currentAppV so the store
-    // stays consistent with disk (no ghost dev-switcher entries, no orphan asc
-    // bookkeeping). Keeps the current appVersion's fallbacks untouched.
-    try {
-      const fallbackUpdateBundleData = store.getFallbackUpdateBundleData();
-      const keptFallback = fallbackUpdateBundleData.filter(
-        (item) => item?.appVersion === currentAppV,
-      );
-      if (keptFallback.length !== fallbackUpdateBundleData.length) {
-        store.setFallbackUpdateBundleData(keptFallback);
-        logger.info(
-          'bundle-prune',
-          `Pruned ${
-            fallbackUpdateBundleData.length - keptFallback.length
-          } stale fallback entries`,
-        );
-      }
-    } catch (error) {
-      logger.error(
-        'bundle-prune',
-        'Failed to prune fallback store data:',
-        error,
-      );
-    }
-
-    logger.info(
-      'bundle-prune',
-      `pruneStaleAppVersionBundles done, currentAppV=${currentAppV}, deletedDirCount=${deletedDirCount}`,
-    );
-    return deletedDirCount;
-  }
-
-  async verifyExtractedBundle(
+  verifyExtractedBundle(
     appVersion: string,
     bundleVersion: string,
     signature?: string,
-  ): Promise<void> {
-    try {
-      await this.verifyExtractedBundleInternal(
-        appVersion,
-        bundleVersion,
-        signature,
-      );
-    } catch (error) {
-      throw wrapBundleError(error, 'verifyPackage');
-    }
-  }
-
-  private async verifyExtractedBundleInternal(
-    appVersion: string,
-    bundleVersion: string,
-    signature?: string,
-  ): Promise<void> {
-    assertUpdateBundleVersion(appVersion, 'verifyPackage');
-    assertUpdateBundleVersion(bundleVersion, 'verifyPackage');
-    const extractDir = getBundleExtractDir({ appVersion, bundleVersion });
-    if (fs.lstatSync(extractDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.securityRejected,
-        step: 'verifyPackage',
-      });
-    }
-    if (!fs.existsSync(extractDir)) {
-      logger.error(
-        'bundle-verify',
-        `verifyExtractedBundle: directory not found: ${extractDir}`,
-      );
-      throw createUpdateError({
-        code: EUpdateErrorCode.packageMissing,
-        step: 'verifyPackage',
-      });
-    }
-    const metadataFilePath = path.join(extractDir, 'metadata.json');
-    if (!fs.existsSync(metadataFilePath)) {
-      logger.error(
-        'bundle-verify',
-        `verifyExtractedBundle: metadata.json not found in ${extractDir}`,
-      );
-      throw createUpdateError({
-        code: EUpdateErrorCode.packageMissing,
-        step: 'verifyPackage',
-      });
-    }
-    const activeBundle = store.getUpdateBundleData();
-    const fallbackBundles = store.getFallbackUpdateBundleData();
-    let effectiveSignature =
-      signature ||
-      this.verifiedBundleSignatures.get(
-        this.getBundleSignatureCacheKey(appVersion, bundleVersion),
-      );
-    if (!effectiveSignature) {
-      if (
-        activeBundle?.appVersion === appVersion &&
-        activeBundle.bundleVersion === bundleVersion
-      ) {
-        effectiveSignature = activeBundle.signature;
-      } else if (Array.isArray(fallbackBundles)) {
-        effectiveSignature = fallbackBundles.find(
-          (entry) =>
-            entry?.appVersion === appVersion &&
-            entry.bundleVersion === bundleVersion,
-        )?.signature;
-      }
-    }
-    const allowSkipGPG = this.isSkipGPGAllowed(false);
-    let metadata: Record<string, string>;
-    if (!allowSkipGPG) {
-      if (!effectiveSignature) {
-        logger.error(
-          'bundle-verify',
-          `verifyExtractedBundle: missing GPG signature for ${appVersion}-${bundleVersion}`,
-        );
-        throw createUpdateError({
-          code: EUpdateErrorCode.integrityFailed,
-          step: 'verifyPackage',
-        });
-      }
-      metadata = await readSignedMetadata(
-        {
-          appVersion,
-          expectedAppVersion: appVersion,
-          bundleVersion,
-          signature: effectiveSignature,
-          metadataPath: metadataFilePath,
-        },
-        'verifyPackage',
-      );
-    } else {
-      metadata = readUnsignedMetadata(metadataFilePath, 'verifyPackage');
-    }
-    this.verifyAllExtractedFiles(extractDir, metadata, extractDir);
-  }
-
-  async installBundle(params: IUpdateOperationParams) {
-    try {
-      await this.installBundleInternal(params);
-    } catch (error) {
-      throw wrapBundleError(error, 'install');
-    }
-  }
-
-  private async installBundleInternal(params: IUpdateOperationParams) {
-    const {
-      latestVersion: appVersion,
-      bundleVersion,
-      signature,
-      skipGPGVerification,
-    } = params || {};
-    assertUpdateBundleVersion(appVersion, 'install');
-    assertUpdateBundleVersion(bundleVersion, 'install');
-    const allowSkipGPG = this.isSkipGPGAllowed(skipGPGVerification);
-    if (!appVersion || !bundleVersion || (!signature && !allowSkipGPG)) {
-      logger.error('bundle-install', 'Invalid parameters', {
-        appVersion,
-        bundleVersion,
-        hasSignature: !!signature,
-        allowSkipGPG,
-      });
-      throw createUpdateError({
-        code: EUpdateErrorCode.invalidArgument,
-        step: 'install',
-      });
-    }
-    if (!semver.eq(appVersion, app.getVersion())) {
-      logger.error('bundle-install', 'Bundle appVersion mismatch', {
-        appVersion,
-        currentAppVersion: app.getVersion(),
-      });
-      throw createUpdateError({
-        code: EUpdateErrorCode.incompatible,
-        step: 'install',
-      });
-    }
-    const isValidStoredBundle = (
-      entry: IDesktopStoreUpdateBundleData | undefined,
-    ) => {
-      try {
-        assertSafeBundleVersion(entry?.appVersion);
-        assertSafeBundleVersion(entry?.bundleVersion);
-        return true;
-      } catch {
-        logger.warn('bundle-install', 'Discarding invalid stored bundle');
-        return false;
-      }
-    };
-    const storedCurrentBundle = store.getUpdateBundleData();
-    const currentUpdateBundleData =
-      storedCurrentBundle && isValidStoredBundle(storedCurrentBundle)
-        ? storedCurrentBundle
-        : undefined;
-    const storedFallbacks = store.getFallbackUpdateBundleData();
-    const fallbackUpdateBundleData = Array.isArray(storedFallbacks)
-      ? storedFallbacks.filter(
-          (entry) =>
-            isValidStoredBundle(entry) &&
-            !(
-              entry.appVersion === appVersion &&
-              entry.bundleVersion === bundleVersion
-            ) &&
-            !(
-              currentUpdateBundleData &&
-              entry.appVersion === currentUpdateBundleData.appVersion &&
-              entry.bundleVersion === currentUpdateBundleData.bundleVersion
-            ),
-        )
-      : [];
-
-    // Security: Verify bundle directory and integrity before updating store
-    const extractDir = getBundleExtractDir({ appVersion, bundleVersion });
-    if (!fs.existsSync(extractDir)) {
-      logger.error(
-        'bundle-install',
-        `Bundle directory not found: ${appVersion}-${bundleVersion}`,
-      );
-      throw createUpdateError({
-        code: EUpdateErrorCode.packageMissing,
-        step: 'install',
-      });
-    }
-    const indexHtmlPath = path.join(extractDir, 'build', 'index.html');
-    if (!fs.existsSync(indexHtmlPath)) {
-      logger.error(
-        'bundle-install',
-        `Bundle index.html not found: ${indexHtmlPath}`,
-      );
-      throw createUpdateError({
-        code: EUpdateErrorCode.packageMissing,
-        step: 'install',
-      });
-    }
-    const metadataFilePath = this.getMetadataFilePath({
-      appVersion,
-      bundleVersion,
-    });
-    if (!fs.existsSync(metadataFilePath)) {
-      logger.error(
-        'bundle-install',
-        `metadata.json not found in bundle: ${metadataFilePath}`,
-      );
-      throw createUpdateError({
-        code: EUpdateErrorCode.packageMissing,
-        step: 'install',
-      });
-    }
-    const metadata = !allowSkipGPG
-      ? await readSignedMetadata(
-          {
-            appVersion,
-            expectedAppVersion: appVersion,
-            bundleVersion,
-            signature: signature!,
-            metadataPath: metadataFilePath,
-          },
-          'install',
-        )
-      : readUnsignedMetadata(metadataFilePath, 'install');
-    this.verifyAllExtractedFiles(extractDir, metadata, extractDir);
-
-    store.setUpdateBundleData({
-      appVersion,
-      bundleVersion,
-      signature: signature ?? '',
-    });
-    logger.info('installBundle', {
-      appVersion,
-      bundleVersion,
-      signature,
-    });
-    store.setNativeVersion(app.getVersion());
-    const buildNumber = process.env.BUILD_NUMBER ?? '';
-    store.setNativeBuildNumber(buildNumber);
-    logger.info('installBundle setNativeVersion', {
-      nativeVersion: app.getVersion(),
-      buildNumber,
-    });
-    if (
-      currentUpdateBundleData &&
-      currentUpdateBundleData.appVersion &&
-      currentUpdateBundleData.bundleVersion &&
-      currentUpdateBundleData.signature &&
-      (currentUpdateBundleData.appVersion !== appVersion ||
-        currentUpdateBundleData.bundleVersion !== bundleVersion)
-    ) {
-      fallbackUpdateBundleData.push(currentUpdateBundleData);
-    }
-
-    if (fallbackUpdateBundleData.length > 3) {
-      const shiftUpdateBundleData = fallbackUpdateBundleData.shift();
-      if (
-        shiftUpdateBundleData &&
-        !(
-          shiftUpdateBundleData.appVersion === appVersion &&
-          shiftUpdateBundleData.bundleVersion === bundleVersion
-        )
-      ) {
-        const bundleDirPath = getBundleExtractDir(shiftUpdateBundleData);
-        if (fs.existsSync(bundleDirPath)) {
-          fs.rmSync(bundleDirPath, { recursive: true, force: true });
-        }
-      }
-    }
-    logger.info('fallbackUpdateBundleData', fallbackUpdateBundleData);
-    store.setFallbackUpdateBundleData(fallbackUpdateBundleData);
-    await this.restartAppForBundleUpdate();
-  }
-
-  async clearDownload() {
-    try {
-      await this.clearDownloadInternal();
-    } catch (error) {
-      throw wrapBundleError(error, 'cleanup');
-    }
-  }
-
-  private async clearDownloadInternal() {
-    if (this.cacheClearPromise) return this.cacheClearPromise;
-    // Publish the barrier before cancellation callbacks can start another run.
-    const clear = Promise.resolve()
-      .then(async () => {
-        for (const cancel of this.cancelByDest.values()) cancel();
-        await Promise.allSettled(
-          [...this.inflightDownloads.values()].map(({ run }) => run),
-        );
-        fs.rmSync(this.getDownloadDir(), { recursive: true, force: true });
-      })
-      .finally(() => {
-        if (this.cacheClearPromise === clear)
-          this.cacheClearPromise = undefined;
-      });
-    this.cacheClearPromise = clear;
-    return clear;
-  }
-
-  async getFallbackUpdateBundleData() {
-    return store.getFallbackUpdateBundleData();
-  }
-
-  async setCurrentUpdateBundleData(
-    updateBundleData: IDesktopStoreUpdateBundleData,
   ) {
-    try {
-      await this.setCurrentUpdateBundleDataInternal(updateBundleData);
-    } catch (error) {
-      throw wrapBundleError(error, 'install');
-    }
+    return this.runManagedOperation((sdk) =>
+      sdk.verifyExtractedBundle(appVersion, bundleVersion, signature),
+    );
   }
 
-  private async setCurrentUpdateBundleDataInternal(
-    updateBundleData: IDesktopStoreUpdateBundleData,
-  ) {
-    const { appVersion, bundleVersion, signature } = updateBundleData || {};
-    assertUpdateBundleVersion(appVersion, 'install');
-    assertUpdateBundleVersion(bundleVersion, 'install');
-    if (!semver.valid(appVersion) || !semver.eq(appVersion, app.getVersion())) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.incompatible,
-        step: 'install',
-      });
-    }
-    const allowSkipGPG = this.isSkipGPGAllowed(false);
-    if (!allowSkipGPG && !signature) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.invalidArgument,
-        step: 'install',
-      });
-    }
-    const extractDir = getBundleExtractDir({ appVersion, bundleVersion });
-    if (!fs.existsSync(extractDir)) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.packageMissing,
-        step: 'install',
-      });
-    }
-    const indexHtmlPath = path.join(extractDir, 'build', 'index.html');
-    if (!fs.existsSync(indexHtmlPath)) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.packageMissing,
-        step: 'install',
-      });
-    }
-    const metadataFilePath = this.getMetadataFilePath({
-      appVersion,
-      bundleVersion,
-    });
-    if (!fs.existsSync(metadataFilePath)) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.packageMissing,
-        step: 'install',
-      });
-    }
-    const metadata = !allowSkipGPG
-      ? await readSignedMetadata(
-          {
-            appVersion,
-            expectedAppVersion: appVersion,
-            bundleVersion,
-            signature: signature!,
-            metadataPath: metadataFilePath,
-          },
-          'install',
-        )
-      : readUnsignedMetadata(metadataFilePath, 'install');
-    this.verifyAllExtractedFiles(extractDir, metadata, extractDir);
-
-    store.setUpdateBundleData(updateBundleData);
-    store.setNativeVersion(app.getVersion());
-    store.setNativeBuildNumber(process.env.BUILD_NUMBER ?? '');
-    if (appVersion && bundleVersion) {
-      await this.restartAppForBundleUpdate();
-    }
+  installBundle(params: IUpdateOperationParams) {
+    return this.runManagedOperation((sdk) => sdk.installBundle(params));
   }
 
-  async clearBundleExtract() {
-    const bundleDir = getBundleDirName();
-    try {
-      fs.rmSync(bundleDir, { recursive: true, force: true });
-    } catch (error) {
-      logger.error('Failed to clear bundle extract:', error);
-    }
+  clearDownload() {
+    return this.runClearBarrier((sdk) => sdk.clearDownload());
   }
 
-  async clearBundle() {
-    await this.clearDownload();
-    await this.clearBundleExtract();
-    return new Promise<void>((resolve) => {
-      setTimeout(() => {
-        resolve();
-      }, 300);
-    });
+  getFallbackUpdateBundleData() {
+    return this.bundleUpdate.getFallbackUpdateBundleData();
   }
 
-  async resetToBuiltInBundle() {
-    try {
-      store.clearUpdateBundleData();
-      logger.info(
-        'resetToBuiltInBundle: cleared update bundle data, app will use built-in bundle on next restart',
-      );
-    } catch (error) {
-      throw wrapBundleError(error, 'cleanup');
-    }
+  setCurrentUpdateBundleData(updateBundleData: IDesktopStoreUpdateBundleData) {
+    return this.withUpdateError(() =>
+      this.bundleUpdate.setCurrentUpdateBundleData(updateBundleData),
+    );
+  }
+
+  clearBundleExtract() {
+    return this.bundleUpdate.clearBundleExtract();
+  }
+
+  clearBundle() {
+    return this.runClearBarrier((sdk) => sdk.clearBundle());
+  }
+
+  resetToBuiltInBundle() {
+    return this.withUpdateError(() => this.bundleUpdate.resetToBuiltInBundle());
+  }
+
+  clearAllJSBundleData() {
+    return this.runClearBarrier((sdk) => sdk.clearAllJSBundleData());
   }
 
   // Single choke point for "restart the app to load the just-written bundle".
@@ -1624,26 +298,6 @@ class DesktopApiAppBundleUpdate {
     await this.restartAppForBundleUpdate();
   }
 
-  async clearAllJSBundleData() {
-    try {
-      await this.clearDownload();
-      await this.clearBundleExtract();
-      store.clearUpdateBundleData();
-      return await new Promise<{ success: boolean; message: string }>(
-        (resolve) => {
-          setTimeout(() => {
-            resolve({
-              success: true,
-              message: 'Successfully cleared all JS bundle data',
-            });
-          }, 300);
-        },
-      );
-    } catch (error) {
-      throw wrapBundleError(error, 'cleanup');
-    }
-  }
-
   private assertDevelopmentBuild() {
     if (process.env.NODE_ENV === 'production') {
       throw createUpdateError({
@@ -1660,8 +314,7 @@ class DesktopApiAppBundleUpdate {
 
   async testSkipVerification() {
     this.assertDevelopmentBuild();
-    const skipGPGVerification = true;
-    return Promise.resolve(this.isSkipGPGAllowed(skipGPGVerification));
+    return Promise.resolve(this.isSkipGPGAllowed());
   }
 
   async isSkipGpgVerificationAllowed() {

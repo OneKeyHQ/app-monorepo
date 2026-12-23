@@ -6,10 +6,10 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   DebugRenderTracker,
   Divider,
   Icon,
+  Notice,
   SizableText,
   Stack,
   XStack,
@@ -92,6 +92,8 @@ import {
   resolveSelectedPoolId,
   useLocalWalletPool,
 } from './useLocalWalletPool';
+import { useTokenDetailsSwapEntry } from './useTokenDetailsSwapEntry';
+import { WalletTokenDividend } from './WalletTokenDividend';
 
 const tokenDetailsCache = new cacheUtils.LRUCache<
   string,
@@ -527,26 +529,51 @@ function TokenDetailsHeaderContent({
     tokenRebaseUtils.pickBalanceMultiplier(tokenDetails) ??
     tokenInfo.balanceMultiplier;
 
+  const swapCandidates = useMemo(
+    () => [
+      {
+        networkId,
+        contractAddress: tokenInfo.address,
+        isNative: tokenInfo.isNative,
+        networkName: network?.name,
+        networkUnsupported: Boolean(vaultSettings?.disabledSwapAction),
+      },
+    ],
+    [
+      network?.name,
+      networkId,
+      tokenInfo.address,
+      tokenInfo.isNative,
+      vaultSettings?.disabledSwapAction,
+    ],
+  );
+  const { swapUnavailableReason, pressSwap } = useTokenDetailsSwapEntry({
+    candidates: swapCandidates,
+    isActive: focusParam,
+  });
   const handleOnSwap = useCallback(
     () =>
-      pushSwapFromTokenDetails({
-        navigation,
-        token: {
-          address: tokenInfo.address,
-          symbol: tokenInfo.symbol,
-          isNative: tokenInfo.isNative,
-          decimals: tokenInfo.decimals,
-          name: tokenInfo.name,
-          logoURI: tokenInfo.logoURI,
-          balanceMultiplier: tokenDetailsBalanceMultiplier,
-        },
-        networkId,
-        networkLogoURI: network?.logoURI,
-        deriveType,
-        walletType: wallet?.type,
-        isSoftwareWalletOnlyUser,
-      }),
+      pressSwap(() =>
+        pushSwapFromTokenDetails({
+          navigation,
+          token: {
+            address: tokenInfo.address,
+            symbol: tokenInfo.symbol,
+            isNative: tokenInfo.isNative,
+            decimals: tokenInfo.decimals,
+            name: tokenInfo.name,
+            logoURI: tokenInfo.logoURI,
+            balanceMultiplier: tokenDetailsBalanceMultiplier,
+          },
+          networkId,
+          networkLogoURI: network?.logoURI,
+          deriveType,
+          walletType: wallet?.type,
+          isSoftwareWalletOnlyUser,
+        }),
+      ),
     [
+      pressSwap,
       wallet?.type,
       network?.logoURI,
       navigation,
@@ -563,23 +590,11 @@ function TokenDetailsHeaderContent({
     ],
   );
 
-  const disableSwapAction = useMemo(
-    () =>
-      !!vaultSettings?.disabledSwapAction ||
-      accountUtils.isUrlAccountFn({ accountId }) ||
-      isSwapEntryDisabledToken({
-        contractAddress: tokenInfo.address,
-        isNative: tokenInfo.isNative,
-        networkId,
-      }),
-    [
-      accountId,
-      networkId,
-      tokenInfo.address,
-      tokenInfo.isNative,
-      vaultSettings?.disabledSwapAction,
-    ],
-  );
+  // A URL account cannot trade at all; the other cases look disabled and say
+  // why when pressed.
+  const isSwapBlockedAccount = accountUtils.isUrlAccountFn({ accountId });
+  const disableSwapAction =
+    isSwapBlockedAccount || Boolean(swapUnavailableReason);
 
   const localWalletSourcePool =
     selectedPool && selectedPool.receivesFunds !== false
@@ -790,9 +805,8 @@ function TokenDetailsHeaderContent({
           // visibly shifts it. Standalone pages keep the tighter offset
           // under the navigation header.
           <Stack pt={isTabView ? '$5' : '$2'} px="$5">
-            <Alert
+            <Notice
               type="warning"
-              icon="ErrorOutline"
               title={intl.formatMessage({
                 id: ETranslations.watch_only_alert_do_not_send,
               })}
@@ -839,6 +853,15 @@ function TokenDetailsHeaderContent({
               currency={tokenDetails?.currency}
               fiatValue={fiatValue}
               balanceParsed={balanceParsed}
+              balanceInfo={
+                !hasSelectedPool && tokenInfo.address && !tokenInfo.isNative ? (
+                  <WalletTokenDividend
+                    key={`${networkId}:${tokenInfo.address}`}
+                    networkId={networkId}
+                    contractAddress={tokenInfo.address}
+                  />
+                ) : undefined
+              }
               sync={
                 isPrivateSynced
                   ? {
@@ -878,6 +901,9 @@ function TokenDetailsHeaderContent({
                   testID={AssetDetailsTestIDs.swapBtn}
                   onPress={handleOnSwap}
                   disabled={disableSwapAction}
+                  allowPressWhenDisabled={
+                    !isSwapBlockedAccount && Boolean(swapUnavailableReason)
+                  }
                   trackID="wallet-token-details-swap"
                 />
                 <ReviewControl>
@@ -906,6 +932,8 @@ function TokenDetailsHeaderContent({
             tokenAddress={tokenInfo.address}
             walletType={wallet?.type}
             tokenLogoURI={tokenLogoURI}
+            balanceFiatValue={fiatValue}
+            balanceFiatCurrency={tokenDetails?.currency}
           />
         )}
         <TokenDetailsAddressBlock

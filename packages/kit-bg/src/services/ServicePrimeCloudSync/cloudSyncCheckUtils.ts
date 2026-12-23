@@ -7,12 +7,17 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import type { IDBCloudSyncItem } from '../../dbs/local/types';
 
-// The server suppresses missing remote records for these types. Public account
-// snapshots must remain discoverable on another device during full reconciliation.
-// Wallet and Lock metadata still require an existing local counterpart.
+// The server suppresses missing remote records for these types.
+// Wallet-scoped types (Wallet, Account, IndexedAccount, QrWallet) and Lock
+// require an existing local counterpart or deterministic local wallet key
+// (e.g. wallet-accounts-v4) so non-local wallets and legacy scattered records
+// are never downloaded during full reconciliation.
 const FULL_DB_CHECK_LOCAL_DATA_TYPES: EPrimeCloudSyncDataType[] = [
   EPrimeCloudSyncDataType.Lock,
   EPrimeCloudSyncDataType.Wallet,
+  EPrimeCloudSyncDataType.Account,
+  EPrimeCloudSyncDataType.IndexedAccount,
+  EPrimeCloudSyncDataType.QrWallet,
 ];
 
 const ALL_CHECK_LOCAL_DATA_TYPES = Object.values(EPrimeCloudSyncDataType);
@@ -51,6 +56,7 @@ export function isInactiveHardwareWalletAccount(
     !!item.pwdHash &&
     item.pwdHash !== activePwdHash &&
     (item.dataType === EPrimeCloudSyncDataType.Wallet ||
+      item.dataType === EPrimeCloudSyncDataType.QrWallet ||
       item.dataType === EPrimeCloudSyncDataType.Account)
   );
 }

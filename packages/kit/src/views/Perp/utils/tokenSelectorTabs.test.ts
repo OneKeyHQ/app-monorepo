@@ -2,6 +2,8 @@ import {
   buildPerpTokenSelectorCategoryTabs,
   buildPerpTokenSelectorTabs,
   buildPrimaryTabs,
+  buildSimplePerpMarketTabs,
+  capturePerpTokenSelectorFrozenSort,
   comparePerpTokenSelectorSortValues,
   filterPerpTokenSelectorSpotItemsBySearch,
   filterPerpTokenSelectorSpotItemsByVolume,
@@ -35,6 +37,49 @@ const fixedTabNames = {
 };
 
 describe('tokenSelectorTabs', () => {
+  it('hides empty simple categories and matches available markets by full coin identity', () => {
+    const serverTabs = [
+      { tabId: 'pre-launch', name: 'Pre-launch', tokens: [] },
+      { tabId: 'hot', name: 'Hot', tokens: [' BTC '] },
+      { tabId: 'stocks', name: 'Stocks', tokens: ['xyz:SKHX'] },
+      { tabId: 'other-dex', name: 'Other dex', tokens: ['abc:SKHX'] },
+      { tabId: 'blank', name: 'Blank', tokens: [' '] },
+    ];
+    const ids = (availableTokenNames?: string[]) =>
+      buildSimplePerpMarketTabs({
+        serverTabs,
+        fixedTabNames,
+        availableTokenNames,
+      }).map((tab) => tab.tabId);
+    expect(ids()).toEqual(['favorites', 'hot', 'perps', 'stocks', 'other-dex']);
+    expect(ids(['BTC', 'xyz:SKHX'])).toEqual([
+      'favorites',
+      'hot',
+      'perps',
+      'stocks',
+    ]);
+    expect(ids([])).toEqual(['favorites', 'perps']);
+    expect(ids(['abc:SKHX'])).toEqual(['favorites', 'perps', 'other-dex']);
+  });
+
+  it('keeps contract categories and falls back from a saved spot tab in simple mode', () => {
+    const tabs = buildPerpTokenSelectorTabs({
+      fixedTabNames,
+      includeSpot: false,
+      serverTabs: [
+        { tabId: 'spot', name: 'Spot', tokens: ['@1'] },
+        { tabId: 'stocks', name: 'Stocks', tokens: ['xyz:SKHX'] },
+      ],
+    });
+    expect(tabs.map((tab) => tab.tabId)).toEqual([
+      'favorites',
+      'perps',
+      'perps',
+      'stocks',
+    ]);
+    expect(getPerpTokenSelectorFallbackTabId(tabs)).toBe('perps');
+  });
+
   it('builds the fixed primary tabs without an all tab', () => {
     expect(buildPrimaryTabs(fixedTabNames)).toEqual([
       { tabId: 'favorites', name: 'Favorites', tokens: [] },
@@ -730,5 +775,88 @@ describe('tokenSelectorTabs', () => {
         }),
       ).toEqual([]);
     });
+  });
+});
+
+describe('frozen sort for the mobile selector adapter', () => {
+  it('commits the adapter key together with quotes for same-count reorders', () => {
+    const initial = capturePerpTokenSelectorFrozenSort({
+      sort: { field: 'markPrice', direction: 'asc' },
+      perp: [[1, 2]],
+      spot: { A: 1, B: 2 },
+    });
+    const next = capturePerpTokenSelectorFrozenSort({
+      previous: initial,
+      sort: { field: 'markPrice', direction: 'desc' },
+      perp: [[3, 4]],
+      spot: { A: 4, B: 3 },
+    });
+    expect(next.key).not.toBe(initial.key);
+    expect(next.perp).toEqual([[3, 4]]);
+    expect(next.spot).toEqual({ A: 4, B: 3 });
+
+    const latest = capturePerpTokenSelectorFrozenSort({
+      previous: next,
+      sort: {
+        field: 'markPrice',
+        direction: 'asc',
+        sortSource: 'user',
+        sortSourceTab: 'favorites',
+      },
+      perp: [[5, 6]],
+      spot: { A: 6, B: 5 },
+    });
+    expect(latest.key).not.toBe(next.key);
+    expect(latest.key).not.toBe(initial.key);
+    expect(latest.perp).toEqual([[5, 6]]);
+    expect(latest.spot).toEqual({ A: 6, B: 5 });
+    expect(
+      capturePerpTokenSelectorFrozenSort({
+        previous: latest,
+        sort: {
+          field: 'markPrice',
+          direction: 'asc',
+          sortSource: 'user',
+          sortSourceTab: 'favorites',
+        },
+        perp: [[7, 8]],
+        spot: { A: 8, B: 7 },
+      }),
+    ).toBe(latest);
+  });
+
+  it('refreshes both markets on the first Favorites volume sort even when the direction is unchanged', () => {
+    const volume = { field: 'volume24h', direction: 'desc' };
+    const manual = capturePerpTokenSelectorFrozenSort({
+      sort: { ...volume, sortSource: 'default' },
+      perp: [[1]],
+      spot: { A: 2 },
+    });
+    const ranked = capturePerpTokenSelectorFrozenSort({
+      previous: manual,
+      sort: { ...volume, sortSource: 'user', sortSourceTab: 'favorites' },
+      perp: [[3]],
+      spot: { A: 4 },
+    });
+    expect(ranked.perp).toEqual([[3]]);
+    expect(ranked.spot).toEqual({ A: 4 });
+  });
+
+  it('hydrates empty snapshots without changing the adapter key', () => {
+    const sort = { field: 'volume24h', direction: 'desc' };
+    const initial = capturePerpTokenSelectorFrozenSort({
+      sort,
+      perp: [[]],
+      spot: {},
+    });
+    const hydrated = capturePerpTokenSelectorFrozenSort({
+      previous: initial,
+      sort,
+      perp: [[1]],
+      spot: { A: 1 },
+    });
+    expect(hydrated.key).toBe(initial.key);
+    expect(hydrated.perp).toEqual([[1]]);
+    expect(hydrated.spot).toEqual({ A: 1 });
   });
 });

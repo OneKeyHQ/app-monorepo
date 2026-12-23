@@ -1,16 +1,20 @@
-import { Toast } from '@onekeyhq/components';
+import { type IToastProps, Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import {
+  isLocalSignCancellation,
+  toPlainErrorObject,
+} from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   extractHyperLiquidErrorMessage,
   hyperLiquidErrorResolver,
 } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { ERROR_MESSAGES, ERROR_PATTERNS, TOAST_CONFIGS } from './config';
-import { EErrorType } from './types';
-
-import type { EActionType } from './types';
+import { EActionType, EErrorType } from './types';
 
 const ERROR_LOCALIZATION_TIMEOUT_MS = 300;
 
@@ -50,14 +54,12 @@ function extractErrorMessage(error: unknown): string {
   return extractRawErrorMessage(error);
 }
 
-function formatDiagnosticError(error: unknown): string {
-  try {
-    return String(error instanceof Error ? error.message : error);
-  } catch {
-    return 'Unable to format error';
-  }
+// For a log that must not hold the error's text: the message can quote what
+// it failed on, and an HTTP error also carries its request and response.
+export function formatErrorKind(error: unknown): string {
+  const { name, className, code } = toPlainErrorObject(error);
+  return stringUtils.stableStringify({ name, className, code });
 }
-
 async function resolveErrorToastTitle(
   error: unknown,
   errorMessage: string,
@@ -71,19 +73,13 @@ async function resolveErrorToastTitle(
       case EErrorType.INVALID_AGENT: {
         defaultLogger.perp.agentLifeCycle.trackReason({
           reason: 'runtime_invalid_agent_error',
-          statusDetails: {
-            errorMessage,
-          },
         });
-        // Pass isEnableTradingTrigger to trigger full agent re-creation if needed
+        // The order may belong to a previous account. Never authorize on error.
         void backgroundApiProxy.serviceHyperliquid
-          .checkPerpsAccountStatus({ isEnableTradingTrigger: true })
-          .catch((e: unknown) => {
+          .checkPerpsAccountStatus({ refreshAgentOnly: true })
+          .catch(() => {
             defaultLogger.perp.agentLifeCycle.trackReason({
               reason: 'runtime_invalid_agent_recovery_failed',
-              statusDetails: {
-                errorMessage: formatDiagnosticError(e),
-              },
             });
           });
         break;
@@ -113,6 +109,13 @@ export async function withToast<T>(options: IWithToastOptions<T>): Promise<T> {
   const config = TOAST_CONFIGS[actionType];
   let loadingToast: ReturnType<typeof Toast.loading>;
   let loadingTimer: ReturnType<typeof setTimeout> | undefined;
+  const showResult = (status: 'success' | 'error', props: IToastProps) => {
+    if (loadingToast?.settle(status, props, { showAtFront: true })) {
+      return;
+    }
+    loadingToast?.close();
+    Toast[status](props);
+  };
 
   if (config?.loading) {
     const loadingText =
@@ -129,10 +132,8 @@ export async function withToast<T>(options: IWithToastOptions<T>): Promise<T> {
     const result = await asyncFn();
 
     if (loadingTimer) clearTimeout(loadingTimer);
-    loadingToast?.close();
-    loadingToast = undefined;
-
     if (options.shouldShowSuccess?.(result) === false) {
+      loadingToast?.close();
       return result;
     }
 
@@ -149,28 +150,37 @@ export async function withToast<T>(options: IWithToastOptions<T>): Promise<T> {
           : config.successMessage;
     }
 
-    Toast.success({ title: successTitle, message: successMessage });
+    showResult('success', { title: successTitle, message: successMessage });
 
     return result;
   } catch (error) {
     if (loadingTimer) clearTimeout(loadingTimer);
-    loadingToast?.close();
-
     void Promise.resolve()
       .then(async () => {
+        // The signing UI handles cancellation. Keep the rejection for the caller.
+        if (isLocalSignCancellation(error)) {
+          loadingToast?.close();
+          return;
+        }
         const fallbackTitle = extractErrorMessage(error);
+        // This loading card owns the error. The background proxy checks autoToast shortly after rejection.
+        if (
+          (actionType === EActionType.SET_ACCOUNT_MODE ||
+            actionType === EActionType.WITHDRAW) &&
+          (error as { autoToast?: boolean } | undefined)?.autoToast
+        ) {
+          errorToastUtils.toastIfErrorDisable(error);
+        }
         const title = await resolveBeforeTimeout(
           resolveErrorToastTitle(error, fallbackTitle),
           ERROR_LOCALIZATION_TIMEOUT_MS,
         );
-        Toast.error({ title: title ?? fallbackTitle });
+        showResult('error', { title: title ?? fallbackTitle });
       })
-      .catch((e: unknown) => {
+      .catch(() => {
+        loadingToast?.close();
         defaultLogger.perp.agentLifeCycle.trackReason({
           reason: 'runtime_handle_error_failed',
-          statusDetails: {
-            errorMessage: formatDiagnosticError(e),
-          },
         });
       });
     throw error;

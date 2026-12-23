@@ -1,4 +1,8 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 
 import { privacyChainAtom } from '../states/jotai/atoms';
 
@@ -648,6 +652,7 @@ describe('Privacy password work after a sync turn', () => {
       }),
     );
     const { service, promptPasswordVerifyByAccount } = createService(true);
+    const emit = jest.spyOn(appEventBus, 'emit');
     await expect(
       service.doLocalWalletPasswordWork({
         networkId: 'xmr--0',
@@ -657,6 +662,19 @@ describe('Privacy password work after a sync turn', () => {
     expect(promptPasswordVerifyByAccount).not.toHaveBeenCalled();
     expect(doWork).toHaveBeenCalledTimes(1);
     expect(doWork).toHaveBeenCalledWith({ password: 'pw' });
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      { networkId: 'xmr--0', accountId: 'needs' },
+    );
+    expect(emit).not.toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      { networkId: 'xmr--0', accountId: 'idle' },
+    );
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.RefreshTokenList,
+      undefined,
+    );
+    emit.mockRestore();
   });
 
   it('skips when every transaction must re-enter the password', async () => {
@@ -1081,9 +1099,6 @@ describe('Privacy sync backoff after a user action', () => {
   });
 
   it('handles node changes from the custom RPC event without throwing', async () => {
-    const { appEventBus, EAppEventBusNames } = jest.requireActual<
-      typeof import('@onekeyhq/shared/src/eventBus/appEventBus')
-    >('@onekeyhq/shared/src/eventBus/appEventBus');
     const handled = jest
       .spyOn(ServicePrivacyChain.prototype, 'onLocalWalletNodeChanged')
       .mockRejectedValue(new Error('vault settings unavailable'));

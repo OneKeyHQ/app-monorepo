@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Ref } from 'react';
 
+import { isEqual } from 'lodash';
+
 import { Stack } from '@onekeyhq/components';
 import type { IElement } from '@onekeyhq/components';
 import { createLazySdkLoader } from '@onekeyhq/shared/src/utils/lazySdkLoader';
@@ -14,6 +16,7 @@ import {
   createLastValueSeriesOptions,
   createReferenceLineAutoscaleInfoProvider,
 } from './utils/chartOptions';
+import { PULSE_CROSSHAIR_GAP_RADIUS } from './utils/constants';
 import {
   createDottedAreaSeriesOptions,
   createDottedAreaSeriesPaneView,
@@ -22,6 +25,8 @@ import {
   createHistogramSeriesOptions,
   createHistogramSeriesPaneView,
 } from './utils/histogramSeries';
+import { createPulseCrosshairPrimitive } from './utils/pulseCrosshair';
+import { createReferenceLineHoverZone } from './utils/referenceLineHoverZone';
 import { createRightAlignedPriceAxis } from './utils/rightAlignedPriceAxis';
 
 import type { ILightweightChartProps } from './types';
@@ -34,13 +39,16 @@ import type {
   IHistogramSeriesOptions,
 } from './utils/histogramSeries';
 import type {
+  AutoscaleInfoProvider,
   IChartApi,
+  IPriceLine,
   ISeriesApi,
-  MouseEventParams,
   SeriesPartialOptions,
   Time,
   WhitespaceData,
 } from 'lightweight-charts';
+
+const defaultAutoscale: AutoscaleInfoProvider = (base) => base();
 
 const getChartLib = createLazySdkLoader(() => import('lightweight-charts'));
 
@@ -128,6 +136,7 @@ export function LightweightChart({
   secondaryLineWidth,
   secondaryLineEndTime,
   secondaryLineBlankSlots,
+  clearHoverWhenPrimaryMissing,
   lineWidth,
   showPriceScale,
   showHorzGridLines,
@@ -137,10 +146,13 @@ export function LightweightChart({
   priceScaleMargins,
   priceScaleEntireTextOnly,
   priceScaleMinimumWidth,
+  onPlotWidthChange,
   priceScaleLabelAlign,
   crosshairVertLineColor,
   crosshairVertLineStyle,
   patternColor,
+  gradientAreaRanges,
+  dottedAreaGradientTopColor,
   pulseLastPointColor,
   priceFormatter,
   priceTickFormatter,
@@ -151,6 +163,7 @@ export function LightweightChart({
   baselineOptions,
   histogramOptions,
   referenceLine,
+  priceZone,
   showLastValue,
   showLastValuePriceLine,
   lastValueLabelColor,
@@ -162,9 +175,45 @@ export function LightweightChart({
   locale,
   pulseLastPoint,
   preserveChartInstanceOnDataChange,
+  clearHoverOnTouchEnd,
+  onScrubChange,
   onHover,
 }: ILightweightChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const container = chartContainerRef.current;
+    if (!container || !onScrubChange) return;
+    const { ownerDocument } = container;
+
+    let pointerId: number | null = null;
+    const start = (event: PointerEvent) => {
+      if (pointerId !== null || !event.isPrimary || event.button !== 0) return;
+      pointerId = event.pointerId;
+      onScrubChange(true);
+    };
+    const release = () => {
+      if (pointerId === null) return;
+      pointerId = null;
+      onScrubChange(false);
+    };
+    const end = (event: PointerEvent) => {
+      if (event.pointerId === pointerId) release();
+    };
+
+    container.addEventListener('pointerdown', start, true);
+    container.addEventListener('pointerleave', end);
+    ownerDocument.addEventListener('pointerup', end, true);
+    ownerDocument.addEventListener('pointercancel', end, true);
+    ownerDocument.defaultView?.addEventListener('blur', release);
+    return () => {
+      container.removeEventListener('pointerdown', start, true);
+      container.removeEventListener('pointerleave', end);
+      ownerDocument.removeEventListener('pointerup', end, true);
+      ownerDocument.removeEventListener('pointercancel', end, true);
+      ownerDocument.defaultView?.removeEventListener('blur', release);
+      release();
+    };
+  }, [onScrubChange]);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<IPrimarySeriesApi | null>(null);
   const secondarySeriesRef = useRef<
@@ -176,6 +225,8 @@ export function LightweightChart({
   secondaryLineEndTimeRef.current = secondaryLineEndTime;
   const secondaryLineBlankSlotsRef = useRef(secondaryLineBlankSlots);
   secondaryLineBlankSlotsRef.current = secondaryLineBlankSlots;
+  const clearHoverWhenPrimaryMissingRef = useRef(clearHoverWhenPrimaryMissing);
+  clearHoverWhenPrimaryMissingRef.current = clearHoverWhenPrimaryMissing;
   const secondaryPointSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const heightRef = useRef(height);
   heightRef.current = height;
@@ -193,10 +244,12 @@ export function LightweightChart({
   } | null>(null);
   const pulseLastPointRef = useRef(pulseLastPoint);
   pulseLastPointRef.current = pulseLastPoint;
+  const syncPulseCrosshairRef = useRef<(() => void) | undefined>(undefined);
   // The crosshair stops feeding the position while the pulse is off (a closed
   // market), so drop it; a reopened pulse starts at the tail, not a stale point.
   useEffect(() => {
     if (!pulseLastPoint) setHoverPointPosition(null);
+    syncPulseCrosshairRef.current?.();
   }, [pulseLastPoint]);
 
   const chartConfig = useChartConfig({
@@ -219,6 +272,8 @@ export function LightweightChart({
     crosshairVertLineColor,
     crosshairVertLineStyle,
     patternColor,
+    gradientAreaRanges,
+    dottedAreaGradientTopColor,
     pulseLastPointColor,
     priceFormatter,
     priceTickFormatter,
@@ -230,6 +285,7 @@ export function LightweightChart({
     baselineOptions,
     histogramOptions,
     referenceLine,
+    priceZone,
     showLastValue,
     showLastValuePriceLine,
     lastValueLabelColor,
@@ -240,6 +296,10 @@ export function LightweightChart({
     timeZone,
     locale,
   });
+  const syncReferenceLineRef = useRef<(() => void) | undefined>(undefined);
+  const lastHoverRef = useRef<
+    Parameters<NonNullable<typeof onHover>>[0] | undefined
+  >(undefined);
   const chartConfigRef = useRef(chartConfig);
   chartConfigRef.current = chartConfig;
   const lastPointPositionUpdaterRef = useRef<(() => void) | undefined>(
@@ -251,6 +311,14 @@ export function LightweightChart({
   const hasSecondaryLineData =
     Array.isArray(chartConfig.secondaryLineData) &&
     chartConfig.secondaryLineData.length > 0;
+  // The dotted series can reformat a moving protection price without
+  // recreating the chart. Other series retain their own default formatters.
+  const formatterCreateDependency =
+    chartConfig.seriesType === 'dotted-area'
+      ? undefined
+      : chartConfig.priceFormatter;
+  const scaleWidthRef = useRef(priceScaleMinimumWidth);
+  scaleWidthRef.current = priceScaleMinimumWidth;
   const chartDataCreateDependency = preserveChartInstanceOnDataChange
     ? undefined
     : chartConfig.data;
@@ -264,6 +332,7 @@ export function LightweightChart({
     let cancelled = false;
     let resizeObserver: ResizeObserver | undefined;
     let chart: IChartApi | undefined;
+    const reportPlotWidth = (width: number) => onPlotWidthChange?.(width);
     let lastPointPositionUpdater: (() => void) | undefined;
     let lastPointRafId: number | undefined;
     let resizeRafId: number | undefined;
@@ -283,6 +352,7 @@ export function LightweightChart({
         LineSeries,
         LineStyle,
         LineType,
+        TrackingModeExitMode,
         createChart,
       }) => {
         if (cancelled) return;
@@ -296,7 +366,7 @@ export function LightweightChart({
           currentChartConfig.showTimeScale,
           currentChartConfig.priceScaleEntireTextOnly,
           currentChartConfig.useTimeScaleTickMarkWithoutUnit,
-          priceScaleMinimumWidth,
+          scaleWidthRef.current,
           currentChartConfig.priceScalePosition,
           currentChartConfig.timeZone,
           currentChartConfig.locale,
@@ -319,6 +389,9 @@ export function LightweightChart({
 
         chart = createChart(container, {
           ...baseOptions,
+          ...(clearHoverOnTouchEnd && {
+            trackingMode: { exitMode: TrackingModeExitMode.OnTouchEnd },
+          }),
           grid: gridOptions,
           width: container.clientWidth,
           height: container.clientHeight || heightRef.current,
@@ -332,19 +405,26 @@ export function LightweightChart({
           showLastValuePriceLine: currentChartConfig.showLastValuePriceLine,
           lastValueLabelColor: currentChartConfig.lastValueLabelColor,
         });
+        const initialZone = currentChartConfig.priceZone;
         let series: IPrimarySeriesApi;
         if (isDottedArea) {
           series = chart.addCustomSeries(
             createDottedAreaSeriesPaneView(),
             createDottedAreaSeriesOptions({
               theme: currentChartConfig.theme,
+              priceZone: initialZone && { ...initialZone },
               lineWidth: currentChartConfig.lineWidth,
               showLastValue,
               showLastValuePriceLine: currentChartConfig.showLastValuePriceLine,
               lastValueLabelColor: currentChartConfig.lastValueLabelColor,
               showLastPointMarker: currentChartConfig.showLastPointMarker,
               patternColor: currentChartConfig.patternColor,
-              priceFormatter: currentChartConfig.priceFormatter,
+              gradientRanges: currentChartConfig.gradientAreaRanges,
+              dottedGradientTopColor:
+                currentChartConfig.dottedAreaGradientTopColor,
+              priceFormatter: (price) =>
+                chartConfigRef.current.priceFormatter?.(price) ??
+                `${price.toFixed(2)}%`,
               curved: currentChartConfig.lineType === 'curved',
             }),
           );
@@ -419,46 +499,94 @@ export function LightweightChart({
               .applyOptions({ textColor: 'transparent' });
           }
         }
-        if (currentChartConfig.referenceLine?.includeInAutoscale) {
-          series.applyOptions({
-            autoscaleInfoProvider: createReferenceLineAutoscaleInfoProvider(
-              currentChartConfig.referenceLine.price,
-            ),
-          });
-        }
         series.setData(currentChartConfig.data);
 
-        if (currentChartConfig.referenceLine) {
+        const activeChart = chart;
+        const timeScale = chart.timeScale();
+        let pointerY: number | undefined;
+        let hoverZone:
+          | ReturnType<typeof createReferenceLineHoverZone>
+          | undefined;
+        lastHoverRef.current = undefined;
+        // A stationary crosshair can emit before a data or size change is painted.
+        const syncHoverLabel = () => {
+          const currentHover = lastHoverRef.current;
+          if (cancelled || !currentHover) return;
+          const zoneLabels = hoverZone?.getZoneLabels();
+          if (isEqual(currentHover.zoneLabels, zoneLabels)) return;
+          const nextHover = { ...currentHover, zoneLabels };
+          lastHoverRef.current = nextHover;
+          onHover?.(nextHover);
+        };
+        let priceLine: IPriceLine | undefined;
+        const syncReferenceLine = () => {
+          const { referenceLine: line, priceZone: zone } =
+            chartConfigRef.current;
+          if (hoverZone) {
+            series.detachPrimitive(hoverZone.primitive);
+            hoverZone = undefined;
+          }
+          if (priceLine || line?.includeInAutoscale) {
+            series.applyOptions({
+              autoscaleInfoProvider: line?.includeInAutoscale
+                ? createReferenceLineAutoscaleInfoProvider(line.price)
+                : defaultAutoscale,
+            });
+          }
+          if (!line?.hoverZone && !line?.inlineLabel) syncHoverLabel();
+          if (!line) {
+            if (priceLine) series.removePriceLine(priceLine);
+            priceLine = undefined;
+            return;
+          }
+          if (line.hoverZone || line.inlineLabel) {
+            hoverZone = createReferenceLineHoverZone({
+              zone: line.hoverZone && {
+                ...line.hoverZone,
+                side: zone?.side ?? line.hoverZone.side,
+              },
+              inlineLabel: line.inlineLabel,
+              getPoints: () =>
+                chartConfigRef.current.data.flatMap(({ time, value }) => {
+                  const x = timeScale.timeToCoordinate(time);
+                  const y = series.priceToCoordinate(value);
+                  return x === null || y === null ? [] : [{ x, y }];
+                }),
+              color: line.color,
+              layout: activeChart.options().layout,
+              getPointerY: () => pointerY,
+              onLayout: syncHoverLabel,
+              getLineY: () => series.priceToCoordinate(line.price),
+              getTailX: () => {
+                const tail = chartConfigRef.current.data.at(-1);
+                return tail ? timeScale.timeToCoordinate(tail.time) : null;
+              },
+            });
+            series.attachPrimitive(hoverZone.primitive);
+          }
           const referenceLineStyle = {
             solid: LineStyle.Solid,
             dotted: LineStyle.Dotted,
             dashed: LineStyle.Dashed,
             'large-dashed': LineStyle.LargeDashed,
             'sparse-dotted': LineStyle.SparseDotted,
-          }[currentChartConfig.referenceLine.lineStyle ?? 'solid'];
-          series.createPriceLine({
-            price: currentChartConfig.referenceLine.price,
-            color: currentChartConfig.referenceLine.color,
-            lineWidth: currentChartConfig.referenceLine.lineWidth ?? 1,
+          }[line.lineStyle ?? 'solid'];
+          const options = {
+            price: line.price,
+            color: line.color,
+            lineWidth: line.lineWidth ?? (1 as const),
             lineStyle: referenceLineStyle,
             lineVisible: true,
-            axisLabelVisible:
-              currentChartConfig.referenceLine.axisLabelVisible ?? false,
-            title: currentChartConfig.referenceLine.title ?? '',
-            ...(currentChartConfig.referenceLine.axisLabelColor
-              ? {
-                  axisLabelColor:
-                    currentChartConfig.referenceLine.axisLabelColor,
-                }
-              : {}),
-            ...(currentChartConfig.referenceLine.axisLabelTextColor
-              ? {
-                  axisLabelTextColor:
-                    currentChartConfig.referenceLine.axisLabelTextColor,
-                }
-              : {}),
-          });
-        }
+            axisLabelVisible: line.axisLabelVisible ?? false,
+            title: line.title ?? '',
+            axisLabelColor: line.axisLabelColor ?? '',
+            axisLabelTextColor: line.axisLabelTextColor ?? '',
+          };
+          if (priceLine) priceLine.applyOptions(options);
+          else priceLine = series.createPriceLine(options);
+        };
+        syncReferenceLineRef.current = syncReferenceLine;
+        syncReferenceLine();
 
         if (
           Array.isArray(currentChartConfig.secondaryLineData) &&
@@ -479,6 +607,7 @@ export function LightweightChart({
                   priceScaleId: currentChartConfig.priceScalePosition,
                   color: overlayLineColor,
                   lineColor: overlayLineColor,
+                  priceZone: initialZone && { ...initialZone },
                   lineWidth: normalizedSecondaryLineWidth,
                   showPattern: false,
                   curved: true,
@@ -553,11 +682,13 @@ export function LightweightChart({
         lastPointPositionUpdaterRef.current = updateLastPointPosition;
         // Subscribe before fitContent so the resulting range change recomputes
         // the position once the layout (and price scale) has settled.
-        chart
-          .timeScale()
-          .subscribeVisibleTimeRangeChange(updateLastPointPosition);
-
-        chart.timeScale().fitContent();
+        timeScale.subscribeVisibleTimeRangeChange(updateLastPointPosition);
+        if (onPlotWidthChange) {
+          // Tick labels can resize the plot without resizing its container.
+          timeScale.subscribeSizeChange(reportPlotWidth);
+          reportPlotWidth(timeScale.width());
+        }
+        timeScale.fitContent();
 
         // Price autoscaling and axis label measurement settle on the next chart
         // frame. Keep the overlay hidden until then so it never paints with the
@@ -574,37 +705,65 @@ export function LightweightChart({
           updateLastPointPosition();
         });
 
-        // With `secondaryLineBlankSlots`, value-less overlay slots carry a
-        // running session's time scale past the last price. A pointer there
-        // points at no data, so the guide hides as if it had left the chart. (Native, scrubbed by a finger on
-        // the line, stops at the last price instead.) The guide is hidden
-        // through its options rather than by clearing the position: a touch
-        // long-press reads the position back as its tracking origin, and a
-        // cleared one would leave the whole drag without a crosshair.
-        let isCrosshairGuideHidden = false;
-        const syncCrosshairGuide = (param: MouseEventParams<Time>) => {
+        let crosshairPoint:
+          | { x: number; time: Time; price: number }
+          | undefined;
+        const pulseCrosshair = createPulseCrosshairPrimitive(() => {
+          if (!crosshairPoint || !pulseLastPointRef.current) return undefined;
+          const pointX = chart
+            ?.timeScale()
+            .timeToCoordinate(crosshairPoint.time);
+          const pointY = series.priceToCoordinate(crosshairPoint.price);
+          if (pointX === null || pointX === undefined || pointY === null)
+            return undefined;
+          return {
+            x: crosshairPoint.x,
+            pointX,
+            pointY,
+            color: chartConfigRef.current.crosshairVertLineColor,
+            style: chartConfigRef.current.crosshairVertLineStyle,
+          };
+        }, PULSE_CROSSHAIR_GAP_RADIUS);
+        let pulseCrosshairAttached = false;
+        let isDefaultGuideVisible = true;
+        let tailGuideVisible: boolean | undefined;
+        const syncDefaultGuide = () => {
+          const visible = tailGuideVisible ?? !pulseCrosshairAttached;
+          if (visible === isDefaultGuideVisible) return;
+          isDefaultGuideVisible = visible;
+          chart?.applyOptions({ crosshair: { vertLine: { visible } } });
+        };
+        const syncPulseCrosshair = () => {
+          const enabled = !!pulseLastPointRef.current;
+          if (enabled === pulseCrosshairAttached) return;
+          crosshairPoint = undefined;
+          if (enabled) series.attachPrimitive(pulseCrosshair);
+          else series.detachPrimitive(pulseCrosshair);
+          pulseCrosshairAttached = enabled;
+          syncDefaultGuide();
+        };
+        syncPulseCrosshairRef.current = syncPulseCrosshair;
+        syncPulseCrosshair();
+
+        chart.subscribeCrosshairMove((param) => {
+          if (cancelled) return;
+          pointerY = param.point?.y;
           const lastBar = chartConfigRef.current.data.at(-1);
-          const isOverBlankSlot =
+          const isOverTail =
             !!secondaryLineBlankSlotsRef.current &&
             param.time !== undefined &&
             !!param.point &&
             !!lastBar &&
-            Number(param.time) > Number(lastBar.time) &&
-            // An overlay can run past the series with values of its own (the
-            // Earn APY chart's full history); the guide stays on those.
-            ![...param.seriesData.values()].some(
-              (item) => getSeriesValue(item) !== undefined,
-            );
-          if (isOverBlankSlot === isCrosshairGuideHidden) return;
-          isCrosshairGuideHidden = isOverBlankSlot;
-          chart?.applyOptions({
-            crosshair: { vertLine: { visible: !isOverBlankSlot } },
-          });
-        };
-
-        chart.subscribeCrosshairMove((param) => {
-          syncCrosshairGuide(param);
-          if (cancelled || !pulseLastPointRef.current) return;
+            Number(param.time) > Number(lastBar.time);
+          // Hide the guide over blank slots without clearing the touch tracking
+          // origin. An overlay value can still have a guide beyond the main line.
+          tailGuideVisible = isOverTail
+            ? [...param.seriesData.values()].some(
+                (item) => getSeriesValue(item) !== undefined,
+              )
+            : undefined;
+          syncDefaultGuide();
+          if (!pulseLastPointRef.current) return;
           const price = param.time
             ? getSeriesValue(param.seriesData.get(series))
             : undefined;
@@ -614,6 +773,10 @@ export function LightweightChart({
               : null;
           const yCoord =
             price !== undefined ? series.priceToCoordinate(price) : null;
+          crosshairPoint =
+            param.point && param.time !== undefined && price !== undefined
+              ? { x: param.point.x, time: param.time, price }
+              : undefined;
           setHoverPointPosition((current) => {
             if (
               xCoord === null ||
@@ -652,18 +815,31 @@ export function LightweightChart({
                       ? rawSecondary
                       : Number(rawSecondary);
                 }
-                onHover({
+                const nextHover = {
                   time:
                     typeof param.time === 'number'
                       ? param.time
                       : Number(param.time),
                   price: typeof price === 'number' ? price : Number(price),
                   secondaryPrice,
+                  zoneLabels: hoverZone?.getZoneLabels(),
                   x: param.point.x,
                   y: param.point.y,
+                };
+                lastHoverRef.current = nextHover;
+                onHover(nextHover);
+              } else if (clearHoverWhenPrimaryMissingRef.current) {
+                lastHoverRef.current = undefined;
+                onHover({
+                  time: undefined,
+                  price: undefined,
+                  secondaryPrice: undefined,
+                  x: undefined,
+                  y: undefined,
                 });
               }
             } else {
+              lastHoverRef.current = undefined;
               onHover({
                 time: undefined,
                 price: undefined,
@@ -711,11 +887,17 @@ export function LightweightChart({
         cancelAnimationFrame(resizeRafId);
       }
       resizeObserver?.disconnect();
+      if (onPlotWidthChange) {
+        chart?.timeScale().unsubscribeSizeChange(reportPlotWidth);
+      }
       chart?.remove();
 
       // CRITICAL: Clear all refs to release memory
       chartRef.current = null;
       seriesRef.current = null;
+      syncPulseCrosshairRef.current = undefined;
+      syncReferenceLineRef.current = undefined;
+      lastHoverRef.current = undefined;
       secondarySeriesRef.current = null;
       curvedOverlaySeriesRef.current = null;
       secondaryPointSeriesRef.current = null;
@@ -729,17 +911,15 @@ export function LightweightChart({
     chartConfig.horzLineColor,
     chartConfig.horzLineStyle,
     chartConfig.histogramOptions,
-    chartConfig.lastValueLabelColor,
     chartConfig.lineWidth,
     chartConfig.lineType,
     chartConfig.patternColor,
-    chartConfig.priceFormatter,
+    formatterCreateDependency,
     chartConfig.priceTickFormatter,
     chartConfig.priceScalePosition,
     chartConfig.priceScaleLabelAlign,
     chartConfig.priceScaleEntireTextOnly,
     chartConfig.priceScaleMargins,
-    chartConfig.referenceLine,
     chartConfig.secondaryLineColor,
     chartConfig.secondaryLineWidth,
     chartConfig.seriesType,
@@ -758,12 +938,62 @@ export function LightweightChart({
     chartConfig.useTimeScaleTickMarkWithoutUnit,
     chartConfig.locale,
     chartDataCreateDependency,
+    clearHoverOnTouchEnd,
     hasSecondaryLineData,
     onHover,
+    onPlotWidthChange,
     preserveChartInstanceOnDataChange,
-    priceScaleMinimumWidth,
     secondaryLineDataCreateDependency,
     showLastValue,
+  ]);
+
+  // Crossing a protection boundary changes only the last-value label.
+  useEffect(() => {
+    seriesRef.current?.applyOptions({
+      priceLineColor: chartConfig.lastValueLabelColor ?? '',
+    });
+  }, [chartConfig.lastValueLabelColor]);
+
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!series) return;
+    if (chartConfig.seriesType === 'dotted-area') {
+      const zoneOptions = {
+        priceZone: priceZone && { ...priceZone },
+        priceZoneEnabled: !!priceZone,
+      };
+      (series as IDottedAreaSeriesApi).applyOptions(zoneOptions);
+      curvedOverlaySeriesRef.current?.applyOptions(zoneOptions);
+    }
+    syncReferenceLineRef.current?.();
+  }, [
+    chartConfig.referenceLine,
+    chartConfig.priceFormatter,
+    chartConfig.seriesType,
+    priceZone,
+  ]);
+
+  useEffect(() => {
+    chartRef.current
+      ?.priceScale(chartConfig.priceScalePosition ?? 'right')
+      .applyOptions({ minimumWidth: priceScaleMinimumWidth ?? 0 });
+  }, [chartConfig.priceScalePosition, priceScaleMinimumWidth]);
+
+  // The fill ranges follow the data, so they are applied in place rather than
+  // rebuilding the chart (see preserveChartInstanceOnDataChange).
+  useEffect(() => {
+    if (chartConfig.seriesType !== 'dotted-area') return;
+    (seriesRef.current as IDottedAreaSeriesApi | null)?.applyOptions({
+      showGradient: chartConfig.gradientAreaRanges !== undefined,
+      gradientRanges: chartConfig.gradientAreaRanges ?? [],
+      dottedGradientTopColor:
+        chartConfig.dottedAreaGradientTopColor ?? chartConfig.theme.bottomColor,
+    });
+  }, [
+    chartConfig.dottedAreaGradientTopColor,
+    chartConfig.gradientAreaRanges,
+    chartConfig.seriesType,
+    chartConfig.theme.bottomColor,
   ]);
 
   useEffect(() => {
@@ -781,6 +1011,7 @@ export function LightweightChart({
       lastPointPositionGenerationRef.current + 1;
     lastPointPositionGenerationRef.current = lastPointPositionGeneration;
     canPublishLastPointPositionRef.current = false;
+    lastHoverRef.current = undefined;
     setLastPointPosition(null);
 
     // A new range can sit at a different magnitude, so the tick step follows.

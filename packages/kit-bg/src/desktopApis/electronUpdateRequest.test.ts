@@ -84,35 +84,35 @@ test('follows Electron manual redirect and strips cross-origin credentials', asy
   expect(redirected.setHeader).toHaveBeenCalledWith('Range', 'bytes=0-0');
 });
 
-test('rejects an HTTPS feed redirect to HTTP before requesting the destination', async () => {
-  mockRequest.mockImplementation(({ url }) => {
-    const request = requestFor(url);
-    request.end.mockImplementation(() => {
-      setImmediate(() =>
-        request.emit(
-          'redirect',
-          302,
-          'GET',
-          'http://cdn.fixture.test/latest.yml',
-          {},
-        ),
-      );
+test.each([
+  'http://cdn.fixture.test/latest.yml',
+  'https://cdn.fixture.test:invalid-port/latest.yml',
+])(
+  'rejects an invalid HTTPS feed redirect to %s before requesting it',
+  async (destination) => {
+    mockRequest.mockImplementation(({ url }) => {
+      const request = requestFor(url);
+      request.end.mockImplementation(() => {
+        setImmediate(() =>
+          request.emit('redirect', 302, 'GET', destination, {}),
+        );
+      });
+      return request;
     });
-    return request;
-  });
 
-  await expect(
-    requestUpdateUrl('https://updates.onekey.test/latest.yml', {}),
-  ).rejects.toMatchObject({
-    data: {
-      updateError: {
-        code: EUpdateErrorCode.securityRejected,
-        step: 'download',
+    await expect(
+      requestUpdateUrl('https://updates.onekey.test/latest.yml', {}),
+    ).rejects.toMatchObject({
+      data: {
+        updateError: {
+          code: EUpdateErrorCode.securityRejected,
+          step: 'download',
+        },
       },
-    },
-  });
-  expect(mockRequest).toHaveBeenCalledTimes(1);
-});
+    });
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+  },
+);
 
 test('times out a stalled request', async () => {
   mockRequest.mockImplementation(() =>
@@ -313,4 +313,43 @@ test('sets default Cache-Control: no-cache when not provided and preserves custo
     'cache-control',
     'max-age=60',
   );
+});
+
+test('validateUrl rejects untrusted initial URL and untrusted HTTPS redirect before sending request', async () => {
+  const allowOneKeyOnly = (url: URL) =>
+    url.hostname.endsWith('.onekey-asset.com');
+
+  await expect(
+    requestUpdateUrl(
+      'https://evil.example/installer.zip',
+      {},
+      undefined,
+      60_000,
+      allowOneKeyOnly,
+    ),
+  ).rejects.toMatchObject({
+    message: expect.stringContaining('"code":"SECURITY_REJECTED"'),
+  });
+  expect(mockRequest).not.toHaveBeenCalled();
+
+  mockRequest.mockImplementation(({ url }: { url: string }) => {
+    const req = requestFor(url);
+    req.end.mockImplementation(() => {
+      req.emit('redirect', 302, 'GET', 'https://evil.example/hijacked.zip');
+    });
+    return req;
+  });
+
+  await expect(
+    requestUpdateUrl(
+      'https://web.onekey-asset.com/installer.zip',
+      {},
+      undefined,
+      60_000,
+      allowOneKeyOnly,
+    ),
+  ).rejects.toMatchObject({
+    message: expect.stringContaining('"code":"SECURITY_REJECTED"'),
+  });
+  expect(mockRequest).toHaveBeenCalledTimes(1);
 });

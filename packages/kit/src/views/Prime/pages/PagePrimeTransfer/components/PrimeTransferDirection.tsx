@@ -4,12 +4,12 @@ import { useIntl } from 'react-intl';
 
 import type { IDialogInstance } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Dialog,
   Icon,
   IconButton,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -141,9 +141,12 @@ function DeviceItem({ userInfo }: IDeviceItemProps) {
 }
 
 export function WaitingTransferCompleteAlert() {
+  const intl = useIntl();
   return (
-    <Alert
-      title="Waiting for the transfer to complete..."
+    <Notice
+      title={intl.formatMessage({
+        id: ETranslations.transfer_transfer_loading,
+      })}
       type="info"
       icon="LoaderOutline"
     />

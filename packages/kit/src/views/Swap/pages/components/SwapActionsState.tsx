@@ -33,9 +33,15 @@ import {
   useMedia,
   usePopoverContext,
 } from '@onekeyhq/components';
+import type { IElement } from '@onekeyhq/components';
 import { FormatHyperlinkText } from '@onekeyhq/kit/src/components/HyperlinkText';
+import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useHelpLink } from '@onekeyhq/kit/src/hooks/useHelpLink';
+import {
+  type IPrivacyRegionCheck,
+  usePrivacyRegionCheck,
+} from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
@@ -49,10 +55,12 @@ import {
   useSwapQuoteEventCompletedAtom,
   useSwapQuoteEventTotalCountAtom,
   useSwapQuoteListAtom,
+  useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapSelectedTokenMultiplierStatusAtom,
   useSwapToAnotherAccountAddressAtom,
+  useSwapToAnotherAccountSwitch,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
@@ -84,7 +92,6 @@ import {
   ESwapDirectionType,
   ESwapQuoteKind,
   ESwapTabSwitchType,
-  SwapPercentageInputStageForNative,
 } from '@onekeyhq/shared/types/swap/types';
 
 import { useSettledSwapRecipientRequired } from '../../hooks/useSettledSwapRecipientRequired';
@@ -96,6 +103,7 @@ import {
   getSwapRecipientValidationAccountId,
   shouldShowSwapRecipientEntry,
 } from '../../hooks/useSwapAccount.utils';
+import { useSwapCreateAddressPress } from '../../hooks/useSwapCreateAddress';
 import { useSwapDepositEntryPress } from '../../hooks/useSwapDepositEntry';
 import {
   shouldBlockSwapActionForIncognitoRecipientInput,
@@ -108,6 +116,10 @@ import {
   useSwapQuoteProgressState,
   useSwapSlippagePercentageModeInfo,
 } from '../../hooks/useSwapState';
+import {
+  useSwapStockTopUpRequest,
+  useSwapStockTopUpSourcePrewarm,
+} from '../../hooks/useSwapStockTopUp';
 import { SwapTestIDs } from '../../testIDs';
 import { buildSwapIncognitoSettingsUpdate } from '../../utils/incognitoSettings';
 import {
@@ -119,16 +131,20 @@ import {
   SWAP_ACTION_CONTENT_RISE_MS,
   SWAP_ACTION_CONTENT_RISE_PX,
 } from '../../utils/swapActionContentMotion';
+import { resolveSwapActionGate } from '../../utils/swapCreateAddressActionUtils';
 
 import { SwapActionContentMotion } from './SwapActionContentMotion';
+import {
+  useSwapAmountKeypadSelector,
+  useSwapAmountKeypadStore,
+} from './SwapAmountKeypadContext';
 import { SwapIncognitoRecipientInput } from './SwapIncognitoRecipientInput';
 import { PercentageStageOnKeyboard } from './SwapInputContainer';
+import { SwapRecipientRow, useSwapRecipientLabels } from './SwapRecipientRow';
 import { SwapSmoothReveal } from './SwapSmoothReveal';
 import { SwapXmrPrivacyNotice } from './SwapXmrPrivacyNotice';
 
-const xmrNativePercentageStages = SwapPercentageInputStageForNative.filter(
-  (stage) => stage < 100,
-);
+import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
 
 interface ISwapActionsStateProps {
   disabled?: boolean;
@@ -136,6 +152,8 @@ interface ISwapActionsStateProps {
   forceQuoteActionLoading?: boolean;
   onRefreshQuote?: () => void;
   onPreSwap: () => void;
+  xmrPaymentStatus?: IXmrSwapPaymentStatus;
+  privacyRegion?: IPrivacyRegionCheck;
   onOpenRecipientAddress: () => void;
   onSelectPercentageStage?: (stage: number) => void;
   stockRecipientSnapshotScope?: string;
@@ -442,6 +460,8 @@ const SwapActionsState = ({
   forceQuoteActionLoading,
   onRefreshQuote,
   onPreSwap,
+  xmrPaymentStatus,
+  privacyRegion: sharedPrivacyRegion,
   onOpenRecipientAddress,
   onSelectPercentageStage,
   stockRecipientSnapshotScope,
@@ -490,7 +510,7 @@ const SwapActionsState = ({
     requestSelectedTokenBalanceRefresh,
     quoteAction,
   } = useSwapActions().current;
-  const swapActionState = useSwapActionState();
+  const swapActionState = useSwapActionState(xmrPaymentStatus);
   const noConnectWallet = Boolean(
     forceNoConnectWallet || swapActionState.noConnectWallet,
   );
@@ -499,14 +519,18 @@ const SwapActionsState = ({
   const hasEverShownCostSavingsRef = useRef(false);
   const [swapProviderSupportReceiveAddress] =
     useSwapProviderSupportReceiveAddressAtom();
-  const [
-    {
-      swapEnableRecipientAddress,
-      swapIncognitoMode,
-      swapToAnotherAccountSwitchOn,
-    },
-    setSettings,
-  ] = useSettingsAtom();
+  const [{ swapIncognitoMode }, setSettings] = useSettingsAtom();
+  const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
+  const [swapToAnotherAccountSwitchOn, , resetRecipient] =
+    useSwapToAnotherAccountSwitch();
+  const isPrivacyModeActive =
+    swapIncognitoMode && isSwapOrBridgeQuoteType(swapTypeSwitch);
+  const localPrivacyRegion = usePrivacyRegionCheck(
+    isPrivacyModeActive && !sharedPrivacyRegion,
+  );
+  const privacyRegion = sharedPrivacyRegion ?? localPrivacyRegion;
+  const { isBlocked: isPrivacyRegionBlocked, status: privacyRegionStatus } =
+    privacyRegion;
   const [settingsPersistAtom] = useSettingsPersistAtom();
   const { quoteLoading, quoteEventFetching } = useSwapQuoteProgressState();
   const swapRecipientAddressInfo = useSwapRecipientAddressInfo(
@@ -793,10 +817,15 @@ const SwapActionsState = ({
     toToken?.networkId,
   ]);
 
+  // Topping up and creating a missing address are not trades: neither waits
+  // for a quote, the privacy region check or the recipient input.
+  const isNonTradeAction = Boolean(
+    swapActionState.shouldDepositToTrade || swapActionState.createAddressAction,
+  );
   const shouldBlockIncognitoRecipientAction =
     shouldBlockSwapActionForIncognitoRecipientInput({
       inputText: incognitoRecipientInput.inputText,
-      isDepositAction: swapActionState.shouldDepositToTrade,
+      isDepositAction: isNonTradeAction,
       isConnectWalletAction: noConnectWallet,
       loading: incognitoRecipientInput.loading,
       queryResult: incognitoRecipientInput.queryResult,
@@ -814,14 +843,30 @@ const SwapActionsState = ({
   // Withhold accountInfo while the cross-network account lookup is pending or
   // has no target result, so a tap resolves the right account from
   // activeAccount instead of opening Receive for the wrong network.
+  const getStockTopUp = useSwapStockTopUpRequest();
+  useSwapStockTopUpSourcePrewarm({
+    enabled:
+      Boolean(swapActionState.shouldDepositToTrade) &&
+      swapTypeSwitch === ESwapTabSwitchType.STOCK &&
+      toToken?.isStock === true &&
+      fromToken?.isStock !== true,
+    payToken: fromToken,
+  });
   const onDepositToTrade = useSwapDepositEntryPress({
+    getStockTopUp,
     token: fromToken,
     accountInfo: swapFromAddressInfo.isAddressInfoReady
       ? swapFromAddressInfo.accountInfo
       : undefined,
     activeAccount: swapFromAddressInfo.activeAccount,
+    preserveAccountForNetwork:
+      swapFromAddressInfo.isImportedSourceAccountUnresolved !== undefined,
     onClose: refreshFromTokenBalance,
   });
+  const onCreateAddress = useSwapCreateAddressPress(
+    swapActionState.createAddressAction,
+  );
+  const isCreatingAddress = Boolean(swapActionState.isCreatingAddress);
 
   const shouldRetryTokenDetails = multiplierStatus === 'failed';
   const isWaitingForMultiplier =
@@ -838,25 +883,47 @@ const SwapActionsState = ({
       toTokenAmount,
       hasTokenPair: Boolean(fromToken && toToken),
     });
-  const shouldShowQuoteActionLoading =
-    !noConnectWallet &&
-    (shouldShowMultiplierLoading ||
-      (multiplierStatus === 'ready' &&
-        !swapActionState.isRefreshQuote &&
-        !swapActionState.shouldDepositToTrade &&
-        (swapActionState.isQuoteActionLoading ||
-          Boolean(forceQuoteActionLoading))));
-  const isActionDisabled = noConnectWallet
-    ? shouldRedirectOnboardingToTravelMode()
-    : Boolean(disabled) ||
-      (!shouldRetryTokenDetails &&
-        (swapActionState.disabled || swapActionState.isLoading)) ||
-      isWaitingForMultiplier ||
-      shouldShowQuoteActionLoading ||
-      (isXmrDestination && swapActionState.shouldEnterRecipient) ||
-      shouldBlockIncognitoRecipientAction;
+  const isPrivacyTradeBlocked = isPrivacyRegionBlocked && !isNonTradeAction;
+  const isTradeActionLoading =
+    (privacyRegion.isChecking && !isNonTradeAction) ||
+    (!isPrivacyTradeBlocked &&
+      (shouldShowMultiplierLoading ||
+        (multiplierStatus === 'ready' &&
+          !swapActionState.isRefreshQuote &&
+          !isNonTradeAction &&
+          // A balance shortfall is final whatever the quote says; waiting
+          // for the quote event would only delay the label.
+          !swapActionState.isBalanceInsufficient &&
+          (swapActionState.isQuoteActionLoading ||
+            Boolean(forceQuoteActionLoading)))));
+  const isTradeActionDisabled =
+    Boolean(disabled) ||
+    isPrivacyTradeBlocked ||
+    (!shouldRetryTokenDetails &&
+      (swapActionState.disabled || swapActionState.isLoading)) ||
+    isWaitingForMultiplier ||
+    isTradeActionLoading ||
+    (isXmrDestination && swapActionState.shouldEnterRecipient) ||
+    shouldBlockIncognitoRecipientAction;
+  const actionGate = resolveSwapActionGate({
+    // The token-detail retry keeps the button: its label and press win.
+    hasCreateAddressAction:
+      Boolean(swapActionState.createAddressAction) && !shouldRetryTokenDetails,
+    isCreatingAddress,
+    isTradeActionDisabled,
+    isTradeActionLoading,
+  });
+  const shouldShowQuoteActionLoading = !noConnectWallet && actionGate.loading;
+  const isSwapSourcePending =
+    swapFromAddressInfo.isImportedSourceAccountUnresolved;
+  const isActionDisabled =
+    isSwapSourcePending ||
+    (noConnectWallet
+      ? shouldRedirectOnboardingToTravelMode()
+      : actionGate.disabled);
 
   const onActionHandlerBefore = useCallback(async () => {
+    if (isSwapSourcePending) return;
     if (noConnectWallet) {
       if (platformEnv.isWebDappMode) {
         navigation.pushModal(EModalRoutes.OnboardingModal, {
@@ -872,8 +939,15 @@ const SwapActionsState = ({
       }
       return;
     }
+    if (isPrivacyTradeBlocked) {
+      return;
+    }
     if (shouldRetryTokenDetails) {
       requestSelectedTokenBalanceRefresh();
+      return;
+    }
+    if (swapActionState.createAddressAction) {
+      void onCreateAddress();
       return;
     }
     if (isWaitingForMultiplier) {
@@ -912,7 +986,10 @@ const SwapActionsState = ({
     onPreSwap();
   }, [
     currentQuoteRes?.kind,
+    isPrivacyTradeBlocked,
+    isSwapSourcePending,
     isWaitingForMultiplier,
+    onCreateAddress,
     onDepositToTrade,
     navigation,
     onOpenRecipientAddress,
@@ -924,6 +1001,7 @@ const SwapActionsState = ({
     shouldBlockIncognitoRecipientAction,
     swapActionState.isRefreshQuote,
     shouldRetryTokenDetails,
+    swapActionState.createAddressAction,
     swapActionState.shouldDepositToTrade,
     noConnectWallet,
     swapActionState.shouldEnterRecipient,
@@ -980,30 +1058,24 @@ const SwapActionsState = ({
 
   const applyIncognitoModeChange = useCallback(
     (value: boolean) => {
-      const nextSettings = buildSwapIncognitoSettingsUpdate(
-        {
-          swapEnableRecipientAddress,
-          swapIncognitoMode,
-          swapToAnotherAccountSwitchOn,
-        },
-        value,
-      );
-
-      setSettings((settings) =>
-        buildSwapIncognitoSettingsUpdate(settings, value),
-      );
-
+      setSettings((settings) => {
+        if (settings.swapIncognitoMode === value) return settings;
+        const update = buildSwapIncognitoSettingsUpdate(settings, value);
+        return {
+          ...update,
+          swapToAnotherAccountSwitchOn: settings.swapToAnotherAccountSwitchOn,
+        };
+      });
       cleanQuoteInterval();
       closeQuoteEvent(quoteActionLock.quoteRequestId);
       setSwapManualSelectQuoteProvider(undefined);
       setSwapQuoteEventTotalCount({ count: 0 });
       setSwapQuoteList([]);
 
-      if (
-        swapToAnotherAccountSwitchOn &&
-        !nextSettings.swapToAnotherAccountSwitchOn
-      ) {
-        return;
+      if (!value && !swapEnableRecipientAddress) {
+        // Drop this window's hidden address even if another window owns the switch.
+        resetRecipient();
+        if (swapToAnotherAccountSwitchOn) return;
       }
 
       void quoteAction(
@@ -1025,17 +1097,40 @@ const SwapActionsState = ({
       quoteAction,
       quoteActionLock.quoteRequestId,
       setSettings,
+      resetRecipient,
       setSwapManualSelectQuoteProvider,
       setSwapQuoteEventTotalCount,
       setSwapQuoteList,
       swapEnableRecipientAddress,
       swapFromAddressInfo?.accountInfo?.account?.id,
       swapFromAddressInfo?.address,
-      swapIncognitoMode,
       swapToAnotherAccountSwitchOn,
       swapToAddressInfo.address,
     ],
   );
+
+  const shouldRefreshAfterRegionCheck = useRef(false);
+  useLayoutEffect(() => {
+    if (!isPrivacyModeActive) {
+      shouldRefreshAfterRegionCheck.current = false;
+    } else if (
+      privacyRegionStatus === 'restricted' ||
+      privacyRegionStatus === 'failed'
+    ) {
+      shouldRefreshAfterRegionCheck.current = true;
+    } else if (
+      !isPrivacyRegionBlocked &&
+      shouldRefreshAfterRegionCheck.current
+    ) {
+      shouldRefreshAfterRegionCheck.current = false;
+      applyIncognitoModeChange(true);
+    }
+  }, [
+    applyIncognitoModeChange,
+    isPrivacyModeActive,
+    isPrivacyRegionBlocked,
+    privacyRegionStatus,
+  ]);
 
   const onIncognitoModeChange = useCallback(
     (value: boolean) => {
@@ -1109,102 +1204,19 @@ const SwapActionsState = ({
     ],
   );
 
-  const recipientAccountLabel = useMemo(() => {
-    if (!swapRecipientAddressInfo?.showAddress) {
-      return '';
-    }
-
-    if (swapRecipientAddressInfo?.isExtAccount) {
-      return intl.formatMessage({
-        id: ETranslations.swap_page_recipient_external_account,
-      });
-    }
-
-    const rawRecipientAccountLabel = [
-      swapRecipientAddressInfo?.accountInfo?.walletName,
-      swapRecipientAddressInfo?.accountInfo?.accountName,
-    ]
-      .filter((item): item is string => Boolean(item))
-      .join('-');
-
-    if (!rawRecipientAccountLabel) {
-      return '';
-    }
-
-    return rawRecipientAccountLabel;
-  }, [
-    intl,
-    swapRecipientAddressInfo?.accountInfo?.accountName,
-    swapRecipientAddressInfo?.accountInfo?.walletName,
-    swapRecipientAddressInfo?.isExtAccount,
-    swapRecipientAddressInfo?.showAddress,
-  ]);
-
-  const recipientSendToLabel = intl.formatMessage({
-    id: ETranslations.swap_page_recipient_send_to,
-  });
-
-  const recipientAddLabel = intl.formatMessage({
-    id: ETranslations.swap_page_recipient_add,
-  });
-
-  const recipientAddressDisplayLabel =
-    swapRecipientAddressInfo?.showAddress ?? recipientAddLabel;
-
-  const recipientAccountDisplayLabel =
-    swapRecipientAddressInfo?.showAddress && recipientAccountLabel
-      ? `(${recipientAccountLabel})`
-      : null;
-
-  const recipientAccountComponent = useMemo(
-    () =>
-      recipientAccountDisplayLabel ? (
-        <XStack flexShrink={1} minWidth={0}>
-          <SizableText
-            testID="swap-recipient-account"
-            flexShrink={1}
-            minWidth={0}
-            size="$bodyMd"
-            color="$textSubdued"
-            numberOfLines={1}
-            ellipsizeMode="tail"
-          >
-            {`(${recipientAccountLabel}`}
-          </SizableText>
-          <SizableText flexShrink={0} size="$bodyMd" color="$textSubdued">
-            )
-          </SizableText>
-        </XStack>
-      ) : null,
-    [recipientAccountDisplayLabel, recipientAccountLabel],
-  );
+  const recipientLabels = useSwapRecipientLabels(swapRecipientAddressInfo);
 
   const recipientComponent = useMemo(() => {
     const recipientRow = (
       <XStack
         testID="swap-recipient-action-row"
-        gap="$1.5"
         minWidth={0}
         {...(isDesktopModalPage ? { flex: 1 } : { pb: '$4' })}
       >
-        <Stack>
-          <Icon name="AddedPeopleOutline" size="$5" color="$iconSubdued" />
-        </Stack>
-        <XStack flex={1} gap="$1.5" minWidth={0}>
-          <SizableText flexShrink={0} size="$bodyMd" color="$textSubdued">
-            {recipientSendToLabel}
-          </SizableText>
-          <SizableText
-            flexShrink={0}
-            size="$bodyMd"
-            cursor="pointer"
-            textDecorationLine="underline"
-            onPress={onOpenRecipientAddress}
-          >
-            {recipientAddressDisplayLabel}
-          </SizableText>
-          {recipientAccountComponent}
-        </XStack>
+        <SwapRecipientRow
+          labels={recipientLabels}
+          onOpenRecipientAddress={onOpenRecipientAddress}
+        />
       </XStack>
     );
     if (isDesktopModalPage) {
@@ -1230,9 +1242,7 @@ const SwapActionsState = ({
       </SwapSmoothReveal>
     );
   }, [
-    recipientAccountComponent,
-    recipientAddressDisplayLabel,
-    recipientSendToLabel,
+    recipientLabels,
     onOpenRecipientAddress,
     isDesktopModalPage,
     shouldShowRecipientInActionRow,
@@ -1266,7 +1276,7 @@ const SwapActionsState = ({
           overflow="hidden"
         >
           <SizableText flexShrink={0} size="$bodyMd" color="$textSubdued">
-            {recipientSendToLabel}
+            {recipientLabels.sendTo}
           </SizableText>
           <SizableText
             flexShrink={1}
@@ -1278,9 +1288,9 @@ const SwapActionsState = ({
             numberOfLines={1}
             ellipsizeMode="middle"
           >
-            {recipientAddressDisplayLabel}
+            {recipientLabels.address}
           </SizableText>
-          {recipientAccountDisplayLabel ? (
+          {recipientLabels.account ? (
             <SizableText
               flexShrink={1}
               minWidth={0}
@@ -1289,7 +1299,7 @@ const SwapActionsState = ({
               numberOfLines={1}
               ellipsizeMode="middle"
             >
-              {recipientAccountDisplayLabel}
+              {`(${recipientLabels.account})`}
             </SizableText>
           ) : null}
         </XStack>
@@ -1298,9 +1308,7 @@ const SwapActionsState = ({
   }, [
     isDesktopModalPage,
     onOpenRecipientAddress,
-    recipientAccountDisplayLabel,
-    recipientAddressDisplayLabel,
-    recipientSendToLabel,
+    recipientLabels,
     shouldShowRecipient,
   ]);
 
@@ -1311,48 +1319,13 @@ const SwapActionsState = ({
 
     return (
       <XStack testID="swap-recipient-meta-row" flex={1} minWidth={0}>
-        <XStack
-          flex={1}
-          minWidth={0}
-          gap="$1.5"
-          alignItems="center"
-          justifyContent="flex-start"
-          maxWidth="100%"
-        >
-          <Stack>
-            <Icon name="AddedPeopleOutline" size="$5" color="$iconSubdued" />
-          </Stack>
-          <XStack
-            flex={1}
-            alignItems="center"
-            justifyContent="flex-start"
-            gap="$1.5"
-            minWidth={0}
-          >
-            <SizableText flexShrink={0} size="$bodyMd" color="$textSubdued">
-              {recipientSendToLabel}
-            </SizableText>
-            <SizableText
-              flexShrink={0}
-              size="$bodyMd"
-              cursor="pointer"
-              textDecorationLine="underline"
-              onPress={onOpenRecipientAddress}
-            >
-              {recipientAddressDisplayLabel}
-            </SizableText>
-            {recipientAccountComponent}
-          </XStack>
-        </XStack>
+        <SwapRecipientRow
+          labels={recipientLabels}
+          onOpenRecipientAddress={onOpenRecipientAddress}
+        />
       </XStack>
     );
-  }, [
-    onOpenRecipientAddress,
-    recipientAccountComponent,
-    recipientAddressDisplayLabel,
-    recipientSendToLabel,
-    shouldShowRecipientInMetaRow,
-  ]);
+  }, [onOpenRecipientAddress, recipientLabels, shouldShowRecipientInMetaRow]);
 
   const costSavingsComponent = useMemo(() => {
     const hasCostSavings =
@@ -1474,6 +1447,32 @@ const SwapActionsState = ({
     actionContentKey,
     !!isActionDisabled,
   );
+  // The pay amount's keypad keeps clear of the button: it learns where the
+  // button ends on screen, and holds a copy of it where it can't (the page's
+  // own is hidden meanwhile)
+  const amountKeypadStore = useSwapAmountKeypadStore();
+  const keypadSlotActive = useSwapAmountKeypadSelector(
+    amountKeypadStore,
+    (state) => state.slotActive,
+  );
+  const actionButtonElement = useRef<IElement | null>(null);
+  const setActionButtonElement = useCallback(
+    (node: IElement | null) => {
+      actionButtonRef(node as HTMLElement | null);
+      actionButtonElement.current = node;
+    },
+    [actionButtonRef],
+  );
+  const measureActionForKeypad = useCallback(() => {
+    if (!amountKeypadStore) return;
+    actionButtonElement.current?.measureInWindow((_x, y, _width, height) => {
+      amountKeypadStore.setState({ actionBottom: Math.round(y + height) });
+    });
+  }, [amountKeypadStore]);
+  useEffect(
+    () => amountKeypadStore?.registerActionMeasurer(measureActionForKeypad),
+    [amountKeypadStore, measureActionForKeypad],
+  );
 
   const actionButtonChildren = useMemo(
     () =>
@@ -1512,6 +1511,60 @@ const SwapActionsState = ({
     [actionLabel, isActionDisabled, shouldShowQuoteActionLoading, themeVariant],
   );
 
+  const xmrFromAmount = isXmrSource ? fromTokenAmount.value : undefined;
+  const xmrPrivacyNotice = useMemo(
+    () =>
+      shouldShowXmrPrivacyNotice && xmrNetworkId && xmrAccountId ? (
+        <SwapXmrPrivacyNotice
+          accountId={xmrAccountId}
+          networkId={xmrNetworkId}
+          fromAmount={xmrFromAmount}
+          onBalanceVerified={requestSelectedTokenBalanceRefresh}
+        />
+      ) : null,
+    [
+      requestSelectedTokenBalanceRefresh,
+      shouldShowXmrPrivacyNotice,
+      xmrAccountId,
+      xmrFromAmount,
+      xmrNetworkId,
+    ],
+  );
+
+  // The copy speaks once an amount is typed, or when the button acts
+  // rather than asks for one (Deposit to Trade)
+  useEffect(() => {
+    if (!amountKeypadStore) return undefined;
+    amountKeypadStore.setState({
+      slotAction: (
+        <Button
+          testID={SwapTestIDs.keypadSlotAction}
+          onPress={() => {
+            amountKeypadStore.lower();
+            void onActionHandlerBefore();
+          }}
+          size="large"
+          variant="primary"
+          disabled={isActionDisabled}
+          {...(isActionDisabled && ACTION_BUTTON_DISABLED_STYLE)}
+          borderRadius="$full"
+          childrenAsText={false}
+        >
+          {actionButtonChildren}
+        </Button>
+      ),
+      slotWanted: !isActionDisabled || Number(fromTokenAmount.value) > 0,
+    });
+    return () =>
+      amountKeypadStore.setState({ slotAction: null, slotWanted: false });
+  }, [
+    actionButtonChildren,
+    amountKeypadStore,
+    fromTokenAmount.value,
+    isActionDisabled,
+    onActionHandlerBefore,
+  ]);
+
   const actionRowComponent = useMemo(
     () => (
       <Stack
@@ -1530,8 +1583,9 @@ const SwapActionsState = ({
         <Stack gap="$2">
           {/* In desktop modal: show savings above button; otherwise show below */}
           {isDesktopModalPage ? costSavingsAboveButtonComponent : null}
+          {xmrPrivacyNotice}
           <Button
-            ref={actionButtonRef}
+            ref={setActionButtonElement}
             testID={SwapTestIDs.swapButton}
             onPress={onActionHandlerBefore}
             size={isDesktopModalPage ? 'medium' : 'large'}
@@ -1540,6 +1594,13 @@ const SwapActionsState = ({
             {...(isActionDisabled && ACTION_BUTTON_DISABLED_STYLE)}
             borderRadius="$full"
             childrenAsText={false}
+            {...(keypadSlotActive && {
+              opacity: 0,
+              pointerEvents: 'none' as const,
+              // Its copy in the keypad slot is the one screen readers get
+              accessibilityElementsHidden: true,
+              importantForAccessibility: 'no-hide-descendants' as const,
+            })}
           >
             <SwapActionContentMotion
               contentKey={actionContentKey}
@@ -1557,13 +1618,15 @@ const SwapActionsState = ({
       onActionHandlerBefore,
       actionButtonChildren,
       actionContentKey,
-      actionButtonRef,
+      setActionButtonElement,
+      keypadSlotActive,
       isActionDisabled,
       isDesktopModalPage,
       recipientComponent,
       shouldShowRecipientInActionRow,
       costSavingsAboveButtonComponent,
       costSavingsBelowButtonComponent,
+      xmrPrivacyNotice,
     ],
   );
 
@@ -1592,6 +1655,7 @@ const SwapActionsState = ({
     return (
       <Stack
         gap="$4"
+        onLayout={amountKeypadStore ? measureActionForKeypad : undefined}
         {...(showRecipientInMetaRow
           ? {
               flex: 1,
@@ -1611,6 +1675,8 @@ const SwapActionsState = ({
     showRecipientInMetaRow,
     isDesktopModalPage,
     recipientMetaRowComponent,
+    amountKeypadStore,
+    measureActionForKeypad,
   ]);
 
   const desktopModalRecipientSection = useMemo(() => {
@@ -1643,6 +1709,7 @@ const SwapActionsState = ({
               </Stack>
             </XStack>
           </SwapSmoothReveal>
+          {xmrPrivacyNotice}
           <XStack width="100%" alignItems="center" gap="$4">
             <XStack
               flex={1}
@@ -1684,7 +1751,6 @@ const SwapActionsState = ({
           <PercentageStageOnKeyboard
             disabled={multiplierStatus !== 'ready'}
             onSelectPercentageStage={onSelectPercentageStage}
-            stageList={isXmrSource ? xmrNativePercentageStages : undefined}
           />
         ) : null}
       </Page.Footer>
@@ -1696,12 +1762,12 @@ const SwapActionsState = ({
       desktopActionButtonRef,
       desktopActionWidth,
       isActionDisabled,
-      isXmrSource,
       multiplierStatus,
       onActionHandlerBefore,
       onDesktopActionTagLayout,
       onSelectPercentageStage,
       recipientFooterComponent,
+      xmrPrivacyNotice,
     ],
   );
 
@@ -1714,24 +1780,21 @@ const SwapActionsState = ({
             <PercentageStageOnKeyboard
               disabled={multiplierStatus !== 'ready'}
               onSelectPercentageStage={onSelectPercentageStage}
-              stageList={isXmrSource ? xmrNativePercentageStages : undefined}
             />
           </Page.Footer>
         ) : null}
       </>
     ),
-    [actionComponent, isXmrSource, multiplierStatus, onSelectPercentageStage],
+    [actionComponent, multiplierStatus, onSelectPercentageStage],
   );
 
   return (
     <>
-      {shouldShowXmrPrivacyNotice && xmrNetworkId && xmrAccountId ? (
-        <SwapXmrPrivacyNotice
-          accountId={xmrAccountId}
-          networkId={xmrNetworkId}
-          walletId={xmrAddressInfo.accountInfo?.wallet?.id}
-          fromAmount={isXmrSource ? fromTokenAmount.value : undefined}
-          onBalanceVerified={requestSelectedTokenBalanceRefresh}
+      {privacyRegionStatus === 'restricted' ? (
+        <PrivacyRegionNotice
+          feature="swap"
+          isChecking={privacyRegion.isChecking}
+          onRedetect={privacyRegion.redetect}
         />
       ) : null}
       {isDesktopModalPage ? (

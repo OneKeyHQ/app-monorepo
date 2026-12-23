@@ -16,7 +16,6 @@ import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
-import { TabletHomeContainer } from '../../../components/TabletHomeContainer';
 import { TabPageHeader } from '../../../components/TabPageHeader';
 import { useAppRoute } from '../../../hooks/useAppRoute';
 import { getRootRoutersLength } from '../../../hooks/useRouteIsFocused';
@@ -30,6 +29,7 @@ const TAB_PARAM_MAP: Record<string, ESwapTabSwitchType> = {
   bridge: ESwapTabSwitchType.BRIDGE,
   crosschain: ESwapTabSwitchType.BRIDGE,
   limit: ESwapTabSwitchType.LIMIT,
+  twap: ESwapTabSwitchType.TWAP,
   stock: ESwapTabSwitchType.STOCK,
 };
 
@@ -105,31 +105,29 @@ const SwapPageContainer = () => {
 
   return (
     <Page fullPage>
-      <TabletHomeContainer>
-        <TabPageHeader
-          sceneName={EAccountSelectorSceneName.swap}
-          tabRoute={ETabRoutes.Swap}
-          customHeaderRightItems={
-            swapActivityHubActionPlacement === 'desktopHeader' ? (
-              // headerRight mounts in the navigator's header tree, outside this
-              // page's providers, so it must bring its own account-selector
-              // mirror (same as Perp's customHeaderRightItems).
-              <AccountSelectorProviderMirror
-                config={{
-                  sceneName: EAccountSelectorSceneName.swap,
-                  sceneUrl: '',
-                }}
-                enabledNum={[0]}
-              >
-                <SwapActivityHubHeaderAction />
-              </AccountSelectorProviderMirror>
-            ) : undefined
-          }
-        />
-        <Page.Body>
-          <SwapMainLandWithPageType swapInitParams={swapInitParams} />
-        </Page.Body>
-      </TabletHomeContainer>
+      <TabPageHeader
+        sceneName={EAccountSelectorSceneName.swap}
+        tabRoute={ETabRoutes.Swap}
+        customHeaderRightItems={
+          swapActivityHubActionPlacement === 'desktopHeader' ? (
+            // headerRight mounts in the navigator's header tree, outside this
+            // page's providers, so it must bring its own account-selector
+            // mirror (same as Perp's customHeaderRightItems).
+            <AccountSelectorProviderMirror
+              config={{
+                sceneName: EAccountSelectorSceneName.swap,
+                sceneUrl: '',
+              }}
+              enabledNum={[0]}
+            >
+              <SwapActivityHubHeaderAction />
+            </AccountSelectorProviderMirror>
+          ) : undefined
+        }
+      />
+      <Page.Body>
+        <SwapMainLandWithPageType swapInitParams={swapInitParams} />
+      </Page.Body>
     </Page>
   );
 };

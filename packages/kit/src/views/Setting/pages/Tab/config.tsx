@@ -1,4 +1,3 @@
-/* cspell:ignore Infini */
 import type { ComponentType } from 'react';
 import { useMemo } from 'react';
 
@@ -10,7 +9,6 @@ import type {
   ISizableTextProps,
   IStackStyle,
 } from '@onekeyhq/components';
-import { isNativeTablet } from '@onekeyhq/components';
 import {
   isShowAppUpdateUIWhenUpdating,
   useAppUpdateInfo,
@@ -44,11 +42,13 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EDAppConnectionModal,
   ELiteCardRoutes,
+  EModalAddressBookRoutes,
   EModalKeyTagRoutes,
   EModalRoutes,
   EModalSettingRoutes,
   ESettingsTabNames,
   ETabDeveloperRoutes,
+  type ISettingsPageRoute,
 } from '@onekeyhq/shared/src/routes';
 import { EManualBackupRoutes } from '@onekeyhq/shared/src/routes/manualBackup';
 import { EPrimeFeatures, EPrimePages } from '@onekeyhq/shared/src/routes/prime';
@@ -86,16 +86,15 @@ import {
   ResetAppListItem,
   ResetPinListItem,
   SidebarLabelsListItem,
-  SplitViewListItem,
   ThemeListItem,
   TravelModeListItem,
   UseGasAccountByDefaultListItem,
 } from './CustomElement';
 import { ExportDiagnosticLogsListItem } from './exportLogs/ExportDiagnosticLogsListItem';
 import { OFFICIAL_CHANNELS_SEARCH_KEYWORDS } from './officialChannels';
-import { RestoreInfiniPendingTransactionsListItem } from './RestoreInfiniPendingTransactionsListItem';
 import { getSettingsDisplayTitle } from './settingsDisplay';
 import { SETTINGS_SIDEBAR_ORDER } from './settingsRootLayout';
+import { SETTINGS_CONTACT_US_ITEM_ID } from './settingsSearchUtils';
 // import { OneKeyIdSubSettings } from './OneKeyIdSubSettings';
 // import { OneKeyIdTabItem } from './OneKeyIdTabItem';
 import { SubSearchSettings } from './SubSettings';
@@ -174,8 +173,8 @@ interface ISubSettingConfigBase {
  * identifies it. Enforced here so an item with neither cannot compile.
  */
 type ISubSettingIdentity =
-  | { id: string; settingRoute?: EModalSettingRoutes }
-  | { id?: string; settingRoute: EModalSettingRoutes };
+  | { id: string; settingRoute?: ISettingsPageRoute }
+  | { id?: string; settingRoute: ISettingsPageRoute };
 
 export type ISubSettingConfig = ISubSettingConfigBase & ISubSettingIdentity;
 
@@ -260,12 +259,6 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
         id: ETranslations.settings_clear_pending_transactions,
       }),
       renderElement: <ClearPendingTransactionsListItem />,
-    };
-    const restoreInfiniPendingTransactionsItem: ISubSettingConfig = {
-      id: 'restore-infini-pending-transactions',
-      icon: 'ClockTimeHistoryOutline',
-      title: `Infini: ${intl.formatMessage({ id: ETranslations.global_restore })} ${intl.formatMessage({ id: ETranslations.tray_pending_transactions_title })}`,
-      renderElement: <RestoreInfiniPendingTransactionsListItem />,
     };
     const config: ISettingsConfig = [
       // OneKey ID tab with custom rendering
@@ -528,19 +521,6 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                   renderElement: <MenuBarTrayListItem />,
                 }
               : undefined,
-            isNativeTablet()
-              ? {
-                  id: 'split-view',
-                  icon: 'LayoutColumnOutline',
-                  title: intl.formatMessage({
-                    id: ETranslations.settings_split_view,
-                  }),
-                  subtitle: intl.formatMessage({
-                    id: ETranslations.settings_split_view_desc,
-                  }),
-                  renderElement: <SplitViewListItem />,
-                }
-              : undefined,
           ],
           [
             platformEnv.isDesktop
@@ -597,9 +577,6 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
             platformEnv.isWebDappMode
               ? clearPendingTransactionsItem
               : undefined,
-            platformEnv.isWebDappMode
-              ? restoreInfiniPendingTransactionsItem
-              : undefined,
           ],
           [
             {
@@ -646,6 +623,7 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                     id: ETranslations.settings_address_book,
                   }),
                   testID: SettingTestIDs.addressBookItem,
+                  settingRoute: EModalAddressBookRoutes.ListItemModal,
                   onPress: (navigation) => {
                     void onPressAddressBook(navigation);
                   },
@@ -742,10 +720,7 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                   renderElement: <BTCFreshAddressListItem />,
                 },
               ],
-              [
-                clearPendingTransactionsItem,
-                restoreInfiniPendingTransactionsItem,
-              ],
+              [clearPendingTransactionsItem],
             ],
           },
       platformEnv.isWebDappMode
@@ -1052,7 +1027,7 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
               },
             },
             {
-              id: 'contact-us',
+              id: SETTINGS_CONTACT_US_ITEM_ID,
               icon: 'HelpSupportOutline',
               title: intl.formatMessage({
                 id: ETranslations.global_contact_us,

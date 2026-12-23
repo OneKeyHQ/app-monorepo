@@ -32,6 +32,11 @@ const ErrorToastGallery = LazyLoadPage(
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/ErrorToastGallery'),
 );
 
+const ToastGallery = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/ToastGallery'),
+);
+
 const FirmwareArtifactGallery = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/FirmwareArtifactGallery'),
@@ -178,6 +183,16 @@ const Pro2PrimeGiftGallery = LazyLoadPage(
 const AmountInputGallery = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/AmountInput'),
+);
+
+const ButtonCompositionGallery = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/ButtonComposition'),
+);
+
+const AccordionGallery = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/Developer/pages/Gallery/Components/stories/Accordion'),
 );
 
 const OrderBookGallery = LazyLoadPage(
@@ -355,6 +370,11 @@ export const galleryScreenList: {
   component: ComponentType;
 }[] = [
   { name: EGalleryRoutes.Components, component: ComponentsScreen },
+  { name: EGalleryRoutes.ComponentAccordion, component: AccordionGallery },
+  {
+    name: EGalleryRoutes.ComponentButtonComposition,
+    component: ButtonCompositionGallery,
+  },
   {
     name: EGalleryRoutes.ComponentSesHardenRuntimeCheck,
     component: SesHardenRuntimeCheckGallery,
@@ -431,6 +451,7 @@ export const galleryScreenList: {
   { name: EGalleryRoutes.ComponentJotaiGlobal, component: JotaiGlobalGallery },
   { name: EGalleryRoutes.ComponentLocalDB, component: LocalDBGallery },
   { name: EGalleryRoutes.ComponentErrorToast, component: ErrorToastGallery },
+  { name: EGalleryRoutes.ComponentToast, component: ToastGallery },
   {
     name: EGalleryRoutes.ComponentFirmwareArtifact,
     component: FirmwareArtifactGallery,

@@ -1,11 +1,13 @@
+import { stripSensitiveHeaders } from '@onekeyfe/react-native-range-downloader/node';
 import { net } from 'electron';
+import logger from 'electron-log/main';
 
 import {
   EUpdateErrorCode,
   createUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 
-import { classifyNodeError, stripSensitiveHeaders } from './nodeDownload';
+import { classifyNodeError } from './nodeDownload';
 
 import type { IncomingHttpHeaders } from 'http';
 import type { Readable } from 'stream';
@@ -38,6 +40,30 @@ function classifyElectronRequestError(error: Error) {
     : classifyNodeError(error);
 }
 
+function requireHttpsUrl(value: string, base?: string): URL {
+  try {
+    const url = new URL(value, base);
+    if (url.protocol === 'https:') return url;
+    logger.warn(
+      'electron-update-request',
+      `Rejected non-HTTPS update URL (protocol=${url.protocol}, redirect=${Boolean(
+        base,
+      )})`,
+    );
+  } catch (error) {
+    logger.warn(
+      'electron-update-request',
+      `Rejected malformed update URL (redirect=${Boolean(base)}): ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+  throw createUpdateError({
+    code: EUpdateErrorCode.securityRejected,
+    step: 'download',
+  });
+}
+
 export interface IUpdateResponse {
   response: {
     statusCode?: number;
@@ -54,21 +80,30 @@ export async function requestUpdateUrl(
   headers: Record<string, string>,
   signal?: AbortSignal,
   stallMs = 60_000,
+  validateUrl?: (url: URL) => boolean,
 ): Promise<IUpdateResponse> {
   let url = inputUrl;
   let requestHeaders = headers;
+  const assertAllowedUrl = (candidate: URL) => {
+    if (
+      candidate.protocol !== 'https:' ||
+      (validateUrl && !validateUrl(candidate))
+    ) {
+      throw createUpdateError({
+        code: EUpdateErrorCode.securityRejected,
+        step: 'download',
+      });
+    }
+  };
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
     if (signal?.aborted)
       throw createUpdateError({
         code: EUpdateErrorCode.cancelled,
         step: 'download',
       });
-    if (new URL(url).protocol !== 'https:') {
-      throw createUpdateError({
-        code: EUpdateErrorCode.securityRejected,
-        step: 'download',
-      });
-    }
+    const parsedCurrent = requireHttpsUrl(url);
+    assertAllowedUrl(parsedCurrent);
+    const currentOrigin = parsedCurrent.origin;
     const currentUrl = url;
     const currentHeaders = requestHeaders;
     const outcome = await new Promise<
@@ -187,15 +222,10 @@ export async function requestUpdateUrl(
       request.end();
     });
     if ('response' in outcome) return outcome;
-    const next = new URL(outcome.redirectUrl, url);
-    if (next.protocol !== 'https:') {
-      throw createUpdateError({
-        code: EUpdateErrorCode.securityRejected,
-        step: 'download',
-      });
-    }
+    const next = requireHttpsUrl(outcome.redirectUrl, currentUrl);
+    assertAllowedUrl(next);
     requestHeaders =
-      next.origin === new URL(url).origin
+      next.origin === currentOrigin
         ? requestHeaders
         : stripSensitiveHeaders(requestHeaders);
     url = next.toString();

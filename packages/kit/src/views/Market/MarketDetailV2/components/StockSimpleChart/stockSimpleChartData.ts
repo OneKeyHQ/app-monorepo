@@ -1,6 +1,10 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { fetchMarketAssetKLineData } from '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketAssetKLineData';
 import {
+  fetchMarketTokenKLine,
+  sendMarketKLineRequestEarly,
+} from '@onekeyhq/kit/src/components/TradingView/utils/marketKLineRequest';
+import {
   fillMarketKLineGaps,
   getMarketApiKLineIntervalSeconds,
 } from '@onekeyhq/shared/src/utils/marketKLineUtils';
@@ -8,9 +12,17 @@ import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type {
   IMarketStockPublicChartPeriod,
   IMarketStockPublicChartSession,
+  IMarketStockTradingHours,
 } from '@onekeyhq/shared/types/marketV2';
 
 import { getMarketStockPreviousClose } from '../../utils/marketStockPreviousClose';
+
+import {
+  buildStockSimpleChartSeriesCacheKey,
+  getFreshStockSimpleChartSeries,
+  stockSimpleChartSeriesCache,
+} from './stockSimpleChartSeriesCache';
+import { attachStockSimpleChartSessionPoints } from './stockSimpleChartSessions';
 
 export type IStockSimpleChartRange =
   | '1H'
@@ -26,11 +38,89 @@ export type IStockSimpleChartRange =
 export type IStockSimpleChartSession = IMarketStockPublicChartSession;
 
 export const STOCK_SIMPLE_CHART_SESSIONS = [
+  'overnight',
   'preMarket',
   'regular',
   'postMarket',
   'fullHours',
 ] as const satisfies readonly IStockSimpleChartSession[];
+
+type IStockSimpleChartSessionWindow = {
+  start: number;
+  end: number;
+  spansPreviousDay: boolean;
+};
+
+export function getStockSimpleChartSessionWindow(
+  tradingHours: IMarketStockTradingHours | undefined,
+  session: IStockSimpleChartSession,
+): IStockSimpleChartSessionWindow | undefined {
+  const sessions = tradingHours?.sessions.filter(
+    ({ start, end }) => start > 0 && end > start,
+  );
+  const overnight = sessions?.find(({ key }) => key === 'overnight');
+  const allSessions = session === 'fullHours';
+  const endWindow = sessions?.find(
+    ({ key }) => key === (allSessions ? 'postMarket' : session),
+  );
+  const startWindow = allSessions
+    ? (overnight ?? sessions?.find(({ key }) => key === 'preMarket'))
+    : endWindow;
+  if (!startWindow || !endWindow) {
+    return undefined;
+  }
+  // The config can already show the next occurrence of an ended session.
+  // These instants always provide the display hours, but can fall on
+  // different trading days even when the menu row describes one.
+  return {
+    start: startWindow.start,
+    end: endWindow.end,
+    spansPreviousDay: allSessions && Boolean(overnight),
+  };
+}
+
+type IStockSimpleChartActiveSessionWindow = { start?: number; end: number };
+
+export function getStockSimpleChartActiveSessionWindow({
+  nowSeconds,
+  session,
+  tradingHours,
+}: {
+  nowSeconds: number;
+  session?: IStockSimpleChartSession;
+  tradingHours?: IMarketStockTradingHours;
+}): IStockSimpleChartActiveSessionWindow | undefined {
+  if (!session || !tradingHours || tradingHours.validUntil <= nowSeconds) {
+    return undefined;
+  }
+  const window = getStockSimpleChartSessionWindow(tradingHours, session);
+  if (!window || nowSeconds >= window.end) return undefined;
+  if (window.start <= nowSeconds) return window;
+  if (
+    session !== 'fullHours' ||
+    !window.spansPreviousDay ||
+    window.start < window.end
+  ) {
+    return undefined;
+  }
+
+  // Once overnight ends, the schedule advances that row to the next day.
+  // Link the remaining daytime windows to this close without borrowing that
+  // next opening as a freshness bound for the current chart.
+  const postMarket = getStockSimpleChartSessionWindow(
+    tradingHours,
+    'postMarket',
+  );
+  if (!postMarket) return undefined;
+  let daytimeStart = postMarket.start;
+  for (const key of ['regular', 'preMarket'] as const) {
+    const previous = getStockSimpleChartSessionWindow(tradingHours, key);
+    if (previous?.end === daytimeStart) {
+      daytimeStart = previous.start;
+    }
+  }
+  return daytimeStart <= nowSeconds ? { end: window.end } : undefined;
+}
 
 /**
  * What the range toolbar has picked. A session and a range are one exclusive
@@ -49,26 +139,24 @@ export type IStockSimpleChartSelection = {
 export const STOCK_SIMPLE_CHART_DEFAULT_SELECTION: IStockSimpleChartSelection =
   { range: '1D', session: 'fullHours', lastSession: 'fullHours' };
 
-const STOCK_SIMPLE_CHART_PRE_MARKET_SELECTION: IStockSimpleChartSelection = {
+// A token, or a listing without sessions, opens on its trading-day 1D, as
+// before sessions.
+export const STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION: IStockSimpleChartSelection =
+  { range: '1D', lastSession: 'fullHours' };
+
+const STOCK_SIMPLE_CHART_OVERNIGHT_SELECTION: IStockSimpleChartSelection = {
   range: '1D',
-  session: 'preMarket',
-  lastSession: 'preMarket',
+  session: 'overnight',
+  lastSession: 'overnight',
 };
 
-/**
- * What the toolbar shows until the user picks something. During pre-market the
- * trading day holds nothing but pre-market, so that session draws the same
- * series on a third of the time span instead of leaving most of the day empty.
- * From the regular open on, and outside trading hours, it is all sessions.
- */
 export function resolveStockSimpleChartDefaultSelection({
   marketSession,
 }: {
-  // The raw backend enum on the quote's market status, e.g. `PRE_MARKET`.
   marketSession?: string;
 }): IStockSimpleChartSelection {
-  return marketSession === 'PRE_MARKET'
-    ? STOCK_SIMPLE_CHART_PRE_MARKET_SELECTION
+  return marketSession === 'OVERNIGHT'
+    ? STOCK_SIMPLE_CHART_OVERNIGHT_SELECTION
     : STOCK_SIMPLE_CHART_DEFAULT_SELECTION;
 }
 
@@ -145,6 +233,7 @@ const STOCK_SIMPLE_CHART_LIVE_MARKET_SESSIONS: Record<
   IStockSimpleChartSession,
   string | undefined
 > = {
+  overnight: 'OVERNIGHT',
   preMarket: 'PRE_MARKET',
   regular: 'REGULAR',
   postMarket: 'POST_MARKET',
@@ -155,6 +244,7 @@ const STOCK_SIMPLE_CHART_LIVE_MARKET_SESSIONS: Record<
 // The trading day's sessions in the order they run, as the quote's market
 // status names them.
 const STOCK_SIMPLE_CHART_MARKET_SESSION_ORDER = [
+  'OVERNIGHT',
   'PRE_MARKET',
   'REGULAR',
   'POST_MARKET',
@@ -164,9 +254,10 @@ const STOCK_SIMPLE_CHART_SESSION_ORDER: Record<
   IStockSimpleChartSession,
   number | undefined
 > = {
-  preMarket: 0,
-  regular: 1,
-  postMarket: 2,
+  overnight: 0,
+  preMarket: 1,
+  regular: 2,
+  postMarket: 3,
   // Starts with the trading day itself, so it never waits on a later session.
   fullHours: undefined,
 };
@@ -202,15 +293,16 @@ const STOCK_SIMPLE_CHART_SESSION_SECONDS: Record<
   IStockSimpleChartSession,
   number
 > = {
+  overnight: 7 * 60 * 60,
   preMarket: 5.5 * 60 * 60,
   regular: 6.5 * 60 * 60,
   postMarket: 4 * 60 * 60,
-  fullHours: 16 * 60 * 60,
+  fullHours: 23 * 60 * 60,
 };
 
 /**
  * Whether the market is in the session right now, so its series is still
- * gaining buckets. All sessions runs for as long as any of the three does.
+ * gaining buckets. All sessions runs during any trading session.
  */
 export function isStockSimpleChartSessionRunning({
   marketSession,
@@ -247,14 +339,19 @@ export function isStockSimpleChartSessionSeriesCurrent({
   nowSeconds,
   points,
   session,
+  sessionWindow,
 }: {
   nowSeconds: number;
   points: IMarketTokenChart;
   session?: IStockSimpleChartSession;
+  sessionWindow?: IStockSimpleChartActiveSessionWindow;
 }): boolean {
   const first = points[0]?.[0];
   if (!session || first === undefined || !Number.isFinite(nowSeconds)) {
     return false;
+  }
+  if (sessionWindow?.start !== undefined) {
+    return first >= sessionWindow.start && first <= nowSeconds;
   }
   return (
     nowSeconds - first <=
@@ -266,24 +363,27 @@ export function isStockSimpleChartSessionSeriesCurrent({
 /**
  * When the session a series belongs to ends (unix seconds), or undefined when
  * the series is complete and should span the chart. Only today's run of a
- * session the market is in right now is still filling in. Measured from the
- * series' own first point, which is the session open, so no exchange clock is
- * needed.
+ * session the market is in right now is still filling in. If the schedule is
+ * unavailable, estimate the end from the first point and session length.
  */
 export function resolveStockSimpleChartSessionEnd({
   isSessionLive,
   points,
   session,
+  sessionWindow,
 }: {
   // The market is in the session and the series is today's run of it.
   isSessionLive: boolean;
   points: IMarketTokenChart;
   session?: IStockSimpleChartSession;
+  sessionWindow?: IStockSimpleChartActiveSessionWindow;
 }): number | undefined {
   if (!isSessionLive || !session || points.length === 0) {
     return undefined;
   }
-  const sessionEnd = points[0][0] + STOCK_SIMPLE_CHART_SESSION_SECONDS[session];
+  const sessionEnd =
+    sessionWindow?.end ??
+    points[0][0] + STOCK_SIMPLE_CHART_SESSION_SECONDS[session];
   return sessionEnd > points[points.length - 1][0] ? sessionEnd : undefined;
 }
 
@@ -356,6 +456,109 @@ export function resolveStockSimpleChartHeadlinePreviousClose({
     return undefined;
   }
   return getMarketStockPreviousClose(stockDetail);
+}
+
+// How old a share range's last point can get while its line is still running.
+// The feed only returns closed buckets stamped with their start, so the tail is
+// up to two buckets old, plus room for feed lag and the paced refresh. Daily
+// buckets carry their session's close instead: today's is ahead of the clock
+// until the market closes, and never trails it while running.
+const STOCK_SHARE_CHART_TAIL_SLACK_SECONDS = 10 * 60;
+const STOCK_SHARE_CHART_LIVE_TAIL_SECONDS: Record<
+  IStockSimpleChartRange,
+  number
+> = {
+  '1H': 2 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1D': 2 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1W': 2 * 15 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1M': 2 * 60 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1Y': 0,
+  '5Y': 0,
+  All: 0,
+};
+
+const STOCK_SHARE_CHART_DAILY_RANGES: ReadonlySet<IStockSimpleChartRange> =
+  new Set(['1Y', '5Y', 'All']);
+
+/**
+ * Whether a share range without a session is still gaining points. The quote's
+ * timestamp cannot tell: it moves in steps of minutes during the day and stays
+ * at the regular close overnight, so it trails a line that is running.
+ */
+export function isStockSimpleChartRangeLive({
+  loadedAt,
+  marketSession,
+  nowSeconds,
+  points,
+  priceMode,
+  range,
+  session,
+  sessionsSupported,
+}: {
+  // When the series last loaded, in milliseconds.
+  loadedAt?: number;
+  // The raw backend enum on the quote's market status, e.g. `PRE_MARKET`.
+  marketSession?: string;
+  nowSeconds: number;
+  points: IMarketTokenChart;
+  priceMode: 'share' | 'token';
+  range: IStockSimpleChartRange;
+  session?: IStockSimpleChartSession;
+  // Listings elsewhere still report the US session, which says nothing about
+  // their own market.
+  sessionsSupported: boolean;
+}): boolean {
+  if (priceMode !== 'share' || session) {
+    return false;
+  }
+  // Only 1D carries overnight buckets; the other ranges stop at post-market.
+  if (sessionsSupported && marketSession === 'OVERNIGHT' && range !== '1D') {
+    return false;
+  }
+  // Today's daily bucket stays ahead of the clock however old the series is, so
+  // only a series that keeps reloading counts.
+  if (
+    STOCK_SHARE_CHART_DAILY_RANGES.has(range) &&
+    (loadedAt === undefined ||
+      nowSeconds - loadedAt / 1000 >
+        resolveStockSimpleChartMinRefreshMs({ range }) / 1000 +
+          STOCK_SHARE_CHART_TAIL_SLACK_SECONDS)
+  ) {
+    return false;
+  }
+  const lastTimestamp = points.at(-1)?.[0];
+  return (
+    lastTimestamp !== undefined &&
+    nowSeconds - lastTimestamp <= STOCK_SHARE_CHART_LIVE_TAIL_SECONDS[range]
+  );
+}
+
+// The share quote moves every five minutes while its market trades, so one that
+// missed a step belongs to a market that has stopped.
+const STOCK_SHARE_QUOTE_LIVE_SECONDS = 10 * 60;
+
+/**
+ * Whether a share listing's own market looks paused or closed. The backend
+ * reports the US status for every listing, so elsewhere a lunch break or the
+ * close only shows as a quote that stopped moving. US listings follow their
+ * status instead: their quote rests at the regular close in extended hours.
+ */
+export function isStockSimpleChartListingPaused({
+  nowSeconds,
+  priceMode,
+  priceUpdatedAt,
+  sessionsSupported,
+}: {
+  nowSeconds: number;
+  priceMode: 'share' | 'token';
+  priceUpdatedAt?: string;
+  sessionsSupported: boolean;
+}): boolean {
+  if (priceMode !== 'share' || sessionsSupported) {
+    return false;
+  }
+  const quotedAt = Date.parse(priceUpdatedAt ?? '') / 1000;
+  return !(nowSeconds - quotedAt <= STOCK_SHARE_QUOTE_LIVE_SECONDS);
 }
 
 // The line ends on a live pulse while the asset is trading. Crypto trades
@@ -753,6 +956,7 @@ export function shouldMergeStockSimpleChartLivePrice({
   points,
   priceMode,
   priceUpdatedAt,
+  range,
   session,
 }: {
   // Whether the series is today's run of the session rather than an earlier
@@ -763,6 +967,7 @@ export function shouldMergeStockSimpleChartLivePrice({
   points: IMarketTokenChart;
   priceMode: 'share' | 'token';
   priceUpdatedAt?: string;
+  range: IStockSimpleChartRange;
   session?: IStockSimpleChartSession;
 }): boolean {
   if (priceMode === 'token') {
@@ -781,10 +986,49 @@ export function shouldMergeStockSimpleChartLivePrice({
     return false;
   }
   const lastTimestamp = points.at(-1)?.[0];
-  return (
-    lastTimestamp !== undefined &&
-    Date.parse(priceUpdatedAt ?? '') / 1000 >= lastTimestamp
-  );
+  if (lastTimestamp === undefined) {
+    return false;
+  }
+  const quotedAt = Date.parse(priceUpdatedAt ?? '') / 1000;
+  // A daily bucket is stamped with its close, so a quote from that moment is
+  // the bucket's own price: pinning it would draw the close as a live one.
+  return STOCK_SHARE_CHART_DAILY_RANGES.has(range)
+    ? Math.floor(quotedAt) > lastTimestamp
+    : quotedAt >= lastTimestamp;
+}
+
+/**
+ * Settles a daily share line on the closing quote. Its last bucket can be loaded
+ * minutes before the close and still carry that earlier price, so a quote from
+ * the bucket's own close replaces the price in place, without adding a point.
+ */
+export function applyStockSimpleChartClosingPrice({
+  livePrice,
+  points,
+  priceMode,
+  priceUpdatedAt,
+  range,
+}: {
+  livePrice?: string | number;
+  points: IMarketTokenChart;
+  priceMode: 'share' | 'token';
+  priceUpdatedAt?: string;
+  range: IStockSimpleChartRange;
+}): IMarketTokenChart {
+  const last = points.at(-1);
+  const price = Number(livePrice);
+  if (
+    priceMode !== 'share' ||
+    !STOCK_SHARE_CHART_DAILY_RANGES.has(range) ||
+    !last ||
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    price === last[1] ||
+    Math.floor(Date.parse(priceUpdatedAt ?? '') / 1000) !== last[0]
+  ) {
+    return points;
+  }
+  return [...points.slice(0, -1), [last[0], price]];
 }
 
 function shouldDropLiveMergeTailPoint({
@@ -932,12 +1176,12 @@ function resolveStockShareChartRequest({
           : STOCK_SHARE_CHART_PERIODS[range],
     };
   }
-  // Full hours is the endpoint's plain `1d`, so it goes out without the
-  // session parameter and keeps working on a server that predates it.
+  // Explicit fullHours excludes overnight. The unfiltered trading day includes it.
   return session === 'fullHours' ? { period: '1d' } : { period: '1d', session };
 }
 
 async function resolveTokenChartCoinGeckoId({
+  silentTokenErrors,
   coinGeckoId,
   networkId,
   tokenAddress,
@@ -945,6 +1189,7 @@ async function resolveTokenChartCoinGeckoId({
   coinGeckoId?: string;
   networkId: string;
   tokenAddress: string;
+  silentTokenErrors?: boolean;
 }) {
   const normalizedCoinGeckoId = coinGeckoId?.trim();
   if (normalizedCoinGeckoId) {
@@ -953,6 +1198,7 @@ async function resolveTokenChartCoinGeckoId({
 
   try {
     const tokenInfo = await backgroundApiProxy.serviceToken.fetchTokenInfoOnly({
+      ...(silentTokenErrors && { autoHandleError: false }),
       networkId,
       tokenAddress,
     });
@@ -963,7 +1209,7 @@ async function resolveTokenChartCoinGeckoId({
 }
 
 export async function fetchStockSimpleChartPoints(
-  params: IStockSimpleChartRequestParams,
+  params: IStockSimpleChartRequestParams & { silentTokenErrors?: boolean },
 ): Promise<IMarketTokenChart> {
   const {
     coinGeckoId,
@@ -1007,6 +1253,7 @@ export async function fetchStockSimpleChartPoints(
           Number.isFinite(timestamp) && Number.isFinite(price),
       )
       .toSorted((a, b) => a[0] - b[0]);
+    attachStockSimpleChartSessionPoints(points, response.points);
 
     return points;
   }
@@ -1045,6 +1292,7 @@ export async function fetchStockSimpleChartPoints(
     const resolvedCoinGeckoId =
       range === 'All'
         ? await resolveTokenChartCoinGeckoId({
+            silentTokenErrors: params.silentTokenErrors,
             coinGeckoId,
             networkId,
             tokenAddress,
@@ -1054,6 +1302,7 @@ export async function fetchStockSimpleChartPoints(
       resolvedCoinGeckoId,
       COINGECKO_CHART_DAYS[range],
       {
+        ...(params.silentTokenErrors && { autoHandleError: false }),
         requestCurrency: 'usd',
         ...(!resolvedCoinGeckoId ? { networkId, tokenAddress } : undefined),
       },
@@ -1083,15 +1332,15 @@ export async function fetchStockSimpleChartPoints(
   }
 
   const tokenInterval = STOCK_TOKEN_CHART_INTERVALS[range];
-  const response =
-    await backgroundApiProxy.serviceMarketV2.fetchMarketTokenKline({
-      interval: tokenInterval,
-      networkId,
-      tokenAddress,
-      timeFrom,
-      timeTo,
-      autoHandleError: false,
-    });
+  const response = await fetchMarketTokenKLine({
+    interval: tokenInterval,
+    ...(params.silentTokenErrors && { autoToast: false }),
+    networkId,
+    tokenAddress,
+    timeFrom,
+    timeTo,
+    autoHandleError: false,
+  });
 
   const points = response.points
     .map((point) => [Number(point.t), Number(point.c)] as [number, number])
@@ -1109,4 +1358,53 @@ export async function fetchStockSimpleChartPoints(
     points,
     getMarketApiKLineIntervalSeconds(tokenInterval),
   );
+}
+
+/**
+ * Sends the request a token's line chart opens with before the chart mounts,
+ * unless the chart still has a line recent enough to open without one.
+ */
+export function sendTokenSimpleChartRequestEarly({
+  isNative,
+  networkId,
+  tokenAddress,
+}: {
+  isNative: boolean;
+  networkId: string;
+  tokenAddress: string;
+}): boolean {
+  const { range } = STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION;
+  const rangeSeconds = STOCK_SIMPLE_CHART_RANGE_SECONDS[range];
+  if (!rangeSeconds || !networkId || (!tokenAddress && !isNative)) {
+    return false;
+  }
+  const series = getFreshStockSimpleChartSeries(
+    stockSimpleChartSeriesCache.get(
+      buildStockSimpleChartSeriesCacheKey({
+        isNative,
+        scopeKey: buildStockSimpleChartScopeKey({
+          networkId,
+          priceMode: 'token',
+          range,
+          tokenAddress,
+        }),
+      }),
+    )?.series,
+  );
+  if (
+    series?.data.length &&
+    Date.now() - series.loadedAt <
+      resolveStockSimpleChartMinRefreshMs({ range })
+  ) {
+    return false;
+  }
+  const timeTo = Math.floor(Date.now() / 1000);
+  sendMarketKLineRequestEarly({
+    interval: STOCK_TOKEN_CHART_INTERVALS[range],
+    networkId,
+    timeFrom: timeTo - rangeSeconds,
+    timeTo,
+    tokenAddress,
+  });
+  return true;
 }

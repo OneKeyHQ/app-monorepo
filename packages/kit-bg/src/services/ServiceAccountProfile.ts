@@ -12,6 +12,10 @@ import { ONEKEY_REQUEST_TOKEN_HEADER } from '@onekeyhq/shared/src/request/reques
 import { parseRPCResponse } from '@onekeyhq/shared/src/request/utils';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { mergeCexSupportedInfo } from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
+import {
+  getLightningInvoiceNetwork,
+  normalizeLightningInput,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledEnhanced } from '@onekeyhq/shared/src/utils/promiseUtils';
 import { parseTronAccountResources } from '@onekeyhq/shared/src/utils/tronResourceUtils';
@@ -46,6 +50,7 @@ import type {
 } from '@onekeyhq/shared/types/tron';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
+import { RECENT_RECIPIENTS_BUCKET_CAP } from '../dbs/simple/entity/SimpleDbEntityRecentRecipients';
 import simpleDb from '../dbs/simple/simpleDb';
 import {
   activeAccountValueAtom,
@@ -570,6 +575,15 @@ class ServiceAccountProfile extends ServiceBase {
       input: rawAddress,
     };
 
+    // Stop unsupported Lightning inputs before server validation or name resolution.
+    if (
+      !skipValidateAddress &&
+      networkUtils.isLightningNetworkByNetworkId(networkId) &&
+      !getLightningInvoiceNetwork(normalizeLightningInput(address))
+    ) {
+      return { ...result, validStatus: 'invalid' };
+    }
+
     // Start the combined local/server check before address normalization so a local WASM load cannot delay the server round trip.
     const validation =
       !skipValidateAddress &&
@@ -667,6 +681,7 @@ class ServiceAccountProfile extends ServiceBase {
               ? networkId
               : undefined,
             address: resolveAddress,
+            strictAddressMatch: true,
           })) ??
           (await this.findAddressBookItemBySameRecipient({
             networkId,
@@ -898,6 +913,31 @@ class ServiceAccountProfile extends ServiceBase {
         }
       }
 
+      // Chains the server does not index answer UNKNOWN for every address, so
+      // ask the recipients saved on this device after each send. Transfer
+      // history is not used: it also holds rows the user did not send, such as
+      // address-poisoning ones. Lightning has no address book, and older
+      // versions stored its single-use invoices.
+      if (
+        accountId &&
+        !networkUtils.isEvmNetwork({ networkId }) &&
+        !networkUtils.isLightningNetworkByNetworkId(networkId) &&
+        result.addressInteractionStatus === EAddressInteractionStatus.UNKNOWN
+      ) {
+        try {
+          const recipients =
+            await this.backgroundApi.serviceSignatureConfirm.getRecentRecipients(
+              { accountId, networkId, limit: RECENT_RECIPIENTS_BUCKET_CAP },
+            );
+          if (recipients.some((r) => r.address === resolveAddress)) {
+            result.addressInteractionStatus =
+              EAddressInteractionStatus.INTERACTED;
+          }
+        } catch {
+          // Keep original badges API result on failure
+        }
+      }
+
       if (result.similarAddress && ignoreSimilarAddressInAddressBook) {
         if (result.addressBookId) {
           result.similarAddress = undefined;
@@ -1025,7 +1065,7 @@ class ServiceAccountProfile extends ServiceBase {
   // issuance is bound to the signed-in OneKey ID: the Wallet BFF resolves the
   // member from the login token.
   //
-  // An issuance the user starts by hand (free claim, code redemption) names
+  // An energy issuance (automatic claim, manual claim or redemption) names
   // the member it was started for in `issuedTo`, and is sent only with that
   // member's session, pinned by ServicePrime. A session that is gone, belongs
   // to another member or has a token that cannot be read fails the request
@@ -1035,8 +1075,7 @@ class ServiceAccountProfile extends ServiceBase {
   // the issuance to the token it was sent with, and failing a delivered claim
   // would invite a second attempt.
   //
-  // Every other request (inventory and activation reads, the automatic claim
-  // and the rental order before a TRON transfer) has no member to answer to.
+  // Inventory and activation reads and rental orders have no member to answer to.
   // Its header is read per request, so a signed-out user sends none and stays
   // anonymous.
   private async getTrxResAuthHeaders(

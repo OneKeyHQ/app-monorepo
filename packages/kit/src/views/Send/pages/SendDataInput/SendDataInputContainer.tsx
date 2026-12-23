@@ -17,10 +17,10 @@ import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import {
-  Alert,
   Button,
   Form,
   Icon,
+  Notice,
   Page,
   ScrollView,
   SizableText,
@@ -87,9 +87,9 @@ import {
 } from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import {
-  isReusableLightningRecipient,
-  normalizeLightningInput,
-} from '@onekeyhq/shared/src/utils/lnUrlUtils';
+  getUnsupportedMemoAddressMessageKey,
+  isMemoSupportedForAddress,
+} from '@onekeyhq/shared/src/utils/memoAddressPolicyUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IZcashMemoEncoding } from '@onekeyhq/shared/src/utils/zcashMemo';
@@ -507,10 +507,39 @@ function SendDataInputContainer() {
   const recipientAccountRef = useRef(currentAccount);
   recipientAccountRef.current = currentAccount;
   const toAddressRaw = toValue?.raw;
-  const zcashMemoSupported = toResolved?.startsWith('u1');
+  const hasMemoAddressPolicy = Boolean(vaultSettings?.memoAddressPolicy);
+  const memoSupportedForAddress = isMemoSupportedForAddress({
+    vaultSettings,
+    address: toResolved,
+  });
+  const shouldShowMemoForm = Boolean(
+    displayMemoForm && memoSupportedForAddress,
+  );
   useEffect(() => {
-    if (isZcashMemo) void form.trigger('memo');
-  }, [form, isZcashMemo, memoEncoding, zcashMemoSupported]);
+    if (hasMemoAddressPolicy && !toPending && !memoSupportedForAddress) {
+      if (form.getValues('memo')) {
+        form.setValue('memo', '', { shouldValidate: true });
+      }
+      if (form.formState.errors.memo) {
+        form.clearErrors('memo');
+      }
+      if (isZcashMemo) {
+        form.setValue('memoEncoding', 'utf8');
+        setShowZcashMemoAdvanced(false);
+      }
+      return;
+    }
+    if (isZcashMemo && memoSupportedForAddress) {
+      void form.trigger('memo');
+    }
+  }, [
+    form,
+    hasMemoAddressPolicy,
+    isZcashMemo,
+    memoEncoding,
+    memoSupportedForAddress,
+    toPending,
+  ]);
   const toSimilarAddress = toValue?.similarAddress;
   // Only drives the Prime badge; free-trial access is checked on press.
   const isPrimeUser = Boolean(isPrimeSubscriptionActive);
@@ -804,37 +833,6 @@ function SendDataInputContainer() {
         currentAccount.networkId,
       );
 
-      // For LNURL / Lightning Address, skip amount page — LnurlPayRequestModal
-      // handles amount input, comment, and metadata display (OK-52507, OK-52671).
-      // Must check before invoice decode to avoid passing LNURL to decodedInvoice.
-      const rawInput = normalizeLightningInput(toVal?.raw ?? '');
-      if (isLightning && account && isReusableLightningRecipient(rawInput)) {
-        const transfersInfo: ITransferInfo[] = [
-          {
-            from: account.address,
-            to: rawInput,
-            amount: '0',
-            tokenInfo: tokenInfo ?? undefined,
-          },
-        ];
-        await signatureConfirm.navigationToTxConfirm({
-          transfersInfo,
-          sameModal: true,
-          onSuccess,
-          onFail,
-          onCancel,
-          transferPayload: {
-            amountToSend: '0',
-            isMaxSend: false,
-            isNFT: false,
-            originalRecipient: rawInput,
-            isToContract: false,
-          },
-          isInternalTransfer: true,
-        });
-        return;
-      }
-
       // For Lightning invoices, decode the invoice to extract embedded amount
       let invoiceAmount: string | undefined;
       let isInvoiceAmountLocked = false;
@@ -1085,12 +1083,15 @@ function SendDataInputContainer() {
 
   const validateRecipientMemo = useCallback(
     (value: string) => {
-      if (!isZcashMemo) return validateMemoField(value);
-      if (value && toResolved && !zcashMemoSupported) {
-        return intl.formatMessage({
-          id: ETranslations.privacy_memo_shielded_only__msg,
-        });
+      const unsupportedMemoKey = getUnsupportedMemoAddressMessageKey({
+        vaultSettings,
+        address: toResolved,
+        memo: value,
+      });
+      if (unsupportedMemoKey) {
+        return intl.formatMessage({ id: unsupportedMemoKey });
       }
+      if (!isZcashMemo) return validateMemoField(value);
       try {
         encodeZcashMemo(value, memoEncoding);
         return undefined;
@@ -1112,13 +1113,13 @@ function SendDataInputContainer() {
       memoEncoding,
       toResolved,
       validateMemoField,
-      zcashMemoSupported,
+      vaultSettings,
     ],
   );
 
   const renderMemoForm = useCallback(
     (requestFocusVisibility: IFocusVisibilityRequest) => {
-      if (!displayMemoForm) return null;
+      if (!shouldShowMemoForm) return null;
       const maxLength = memoMaxLength || 256;
       const isNumericMemo = Boolean(numericOnlyMemo);
       let memoInputLines = 2;
@@ -1224,7 +1225,7 @@ function SendDataInputContainer() {
       );
     },
     [
-      displayMemoForm,
+      shouldShowMemoForm,
       form,
       intl,
       fieldSize,
@@ -1430,9 +1431,13 @@ function SendDataInputContainer() {
       selectedNote?: string;
     }) => {
       const memoText = normalizeOptionalRecipientText(selectedMemo);
+      const selectedMemoSupported = isMemoSupportedForAddress({
+        vaultSettings,
+        address: selectedAddress,
+      });
       form.setValue('memoEncoding', 'utf8');
       const noteText = normalizeOptionalRecipientText(selectedNote);
-      form.setValue('memo', displayMemoForm ? memoText : '', {
+      form.setValue('memo', selectedMemoSupported ? memoText : '', {
         shouldValidate: true,
       });
       form.setValue('note', noteText || (isNoteOnlyChain ? memoText : ''), {
@@ -1470,7 +1475,7 @@ function SendDataInputContainer() {
         },
       );
     },
-    [displayMemoForm, isNoteOnlyChain, form],
+    [vaultSettings, isNoteOnlyChain, form],
   );
 
   const navigateQuickSelectRecipientToAmount = useCallback(
@@ -1542,12 +1547,15 @@ function SendDataInputContainer() {
         const recipientMemo = displayMemoForm
           ? (isZcashMemo ? selectedMemo : selectedMemo?.trim()) || undefined
           : undefined;
+        const unsupportedMemoKey = getUnsupportedMemoAddressMessageKey({
+          vaultSettings,
+          address: resolvedAddress,
+          memo: recipientMemo,
+        });
+        if (unsupportedMemoKey) {
+          throw new OneKeyLocalError({ key: unsupportedMemoKey });
+        }
         if (isZcashMemo && recipientMemo) {
-          if (!resolvedAddress.startsWith('u1')) {
-            throw new OneKeyLocalError({
-              key: ETranslations.privacy_memo_shielded_only__msg,
-            });
-          }
           encodeZcashMemo(recipientMemo, 'utf8');
         }
         const recipientPaymentId = form.getValues('paymentId') || undefined;
@@ -1639,6 +1647,7 @@ function SendDataInputContainer() {
       currentAccount.networkId,
       account,
       displayMemoForm,
+      vaultSettings,
       isZcashMemo,
       isNoteOnlyChain,
       fillRecipientFromQuickSelect,
@@ -1700,6 +1709,7 @@ function SendDataInputContainer() {
         const willSkip = !shouldReviewQuickSelectRecipient({
           privateTransfer: Boolean(starknetPrivacyKind),
           vaultSettings,
+          selectedAddress,
           paymentId: form.getValues('paymentId'),
           selectedMemo,
           selectedNote,
@@ -1836,7 +1846,6 @@ function SendDataInputContainer() {
           }
           actionsLayout="recipient"
           placeholder={
-            // Lightning has its own placeholder ("Enter invoice, Lightning Address or LNURL")
             networkUtils.isLightningNetworkByNetworkId(currentAccount.networkId)
               ? undefined
               : intl.formatMessage({
@@ -1873,8 +1882,9 @@ function SendDataInputContainer() {
         ) : null}
       </YStack>
       {toSimilarAddress ? (
-        <Alert
+        <Notice
           type="warning"
+          announce
           title={intl.formatMessage({
             id: ETranslations.wallet_address_poisoning_alert,
           })}

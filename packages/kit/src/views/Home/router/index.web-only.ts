@@ -1,4 +1,5 @@
 import type { ITabSubNavigatorConfig } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ETabHomeRoutes,
   PRIME_DASHBOARD_LANDING_PATH,
@@ -107,6 +108,8 @@ export const homeRouters: ITabSubNavigatorConfig<any, any>[] = [
     component: HomePageContainer,
     rewrite: '/',
     headerShown: true,
+    // dApp mode keeps the stack header on every width.
+    inPageHeaderOnSmallScreen: !platformEnv.isWebDappMode,
   },
   {
     name: ETabHomeRoutes.TabHomeUrlAccountLanding,

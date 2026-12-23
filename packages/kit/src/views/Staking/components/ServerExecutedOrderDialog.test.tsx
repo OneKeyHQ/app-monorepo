@@ -1,0 +1,131 @@
+/** @jest-environment jsdom */
+import type { ComponentProps, PropsWithChildren, ReactElement } from 'react';
+
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import type PreSwapConfirmResult from '@onekeyhq/kit/src/views/Swap/components/PreSwapConfirmResult';
+import type {
+  IEarnServerOrderDetail,
+  IEarnServerOrderWaitResult,
+} from '@onekeyhq/shared/types/staking';
+
+import { showServerExecutedOrderDialog } from './ServerExecutedOrderDialog';
+
+const mockWait = jest.fn<Promise<IEarnServerOrderWaitResult>, [unknown]>();
+const mockCopy = jest.fn();
+const mockShow = jest.fn(
+  ({
+    renderContent,
+    onClose,
+  }: {
+    renderContent: ReactElement;
+    onClose: () => void;
+  }) => {
+    const view = render(renderContent);
+    return {
+      close: () => {
+        view.unmount();
+        onClose();
+      },
+    };
+  },
+);
+jest.mock('@onekeyhq/components', () => ({
+  Dialog: { show: (props: Parameters<typeof mockShow>[0]) => mockShow(props) },
+  Button: ({
+    children,
+    onPress,
+  }: PropsWithChildren<{ onPress: () => void }>) => (
+    <button type="button" onClick={onPress}>
+      {children}
+    </button>
+  ),
+  useClipboard: () => ({ copyText: mockCopy }),
+}));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  serviceStaking: { waitForServerExecutedOrder: (p: unknown) => mockWait(p) },
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Swap/components/PreSwapConfirmResult',
+  () => ({
+    __esModule: true,
+    default: ({
+      lastStep,
+      fromToken,
+      onConfirm,
+      children,
+    }: ComponentProps<typeof PreSwapConfirmResult>) => (
+      <div>
+        {children}
+        <span data-testid="receipt-hash">{lastStep.txHash}</span>
+        <span>{fromToken?.networkId}</span>
+        <button type="button" onClick={onConfirm}>
+          Done
+        </button>
+      </div>
+    ),
+  }),
+);
+const scope = {
+  accountId: 'test-account',
+  networkId: 'evm--56',
+  orderId: '12345678-1111-2222-3333-444444abcdef',
+};
+const submitted: IEarnServerOrderDetail = {
+  networkId: scope.networkId,
+  orderId: scope.orderId,
+  provider: 'unitas',
+  action: 'stake',
+  status: 'pending',
+  txId: '0xdeposit',
+};
+
+beforeEach(() => jest.clearAllMocks());
+it('copies the accepted order ID immediately and keeps its broadcast hash through settlement', async () => {
+  const first = Promise.withResolvers<IEarnServerOrderWaitResult>();
+  const final = Promise.withResolvers<IEarnServerOrderWaitResult>();
+  mockWait
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(final.promise);
+  const closed = showServerExecutedOrderDialog(scope);
+  fireEvent.click(screen.getByRole('button', { name: /12345678\.\.\.abcdef/ }));
+  expect(mockCopy).toHaveBeenCalledWith(scope.orderId);
+  expect(screen.getByTestId('receipt-hash').textContent).toBe('');
+  await act(async () =>
+    first.resolve({ status: 'submitted', order: submitted }),
+  );
+  expect(screen.getByTestId('receipt-hash').textContent).toBe(submitted.txId);
+  await act(async () =>
+    final.resolve({
+      status: 'success',
+      order: { ...submitted, status: 'success', txId: undefined },
+    }),
+  );
+  expect(screen.getByTestId('receipt-hash').textContent).toBe(submitted.txId);
+  fireEvent.click(screen.getByText('Done'));
+  await expect(closed).resolves.toMatchObject({
+    orderId: scope.orderId,
+    status: 'success',
+    txId: submitted.txId,
+  });
+});
+it.each([{ orderId: 'different-order' }, { networkId: 'evm--1' }])(
+  'ignores a receipt outside the requested scope (%o)',
+  async (change) => {
+    const first = Promise.withResolvers<IEarnServerOrderWaitResult>();
+    mockWait.mockReturnValueOnce(first.promise);
+    const closed = showServerExecutedOrderDialog(scope);
+    await act(async () =>
+      first.resolve({
+        status: 'success',
+        order: { ...submitted, ...change, status: 'success' },
+      }),
+    );
+    expect(screen.getByTestId('receipt-hash').textContent).toBe('');
+    fireEvent.click(screen.getByText('Done'));
+    await expect(closed).resolves.toBeUndefined();
+  },
+);

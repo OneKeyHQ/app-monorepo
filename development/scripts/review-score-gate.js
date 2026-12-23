@@ -2,7 +2,10 @@
 'use strict';
 
 const fs = require('fs');
+const { execFileSync } = require('node:child_process');
 const path = require('path');
+
+const { collectClosedThreadContext } = require('./review-closed-threads');
 
 const PR_TYPES = [
   'revert',
@@ -16,6 +19,7 @@ const PR_TYPES = [
 const SEVERITIES = new Set(['P0', 'P1', 'P2']);
 
 const GATE_MODES = new Set(['shadow', 'soft', 'strict']);
+const CLOSED_DUPLICATE_REASON = 'closed_thread_without_new_evidence';
 
 const HIGH_RISK_SAFETY_CATEGORIES = new Set([
   'security',
@@ -35,6 +39,14 @@ const RECLASSIFY_EXEMPT_CATEGORIES = new Set([
   'data_corruption',
   'concurrency_race',
   'runtime_boundary',
+]);
+
+// Only consider low-signal findings on unchanged files.
+const WAVE_DECAY_CATEGORIES = new Set([
+  'edge_case',
+  'code_duplication',
+  'ui_polish',
+  'style_nit',
 ]);
 
 const BASE_IMPACT = {
@@ -289,9 +301,188 @@ function stripLineSuffix(target) {
 function normalizeTitleForDedup(title) {
   return String(title || '')
     .toLowerCase()
-    .replace(/^p[0-2]\s*:\s*/i, '')
+    .replace(/\*\*（signalscore: \d+\/100）\s*$/, '')
+    .replace(
+      /^\*{0,2}<sub><sub>!\[[^\]]*\]\([^)]*\)<\/sub><\/sub>\*{0,2}\s*/i,
+      '',
+    )
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+    .trim()
+    .replace(/^p[0-3]\s+/i, '')
     .trim();
+}
+
+function normalizedFindingSide(finding) {
+  return String(finding.side || finding.evidence?.side || '').toUpperCase() ===
+    'LEFT'
+    ? 'LEFT'
+    : 'RIGHT';
+}
+
+function normalizedThreadSide(thread) {
+  return String(thread.diffSide || 'RIGHT').toUpperCase();
+}
+
+function recordedDefectLocation(body) {
+  // Read only the location metadata immediately after the generated title.
+  const match =
+    /^\*\*\[P[0-3]\] [^\r\n]+\*\*（SignalScore: \d+\/100）\r?\n\r?\n> 实际缺陷位置：`([^\r\n]+?)(?::(\d+))?`(（base\/LEFT 删除行）)?(?=\r?\n|$)/u.exec(
+      String(body || ''),
+    );
+  if (!match) return null;
+  const [, file, line, left] = match;
+  return {
+    file,
+    line: line ? Number(line) : null,
+    side: left ? 'LEFT' : 'RIGHT',
+  };
+}
+
+function matchesOpenThreadFinding(thread, finding, options) {
+  const title = normalizeTitleForDedup(finding.title);
+  const minDedupLen = /[\u4e00-\u9fff]/.test(title) ? 4 : 8;
+  return (
+    title.length >= minDedupLen &&
+    normalizeTitleForDedup(
+      thread.title || String(thread.body || '').split('\n', 1)[0],
+    ) === title &&
+    matchesThreadLocation(thread, finding, options)
+  );
+}
+
+function createDefectLineMapper(repoRoot, head) {
+  const sha = /^[0-9a-f]{40}$/i;
+  if (!repoRoot || typeof head !== 'string' || !sha.test(head)) return null;
+  const history = new Map();
+  const ancestors = new Set();
+  const git = (args) =>
+    execFileSync('git', args, {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        GIT_ALLOW_PROTOCOL: '',
+        GIT_NO_LAZY_FETCH: '1',
+        GIT_NO_REPLACE_OBJECTS: '1',
+        GIT_TERMINAL_PROMPT: '0',
+      },
+      encoding: 'latin1',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000,
+    });
+  return (original, file, oldLine, newLine) => {
+    if (
+      typeof original !== 'string' ||
+      !sha.test(original) ||
+      original === head ||
+      !Number.isSafeInteger(oldLine) ||
+      !Number.isSafeInteger(newLine) ||
+      oldLine < 1 ||
+      newLine < 1
+    )
+      return false;
+    const key = `${original}:${file}`;
+    if (!history.has(key)) {
+      history.set(key, null);
+      try {
+        if (!ancestors.has(original)) {
+          git(['merge-base', '--is-ancestor', original, head]);
+          ancestors.add(original);
+        }
+        const before = git(['cat-file', 'blob', key]).split('\n');
+        const afterRef = `${head}:${file}`;
+        const after = git(['cat-file', 'blob', afterRef]).split('\n');
+        const diff = git([
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-color',
+          '--no-indent-heuristic',
+          '--inter-hunk-context=0',
+          '-U0',
+          key,
+          afterRef,
+          '--',
+        ]);
+        const hunks = [
+          ...diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm),
+        ];
+        if (hunks.length) history.set(key, { before, after, hunks });
+      } catch {
+        // Missing objects, divergence or unavailable diffs leave exact matching in place.
+      }
+    }
+    const revision = history.get(key);
+    if (!revision) return false;
+    const { before, after, hunks } = revision;
+    const source = before[oldLine - 1];
+    if (
+      !source?.trim() ||
+      source !== after[newLine - 1] ||
+      before.indexOf(source) !== before.lastIndexOf(source) ||
+      after.indexOf(source) !== after.lastIndexOf(source)
+    )
+      return false;
+    let offset = 0;
+    for (const [, start, oldCount = '1', , newCount = '1'] of hunks) {
+      const firstAffected = Number(start) + (oldCount === '0' ? 1 : 0);
+      if (oldLine < firstAffected) break;
+      if (oldLine < firstAffected + Number(oldCount)) return false;
+      offset += Number(newCount) - Number(oldCount);
+    }
+    return oldLine + offset === newLine;
+  };
+}
+
+function matchesThreadLocation(
+  thread,
+  finding,
+  {
+    allowMissingLine = false,
+    requireDefectLocationForAlternateAnchor = false,
+    mapDefectLine,
+  } = {},
+) {
+  const hasLine = Number.isInteger(thread.line) && thread.line >= 1;
+  const hasLegacyLocation = allowMissingLine && thread.line === undefined;
+  if (thread.isOutdated || (!hasLine && !hasLegacyLocation)) return false;
+  const threadPath = normalizePath(thread.path);
+  if (!threadPath) return false;
+  const side = normalizedThreadSide(thread);
+  const findingSide = normalizedFindingSide(finding);
+  const defect = recordedDefectLocation(thread.body);
+  if (
+    defect &&
+    ((defect.file !== finding.file &&
+      normalizePath(defect.file) !== finding.file) ||
+      defect.side !== findingSide)
+  ) {
+    return false;
+  }
+  const alternateAnchor =
+    (!requireDefectLocationForAlternateAnchor || defect) &&
+    finding.hasValidInlineAnchor &&
+    threadPath === finding.anchorFile &&
+    thread.line === finding.anchorLine &&
+    side === 'RIGHT';
+  if (defect && defect.line !== finding.line) {
+    // LEFT coordinates refer to the historical PR base, which is unavailable.
+    return Boolean(
+      alternateAnchor &&
+      findingSide === 'RIGHT' &&
+      mapDefectLine?.(
+        thread.originalCommit,
+        finding.file,
+        defect.line,
+        finding.line,
+      ),
+    );
+  }
+  return (
+    alternateAnchor ||
+    (threadPath === finding.file &&
+      (hasLegacyLocation || thread.line === finding.line) &&
+      side === findingSide)
+  );
 }
 
 function escapeMdCell(text) {
@@ -444,8 +635,9 @@ function parseUnifiedDiffIndex(diffText) {
   const rightHunks = Object.create(null);
   const deletionHunks = Object.create(null);
   const deletedFiles = new Set();
+  const filesWithAdditions = new Set();
   if (!diffText || typeof diffText !== 'string') {
-    return { rightHunks, deletionHunks, deletedFiles };
+    return { rightHunks, deletionHunks, deletedFiles, filesWithAdditions };
   }
   let currentFile = null;
   let currentLeftFile = null;
@@ -454,6 +646,13 @@ function parseUnifiedDiffIndex(diffText) {
   let hunkLeftLine = 0;
   let trackInlineDeletions = false;
   const lines = diffText.split(/\r?\n/);
+  // Reviewers can reference a LEFT line by either path of a rename.
+  const recordDeletion = (start, end) => {
+    if (currentLeftFile)
+      pushHunkRange(deletionHunks, currentLeftFile, start, end);
+    if (currentFile && currentFile !== currentLeftFile)
+      pushHunkRange(deletionHunks, currentFile, start, end);
+  };
 
   for (const line of lines) {
     if (line.startsWith('diff --git ')) {
@@ -500,33 +699,26 @@ function parseUnifiedDiffIndex(diffText) {
             end: rightStart + rightCount - 1,
           });
         }
-        const delFile = currentLeftFile || currentFile;
-        if (delFile && leftCount > 0) {
+        if (leftCount > 0) {
           if (!currentFile || rightCount === 0) {
-            pushHunkRange(
-              deletionHunks,
-              delFile,
-              leftStart,
-              leftStart + leftCount - 1,
-            );
+            recordDeletion(leftStart, leftStart + leftCount - 1);
           } else {
             trackInlineDeletions = true;
           }
         }
       }
+    } else if (inHunk && currentFile && line.startsWith('+')) {
+      filesWithAdditions.add(currentFile);
     } else if (inHunk && trackInlineDeletions) {
-      const delFile = currentLeftFile || currentFile;
       if (line.startsWith('-')) {
-        if (delFile && hunkLeftLine >= 1) {
-          pushHunkRange(deletionHunks, delFile, hunkLeftLine, hunkLeftLine);
-        }
+        if (hunkLeftLine >= 1) recordDeletion(hunkLeftLine, hunkLeftLine);
         hunkLeftLine += 1;
       } else if (line.startsWith(' ')) {
         hunkLeftLine += 1;
       }
     }
   }
-  return { rightHunks, deletionHunks, deletedFiles };
+  return { rightHunks, deletionHunks, deletedFiles, filesWithAdditions };
 }
 
 /**
@@ -599,7 +791,12 @@ function extractObservedProfile(prContext = {}) {
   const existingAutoThreadCount = Number(
     prContext.existingAutoThreadCount || 0,
   );
-  const reviewRound = Number(prContext.reviewRound || 1);
+  const rawWave = prContext.reviewWave ?? prContext.reviewRound;
+  const parsedWave = Number(rawWave);
+  let reviewWave = existingAutoThreadCount > 0 ? 2 : 1;
+  if (Number.isFinite(parsedWave) && parsedWave >= 1) {
+    reviewWave = Math.floor(parsedWave);
+  }
 
   const isRevert =
     /^\s*revert(\([^)]+\))?:/i.test(title) ||
@@ -633,7 +830,7 @@ function extractObservedProfile(prContext = {}) {
   const isA11yTarget =
     A11Y_PR_HINT_RE.test(title) || labels.some((l) => A11Y_PR_HINT_RE.test(l));
 
-  const isFollowUpRound = existingAutoThreadCount > 0 || reviewRound >= 2;
+  const isFollowUpRound = existingAutoThreadCount > 0 || reviewWave >= 2;
   const isFixTitle = /^\s*fix(\([^)]+\))?:/i.test(title);
 
   let expectedTypes;
@@ -669,6 +866,7 @@ function extractObservedProfile(prContext = {}) {
     hasSecurityCriticalSignals,
     isA11yTarget,
     isFollowUpRound,
+    reviewWave,
     expectedTypes,
     fileCount: files.length,
     platformFileCount: platformFiles.length,
@@ -772,6 +970,8 @@ function scoreFinding(finding, options = {}) {
     hasDiff = false,
     repoRoot = null,
     existingThreads = [],
+    latestPushFiles,
+    mapDefectLine,
     mode = 'soft',
   } = options;
 
@@ -838,8 +1038,7 @@ function scoreFinding(finding, options = {}) {
 
   // Evidence verification (0-40)
   const evidence = isPlainObject(finding.evidence) ? finding.evidence : {};
-  const isExplicitLeftSide =
-    String(finding.side || evidence.side || '').toUpperCase() === 'LEFT';
+  const isExplicitLeftSide = normalizedFindingSide(finding) === 'LEFT';
   const hasAnchorLine =
     typeof anchorLine === 'number' &&
     Number.isFinite(anchorLine) &&
@@ -964,24 +1163,62 @@ function scoreFinding(finding, options = {}) {
   }
 
   // Duplicate unresolved thread handling: NEVER penalize score or drop blockers; route to REPLY_THREAD
-  const normTitle = normalizeTitleForDedup(title);
-  const minDedupLen = /[\u4e00-\u9fff]/.test(normTitle) ? 4 : 8;
-  const matchedThread = existingThreads.find((th) => {
+  const matchesOpenThread = (th, mapper) => {
     if (!isPlainObject(th) || th.isResolved || !th.id) return false;
-    if (finding.existingThreadId && th.id === finding.existingThreadId) {
-      return true;
-    }
-    const sameFile = normalizePath(th.path) === file;
-    const thTitle = normalizeTitleForDedup(th.title || th.body || '');
-    const thMinLen = /[\u4e00-\u9fff]/.test(thTitle) ? 4 : 8;
-    return (
-      sameFile &&
-      normTitle.length >= minDedupLen &&
-      thTitle.length >= thMinLen &&
-      (thTitle.includes(normTitle) || normTitle.includes(thTitle))
+    if (finding.existingThreadId) return th.id === finding.existingThreadId;
+    return matchesOpenThreadFinding(
+      th,
+      {
+        title,
+        file,
+        line,
+        anchorFile,
+        anchorLine,
+        side: isExplicitLeftSide ? 'LEFT' : 'RIGHT',
+        hasValidInlineAnchor,
+      },
+      { allowMissingLine: true, mapDefectLine: mapper },
     );
-  });
+  };
+  let matchedThread = existingThreads.find((th) => matchesOpenThread(th));
+  if (!matchedThread && mapDefectLine && !finding.existingThreadId) {
+    const mapped = existingThreads.filter((th) =>
+      matchesOpenThread(th, mapDefectLine),
+    );
+    if (mapped.length === 1) [matchedThread] = mapped;
+  }
   const duplicateOfThreadId = matchedThread ? matchedThread.id : null;
+
+  const reviewWave = Math.max(
+    1,
+    Number(observed.reviewWave || (observed.isFollowUpRound ? 2 : 1)) || 1,
+  );
+  const hasNewEvidence = hasCurrentDiffEvidence(
+    finding.newEvidence,
+    fileHunks,
+    deletionHunks,
+    options.filesWithAdditions,
+  );
+  let waveDecayApplied = false;
+  if (
+    reviewWave >= 3 &&
+    severity === 'P1' &&
+    !hasConcreteProof &&
+    !hasNewEvidence &&
+    finding.isNewRegressionInLatestPush !== true &&
+    latestPushFiles instanceof Set &&
+    file &&
+    anchorFile &&
+    !latestPushFiles.has(file) &&
+    !latestPushFiles.has(anchorFile) &&
+    WAVE_DECAY_CATEGORIES.has(effectiveCategory) &&
+    !duplicateOfThreadId
+  ) {
+    waveDecayApplied = true;
+    typeAlignment = Number((typeAlignment * 0.5).toFixed(2));
+    noisePenalty += 25;
+    penaltyReasons.push(`wave_${reviewWave}_nitpick_decay(-25,x0.5)`);
+  }
 
   const weightedImpact = Number((baseImpact * typeAlignment).toFixed(2));
   const rawScore = weightedImpact + evidenceScore - noisePenalty;
@@ -1047,6 +1284,14 @@ function scoreFinding(finding, options = {}) {
     effectiveCategory,
     publishAction,
     duplicateOfThreadId,
+    replyMatchesAnchor: replyMatchesAnchor(
+      matchedThread,
+      anchorFile,
+      anchorLine,
+    ),
+    // Only the matched review decision can request non-author confirmation.
+    requiresNonAuthorConfirm: undefined,
+    priorClosedDecision: undefined,
     scoreBreakdown: {
       baseImpact,
       typeAlignment,
@@ -1062,10 +1307,138 @@ function scoreFinding(finding, options = {}) {
       meetsInlineEligibility,
       isSpeculative,
       safetyValveApplied,
+      reviewWave,
+      waveDecayApplied,
+      hasNewEvidence,
     },
     signalScore,
     decision: preliminaryDecision,
   };
+}
+
+function hasCurrentDiffEvidence(
+  evidence,
+  fileHunks,
+  deletionHunks,
+  filesWithAdditions,
+) {
+  if (!evidence) return false;
+  const file = normalizePath(evidence?.file);
+  // Surviving context produces right-side ranges even for a pure deletion.
+  const added =
+    filesWithAdditions?.has(file) ?? Boolean(fileHunks[file]?.length);
+  const side =
+    evidence.side ?? (deletionHunks[file]?.length && !added ? 'LEFT' : 'RIGHT');
+  return (
+    typeof evidence?.explanation === 'string' &&
+    Boolean(evidence.explanation.trim()) &&
+    typeof evidence.file === 'string' &&
+    Number.isInteger(evidence.line) &&
+    (side === 'LEFT' || side === 'RIGHT') &&
+    isLineInDiffHunks(
+      side === 'LEFT' ? deletionHunks : fileHunks,
+      evidence.file,
+      evidence.line,
+    )
+  );
+}
+
+// GitHub applies suggestions to the original thread's range.
+function replyMatchesAnchor(thread, file, line) {
+  return Boolean(
+    thread?.line &&
+    !thread.isOutdated &&
+    (!thread.startLine || thread.startLine === thread.line) &&
+    normalizePath(thread.path) === file &&
+    thread.line === line &&
+    normalizedThreadSide(thread) === 'RIGHT',
+  );
+}
+
+function findOpenFollowUp(finding, threads, mapDefectLine) {
+  const location = {
+    ...finding,
+    hasValidInlineAnchor: finding.scoreBreakdown.hasValidInlineAnchor,
+  };
+  const matches = threads.filter(
+    (thread) =>
+      isPlainObject(thread) &&
+      !thread.isResolved &&
+      thread.id &&
+      matchesOpenThreadFinding(thread, location, {
+        requireDefectLocationForAlternateAnchor: true,
+        mapDefectLine,
+      }),
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function closedThreadActions(scored, threads, mapDefectLine) {
+  const closed = threads.filter(
+    (thread) => thread?.isResolved === true && thread.reviewerDecision?.id,
+  );
+  return scored.map((finding) => {
+    const baselineAction = canAttachInlineComment(finding)
+      ? finding.publishAction
+      : 'UNANCHORED';
+    const matches = closed.filter((thread) => {
+      const threadPath = normalizePath(thread.path);
+      if (finding.existingThreadId)
+        return (
+          thread.id === finding.existingThreadId &&
+          (threadPath === finding.file || threadPath === finding.anchorFile)
+        );
+      if (
+        !matchesThreadLocation(
+          thread,
+          {
+            ...finding,
+            hasValidInlineAnchor: finding.scoreBreakdown.hasValidInlineAnchor,
+          },
+          { mapDefectLine },
+        )
+      )
+        return false;
+      const title = normalizeTitleForDedup(finding.title);
+      return (
+        title.length >= 8 && normalizeTitleForDedup(thread.title) === title
+      );
+    });
+    const action = {
+      file: finding.file,
+      title: finding.title,
+      baselineAction,
+      action: baselineAction,
+    };
+    if (
+      matches.length !== 1 ||
+      (baselineAction === 'REPLY_THREAD' && !finding.existingThreadId)
+    )
+      return action;
+
+    const [thread] = matches;
+    const { hasNewEvidence, hasValidInlineAnchor } = finding.scoreBreakdown;
+    const canPublishNewThread =
+      hasNewEvidence && hasValidInlineAnchor && finding.decision === 'PUBLISH';
+    const requiresNonAuthorConfirm =
+      !canPublishNewThread &&
+      finding.severity === 'P0' &&
+      thread.reviewerDecision.byPrAuthor === true;
+    let nextAction = 'KEEP_CLOSED';
+    if (canPublishNewThread) {
+      nextAction = 'NEW_THREAD';
+    } else if (hasNewEvidence || requiresNonAuthorConfirm) {
+      nextAction = 'SUMMARY_ONLY';
+    }
+    return {
+      ...action,
+      action: nextAction,
+      threadId: thread.id,
+      decisionCommentId: thread.reviewerDecision.id,
+      decisionByPrAuthor: thread.reviewerDecision.byPrAuthor,
+      ...(requiresNonAuthorConfirm && { requiresNonAuthorConfirm: true }),
+    };
+  });
 }
 
 /**
@@ -1073,6 +1446,8 @@ function scoreFinding(finding, options = {}) {
  */
 function evaluateReview(draft, prContext = {}, options = {}) {
   const mode = GATE_MODES.has(options.mode) ? options.mode : 'soft';
+  const closedThreadShadow =
+    mode === 'shadow' && options.closedThreadShadow === true;
   const inputErrors = Array.isArray(options.initialErrors)
     ? options.initialErrors.filter(
         (err) => isPlainObject(err) && typeof err.code === 'string',
@@ -1093,6 +1468,20 @@ function evaluateReview(draft, prContext = {}, options = {}) {
   const resolvedPrNumber = contextPrNumber ?? safeDraft.prNumber ?? null;
   const contextSha = safeContext.headSha ?? safeContext.headRefOid;
   const resolvedHeadSha = contextSha ?? safeDraft.headSha ?? null;
+  if (
+    closedThreadShadow &&
+    (!contextPrNumber ||
+      !safeDraft.prNumber ||
+      !contextSha ||
+      !safeDraft.headSha ||
+      !safeContext.diffText)
+  ) {
+    inputErrors.push({
+      code: 'E_CLOSED_THREAD_SHADOW_CONTEXT',
+      message:
+        'Closed-thread shadow requires matching PR number and head SHA in draft and context, and the current PR diff.',
+    });
+  }
   if (
     contextPrNumber !== undefined &&
     contextPrNumber !== null &&
@@ -1133,13 +1522,8 @@ function evaluateReview(draft, prContext = {}, options = {}) {
     rightHunks: fileHunks,
     deletionHunks,
     deletedFiles,
-  } = hasDiff
-    ? parseUnifiedDiffIndex(diffText)
-    : {
-        rightHunks: Object.create(null),
-        deletionHunks: Object.create(null),
-        deletedFiles: new Set(),
-      };
+    filesWithAdditions,
+  } = parseUnifiedDiffIndex(diffText);
 
   const rawFindings = Array.isArray(safeDraft.findings)
     ? safeDraft.findings
@@ -1156,6 +1540,15 @@ function evaluateReview(draft, prContext = {}, options = {}) {
     }
   }
 
+  const latestPushFiles =
+    Array.isArray(safeContext.latestPushFiles) &&
+    safeContext.latestPushFiles.every((name) => normalizePath(name))
+      ? new Set(safeContext.latestPushFiles.map(normalizePath))
+      : null;
+  const existingThreads = Array.isArray(safeContext.existingThreads)
+    ? safeContext.existingThreads
+    : [];
+  const mapDefectLine = createDefectLineMapper(options.repoRoot, contextSha);
   const scored = validFindings.map((f) =>
     scoreFinding(f, {
       effectiveType: characterizationCheck.effectiveType,
@@ -1163,11 +1556,12 @@ function evaluateReview(draft, prContext = {}, options = {}) {
       fileHunks,
       deletionHunks,
       deletedFiles,
+      filesWithAdditions,
       hasDiff,
       repoRoot: options.repoRoot || null,
-      existingThreads: Array.isArray(safeContext.existingThreads)
-        ? safeContext.existingThreads
-        : [],
+      latestPushFiles,
+      mapDefectLine,
+      existingThreads,
       mode,
     }),
   );
@@ -1192,6 +1586,45 @@ function evaluateReview(draft, prContext = {}, options = {}) {
         item.scoreBreakdown.penaltyReasons.push('stale_context_mismatch');
       }
     }
+  }
+
+  // Keep verified blockers in the verdict without spending a live inline slot
+  // on a decided duplicate. Shadow mode continues to show the original baseline.
+  if (mode !== 'shadow' && existingThreads.length > 0) {
+    const actions = closedThreadActions(scored, existingThreads, mapDefectLine);
+    scored.forEach((item, index) => {
+      const { action, threadId, decisionCommentId, requiresNonAuthorConfirm } =
+        actions[index];
+      if (threadId && item.scoreBreakdown.hasNewEvidence) {
+        item.priorClosedDecision = { threadId, decisionCommentId };
+        if (action === 'NEW_THREAD') {
+          const followUp =
+            item.existingThreadId === threadId
+              ? findOpenFollowUp(item, existingThreads, mapDefectLine)
+              : null;
+          if (followUp) {
+            item.publishAction = 'REPLY_THREAD';
+            item.duplicateOfThreadId = followUp.id;
+            item.replyMatchesAnchor = replyMatchesAnchor(
+              followUp,
+              item.anchorFile,
+              item.anchorLine,
+            );
+          }
+          return;
+        }
+      }
+      if (item.isNewRegressionInLatestPush === true) return;
+      if (requiresNonAuthorConfirm) item.requiresNonAuthorConfirm = true;
+      if (
+        item.decision === 'PUBLISH' &&
+        item.publishAction === 'NEW_THREAD' &&
+        ['KEEP_CLOSED', 'SUMMARY_ONLY'].includes(action)
+      ) {
+        item.decision = 'SUMMARY_ONLY';
+        item.scoreBreakdown.penaltyReasons.push(CLOSED_DUPLICATE_REASON);
+      }
+    });
   }
 
   // Score-driven publishing: publish all qualifying findings by default; optional caller cap if explicitly set
@@ -1256,6 +1689,12 @@ function evaluateReview(draft, prContext = {}, options = {}) {
 
   return {
     mode,
+    ...(closedThreadShadow && {
+      closedThreadShadow:
+        inputErrors.length === 0
+          ? closedThreadActions(scored, existingThreads, mapDefectLine)
+          : [],
+    }),
     status: gateErrors.length === 0 ? 'ok' : 'validation_errors',
     gateErrors,
     prNumber: resolvedPrNumber,
@@ -1277,20 +1716,25 @@ function evaluateReview(draft, prContext = {}, options = {}) {
   };
 }
 
+function formatNewEvidence(f) {
+  return `**新证据** \`${f.newEvidence.file}:${f.newEvidence.line}\` ${f.newEvidence.explanation}`;
+}
+
 function formatInlineBody(f) {
-  const isBaseSide =
-    String(f.side || (f.evidence && f.evidence.side) || '').toUpperCase() ===
-    'LEFT';
+  const isBaseSide = normalizedFindingSide(f) === 'LEFT';
   const isAlternateAnchor =
     isBaseSide || f.anchorFile !== f.file || f.anchorLine !== f.line;
-  const locationNote = isAlternateAnchor
-    ? `> 实际缺陷位置：\`${f.file}${f.line ? `:${f.line}` : ''}\`${isBaseSide ? '（base/LEFT 删除行）' : ''}\n`
-    : '';
+  const isReply = f.publishAction === 'REPLY_THREAD';
+  const locationNote =
+    isAlternateAnchor || isReply
+      ? `> 实际缺陷位置：\`${f.file}${f.line ? `:${f.line}` : ''}\`${isBaseSide ? '（base/LEFT 删除行）' : ''}\n`
+      : '';
   let suggestionBlock = '';
   if (f.autoFix) {
-    suggestionBlock = isAlternateAnchor
-      ? `\n**建议修复（请应用至实际缺陷位置 \`${f.file}${f.line ? `:${f.line}` : ''}\`）:**\n\`\`\`\n${f.autoFix}\n\`\`\``
-      : `\n**建议修复:**\n\`\`\`suggestion\n${f.autoFix}\n\`\`\``;
+    suggestionBlock =
+      isAlternateAnchor || (isReply && !f.replyMatchesAnchor)
+        ? `\n**建议修复（请应用至实际缺陷位置 \`${f.file}${f.line ? `:${f.line}` : ''}\`）:**\n\`\`\`\n${f.autoFix}\n\`\`\``
+        : `\n**建议修复:**\n\`\`\`suggestion\n${f.autoFix}\n\`\`\``;
   } else if (f.suggestedFix) {
     suggestionBlock = `\n**建议修复:** ${f.suggestedFix}`;
   }
@@ -1300,6 +1744,9 @@ function formatInlineBody(f) {
     '',
     locationNote ? locationNote.trim() : null,
     f.problem,
+    (isReply || f.priorClosedDecision) && f.scoreBreakdown.hasNewEvidence
+      ? formatNewEvidence(f)
+      : null,
     f.impact ? `**影响**: ${f.impact}` : null,
     suggestionBlock ? suggestionBlock.trim() : null,
   ]
@@ -1318,6 +1765,8 @@ function canAttachInlineComment(f) {
 }
 
 function buildPublishPayload(result) {
+  if (result.closedThreadShadow) return null;
+
   // In shadow mode, pass through all anchored findings while keeping unanchored ones separate (never trigger 422)
   const sourceItems =
     result.mode === 'shadow'
@@ -1340,6 +1789,9 @@ function buildPublishPayload(result) {
       confidence: f.confidence,
       signalScore: f.signalScore,
       gateDecision: f.decision,
+      ...(f.priorClosedDecision && {
+        priorClosedDecision: f.priorClosedDecision,
+      }),
       body: formatInlineBody(f),
     };
 
@@ -1388,6 +1840,30 @@ function renderMarkdownReport(result) {
     `### 量化门禁评分附录${result.prNumber ? `（PR #${result.prNumber}）` : ''}`,
   );
   lines.push('');
+  if (result.closedThreadShadow) {
+    lines.push('#### 已关闭线程影子判定（只读）', '');
+    for (const err of result.gateErrors) {
+      lines.push(`- \`${err.code}\` ${err.message}`);
+    }
+    if (result.closedThreadShadow.length === 0) {
+      lines.push('本次没有可对照的发评动作。');
+      return lines.join('\n');
+    }
+    lines.push(
+      '| 发现 | 原有动作 | 试跑动作 | 原线程 |',
+      '| --- | --- | --- | --- |',
+    );
+    for (const item of result.closedThreadShadow) {
+      const actionLabel = item.requiresNonAuthorConfirm
+        ? `${item.action} (P0 需非作者确认)`
+        : item.action;
+      lines.push(
+        `| ${escapeMdCell(item.title)} | ${item.baselineAction} | ${actionLabel} | ${item.threadId ?? '–'} |`,
+      );
+    }
+    lines.push('');
+    return lines.join('\n');
+  }
   lines.push(
     `- **门禁模式**: \`${result.mode}\` | **PR 定性（已核验）**: \`${result.characterizationCheck.effectiveType}\` ${result.characterizationCheck.valid ? '✅' : '⚠️ (已按客观信号自动纠偏)'}`,
   );
@@ -1404,6 +1880,14 @@ function renderMarkdownReport(result) {
     );
   }
   lines.push(`- **门禁判定**: ${verdictLabel}`);
+  if (!isShadow) {
+    for (const finding of result.summaryOnly) {
+      if (finding.requiresNonAuthorConfirm)
+        lines.push(
+          `- **P0 需非作者确认** ${escapeMdCell(finding.title)}（\`${finding.file}${finding.line ? `:${finding.line}` : ''}\`）`,
+        );
+    }
+  }
   lines.push('');
 
   if (Array.isArray(result.gateErrors) && result.gateErrors.length > 0) {
@@ -1426,8 +1910,15 @@ function renderMarkdownReport(result) {
             : '未发现达到行内发布阈值的高信噪比问题，`shadow` 模式实际透传 0 条行内评论。',
         );
       } else {
+        const duplicateCount = result.summaryOnly.filter((finding) =>
+          finding.scoreBreakdown.penaltyReasons.includes(
+            CLOSED_DUPLICATE_REASON,
+          ),
+        ).length;
         lines.push(
-          '未发现达到行内发布阈值的高信噪比问题，本次发布 0 条行内评论。',
+          duplicateCount > 0
+            ? `有 ${duplicateCount} 条问题达到行内发布阈值。对应讨论已有明确结论，本轮没有新证据或新回归，因此仅保留在报告中，不重复发布行内评论。`
+            : '未发现达到行内发布阈值的高信噪比问题，本次发布 0 条行内评论。',
         );
       }
       lines.push('');
@@ -1468,6 +1959,7 @@ function renderMarkdownReport(result) {
         lines.push(
           `- [${f.severity}][${f.confidence}][Score ${f.signalScore}] \`${f.file}${f.line ? `:${f.line}` : ''}\` — ${escapeMdCell(f.title)}${valve}`,
         );
+        if (f.priorClosedDecision) lines.push(`  - ${formatNewEvidence(f)}`);
       }
       lines.push('');
     }
@@ -1514,14 +2006,43 @@ function parseCliArgs(argv) {
 function runCli(argv) {
   const args = parseCliArgs(argv);
   const cmd = args._[0] || 'evaluate';
+  if (cmd === 'collect-context') {
+    try {
+      if (
+        typeof args['github-repo'] !== 'string' ||
+        typeof args.pr !== 'string'
+      ) {
+        throw new Error(
+          'Usage: review-score-gate.js collect-context --github-repo OWNER/REPO --pr NUMBER [--out-json FILE]',
+        );
+      }
+      const context = collectClosedThreadContext(
+        args['github-repo'],
+        Number(args.pr),
+      );
+      const json = `${JSON.stringify(context, null, 2)}\n`;
+      if (typeof args['out-json'] === 'string')
+        fs.writeFileSync(args['out-json'], json);
+      else process.stdout.write(json);
+    } catch (error) {
+      process.stderr.write(`${error.message}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (cmd !== 'evaluate' || typeof args.input !== 'string' || !args.input) {
     process.stderr.write(
-      'Usage: node development/scripts/review-score-gate.js evaluate --input <draft.json> [--mode shadow|soft|strict] [--context <pr-context.json>] [--diff <pr.diff>] [--repo <path>] [--out-json <validated.json>] [--out-md <appendix.md>] [--strict]\n',
+      'Usage: node development/scripts/review-score-gate.js evaluate --input <draft.json> [--mode shadow|soft|strict] [--closed-thread-shadow] [--context <pr-context.json>] [--diff <pr.diff>] [--repo <path>] [--out-json <validated.json>] [--out-md <appendix.md>] [--strict]\n',
     );
     process.exit(1);
   }
 
   let mode = 'soft';
+  const closedThreadShadow = args['closed-thread-shadow'] === true;
+  if (args['closed-thread-shadow'] !== undefined && !closedThreadShadow) {
+    process.stderr.write('--closed-thread-shadow does not take a value.\n');
+    process.exit(2);
+  }
   if (args.strict) {
     mode = 'strict';
   } else if (args.mode !== undefined) {
@@ -1532,6 +2053,15 @@ function runCli(argv) {
       process.exit(1);
     }
     mode = args.mode;
+  }
+  if (
+    closedThreadShadow &&
+    (mode !== 'shadow' || typeof args.context !== 'string' || args.diff)
+  ) {
+    process.stderr.write(
+      '--closed-thread-shadow requires --mode shadow and collected --context containing the PR diff.\n',
+    );
+    process.exit(2);
   }
 
   const rawDraftText = fs.readFileSync(args.input, 'utf8');
@@ -1548,6 +2078,10 @@ function runCli(argv) {
   if (!parsed.ok) {
     const fallbackResult = {
       mode,
+      ...(closedThreadShadow && {
+        closedThreadShadow: [],
+        publishPayload: null,
+      }),
       status: 'fallback_passthrough',
       gateErrors: [{ code: 'E_INVALID_DRAFT_JSON', message: parsed.error }],
       rawDraft: rawDraftText,
@@ -1622,6 +2156,7 @@ function runCli(argv) {
   const result = evaluateReview(draft, prContext, {
     repoRoot: typeof args.repo === 'string' ? args.repo : process.cwd(),
     mode,
+    closedThreadShadow,
     initialErrors: contextErrors,
   });
 
@@ -1663,6 +2198,7 @@ module.exports = {
   TYPE_ALIGNMENT_MATRIX,
   THRESHOLDS,
   parseConfidence,
+  normalizeTitleForDedup,
   parseReviewDraftSafely,
   parseUnifiedDiffHunks,
   extractObservedProfile,

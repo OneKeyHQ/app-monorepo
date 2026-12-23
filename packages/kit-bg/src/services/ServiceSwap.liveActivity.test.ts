@@ -766,6 +766,71 @@ describe('Swap Live Activity refund polling', () => {
     jest.useFakeTimers();
   });
 
+  it('preserves an Earn source failure during guarded polling without publishing provider success', async () => {
+    jest.useRealTimers();
+    const pending = {
+      ...createHistory(),
+      status: ESwapTxHistoryStatus.PENDING,
+      crossChainStatus: undefined,
+    };
+    const failed = {
+      ...pending,
+      sourceTxFailed: true as const,
+      status: ESwapTxHistoryStatus.FAILED,
+    };
+    const entity = new SimpleDbEntitySwapHistory();
+    let stored = JSON.stringify({
+      data: { histories: [pending], pendingWrites: [failed] },
+      updatedAt: 1,
+    });
+    entity.appStorage = {
+      ...entity.appStorage,
+      getItem: jest.fn(async () => stored),
+      setItem: jest.fn(async (_key, value) => {
+        stored = typeof value === 'string' ? value : JSON.stringify(value);
+      }),
+    };
+    await inAppNotificationAtom.set((pre) => ({
+      ...pre,
+      swapHistoryPendingList: [pending],
+    }));
+    const onSwapStatus = jest.fn().mockResolvedValue(undefined);
+    const showToast = jest.fn();
+    const service = new ServiceSwap({
+      backgroundApi: {
+        serviceNetwork: {
+          getNetworksByIds: jest.fn().mockResolvedValue({ networks: [] }),
+        },
+        serviceHistory: { clearLocalHistoryPendingTxByTxId: jest.fn() },
+        serviceApp: { showToast },
+        serviceLiveActivity: { onSwapStatus },
+        simpleDb: { swapHistory: entity },
+      },
+    });
+    jest.spyOn(service, 'fetchTxState').mockResolvedValue({
+      state: ESwapTxHistoryStatus.SUCCESS,
+      txId: 'server-deposit',
+    });
+
+    await service.swapHistoryStatusRunFetch(pending, {
+      shouldScheduleNextFetch: false,
+    });
+
+    expect(await entity.getRawData()).toMatchObject({
+      histories: [
+        {
+          status: ESwapTxHistoryStatus.FAILED,
+          sourceTxFailed: true,
+          txInfo: { txId: pending.txInfo.txId },
+        },
+      ],
+      pendingWrites: [],
+    });
+    expect(showToast).not.toHaveBeenCalled();
+    expect(onSwapStatus).not.toHaveBeenCalled();
+    jest.useFakeTimers();
+  });
+
   it('continues polling under the updated txId and stops when that row is deleted', async () => {
     const history = createHistory();
     history.status = ESwapTxHistoryStatus.PENDING;

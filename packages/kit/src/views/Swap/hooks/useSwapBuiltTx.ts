@@ -30,9 +30,12 @@ import {
 import {
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
-  useSettingsAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  getDevSettingsSwapGasAccountApproveSequenceEnabled,
+  useDevSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import type {
   IApproveInfo,
   IBuildUnsignedTxParams,
@@ -51,7 +54,11 @@ import {
 } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
-import { isGasAccountSubmitResultUnknownError } from '@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils';
+import {
+  EGasAccountRequestStage,
+  getGasAccountRequestStage,
+  isGasAccountSubmitResultUnknownError,
+} from '@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -70,7 +77,6 @@ import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type {
   IEstimateFeeParams,
-  IEstimateGasResp,
   IFeeAlgo,
   IFeeCkb,
   IFeeDot,
@@ -126,10 +132,21 @@ import type {
 } from '@onekeyhq/shared/types/tx';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import { useIsMounted } from '../../../hooks/useIsMounted';
 import { useSignatureConfirm } from '../../../hooks/useSignatureConfirm';
 import {
   type ISwapTokenPair,
+  swapFromTokenAmountAtom,
+  swapToAnotherAccountAddressAtom,
+  swapToTokenAmountAtom,
+  swapTwapIntervalSecondsAtom,
+  swapTwapNumberOfPartsAtom,
+  swapTwapPriceProtectionPercentAtom,
+  swapTwapProtectionDraftAtom,
+  swapTwapProtectionRateAtom,
+  swapTypeSwitchAtom,
   useSwapBuildTxFetchingAtom,
+  useSwapContextData,
   useSwapFromTokenAmountAtom,
   useSwapLimitExpirationTimeAtom,
   useSwapLimitPartiallyFillAtom,
@@ -140,6 +157,8 @@ import {
   useSwapRecentTokenPairAttribution,
   useSwapStepNetFeeLevelAtom,
   useSwapStepsAtom,
+  useSwapToAnotherAccountAddressAtom,
+  useSwapToAnotherAccountSwitch,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap';
@@ -167,9 +186,13 @@ import {
 } from '../utils/swapBalanceUtils';
 import { getSwapBalanceInsufficientMessage } from '../utils/swapErrorUtils';
 import {
+  SwapSequenceReviewRequired,
   applyEvmThorSwapGasLimit,
   canReuseSwapReviewGasInfo,
-  isSwapGasSponsored,
+  getSwapGasAccountDeadline,
+  getSwapGasAccountSequenceQuote,
+  isSwapGasCoveredBySponsor,
+  markSwapGasAccountSequenceFunding,
   shouldRequestSwapGasAccount,
 } from '../utils/swapGasUtils';
 import { getSwapBuildOrderId } from '../utils/swapHistoryIdentity';
@@ -199,7 +222,10 @@ import {
   getSwapAnalyticsCategoryFromSwapType,
   getSwapTradeSource,
 } from '../utils/swapStockAnalytics';
-import { getSwapExecutionTypeFromQuoteResult } from '../utils/swapTypeUtils';
+import {
+  getSwapExecutionTypeFromQuoteResult,
+  isSwapProModeActive,
+} from '../utils/swapTypeUtils';
 import {
   XmrSwapPreflightError,
   assertXmrSwapBalance,
@@ -239,6 +265,7 @@ type ISwapSendTxResult = ISignedTxPro & {
 
 type IEstimateNetworkFeeResult = {
   fallbackToSeparateTxConfirm?: boolean;
+  insufficientBatchBalance?: boolean;
   netWorkFee?: ISwapPreSwapData['netWorkFee'];
 };
 
@@ -267,6 +294,7 @@ type ISwapReviewRequestGuard = {
   execution?: {
     state: ISwapReviewState;
     consumeInput: () => void;
+    batchFeePayer?: 'gasAccount' | 'user';
     isQuoteValid?: ISwapReviewQuoteValidity;
     onBroadcast?: IUseSwapBuildTxOptions['onSwapBroadcast'];
   };
@@ -284,12 +312,12 @@ type IEstimateNetworkFeeOptions = {
       >
     >
   >;
-  // The quote this review was built from; its `allowanceResult` tells whether
-  // the swap still needs an approval and therefore opts out of Gas Account.
+  review?: ISwapReviewState;
   quoteResult?: IFetchQuoteResult;
 };
 
 type IUseSwapBuildTxOptions = {
+  isFocused?: boolean;
   reviewAnalyticsRef?: { current: ISwapReviewAnalytics | undefined };
   onSwapBroadcast?: (isReviewCurrent?: () => boolean) => void | Promise<void>;
   marketSwapApprovalFlowId?: string;
@@ -312,6 +340,57 @@ function canExecuteSwapReview(reviewGuard?: ISwapReviewRequestGuard) {
 }
 
 class SwapReviewQuoteExpiredError extends Error {}
+
+function isSwapSendCancelled(error: unknown, accountId?: string) {
+  const sendError = error as IOneKeyError;
+  return (
+    sendError?.name === EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
+    sendError?.className ===
+      EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
+    sendError?.code === HardwareErrorCode.ActionCancelled ||
+    (sendError?.code === HardwareErrorCode.PinCancelled &&
+      (sendError.$isHardwareError === true ||
+        (!!accountId && accountUtils.isHwAccount({ accountId }))))
+  );
+}
+
+function getReviewFee({ gasInfo, txSize }: ISwapGasFeeInfo) {
+  return calculateFeeForSend({
+    feeInfo: gasInfo as IFeeInfoUnit,
+    nativeTokenPrice: gasInfo.common?.nativeTokenPrice ?? 0,
+    txSize,
+  });
+}
+
+function isBatchWithinReviewedFees(
+  reviewed: ISwapGasFeeInfo[] | undefined,
+  fresh: ISwapGasFeeInfo[],
+) {
+  if (reviewed?.length !== fresh.length) return false;
+  // Each signature has its own cap. The displayed EIP-1559 estimate can
+  // also rise without a change to either cap.
+  let displayDelta = new BigNumber(0);
+  for (const [index, leg] of fresh.entries()) {
+    const before = getReviewFee(reviewed[index]);
+    const after = getReviewFee(leg);
+    if (!new BigNumber(after.totalNative).lte(before.totalNative)) return false;
+    displayDelta = displayDelta
+      .plus(after.totalNativeMinForDisplay)
+      .minus(before.totalNativeMinForDisplay);
+  }
+  return displayDelta.lte(0);
+}
+
+function buildReviewNetworkFee(gasInfos: ISwapGasFeeInfo[]) {
+  const total = gasInfos.reduce(
+    (sum, leg) => sum.plus(getReviewFee(leg).totalFiatMinForDisplay),
+    new BigNumber(0),
+  );
+  return {
+    gasInfos,
+    gasFeeFiatValue: total.isZero() ? undefined : total.toFixed(),
+  };
+}
 
 function assertSwapReviewQuoteValid(reviewGuard?: ISwapReviewRequestGuard) {
   if (reviewGuard?.execution?.isQuoteValid?.() === false) {
@@ -365,6 +444,7 @@ function getSwapCreateFrom({
  * @returns An object with `preSwapStepsStart` to initiate the swap steps process and `cancelLimitOrder` to cancel a limit order.
  */
 export function useSwapBuildTx({
+  isFocused,
   reviewAnalyticsRef,
   onSwapBroadcast,
   marketSwapApprovalFlowId,
@@ -392,9 +472,7 @@ export function useSwapBuildTx({
   const swapToAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
   const swapProAccount = useSwapProAccount();
   const focusSwapPro = useMemo(() => {
-    return Boolean(
-      platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT,
-    );
+    return isSwapProModeActive(swapTypeSwitch, platformEnv.isNative);
   }, [swapTypeSwitch]);
   const fromUserAddress = useMemo(() => {
     if (focusSwapPro) {
@@ -472,6 +550,14 @@ export function useSwapBuildTx({
   const [swapLimitPartiallyFillObj] = useSwapLimitPartiallyFillAtom();
   const [swapSteps, setSwapSteps] = useSwapStepsAtom();
   const [persistSettings, setPersistSettings] = useSettingsPersistAtom();
+  const [devSettings] = useDevSettingsPersistAtom();
+  // Whether an approve + swap sequence may ask for Gas Account sponsorship
+  // (OK-68612): dev-only for now, and never for an external-wallet account,
+  // which always pays the fee its own wallet estimates.
+  const allowGasAccountApproveSequence =
+    persistSettings.useGasAccountByDefault !== false &&
+    getDevSettingsSwapGasAccountApproveSequenceEnabled(devSettings) &&
+    !accountUtils.isExternalAccount({ accountId: fromAccountId ?? '' });
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const { isFirstTimeSwap } = persistSettings;
   const swapActionState = useSwapActionState();
@@ -481,7 +567,10 @@ export function useSwapBuildTx({
   const [, setSwapQuoteResultList] = useSwapQuoteListAtom();
   const [proInput, setSwapProFromAmount] = useSwapProInputAmountAtom();
   const [, setSwapQuoteEventTotalCount] = useSwapQuoteEventTotalCountAtom();
-  const [, setSettings] = useSettingsAtom();
+  const { store } = useSwapContextData();
+  const isMounted = useIsMounted();
+  const [recipientEnabled, setRecipientEnabled, resetRecipient] =
+    useSwapToAnotherAccountSwitch();
   const { navigationToMessageConfirm, navigationToTxConfirm } =
     useSignatureConfirm({
       accountId: fromAccountId ?? '',
@@ -494,22 +583,19 @@ export function useSwapBuildTx({
   const reviewPreparationRequestIdRef = useRef(0);
   const xmrSubmittedReviewsRef = useRef(new WeakSet<IFetchQuoteResult>());
   const reviewSessionRef = useRef({ active: false });
-  const reviewOwnerRef = useRef({
+  const payer = {
     fromAccountId,
     fromAccountNetworkId,
     fromUserAddress,
-    toAccountId,
-    toUserAddress,
-  });
-  reviewOwnerRef.current = {
-    fromAccountId,
-    fromAccountNetworkId,
-    fromUserAddress,
-    toAccountId,
-    toUserAddress,
   };
+  const reviewOwner = { ...payer, toAccountId, toUserAddress };
+  const reviewOwnerRef = useRef(reviewOwner);
+  reviewOwnerRef.current = reviewOwner;
+  const isTwap = swapTypeSwitch === ESwapTabSwitchType.TWAP;
   const inputIdentity = {
-    ...reviewOwnerRef.current,
+    // TWAP tracks the selected recipient directly in captureTwapReviewInput.
+    // Another Swap can change the resolved TO account via the shared switch.
+    ...(isTwap ? payer : reviewOwner),
     fromToken: [fromToken?.networkId, fromToken?.contractAddress],
     toToken: [toToken?.networkId, toToken?.contractAddress],
     amount: focusSwapPro
@@ -630,31 +716,130 @@ export function useSwapBuildTx({
     [],
   );
 
+  const clearAmounts = useCallback(() => {
+    setSwapFromTokenAmount({ value: '', isInput: false });
+    setSwapToTokenAmount({ value: '', isInput: false });
+  }, [setSwapFromTokenAmount, setSwapToTokenAmount]);
+
+  // Keep ownership above the responsive TWAP layout. A delayed create must
+  // never consume a newer draft or a recipient selected again at the same address.
+  const [recipientDraft] = useSwapToAnotherAccountAddressAtom();
+  type ITwapReview = {
+    clearedRecipient?: typeof recipientDraft;
+    consumeOnReturn?: () => void;
+  };
+  const twapReviewRef = useRef<ITwapReview | undefined>(undefined);
+  const twapReady = isTwap && Boolean(fromAccountId && fromUserAddress);
+  useEffect(() => {
+    const review = twapReviewRef.current;
+    if (!twapReady || !review) return;
+    if (review.consumeOnReturn) {
+      const consume = review.consumeOnReturn;
+      review.consumeOnReturn = undefined;
+      consume();
+      return;
+    }
+    // A different Swap surface can own the shared switch until we regain focus.
+    if (!isFocused || !review.clearedRecipient) return;
+    const unchanged = recipientDraft === review.clearedRecipient;
+    review.clearedRecipient = undefined;
+    if (unchanged && recipientEnabled) setRecipientEnabled(false);
+  }, [
+    isFocused,
+    twapReady,
+    recipientDraft,
+    recipientEnabled,
+    setRecipientEnabled,
+  ]);
+
+  const captureTwapReviewInput = useCallback(
+    (receivingAddress: string) => {
+      const review: ITwapReview = {};
+      twapReviewRef.current = review;
+      const isCurrent = () =>
+        isMounted.current && twapReviewRef.current === review;
+      const identity = inputIdentityRef.current;
+      const input = store?.get(swapFromTokenAmountAtom());
+      const recipient = store?.get(swapToAnotherAccountAddressAtom());
+      const protectionDraft = store?.get(swapTwapProtectionDraftAtom());
+      const readSchedule = () => [
+        store?.get(swapTwapIntervalSecondsAtom()),
+        store?.get(swapTwapNumberOfPartsAtom()),
+        // A fixed rate can outlive a quote and its derived percentage.
+        store?.get(swapTwapProtectionRateAtom()) ??
+          store?.get(swapTwapPriceProtectionPercentAtom()),
+      ];
+      const schedule = readSchedule();
+      const consumeInput = () => {
+        if (
+          !isCurrent() ||
+          !store ||
+          !input ||
+          store.get(swapToAnotherAccountAddressAtom()) !== recipient
+        ) {
+          return;
+        }
+        // Tab switches park the exact input object. Recheck it once the
+        // restored network's payer is resolved, leaving the active tab alone.
+        const current = inputIdentityRef.current;
+        if (
+          store.get(swapTypeSwitchAtom()) !== ESwapTabSwitchType.TWAP ||
+          !current.fromAccountId ||
+          !current.fromUserAddress
+        ) {
+          review.consumeOnReturn = consumeInput;
+          return;
+        }
+        const edit = store.get(swapTwapProtectionDraftAtom());
+        if (
+          (edit && !edit.displayOnly && edit !== protectionDraft) ||
+          !isEqual(identity, current) ||
+          store.get(swapFromTokenAmountAtom()) !== input ||
+          !isEqual(schedule, readSchedule())
+        ) {
+          return;
+        }
+        clearAmounts();
+        if (recipientEnabled && recipient?.address === receivingAddress) {
+          const cleared = {
+            ...recipient,
+            address: undefined,
+            networkId: undefined,
+            accountInfo: undefined,
+          };
+          if (recipient.enabled !== undefined) {
+            cleared.enabled = false;
+          } else {
+            review.clearedRecipient = cleared;
+          }
+          store.set(swapToAnotherAccountAddressAtom(), cleared);
+        }
+      };
+      return { isCurrent, consumeInput };
+    },
+    [clearAmounts, isMounted, recipientEnabled, store],
+  );
+
+  const clearSubmittedRecipient = useCallback(() => {
+    // Selecting the same address again creates a new local draft.
+    if (store?.get(swapToAnotherAccountAddressAtom()) === recipientDraft) {
+      resetRecipient();
+    }
+  }, [recipientDraft, resetRecipient, store]);
+
   const clearQuoteData = useCallback(() => {
-    setSwapFromTokenAmount({
-      value: '',
-      isInput: false,
-    }); // send success, clear from token amount
-    setSwapToTokenAmount({
-      value: '',
-      isInput: false,
-    }); // send success, clear to token amount
+    clearAmounts();
     setSwapProFromAmount('');
     setSwapQuoteResultList([]);
     setSwapQuoteEventTotalCount({
       count: 0,
     });
-    setSettings((v) => ({
-      // reset account switch for reset swap receive address
-      ...v,
-      swapToAnotherAccountSwitchOn: false,
-    }));
+    clearSubmittedRecipient();
   }, [
-    setSettings,
-    setSwapFromTokenAmount,
+    clearAmounts,
+    clearSubmittedRecipient,
     setSwapQuoteEventTotalCount,
     setSwapQuoteResultList,
-    setSwapToTokenAmount,
     setSwapProFromAmount,
   ]);
 
@@ -1389,7 +1574,14 @@ export function useSwapBuildTx({
         gasInfo,
         unsignedTx: updatedUnsignedTxItem,
       });
-      let isNetworkFeeSponsored = isSwapGasSponsored(gasInfo);
+      const sequenceQuote =
+        isApprove && gasAccountUiState?.gasAccountQuote?.sequenceLegCount === 2
+          ? gasAccountUiState.gasAccountQuote
+          : undefined;
+      const sequenceDeadline = sequenceQuote
+        ? getSwapGasAccountDeadline(sequenceQuote)
+        : undefined;
+      let isNetworkFeeSponsored = isSwapGasCoveredBySponsor(gasInfo);
       const sendTxParams = {
         networkId,
         accountId,
@@ -1413,17 +1605,35 @@ export function useSwapBuildTx({
         send: async (uiState) => {
           assertSwapReviewExecutionAllowed(reviewGuard);
           assertSwapReviewQuoteValid(reviewGuard);
+          const reviewDeadline = reviewGuard?.execution?.isQuoteValid?.deadline;
+          if (
+            sequenceDeadline !== undefined &&
+            !(sequenceDeadline > Date.now())
+          ) {
+            throw new SwapSequenceReviewRequired(true);
+          }
           onSignAndSendProgress?.({ stage: 'entered', isApprove });
           try {
             return await backgroundApiProxy.serviceSend.signAndSendTransaction({
               ...sendTxParams,
               gasAccountUiState: uiState,
+              // Only approval carries the quote, but both legs use its RPC.
+              useDefaultRpc:
+                !!sequenceQuote || gasInfo.gasAccountSequenceFunded,
               reviewQuoteValidUntil:
-                reviewGuard?.execution?.isQuoteValid?.deadline,
+                sequenceDeadline === undefined
+                  ? reviewDeadline
+                  : Math.min(sequenceDeadline, reviewDeadline ?? Infinity),
             });
           } catch (error) {
             if (isSwapReviewQuoteExpiredWithoutSubmission(error)) {
               onSignAndSendProgress?.({ stage: 'notSubmitted', isApprove });
+              if (
+                sequenceDeadline !== undefined &&
+                sequenceDeadline <= Date.now()
+              ) {
+                throw new SwapSequenceReviewRequired(true);
+              }
               throw new SwapReviewQuoteExpiredError(
                 'Swap review quote expired',
               );
@@ -1434,8 +1644,19 @@ export function useSwapBuildTx({
         onGasAccountError: (error, entry) => {
           (error as IOneKeyError).autoToast = false;
           const message = intl.formatMessage({ id: entry.messageKey });
+          if (sequenceQuote && entry.resultUnknown) throw error;
           if (!entry.suppressToast) {
             Toast.error({ title: message });
+          }
+          if (
+            sequenceQuote &&
+            (entry.strategy === EGasAccountErrorStrategy.Fallback ||
+              entry.strategy === EGasAccountErrorStrategy.Refresh)
+          ) {
+            onSignAndSendProgress?.({ stage: 'notSubmitted', isApprove });
+            throw new SwapSequenceReviewRequired(
+              entry.strategy === EGasAccountErrorStrategy.Refresh,
+            );
           }
           if (entry.strategy === EGasAccountErrorStrategy.Fallback) {
             isNetworkFeeSponsored = false;
@@ -1854,7 +2075,6 @@ export function useSwapBuildTx({
         feeAlgo?: IFeeAlgo[];
         feeDot?: IFeeDot[];
         feeBudget?: IFeeSui[];
-        megafuelEligible?: IEstimateGasResp['megafuelEligible'];
         payer?: IGasPayer;
         gasAccountEligible?: boolean;
         gasAccountQuote?: IGasAccountQuote;
@@ -1870,7 +2090,9 @@ export function useSwapBuildTx({
         nativeTokenPrice?: number;
       },
       estimateFeeParams?: IEstimateFeeParams,
+      useSponsoredRate = false,
     ) => {
+      const feeLevel = useSponsoredRate ? undefined : swapNetWorkFeeLevel;
       let gasLet = gasRes.gas?.[1] ?? gasRes.gas?.[0];
       let gasEIP1559Let = gasRes.gasEIP1559?.[1] ?? gasRes.gasEIP1559?.[0];
       let feeUTXOLet = gasRes.feeUTXO?.[1] ?? gasRes.feeUTXO?.[0];
@@ -1880,10 +2102,7 @@ export function useSwapBuildTx({
       let feeAlgoLet = gasRes.feeAlgo?.[1] ?? gasRes.feeAlgo?.[0];
       let feeDotLet = gasRes.feeDot?.[1] ?? gasRes.feeDot?.[0];
       let feeBudgetLet = gasRes.feeBudget?.[1] ?? gasRes.feeBudget?.[0];
-      if (
-        swapNetWorkFeeLevel?.networkFeeLevel &&
-        swapNetWorkFeeLevel.networkFeeLevel === ESwapNetworkFeeLevel.LOW
-      ) {
+      if (feeLevel?.networkFeeLevel === ESwapNetworkFeeLevel.LOW) {
         gasLet = gasRes.gas?.[0];
         gasEIP1559Let = gasRes.gasEIP1559?.[0];
         feeUTXOLet = gasRes.feeUTXO?.[0];
@@ -1894,10 +2113,7 @@ export function useSwapBuildTx({
         feeDotLet = gasRes.feeDot?.[0];
         feeBudgetLet = gasRes.feeBudget?.[0];
       }
-      if (
-        swapNetWorkFeeLevel?.networkFeeLevel &&
-        swapNetWorkFeeLevel.networkFeeLevel === ESwapNetworkFeeLevel.HIGH
-      ) {
+      if (feeLevel?.networkFeeLevel === ESwapNetworkFeeLevel.HIGH) {
         gasLet = gasRes.gas?.[2] ?? gasRes.gas?.[1] ?? gasRes.gas?.[0];
         gasEIP1559Let =
           gasRes.gasEIP1559?.[2] ??
@@ -1925,34 +2141,20 @@ export function useSwapBuildTx({
           feeDot: feeDotLet,
           feeBudget: feeBudgetLet,
         },
-        customPriorityFee: swapNetWorkFeeLevel?.customPriorityFee,
+        customPriorityFee: feeLevel?.customPriorityFee,
         estimateFeeParams,
       });
-      // Sponsorship (megafuel / Gas Account) never applies to external-wallet
-      // accounts, but `serviceGas.estimateFee` does not distinguish them.
-      // Strip the sponsored state at the source — restore the real gas price
-      // (megafuel zeroes `gasPrice`, keeping it in `originalGasPrice`) and
-      // drop the sponsor flags — so the native-balance precheck, the fee
+      // Gas Account sponsorship never applies to external-wallet accounts,
+      // but `serviceGas.estimateFee` does not distinguish them. Drop the
+      // sponsor flags at the source so the native-balance precheck, the fee
       // display, and the tx handed to the external wallet all use the real fee.
       if (accountUtils.isExternalAccount({ accountId: fromAccountId ?? '' })) {
-        return {
-          ...gasInfo,
-          gas: gasInfo.gas
-            ? {
-                ...gasInfo.gas,
-                gasPrice: gasInfo.gas.originalGasPrice ?? gasInfo.gas.gasPrice,
-              }
-            : undefined,
-          // Keep only the raw megafuel eligibility so the review UI can show
-          // the "zero network fee with OneKey wallet" promo hint (OK-61254).
-          externalSponsorPromoEligible: !!gasRes.megafuelEligible?.sponsorable,
-        };
+        return gasInfo;
       }
-      // Carry sponsorship result from estimate-fee so it flows into the preview
-      // badge and, for Gas Account, the send path broadcast quoteId.
+      // Carry the Gas Account result from estimate-fee so it flows into the
+      // preview badge and the send path broadcast quoteId.
       return {
         ...gasInfo,
-        megafuelEligible: gasRes.megafuelEligible,
         payer: gasRes.payer,
         gasAccountEligible: gasRes.gasAccountEligible,
         gasAccountQuote: gasRes.gasAccountQuote,
@@ -1960,11 +2162,143 @@ export function useSwapBuildTx({
         gasAccountSkipReason: gasRes.gasAccountSkipReason,
       };
     },
-    [
-      fromAccountId,
-      swapNetWorkFeeLevel?.networkFeeLevel,
-      swapNetWorkFeeLevel?.customPriorityFee,
-    ],
+    [fromAccountId, swapNetWorkFeeLevel],
+  );
+
+  const estimateSwapBatch = useCallback(
+    async ({
+      networkId,
+      accountId,
+      accountAddress,
+      transactions,
+      requestSponsor,
+      swapInfo,
+      reviewPreparation,
+      refreshNonce = false,
+    }: {
+      networkId: string;
+      accountId: string;
+      accountAddress: string;
+      transactions: IUnsignedTxPro[];
+      requestSponsor: boolean;
+      swapInfo?: ISwapTxInfo;
+      reviewPreparation?: ISwapReviewPreparation;
+      refreshNonce?: boolean;
+    }) => {
+      const refreshNonces = async () => {
+        const nonce = await backgroundApiProxy.serviceSend.getNextNonce({
+          networkId,
+          accountId,
+          accountAddress,
+        });
+        return Promise.all(
+          transactions.map((unsignedTx, index) =>
+            backgroundApiProxy.serviceSend.updateUnsignedTx({
+              networkId,
+              accountId,
+              unsignedTx,
+              nonceInfo: { nonce: nonce + index },
+            }),
+          ),
+        );
+      };
+      const estimate = async (txs: IUnsignedTxPro[]) => {
+        const params = await Promise.all(
+          txs.map(({ encodedTx }) =>
+            backgroundApiProxy.serviceGas.buildEstimateFeeParams({
+              networkId,
+              accountId,
+              encodedTx,
+            }),
+          ),
+        );
+        const encodedTxs = params.map((p) => p.encodedTx ?? {});
+        const response = await backgroundApiProxy.serviceGas
+          .batchEstimateFee({
+            networkId,
+            accountId,
+            encodedTxs,
+            accountAddress,
+            gasAccountEnabled: requestSponsor,
+            scenario: 'swap',
+            lockedUserNonce: txs[0].nonce,
+          })
+          .catch((error: unknown) => {
+            void swapEstimateFeeEvent(
+              ESwapEventAPIStatus.FAIL,
+              networkId,
+              accountId,
+              getSwapReviewErrorMessage(error),
+              undefined,
+              swapInfo,
+              true,
+            );
+            throw error;
+          });
+        void swapEstimateFeeEvent(
+          ESwapEventAPIStatus.SUCCESS,
+          networkId,
+          accountId,
+          undefined,
+          undefined,
+          swapInfo,
+          true,
+        );
+        if (response.txFees.length !== txs.length) {
+          throw new OneKeyAppError('Incomplete swap batch estimate');
+        }
+        const first = response.txFees[0];
+        const quote = getSwapGasAccountSequenceQuote(response.txFees);
+        const staleNonce =
+          first.gasAccountSkipReason === 'sponsor_user_nonce_stale' ||
+          first.gasAccountScenarioReason === 'sponsor_user_nonce_stale';
+        const expired =
+          quote && !(getSwapGasAccountDeadline(quote) > Date.now());
+        return { txs, params, response, staleNonce, expired, quote };
+      };
+
+      return measureSwapReviewStage(
+        reviewPreparation,
+        'estimateFee',
+        async () => {
+          let batch = await estimate(
+            refreshNonce ? await refreshNonces() : transactions,
+          );
+          // Refresh only a stale binding, once. A simulation refusal or
+          // throttling is a final fee decision for this request.
+          if (requestSponsor && (batch.staleNonce || batch.expired)) {
+            batch = await estimate(
+              batch.staleNonce ? await refreshNonces() : batch.txs,
+            );
+          }
+          if (requestSponsor && (batch.staleNonce || batch.expired)) {
+            throw new OneKeyAppError('Stale swap batch estimate');
+          }
+          const { txs, response, params } = batch;
+          const sponsored = requestSponsor && !!batch.quote;
+          const fees = markSwapGasAccountSequenceFunding(
+            response.txFees.map((fee, index) =>
+              buildGasInfo(
+                fee,
+                response.common,
+                params[index].estimateFeeParams,
+                sponsored,
+              ),
+            ),
+            requestSponsor,
+          );
+          return {
+            txs,
+            gasInfos: txs.map((tx, i) => ({
+              encodeTx: tx.encodedTx,
+              gasInfo: fees[i],
+              txSize: tx.txSize,
+            })),
+          };
+        },
+      );
+    },
+    [buildGasInfo, swapEstimateFeeEvent],
   );
 
   const sendTxActions = useCallback(
@@ -1991,16 +2325,15 @@ export function useSwapBuildTx({
         reviewGuard?.execution?.state ?? swapStepsRef.current
       ).preSwapData.netWorkFee?.gasInfos;
       const swapInfo = buildUnsignedParams?.swapInfo;
-      // Gas Account sponsorship request for this send (OK-62562): backend
-      // provider pre-check, a single swap tx without approval, and no custom
-      // RPC. When it is on we must re-run estimate-fee right before sending to
-      // obtain a fresh, non-expired gasAccountQuote.quoteId, so the cached-gas
-      // fast path below is skipped for sponsored swaps.
+      // Honor an explicit confirmation of the new self-paid total.
+      const batchFeePayer = reviewGuard?.execution?.batchFeePayer;
       const isGasAccountEnabled = await shouldRequestSwapGasAccount({
         networkId,
         swapInfo,
         quoteResult,
-        hasApproveTx: !!approveUnsignedTxArr?.length,
+        approveTxCount: approveUnsignedTxArr?.length,
+        allowApproveSequence:
+          allowGasAccountApproveSequence && batchFeePayer !== 'user',
       });
       const buildUnsignedParamsCheckNonce = { ...buildUnsignedParams };
       if (approveUnsignedTxArr?.length && approveUnsignedTxArr.length > 0) {
@@ -2028,158 +2361,219 @@ export function useSwapBuildTx({
         await backgroundApiProxy.serviceNetwork.getVaultSettings({
           networkId,
         });
+      const supportsBatch = vaultSettings.supportBatchEstimateFee?.[networkId];
       if (
-        approveUnsignedTxArr?.length &&
-        approveUnsignedTxArr.length > 0 &&
-        vaultSettings.supportBatchEstimateFee?.[networkId]
+        batchFeePayer &&
+        (approveUnsignedTxArr?.length !== 1 || !supportsBatch)
       ) {
+        throw new OneKeyAppError('Swap approval sequence changed');
+      }
+      if (approveUnsignedTxArr?.length && supportsBatch) {
         const unsignedTxArr = [...approveUnsignedTxArr, unsignedTx];
-        if (
-          unsignedTxArr.every((tx) =>
-            findGasInfo(stepGasInfos ?? [], tx.encodedTx),
-          ) &&
-          !needFetchGas
-        ) {
-          for (let i = 0; i < unsignedTxArr.length; i += 1) {
-            const unsignedTxItem = unsignedTxArr[i];
-            const gasInfoFinal = findGasInfo(
-              stepGasInfos ?? [],
-              unsignedTxItem.encodedTx,
-            )?.gasInfo;
-            if (gasInfoFinal) {
-              try {
-                assertSwapReviewExecutionAllowed(reviewGuard);
-                updateStepTitle(
-                  stepIndex,
-                  i,
-                  approveUnsignedTxArr,
-                  reviewGuard,
-                );
-                const res = await updateUnsignedTxAndSendTx({
-                  isApprove: i < unsignedTxArr.length - 1,
-                  onSignAndSendProgress,
-                  reviewGuard,
-                  stepIndex,
-                  networkId,
-                  accountId,
-                  unsignedTxItem,
-                  gasInfo: gasInfoFinal,
-                });
-                if (i === unsignedTxArr.length - 1) {
-                  lastTxRes = res;
-                } else {
-                  void onApproveTxSuccess(reviewGuard);
-                }
-              } catch (e) {
-                if (!isApprove && i === unsignedTxArr.length - 1) {
-                  void swapSendTxEvent(
-                    ESwapEventAPIStatus.FAIL,
-                    networkId,
-                    accountId,
-                    e,
-                    JSON.stringify(unsignedTxItem.encodedTx ?? ''),
-                    swapInfo,
-                    quoteResult,
-                  );
-                }
-                throw e;
-              }
-            }
-          }
-        } else {
-          const estimateFeeParamsArr = await Promise.all(
-            unsignedTxArr.map((o) =>
-              backgroundApiProxy.serviceGas.buildEstimateFeeParams({
-                networkId,
-                accountId,
-                encodedTx: o.encodedTx,
-              }),
-            ),
-          );
-          let estimateSucceeded = false;
-          try {
-            const gasResArr =
-              await backgroundApiProxy.serviceGas.batchEstimateFee({
-                networkId,
-                accountId,
-                encodedTxs: estimateFeeParamsArr.map((o) => o.encodedTx ?? {}),
+        // A send-time quote can be the first sponsored estimate. Keep its
+        // failures out of the separate-transaction fallback as well.
+        if (isGasAccountEnabled && reviewGuard?.execution) {
+          reviewGuard.execution.batchFeePayer = 'gasAccount';
+        }
+        const cachedFees =
+          isGasAccountEnabled || batchFeePayer
+            ? []
+            : unsignedTxArr.flatMap((tx) => {
+                const cached = findGasInfo(stepGasInfos ?? [], tx.encodedTx);
+                return cached &&
+                  canReuseSwapReviewGasInfo({
+                    cachedGasInfo: cached.gasInfo,
+                    needFetchGas,
+                    isGasAccountEnabled,
+                  })
+                  ? [cached]
+                  : [];
               });
-            estimateSucceeded = true;
-            if (!isApprove) {
-              void swapEstimateFeeEvent(
-                ESwapEventAPIStatus.SUCCESS,
-                networkId,
-                accountId,
-                undefined,
-                JSON.stringify(
-                  estimateFeeParamsArr.map((o) => o.encodedTx ?? {}) ?? '',
-                ),
-                swapInfo,
-                true,
-              );
+        const estimate = (
+          transactions: IUnsignedTxPro[],
+          requestSponsor: boolean,
+          refreshNonce = false,
+        ) =>
+          estimateSwapBatch({
+            accountId,
+            networkId,
+            accountAddress: fromUserAddress,
+            transactions,
+            requestSponsor,
+            refreshNonce,
+            swapInfo,
+          });
+        const batch =
+          cachedFees.length === unsignedTxArr.length
+            ? { txs: unsignedTxArr, gasInfos: cachedFees }
+            : await estimate(unsignedTxArr, isGasAccountEnabled);
+        const checkBatchBalance = (gasInfos: ISwapGasFeeInfo[]) =>
+          checkLatestNativeTokenBalance({
+            networkId,
+            gasInfos,
+            solanaRent: unsignedTx.solanaRent,
+            token: swapInfo?.sender.token,
+            amount: swapInfo?.sender.amount,
+            otherFeeInfos: swapInfo?.swapBuildResData.result.fee?.otherFeeInfos,
+          });
+        const returnToReview = (
+          gasInfos: ISwapGasFeeInfo[],
+          sufficient: boolean,
+        ) => {
+          const netWorkFee = buildReviewNetworkFee(gasInfos);
+          updateExecutionState((prev) => ({
+            ...updateSwapReviewStep({
+              reviewState: prev,
+              stepIndex,
+              partialStep: {
+                status: ESwapStepStatus.READY,
+                stepSubTitle: undefined,
+              },
+            }),
+            preSwapData: {
+              ...prev.preSwapData,
+              netWorkFee,
+              reviewRequiresConfirmation: true,
+              stepBeforeActionsError: !sufficient,
+              supportNetworkFeeLevel: true,
+            },
+          }));
+        };
+        const quote = getSwapGasAccountSequenceQuote(
+          batch.gasInfos.map(({ gasInfo }) => gasInfo),
+        );
+        if (
+          !quote &&
+          (batchFeePayer ||
+            (allowGasAccountApproveSequence && unsignedTxArr.length === 2))
+        ) {
+          const balance = await checkBatchBalance(batch.gasInfos);
+          const isSufficient =
+            balance.isSufficient && balance.nativeBalance !== undefined;
+          const lostSponsor = batchFeePayer === 'gasAccount';
+          if (
+            lostSponsor ||
+            !isSufficient ||
+            !isBatchWithinReviewedFees(stepGasInfos, batch.gasInfos)
+          ) {
+            if (lostSponsor && isSufficient && reviewGuard?.isCurrent()) {
+              Toast.error({
+                title: intl.formatMessage({
+                  id: ETranslations.wallet_gas_sponsor_unavailable_switched_to_network_fee__msg,
+                }),
+              });
             }
-            for (let i = 0; i < unsignedTxArr.length; i += 1) {
-              const unsignedTxItem = unsignedTxArr[i];
-              const gasRes = gasResArr.txFees[i];
-              const gasInfo = buildGasInfo(
-                gasRes,
-                gasResArr.common,
-                estimateFeeParamsArr[i].estimateFeeParams,
-              );
-              try {
-                assertSwapReviewExecutionAllowed(reviewGuard);
-                updateStepTitle(
-                  stepIndex,
-                  i,
-                  approveUnsignedTxArr,
-                  reviewGuard,
+            returnToReview(batch.gasInfos, isSufficient);
+            return;
+          }
+        }
+        for (let i = 0; i < batch.txs.length; i += 1) {
+          const unsignedTxItem = batch.txs[i];
+          const isApproval = i < batch.txs.length - 1;
+          try {
+            assertSwapReviewExecutionAllowed(reviewGuard);
+            updateStepTitle(stepIndex, i, approveUnsignedTxArr, reviewGuard);
+            const res = await updateUnsignedTxAndSendTx({
+              isApprove: isApproval,
+              onSignAndSendProgress,
+              reviewGuard,
+              stepIndex,
+              networkId,
+              accountId,
+              unsignedTxItem,
+              gasInfo: batch.gasInfos[i].gasInfo,
+            });
+            if (isApproval) {
+              onApproveTxSuccess(reviewGuard);
+            } else {
+              lastTxRes = res;
+            }
+          } catch (error) {
+            if (quote && i === 0) {
+              if (error instanceof SwapSequenceReviewRequired) {
+                const next = await estimate(
+                  batch.txs,
+                  error.refreshSponsor,
+                  error.refreshSponsor,
                 );
-                const res = await updateUnsignedTxAndSendTx({
-                  isApprove: i < unsignedTxArr.length - 1,
-                  onSignAndSendProgress,
-                  reviewGuard,
-                  stepIndex,
+                const balance = await checkBatchBalance(next.gasInfos);
+                returnToReview(
+                  next.gasInfos,
+                  balance.isSufficient &&
+                    (isSwapGasCoveredBySponsor(next.gasInfos[0].gasInfo) ||
+                      balance.nativeBalance !== undefined),
+                );
+                return;
+              }
+              // A transport failure can reach us without a mapped GA code.
+              // Only an accepted approval for this exact signed payload can
+              // advance to swap; never resubmit the approval on uncertainty.
+              if (
+                !unsignedTxItem.uuid ||
+                isSwapSendCancelled(error, accountId) ||
+                isSwapReviewSigningFailureBeforeBroadcast(error) ||
+                (!isGasAccountSubmitResultUnknownError(error) &&
+                  getGasAccountRequestStage(error) !==
+                    EGasAccountRequestStage.Send)
+              ) {
+                throw error;
+              }
+              const fact = await backgroundApiProxy.serviceSend
+                .resolveBroadcastAcceptanceFactByUuid({
+                  uuid: unsignedTxItem.uuid,
                   networkId,
                   accountId,
-                  unsignedTxItem,
-                  gasInfo,
-                });
-                if (i === unsignedTxArr.length - 1) {
-                  lastTxRes = res;
-                } else {
-                  void onApproveTxSuccess(reviewGuard);
-                }
-              } catch (e) {
-                if (!isApprove && i === unsignedTxArr.length - 1) {
-                  void swapSendTxEvent(
-                    ESwapEventAPIStatus.FAIL,
-                    networkId,
-                    accountId,
-                    e,
-                    JSON.stringify(unsignedTxItem.encodedTx ?? ''),
-                    swapInfo,
-                    quoteResult,
+                  expectedAccountAddress: fromUserAddress,
+                })
+                .catch(() => {
+                  defaultLogger.app.error.log(
+                    '[Swap] approvalAcceptance: lookupFailed',
                   );
-                }
-                throw e;
+                  throw error;
+                });
+              if (fact?.status !== 'accepted') {
+                defaultLogger.app.error.log(
+                  '[Swap] approvalAcceptance: unconfirmed',
+                );
+                throw error;
               }
+              if (fact.sourceTxFailed) {
+                updateExecutionState((prev) =>
+                  updateSwapReviewStep({
+                    reviewState: prev,
+                    stepIndex,
+                    partialStep: {
+                      status: ESwapStepStatus.FAILED,
+                      canRetry: false,
+                      txHash: fact.txid,
+                      errorMessage: intl.formatMessage({
+                        id: ETranslations.swap_review_transaction_failed,
+                      }),
+                    },
+                  }),
+                );
+                return;
+              }
+              onSignAndSendProgress?.({
+                stage: 'succeeded',
+                isApprove: true,
+                txId: fact.txid,
+              });
+              onApproveTxSuccess(reviewGuard);
+            } else {
+              if (!isApprove && !isApproval) {
+                void swapSendTxEvent(
+                  ESwapEventAPIStatus.FAIL,
+                  networkId,
+                  accountId,
+                  error,
+                  JSON.stringify(unsignedTxItem.encodedTx ?? ''),
+                  swapInfo,
+                  quoteResult,
+                );
+              }
+              throw error;
             }
-          } catch (e: any) {
-            if (!estimateSucceeded && !isApprove) {
-              void swapEstimateFeeEvent(
-                ESwapEventAPIStatus.FAIL,
-                networkId,
-                accountId,
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-                e?.message ?? 'unknown error',
-                JSON.stringify(
-                  estimateFeeParamsArr.map((o) => o.encodedTx ?? {}) ?? '',
-                ),
-                swapInfo,
-                true,
-              );
-            }
-            throw e;
           }
         }
       } else if (
@@ -2511,12 +2905,15 @@ export function useSwapBuildTx({
       updateSwapReviewState,
       intl,
       findGasInfo,
+      estimateSwapBatch,
+      checkLatestNativeTokenBalance,
       updateStepTitle,
       updateUnsignedTxAndSendTx,
       onApproveTxSuccess,
       swapSendTxEvent,
       swapEstimateFeeEvent,
       buildGasInfo,
+      allowGasAccountApproveSequence,
     ],
   );
 
@@ -4410,14 +4807,27 @@ export function useSwapBuildTx({
       }
       const gasAccountReviewSession = gasAccountReviewSessionRef.current;
       const swapInfo = buildUnsignedParams?.swapInfo;
-      // Gas Account sponsorship request for the preview (OK-62562), using the
-      // same rule as the send path so the sponsored badge and the broadcast
-      // agree; the real `gasAccountEligible` still comes from estimate-fee.
+      // Preview a sequence only if confirmation will actually send both legs
+      // together. Separate approvals cannot use the quote from a batch.
+      const currentReview = options?.review ?? swapStepsRef.current;
+      const { steps } = currentReview;
+      const expires =
+        swapInfo?.swapBuildResData.result.expiredTime ??
+        quoteResult?.expiredTime;
+      const canBatch =
+        steps.length === 1 &&
+        steps[0].type === ESwapStepType.BATCH_APPROVE_SWAP &&
+        !(
+          currentReview.preSwapData.shouldFallback ||
+          (expires !== undefined &&
+            (platformEnv.isNative || platformEnv.isExtension))
+        );
       const isGasAccountEnabled = await shouldRequestSwapGasAccount({
         networkId,
         swapInfo,
         quoteResult,
-        hasApproveTx: !!approveUnsignedTxArr?.length,
+        approveTxCount: approveUnsignedTxArr?.length,
+        allowApproveSequence: allowGasAccountApproveSequence && canBatch,
       });
       const buildUnsignedParamsCheckNonce = { ...buildUnsignedParams };
       if (approveUnsignedTxArr?.length && approveUnsignedTxArr.length > 0) {
@@ -4495,75 +4905,19 @@ export function useSwapBuildTx({
           vaultSettings.supportBatchEstimateFee?.[networkId]
         ) {
           const unsignedTxArr = [...approveUnsignedTxArr, unsignedTx];
-          const estimateFeeParamsArr = await measureSwapReviewStage(
-            reviewPreparation,
-            'estimateFee',
-            () =>
-              Promise.all(
-                unsignedTxArr.map((o) =>
-                  backgroundApiProxy.serviceGas.buildEstimateFeeParams({
-                    networkId,
-                    accountId,
-                    encodedTx: o.encodedTx,
-                  }),
-                ),
-              ),
-          );
-          let estimateSucceeded = false;
           try {
-            const gasResArr = await measureSwapReviewStage(
-              reviewPreparation,
-              'estimateFee',
-              () =>
-                backgroundApiProxy.serviceGas.batchEstimateFee({
-                  networkId,
-                  accountId,
-                  encodedTxs: estimateFeeParamsArr.map(
-                    (o) => o.encodedTx ?? {},
-                  ),
-                }),
-            );
-            estimateSucceeded = true;
-            void swapEstimateFeeEvent(
-              ESwapEventAPIStatus.SUCCESS,
+            const batch = await estimateSwapBatch({
               networkId,
               accountId,
-              undefined,
-              JSON.stringify(
-                estimateFeeParamsArr.map((o) => o.encodedTx ?? {}) ?? '',
-              ),
+              accountAddress: fromUserAddress,
+              transactions: unsignedTxArr,
+              requestSponsor: isGasAccountEnabled,
               swapInfo,
-              true,
-            );
-            for (let i = 0; i < unsignedTxArr.length; i += 1) {
-              const unsignedTxItem = unsignedTxArr[i];
-              const gasRes = gasResArr.txFees[i];
-              const gasInfo = buildGasInfo(
-                gasRes,
-                gasResArr.common,
-                estimateFeeParamsArr[i].estimateFeeParams,
-              );
-              gasFeeInfos.push({
-                encodeTx: unsignedTxItem.encodedTx ?? {},
-                gasInfo,
-                txSize: unsignedTxItem.txSize,
-              });
-            }
-          } catch (e: any) {
-            if (!estimateSucceeded) {
-              void swapEstimateFeeEvent(
-                ESwapEventAPIStatus.FAIL,
-                networkId,
-                accountId,
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-                e?.message ?? 'unknown error',
-                JSON.stringify(
-                  estimateFeeParamsArr.map((o) => o.encodedTx ?? {}) ?? '',
-                ),
-                swapInfo,
-                true,
-              );
-            }
+              reviewPreparation,
+            });
+            gasFeeInfos = batch.gasInfos;
+          } catch (error) {
+            if (isGasAccountEnabled) throw error;
             if (
               canFallbackToSeparateTxConfirm({
                 buildUnsignedParams,
@@ -4584,7 +4938,7 @@ export function useSwapBuildTx({
                 fallbackToSeparateTxConfirm: true,
               };
             }
-            throw e;
+            throw error;
           }
         } else if (
           approveUnsignedTxArr?.length &&
@@ -4812,34 +5166,22 @@ export function useSwapBuildTx({
             logDirectSwapGasAccountDecision(gasAccountAnalyticsContext);
           }
         }
-        if (!checkLatestNativeBalanceRes.isSufficient) {
+        const insufficientBatchBalance =
+          !checkLatestNativeBalanceRes.isSufficient &&
+          allowGasAccountApproveSequence &&
+          canBatch &&
+          gasFeeInfos.length === 2;
+        if (
+          !checkLatestNativeBalanceRes.isSufficient &&
+          !insufficientBatchBalance
+        ) {
           const error = new OneKeyAppError(
             'checkLatestNativeTokenBalance failed',
           );
           reviewPreparation?.fail('balanceCheck', error);
           throw error;
         }
-        const gasFeeFiatValues = await Promise.all(
-          gasFeeInfos.map(async (item) => {
-            const { gasInfo } = item;
-            const { common } = gasInfo;
-            const feeResult = calculateFeeForSend({
-              feeInfo: gasInfo as IFeeInfoUnit,
-              nativeTokenPrice: common?.nativeTokenPrice ?? 0,
-              txSize: item.txSize,
-            });
-            return feeResult.totalFiatMinForDisplay;
-          }),
-        );
-        const gasFeeFiatValueAll = gasFeeFiatValues.reduce((acc, curr) => {
-          return acc.plus(new BigNumber(curr));
-        }, new BigNumber(0));
-        const netWorkFee: ISwapPreSwapData['netWorkFee'] = {
-          gasInfos: [...gasFeeInfos],
-          gasFeeFiatValue: !gasFeeFiatValueAll.isZero()
-            ? gasFeeFiatValueAll.toFixed()
-            : undefined,
-        };
+        const netWorkFee = buildReviewNetworkFee(gasFeeInfos);
         if (updateReviewState) {
           updateReviewSteps((prev) => ({
             ...prev,
@@ -4850,7 +5192,7 @@ export function useSwapBuildTx({
             },
           }));
         }
-        return { netWorkFee };
+        return { netWorkFee, insufficientBatchBalance };
       } catch (_e: any) {
         if (updateReviewState) {
           updateReviewSteps((prev) => ({
@@ -4866,6 +5208,8 @@ export function useSwapBuildTx({
     },
     [
       buildGasInfo,
+      estimateSwapBatch,
+      allowGasAccountApproveSequence,
       fromToken,
       setSwapSteps,
       swapEstimateFeeEvent,
@@ -4990,6 +5334,12 @@ export function useSwapBuildTx({
               eventId: freshQuote.eventId,
             }
           : rebuiltQuote;
+        const previewReview = freshQuote
+          ? buildFreshReviewState?.(
+              rebuiltQuoteResult,
+              freshQuoteShouldFallback,
+            )
+          : undefined;
         const { unsignedTxArr } =
           await getApproveUnSignedTxArr(rebuiltQuoteResult);
         const estimateNetworkFeeResult = await estimateNetworkFee(
@@ -5008,6 +5358,7 @@ export function useSwapBuildTx({
             reviewGuard: rebuildGuard,
             vaultSettingsResult,
             quoteResult: rebuiltQuoteResult,
+            review: previewReview,
           },
         );
 
@@ -5023,9 +5374,10 @@ export function useSwapBuildTx({
           estimateNetworkFeeResult.fallbackToSeparateTxConfirm ||
           (freshQuote && freshQuoteShouldFallback),
         );
-        const freshReview = freshQuote
-          ? buildFreshReviewState?.(rebuiltQuoteResult, shouldFallback)
-          : undefined;
+        const freshReview =
+          freshQuote && shouldFallback !== freshQuoteShouldFallback
+            ? buildFreshReviewState?.(rebuiltQuoteResult, shouldFallback)
+            : previewReview;
         const needFetchGasAfterRebuild =
           resolveSwapReviewNeedFetchGasAfterRebuild({
             fallbackToSeparateTxConfirm: shouldFallback,
@@ -5089,7 +5441,9 @@ export function useSwapBuildTx({
                   swapBuildLoading: false,
                   estimateNetworkFeeLoading: false,
                   stepBeforeActionsLoading: false,
-                  stepBeforeActionsError: undefined,
+                  stepBeforeActionsError:
+                    estimateNetworkFeeResult.insufficientBatchBalance ||
+                    undefined,
                   ...(shouldFallback
                     ? {
                         shouldFallback: true,
@@ -5308,7 +5662,9 @@ export function useSwapBuildTx({
                   preSwapData: {
                     ...prev.preSwapData,
                     stepBeforeActionsLoading: false,
-                    stepBeforeActionsError: undefined,
+                    stepBeforeActionsError:
+                      estimateNetworkFeeResult.insufficientBatchBalance ||
+                      undefined,
                   },
                 }
               : prev,
@@ -5399,6 +5755,23 @@ export function useSwapBuildTx({
       if (!canExecuteSwapReview(reviewGuard)) {
         return;
       }
+      const isBatch =
+        requestedSteps[0]?.type === ESwapStepType.BATCH_APPROVE_SWAP;
+      if (isBatch && requestedPreSwapData.stepBeforeActionsError) return;
+      let batchFeePayer: 'gasAccount' | 'user' | undefined;
+      if (isBatch) {
+        if (
+          getSwapGasAccountSequenceQuote(
+            requestedPreSwapData.netWorkFee?.gasInfos?.map(
+              ({ gasInfo }) => gasInfo,
+            ) ?? [],
+          )
+        ) {
+          batchFeePayer = 'gasAccount';
+        } else if (requestedPreSwapData.reviewRequiresConfirmation) {
+          batchFeePayer = 'user';
+        }
+      }
       if (!executionGuard && requestedPreSwapData.reviewRequiresConfirmation) {
         requestedPreSwapData = {
           ...requestedPreSwapData,
@@ -5456,22 +5829,40 @@ export function useSwapBuildTx({
       }
       if (!reviewGuard.execution) {
         const inputAtConfirmation = inputIdentityRef.current;
+        const amountAtom =
+          inputAtConfirmation.direction === 'to'
+            ? swapToTokenAmountAtom()
+            : swapFromTokenAmountAtom();
+        const amountAtConfirmation = store?.get(amountAtom);
         const preSwapData = cloneDeep(requestedPreSwapData);
         if (preSwapData.swapBuildResultData) {
           preSwapData.swapBuildResultData.reviewQuoteResult = quoteResultFinal;
         }
         reviewGuard.execution = {
+          batchFeePayer,
           state: {
             steps: cloneDeep(requestedSteps),
             preSwapData,
             quoteResult: quoteResultFinal,
           },
           consumeInput: () => {
-            if (
-              session === reviewSessionRef.current &&
-              inputAtConfirmation === inputIdentityRef.current
-            ) {
+            if (session !== reviewSessionRef.current) return;
+            const current = inputIdentityRef.current;
+            if (inputAtConfirmation === current) {
               clearQuoteData();
+            } else if (
+              platformEnv.isExtensionUi &&
+              recipientDraft.address &&
+              recipientDraft.address === toUserAddress &&
+              store?.get(amountAtom) === amountAtConfirmation &&
+              isEqual(
+                { ...current, toAccountId, toUserAddress },
+                inputAtConfirmation,
+              )
+            ) {
+              // A remote switch toggle can change only the resolved TO account.
+              // Keep the new quote, but retire our submitted local recipient.
+              clearSubmittedRecipient();
             }
           },
           isQuoteValid: swapStepsValues?.isQuoteValid,
@@ -5822,17 +6213,10 @@ export function useSwapBuildTx({
                 );
                 return;
               }
-              const sendError = error as IOneKeyError;
-              const rejectedBeforeSubmission =
-                sendError?.name ===
-                  EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
-                sendError?.className ===
-                  EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
-                sendError?.code === HardwareErrorCode.ActionCancelled ||
-                (sendError?.code === HardwareErrorCode.PinCancelled &&
-                  (sendError.$isHardwareError === true ||
-                    (!!fromAccountId &&
-                      accountUtils.isHwAccount({ accountId: fromAccountId }))));
+              const rejectedBeforeSubmission = isSwapSendCancelled(
+                error,
+                fromAccountId,
+              );
               const mustWaitForSubmittedApproval =
                 step.type === ESwapStepType.BATCH_APPROVE_SWAP &&
                 signAndSendProgress.succeededApproveCount > 0 &&
@@ -6022,6 +6406,10 @@ export function useSwapBuildTx({
               }
               const shouldFallback =
                 !isXmrSource &&
+                !(
+                  step.type === ESwapStepType.BATCH_APPROVE_SWAP &&
+                  reviewGuard.execution.batchFeePayer
+                ) &&
                 !isGasAccountSubmitResultUnknownError(error) &&
                 shouldFallbackSwapStep({
                   error,
@@ -6144,6 +6532,9 @@ export function useSwapBuildTx({
     },
     [
       clearQuoteData,
+      clearSubmittedRecipient,
+      recipientDraft.address,
+      store,
       goBackQrCodeModal,
       swapSteps.steps,
       swapSteps.preSwapData,
@@ -6170,6 +6561,7 @@ export function useSwapBuildTx({
   );
 
   return {
+    captureTwapReviewInput,
     preSwapStepsStart,
     cancelLimitOrder,
     preSwapBeforeStepActions,

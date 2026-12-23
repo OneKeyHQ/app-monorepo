@@ -8,10 +8,18 @@ import platformEnv from '../platformEnv';
 //
 // Platform signals:
 //   Web / desktop renderer → document.visibilitychange
-//   Desktop (Electron)     → desktopApi.onAppState (main-process focus)
+//   Desktop (Electron)     → desktopApi.onAppState (main-process focus), or
+//                            document.visibilitychange with ignoreDesktopFocus
 //   Mobile (RN)            → AppState 'change' event
 //   Extension UI           → document.visibilitychange + window focus/blur
 //   Extension service worker / unknown → defaults to visible (no signal)
+
+export interface IAppVisibilityOptions {
+  // Desktop reports a window without focus as hidden. Content that stays on
+  // screen next to another app, such as a live chart, opts out: it is hidden
+  // only while the window is hidden or minimized.
+  ignoreDesktopFocus?: boolean;
+}
 
 let _visible = true;
 let _initialized = false;
@@ -35,7 +43,9 @@ export function isAppVisible(): boolean {
   return _visible;
 }
 
-export function getCurrentVisibilityState(): boolean {
+export function getCurrentVisibilityState({
+  ignoreDesktopFocus = false,
+}: IAppVisibilityOptions = {}): boolean {
   if (platformEnv.isNative) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { AppState } =
@@ -45,7 +55,7 @@ export function getCurrentVisibilityState(): boolean {
     // https://reactnative.dev/docs/appstate
     return AppState.currentState === 'active' || AppState.currentState === null;
   }
-  if (platformEnv.isDesktop) {
+  if (platformEnv.isDesktop && !ignoreDesktopFocus) {
     try {
       return globalThis.desktopApi?.isFocused?.() ?? true;
     } catch {
@@ -77,8 +87,9 @@ function isKnownDesktopAppState(state: unknown) {
 export function onVisibilityStateChange(
   callback: (visible: boolean) => void,
   {
+    ignoreDesktopFocus = false,
     ignoreUnknownDesktopState = false,
-  }: {
+  }: IAppVisibilityOptions & {
     // Electron resets the app state to undefined on fullscreen toggles while
     // the window keeps focus. Opt in to skip those signals instead of
     // reporting them as hidden.
@@ -96,7 +107,11 @@ export function onVisibilityStateChange(
       subscription.remove();
     };
   }
-  if (platformEnv.isDesktop && globalThis.desktopApi?.onAppState) {
+  if (
+    platformEnv.isDesktop &&
+    !ignoreDesktopFocus &&
+    globalThis.desktopApi?.onAppState
+  ) {
     return globalThis.desktopApi.onAppState((state) => {
       if (ignoreUnknownDesktopState && !isKnownDesktopAppState(state)) return;
       callback(state === 'active');

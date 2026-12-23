@@ -5,10 +5,11 @@ import { Toast, rootNavigationRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { finishMarketDetailTabBarTransition } from '@onekeyhq/kit/src/views/Market/utils/marketDetailNavigation';
-import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+
+import { transformApiItemToToken } from '../utils/tokenListHelpers';
 
 import { useToDetailPage } from './useToMarketDetailPage';
 
@@ -26,7 +27,6 @@ const mockPrepareStockTokenDetail = jest.fn();
 const mockPrepareTokenDetailPreview = jest.fn();
 const mockGetCurrentRoute = jest.fn<{ name: string; key: string }, []>();
 let mockCurrentRouteName = 'MarketDetailV2';
-let mockSplitViewType = 'UNKNOWN';
 let mockTravelMode = false;
 
 jest.mock('@onekeyhq/shared/src/travelMode', () => ({
@@ -93,11 +93,15 @@ jest.mock(
   }),
 );
 
+const mockOpenMarketDetailChart = jest.fn();
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useOpenMarketDetailChart',
+  () => ({ useOpenMarketDetailChart: () => mockOpenMarketDetailChart }),
+);
+
 jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => false,
   Toast: { error: jest.fn() },
-  ESplitViewType: {
-    UNKNOWN: 'UNKNOWN',
-  },
   s: (value: number) => value,
   rootNavigationRef: {
     current: {
@@ -110,7 +114,6 @@ jest.mock('@onekeyhq/components', () => ({
     },
   },
   useMedia: jest.fn(() => ({ gtLg: false })),
-  useSplitViewType: jest.fn(() => mockSplitViewType),
 }));
 
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
@@ -119,7 +122,6 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
     push: mockNavigationPush,
     replace: mockNavigationReplace,
     setParams: mockNavigationSetParams,
-    switchTab: jest.fn(),
   })),
 }));
 
@@ -139,12 +141,6 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   },
   appEventBus: {
     emit: jest.fn(),
-  },
-}));
-
-jest.mock('@onekeyhq/shared/src/eventBus/appEventBusNames', () => ({
-  EAppEventBusNames: {
-    CleanTokenDetailInTabletDetailView: 'CleanTokenDetailInTabletDetailView',
   },
 }));
 
@@ -178,7 +174,6 @@ describe('useToDetailPage', () => {
       name: mockCurrentRouteName,
       key: 'market-detail',
     });
-    mockSplitViewType = 'UNKNOWN';
     mockTravelMode = false;
     (
       platformEnv as typeof platformEnv & {
@@ -246,6 +241,102 @@ describe('useToDetailPage', () => {
     });
     expect(Toast.error).toHaveBeenCalledTimes(1);
     expect(globalThis.close).not.toHaveBeenCalled();
+  });
+
+  it('asks for the chart of an ordinary token before its page opens', async () => {
+    platformEnv.isExtensionUiPopup = false;
+    platformEnv.isNative = true;
+    const { result } = renderHook(() =>
+      useToDetailPage({
+        from: EEnterWay.MarketList,
+        marketTokenCategory: 'trending',
+      }),
+    );
+    await act(async () => {
+      const opening = result.current({
+        networkId: 'evm--1',
+        tokenAddress: '0xtoken',
+        symbol: 'TOKEN',
+      });
+      // In the task of the tap: the page can mount before the next one.
+      expect(mockOpenMarketDetailChart.mock.calls).toEqual([
+        [
+          {
+            isNative: false,
+            isPageReused: false,
+            marketTokenCategory: 'trending',
+            networkId: 'evm--1',
+            openedAt: Date.now(),
+            symbol: 'TOKEN',
+            tokenAddress: '0xtoken',
+          },
+        ],
+      ]);
+      await opening;
+    });
+    expect(mockNavigationPush).toHaveBeenCalledTimes(1);
+    expect(mockOpenMarketDetailChart.mock.invocationCallOrder[0]).toBeLessThan(
+      mockNavigationPush.mock.invocationCallOrder[0],
+    );
+  });
+
+  it.each([
+    [true, 'the token selector', { replaceCurrentDetail: true }, 'detail'],
+    [true, 'a search', { switchToMarketTabFirst: true }, 'detail'],
+    [false, 'a search', { switchToMarketTabFirst: true }, 'list'],
+    [false, 'a list', {}, 'detail'],
+  ])(
+    'tells the chart whether the open page is reused: %s for %s (%j) on the %s',
+    async (isPageReused, _name, options, current) => {
+      platformEnv.isExtensionUiPopup = false;
+      platformEnv.isNative = true;
+      mockGetRootState.mockReturnValue({
+        index: 0,
+        routes: [
+          {
+            name: 'main',
+            state: {
+              key: 'market-stack',
+              routes: [
+                { name: 'TabMarket' },
+                ...(current === 'detail' ? [{ name: 'MarketDetailV2' }] : []),
+              ],
+            },
+          },
+        ],
+      });
+      const { result } = renderHook(() => useToDetailPage(options));
+      const tappedAt = Date.now() - 80;
+      await act(async () => {
+        await result.current(
+          { networkId: 'evm--1', tokenAddress: '0xtoken', symbol: 'TOKEN' },
+          { tappedAt },
+        );
+      });
+      expect(mockOpenMarketDetailChart).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isPageReused,
+          openedAt: tappedAt,
+        }),
+      );
+    },
+  );
+
+  it.each([
+    ['an asset', { assetId: 'bitcoin', symbol: 'BTC' }],
+    ['a resolved asset', { marketTokenId: 'bitcoin', symbol: 'BTC' }],
+    ['a stock', { stockId: 'AAPL', symbol: 'AAPL' }],
+  ])('does not ask for a token chart for %s', async (_name, item) => {
+    platformEnv.isExtensionUiPopup = false;
+    platformEnv.isNative = true;
+    const { result } = renderHook(() =>
+      useToDetailPage({ from: EEnterWay.MarketList }),
+    );
+    await act(async () => {
+      await result.current({ networkId: 'btc--0', tokenAddress: '', ...item });
+    });
+    expect(mockNavigationPush).toHaveBeenCalledTimes(1);
+    expect(mockOpenMarketDetailChart).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(
@@ -1112,14 +1203,12 @@ describe('useToDetailPage', () => {
     expect(mockNavigationReplace).not.toHaveBeenCalled();
   });
 
-  it('keeps the current split-view detail route before replacing it', async () => {
+  it('replaces a native token detail', async () => {
     const mockedPlatformEnv = platformEnv as typeof platformEnv & {
       isExtensionUiPopup: boolean;
     };
     mockedPlatformEnv.isExtensionUiPopup = false;
     mockCurrentRouteName = 'MarketNativeDetail';
-    mockSplitViewType = 'SUB';
-    const appEventBusEmitSpy = jest.spyOn(appEventBus, 'emit');
     const { result } = renderHook(() =>
       useToDetailPage({
         marketTokenCategory: 'top_coins',
@@ -1136,7 +1225,6 @@ describe('useToDetailPage', () => {
       });
     });
 
-    expect(appEventBusEmitSpy).not.toHaveBeenCalled();
     expect(mockNavigationReplace).toHaveBeenCalledWith('MarketDetailV2', {
       tokenAddress: '',
       network: 'eth',
@@ -1144,6 +1232,49 @@ describe('useToDetailPage', () => {
       from: undefined,
       marketTokenCategory: 'top_coins',
     });
+  });
+
+  it('previews the 24h figures of a row listed under a shorter time range', async () => {
+    const mockedPlatformEnv = platformEnv as typeof platformEnv & {
+      isExtensionUiPopup: boolean;
+    };
+    mockedPlatformEnv.isExtensionUiPopup = false;
+    const { result } = renderHook(() => useToDetailPage());
+    // A list row under the 1h range: -4% and 100 of volume over the hour,
+    // +50% and 9000 over the day.
+    const row = transformApiItemToToken(
+      {
+        address: '0x390a684ef9cade28a7ad0dfa61ab1eb3842618c4',
+        name: 'Token',
+        symbol: 'TOKEN',
+        decimals: 18,
+        price: '12',
+        priceChange1hPercent: '-4',
+        priceChange24hPercent: '50',
+        price1hAgo: '12.5',
+        price24hAgo: '8',
+        volume1h: '100',
+        volume24h: '9000',
+      },
+      { chainId: 'evm--1', networkLogoUri: '', timeRange: '1h' },
+    );
+    expect(row.change24h).toBe(-4);
+
+    await act(async () => {
+      await result.current({ ...row, tokenAddress: row.address });
+    });
+
+    expect(mockNavigationPush).toHaveBeenCalledWith(
+      'MarketDetailV2',
+      expect.objectContaining({
+        legacyTokenPreview: expect.objectContaining({
+          price: 12,
+          change24h: 50,
+          turnover: 9000,
+        }),
+      }),
+    );
+    mockedPlatformEnv.isExtensionUiPopup = true;
   });
 
   it('preserves the originating market category for normal token detail', async () => {

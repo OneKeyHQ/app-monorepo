@@ -15,6 +15,7 @@ export type IAddressItem = {
 
 export type IAddressNetworkItem = IAddressItem & {
   network: IServerNetwork;
+  isPortfolioSupported?: boolean;
 };
 
 export type IAddressNetworkExtendMatch = IAddressNetworkItem & {

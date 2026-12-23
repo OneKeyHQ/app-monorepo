@@ -31,6 +31,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
+import { getEip7702RevocationMinGas } from '@onekeyhq/shared/src/utils/evmUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import numberUtils, {
@@ -71,6 +72,7 @@ import type {
   IFetchServerTokenListParams,
   IFetchServerTokenListResponse,
 } from '@onekeyhq/shared/types/serverToken';
+import { EParseTxType } from '@onekeyhq/shared/types/signatureConfirm';
 import { EWrappedType } from '@onekeyhq/shared/types/swap/types';
 import type { IToken } from '@onekeyhq/shared/types/token';
 import type {
@@ -121,7 +123,7 @@ import { KeyringImported } from './KeyringImported';
 import { KeyringQr } from './KeyringQr';
 import { KeyringWatching } from './KeyringWatching';
 import { ClientEvm } from './sdkEvm/ClientEvm';
-import { EvmApiProvider } from './sdkEvm/EvmApiProvider';
+import { EVMMethodIds, EvmApiProvider } from './sdkEvm/EvmApiProvider';
 
 import type { IKeyringMap } from '../../base/VaultBase';
 import type {
@@ -135,6 +137,7 @@ import type {
   IGetPrivateKeyFromImportedParams,
   IGetPrivateKeyFromImportedResult,
   INativeAmountInfo,
+  ISignTransactionParams,
   ITokenApproveInfo,
   ITransferInfo,
   ITransferPayload,
@@ -279,6 +282,21 @@ export default class Vault extends VaultBase {
     const { unsignedTx, transferPayload } = params;
 
     const encodedTx = unsignedTx.encodedTx as IEncodedTxEvm;
+    if (unsignedTx.revokeDelegation) {
+      const decoded = await this._buildDecodedTx({
+        unsignedTx,
+        action: {
+          type: EDecodedTxActionType.UNKNOWN,
+          unknownAction: {
+            from: encodedTx.from,
+            to: unsignedTx.revokeDelegation.delegateAddress,
+            label: unsignedTx.revokeDelegation.title,
+          },
+        },
+        extraNativeTransferAction: undefined,
+      });
+      return { ...decoded, txParseType: EParseTxType.RevokeDelegation };
+    }
     const { swapInfo, stakingInfo, approveInfo } = unsignedTx;
 
     const [network, accountAddress, nativeTx] = await Promise.all([
@@ -435,6 +453,72 @@ export default class Vault extends VaultBase {
     return action;
   }
 
+  override async signTransaction(
+    params: ISignTransactionParams,
+  ): Promise<ISignedTxPro> {
+    const { unsignedTx } = params;
+    const tx = unsignedTx.encodedTx as IEncodedTxEvm;
+    if (
+      unsignedTx.revokeDelegation ||
+      tx.txType === 4 ||
+      tx.authorizationList
+    ) {
+      if (
+        params.signOnly ||
+        !unsignedTx.revokeDelegation ||
+        !(await this.backgroundApi.serviceApproval.canRevokeDelegation(
+          this.accountId,
+        ))
+      ) {
+        throw new OneKeyLocalError({
+          message: 'Unsupported EIP-7702 transaction',
+          key: ETranslations.wallet_unsupported_network_desc,
+        });
+      }
+      const owner = await this.getAccountAddress();
+      const { assertDelegationRevocation } =
+        await import('@onekeyhq/core/src/chains/evm/sdkEvm/revokeDelegation');
+      const auth = assertDelegationRevocation(
+        tx,
+        owner,
+        await this.getNetworkChainId(),
+      );
+      const scope = {
+        networkId: this.networkId,
+        accountId: this.accountId,
+        accountAddress: owner,
+      };
+      const [nextNonce, pending, reserved, code] = await Promise.all([
+        this.backgroundApi.serviceSend.getNextNonce(scope),
+        this.backgroundApi.simpleDb.localHistory.getAccountLocalHistoryPendingTxs(
+          scope,
+        ),
+        this.backgroundApi.simpleDb.prime.getInfiniReservedNonces(scope),
+        this.backgroundApi.serviceApproval.getDelegationCode(
+          this.networkId,
+          owner,
+        ),
+      ]);
+      if (
+        nextNonce !== auth.nonce - 1 ||
+        pending.some(
+          ({ decodedTx }) =>
+            decodedTx.txParseType === EParseTxType.RevokeDelegation ||
+            decodedTx.nonce === auth.nonce,
+        ) ||
+        reserved.includes(auth.nonce) ||
+        code !==
+          `0xef0100${unsignedTx.revokeDelegation.delegateAddress.slice(2).toLowerCase()}`
+      ) {
+        throw new OneKeyLocalError({
+          message: 'Delegation or nonce changed. Refresh approvals.',
+          key: ETranslations.global_an_error_occurred_desc,
+        });
+      }
+    }
+    return super.signTransaction(params);
+  }
+
   override async buildUnsignedTx(
     params: IBuildUnsignedTxParams,
   ): Promise<IUnsignedTxPro> {
@@ -494,6 +578,16 @@ export default class Vault extends VaultBase {
       });
     }
 
+    if (
+      unsignedTx.revokeDelegation &&
+      nonceInfo &&
+      nonceInfo.nonce !== Number(encodedTxNew.nonce)
+    ) {
+      throw new OneKeyLocalError({
+        message: 'Delegation nonce changed. Refresh approvals.',
+        key: ETranslations.global_an_error_occurred_desc,
+      });
+    }
     if (nonceInfo) {
       encodedTxNew = await this._attachNonceInfoToEncodedTx({
         encodedTx: encodedTxNew,
@@ -632,6 +726,13 @@ export default class Vault extends VaultBase {
 
         // native token transfer
         if (tokenInfo.isNative) {
+          // The data is sent as is, so refuse anything a node cannot decode
+          // rather than passing it on or dropping the user's message.
+          if (hexData && !hexUtils.isHexBytesString(hexData)) {
+            throw new OneKeyLocalError(
+              'buildEncodedTx ERROR: transferInfo.hexData is not a valid hex string',
+            );
+          }
           return {
             from,
             to,
@@ -642,7 +743,7 @@ export default class Vault extends VaultBase {
               }),
             ),
             // only attach custom hex data to native token transfer
-            data: hexData && hexUtils.isHexString(hexData) ? hexData : '0x',
+            data: hexData || '0x',
           };
         }
 
@@ -1108,6 +1209,69 @@ export default class Vault extends VaultBase {
     return Promise.resolve(tx);
   }
 
+  // An approval's Wallet balance choice: the token contract's balanceOf for the signer, straight from the chain rather than
+  // the parser's or the token API's figure, in the decimals the allowance is encoded with (_updateTokenApproveInfo), so
+  // picking it approves exactly what's held. Nothing unless the request is the account's own approval of a token whose
+  // allowance can be edited.
+  override async getTokenApproveBalanceOnChain({
+    encodedTx,
+  }: {
+    encodedTx: IEncodedTxEvm;
+  }): Promise<string | undefined> {
+    // A network the user added has only its own RPC to read from and nothing to check that against: no choice there
+    if (
+      await this.backgroundApi.serviceNetwork.isCustomNetwork({
+        networkId: this.networkId,
+      })
+    ) {
+      return undefined;
+    }
+    const owner = await this.getAccountAddress();
+    if (
+      !encodedTx.to ||
+      !owner ||
+      encodedTx.from?.toLowerCase() !== owner.toLowerCase()
+    ) {
+      return undefined;
+    }
+    const action = await this._buildTxActionFromContract({ encodedTx });
+    const tokenApprove =
+      action?.type === EDecodedTxActionType.TOKEN_APPROVE
+        ? action.tokenApprove
+        : undefined;
+    if (
+      !tokenApprove ||
+      tokenApprove.disableAllowanceEditing ||
+      tokenRebaseUtils.isScalingBalanceMultiplier(
+        tokenApprove.balanceMultiplier,
+      )
+    ) {
+      return undefined;
+    }
+    const data = `${EVMMethodIds.balanceOf}${defaultAbiCoder
+      .encode(['address'], [owner])
+      .slice(2)}`;
+    const [raw] =
+      await this.backgroundApi.serviceAccountProfile.sendProxyRequest<string>({
+        isJsonRpc: true,
+        networkId: this.networkId,
+        body: [
+          {
+            route: 'rpc',
+            params: {
+              method: 'eth_call',
+              params: [{ to: encodedTx.to, data }, 'latest'],
+            },
+          },
+        ],
+      });
+    const balance = new BigNumber(raw);
+    if (!balance.isFinite() || balance.isNegative()) {
+      return undefined;
+    }
+    return balance.shiftedBy(-tokenApprove.decimals).toFixed();
+  }
+
   async _updateTokenApproveInfo(params: {
     encodedTx: IEncodedTxEvm;
     tokenApproveInfo: ITokenApproveInfo;
@@ -1528,16 +1692,25 @@ export default class Vault extends VaultBase {
     if (!encodedTx) {
       return { encodedTx };
     }
+    if (encodedTx.txType === 4 && encodedTx.authorizationList) {
+      return { encodedTx: { ...encodedTx, type: '0x4' } };
+    }
     const { chainId, nonce, from, to, data, value } = encodedTx;
     let transferValue = value;
 
     const nativeTx = await parseToNativeTx({ encodedTx });
 
-    // try using value=0 to calculate native transfer gas limit to avoid maximum transfer failure.
+    // A native transfer is estimated with a placeholder value, because the
+    // value of a max send plus its fee exceeds the balance. The placeholder is
+    // one wei, not zero: a zero-value call is a different transaction, which a
+    // recipient contract can revert on (a deposit forwarder that sweeps its
+    // balance) and which some chains price lower than a value transfer.
     if (checkIsEvmNativeTransfer({ tx: nativeTx })) {
-      transferValue =
+      const keepsZeroValue =
+        nativeTx.value.isZero() &&
         // the estimated limit will be insufficient when value is 0x0 on filecoin evm
-        this.networkId === getNetworkIdsMap().fevm ? '0x1' : '0x0';
+        this.networkId !== getNetworkIdsMap().fevm;
+      transferValue = keepsZeroValue ? '0x0' : '0x1';
     }
 
     // The access list adds intrinsic gas and changes execution gas, so the
@@ -1575,6 +1748,9 @@ export default class Vault extends VaultBase {
     if (!encodedTx) {
       return { encodedTx };
     }
+    if (encodedTx.txType === 4 && encodedTx.authorizationList) {
+      return { encodedTx: { ...encodedTx, type: '0x4' } };
+    }
     const { to, data, value } = encodedTx;
 
     return Promise.resolve({
@@ -1590,6 +1766,7 @@ export default class Vault extends VaultBase {
     encodedTx: IEncodedTxEvm;
     txId: string;
   }): Promise<boolean> {
+    if (params.encodedTx.txType === 4) return false;
     return this.isEarliestLocalPendingTx(params);
   }
 
@@ -1638,6 +1815,11 @@ export default class Vault extends VaultBase {
       }
     }
 
+    if ((encodedTxOrigin ?? encodedTx).txType === 4)
+      throw new OneKeyLocalError({
+        message: 'Unsupported EIP-7702 replacement',
+        key: ETranslations.wallet_unsupported_network_desc,
+      });
     if (isNil(nonce) || !isNumber(nonce) || nonce < 0) {
       throw new OneKeyError('speedUpOrCancelTx ERROR: nonce is missing!');
     }
@@ -1873,6 +2055,72 @@ export default class Vault extends VaultBase {
     const provider = await this.getRpcClient();
     const resp = await provider.queryAccountToken(params);
     return resp;
+  }
+
+  override async estimateFee(
+    params: IEstimateGasParams,
+  ): Promise<IServerEstimateFeeResponse> {
+    const tx = params.encodedTx as IEncodedTxEvm | undefined;
+    if (tx?.txType !== 4) return super.estimateFee(params);
+    const result = await super.estimateFee({
+      ...params,
+      gasAccountEnabled: false,
+    });
+    const quote = result.data.data;
+    const fees = quote.gasEIP1559;
+    const minimumGas = getEip7702RevocationMinGas(
+      networkUtils.getNetworkChainId({ networkId: this.networkId }),
+    );
+    // EIP-3529 caps refunds at one fifth of the gas used, so a preview below
+    // four fifths of the minimum would understate the fee the user pays.
+    const minimumDisplayGas = Math.ceil((minimumGas * 4) / 5);
+    if (
+      !fees?.length ||
+      fees.some((fee) => {
+        const limit = new BigNumber(fee.gasLimit);
+        const display = new BigNumber(fee.gasLimitForDisplay ?? fee.gasLimit);
+        return (
+          !limit.isInteger() ||
+          limit.lt(minimumGas) ||
+          !display.isInteger() ||
+          display.lt(minimumDisplayGas) ||
+          display.gt(limit)
+        );
+      })
+    ) {
+      throw new OneKeyLocalError({
+        message: 'Fee estimate does not cover EIP-7702 authorization',
+        key: ETranslations.tx_confirm_fee_unavailable__title,
+      });
+    }
+    for (const fee of fees) {
+      const rates = [
+        fee.baseFeePerGas,
+        fee.maxPriorityFeePerGas,
+        fee.maxFeePerGas,
+      ];
+      if (
+        rates.some((rate) => {
+          const price = new BigNumber(rate);
+          return !price.isFinite() || price.isNegative();
+        }) ||
+        !new BigNumber(fee.maxFeePerGas).gte(fee.maxPriorityFeePerGas)
+      ) {
+        throw new OneKeyLocalError({
+          message: 'Invalid EIP-1559 fee rates for delegation revocation',
+          key: ETranslations.tx_confirm_fee_unavailable__title,
+        });
+      }
+    }
+    const selfPaidQuote = {
+      ...quote,
+      payer: 'user' as const,
+      gasAccountEligible: false,
+      gasAccountQuote: undefined,
+      gasAccountScenarioReason: undefined,
+      gasAccountSkipReason: undefined,
+    };
+    return { data: { data: selfPaidQuote } };
   }
 
   override async estimateFeeByRpc(

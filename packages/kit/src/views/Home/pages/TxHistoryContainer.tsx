@@ -62,6 +62,10 @@ import {
 } from '../../../states/jotai/contexts/historyList';
 import { useHomeTokenListSnapshot } from '../../../states/jotai/contexts/tokenList/cells';
 import { maybeOpenPrivateSendHistoryDetail } from '../../Swap/utils/privateSendHistory';
+import {
+  HistoryFilterAppliedRow,
+  useHistoryFilteredList,
+} from '../components/HistoryFilter';
 import { HomeHistoryListView } from '../components/HomeHistoryListView';
 import { HomeTokenListProviderMirrorWrapper } from '../components/HomeTokenListProvider';
 import { onHomePageRefresh } from '../components/PullToRefresh';
@@ -237,7 +241,6 @@ function TxHistoryListContainer(
       const openedPrivateSendHistory = await maybeOpenPrivateSendHistoryDetail({
         historyTx: history,
         navigation,
-        accountId: history.decodedTx.accountId,
         accountAddress: account.address,
         network,
         currencySymbol: settings.currencyInfo.symbol,
@@ -798,8 +801,8 @@ function TxHistoryListContainer(
   // the viewport and make the native SectionList jitter (it has no exact
   // item layout). Held rows merge in automatically once the user scrolls back
   // near the top. Pass-through on web/desktop and for preview / plain lists.
-  // The tab scenario (full wallet-history tab, not RecentHistory's
-  // plainMode+limit preview) also gates the scroll observer mount below.
+  // The tab scenario (full wallet-history tab, not a plainMode+limit
+  // preview) also gates the scroll observer mount below.
   const isFrozenTopTabScenario = !plainMode && !limit;
   const frozenTopEnabled =
     isFocused && isRouteFocused && isFrozenTopTabScenario;
@@ -823,6 +826,22 @@ function TxHistoryListContainer(
     privacyChainHistory?.txs ?? combinedHistoryData,
     frozenTopEnabled,
     frozenTopIdentityKey,
+  );
+  const historyFilter = useHistoryFilteredList(
+    displayedHistoryData,
+    frozenTopIdentityKey,
+    isFrozenTopTabScenario,
+    {
+      hasMore: !!loadMoreHasMore,
+      isAllNetworks: isAllNetworksList,
+      accountId: account?.id,
+      networkId: network?.id,
+      mergeDeriveIndexedAccountId: mergeDeriveAddressData
+        ? indexedAccount?.id
+        : undefined,
+      loadMore: loadMoreEnabled ? loadMore : undefined,
+      isLoadingMore,
+    },
   );
 
   const lastVisibilityRefreshAtRef = useRef(0);
@@ -893,14 +912,17 @@ function TxHistoryListContainer(
 
   const tabBarHeight = useScrollContentTabBarOffset();
 
-  // On native, the Alert renders inside the list header so it sits below the
-  // sticky TabBar and scrolls with the list. On web, the same Alert renders
+  // On native, the Notice renders inside the list header so it sits below the
+  // sticky TabBar and scrolls with the list. On web, the same Notice renders
   // via the web pager's `renderSubHeader` slot so its height changes cannot
   // invalidate the virtualized list's CellMeasurer cache mid-scroll.
   const listHeaderComponent = useMemo(
     () =>
       platformEnv.isNative ? (
-        <NotificationEnableAlert scene="txHistory" />
+        <>
+          <NotificationEnableAlert scene="txHistory" />
+          <HistoryFilterAppliedRow />
+        </>
       ) : null,
     [],
   );
@@ -909,7 +931,7 @@ function TxHistoryListContainer(
     <>
       <HomeHistoryListView
         frozenTopEnabled={frozenTopEnabled}
-        frozenTopIdentityKey={frozenTopIdentityKey}
+        frozenTopIdentityKey={historyFilter.identityKey}
         onAwayFromTopChange={onAwayFromTopChange}
         observeFrozenTop={isFrozenTopTabScenario}
         plainMode={plainMode}
@@ -918,7 +940,9 @@ function TxHistoryListContainer(
         inTabList
         hideValue
         onRefresh={onHomePageRefresh}
-        data={displayedHistoryData}
+        data={historyFilter.data}
+        ListEmptyComponent={historyFilter.ListEmptyComponent}
+        ListFooterComponent={historyFilter.ListFooterComponent}
         onPressHistory={handleHistoryItemPress}
         showHeader
         showFooter
@@ -940,9 +964,13 @@ function TxHistoryListContainer(
         emptyTitle={emptyTitle}
         emptyDescription={emptyDescription}
         ListHeaderComponent={listHeaderComponent}
-        onEndReached={loadMoreEnabled ? loadMore : undefined}
+        onEndReached={
+          loadMoreEnabled && !historyFilter.paginationPaused
+            ? loadMore
+            : undefined
+        }
         isLoadingMore={isLoadingMore}
-        hasMore={loadMoreHasMore}
+        hasMore={!historyFilter.paginationPaused && loadMoreHasMore}
       />
     </>
   );

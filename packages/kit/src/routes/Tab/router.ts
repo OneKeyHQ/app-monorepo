@@ -3,7 +3,11 @@ import { useCallback, useMemo } from 'react';
 
 import { CommonActions } from '@react-navigation/native';
 
-import { rootNavigationRef, useMedia } from '@onekeyhq/components';
+import {
+  isNativeTablet,
+  rootNavigationRef,
+  useMedia,
+} from '@onekeyhq/components';
 import type {
   INativeTabBarIcon,
   ITabNavigatorConfig,
@@ -16,6 +20,10 @@ import { ETabMarketRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
 import { usePerpTabConfig } from '../../hooks/usePerpTabConfig';
 import { useDeviceManagerModalStyle } from '../../views/DeviceManagement/hooks/useDeviceManagerModalStyle';
+import {
+  isCurrentlyInUrlAccountPage,
+  urlAccountNavigation,
+} from '../../views/Home/pages/urlAccount/urlAccountUtils';
 import { homeRouters } from '../../views/Home/router';
 import { perpRouters } from '../../views/Perp/router';
 import { perpTradeRouters as perpWebviewRouters } from '../../views/PerpTrade/router';
@@ -27,6 +35,10 @@ import { marketRouters } from './Marktet/router';
 import { multiTabBrowserRouters } from './MultiTabBrowser/router';
 import { referFriendsRouters } from './ReferFriends/router';
 import { swapRouters } from './Swap/router';
+import {
+  MarketTabNavigatorLayout,
+  PerpTabNavigatorLayout,
+} from './tabletTabLayouts';
 
 // Native tab icons using packaged OneKeyIcons resource names
 // The native tab bar will tint icons using tabBarActiveTintColor/tabBarInactiveTintColor
@@ -100,6 +112,12 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
   );
 
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
+  const handleHomeTabPress = useCallback(() => {
+    const nav = rootNavigationRef.current;
+    if (nav && isCurrentlyInUrlAccountPage()) {
+      urlAccountNavigation.goBack(nav);
+    }
+  }, []);
   const handleMarketTabPress = useCallback(() => {
     const nav = rootNavigationRef.current;
     if (nav) {
@@ -144,6 +162,11 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
         children: homeRouters,
         trackId: 'global-wallet',
         hiddenIcon: isWebDappMode,
+        ...(platformEnv.isDesktop ||
+        platformEnv.isWeb ||
+        platformEnv.isExtension
+          ? { onPressWhenSelected: handleHomeTabPress }
+          : {}),
       },
       shouldShowMarketTab
         ? {
@@ -156,6 +179,9 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
             rewrite: '/market',
             exact: true,
             children: marketRouters,
+            navigatorLayout: isNativeTablet()
+              ? MarketTabNavigatorLayout
+              : undefined,
             trackId: 'global-market',
             // Only apply custom tab press handler for non-mobile platforms
             ...(platformEnv.isDesktop ||
@@ -198,6 +224,7 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
         nativeTabBarIcon: nativeTabIcons.perp,
         freezeOnBlur: Boolean(params?.freezeOnBlur),
         children: perpRouters,
+        navigatorLayout: isNativeTablet() ? PerpTabNavigatorLayout : undefined,
         rewrite: perpTabShowWeb ? undefined : '/perps',
         exact: true,
         hiddenIcon: perpDisabled || perpTabShowWeb,
@@ -266,6 +293,7 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
     params,
     isWebDappMode,
     shouldShowMarketTab,
+    handleHomeTabPress,
     handleMarketTabPress,
     perpTabShowWeb,
     perpDisabled,

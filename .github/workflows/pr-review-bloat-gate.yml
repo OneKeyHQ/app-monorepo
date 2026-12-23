@@ -28,22 +28,94 @@ jobs:
       pull-requests: read
     outputs:
       bypassed: ${{ steps.label_check.outputs.bypassed }}
+      self_bypass_rejected: ${{ steps.label_check.outputs.self_bypass_rejected }}
+      needs_report: ${{ steps.bloat.outputs.needs_report || steps.label_check.outputs.needs_report || 'true' }}
     steps:
+      # Design intent (CI performance):
+      # Maintain read-only vs write-permission job isolation, but skip spawning
+      # the second `report-and-gate` VM (and second runner queue wait) when no
+      # comment needs to be created/updated and the gate passed cleanly.
       - name: Check bloat-reviewed label bypass
         id: label_check
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
-            const labels = context.payload.pull_request?.labels ?? [];
-            const bypassed = labels.some((l) => l?.name === 'bloat-reviewed');
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+            const { data: livePr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: pr.number,
+            });
+            const labels = livePr?.labels ?? [];
+            const hasLabel = labels.some((l) => l?.name === 'bloat-reviewed');
+            let bypassed = false;
+            let selfBypassRejected = false;
+            if (hasLabel) {
+              const prAuthor = livePr?.user?.login || pr?.user?.login || '';
+              const events = await github.paginate(github.rest.issues.listEvents, {
+                owner,
+                repo,
+                issue_number: pr.number,
+                per_page: 100,
+              });
+              const latestTransition = [...events]
+                .reverse()
+                .find(
+                  (event) =>
+                    (event.event === 'labeled' || event.event === 'unlabeled') &&
+                    event.label?.name === 'bloat-reviewed',
+                );
+              if (latestTransition?.event === 'labeled') {
+                const labelActor = latestTransition.actor?.login || '';
+                if (labelActor && labelActor !== prAuthor) {
+                  bypassed = true;
+                } else {
+                  selfBypassRejected = true;
+                  core.warning(
+                    `Ignoring bloat-reviewed label applied by PR author or unknown actor (${labelActor || 'unknown'}). A non-author reviewer must apply the label.`,
+                  );
+                }
+              }
+            }
             core.setOutput('bypassed', bypassed ? 'true' : 'false');
+            core.setOutput(
+              'self_bypass_rejected',
+              selfBypassRejected ? 'true' : 'false',
+            );
+            const marker = '<!-- onekey-pr-review-bloat-gate -->';
+            let hasExisting = false;
+            try {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.payload.pull_request.number,
+                per_page: 100,
+              });
+              hasExisting = comments.some(
+                (c) =>
+                  c.user?.login === 'github-actions[bot]' &&
+                  (c.body || '').trimStart().startsWith(marker),
+              );
+            } catch (err) {
+              core.warning(`Unable to check existing bloat gate comments: ${err.message}`);
+              hasExisting = true;
+            }
+            core.setOutput('has_existing', hasExisting ? 'true' : 'false');
+            if (bypassed) {
+              core.setOutput('needs_report', hasExisting ? 'true' : 'false');
+            }
 
+      # Design intent (CI performance):
+      # Full-history `fetch-depth: 0` takes ~50s on this monorepo. Fetch the last
+      # 50 commits first and unshallow only when merge-base resolution needs deeper history.
       - name: Checkout PR head commit
         if: steps.label_check.outputs.bypassed != 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
+          fetch-depth: 50
+          lfs: false
 
       - name: Setup Node.js
         if: steps.label_check.outputs.bypassed != 'true'
@@ -52,6 +124,7 @@ jobs:
           node-version: '22'
 
       - name: Run review-fix bloat analysis (read-only)
+        id: bloat
         if: steps.label_check.outputs.bypassed != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -59,8 +132,15 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.ref }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
+          HAS_EXISTING_COMMENT: ${{ steps.label_check.outputs.has_existing }}
         run: |
-          git fetch origin "$PR_BASE" --no-tags
+          git fetch origin "$PR_BASE" --depth=50 --no-tags
+          if ! git merge-base "origin/$PR_BASE" "$PR_HEAD" >/dev/null 2>&1; then
+            git fetch origin "$PR_BASE" --unshallow --no-tags || {
+              git fetch --unshallow --no-tags || true
+              git fetch origin "$PR_BASE" --no-tags
+            }
+          fi
           CHECKER_DIR=$(mktemp -d "$RUNNER_TEMP/bloat-checker.XXXXXX")
           git show "origin/$PR_BASE:development/scripts/check-bloat.mjs" > "$CHECKER_DIR/check-bloat.mjs"
           PARSER_VERSION=$(git show "origin/$PR_BASE:package.json" | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).devDependencies["oxc-parser"] || ""')
@@ -75,17 +155,54 @@ jobs:
                 --no-save --no-package-lock "oxc-parser@$PARSER_VERSION"
             )
           fi
-          node "$CHECKER_DIR/check-bloat.mjs" \
-            --pr "$PR_NUMBER" \
-            --repo "$REPO" \
-            --base "origin/$PR_BASE" \
-            --head "$PR_HEAD" \
-            --json \
-            --warn-only > /tmp/bloat-report.json
+          run_bloat_check() {
+            node "$CHECKER_DIR/check-bloat.mjs" \
+              --pr "$PR_NUMBER" \
+              --repo "$REPO" \
+              --base "origin/$PR_BASE" \
+              --head "$PR_HEAD" \
+              --json \
+              --warn-only > /tmp/bloat-report.json
+          }
+          # If a long-lived or rebased PR's pre-review baseline commit falls outside
+          # the 50-commit shallow window, unshallow once and retry so merge-base succeeds.
+          if ! run_bloat_check; then
+            if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+              echo "::notice::Shallow history lacked pre-review baseline ancestry; unshallowing and retrying."
+              git fetch origin "$PR_BASE" --unshallow --no-tags || {
+                git fetch --unshallow --no-tags || true
+                git fetch origin "$PR_BASE" --no-tags
+              }
+              run_bloat_check
+            else
+              exit 1
+            fi
+          fi
           cat /tmp/bloat-report.json
+          node >> "$GITHUB_OUTPUT" <<'NODE'
+            const r = JSON.parse(require("node:fs").readFileSync("/tmp/bloat-report.json", "utf8"));
+            const hasExisting = process.env.HAS_EXISTING_COMMENT === "true";
+            const incomplete = r.outcome === "INCOMPLETE";
+            const failed = r.verdict === "REFACTOR_REQUIRED";
+            const hasWarnings = (r.scopeCreepWarnings || []).length > 0;
+            const hasNotice = Boolean(r.complexity && (r.complexity.score < 0 || r.complexity.hotspots.length > 0));
+            const needsReport = incomplete || (!r.skipped && (failed || hasWarnings || hasNotice)) || hasExisting;
+            console.log(`needs_report=${needsReport}`);
+            if (!needsReport && !r.skipped) {
+              if (r.skipped !== false || r.outcome !== "PASS" || r.verdict !== "PASS" || r.targetRef !== process.env.PR_HEAD) {
+                throw new Error("Invalid bloat comparison");
+              }
+              console.log(`comparison_record=PASS ${r.targetRef} ${process.env.GITHUB_RUN_NUMBER} ${Date.now()}`);
+            }
+          NODE
+
+      # Preserve clean comparisons even when no reporting runner is needed.
+      - name: 'Bloat comparison v2 for PR #${{ github.event.pull_request.number }}: ${{ steps.bloat.outputs.comparison_record }}'
+        if: steps.bloat.outputs.comparison_record != ''
+        run: 'true'
 
       - name: Upload bloat report artifact
-        if: steps.label_check.outputs.bypassed != 'true'
+        if: steps.label_check.outputs.bypassed != 'true' && steps.bloat.outputs.needs_report == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: bloat-report
@@ -94,8 +211,11 @@ jobs:
 
   report-and-gate:
     needs: analyze
+    if: needs.analyze.outputs.needs_report == 'true'
     runs-on: ubuntu-latest
     permissions:
+      actions: read
+      contents: read
       pull-requests: write
     steps:
       - name: Download bloat report artifact
@@ -106,18 +226,32 @@ jobs:
           path: /tmp
 
       - name: Update PR comment and enforce gate
+        id: enforce
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           BYPASSED: ${{ needs.analyze.outputs.bypassed }}
+          SELF_BYPASS_REJECTED: ${{ needs.analyze.outputs.self_bypass_rejected }}
         with:
           script: |
             const fs = require('fs');
             const marker = '<!-- onekey-pr-review-bloat-gate -->';
+            const failedMarker = '<!-- onekey-bloat-gate-state:failed -->';
             const pullRequest = context.payload.pull_request;
             const prNumber = pullRequest.number;
             const { owner, repo } = context.repo;
+            const commitSha = (value) =>
+              typeof value === 'string' && /^[0-9a-f]{40}$/i.test(value) ? value.toLowerCase() : null;
+            const repoName = (repository) =>
+              typeof repository?.full_name === 'string' ? repository.full_name.toLowerCase() : null;
+            const positiveInteger = (value) => {
+              const number = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+              return Number.isSafeInteger(number) && number > 0 ? number : null;
+            };
+            const eventHead = commitSha(pullRequest.head.sha);
+            const currentRun = { id: context.runId, run_number: positiveInteger(process.env.GITHUB_RUN_NUMBER) };
 
             let existing = null;
+            let commentsReadFailed = false;
             try {
               const comments = await github.paginate(github.rest.issues.listComments, {
                 owner,
@@ -128,11 +262,42 @@ jobs:
               existing = comments.find(
                 (c) =>
                   c.user?.login === 'github-actions[bot]' &&
-                  (c.body || '').includes(marker),
+                  (c.body || '').trimStart().startsWith(marker),
               );
             } catch (err) {
+              commentsReadFailed = true;
               core.warning(`Unable to list PR comments: ${err.message}`);
             }
+
+            const existingBody = existing?.body || '';
+            const hasFailureComment =
+              existingBody.includes(failedMarker) ||
+              /^### ⚠️ Review-Fix Bloat Gate: (?:Refactor Recommended|Incomplete After Failure)\s*$/m.test(
+                existingBody,
+              );
+            const evidenceTime = (date) => {
+              const time = Date.parse(date);
+              return Number.isFinite(time) ? time : Infinity;
+            };
+            const [, stateLine, timeLine, identityLine] = existingBody.trimStart().split(/\r?\n/, 4);
+            const commentFailureTime = stateLine === failedMarker
+              ? positiveInteger(timeLine?.match(/^<!-- onekey-bloat-gate-failed-at:(\d+) -->$/)?.[1]) : null;
+            const commentIdentity = commentFailureTime && identityLine?.match(/^<!-- onekey-bloat-gate-failed-comparison:([0-9a-f]{40}) (\d+) -->$/);
+            const stickyFailure = hasFailureComment && {
+              verdict: 'REFACTOR_REQUIRED',
+              at: commentFailureTime ?? evidenceTime(existing.updated_at),
+              head: commentFailureTime ? commitSha(commentIdentity?.[1]) : null,
+              runNumber: commentFailureTime ? positiveInteger(commentIdentity?.[2]) : null,
+              source: 'sticky-comment',
+            };
+            const failureMarkers = ({ at, head, runNumber }) => {
+              const lines = [failedMarker];
+              if (Number.isFinite(at)) {
+                lines.push(`<!-- onekey-bloat-gate-failed-at:${at} -->`);
+                if (head && runNumber) lines.push(`<!-- onekey-bloat-gate-failed-comparison:${head} ${runNumber} -->`);
+              }
+              return `${lines.join('\n')}\n`;
+            };
 
             const upsertComment = async (body) => {
               try {
@@ -168,7 +333,7 @@ jobs:
             if (process.env.BYPASSED === 'true') {
               if (existing) {
                 await upsertComment(
-                  `${marker}\n### ✅ Review-Fix Bloat Gate Bypassed\n\nApproved via \`bloat-reviewed\` label.`,
+                  `${marker}\n${stickyFailure ? failureMarkers(stickyFailure) : ''}### ✅ Review-Fix Bloat Gate Bypassed\n\nApproved via \`bloat-reviewed\` label.`,
                 );
               }
               return;
@@ -177,22 +342,332 @@ jobs:
             const report = JSON.parse(fs.readFileSync('/tmp/bloat-report.json', 'utf8'));
 
             if (report.outcome === 'INCOMPLETE') {
+              const heads = new Map();
+              const failures = [];
+              const unknownHistory = [];
+              let interruptedAttempts = 0;
+              let unlinkedForkPasses = 0;
+              let pagesScanned = 0;
+              let historyComplete = !commentsReadFailed;
+
+              const laterResult = (left, right) =>
+                left.at > right.at || (left.at === right.at && left.verdict === 'REFACTOR_REQUIRED' && right.verdict !== left.verdict);
+              const recordVerdict = (evidence) => {
+                const { exclusive, at, head, runNumber, verdict } = evidence;
+                if (verdict === 'PASS' && (!exclusive || !head || !runNumber || !Number.isFinite(at))) {
+                  unknownHistory.push(evidence);
+                  return;
+                }
+                if (!head || !runNumber) {
+                  failures.push({ ...evidence, order: runNumber ?? 0 });
+                  return;
+                }
+                // All failures compete by result time, including sticky and unlinked ones.
+                // Only failures use the head's order floor. A PASS keeps its own run number.
+                const state = heads.get(head) ?? { latest: evidence, order: 0 };
+                if (laterResult(evidence, state.latest)) state.latest = evidence;
+                state.order = Math.max(state.order, runNumber);
+                heads.set(head, state);
+              };
+              if (stickyFailure) recordVerdict(stickyFailure);
+
+              const readPages = async function* (request, params, key) {
+                const seen = new Set();
+                for (let page = 1; page <= 3; page += 1) {
+                  const { data, headers } = await request({ owner, repo, ...params, per_page: 100, page });
+                  const entries = data[key];
+                  if (!Array.isArray(entries) || !Number.isInteger(data.total_count)) {
+                    throw new Error(`Missing ${key} pagination metadata`);
+                  }
+                  for (const item of entries) {
+                    if (seen.has(item.id)) {
+                      throw new Error(`Duplicate ${key} entry during pagination`);
+                    }
+                    seen.add(item.id);
+                  }
+                  yield entries;
+                  if (seen.size === data.total_count && !/rel="next"/.test(headers?.link || '')) {
+                    return;
+                  }
+                  if (entries.length === 0) break;
+                }
+                throw new Error(`Incomplete ${key} pagination`);
+              };
+
+              const historyError = (err) => {
+                historyComplete = false;
+                core.warning(`Unable to inspect prior bloat workflow runs: ${err.message}`);
+              };
+
+              const inspectJob = (job, origin) => {
+                if (job.conclusion === 'skipped') return;
+                if (job.status !== 'completed') {
+                  unknownHistory.push({ ...origin, at: Infinity });
+                  return;
+                }
+                const steps = job.steps || [];
+                const record = steps.find((step) => /^Bloat comparison v[12] for PR #/.test(step.name));
+                const candidate = record?.name.match(/^Bloat comparison v([12]) for PR #(\d+): (PASS|REFACTOR_REQUIRED|NONE)(?: (.*))?$/);
+                const at = evidenceTime(job.completed_at);
+                if (candidate) {
+                  const [, version, number, verdict, details] = candidate;
+                  if (Number(number) !== prNumber) {
+                    if (origin.exclusive) unknownHistory.push({ ...origin, at });
+                    return;
+                  }
+                  if (record.status === 'completed' && record.conclusion === 'success') {
+                    if (verdict === 'NONE' && details === undefined) return;
+                    if (verdict === 'REFACTOR_REQUIRED' || (verdict === 'PASS' && job.conclusion === 'success')) {
+                      if (version === '1' && details === undefined) {
+                        // A known successful legacy job without a revision cannot supersede anything.
+                        if (verdict === 'PASS' && origin.exclusive && !origin.head) return;
+                        recordVerdict({ ...origin, verdict, at: evidenceTime(record.completed_at) });
+                        return;
+                      }
+                      const identity = details?.match(/^([0-9a-f]{40}) (\d+) (\d+)$/);
+                      const head = commitSha(identity?.[1]);
+                      const runNumber = positiveInteger(identity?.[2]);
+                      const resultAt = positiveInteger(identity?.[3]);
+                      const matchesRun = head === origin.head && runNumber === origin.runNumber;
+                      const scopedFailure = verdict === 'REFACTOR_REQUIRED' &&
+                        (!origin.head || head === origin.head) && (!origin.runNumber || runNumber === origin.runNumber);
+                      if (version === '2' && head && runNumber && resultAt && (matchesRun || scopedFailure)) {
+                        // Fork runs can have an empty PR list. A matching v2 PASS accounts
+                        // for this job only. Never use it to clear a failure or unknown history.
+                        if (verdict === 'PASS' && origin.unlinkedFork) {
+                          unlinkedForkPasses += 1;
+                          return;
+                        }
+                        recordVerdict({ ...origin, verdict, head, runNumber, at: resultAt });
+                        return;
+                      }
+                    }
+                  }
+                } else if (!record) {
+                  const enforce = steps.find((step) => step.name === 'Update PR comment and enforce gate');
+                  const download = steps.find((step) => step.name === 'Download bloat report artifact');
+                  // The legacy enforcement failure is the only job result that carried failure evidence.
+                  if (origin.exclusive && job.conclusion === 'failure' &&
+                      enforce?.conclusion === 'failure' && download?.conclusion === 'success') {
+                    recordVerdict({ ...origin, verdict: 'REFACTOR_REQUIRED', at: evidenceTime(enforce.completed_at || job.completed_at) });
+                    return;
+                  }
+                  if (enforce?.conclusion === 'skipped') return;
+                }
+                unknownHistory.push({ ...origin, at });
+              };
+
+              // Concurrency cancellation can leave an empty downstream job. Require
+              // evidence from both jobs in this attempt before treating it as a no-op.
+              const cancelledBeforeReport = (jobs) => {
+                const analyze = jobs.find((job) => job.name === 'analyze');
+                const report = jobs.find((job) => job.name === 'report-and-gate');
+                if (jobs.length !== 2 || !analyze || !report ||
+                    !jobs.every((job) => job.status === 'completed' && job.conclusion === 'cancelled') ||
+                    report.runner_id !== null || report.runner_name !== null ||
+                    !Array.isArray(report.steps) || report.steps.length !== 0) return false;
+                if (analyze.steps?.filter((step) => step.name.startsWith('Bloat comparison ')).length !== 1) return false;
+                const outcome = (name) => analyze.steps?.find((step) =>
+                  step.name.trimEnd() === name && step.status === 'completed')?.conclusion;
+                return ['cancelled', 'skipped'].includes(outcome('Run review-fix bloat analysis (read-only)')) &&
+                  outcome(`Bloat comparison v2 for PR #${prNumber}:`) === 'skipped' &&
+                  outcome('Upload bloat report artifact') === 'skipped';
+              };
+
+              const readAttemptJobs = async (runId, attempt) => {
+                const jobs = [];
+                try {
+                  for await (const batch of readPages(github.rest.actions.listJobsForWorkflowRunAttempt, {
+                    run_id: runId,
+                    attempt_number: attempt,
+                  }, 'jobs')) {
+                    jobs.push(...batch);
+                  }
+                } catch (err) {
+                  // Keep any explicit failures already read even if a later page is unavailable.
+                  historyError(err);
+                }
+                return jobs;
+              };
+
+              const inspectRun = async (run, lastAttempt, exclusive) => {
+                const origin = {
+                  runId: run.id,
+                  runNumber: positiveInteger(run.run_number),
+                  head: run.id === context.runId ? eventHead : commitSha(run.head_sha),
+                  exclusive,
+                  unlinkedFork: Array.isArray(run.pull_requests) && run.pull_requests.length === 0 &&
+                    run.event === 'pull_request' && run.head_branch === pullRequest.head.ref &&
+                    pullRequest.head.repo?.fork === true && positiveInteger(pullRequest.head.repo.id) &&
+                    run.head_repository?.id === pullRequest.head.repo.id &&
+                    Boolean(repoName(run.head_repository)) && repoName(run.head_repository) === repoName(pullRequest.head.repo),
+                  source: 'workflow-runs',
+                };
+                for (let attempt = lastAttempt; attempt > 0; attempt -= 1) {
+                  try {
+                    // The run's final status only describes its latest attempt.
+                    const jobs = await readAttemptJobs(run.id, attempt);
+                    if (cancelledBeforeReport(jobs)) {
+                      interruptedAttempts += 1;
+                      continue;
+                    }
+                    let foundGate = false;
+                    for (const job of jobs) {
+                      const cleanPass = job.name === 'analyze' && job.steps?.some((step) =>
+                        step.name.startsWith('Bloat comparison v2 for PR #') && step.conclusion === 'success');
+                      if (job.name !== 'report-and-gate' && !cleanPass) continue;
+                      foundGate = true;
+                      inspectJob(job, { ...origin, attempt });
+                    }
+                    if (!foundGate) unknownHistory.push({ ...origin, at: evidenceTime(run.updated_at) });
+                  } catch (err) {
+                    historyError(err);
+                  }
+                }
+              };
+
+              const currentAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+              if (Number.isInteger(currentAttempt) && currentAttempt >= 1) {
+                // Earlier attempts of this run share the current pull request event.
+                await inspectRun(currentRun, currentAttempt - 1, true);
+              } else {
+                historyError(new Error('Missing current workflow attempt number'));
+              }
+              const prHeadRepo = repoName(pullRequest.head.repo);
+              try {
+                for await (const runs of readPages(github.rest.actions.listWorkflowRuns, {
+                  workflow_id: 'pr-review-bloat-gate.yml',
+                  branch: pullRequest.head.ref,
+                  event: 'pull_request',
+                  created: `>=${pullRequest.created_at}`,
+                }, 'workflow_runs')) {
+                  pagesScanned += 1;
+                  for (const run of runs) {
+                    if (run.id === context.runId) continue;
+                    const associated = run.pull_requests || [];
+                    if (associated.length && !associated.some((p) => p.number === prNumber)) continue;
+                    if (!associated.length && prHeadRepo) {
+                      const runHeadRepo = repoName(run.head_repository);
+                      if (runHeadRepo && runHeadRepo !== prHeadRepo) continue;
+                    }
+                    if (!Number.isInteger(run.run_attempt) || run.run_attempt < 1) {
+                      historyError(new Error(`Missing attempt number for run ${run.id}`));
+                      continue;
+                    }
+                    const lastAttempt = run.status === 'completed' ? run.run_attempt : run.run_attempt - 1;
+                    await inspectRun(run, lastAttempt, associated.length === 1);
+                  }
+                }
+              } catch (err) {
+                historyError(err);
+              }
+
+              const passes = [];
+              for (const { latest, order } of heads.values()) {
+                if (latest.verdict === 'PASS') passes.push(latest);
+                else failures.push({ ...latest, order });
+              }
+              passes.sort((a, b) => b.runNumber - a.runNumber);
+              failures.sort((a, b) => b.order - a.order || b.at - a.at);
+              // Run numbers order events, not revisions. Verify ancestry before clearing
+              // a different SHA, even when an older commit got a brand new run.
+              const ancestry = new Map();
+              const clearedByPass = async (entry) => {
+                const order = entry.order ?? entry.runNumber;
+                if (!entry.head || !order) return false;
+                for (const pass of passes) {
+                  if (pass.head === entry.head) {
+                    if (pass.at > entry.at) return true;
+                    continue;
+                  }
+                  if (pass.runNumber <= order) continue;
+                  const basehead = `${entry.head}...${pass.head}`;
+                  if (!ancestry.has(basehead)) {
+                    try {
+                      const { data } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+                        owner, repo, basehead, per_page: 1,
+                      });
+                      ancestry.set(basehead, data.status === 'ahead' && data.merge_base_commit?.sha === entry.head);
+                    } catch (err) {
+                      core.warning(`Unable to verify bloat comparison ancestry: ${err.message}`);
+                      ancestry.set(basehead, false);
+                    }
+                  }
+                  if (ancestry.get(basehead)) return true;
+                }
+                return false;
+              };
+              const firstUnresolved = async (entries) => {
+                for (const entry of entries) {
+                  if (!(await clearedByPass(entry))) return entry;
+                }
+                return null;
+              };
+              const unresolvedFailure = await firstUnresolved(failures);
+              const latestVerdict = unresolvedFailure || passes[0];
+              const previouslyFailed = Boolean(unresolvedFailure);
+              const priorHistoryUnverified = !previouslyFailed &&
+                (!historyComplete || Boolean(await firstUnresolved(unknownHistory)));
+              core.info(
+                JSON.stringify({
+                  event: 'bloat-gate-incomplete-history',
+                  prNumber,
+                  runId: context.runId,
+                  historySource: latestVerdict?.source || 'workflow-runs',
+                  pagesScanned,
+                  interruptedAttempts,
+                  unlinkedForkPasses,
+                  historyComplete,
+                  commentsReadFailed,
+                  latestMatchedRunId: latestVerdict?.runId ?? null,
+                  latestMatchedAttempt: latestVerdict?.attempt ?? null,
+                  latestMatchedVerdict: latestVerdict?.verdict ?? null,
+                  previouslyFailed,
+                  priorHistoryUnverified,
+                }),
+              );
+              if (previouslyFailed) {
+                await upsertComment(
+                  `${marker}\n${failureMarkers(latestVerdict)}### ⚠️ Review-Fix Bloat Gate: Incomplete After Failure\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`) after a previous \`REFACTOR_REQUIRED\` verdict. Rebasing does not clear a failed bloat gate; refactor boundaries or have a non-author reviewer apply the \`bloat-reviewed\` label.`,
+                );
+                core.setFailed(
+                  'Previous REFACTOR_REQUIRED verdict cannot be cleared by an INCOMPLETE rebase diff. Refactor or have a non-author reviewer add `bloat-reviewed`.',
+                );
+                return;
+              }
+              if (priorHistoryUnverified) {
+                core.setOutput('history_unverified', 'true');
+                return;
+              }
               await upsertComment(
                 `${marker}\n### ℹ️ Review-Fix Bloat Gate: Incomplete\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`). Please review diff growth manually.`,
               );
               return;
             }
 
-            if (report.skipped) {
+            if (report.skipped === true) {
               if (existing) {
                 await upsertComment(
-                  `${marker}\n### ✅ Review-Fix Bloat Gate Passed\n\nStatus: \`${report.outcome}\` (\`${report.skipReason}\`).`,
+                  `${marker}\n${stickyFailure ? failureMarkers(stickyFailure) : ''}### ✅ Review-Fix Bloat Gate Passed\n\nStatus: \`${report.outcome}\` (\`${report.skipReason}\`).`,
                 );
               }
               return;
             }
 
             const failed = report.verdict === 'REFACTOR_REQUIRED';
+            if (report.skipped !== false || report.outcome !== report.verdict ||
+                (!failed && report.verdict !== 'PASS')) {
+              throw new Error('Invalid bloat comparison verdict');
+            }
+            const head = commitSha(report.targetRef);
+            if (!head || head !== eventHead || !currentRun.run_number) {
+              throw new Error('Invalid bloat comparison head or workflow run number');
+            }
+            const comparison = { head, runNumber: currentRun.run_number, at: Date.now() };
+            const recordComparison = () => {
+              core.setOutput('comparison', report.verdict);
+              core.setOutput('comparison_record', `${report.verdict} ${head} ${comparison.runNumber} ${comparison.at}`);
+            };
             const hasScopeWarnings = (report.scopeCreepWarnings || []).length > 0;
             const complexity = report.complexity;
             const hasComplexityNotice = complexity && (complexity.score < 0 || complexity.hotspots.length > 0);
@@ -202,6 +677,7 @@ jobs:
                   `${marker}\n### ✅ Review-Fix Bloat Gate Passed\n\nLatest changes are within review-fix thresholds (baseline: \`${report.preReviewSha.slice(0, 10)}\`).`,
                 );
               }
+              recordComparison();
               return;
             }
 
@@ -215,16 +691,21 @@ jobs:
             }
             const amplificationLimit =
               `net ≥ ${thresholds.minFixNetLines} and (${growthLimits.join(' or ')}) and del/add < ${percent(thresholds.minDeletionRatio)}`;
+            const baselineLabel =
+              amp.origNet > 0
+                ? `orig +${amp.origNet}`
+                : `orig churn ${amp.baselineScale ?? amp.origNet}`;
             const ratioText =
               amp.amplificationRatio === null || amp.amplificationRatio === undefined
                 ? 'N/A (baseline net growth is zero)'
-                : `${(amp.amplificationRatio * 100).toFixed(0)}% of orig +${amp.origNet}`;
+                : `${(amp.amplificationRatio * 100).toFixed(0)}% of ${baselineLabel}`;
             const branchText =
               typeof st.netBranches === 'number'
                 ? `, ${st.netBranches >= 0 ? '+' : ''}${st.netBranches} branches`
                 : '';
             const lines = [
               marker,
+              ...(failed ? [failureMarkers(comparison).trimEnd()] : []),
               failed
                 ? '### ⚠️ Review-Fix Bloat Gate: Refactor Recommended'
                 : '### ℹ️ Review-Fix Notice',
@@ -265,13 +746,32 @@ jobs:
               lines.push(
                 '',
                 '> **Action:** Stop stacking review patches. Cluster root causes and consider refactoring the state machine or module boundary.',
-                '> If a human reviewer confirms this growth is intentional, add the **`bloat-reviewed`** label to pass this gate.',
+                '> If a non-author human reviewer confirms this growth is intentional, they can add the **`bloat-reviewed`** label to pass this gate.',
+              );
+            }
+            if (process.env.SELF_BYPASS_REJECTED === 'true') {
+              lines.push(
+                '',
+                '> **Note:** A `bloat-reviewed` label applied by the PR author does not bypass this gate. Ask another reviewer to confirm and re-apply the label.',
               );
             }
 
             await upsertComment(lines.join('\n'));
-            if (failed) {
-              core.setFailed(
-                'Review-fix bloat thresholds exceeded. Refactor boundaries or add the `bloat-reviewed` label.',
-              );
-            }
+            recordComparison();
+
+      # The completed step name is read by later attempts through the Actions Jobs API.
+      - name: 'Bloat comparison v2 for PR #${{ github.event.pull_request.number }}: ${{ steps.enforce.outputs.comparison_record || ''NONE'' }}'
+        if: ${{ !cancelled() }}
+        run: 'true'
+
+      - name: Fail on refactor required
+        if: steps.enforce.outputs.comparison == 'REFACTOR_REQUIRED'
+        run: |
+          echo "::error::Review-fix bloat thresholds exceeded. Refactor boundaries or add the bloat-reviewed label."
+          exit 1
+
+      - name: Fail on unverified prior history
+        if: steps.enforce.outputs.history_unverified == 'true'
+        run: |
+          echo "::error::Unable to verify prior bloat gate history during an INCOMPLETE diff. Re-run after transient API issues clear or have a non-author reviewer add bloat-reviewed."
+          exit 1

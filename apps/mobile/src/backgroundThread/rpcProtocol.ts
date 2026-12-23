@@ -34,6 +34,12 @@ export type IBackgroundThreadServiceCallRequest = {
   sync: boolean;
 };
 
+export function isNotificationServiceMethod(
+  method: string | undefined,
+): boolean {
+  return method?.startsWith('serviceNotification.') === true;
+}
+
 export type IBackgroundThreadBridgeCallRequest = {
   type: 'bridge-call';
   payload: IJsBridgeMessagePayload;
@@ -365,6 +371,16 @@ export function buildSafeBackgroundThreadErrorData(
     error?: unknown;
   },
 ) {
+  if (
+    context?.request.type === 'service-call' &&
+    context.request.method === 'serviceHyperliquidExchange.updateLeverage' &&
+    data &&
+    typeof data === 'object' &&
+    'leverageUpdateNotApplied' in data &&
+    data.leverageUpdateNotApplied === true
+  ) {
+    return { leverageUpdateNotApplied: true };
+  }
   if (
     context?.request.type === 'service-call' &&
     context.request.method === 'serviceSend.signAndSendTransaction' &&

@@ -12,6 +12,7 @@ import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
 
 import { SpotlightScrollStateContext } from '../../../components/Spotlight/SpotlightScrollStateContext';
 
+import { beginHomeHeaderMotion } from './homeHeaderMotion';
 import { HomeNativePager } from './HomeNativePager.native';
 import { HOME_PAGE_CONTENT_MAX_WIDTH } from './homePageContentMaxWidth';
 
@@ -120,6 +121,12 @@ jest.mock(
     ),
 );
 jest.mock('./perpsChainTrace', () => ({ debugPerpsChain: jest.fn() }));
+jest.mock('../components/HistoryFilter', () => ({
+  HistoryFilterAppliedRow: () => null,
+  HistoryFilterBar: () => null,
+  HistoryFilterProvider: ({ children }: { children: React.ReactNode }) =>
+    children,
+}));
 jest.mock('react-native-pager-view', () => ({
   ScrollEdgeEffect: { Hard: 'hard', Soft: 'soft' },
   CollapsiblePagerView: ({
@@ -409,6 +416,48 @@ it('rejects stale header layouts for a different identity with the same numeric 
   expect(mockNativeEvents.headerHeight).toBe(300);
 });
 
+it('keeps the measured height when the variant changes during a header motion', () => {
+  let endMotion: (() => void) | undefined;
+  try {
+    const screen = render(
+      <HomeNativePager
+        {...headerTestProps}
+        headerHeightHint={292}
+        headerLayoutKey="banner"
+      />,
+    );
+    act(() => {
+      endMotion = beginHomeHeaderMotion();
+    });
+    // The last banner folds away and the pager follows the header.
+    act(() => mockNativeEvents.header?.props.onLayout(headerLayoutEvent(201)));
+    expect(mockNativeEvents.headerHeight).toBe(201);
+    // The variant changes as the fold ends; the settled header sends no
+    // layout, so the plain variant's fallback hint must not replace it.
+    screen.rerender(
+      <HomeNativePager
+        {...headerTestProps}
+        headerHeightHint={182}
+        headerLayoutKey="plain"
+      />,
+    );
+    expect(mockNativeEvents.headerHeight).toBe(201);
+    act(() => endMotion?.());
+    expect(mockNativeEvents.headerHeight).toBe(201);
+    // Outside a motion a new variant still starts from its hint.
+    screen.rerender(
+      <HomeNativePager
+        {...headerTestProps}
+        headerHeightHint={240}
+        headerLayoutKey="other"
+      />,
+    );
+    expect(mockNativeEvents.headerHeight).toBe(240);
+  } finally {
+    act(() => endMotion?.());
+  }
+});
+
 it('snapshots sticky layout before queued state updates read a pooled event', () => {
   render(<HomeNativePager {...headerTestProps} />);
   const onLayout = mockNativeEvents.stickyHeader?.props.onLayout;
@@ -681,6 +730,10 @@ it.each([
   },
 );
 
+// First-frame hint for the phone home header: this suite's safe-area top (24)
+// plus the one 56 header row.
+const INITIAL_FIXED_HEADER_HINT = 24 + 56;
+
 describe('HomePageView complete header authority', () => {
   let HomePage: typeof import('./HomePageView').HomePageView;
   let PageContentContainer: typeof import('@onekeyhq/components/src/layouts/Page/PageContentContainer').PageContentContainer;
@@ -735,6 +788,7 @@ describe('HomePageView complete header authority', () => {
       );
       const components = new Proxy(
         {
+          useTabContainerWidth: () => mockWindowDimensions.width,
           Stack: ({
             children,
             ...props
@@ -780,6 +834,7 @@ describe('HomePageView complete header authority', () => {
           }),
           useThemeName: () => 'light',
           useFocusedTab: () => 'spot',
+          useTabSceneWindow: () => mockWindowDimensions,
           useTabsScrollToTop: () => noop,
         },
         {
@@ -801,9 +856,6 @@ describe('HomePageView complete header authority', () => {
             locale,
             formatMessage: ({ id }: { id: string }) => id,
           }),
-        },
-        '@onekeyhq/kit/src/hooks/useTabContainerWidth': {
-          useTabContainerWidth: () => mockWindowDimensions.width,
         },
         '@onekeyhq/shared/src/config/presetNetworks': {
           getNetworksSupportBulkRevokeApproval: () => ({}),
@@ -968,7 +1020,6 @@ describe('HomePageView complete header authority', () => {
         '@onekeyhq/components',
         '@onekeyhq/components/src/composite/TabBar',
         '@onekeyhq/components/src/utils/scale',
-        '@onekeyhq/kit/src/hooks/useTabContainerWidth',
         '@onekeyhq/shared/src/config/presetNetworks',
         '@onekeyhq/shared/src/consts/dbConsts',
         '@onekeyhq/shared/src/eventBus/appEventBus',
@@ -1015,6 +1066,7 @@ describe('HomePageView complete header authority', () => {
         './HomeHeaderContainer',
         './HomeNativePager',
         '../components/HomeTokenListProvider/HomeTokenListProviderMirror',
+        '../components/HomeTradePanel',
         './homePageNoWalletContent',
         './homeTabFreeze',
         './NFTListContainer',
@@ -1486,7 +1538,7 @@ describe('HomePageView complete header authority', () => {
     );
     expect(
       screen.UNSAFE_getByType(HomeNativePager).props.topOverlayHeightHint,
-    ).toBe(162);
+    ).toBe(INITIAL_FIXED_HEADER_HINT);
     const oldHandler = mockNativeEvents.onScrollEdgeCapability;
     act(() => oldHandler?.({ nativeEvent: { available: true } }));
     expect(screen.UNSAFE_getByType(HomeNativePager).props.topEdgeActive).toBe(
@@ -1494,7 +1546,7 @@ describe('HomePageView complete header authority', () => {
     );
     expect(
       screen.UNSAFE_getByType(HomeNativePager).props.topOverlayHeightHint,
-    ).toBe(162);
+    ).toBe(INITIAL_FIXED_HEADER_HINT);
     walletBackedUp = false;
     screen.rerender(
       React.createElement(HomePage, {
@@ -1746,10 +1798,14 @@ describe('HomePageView complete header authority', () => {
     expect(mockNativeEvents.topOverlayHeightHint).toBe(152);
     locale = 'de-DE';
     rerenderParent(screen);
-    expect(mockNativeEvents.topOverlayHeightHint).toBe(92);
+    expect(mockNativeEvents.topOverlayHeightHint).toBe(
+      INITIAL_FIXED_HEADER_HINT,
+    );
     const currentMeasure = fixedMeasurements.at(-1)!;
     act(() => fixedMeasurements[0](0, 0, 400, 999));
-    expect(mockNativeEvents.topOverlayHeightHint).toBe(92);
+    expect(mockNativeEvents.topOverlayHeightHint).toBe(
+      INITIAL_FIXED_HEADER_HINT,
+    );
     act(() => currentMeasure(0, 0, 400, 172));
     expect(mockNativeEvents.topOverlayHeightHint).toBe(152);
     act(() => onFixedLayout?.(headerLayoutEvent(180.2)));
@@ -1797,7 +1853,9 @@ describe('HomePageView complete header authority', () => {
       );
       const measure = fixedMeasurements.at(-1)!;
       act(() => measure(0, 0, 1000, 999));
-      expect(mockNativeEvents.topOverlayHeightHint).toBe(162);
+      expect(mockNativeEvents.topOverlayHeightHint).toBe(
+        INITIAL_FIXED_HEADER_HINT,
+      );
       act(() => measure(0, 0, hostWidth, 190));
       expect(mockNativeEvents.topOverlayHeightHint).toBe(170);
 
@@ -1819,7 +1877,9 @@ describe('HomePageView complete header authority', () => {
         previousLayout?.(layoutEvent(hostWidth, 999));
         measure(0, 0, hostWidth, 999);
       });
-      expect(mockNativeEvents.topOverlayHeightHint).toBe(162);
+      expect(mockNativeEvents.topOverlayHeightHint).toBe(
+        INITIAL_FIXED_HEADER_HINT,
+      );
       expect([...cache.values()]).not.toContain(979);
       act(() => fixedMeasurements.at(-1)?.(0, 0, hostWidth, 210.2));
       expect(mockNativeEvents.topOverlayHeightHint).toBe(191);
@@ -1916,7 +1976,9 @@ describe('HomePageView complete header authority', () => {
       oldMeasure(0, 0, 400, 999);
     });
     expect(mockNativeEvents.headerHeight).toBe(292);
-    expect(mockNativeEvents.topOverlayHeightHint).toBe(92);
+    expect(mockNativeEvents.topOverlayHeightHint).toBe(
+      INITIAL_FIXED_HEADER_HINT,
+    );
     measureFull(310);
     accountId = 'test-account';
     rerenderParent(screen);

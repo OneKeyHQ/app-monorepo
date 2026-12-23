@@ -1,6 +1,6 @@
 import { useIntl } from 'react-intl';
 
-import { Alert, Empty } from '@onekeyhq/components';
+import { Empty, Notice } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -31,7 +31,7 @@ export function NetworkUnsupportedWarning({
       )}
     />
   ) : (
-    <Alert
+    <Notice
       type="warning"
       title={intl.formatMessage(
         { id: ETranslations.wallet_unsupported_network_title },
@@ -40,7 +40,6 @@ export function NetworkUnsupportedWarning({
       description={intl.formatMessage({
         id: ETranslations.wallet_unsupported_network_desc,
       })}
-      action={undefined}
     />
   );
 }

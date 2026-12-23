@@ -93,8 +93,62 @@ const toNativeNumber = (value: unknown): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-type IReactNativeBundleUpdateWithPrune = typeof ReactNativeBundleUpdate & {
+type IReactNativeBundleUpdateWithPrune = Omit<
+  typeof ReactNativeBundleUpdate,
+  'downloadBundle' | 'verifyBundle' | 'verifyBundleASC' | 'downloadBundleASC'
+> & {
   pruneStaleAppVersionBundles(): Promise<number>;
+  downloadBundle(params: {
+    downloadUrl: string;
+    latestVersion: string;
+    bundleVersion: string;
+    fileSize: number;
+    sha256: string;
+    diffDownloadUrl?: string;
+    diffFileSize?: number;
+    diffSha256?: string;
+    diffSignature?: string;
+  }): Promise<{
+    downloadUrl: string;
+    latestVersion: string;
+    bundleVersion: string;
+    sha256: string;
+    diffDownloadUrl?: string;
+    diffFileSize?: number;
+    diffSha256?: string;
+    diffSignature?: string;
+  }>;
+  verifyBundle(params: {
+    sha256: string;
+    latestVersion: string;
+    bundleVersion: string;
+    signature?: string;
+    diffSha256?: string;
+    diffSignature?: string;
+  }): Promise<void>;
+  verifyBundleASC(params: {
+    sha256: string;
+    latestVersion: string;
+    bundleVersion: string;
+    signature: string;
+    downloadUrl?: string;
+    fileSize?: number;
+    diffDownloadUrl?: string;
+    diffFileSize?: number;
+    diffSha256?: string;
+    diffSignature?: string;
+  }): Promise<void>;
+  downloadBundleASC(params: {
+    downloadUrl: string;
+    signature: string;
+    latestVersion: string;
+    bundleVersion: string;
+    sha256: string;
+    diffDownloadUrl?: string;
+    diffFileSize?: number;
+    diffSha256?: string;
+    diffSignature?: string;
+  }): Promise<void>;
 };
 
 const ReactNativeBundleUpdateWithPrune =
@@ -150,7 +204,10 @@ const downloadPackage: IDownloadPackage = async ({
 const downloadASC: IDownloadASC = async (params) => {
   const nativeDownloadUrl = toNativeString(params?.downloadUrl).trim();
   if (!nativeDownloadUrl) {
-    return;
+    throw createUpdateError({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'downloadASC',
+    });
   }
   await runUpdateOperation('downloadASC', () =>
     getReactNativeAppUpdate().downloadASC({
@@ -162,7 +219,10 @@ const downloadASC: IDownloadASC = async (params) => {
 const verifyASC: IVerifyASC = async (params) => {
   const nativeDownloadUrl = toNativeString(params?.downloadUrl).trim();
   if (!nativeDownloadUrl) {
-    return;
+    throw createUpdateError({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'verifyASC',
+    });
   }
   await runUpdateOperation('verifyASC', () =>
     getReactNativeAppUpdate().verifyASC({
@@ -187,7 +247,10 @@ const verifyNativeApk = async (
 const verifyPackage: IVerifyPackage = async (params) => {
   const nativeDownloadUrl = toNativeString(params?.downloadUrl).trim();
   if (!nativeDownloadUrl) {
-    return;
+    throw createUpdateError({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'verifyPackage',
+    });
   }
   await runUpdateOperation('verifyPackage', async () => {
     const nativeUpdate = getReactNativeAppUpdate();
@@ -206,15 +269,25 @@ const checkPackageAvailability: ICheckPackageAvailability = async () => ({
 const installPackage: IInstallPackage = async ({
   latestVersion,
   downloadUrl,
+  downloadedEvent,
 }) => {
   defaultLogger.update.app.log('install', latestVersion);
   const nativeLatestVersion = toNativeString(latestVersion).trim();
   if (!nativeLatestVersion) {
     return false;
   }
+  const nativeDownloadUrl = toNativeString(
+    downloadedEvent?.downloadUrl ?? downloadUrl,
+  ).trim();
+  if (!nativeDownloadUrl) {
+    throw createUpdateError({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'install',
+    });
+  }
   await runUpdateOperation('install', async () => {
     const nativeUpdate = getReactNativeAppUpdate();
-    const fileParams = { downloadUrl: toNativeString(downloadUrl) };
+    const fileParams = { downloadUrl: nativeDownloadUrl };
     await verifyNativeApk(nativeUpdate, fileParams);
     await nativeUpdate.installAPK(fileParams);
   });
@@ -301,8 +374,28 @@ export const AppUpdate: IAppUpdate = {
 
 let bundleInstallPromise: Promise<void> | undefined;
 let bundleInstallTarget: string | undefined;
+let bundleInstallSettled = false;
 let bundleRestartPromise: Promise<void> | undefined;
 let bundleRestartFailed = false;
+
+function clearCompletedBundleInstallLock() {
+  // Keep an actively running native install serialized until it settles;
+  // only invalidate a completed lock so cleanup clears stale targets across
+  // the RN main/bg split-runtime boundary.
+  if (bundleInstallPromise && !bundleInstallSettled) {
+    return;
+  }
+  bundleInstallPromise = undefined;
+  bundleInstallTarget = undefined;
+  bundleInstallSettled = false;
+  bundleRestartPromise = undefined;
+  bundleRestartFailed = false;
+}
+
+appEventBus.on(
+  EAppEventBusNames.BundleUpdateInstallLockReset,
+  clearCompletedBundleInstallLock,
+);
 
 const restartBundle = async (reason: string) => {
   await new Promise<void>((resolve) => {
@@ -321,6 +414,7 @@ const restartBundle = async (reason: string) => {
 export function resetBundleInstallLockForTest() {
   bundleInstallPromise = undefined;
   bundleInstallTarget = undefined;
+  bundleInstallSettled = false;
   bundleRestartPromise = undefined;
   bundleRestartFailed = false;
 }
@@ -328,47 +422,107 @@ export function resetBundleInstallLockForTest() {
 export const BundleUpdate: IBundleUpdate = {
   downloadBundle: async (params) => {
     const result = await runUpdateOperation('download', () =>
-      ReactNativeBundleUpdate.downloadBundle({
+      ReactNativeBundleUpdateWithPrune.downloadBundle({
         downloadUrl: toNativeString(params.downloadUrl),
         latestVersion: toNativeString(params.latestVersion),
         bundleVersion: toNativeString(params.bundleVersion),
         fileSize: toNativeNumber(params.fileSize),
         sha256: toNativeString(params.sha256),
+        ...(params.diffDownloadUrl
+          ? { diffDownloadUrl: toNativeString(params.diffDownloadUrl) }
+          : null),
+        ...(typeof params.diffFileSize === 'number' &&
+        Number.isFinite(params.diffFileSize)
+          ? { diffFileSize: params.diffFileSize }
+          : null),
+        ...(params.diffSha256
+          ? { diffSha256: toNativeString(params.diffSha256) }
+          : null),
+        ...(params.diffSignature
+          ? { diffSignature: toNativeString(params.diffSignature) }
+          : null),
       }),
     );
     return {
       downloadUrl: result.downloadUrl,
       latestVersion: result.latestVersion,
       bundleVersion: result.bundleVersion,
+      fileSize: params.fileSize,
       sha256: result.sha256,
       signature: params.signature,
+      diffDownloadUrl: result.diffDownloadUrl,
+      diffFileSize: result.diffFileSize,
+      diffSha256: result.diffSha256,
+      diffSignature: result.diffSignature,
     };
   },
   verifyBundle: (params) =>
     runUpdateOperation('verifyPackage', () =>
-      ReactNativeBundleUpdate.verifyBundle({
+      ReactNativeBundleUpdateWithPrune.verifyBundle({
         sha256: toNativeString(params?.sha256),
         latestVersion: toNativeString(params?.latestVersion),
         bundleVersion: toNativeString(params?.bundleVersion),
+        ...(params?.signature
+          ? { signature: toNativeString(params.signature) }
+          : null),
+        ...(params?.diffSha256
+          ? { diffSha256: toNativeString(params.diffSha256) }
+          : null),
+        ...(params?.diffSignature
+          ? { diffSignature: toNativeString(params.diffSignature) }
+          : null),
       }),
     ),
   verifyBundleASC: (params) =>
     runUpdateOperation('verifyASC', () =>
-      ReactNativeBundleUpdate.verifyBundleASC({
+      ReactNativeBundleUpdateWithPrune.verifyBundleASC({
         sha256: toNativeString(params?.sha256),
         latestVersion: toNativeString(params?.latestVersion),
         bundleVersion: toNativeString(params?.bundleVersion),
         signature: toNativeString(params?.signature),
+        ...(params?.downloadUrl
+          ? { downloadUrl: toNativeString(params.downloadUrl) }
+          : null),
+        ...(typeof params?.fileSize === 'number' &&
+        Number.isFinite(params.fileSize)
+          ? { fileSize: params.fileSize }
+          : null),
+        ...(params?.diffDownloadUrl
+          ? { diffDownloadUrl: toNativeString(params.diffDownloadUrl) }
+          : null),
+        ...(typeof params?.diffFileSize === 'number' &&
+        Number.isFinite(params.diffFileSize)
+          ? { diffFileSize: params.diffFileSize }
+          : null),
+        ...(params?.diffSha256
+          ? { diffSha256: toNativeString(params.diffSha256) }
+          : null),
+        ...(params?.diffSignature
+          ? { diffSignature: toNativeString(params.diffSignature) }
+          : null),
       }),
     ),
   downloadBundleASC: (params) =>
     runUpdateOperation('downloadASC', () =>
-      ReactNativeBundleUpdate.downloadBundleASC({
+      ReactNativeBundleUpdateWithPrune.downloadBundleASC({
         downloadUrl: toNativeString(params?.downloadUrl),
         signature: toNativeString(params?.signature),
         latestVersion: toNativeString(params?.latestVersion),
         bundleVersion: toNativeString(params?.bundleVersion),
         sha256: toNativeString(params?.sha256),
+        ...(params?.diffDownloadUrl
+          ? { diffDownloadUrl: toNativeString(params.diffDownloadUrl) }
+          : null),
+        ...(typeof params?.diffFileSize === 'number' &&
+        Number.isFinite(params.diffFileSize)
+          ? { diffFileSize: params.diffFileSize }
+          : null),
+        ...(params?.diffSha256
+          ? { diffSha256: toNativeString(params.diffSha256) }
+          : null),
+        ...(params?.diffSignature
+          ? { diffSignature: toNativeString(params.diffSignature) }
+          : null),
       }),
     ),
   installBundle: (params) => {
@@ -385,6 +539,7 @@ export const BundleUpdate: IBundleUpdate = {
     bundleRestartFailed = false;
     if (!bundleInstallPromise) {
       bundleInstallTarget = target;
+      bundleInstallSettled = false;
       bundleInstallPromise = (async () => {
         await runUpdateOperation('install', () =>
           ReactNativeBundleUpdate.installBundle({
@@ -393,9 +548,11 @@ export const BundleUpdate: IBundleUpdate = {
             signature: toNativeString(params?.signature),
           }),
         );
+        bundleInstallSettled = true;
       })().catch((error: unknown) => {
         bundleInstallPromise = undefined;
         bundleInstallTarget = undefined;
+        bundleInstallSettled = false;
         throw error;
       });
     }
@@ -405,6 +562,8 @@ export const BundleUpdate: IBundleUpdate = {
         bundleRestartPromise = (async () => {
           defaultLogger.app.appUpdate.restartRNApp();
           await restartBundle('ota.installBundle');
+          // If restart resolved without terminating the JS runtime, allow retries.
+          bundleRestartPromise = undefined;
         })().catch(() => {
           bundleRestartPromise = undefined;
           bundleRestartFailed = true;
@@ -420,26 +579,40 @@ export const BundleUpdate: IBundleUpdate = {
       // Do not await restart: it can terminate this runtime without resolving.
     });
   },
-  clearBundle: () =>
-    runUpdateOperation('cleanup', () => ReactNativeBundleUpdate.clearBundle()),
-  clearDownload: () =>
-    runUpdateOperation('cleanup', () =>
+  clearBundle: async () => {
+    await runUpdateOperation('cleanup', () =>
+      ReactNativeBundleUpdate.clearBundle(),
+    );
+    clearCompletedBundleInstallLock();
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
+  },
+  clearDownload: async () => {
+    await runUpdateOperation('cleanup', () =>
       ReactNativeBundleUpdate.clearDownload(),
-    ),
+    );
+    clearCompletedBundleInstallLock();
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
+  },
   resetToBuiltInBundle: async () => {
     await runUpdateOperation('cleanup', () =>
       ReactNativeBundleUpdate.resetToBuiltInBundle(),
     );
+    clearCompletedBundleInstallLock();
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
   },
   restart: () => restartBundle('ota.restart'),
   isSkipGpgVerificationAllowed: () =>
     Promise.resolve(ReactNativeBundleUpdate.isSkipGpgVerificationAllowed()),
   pruneStaleAppVersionBundles: () =>
     ReactNativeBundleUpdateWithPrune.pruneStaleAppVersionBundles(),
-  clearAllJSBundleData: () =>
-    runUpdateOperation('cleanup', () =>
+  clearAllJSBundleData: async () => {
+    const result = await runUpdateOperation('cleanup', () =>
       ReactNativeBundleUpdate.clearAllJSBundleData(),
-    ),
+    );
+    clearCompletedBundleInstallLock();
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
+    return result;
+  },
   testVerification: () => ReactNativeBundleUpdate.testVerification(),
   testSkipVerification: () => ReactNativeBundleUpdate.testSkipVerification(),
   testDeleteJsBundle: (appVersion, bundleVersion) =>

@@ -16,6 +16,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
+  EModalAddressBookRoutes,
   EModalRoutes,
   ESettingsTabNames,
   ETabDeveloperRoutes,
@@ -47,6 +48,10 @@ const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
 jest.mock('react-native', () => ({
+  Dimensions: {
+    get: () => mockWindowDimensions,
+    addEventListener: () => ({ remove: jest.fn() }),
+  },
   Keyboard: { dismiss: jest.fn() },
   StyleSheet: { hairlineWidth: 1 },
   useWindowDimensions: () => mockWindowDimensions,
@@ -316,7 +321,6 @@ jest.mock('./CustomElement', () => {
         'MenuBarTrayListItem',
         'ResetAppListItem',
         'ResetPinListItem',
-        'SplitViewListItem',
         'ThemeListItem',
         'TravelModeListItem',
         'UseGasAccountByDefaultListItem',
@@ -670,3 +674,18 @@ it.each([
     expect(result.current.isMobileLayout).toBe(!sidebar);
   },
 );
+
+describe('Address book entry in universal search', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockTravelMode = false;
+  });
+
+  it('names its page inside Settings, so search can open it there', () => {
+    const { result } = renderHook(() => useSettingsConfig());
+    const entry = result.current
+      .flatMap((category) => category?.configs.flat() ?? [])
+      .find((item) => item?.id === 'address-book');
+    expect(entry?.settingRoute).toBe(EModalAddressBookRoutes.ListItemModal);
+  });
+});

@@ -70,8 +70,6 @@ import {
   ESettingsTabNames,
   ETabDeveloperRoutes,
 } from '@onekeyhq/shared/src/routes';
-import { EModalAddressRiskCheckRoutes } from '@onekeyhq/shared/src/routes/addressRiskCheck';
-import { EModalBulkCopyAddressesRoutes } from '@onekeyhq/shared/src/routes/bulkCopyAddresses';
 import {
   EActionCenterPages,
   EFullScreenPushRoutes,
@@ -81,9 +79,7 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
-import { EPrimeFreeTrialPendingActionType } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import { useOnLock } from '../../hooks/useOnLock';
@@ -99,6 +95,7 @@ import { useFirmwareUpdateDetectStatus } from '../../views/FirmwareUpdate/hooks/
 import { WalletXfpStatusReminder } from '../../views/Home/components/WalletXfpStatusReminder/WalletXfpStatusReminder';
 import { usePrimeAvailable } from '../../views/Prime/hooks/usePrimeAvailable';
 import { usePrimeFeatureAccess } from '../../views/Prime/hooks/usePrimeFeatureAccess';
+import { usePrimeToolNavigation } from '../../views/Prime/hooks/usePrimeToolNavigation';
 import useScanQrCodeLazy from '../../views/ScanQrCode/hooks/useScanQrCodeLazy';
 import { logSettingCategoryOpened } from '../../views/Setting/pages/Tab/settingsAnalytics';
 import { AccountSelectorProviderMirror } from '../AccountSelector/AccountSelectorProvider';
@@ -136,7 +133,7 @@ const LazyPrimeUserBadge = lazy(async () => {
   return { default: PrimeUserBadge };
 });
 
-function MoreActionProvider({ children }: PropsWithChildren) {
+export function MoreActionProvider({ children }: PropsWithChildren) {
   return (
     <AccountSelectorProviderMirror
       enabledNum={[0]}
@@ -673,7 +670,7 @@ function MoreActionContentGridItem({
                 <Stack
                   px="$1"
                   borderRadius="$full"
-                  bg="$bgCriticalStrong"
+                  bg="$bgCriticalEmphasis"
                   minWidth="$4"
                   height="$4"
                   alignItems="center"
@@ -932,7 +929,7 @@ function MoreActionOneKeyId() {
   );
 }
 
-const useIsShowRedDot = () => {
+export const useIsShowRedDot = () => {
   const isHorizontal = useIsWebHorizontalLayout();
   const [{ firstTimeGuideOpened, badge: notificationBadges }] =
     useNotificationsAtom();
@@ -975,11 +972,18 @@ const useIsShowWalletXfpStatus = () => {
   );
 };
 
+// The phone home avatar no longer reads the update dot; this keeps the silent
+// wallet-metadata repair that dot used to start, and says whether a hardware
+// wallet still needs its legacy data updated by the user.
+export function useWalletMetaSilentRepair() {
+  return !!useIsShowWalletXfpStatus();
+}
+
 // TODO: Handle potential duplicate update detection requests
 // This component may trigger multiple update checks simultaneously
 // Deduplicate or throttle API requests.
 // to prevent unnecessary API calls and improve performance
-const useIsShowAppUpdateDot = () => {
+export const useIsShowAppUpdateDot = () => {
   const appUpdateInfo = useAppUpdateInfo(true);
   const isAppNeedUpdate = appUpdateInfo.isNeedUpdate;
   const isShowAppUpdateUI = useMemo(() => {
@@ -1010,7 +1014,7 @@ const useIsShowAppUpdateDot = () => {
   );
 };
 
-function UpdateReminders() {
+export function UpdateReminders() {
   const isShowUpgradeComponents = useIsShowAppUpdateDot();
   return isShowUpgradeComponents ? (
     <YStack gap="$2">
@@ -1282,46 +1286,20 @@ const MoreActionWalletGrid = () => {
       ),
     [],
   );
-  const openBulkCopyAddressesModule = useCallback(async () => {
-    const networkId = networkUtils.toNetworkIdFallback({
-      networkId: network?.id,
-      allNetworkFallbackToBtc: true,
-    });
-
-    if (!networkId) return;
-
-    const access = await ensureFeatureAccess({
-      featureId: EPrimeFeatures.BulkCopyAddresses,
-      networkId: network?.id,
-      isContextValid: isSameActiveContext({
+  const { openBulkCopyAddresses, openAddressRiskCheck } =
+    usePrimeToolNavigation();
+  const openBulkCopyAddressesModule = useCallback(
+    () =>
+      openBulkCopyAddresses({
         walletId: wallet?.id,
         networkId: network?.id,
-      }),
-      extPopup: {
-        mode: 'pendingAction',
-        action: {
-          type: EPrimeFreeTrialPendingActionType.BulkCopyAddresses,
+        isContextValid: isSameActiveContext({
           walletId: wallet?.id,
-          networkId,
-        },
-      },
-    });
-    if (!access.granted) return;
-
-    navigation.pushModal(EModalRoutes.BulkCopyAddressesModal, {
-      screen: EModalBulkCopyAddressesRoutes.BulkCopyAddressesModal,
-      params: {
-        walletId: wallet?.id,
-        networkId,
-      },
-    });
-  }, [
-    network?.id,
-    ensureFeatureAccess,
-    isSameActiveContext,
-    navigation,
-    wallet?.id,
-  ]);
+          networkId: network?.id,
+        }),
+      }),
+    [isSameActiveContext, network?.id, openBulkCopyAddresses, wallet?.id],
+  );
 
   const openBulkSendModule = useCallback(async () => {
     if (!hasBulkSendAccess) {
@@ -1366,37 +1344,17 @@ const MoreActionWalletGrid = () => {
     hasBulkSendAccess,
   ]);
 
-  const openAddressRiskCheckModule = useCallback(async () => {
-    const access = await ensureFeatureAccess({
-      featureId: EPrimeFeatures.AddressRiskCheck,
-      networkId: network?.id,
-      loginOnly: true,
-      isContextValid: isSameActiveContext({
-        walletId: wallet?.id,
+  const openAddressRiskCheckModule = useCallback(
+    () =>
+      openAddressRiskCheck({
         networkId: network?.id,
-      }),
-      extPopup: {
-        mode: 'pendingAction',
-        action: {
-          type: EPrimeFreeTrialPendingActionType.AddressRiskCheck,
+        isContextValid: isSameActiveContext({
+          walletId: wallet?.id,
           networkId: network?.id,
-        },
-      },
-    });
-    if (!access.granted) {
-      return;
-    }
-    navigation.pushModal(EModalRoutes.AddressRiskCheckModal, {
-      screen: EModalAddressRiskCheckRoutes.AddressRiskCheckInput,
-      params: { networkId: network?.id },
-    });
-  }, [
-    ensureFeatureAccess,
-    isSameActiveContext,
-    navigation,
-    network?.id,
-    wallet?.id,
-  ]);
+        }),
+      }),
+    [isSameActiveContext, network?.id, openAddressRiskCheck, wallet?.id],
+  );
 
   const items = useMemo(() => {
     return [
@@ -1597,6 +1555,13 @@ const MoreActionMoreGrid = () => {
         disabled: isReferralEntryPending,
         isLoading: isReferralEntryLoading,
       },
+      {
+        title: intl.formatMessage({ id: ETranslations.subsidy_center__title }),
+        icon: 'FlashOutline' as const,
+        testID: 'more-action-subsidy-center' as const,
+        onPress: handleSubsidyCenter,
+        trackID: 'wallet-subsidy-center',
+      },
       ...(showReviewControlledFeatures
         ? [
             {
@@ -1607,13 +1572,6 @@ const MoreActionMoreGrid = () => {
             },
           ]
         : []),
-      {
-        title: intl.formatMessage({ id: ETranslations.subsidy_center__title }),
-        icon: 'FlashOutline' as const,
-        testID: 'more-action-subsidy-center' as const,
-        onPress: handleSubsidyCenter,
-        trackID: 'wallet-subsidy-center',
-      },
       ...(showDevModeEntryInMoreMenu
         ? [
             {
@@ -1719,8 +1677,10 @@ function MoreActionDevice() {
       void refreshHwQrWalletList({ alwaysSetState: true });
     };
     appEventBus.on(EAppEventBusNames.WalletUpdate, refreshWallets);
+    appEventBus.on(EAppEventBusNames.WalletRemove, refreshWallets);
     return () => {
       appEventBus.off(EAppEventBusNames.WalletUpdate, refreshWallets);
+      appEventBus.off(EAppEventBusNames.WalletRemove, refreshWallets);
     };
   }, [refreshHwQrWalletList]);
 
@@ -1916,12 +1876,8 @@ const NAVIGATION_ACTION_TYPES = new Set([
   'REPLACE',
   'JUMP_TO',
 ]);
-function MoreActionContent({
-  containerStyle,
-}: {
-  containerStyle?: IYStackProps;
-}) {
-  const isDesktopMode = useIsDesktopModeUIInTabPages();
+// A menu in a popover closes as soon as the app navigates.
+export function useClosePopoverOnNavigate() {
   const { closePopover } = usePopoverContext();
 
   useEffect(() => {
@@ -1937,6 +1893,15 @@ function MoreActionContent({
       unsubscribe?.();
     };
   }, [closePopover]);
+}
+
+function MoreActionContent({
+  containerStyle,
+}: {
+  containerStyle?: IYStackProps;
+}) {
+  const isDesktopMode = useIsDesktopModeUIInTabPages();
+  useClosePopoverOnNavigate();
   return (
     <MoreActionProvider>
       <YStack
@@ -2127,14 +2092,20 @@ function MoreActionButtonCmp() {
   );
 }
 
+// Firmware update detection rides on the More button; the native profile
+// avatar that replaces it on the phone wallet home mounts it instead.
+export function HomeFirmwareUpdateDetectHost() {
+  return platformEnv.isWebDappMode ? null : (
+    <Suspense fallback={null}>
+      <LazyHomeFirmwareUpdateDetect />
+    </Suspense>
+  );
+}
+
 export function MoreActionButton() {
   return (
     <MoreActionProvider>
-      {platformEnv.isWebDappMode ? null : (
-        <Suspense fallback={null}>
-          <LazyHomeFirmwareUpdateDetect />
-        </Suspense>
-      )}
+      <HomeFirmwareUpdateDetectHost />
       <MoreActionButtonCmp />
     </MoreActionProvider>
   );

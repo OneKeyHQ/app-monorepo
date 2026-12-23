@@ -10,8 +10,8 @@ import type { IDApp } from './discovery';
 import type { IMarketSearchV2Token, IMarketToken } from './market';
 import type { IAccountToken, ITokenFiat } from './token';
 import type {
-  EModalSettingRoutes,
   ESettingsTabNames,
+  ISettingsPageRoute,
 } from '../src/routes/setting';
 
 export enum EUniversalSearchType {
@@ -24,6 +24,7 @@ export enum EUniversalSearchType {
   Perp = 'Perp',
   Settings = 'Settings',
   HelpCenter = 'HelpCenter',
+  CustomerSupport = 'CustomerSupport',
 }
 
 export enum EUniversalSearchSource {
@@ -137,7 +138,7 @@ export type IUniversalSearchSettings = {
     sectionTitle: string;
     sectionIcon: string;
     keywords?: string[];
-    settingRoute?: EModalSettingRoutes;
+    settingRoute?: ISettingsPageRoute;
     /** Settings sidebar tab hosting this item on tab-navigator layouts. */
     settingsTab?: ESettingsTabNames;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -157,6 +158,13 @@ export type IUniversalSearchHelpCenter = {
   payload: IUniversalSearchHelpCenterArticle;
 };
 
+export type IUniversalSearchCustomerSupport = {
+  type: EUniversalSearchType.CustomerSupport;
+  payload: {
+    title: string;
+  };
+};
+
 export type IUniversalSearchResultItem =
   | IUniversalSearchAddress
   | IUniversalSearchMarketToken
@@ -166,7 +174,8 @@ export type IUniversalSearchResultItem =
   | IUniversalSearchDapp
   | IUniversalSearchPerp
   | IUniversalSearchSettings
-  | IUniversalSearchHelpCenter;
+  | IUniversalSearchHelpCenter
+  | IUniversalSearchCustomerSupport;
 
 export type IUniversalSearchMarketTokenResult = {
   items: IUniversalSearchMarketToken[];

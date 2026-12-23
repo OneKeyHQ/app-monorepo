@@ -2,7 +2,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { Suspense, lazy, useCallback, useEffect, useRef } from 'react';
 
-import { CommonActions, StackActions } from '@react-navigation/native';
 import { debounce, isEqual, noop } from 'lodash';
 import pRetry from 'p-retry';
 import { useIntl } from 'react-intl';
@@ -16,7 +15,6 @@ import {
   getFormInstances,
   rootNavigationRef,
   useShortcuts,
-  useSplitSubView,
   willTabFocusTransition,
 } from '@onekeyhq/components';
 import { getLastBrowserRoute } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/lastBrowserRoute';
@@ -59,7 +57,6 @@ import {
 } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
 import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
 import nativeNetworkThrottle from '@onekeyhq/shared/src/modules/NetworkThrottle';
-import { electronUpdateListeners } from '@onekeyhq/shared/src/modules3rdParty/auto-update/electronUpdateListeners';
 import performance from '@onekeyhq/shared/src/performance';
 import {
   createDistinctChangeCounter,
@@ -78,7 +75,6 @@ import {
   EOnboardingV2Routes,
   ETabDeveloperRoutes,
   ETabEarnRoutes,
-  ETabMarketRoutes,
   ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -98,7 +94,6 @@ import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../components/AccountSelector/AccountSelectorProvider';
 import { AppUpdateForeground } from '../components/AppUpdate';
 import { useDesktopUpdateMenu } from '../components/AppUpdate/useDesktopUpdateMenu';
-import { SplitViewPrompt } from '../components/SplitViewPrompt';
 import useAppNavigation from '../hooks/useAppNavigation';
 import { useHandleAppStateActive } from '../hooks/useHandleAppStateActive';
 import { useOnLock } from '../hooks/useOnLock';
@@ -653,13 +648,6 @@ export const useCheckUpdateOnDesktop =
   platformEnv.isDesktop && !platformEnv.isDesktopStore
     ? () => {
         useEffect(() => {
-          const subscription = electronUpdateListeners.onDownloadedFileEvent?.(
-            (downloadUrl) => {
-              void backgroundApiProxy.serviceAppUpdate.updateDownloadUrl(
-                downloadUrl,
-              );
-            },
-          );
           setTimeout(async () => {
             const updateInfo =
               await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
@@ -684,31 +672,9 @@ export const useCheckUpdateOnDesktop =
               void backgroundApiProxy.serviceAppUpdate.resetToManualInstall();
             }
           }, 0);
-          return () => {
-            subscription?.();
-          };
         }, []);
       }
     : noop;
-
-export const useClearStorageOnExtension = platformEnv.isExtension
-  ? () => {
-      useEffect(() => {
-        appEventBus.on(EAppEventBusNames.ClearStorageOnExtension, () => {
-          try {
-            globalThis.localStorage.clear();
-          } catch {
-            console.error('window.localStorage.clear() error');
-          }
-          try {
-            globalThis.sessionStorage.clear();
-          } catch {
-            console.error('window.sessionStorage.clear() error');
-          }
-        });
-      }, []);
-    }
-  : noop;
 
 export const useRemindDevelopmentBuildExtension =
   platformEnv.isExtensionDevelopmentBuild
@@ -738,85 +704,6 @@ export const useRemindDevelopmentBuildExtension =
         }, []);
       }
     : noop;
-
-export const useTabletDetailView = () => {
-  const isTabletDetailView = useSplitSubView();
-  const appNavigation = useAppNavigation();
-  useEffect(() => {
-    if (isTabletDetailView) {
-      const onSwitchTabBar = (event: { route: ETabRoutes }) => {
-        appNavigation.switchTab(event.route);
-      };
-      const onPushPageInTabletDetailView = (event: any) => {
-        setTimeout(() => {
-          appNavigation.push(...event);
-        }, 10);
-      };
-      const onPushModalPageInTabletDetailView = (event: {
-        route: EModalRoutes;
-        params: any;
-      }) => {
-        setTimeout(() => {
-          appNavigation.pushModal(event.route, event.params);
-        }, 10);
-      };
-      const onCleanTokenDetailInTabletDetailView = () => {
-        appNavigation.dispatch((state) => {
-          // Filter out only token detail pages, keep others (like banner list)
-          const filteredRoutes = state.routes.filter(
-            (route) =>
-              route.name !== ETabMarketRoutes.MarketDetailV2 &&
-              route.name !== ETabMarketRoutes.MarketNativeDetail,
-          );
-
-          // If no token detail routes were removed, do nothing
-          if (filteredRoutes.length === state.routes.length) {
-            return StackActions.pop(0);
-          }
-
-          // If all routes would be removed, clear all
-          if (filteredRoutes.length === 0) {
-            return StackActions.pop(state.routes.length);
-          }
-
-          return CommonActions.reset({
-            ...state,
-            routes: filteredRoutes,
-            index: filteredRoutes.length - 1,
-          });
-        });
-      };
-      appEventBus.on(EAppEventBusNames.SwitchTabBar, onSwitchTabBar);
-      appEventBus.on(
-        EAppEventBusNames.PushPageInTabletDetailView,
-        onPushPageInTabletDetailView,
-      );
-      appEventBus.on(
-        EAppEventBusNames.PushModalPageInTabletDetailView,
-        onPushModalPageInTabletDetailView,
-      );
-      appEventBus.on(
-        EAppEventBusNames.CleanTokenDetailInTabletDetailView,
-        onCleanTokenDetailInTabletDetailView,
-      );
-      return () => {
-        appEventBus.off(EAppEventBusNames.SwitchTabBar, onSwitchTabBar);
-        appEventBus.off(
-          EAppEventBusNames.PushPageInTabletDetailView,
-          onPushPageInTabletDetailView,
-        );
-        appEventBus.off(
-          EAppEventBusNames.PushModalPageInTabletDetailView,
-          onPushModalPageInTabletDetailView,
-        );
-        appEventBus.off(
-          EAppEventBusNames.CleanTokenDetailInTabletDetailView,
-          onCleanTokenDetailInTabletDetailView,
-        );
-      };
-    }
-  }, [appNavigation, isTabletDetailView]);
-};
 
 function TrayDataProviderInner() {
   useTrayDataProvider();
@@ -1130,9 +1017,7 @@ export function Bootstrap() {
       appEventBus.off(EAppEventBusNames.AppResetIsolating, isolate);
     };
   }, []);
-  useClearStorageOnExtension();
   useRemindDevelopmentBuildExtension();
-  useTabletDetailView();
   return (
     <>
       {/* Mount-once container for app-update side effects (first-launch
@@ -1142,7 +1027,6 @@ export function Bootstrap() {
       <AppUpdateForeground />
       <PrivacyChainForeground />
       <IntercomSessionSync />
-      <SplitViewPrompt />
       {LazyExtensionMarketTokenDetailHashNavigation ? (
         <Suspense fallback={null}>
           <LazyExtensionMarketTokenDetailHashNavigation />

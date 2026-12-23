@@ -63,6 +63,8 @@ jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
     isEvmNetwork: ({ networkId }: { networkId: string }) =>
       networkId.startsWith('evm--'),
     isBTCNetwork: () => false,
+    isLightningNetworkByNetworkId: (networkId: string) =>
+      networkId === 'lightning--0',
   },
 }));
 
@@ -109,6 +111,8 @@ import {
   EServerInteractedStatus,
 } from '@onekeyhq/shared/types/address';
 import type { IServerAccountBadgeResp } from '@onekeyhq/shared/types/address';
+
+import { RECENT_RECIPIENTS_BUCKET_CAP } from '../dbs/simple/entity/SimpleDbEntityRecentRecipients';
 
 import ServiceAccountProfile from './ServiceAccountProfile';
 
@@ -197,6 +201,11 @@ function makeService({
       fetchTransferRecipients: jest.fn(async () => ({ data: [] })),
       getAccountsLocalHistoryTxs: jest.fn(async () => []),
     },
+    serviceSignatureConfirm: {
+      getRecentRecipients: jest.fn(
+        async (): Promise<{ address: string; updatedAt: number }[]> => [],
+      ),
+    },
     serviceSetting: {
       getIsEnableTransferAllowList: jest.fn(async () => false),
     },
@@ -217,6 +226,24 @@ const baseArgs = {
   enableAddressInteractionStatus: true,
   enableAddressContract: true,
 };
+
+it.each(['satoshi@example.com', 'lightning:lnurlp://example.com/pay'])(
+  'rejects %s before address validation and badge requests',
+  async (address) => {
+    const { service, backgroundApi, clientGet } = makeService();
+    await expect(
+      service.queryAddress({
+        ...baseArgs,
+        networkId: 'lightning--0',
+        address,
+      }),
+    ).resolves.toEqual({ input: address, validStatus: 'invalid' });
+    expect(
+      backgroundApi.serviceValidator.validateAddress,
+    ).not.toHaveBeenCalled();
+    expect(clientGet).not.toHaveBeenCalled();
+  },
+);
 
 describe('ServiceAccountProfile.queryAddress request overlap', () => {
   it('starts combined validation while local normalization is still pending', async () => {
@@ -403,6 +430,106 @@ describe('ServiceAccountProfile.queryAddress request overlap', () => {
 
     expect(clientGet).not.toHaveBeenCalled();
   });
+});
+
+// The badges API answers UNKNOWN on chains the server does not index (OK-36177).
+describe('ServiceAccountProfile.queryAddress interaction from local recipients', () => {
+  async function queryStatus({
+    networkId = 'xrp--0',
+    interacted = EServerInteractedStatus.UNKNOWN,
+    recipients = [RECIPIENT],
+    recipientsError,
+  }: {
+    networkId?: string;
+    interacted?: EServerInteractedStatus;
+    recipients?: string[];
+    recipientsError?: Error;
+  } = {}) {
+    const { service, backgroundApi } = makeService({
+      badgesResp: { interacted },
+    });
+    const { getRecentRecipients } = backgroundApi.serviceSignatureConfirm;
+    if (recipientsError) {
+      getRecentRecipients.mockRejectedValue(recipientsError);
+    } else {
+      getRecentRecipients.mockResolvedValue(
+        recipients.map((address) => ({ address, updatedAt: 1 })),
+      );
+    }
+    const result = await service.queryAddress({
+      ...baseArgs,
+      networkId,
+      skipValidateAddress: true,
+    });
+    return { status: result.addressInteractionStatus, getRecentRecipients };
+  }
+
+  it('reports an address paid from this device as interacted', async () => {
+    const { status, getRecentRecipients } = await queryStatus();
+
+    expect(status).toBe(EAddressInteractionStatus.INTERACTED);
+    // Every stored recipient counts, not only the ones the Recent list shows.
+    expect(getRecentRecipients).toHaveBeenCalledWith({
+      accountId: ACCOUNT_ID,
+      networkId: 'xrp--0',
+      limit: RECENT_RECIPIENTS_BUCKET_CAP,
+    });
+  });
+
+  it.each([
+    ['was never paid', []],
+    ['differs only in case', [RECIPIENT.toLowerCase()]],
+  ])('stays unknown for an address that %s', async (_, recipients) => {
+    const { status } = await queryStatus({ recipients });
+
+    expect(status).toBe(EAddressInteractionStatus.UNKNOWN);
+  });
+
+  it('stays unknown when the local recipients cannot be read', async () => {
+    const { status } = await queryStatus({
+      recipientsError: new OneKeyLocalError('db unavailable'),
+    });
+
+    expect(status).toBe(EAddressInteractionStatus.UNKNOWN);
+  });
+
+  it.each([
+    [
+      'a first transfer on an indexed chain',
+      'tron--0x2b6653dc',
+      EServerInteractedStatus.FALSE,
+      EAddressInteractionStatus.NOT_INTERACTED,
+    ],
+    [
+      'a known recipient on an indexed chain',
+      'tron--0x2b6653dc',
+      EServerInteractedStatus.TRUE,
+      EAddressInteractionStatus.INTERACTED,
+    ],
+    [
+      'EVM, which has its own fallback',
+      'evm--1',
+      EServerInteractedStatus.UNKNOWN,
+      EAddressInteractionStatus.UNKNOWN,
+    ],
+    [
+      'Lightning, which has no address book',
+      'lightning--0',
+      EServerInteractedStatus.UNKNOWN,
+      EAddressInteractionStatus.UNKNOWN,
+    ],
+  ])(
+    'keeps the current answer for %s',
+    async (_, networkId, interacted, expected) => {
+      const { status, getRecentRecipients } = await queryStatus({
+        networkId,
+        interacted,
+      });
+
+      expect(status).toBe(expected);
+      expect(getRecentRecipients).not.toHaveBeenCalled();
+    },
+  );
 });
 
 // History reads back a private payment as the receiver it paid, not the address saved in the book.

@@ -123,7 +123,6 @@ export class MarketNavigationScene extends BaseScene {
     switchType?: string;
     displayHomePage: boolean;
     openUrl?: boolean;
-    showWebPage?: boolean;
   }) {
     return params;
   }

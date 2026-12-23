@@ -5,6 +5,7 @@ import { hexToBytes } from '@noble/hashes/utils';
 import { PolyfillCryptoProvider, SIV } from 'miscreant';
 
 import { decryptAsync } from '@onekeyhq/core/src/secret/encryptors/aes256';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 
@@ -26,6 +27,7 @@ export class SecretNetworkEncryption {
     const decryptedPrivateKey = await decryptAsync({
       password: params.password,
       data: bufferUtils.toBuffer(params.encryptedPrivateKeyHex, 'hex'),
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     return hkdf(
       sha256,

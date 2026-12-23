@@ -1,19 +1,107 @@
 import { EthereumWETH } from '@onekeyhq/shared/src/consts/addresses';
-import type { IEarnTokenItem } from '@onekeyhq/shared/types/staking';
+import type {
+  ICheckAmountAlert,
+  IEarnTokenItem,
+} from '@onekeyhq/shared/types/staking';
 
+import {
+  resolveEarnStakeRequestSymbol,
+  resolveEarnStakeType,
+  resolveWrappedStakeAsset,
+} from './stakeProtocolPolicy';
 import {
   buildBorrowTag,
   buildLocalTxStatusSyncId,
   createEarnActionScopeGuard,
+  getTypedAmountValue,
   normalizeEarnActionAmountScope,
   parseBorrowTag,
-  resolveEarnStakeRequestSymbol,
-  resolveEarnStakeType,
+  readEarnCheckAmountResponse,
   resolveSelectedStakeAsset,
   resolveStakeSubmissionConfirmation,
-  resolveWrappedStakeAsset,
   validateWrapStake,
 } from './utils';
+
+describe('getTypedAmountValue', () => {
+  it.each([
+    ['1.', '1'],
+    ['1.0', '1'],
+    ['1.50', '1.5'],
+    ['100.00', '100'],
+    ['0.0003', '0.0003'],
+    ['123456789.123456789123', '123456789.123456789123'],
+    ['0.', '0'],
+    ['0.000', '0'],
+    ['', ''],
+    ['.', ''],
+  ])('normalizes %s to %s without changing precision', (input, expected) => {
+    expect(getTypedAmountValue(input)).toBe(expected);
+  });
+});
+
+describe('readEarnCheckAmountResponse', () => {
+  const alert: ICheckAmountAlert = {
+    type: 'warning',
+    text: { text: 'Heads up' },
+  };
+
+  it.each([0, '0'])('passes the success code %p with its alerts', (code) => {
+    expect(
+      readEarnCheckAmountResponse({ code, message: '', data: { alerts: [] } }),
+    ).toEqual({ passed: true, alerts: [] });
+    expect(
+      readEarnCheckAmountResponse({ code, data: { alerts: [alert] } }),
+    ).toEqual({ passed: true, alerts: [alert] });
+  });
+
+  it('passes a success that carries no alerts', () => {
+    expect(readEarnCheckAmountResponse({ code: 0 })).toEqual({
+      passed: true,
+      alerts: [],
+    });
+    expect(readEarnCheckAmountResponse({ code: 0, data: null })).toEqual({
+      passed: true,
+      alerts: [],
+    });
+  });
+
+  // Number() reads every one of these as 0, which let them pass before
+  it.each([null, '', [], undefined, false, '0.0', ' 0', 1, '1'])(
+    'fails the code %p',
+    (code) => {
+      expect(
+        readEarnCheckAmountResponse({
+          code,
+          message: '',
+          data: { alerts: [] },
+        }),
+      ).toEqual({ passed: false, message: undefined });
+    },
+  );
+
+  it('keeps only a readable server reason', () => {
+    expect(
+      readEarnCheckAmountResponse({ code: 1, message: 'Minimum 0.1 ETH' }),
+    ).toEqual({ passed: false, message: 'Minimum 0.1 ETH' });
+    for (const message of ['', '   ', null, undefined, 42, { text: 'x' }]) {
+      expect(readEarnCheckAmountResponse({ code: 1, message })).toEqual({
+        passed: false,
+        message: undefined,
+      });
+    }
+  });
+
+  it('fails a success whose alerts are not a list', () => {
+    const malformed: unknown = JSON.parse(
+      '{"code":0,"data":{"alerts":"Heads up"}}',
+    );
+    expect(
+      readEarnCheckAmountResponse(
+        malformed as Parameters<typeof readEarnCheckAmountResponse>[0],
+      ),
+    ).toEqual({ passed: false });
+  });
+});
 
 describe('wrap stake validation', () => {
   it('accepts only a successful current validation', async () => {
@@ -96,7 +184,7 @@ describe('stake submission confirmation', () => {
       resolveStakeSubmissionConfirmation({
         deferredSetupQuote: true,
         isWrapStake: true,
-        isPendleProvider: false,
+        requiresCurrentQuote: false,
         shouldApprove: false,
         confirmation: cached,
         isCurrentConfirmation: false,
@@ -113,7 +201,7 @@ describe('stake submission confirmation', () => {
       resolveStakeSubmissionConfirmation({
         deferredSetupQuote: true,
         isWrapStake: false,
-        isPendleProvider: false,
+        requiresCurrentQuote: false,
         shouldApprove: true,
         confirmation: cached,
         isCurrentConfirmation: true,
@@ -137,13 +225,13 @@ describe('stake submission confirmation', () => {
     await expect(
       resolveStakeSubmissionConfirmation({
         ...options,
-        isPendleProvider: true,
+        requiresCurrentQuote: true,
       }),
     ).resolves.toBe(fresh);
     await expect(
       resolveStakeSubmissionConfirmation({
         ...options,
-        isPendleProvider: false,
+        requiresCurrentQuote: false,
       }),
     ).resolves.toBe(cached);
     expect(fetchConfirmation).toHaveBeenCalledTimes(1);

@@ -119,6 +119,7 @@ import {
   EDecodedTxDirection,
 } from '@onekeyhq/shared/types/tx';
 
+import { isWalletSecretSearchInput } from '../../utils/walletSecretSearchUtils';
 import { ESignedTxBroadcastStatus } from '../types';
 
 import { VaultContext } from './VaultContext';
@@ -407,6 +408,9 @@ export abstract class VaultBaseChainOnly extends VaultContext {
   async fetchTokenDetailsByApi(
     params: IFetchServerTokenDetailParams,
   ): Promise<IFetchServerTokenDetailResponse> {
+    if (isWalletSecretSearchInput(params.keywords)) {
+      return { data: { data: [] } };
+    }
     const client = await this.backgroundApi.serviceToken.getClient(
       EServiceEndpointEnum.Wallet,
     );
@@ -436,6 +440,14 @@ export abstract class VaultBaseChainOnly extends VaultContext {
   async fetchTokenDetailsByRpc(
     params: IFetchServerTokenDetailParams,
   ): Promise<IFetchServerTokenDetailResponse> {
+    throw new NotImplemented();
+  }
+
+  // What the account holds of the token an approval sets an allowance for, read from the token's own contract on chain, in
+  // the units the allowance is written in. Chains without that read have none.
+  async getTokenApproveBalanceOnChain(params: {
+    encodedTx: IEncodedTx;
+  }): Promise<string | undefined> {
     throw new NotImplemented();
   }
 
@@ -640,6 +652,17 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       : ESignedTxBroadcastStatus.Unknown;
   }
 
+  // Max recipients per OneToMany bulk send tx for this account. The vault
+  // setting is the chain-wide limit; a vault lowers it for what the signer
+  // of this account can take.
+  async getBulkSendMaxTransfersPerTx(_params: {
+    isNativeToken: boolean;
+    isSameAmount: boolean;
+  }): Promise<number | undefined> {
+    const { bulkSendMaxTransfersPerTx } = await this.getVaultSettings();
+    return bulkSendMaxTransfersPerTx;
+  }
+
   async buildBulkSendEncodedTxs(_params: {
     transfersInfo: ITransferInfo[];
   }): Promise<{
@@ -704,6 +727,10 @@ export abstract class VaultBase extends VaultBaseChainOnly {
   /**
    * Extension point for vault implementations to perform preparatory actions
    * before sending transactions, such as resource rental for Tron.
+   * Return an explicit outcome if an external effect occurred or a previous
+   * attempt may already have sent the transaction. Otherwise a successful
+   * result without preSendTx means no durable external effect was observed.
+   * A thrown error may have an unknown outcome.
    */
   async preActionsBeforeSending(
     params: IPreActionsBeforeSendingParams,
@@ -714,6 +741,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
           orderId?: string;
         };
         reviewQuoteExpiredBeforeSubmit?: boolean;
+        preActionsOutcome?: 'sideEffect' | 'unknown';
       }
     | undefined
   > {
@@ -1020,6 +1048,9 @@ export abstract class VaultBase extends VaultBaseChainOnly {
           : {}),
 
         nativeAmount: vaultSettings.isUtxo ? historyValue : undefined,
+        utxoNetAmount: vaultSettings.isUtxo
+          ? onChainHistoryTx.value
+          : undefined,
 
         extraInfo: await this.buildOnChainHistoryTxExtraInfo({
           onChainHistoryTx,
@@ -1230,6 +1261,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     from: string;
     to: string;
     transfers: IDecodedTxTransferInfo[];
+    directionAccountAddress?: string;
     data?: string;
     application?: {
       name: string;
@@ -1245,6 +1277,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       from,
       to,
       transfers,
+      directionAccountAddress,
       data,
       application,
       isInternalSwap,
@@ -1257,6 +1290,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       this.getAccountAddress(),
       this.getNetwork(),
     ]);
+    const effectiveDirectionAddress = directionAccountAddress ?? accountAddress;
 
     let sendNativeTokenAmountBN = new BigNumber(0);
 
@@ -1278,7 +1312,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
         buildTxActionDirection({
           from: transfer.from,
           to: transfer.to,
-          accountAddress,
+          accountAddress: effectiveDirectionAddress,
         }) === EDecodedTxDirection.OUT
       ) {
         assetTransfer.sends.push(transfer);

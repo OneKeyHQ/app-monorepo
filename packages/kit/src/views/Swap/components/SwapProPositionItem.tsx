@@ -11,6 +11,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { useTradingTabPress } from '@onekeyhq/kit/src/components/useTradingTabPress';
 import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import { displayOrUnavailable } from '@onekeyhq/shared/src/utils/tokenValueUtils';
 import type { IMarketAccountPortfolioPnl } from '@onekeyhq/shared/types/marketV2';
@@ -51,6 +52,8 @@ const SwapProPositionItem = ({
     }
   }, [disabled, onPress, token]);
 
+  const guardedPress = useTradingTabPress(handlePress);
+
   const pnlDisplay = useMemo(() => {
     if (!pnl?.isPnlSupported) return null;
     const unrealizedBN = new BigNumber(pnl.unrealizedPnlUsd);
@@ -88,7 +91,7 @@ const SwapProPositionItem = ({
       borderRadius="$3"
       borderCurve="continuous"
       userSelect="none"
-      onPress={handlePress}
+      onPress={guardedPress}
       {...(disabled && { opacity: 0.5 })}
       {...(!disabled && listItemPressStyle)}
       {...props}
@@ -103,6 +106,7 @@ const SwapProPositionItem = ({
         <Token
           size="md"
           tokenImageUri={token.logoURI}
+          symbol={token.symbol}
           networkImageUri={tokenNetworkImageUri}
         />
         <YStack

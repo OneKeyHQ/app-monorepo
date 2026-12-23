@@ -1,41 +1,41 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
 
-import { NativeList } from '@onekeyfe/react-native-native-list';
 import { useRoute } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
-import type {
-  IActionListItemProps,
-  IPageNavigationProp,
-} from '@onekeyhq/components';
+import type { IPageNavigationProp } from '@onekeyhq/components';
 import {
   ActionList,
-  Alert,
   Divider,
   Empty,
   ListView,
+  Notice,
   Page,
   SizableText,
-  Skeleton,
   Stack,
   Toast,
   XStack,
   YStack,
-  runAfterActionListClose,
+  isNativeTablet,
   useClipboard,
+  useIPadModalPageWidth,
   useMedia,
   useSafeAreaInsets,
-  useTheme,
 } from '@onekeyhq/components';
+import {
+  type IOverlayWidthClass,
+  getOverlayWidthClass,
+  useOverlayWidthClass,
+} from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -56,7 +56,6 @@ import {
   useSwapSelectTokenNetworkAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import { openTokenDetailsUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import { StockSourceLogo } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
 import { getSwapDisplayAmount } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import {
@@ -99,17 +98,23 @@ import {
 import useConfigurableChainSelector from '../../../ChainSelector/hooks/useChainSelector';
 import NetworkToggleGroup from '../../components/SwapNetworkToggleGroup';
 import SwapPopularTokenGroup from '../../components/SwapPopularTokenGroup';
+import { SwapTokenContractLookupSuggestions } from '../../components/SwapTokenContractLookupSuggestions';
 import {
   SwapTokenSelectorDesktop,
   buildSwapTokenSelectorAssetNetworks,
   getSwapTokenSelectorTokenKey,
+  removeImeCompositionSpaces,
 } from '../../components/SwapTokenSelectorDesktop';
-import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
-import { useSwapTokenRiskCheck } from '../../hooks/useSwapTokenRiskCheck';
+import { SwapTokenSelectListSkeleton } from '../../components/SwapTokenSelectorDesktop/SwapTokenSelectListSkeleton';
 import {
-  useSwapTokenList,
-  useSwapTokenSearchKeyword,
-} from '../../hooks/useSwapTokens';
+  SwapTokenSelectorNativeList,
+  createOpenContractAction,
+} from '../../components/SwapTokenSelectorDesktop/SwapTokenSelectorNativeList';
+import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
+import { useSwapSelectorAssetNetworks } from '../../hooks/useSwapSelectorAssetNetworks';
+import { useSwapTokenRiskCheck } from '../../hooks/useSwapTokenRiskCheck';
+import { useSwapTokenList } from '../../hooks/useSwapTokens';
+import { useSwapTokenSelectorSearch } from '../../hooks/useSwapTokenSelectorSearch';
 import { isSwapNetworkCacheReadyForBasicList } from '../../utils/swapNetworkCacheUtils';
 import {
   SWAP_STOCK_ANALYTICS_TOKEN_LIST_TYPE_STOCK,
@@ -120,32 +125,29 @@ import {
 import {
   getSwapTokenSelectorCacheEpoch,
   subscribeSwapTokenSelectorCache,
+  supportsSwapFullChainLists,
 } from '../../utils/swapTokenSelectorCacheUtils';
 import { SwapProviderMirror } from '../SwapProviderMirror';
 
-import {
-  SWAP_TOKEN_LIST_CONTENT_INSET,
-  buildSwapTokenNativeListSnapshot,
-} from './SwapTokenSelectModal.nativeList';
+import { SWAP_TOKEN_LIST_CONTENT_INSET } from './SwapTokenSelectModal.nativeList';
 import {
   buildSwapStockMetadataKey,
   buildSwapStockSelectableNetworks,
   buildSwapTokenSelectorDisableNetworks,
+  buildSwapTokenSelectorMoreNetworkIds,
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
+  isSwapFavoriteNetworksReady,
+  isSwapSelectorAssetSnapshotReady,
   isSwapStockMetadataPending,
   isSwapStockTokenSearchMatch,
   isSwapTokenSelectorFromNetworkBridgeOnly,
   normalizeSwapStockSelectableToken,
+  shouldShowSwapTokenSelectorNetworkColumn,
 } from './SwapTokenSelectModal.utils';
 
-import type {
-  ActionAnchorInvalidatedEvent,
-  NativeListRef,
-  NativeListTheme,
-  RowActionEvent,
-} from '@onekeyfe/react-native-native-list';
+import type { NativeListRef } from '@onekeyfe/react-native-native-list';
 import type { RouteProp } from '@react-navigation/core';
 import type { FlatList } from 'react-native';
 
@@ -177,31 +179,14 @@ const getRawSwapToken = (item: ISwapToken | IFuseResult<ISwapToken>) =>
     : (item as ISwapToken);
 
 const EMPTY_SWAP_TOKEN_LIST: (ISwapToken | IFuseResult<ISwapToken>)[] = [];
+// A menu entry is handed the way to close its menu; a row's star has none.
 const EMPTY_STOCK_METADATA_REQUEST: IStockMetadataRequest = {
   tokenAddressEntries: [],
   tokenKey: '',
 };
-const TOKEN_SELECTOR_LOADING_ROW_COUNT = 5;
-
-function createOpenContractAction({
-  networkId,
-  contractAddress,
-}: Pick<ISwapToken, 'networkId' | 'contractAddress'>): NonNullable<
-  IActionListItemProps['onPress']
-> {
-  const openContract = () =>
-    openTokenDetailsUrl({
-      networkId,
-      tokenAddress: contractAddress,
-      openInExternal: true,
-    });
-
-  if (platformEnv.isNative) {
-    return (close) =>
-      runAfterActionListClose(close, openContract, { waitForAnimation: false });
-  }
-  return openContract;
-}
+const SUPPORTS_DESKTOP_TOKEN_SELECTOR = Boolean(
+  platformEnv.isDesktop || platformEnv.isWeb || platformEnv.isExtension,
+);
 
 function buildStockMetadataRequest({
   excludedTokenKeys,
@@ -313,34 +298,19 @@ function useStockMetadata({
   };
 }
 
-function SwapTokenSelectListSkeletonItem() {
-  return (
-    <ListItem>
-      <Skeleton w="$10" h="$10" radius="round" />
-      <YStack>
-        <YStack py="$1">
-          <Skeleton h="$4" w="$32" />
-        </YStack>
-        <YStack py="$1">
-          <Skeleton h="$3" w="$24" />
-        </YStack>
-      </YStack>
-    </ListItem>
-  );
-}
-
-function SwapTokenSelectListSkeleton() {
-  return (
-    <>
-      {Array.from({ length: TOKEN_SELECTOR_LOADING_ROW_COUNT }).map(
-        (_, index) => (
-          <SwapTokenSelectListSkeletonItem
-            key={`swap-token-select-skeleton-${index}`}
-          />
-        ),
-      )}
-    </>
-  );
+// A page knows the width of its iPad sheet only inside Page.
+function SheetWidthClassReporter({
+  onChange,
+}: {
+  onChange: (widthClass: IOverlayWidthClass) => void;
+}) {
+  const width = useIPadModalPageWidth();
+  useLayoutEffect(() => {
+    if (width) {
+      onChange(getOverlayWidthClass(width));
+    }
+  }, [onChange, width]);
+  return null;
 }
 
 const SwapTokenSelectPage = ({
@@ -363,17 +333,6 @@ const SwapTokenSelectPage = ({
     ? route.params?.defaultNetworkId
     : undefined;
   const intl = useIntl();
-  const colors = useTheme();
-  const [searchInputValue, setSearchInputValue] = useState<string>('');
-  const {
-    searchKeyword,
-    setSearchKeyword,
-    requestedSearchKeyword,
-    searchRound,
-    isSearchKeywordSettling,
-  } = useSwapTokenSearchKeyword();
-  const [networkSearchInputValue, setNetworkSearchInputValue] =
-    useState<string>('');
   const [rawSwapNetworks] = useSwapNetworksAtom();
   const [swapNetworksIncludeAllNetworkBase] =
     useSwapNetworksIncludeAllNetworkAtom();
@@ -416,6 +375,7 @@ const SwapTokenSelectPage = ({
     selectToToken,
     syncNetworksSort,
     requestSelectedTokenBalanceRefresh,
+    swapLoadAllNetworkTokenList,
   } = useSwapActions().current;
   const [currentSelectNetwork, setCurrentSelectNetwork] =
     useSwapSelectTokenNetworkAtom();
@@ -451,55 +411,145 @@ const SwapTokenSelectPage = ({
     return undefined;
   }, [isSwapStockSelectTarget, showLpTokenFilterSwitch, showLpTokensOnly]);
   const { gtMd, md } = useMedia();
-  const useDesktopTokenSelector =
-    (platformEnv.isDesktop || platformEnv.isWeb || platformEnv.isExtension) &&
-    gtMd &&
-    !isSwapStockSelectTarget;
-  const desktopAddressInfo =
+  const windowWidthClass = useOverlayWidthClass();
+  const [sheetWidthClass, setSheetWidthClass] = useState<IOverlayWidthClass>();
+  const useDesktopTokenSelector = shouldShowSwapTokenSelectorNetworkColumn({
+    supportsDesktopSelector: SUPPORTS_DESKTOP_TOKEN_SELECTOR,
+    gtMd,
+    isTablet: isNativeTablet(),
+    isSwapStockSelectTarget,
+    sheetWidthClass,
+    windowWidthClass,
+  });
+  const {
+    input: searchInputValue,
+    setInput: setSearchInputValue,
+    searchKeyword,
+    setSearchKeyword,
+    requestedSearchKeyword,
+    searchRound,
+    isSearchKeywordSettling,
+    rowSearchKeyword,
+    showingFavorites: showFavoritesView,
+    leaveFavorites,
+    favorites,
+  } = useSwapTokenSelectorSearch(useDesktopTokenSelector);
+  const selectorAddressInfo =
     type === ESwapDirectionType.FROM ? swapFromAddressInfo : swapToAddressInfo;
-  const desktopIndexedAccountId =
-    desktopAddressInfo.accountInfo?.indexedAccount?.id;
-  const desktopOtherWalletTypeAccountId = !desktopIndexedAccountId
-    ? (desktopAddressInfo.accountInfo?.account?.id ??
-      desktopAddressInfo.accountInfo?.dbAccount?.id)
+  const selectorIndexedAccountId =
+    selectorAddressInfo.accountInfo?.indexedAccount?.id;
+  const selectorOtherWalletTypeAccountId = !selectorIndexedAccountId
+    ? (selectorAddressInfo.accountInfo?.account?.id ??
+      selectorAddressInfo.accountInfo?.dbAccount?.id)
     : undefined;
-  // The sidebar summarizes wallet holdings independently of the token filter.
-  const desktopAllNetworkTokenListCacheKey = useMemo(
+  // The network column and the compact "more networks" page summarize
+  // wallet holdings independently of the token filter.
+  const selectorAllNetworkTokenListCacheKey = useMemo(
     () =>
       buildSwapAllNetworkTokenListCacheKey({
         accountId:
-          desktopIndexedAccountId ??
-          desktopOtherWalletTypeAccountId ??
+          selectorIndexedAccountId ??
+          selectorOtherWalletTypeAccountId ??
           'noAccountId',
         lpToken: false,
         currency: settingsPersistAtom.currencyInfo.id,
         protocol: swapTypeSwitch,
       }),
     [
-      desktopIndexedAccountId,
-      desktopOtherWalletTypeAccountId,
+      selectorIndexedAccountId,
+      selectorOtherWalletTypeAccountId,
       settingsPersistAtom.currencyInfo.id,
       swapTypeSwitch,
     ],
   );
-  const desktopAllNetworkTokens =
-    swapAllNetworkTokenListMap[desktopAllNetworkTokenListCacheKey];
-  const desktopAllNetworkStatus =
-    swapAllNetworkTokenListStatus[desktopAllNetworkTokenListCacheKey];
-  const desktopAssetSnapshotReady =
-    desktopAllNetworkTokens !== undefined &&
-    (platformEnv.isExtension
-      ? desktopAllNetworkStatus?.dataReady === true
-      : desktopAllNetworkStatus?.dataReady !== false) &&
-    (desktopAllNetworkStatus
-      ? desktopAllNetworkStatus.identityVersion ===
-        tokenSelectorCacheEpoch.identity
-      : tokenSelectorCacheEpoch.identity === 0);
-  const desktopSessionScopeKey = `${desktopAllNetworkTokenListCacheKey}__${tokenSelectorCacheEpoch.identity}`;
-  const desktopAllNetworkTokenListReady = useMemo(
+  const selectorAllNetworkTokens =
+    swapAllNetworkTokenListMap[selectorAllNetworkTokenListCacheKey];
+  const selectorAllNetworkStatus =
+    swapAllNetworkTokenListStatus[selectorAllNetworkTokenListCacheKey];
+  const selectorAssetSnapshotReady = isSwapSelectorAssetSnapshotReady({
+    hasTokens: selectorAllNetworkTokens !== undefined,
+    status: selectorAllNetworkStatus,
+    identityVersion: tokenSelectorCacheEpoch.identity,
+  });
+  const desktopSessionScopeKey = `${selectorAllNetworkTokenListCacheKey}__${tokenSelectorCacheEpoch.identity}`;
+  const disableNetworks = useMemo(() => {
+    return buildSwapTokenSelectorDisableNetworks({
+      type,
+      swapTypeSwitch,
+      fromToken,
+      swapNetworksIncludeAllNetwork,
+    });
+  }, [fromToken, swapNetworksIncludeAllNetwork, swapTypeSwitch, type]);
+  // Favorites list only what this side can choose: a favorite on a network
+  // the side does not allow could not be selected.
+  const favoriteNetworks = useMemo(
+    () =>
+      swapAllSupportNetworks.filter(
+        (network) => !disableNetworks.includes(network.networkId),
+      ),
+    [disableNetworks, swapAllSupportNetworks],
+  );
+  const selectorNetworksReady = useMemo(
     () => isSwapNetworkCacheReadyForBasicList(rawSwapNetworks),
     [rawSwapNetworks],
   );
+  const favoriteNetworksReady = useMemo(
+    () =>
+      isSwapFavoriteNetworksReady({
+        networks: rawSwapNetworks,
+        swapTypeSwitch,
+      }),
+    [rawSwapNetworks, swapTypeSwitch],
+  );
+  const selectorAccountReady = Boolean(
+    selectorAddressInfo.isAddressInfoReady &&
+    selectorAddressInfo.accountInfo?.ready &&
+    (selectorIndexedAccountId || selectorOtherWalletTypeAccountId),
+  );
+  // Desktop, web and the wide extension already keep this snapshot loaded:
+  // the main page preloads it and every selector opening revalidates it.
+  const hasFullChainListLoader = supportsSwapFullChainLists(gtMd);
+  const allNetworkLoadScopeRef = useRef<string | undefined>(undefined);
+  // Elsewhere the holdings are only loaded while All Networks is selected.
+  // Load them once per opening so the "more networks" page can group networks
+  // like the desktop column, and again after a refresh event (e.g. a finished
+  // swap) or an account change. The action itself returns early while its
+  // snapshot is current.
+  useEffect(() => {
+    if (
+      hasFullChainListLoader ||
+      isSwapStockSelectTarget ||
+      swapTypeSwitch === ESwapTabSwitchType.STOCK ||
+      !selectorAccountReady ||
+      !selectorNetworksReady
+    ) {
+      return;
+    }
+    const loadScope = `${selectorAllNetworkTokenListCacheKey}__${tokenSelectorCacheEpoch.refresh}__${tokenSelectorCacheEpoch.identity}`;
+    if (allNetworkLoadScopeRef.current === loadScope) {
+      return;
+    }
+    allNetworkLoadScopeRef.current = loadScope;
+    void swapLoadAllNetworkTokenList(
+      selectorIndexedAccountId,
+      selectorOtherWalletTypeAccountId,
+      false,
+      settingsPersistAtom.currencyInfo.id,
+      { background: true },
+    ).catch(() => undefined);
+  }, [
+    hasFullChainListLoader,
+    isSwapStockSelectTarget,
+    selectorAccountReady,
+    selectorAllNetworkTokenListCacheKey,
+    selectorIndexedAccountId,
+    selectorNetworksReady,
+    selectorOtherWalletTypeAccountId,
+    settingsPersistAtom.currencyInfo.id,
+    swapLoadAllNetworkTokenList,
+    swapTypeSwitch,
+    tokenSelectorCacheEpoch,
+  ]);
   const fromTokenRef = useRef<ISwapToken | undefined>(fromToken);
   const toTokenRef = useRef<ISwapToken | undefined>(toToken);
   const hasUserSelectedNetworkRef = useRef(false);
@@ -556,7 +606,8 @@ const SwapTokenSelectPage = ({
       if (
         fromToken?.networkId &&
         (swapTypeSwitch === ESwapTabSwitchType.SWAP ||
-          swapTypeSwitch === ESwapTabSwitchType.LIMIT)
+          swapTypeSwitch === ESwapTabSwitchType.LIMIT ||
+          swapTypeSwitch === ESwapTabSwitchType.TWAP)
       ) {
         if (
           swapTypeSwitch === ESwapTabSwitchType.SWAP &&
@@ -579,22 +630,19 @@ const SwapTokenSelectPage = ({
   ]);
   const listViewRef = useRef<FlatList>(null);
   const nativeListRef = useRef<NativeListRef>(null);
-  const nativeMenuRef = useRef<
-    { token: string; close: () => void } | undefined
-  >(undefined);
+  const scrollTokenListToTop = useCallback(() => {
+    listViewRef.current?.scrollToOffset({ offset: 0, animated: false });
+    nativeListRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, []);
   const handleLpTokenFilterChange = useCallback(
     (value: boolean) => {
       setTokenSelectorFilter((prev) => ({
         ...prev,
         swapShowLpTokensOnly: value,
       }));
-      listViewRef.current?.scrollToOffset({
-        offset: 0,
-        animated: false,
-      });
-      nativeListRef.current?.scrollToOffset({ offset: 0, animated: false });
+      scrollTokenListToTop();
     },
-    [setTokenSelectorFilter],
+    [scrollTokenListToTop, setTokenSelectorFilter],
   );
 
   useEffect(() => {
@@ -676,17 +724,19 @@ const SwapTokenSelectPage = ({
         : undefined,
     [isSwapStockSelectTarget],
   );
-  const { fetchLoading, currentTokens, searchNetworkId } = useSwapTokenList(
-    type,
-    currentSelectNetwork?.networkId,
-    requestedSearchKeyword,
-    swapTypeSwitch,
-    requestLpToken,
-    searchAnalyticsOverride,
-    swapNetworksIncludeAllNetwork,
-    searchRound,
-    isSearchKeywordSettling,
-  );
+  const { fetchLoading, currentTokens, searchNetworkId, contractLookup } =
+    useSwapTokenList(
+      type,
+      currentSelectNetwork?.networkId,
+      requestedSearchKeyword,
+      swapTypeSwitch,
+      requestLpToken,
+      searchAnalyticsOverride,
+      swapNetworksIncludeAllNetwork,
+      searchRound,
+      isSearchKeywordSettling,
+      disableNetworks,
+    );
   const stockSearchBaseNetworkId = currentSelectNetwork?.networkId;
   const stockSearchBaseTokensRef = useRef<{
     networkId?: string;
@@ -844,7 +894,10 @@ const SwapTokenSelectPage = ({
     isSwapStockSelectTarget,
     requestedSearchKeyword,
   ]);
-  const { tokens: displayTokens, otherNetworkStartIndex } = useMemo(
+  const {
+    tokens: networkDisplayTokens,
+    otherNetworkStartIndex: networkOtherNetworkStartIndex,
+  } = useMemo(
     () =>
       groupSwapSearchTokensBySelectedNetwork({
         tokens: stockMetadataPending ? EMPTY_SWAP_TOKEN_LIST : tokensForDisplay,
@@ -853,15 +906,32 @@ const SwapTokenSelectPage = ({
       }),
     [groupedSearchNetworkId, stockMetadataPending, tokensForDisplay],
   );
+  // Favorites have their own rows, built by `favoriteView`.
+  const displayTokens = showFavoritesView
+    ? EMPTY_SWAP_TOKEN_LIST
+    : networkDisplayTokens;
+  // Favorites are never split by network.
+  const otherNetworkStartIndex = showFavoritesView
+    ? -1
+    : networkOtherNetworkStartIndex;
   const tokenListLoading =
     fetchLoading || stockMetadataPending || isSearchKeywordSettling;
+  // The warning heads the unpriced tail of a network list. Favorites keep
+  // watchlist order, where it would label priced tokens below it too.
   const alertIndex = useMemo(
     () =>
-      displayTokens.findIndex((item) => {
-        const rawItem = getRawSwapToken(item);
-        return !rawItem.price || new BigNumber(rawItem.price).isZero();
-      }),
-    [displayTokens],
+      showFavoritesView
+        ? -1
+        : displayTokens.findIndex((item) => {
+            const rawItem = getRawSwapToken(item);
+            // A popular token matched by its contract comes from the static
+            // list, which carries no price.
+            return (
+              !rawItem.isPopular &&
+              (!rawItem.price || new BigNumber(rawItem.price).isZero())
+            );
+          }),
+    [displayTokens, showFavoritesView],
   );
 
   const checkRiskToken = useSwapTokenRiskCheck();
@@ -912,8 +982,12 @@ const SwapTokenSelectPage = ({
   );
 
   const onSelectToken = useCallback(
-    async (item: ISwapToken) => {
-      if (await checkRiskToken(item)) {
+    async (item: ISwapToken, isCurrent?: () => boolean) => {
+      const risky = await checkRiskToken(item);
+      if (isCurrent && !isCurrent()) {
+        return;
+      }
+      if (risky) {
         navigation.push(EModalSwapRoutes.TokenRiskReminder, {
           storeName: route.params.storeName,
           token: item,
@@ -950,16 +1024,12 @@ const SwapTokenSelectPage = ({
   const onSelectCurrentNetwork = useCallback(
     (network: ISwapNetwork) => {
       hasUserSelectedNetworkRef.current = true;
+      leaveFavorites();
       setCurrentSelectNetwork(network);
-      listViewRef.current?.scrollToOffset({
-        offset: 0,
-        animated: false,
-      });
-      nativeListRef.current?.scrollToOffset({ offset: 0, animated: false });
+      scrollTokenListToTop();
     },
-    [setCurrentSelectNetwork],
+    [leaveFavorites, scrollTokenListToTop, setCurrentSelectNetwork],
   );
-
   const { copyText, getClipboard } = useClipboard();
 
   const handlePaste = useCallback(async () => {
@@ -969,14 +1039,17 @@ const SwapTokenSelectPage = ({
       setSearchInputValue(trimmedText);
       setSearchKeyword(trimmedText);
     }
-  }, [getClipboard, setSearchKeyword]);
+  }, [getClipboard, setSearchKeyword, setSearchInputValue]);
 
   const disableNetworksOnClick = useCallback(() => {
     // STOCK keeps the legacy copy until stock-specific copy is defined
     let disabledNetworkTipId = ETranslations.swap_toast_bridge_tip;
     if (swapTypeSwitch === ESwapTabSwitchType.SWAP) {
       disabledNetworkTipId = ETranslations.trade_swap_network_only_cross;
-    } else if (swapTypeSwitch === ESwapTabSwitchType.LIMIT) {
+    } else if (
+      swapTypeSwitch === ESwapTabSwitchType.LIMIT ||
+      swapTypeSwitch === ESwapTabSwitchType.TWAP
+    ) {
       disabledNetworkTipId = ETranslations.trade_limit_network_only_swap;
     }
     Toast.message({
@@ -986,14 +1059,6 @@ const SwapTokenSelectPage = ({
     });
   }, [intl, swapTypeSwitch]);
 
-  const disableNetworks = useMemo(() => {
-    return buildSwapTokenSelectorDisableNetworks({
-      type,
-      swapTypeSwitch,
-      fromToken,
-      swapNetworksIncludeAllNetwork,
-    });
-  }, [fromToken, swapNetworksIncludeAllNetwork, swapTypeSwitch, type]);
   const renderItem = useCallback(
     ({
       item,
@@ -1056,7 +1121,7 @@ const SwapTokenSelectPage = ({
       }
 
       const tokenItem: ITokenListItemProps = {
-        isSearch: !isSwapStockSelectTarget && !!requestedSearchKeyword,
+        isSearch: !isSwapStockSelectTarget && !!rowSearchKeyword,
         tokenImageSrc: rawItem.logoURI,
         tokenName: displayTokenName,
         tokenSymbol: rawItem.symbol,
@@ -1066,7 +1131,7 @@ const SwapTokenSelectPage = ({
             <StockSourceLogo stock={stock} />
           ) : undefined,
         tokenContrastAddress:
-          requestedSearchKeyword && !isSwapStockSelectTarget
+          rowSearchKeyword && !isSwapStockSelectTarget
             ? contractAddressDisplay
             : undefined,
         balance:
@@ -1117,13 +1182,12 @@ const SwapTokenSelectPage = ({
               pb={useDesktopTokenSelector ? '$0' : '$2'}
               mx={useDesktopTokenSelector ? '$4' : '$0'}
             >
-              <Alert
+              <Notice
                 fullBleed
-                type="default"
+                type="warning"
                 title={intl.formatMessage({
                   id: ETranslations.token_selector_unverified_token_warning,
                 })}
-                icon="InfoCircleOutline"
               />
             </Stack>
           ) : null}
@@ -1179,7 +1243,7 @@ const SwapTokenSelectPage = ({
       disableNetworksOnClick,
       md,
       onSelectToken,
-      requestedSearchKeyword,
+      rowSearchKeyword,
       settingsPersistAtom.currencyInfo.symbol,
       isSwapStockSelectTarget,
       stockMetadataMap,
@@ -1189,157 +1253,22 @@ const SwapTokenSelectPage = ({
   );
 
   const useNativeTokenRows = !isSwapStockSelectTarget;
-  const nativeListTheme = useMemo<NativeListTheme>(
-    () => ({
-      background: colors.bgApp.val,
-      rowBackground: colors.bgApp.val,
-      rowSelectedBackground: colors.bgActive.val,
-      rowPressedBackground: colors.bgActive.val,
-      rowHoverBackground: platformEnv.isNative ? undefined : colors.bgHover.val,
-      subduedBackground: colors.bgSubdued.val,
-      strongBackground: colors.bgStrong.val,
-      primaryText: colors.text.val,
-      secondaryText: colors.textSubdued.val,
-      disabledText: colors.textDisabled.val,
-      icon: colors.icon.val,
-      iconSubdued: colors.iconSubdued.val,
-      separator: colors.borderSubdued.val,
-      accent: colors.iconActive.val,
-      positive: colors.textSuccess.val,
-      negative: colors.textCritical.val,
-    }),
-    [colors],
-  );
-  const { snapshot: nativeListSnapshot, tokensByKey: nativeTokensByKey } =
-    useMemo(
-      () =>
-        buildSwapTokenNativeListSnapshot({
-          tokens: useNativeTokenRows ? displayTokens : EMPTY_SWAP_TOKEN_LIST,
-          theme: nativeListTheme,
-          disabledNetworkIds: disableNetworks,
-          searchKeyword: requestedSearchKeyword,
-          isMediumScreen: md,
-          isDesktopSelector: Boolean(useDesktopTokenSelector),
-          isNativeIOS: platformEnv.isNativeIOS,
-          currencySymbol: settingsPersistAtom.currencyInfo.symbol,
-          oppositeToken:
-            type === ESwapDirectionType.FROM
-              ? toTokenRef.current
-              : fromTokenRef.current,
-          otherNetworkStartIndex,
-          warningIndex: alertIndex,
-          warningText: intl.formatMessage({
-            id: ETranslations.token_selector_unverified_token_warning,
-          }),
-          warningBorderWidth: StyleSheet.hairlineWidth,
-          searchSectionTitles,
-        }),
-      [
-        useNativeTokenRows,
-        displayTokens,
-        nativeListTheme,
-        disableNetworks,
-        requestedSearchKeyword,
-        md,
-        useDesktopTokenSelector,
-        settingsPersistAtom.currencyInfo.symbol,
-        type,
-        otherNetworkStartIndex,
-        alertIndex,
-        intl,
-        searchSectionTitles,
-      ],
-    );
-  useEffect(() => {
-    if (!useNativeTokenRows) {
-      nativeMenuRef.current?.close();
-      nativeMenuRef.current = undefined;
-    }
-  }, [useNativeTokenRows]);
-  useEffect(
-    () => () => {
-      nativeMenuRef.current?.close();
-      nativeMenuRef.current = undefined;
-    },
-    [],
-  );
-  const handleNativeRowAction = useCallback(
-    (event: RowActionEvent) => {
-      const token = nativeTokensByKey.get(event.rowKey ?? '');
-      if (!token) return;
-      if (event.actionKey === 'press') {
-        if (disableNetworks.includes(token.networkId)) {
-          disableNetworksOnClick();
-        } else {
-          void onSelectToken(token);
-        }
-      } else if (
-        event.actionKey === 'menu' &&
-        !token.isNative &&
-        event.anchor
-      ) {
-        const anchor = event.anchor;
-        nativeMenuRef.current?.close();
-        nativeListRef.current?.setActionAnchorState({
-          token: anchor.token,
-          open: true,
-        });
-        const activeMenu: NonNullable<typeof nativeMenuRef.current> = {
-          token: anchor.token,
-          close: () => undefined,
-        };
-        nativeMenuRef.current = activeMenu;
-        const menu = ActionList.show({
-          title: token.symbol,
-          triggerRect: anchor.windowRect,
-          onClose: () => {
-            if (nativeMenuRef.current === activeMenu) {
-              nativeListRef.current?.setActionAnchorState({
-                token: anchor.token,
-                open: false,
-                restoreFocus: true,
-              });
-              nativeMenuRef.current = undefined;
-            }
-          },
-          items: [
-            {
-              icon: 'Copy3Outline',
-              label: intl.formatMessage({
-                id: ETranslations.global_copy_token_contract,
-              }),
-              onPress: () => copyText(token.contractAddress),
-            },
-            {
-              icon: 'OpenOutline',
-              label: intl.formatMessage({
-                id: ETranslations.swap_token_selector_contract_info,
-              }),
-              onPress: createOpenContractAction(token),
-            },
-          ],
-        });
-        activeMenu.close = menu.close;
-      }
-    },
-    [
-      copyText,
-      disableNetworks,
-      disableNetworksOnClick,
-      intl,
-      nativeTokensByKey,
-      onSelectToken,
-    ],
-  );
-  const handleNativeAnchorInvalidated = useCallback(
-    (event: ActionAnchorInvalidatedEvent) => {
-      if (nativeMenuRef.current?.token === event.token) {
-        nativeMenuRef.current.close();
-        nativeMenuRef.current = undefined;
-      }
-    },
-    [],
-  );
+  const rowProps = {
+    nativeListRef,
+    tokens: displayTokens,
+    rowSearchKeyword,
+    disableNetworks,
+    onSelectToken,
+    onDisableNetworksClick: disableNetworksOnClick,
+    currencySymbol: settingsPersistAtom.currencyInfo.symbol,
+    oppositeToken:
+      type === ESwapDirectionType.FROM
+        ? toTokenRef.current
+        : fromTokenRef.current,
+    otherNetworkStartIndex,
+    warningIndex: alertIndex,
+    searchSectionTitles,
+  };
 
   const networkFilterData = useMemo(() => {
     return buildSwapTokenSelectorNetworkView({
@@ -1364,22 +1293,28 @@ const SwapTokenSelectPage = ({
   const allNetwork = swapAllSupportNetworks.find(
     (network) => network.isAllNetworks,
   );
-  const desktopAssetNetworks = useMemo(
+  const selectorAssetNetworks = useMemo(
     () =>
-      desktopAssetSnapshotReady
+      selectorAssetSnapshotReady
         ? buildSwapTokenSelectorAssetNetworks({
             networks: swapAllSupportNetworks.filter(
               (network) => !network.isAllNetworks,
             ),
-            tokens: desktopAllNetworkTokens,
+            tokens: selectorAllNetworkTokens,
           })
         : undefined,
     [
-      desktopAssetSnapshotReady,
-      desktopAllNetworkTokens,
+      selectorAssetSnapshotReady,
+      selectorAllNetworkTokens,
       swapAllSupportNetworks,
     ],
   );
+  const { columnAssetNetworks, getMoreNetworksValues } =
+    useSwapSelectorAssetNetworks({
+      assetNetworks: selectorAssetNetworks,
+      status: selectorAllNetworkStatus,
+      refreshVersion: tokenSelectorCacheEpoch.refresh,
+    });
 
   const openChainSelector = useConfigurableChainSelector();
   const { bottom } = useSafeAreaInsets();
@@ -1400,10 +1335,31 @@ const SwapTokenSelectPage = ({
   const shouldShowPopularTokens =
     !isSwapStockSelectTarget &&
     currentNetworkPopularTokens.length > 0 &&
-    !requestedSearchKeyword;
+    !requestedSearchKeyword &&
+    !showFavoritesView;
+  const {
+    contractAddress: lookupContractAddress,
+    suggestions: lookupSuggestions,
+    lookUp: lookUpByContract,
+  } = contractLookup;
   const tokenListEmptyComponent = useMemo(() => {
     if (tokenListLoading) {
       return <SwapTokenSelectListSkeleton />;
+    }
+    if (lookupContractAddress && lookupSuggestions.length) {
+      return (
+        <SwapTokenContractLookupSuggestions
+          contractAddress={lookupContractAddress}
+          suggestions={lookupSuggestions}
+          onLookUp={(networkId) => void lookUpByContract(networkId)}
+          {...(useDesktopTokenSelector
+            ? {
+                captionProps: { size: '$bodyMdMedium' },
+                rowProps: { mx: '$4', px: '$1' },
+              }
+            : undefined)}
+        />
+      );
     }
 
     return (
@@ -1417,16 +1373,26 @@ const SwapTokenSelectPage = ({
         })}
       />
     );
-  }, [intl, tokenListLoading]);
+  }, [
+    intl,
+    lookUpByContract,
+    lookupContractAddress,
+    lookupSuggestions,
+    tokenListLoading,
+    useDesktopTokenSelector,
+  ]);
   return (
     <Page safeAreaEnabled={false} onClose={requestSelectedTokenBalanceRefresh}>
       <Page.Header
         title={intl.formatMessage({ id: ETranslations.token_selector_title })}
         modalContentMaxWidth={useDesktopTokenSelector ? 880 : undefined}
         modalContentMaxHeight={useDesktopTokenSelector ? 700 : undefined}
-        {...(!useDesktopTokenSelector
-          ? {
-              headerSearchBarOptions: {
+        // Always passed: the header keeps the last bar it got until told
+        // otherwise, so unfolding would show it above the desktop one
+        headerSearchBarOptions={
+          useDesktopTokenSelector
+            ? undefined
+            : {
                 placeholder: intl.formatMessage({
                   id: ETranslations.token_selector_search_placeholder,
                 }),
@@ -1448,27 +1414,30 @@ const SwapTokenSelectPage = ({
                       ],
                     }
                   : {}),
-              },
-            }
-          : {})}
+              }
+        }
       />
       <Page.Body>
+        <SheetWidthClassReporter onChange={setSheetWidthClass} />
         {useDesktopTokenSelector && allNetwork ? (
           <SwapTokenSelectorDesktop
             key={desktopSessionScopeKey}
             sessionScopeKey={desktopSessionScopeKey}
-            networksReady={desktopAllNetworkTokenListReady}
+            networksReady={selectorNetworksReady}
             allNetwork={allNetwork}
             networks={networkFilterData.networks}
             sameChainNetwork={networkFilterData.sameChainNetwork}
             selectedNetwork={currentSelectNetwork}
-            assetNetworks={desktopAssetNetworks}
-            disableNetworks={disableNetworks}
-            networkSearchValue={networkSearchInputValue}
+            {...rowProps}
+            favorites={favorites}
+            favoriteNetworks={favoriteNetworks}
+            favoriteNetworksReady={favoriteNetworksReady}
+            walletTokens={
+              selectorAssetSnapshotReady ? selectorAllNetworkTokens : undefined
+            }
+            onSearchEmptyFavorites={onSelectCurrentNetwork}
+            assetNetworks={columnAssetNetworks}
             tokenSearchValue={searchInputValue}
-            tokenSearchPlaceholder={intl.formatMessage({
-              id: ETranslations.token_selector_search_placeholder,
-            })}
             allNetworksLabel={intl.formatMessage({
               id: ETranslations.global_all_networks,
             })}
@@ -1477,31 +1446,21 @@ const SwapTokenSelectPage = ({
             sameChainLabel={intl.formatMessage({
               id: ETranslations.label_same_network,
             })}
-            onNetworkSearchChange={setNetworkSearchInputValue}
             onTokenSearchChange={(text) => {
               setSearchInputValue(text);
-              setSearchKeyword(text.trim());
+              setSearchKeyword(removeImeCompositionSpaces(text));
             }}
             onSelectNetwork={(network) => {
               onSelectCurrentNetwork(network);
               void syncNetworksSort(network.networkId);
             }}
-            onDisableNetworksClick={disableNetworksOnClick}
-            onSelectToken={onSelectToken}
-            listViewRef={listViewRef}
-            nativeListRef={nativeListRef}
-            nativeListSnapshot={nativeListSnapshot}
-            onNativeRowAction={handleNativeRowAction}
-            onNativeAnchorInvalidated={handleNativeAnchorInvalidated}
-            useNativeTokenRows={useNativeTokenRows}
             popularTokens={currentNetworkPopularTokens}
             showPopularTokens={shouldShowPopularTokens}
-            showLpTokenFilterSwitch={showLpTokenFilterSwitch}
+            showLpTokenFilterSwitch={
+              showLpTokenFilterSwitch && !showFavoritesView
+            }
             showLpTokensOnly={showLpTokensOnly}
             onLpTokenFilterChange={handleLpTokenFilterChange}
-            tokens={displayTokens}
-            renderToken={renderItem}
-            currencySymbol={settingsPersistAtom.currencyInfo.symbol}
             tokenListEmptyComponent={tokenListEmptyComponent}
           />
         ) : (
@@ -1544,17 +1503,33 @@ const SwapTokenSelectPage = ({
             </XStack>
             <NetworkToggleGroup
               onMoreNetwork={() => {
+                // Same three layers as the desktop network column: the
+                // same-chain network, networks with assets by value, then
+                // every other network A-Z.
+                const moreNetworkIds = buildSwapTokenSelectorMoreNetworkIds({
+                  networks: networkFilterData.networks,
+                  sameChainNetwork: networkFilterData.sameChainNetwork,
+                  disableNetworks,
+                });
+                // The page treats an empty id list as "no filter" and would
+                // list every app network.
+                if (moreNetworkIds.length === 0) return;
                 openChainSelector({
-                  defaultNetworkId: currentSelectNetwork?.networkId,
-                  networkIds: [
-                    ...(networkFilterData.sameChainNetwork
-                      ? [networkFilterData.sameChainNetwork]
-                      : []),
-                    ...networkFilterData.networks,
-                  ]
-                    .filter((item) => !item.isAllNetworks)
-                    .map((item) => item.networkId),
-                  disableNetworkIds: disableNetworks,
+                  networkIds: moreNetworkIds,
+                  // The holdings the desktop column sums up. Without any the
+                  // page lists no asset section, and it adds one when they
+                  // arrive. The page counts a network as holding assets above
+                  // 1 unit of the display currency, the desktop column above
+                  // zero.
+                  ...getMoreNetworksValues(),
+                  networkValueCurrency: settingsPersistAtom.currencyInfo.id,
+                  hideLowValueNetworkValue: true,
+                  groupByNetworkValue: true,
+                  recentNetworksEnabled: false,
+                  // No default network is passed, so the page opens at the
+                  // top with no row marked. The flag only drops the check
+                  // mark column the list otherwise reserves beside values.
+                  highlightSelected: true,
                   featuredNetwork: networkFilterData.sameChainNetwork
                     ? {
                         networkId: networkFilterData.sameChainNetwork.networkId,
@@ -1564,7 +1539,6 @@ const SwapTokenSelectPage = ({
                         ),
                       }
                     : undefined,
-                  grouped: false,
                   onSelect: (network) => {
                     if (!network) return;
                     const findSwapNetwork = swapAllSupportNetworks.find(
@@ -1594,14 +1568,8 @@ const SwapTokenSelectPage = ({
             {shouldShowPopularTokens ? <Divider mt="$2" /> : null}
             <YStack flex={1}>
               {useNativeTokenRows ? (
-                <NativeList
-                  ref={nativeListRef}
-                  style={{ flex: 1 }}
-                  snapshot={nativeListSnapshot}
-                  keyboardDismissMode="on-drag"
-                  keyboardShouldPersistTaps="handled"
-                  onRowAction={handleNativeRowAction}
-                  onActionAnchorInvalidated={handleNativeAnchorInvalidated}
+                <SwapTokenSelectorNativeList
+                  {...rowProps}
                   listHeader={
                     shouldShowPopularTokens ? (
                       <YStack
@@ -1627,7 +1595,7 @@ const SwapTokenSelectPage = ({
                     ) : null
                   }
                   listFooter={<Stack h={bottom || '$2'} />}
-                  listEmpty={tokenListEmptyComponent}
+                  tokenListEmptyComponent={tokenListEmptyComponent}
                 />
               ) : (
                 <ListView

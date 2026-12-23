@@ -1,9 +1,66 @@
 import {
   buildInitialTradeInstrumentSwitchParams,
+  requestPerpsAssetCtxsSnapshot,
   resolveInitialPreferredInstrument,
   shouldCheckPerpsAccountStatusOnFocus,
   shouldRunPerpsAccountSelect,
 } from './PerpsGlobalEffects.utils';
+
+describe('requestPerpsAssetCtxsSnapshot', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('reports only whitelisted failure data and retries unanswered patches after five seconds', async () => {
+    jest.useFakeTimers();
+    const error = new Error('private RPC payload');
+    error.name = 'PrivateErrorName';
+    const request = jest
+      .fn<Promise<void>, []>()
+      .mockRejectedValueOnce(error)
+      .mockRejectedValueOnce(new TypeError('private payload'))
+      .mockResolvedValue(undefined);
+    const reportFailure = jest.fn();
+    const state = { requestedAt: 0 };
+    const run = (stage: 'mount' | 'patchMismatch') =>
+      requestPerpsAssetCtxsSnapshot({ state, stage, request, reportFailure });
+    await run('mount');
+    await run('patchMismatch');
+    jest.advanceTimersByTime(4999);
+    await run('patchMismatch');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(reportFailure.mock.calls).toEqual([
+      [{ stage: 'mount', errorName: 'Unknown' }],
+    ]);
+    jest.advanceTimersByTime(1);
+    await run('patchMismatch');
+    expect(reportFailure.mock.calls[1]).toEqual([
+      { stage: 'patchMismatch', errorName: 'TypeError' },
+    ]);
+    jest.advanceTimersByTime(5000);
+    await run('patchMismatch'); // A resolved request can mean no bg baseline yet.
+    jest.advanceTimersByTime(5000);
+    await run('patchMismatch');
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(reportFailure).toHaveBeenCalledTimes(2);
+  });
+
+  it('limits delayed failures and absorbs a rejected logging call', async () => {
+    jest.useFakeTimers();
+    const state = { requestedAt: 0 };
+    const reportFailure = jest
+      .fn()
+      .mockRejectedValue(new Error('logger unavailable'));
+    const options = {
+      state,
+      request: () => Promise.reject(new Error('RPC failed')),
+      reportFailure,
+    };
+    await expect(
+      requestPerpsAssetCtxsSnapshot({ ...options, stage: 'mount' }),
+    ).resolves.toBeUndefined();
+    await requestPerpsAssetCtxsSnapshot({ ...options, stage: 'mount' });
+    expect(reportFailure).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('resolveInitialPreferredInstrument', () => {
   const restored = {

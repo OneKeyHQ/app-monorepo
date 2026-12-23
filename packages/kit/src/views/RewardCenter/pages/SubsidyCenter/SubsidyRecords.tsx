@@ -1,37 +1,45 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { groupBy } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
   Button,
   Empty,
   IconButton,
+  Notice,
   NumberSizeableText,
   Page,
   Pagination,
-  ScrollView,
   SizableText,
   Skeleton,
   Stack,
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { INumberSizeableTextProps } from '@onekeyhq/components';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
+import { TxHistorySectionHeader } from '@onekeyhq/kit/src/components/TxHistoryListView/TxHistorySectionHeader';
+import {
+  useCurrencyPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import {
   SUBSIDY_RECENT_RECORD_LIMIT,
-  getSubsidyPageCount,
-  getSubsidyPageSize,
-  isSubsidyPagePastEnd,
+  dateGroupGap,
+  getRecordDay,
+  getSubsidyCurrencyUnit,
+  getSubsidyRecordPages,
+  pagedDateHeaderHeight,
 } from './subsidyRecordUtils';
 import {
-  useSubsidyHistoryPage,
+  useBufferedSubsidyHistory,
   useSubsidyRecordsRefresh,
 } from './useSubsidyRecords';
 
-import type { ISubsidyRecordRow } from './subsidyRecordUtils';
+import type { ISubsidyAmount, ISubsidyRecordRow } from './subsidyRecordUtils';
 import type { ISubsidyHistoryView, ISubsidyQuery } from './useSubsidyRecords';
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -42,97 +50,138 @@ export const subsidyRecordsCopy = {
   partial: ETranslations.subsidy_records_partial__msg,
 };
 
-const cardStyle = {
-  p: '$4',
-  bg: '$bgSubdued',
-  borderRadius: '$6',
-  borderCurve: 'continuous',
-  overflow: 'hidden',
+const mobileRowSize = { height: 64, avatarSize: '$10' } as const;
+const desktopRowSize = {
+  height: 52,
+  avatarSize: '$8',
 } as const;
+type IRecordRowSize = typeof mobileRowSize | typeof desktopRowSize;
+
+// An amount the server already converted, with the symbol of the currency it
+// answered in. Nothing is converted here: the value is shown as received.
+export function SubsidyAmount({
+  amount,
+  ...textProps
+}: { amount: ISubsidyAmount } & Omit<
+  INumberSizeableTextProps,
+  'children' | 'formatter' | 'formatterOptions'
+>) {
+  const [{ currencyMap }] = useCurrencyPersistAtom();
+  const [{ currencyInfo }] = useSettingsPersistAtom();
+  return (
+    <NumberSizeableText
+      {...textProps}
+      // Amounts under 0.01 read as "< 0.01", never as zero.
+      formatter="value"
+      formatterOptions={{
+        currency: getSubsidyCurrencyUnit({
+          currency: amount.currency,
+          currencyMap,
+          userCurrency: currencyInfo,
+        }),
+      }}
+    >
+      {amount.value}
+    </NumberSizeableText>
+  );
+}
+
+function SubsidyRecordRow({
+  record,
+  rowSize,
+}: {
+  record: ISubsidyRecordRow;
+  rowSize: IRecordRowSize;
+}) {
+  const intl = useIntl();
+  const { height, avatarSize } = rowSize;
+  return (
+    <XStack
+      minHeight={height}
+      alignItems="center"
+      gap="$3"
+      testID="subsidy-record-row"
+    >
+      <Stack
+        width={avatarSize}
+        height={avatarSize}
+        flexShrink={0}
+        alignItems="center"
+        justifyContent="center"
+      >
+        <NetworkAvatar networkId={record.networkId} size={avatarSize} />
+      </Stack>
+      <YStack flex={1} minWidth={0} gap="$0.5">
+        <SizableText size="$headingSm" numberOfLines={1}>
+          {intl.formatMessage({ id: record.titleId })}
+        </SizableText>
+        {record.accountLabel ? (
+          <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+            {record.accountLabel}
+          </SizableText>
+        ) : null}
+      </YStack>
+      {record.amount ? (
+        <SubsidyAmount
+          amount={record.amount}
+          size="$bodyMdMedium"
+          color="$textSuccess"
+          flexShrink={0}
+        />
+      ) : (
+        <SizableText size="$bodyMdMedium" color="$textSubdued" flexShrink={0}>
+          {record.statusId ? intl.formatMessage({ id: record.statusId }) : '—'}
+        </SizableText>
+      )}
+    </XStack>
+  );
+}
 
 function SubsidyRecordList({
   items,
-  rowHeight,
+  rowSize = mobileRowSize,
+  dateHeaderHeight = 24,
 }: {
   items: ISubsidyRecordRow[];
-  rowHeight?: number;
+  rowSize?: IRecordRowSize;
+  dateHeaderHeight?: number;
 }) {
-  const intl = useIntl();
+  const groups = groupBy(items, getRecordDay);
   return (
-    <YStack gap={rowHeight === undefined ? '$6' : undefined}>
-      {items.map((record) => (
-        <XStack
-          key={record.id}
-          minHeight={rowHeight}
-          alignItems="center"
-          gap="$3"
-          testID="subsidy-record-row"
-        >
-          <Stack
-            width="$8"
-            height="$8"
-            flexShrink={0}
-            alignItems="center"
-            justifyContent="center"
-          >
-            <NetworkAvatar networkId={record.networkId} size="$8" />
-          </Stack>
-          <YStack flex={1} minWidth={0} gap="$0.5">
-            <SizableText size="$headingSm" numberOfLines={1}>
-              {intl.formatMessage({ id: record.titleId })}
-            </SizableText>
-            <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-              {formatDate(record.createdAt, { hideTimeForever: true })}
-            </SizableText>
-          </YStack>
-          {record.amountUsd ? (
-            <NumberSizeableText
-              size="$bodyMdMedium"
-              color="$textSuccess"
-              flexShrink={0}
-              formatter="value"
-              formatterOptions={{ currency: '$' }}
-            >
-              {record.amountUsd}
-            </NumberSizeableText>
-          ) : (
-            <SizableText
-              size="$bodyMdMedium"
-              color="$textSubdued"
-              flexShrink={0}
-            >
-              {record.statusId
-                ? intl.formatMessage({ id: record.statusId })
-                : '—'}
-            </SizableText>
-          )}
-        </XStack>
+    <YStack gap={dateGroupGap}>
+      {Object.entries(groups).map(([date, records]) => (
+        <YStack key={date}>
+          <TxHistorySectionHeader
+            title={date}
+            px="$0"
+            minHeight={dateHeaderHeight}
+          />
+          {records.map((record) => (
+            <SubsidyRecordRow
+              key={record.id}
+              record={record}
+              rowSize={rowSize}
+            />
+          ))}
+        </YStack>
       ))}
     </YStack>
   );
 }
 
-// Keep the overview row, loading placeholder and empty state at the same
-// minimum height so resolving records does not shift the surrounding content.
-const recentRecordRowHeight = 44;
-
 function SubsidyRecordSkeleton({
-  rowHeight,
+  rowSize = mobileRowSize,
   rows = 3,
 }: {
-  rowHeight?: number;
+  rowSize?: IRecordRowSize;
   rows?: number;
 }) {
+  const { height, avatarSize } = rowSize;
   return (
-    <YStack gap={rowHeight === undefined ? '$6' : undefined}>
+    <YStack>
       {Array.from({ length: rows }, (_, index) => (
-        <XStack
-          key={index}
-          minHeight={rowHeight ?? recentRecordRowHeight}
-          alignItems="center"
-          gap="$3"
-        >
-          <Skeleton width="$8" height="$8" radius="round" />
+        <XStack key={index} minHeight={height} alignItems="center" gap="$3">
+          <Skeleton width={avatarSize} height={avatarSize} radius="round" />
           <YStack flex={1} gap="$0.5">
             <Skeleton.HeadingSm />
             <Skeleton.BodySm />
@@ -171,10 +220,6 @@ function getSubsidyRecordsIssue(
   }
   return undefined;
 }
-
-// Layout height of the tertiary retry button of `SubsidyRecordsNotice`: a
-// 20px label and 4px paddings inside a 1px border, less its -5px margins.
-const recordsNoticeHeight = 20;
 
 // One row that names the issue next to the records that did load.
 function SubsidyRecordsNotice({
@@ -349,7 +394,7 @@ export function SubsidyRecentRecords({
     // An incomplete or outdated result is not "no records": say what
     // happened instead.
     content = (
-      <YStack minHeight={recentRecordRowHeight} justifyContent="center">
+      <YStack minHeight={mobileRowSize.height} justifyContent="center">
         {issue ? (
           <SubsidyRecordsNotice
             issue={issue}
@@ -381,19 +426,16 @@ export function SubsidyRecentRecords({
     );
   }
   return (
-    <YStack {...cardStyle} gap="$4" testID="subsidy-recent-records">
+    <YStack gap="$4" testID="subsidy-recent-records">
       {content}
     </YStack>
   );
 }
 
-// Space the pager takes under the list. It is kept even when there is a
-// single page: the list area above must not change height when the pager
-// appears, because its height decides how many records a page holds.
 const pagerHeight = 36;
+const pagerGap = 12;
 
-// Previous / next for the case where the server could not count the records,
-// so the number of pages is unknown.
+// Used until the total number of display pages is known.
 function SubsidyPrevNext({
   page,
   hasNext,
@@ -428,86 +470,17 @@ function SubsidyPrevNext({
   );
 }
 
-// The full record list, one page at a time: the desktop panel (`compact`)
-// and the mobile history page. A page holds as many records as fit the list
-// area, so it never scrolls; the page size therefore follows the layout.
-export function SubsidyRecordsPaged({
-  identity,
+function SubsidyPageContent({
+  query,
   compact = false,
 }: {
-  identity: string | undefined;
+  query: ISubsidyQuery<ISubsidyHistoryView>;
   compact?: boolean;
 }) {
+  const rowSize = compact ? desktopRowSize : mobileRowSize;
   const intl = useIntl();
-  const rowHeight = compact ? 52 : 64;
-  const [pageSize, setPageSize] = useState<number>();
-  const [page, setPage] = useState(1);
-  const query = useSubsidyHistoryPage(identity, { page, pageSize });
-  const {
-    data,
-    isLoading,
-    isError,
-    isPreviousData,
-    isFetching,
-    isRefreshError,
-    reload,
-  } = query;
+  const { data, isError, isLoading, isFetching, reload } = query;
   const issue = getSubsidyRecordsIssue(query);
-
-  // A claim or a redemption added a record for this member: the newest page
-  // is the one that changed, and it is also the page that carries the new
-  // total.
-  useSubsidyRecordsRefresh(identity, () => {
-    if (page === 1) {
-      reload();
-    } else {
-      setPage(1);
-    }
-  });
-
-  // Only a first page carries the total; it stands for the later pages.
-  const [total, setTotal] = useState<number | null>();
-  const pageTotal = isPreviousData ? undefined : data?.total;
-  useEffect(() => {
-    if (pageTotal !== undefined) {
-      setTotal(pageTotal);
-    }
-  }, [pageTotal]);
-
-  const handleListLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const { height } = event.nativeEvent.layout;
-      if (height <= 0) {
-        return;
-      }
-      const next = getSubsidyPageSize(height, rowHeight);
-      setPageSize((prev) => {
-        if (prev !== undefined && prev !== next) {
-          // Page boundaries moved; the current page number no longer means
-          // the same records.
-          setPage(1);
-        }
-        return next;
-      });
-    },
-    [rowHeight],
-  );
-
-  const isPastEnd = isSubsidyPagePastEnd({
-    page,
-    isSettled: !isPreviousData && !isLoading && !isFetching && !isRefreshError,
-    itemCount: data?.items.length,
-    isPartial: data?.isPartial,
-    hasMore: data?.hasMore,
-  });
-  useEffect(() => {
-    if (isPastEnd) {
-      setPage(1);
-    }
-  }, [isPastEnd]);
-
-  const pageCount = getSubsidyPageCount(total, pageSize);
-
   let content;
   if (isError) {
     content = (
@@ -520,9 +493,7 @@ export function SubsidyRecordsPaged({
       </YStack>
     );
   } else if (isLoading || !data) {
-    content = (
-      <SubsidyRecordSkeleton rowHeight={rowHeight} rows={pageSize ?? 3} />
-    );
+    content = <SubsidyRecordSkeleton rowSize={rowSize} />;
   } else if (data.items.length === 0) {
     content = issue ? (
       <YStack flex={1} justifyContent="center">
@@ -552,76 +523,190 @@ export function SubsidyRecordsPaged({
     );
   } else {
     content = (
-      // The rows fit by construction; the scroll view only matters when a
-      // large system font makes a row taller than its nominal height.
-      <ScrollView flex={1} opacity={isPreviousData ? 0.5 : 1}>
-        <SubsidyRecordList items={data.items} rowHeight={rowHeight} />
-      </ScrollView>
-    );
-  }
-
-  const list = (
-    <YStack flex={1} minHeight={0} gap="$3" testID="subsidy-records-panel">
-      <YStack flex={1} minHeight={0} onLayout={handleListLayout}>
-        {content}
-      </YStack>
-      {/* The row is as tall as the notice even without it: the list area
-          above must not change height when the notice comes and goes,
-          because its height decides how many records a page holds. */}
-      <XStack alignItems="center" gap="$3" minHeight={recordsNoticeHeight}>
-        {issue && data && data.items.length > 0 ? (
-          <SubsidyRecordsNotice
-            issue={issue}
-            onRetry={reload}
-            isRetrying={isFetching}
-          />
-        ) : null}
-      </XStack>
-    </YStack>
-  );
-
-  let pager = null;
-  if (pageCount !== undefined) {
-    if (pageCount > 1) {
-      pager = (
-        <Pagination
-          current={Math.min(page, pageCount)}
-          total={pageCount}
-          siblingCount={0}
-          onChange={setPage}
-          testID={
-            compact
-              ? 'subsidy-desktop-history-pagination'
-              : 'subsidy-history-pagination'
-          }
-        />
-      );
-    }
-  } else if (total === null && (page > 1 || data?.hasMore)) {
-    pager = (
-      <SubsidyPrevNext
-        page={page}
-        hasNext={Boolean(data?.hasMore) && !isPreviousData}
-        onChange={setPage}
+      <SubsidyRecordList
+        items={data.items}
+        rowSize={rowSize}
+        dateHeaderHeight={pagedDateHeaderHeight}
       />
     );
   }
-  const pagerRow = (
-    <XStack
-      height={pagerHeight}
-      flexShrink={0}
-      alignItems="center"
-      justifyContent={compact ? 'flex-end' : 'center'}
-    >
-      {pager}
-    </XStack>
+  return content;
+}
+
+type ISubsidyRecordsPagedProps = {
+  identity: string | undefined;
+  compact?: boolean;
+};
+
+export function SubsidyRecordsPaged(props: ISubsidyRecordsPagedProps) {
+  return <SubsidyRecordsPanel key={props.identity} {...props} />;
+}
+
+function SubsidyRecordsPanel({
+  identity,
+  compact = false,
+}: ISubsidyRecordsPagedProps) {
+  const intl = useIntl();
+  const rowHeight = compact ? desktopRowSize.height : mobileRowSize.height;
+  const [height, setHeight] = useState(0);
+  const [page, setPage] = useState(1);
+  const query = useBufferedSubsidyHistory(identity);
+  const {
+    data,
+    loadMore,
+    restart,
+    isFetching,
+    isRefreshError,
+    needsManualLoad,
+    setPageRows,
+  } = query;
+  const issue = getSubsidyRecordsIssue(query);
+  const pages = useMemo(() => {
+    if (!data || height <= 0) return [];
+    // Mobile measures the list above its fixed footer. Only the desktop
+    // panel shares its available height with the pager.
+    if (!compact) return getSubsidyRecordPages(data.items, height, rowHeight);
+    if (!data.hasMore && data.items.length * rowHeight <= height) {
+      const full = getSubsidyRecordPages(data.items, height, rowHeight);
+      if (full.length <= 1) return full;
+    }
+    return getSubsidyRecordPages(
+      data.items,
+      height - pagerHeight - pagerGap,
+      rowHeight,
+    );
+  }, [compact, data, height, rowHeight]);
+  const current = Math.min(page, Math.max(1, pages.length));
+  // The poll follows the rows on screen, not the whole buffer.
+  const pageRows = pages[current - 1];
+  useEffect(() => {
+    setPageRows(pageRows);
+  }, [pageRows, setPageRows]);
+  const reset = useCallback(() => {
+    setPage(1);
+    restart();
+  }, [restart]);
+  useSubsidyRecordsRefresh(identity, reset);
+
+  useEffect(() => {
+    if (
+      height > 0 &&
+      current >= pages.length &&
+      !needsManualLoad &&
+      data?.hasMore &&
+      !isFetching &&
+      !isRefreshError
+    ) {
+      loadMore();
+    }
+  }, [
+    current,
+    data?.hasMore,
+    height,
+    isFetching,
+    isRefreshError,
+    loadMore,
+    needsManualLoad,
+    pages.length,
+  ]);
+
+  const handleLayout = useCallback((event: LayoutChangeEvent) => {
+    const measured = Math.floor(event.nativeEvent.layout.height);
+    if (measured > 0) setHeight(measured);
+  }, []);
+  // Retry a failed continuation at its cursor. A partial result can include
+  // earlier batches, so retry it from the beginning.
+  const retryPartial = needsManualLoad ? loadMore : reset;
+  const retry = isRefreshError ? query.reload : retryPartial;
+  const visible =
+    data && height > 0
+      ? {
+          ...data,
+          items: pageRows ?? [],
+          isPartial: data.isPartial || needsManualLoad,
+        }
+      : undefined;
+  let pager;
+  if (data?.hasMore) {
+    pager = (
+      <SubsidyPrevNext
+        page={current}
+        hasNext={current < pages.length || (needsManualLoad && !isFetching)}
+        onChange={(nextPage) => {
+          if (nextPage > pages.length && nextPage > current) {
+            loadMore();
+          }
+          setPage(pages.length ? nextPage : 1);
+        }}
+      />
+    );
+  } else if (pages.length > 1) {
+    pager = (
+      <Pagination
+        current={current}
+        total={pages.length}
+        siblingCount={0}
+        onChange={setPage}
+        testID={
+          compact
+            ? 'subsidy-desktop-history-pagination'
+            : 'subsidy-history-pagination'
+        }
+      />
+    );
+  }
+  const content = (
+    <SubsidyPageContent
+      query={{
+        ...query,
+        data: visible,
+        isLoading:
+          query.isLoading ||
+          Boolean(
+            data?.hasMore &&
+            !data.items.length &&
+            !needsManualLoad &&
+            !isRefreshError,
+          ),
+        reload: retry,
+      }}
+      compact={compact}
+    />
   );
+  const noticeIssue = visible?.items.length ? issue : undefined;
+  const notice = noticeIssue ? (
+    <Notice
+      type="critical"
+      testID={noticeIssue.testID}
+      title={intl.formatMessage({ id: noticeIssue.message })}
+      action={{
+        primary: intl.formatMessage({ id: ETranslations.global_retry }),
+        primaryTestID: `${noticeIssue.testID}-retry`,
+        onPrimaryPress: retry,
+        isPrimaryLoading: isFetching,
+        isPrimaryDisabled: isFetching,
+      }}
+    />
+  ) : null;
 
   if (compact) {
     return (
-      <YStack flex={1} minHeight={0} gap="$3">
-        {list}
-        {pagerRow}
+      <YStack flex={1} minHeight={0} gap="$3" testID="subsidy-records-panel">
+        {notice}
+        <YStack flex={1} minHeight={0} onLayout={handleLayout} gap={pagerGap}>
+          <YStack flex={1} minHeight={0}>
+            {content}
+          </YStack>
+          {pager ? (
+            <XStack
+              height={pagerHeight}
+              alignItems="center"
+              justifyContent="flex-end"
+            >
+              {pager}
+            </XStack>
+          ) : null}
+        </YStack>
       </YStack>
     );
   }
@@ -632,10 +717,24 @@ export function SubsidyRecordsPaged({
         title={intl.formatMessage({ id: subsidyRecordsCopy.title })}
       />
       <Page.Body px="$5" pt="$2">
-        {list}
+        <YStack flex={1} minHeight={0} gap="$3" testID="subsidy-records-panel">
+          {notice}
+          <YStack flex={1} minHeight={0} onLayout={handleLayout}>
+            {content}
+          </YStack>
+        </YStack>
       </Page.Body>
       <Page.Footer>
-        <YStack py="$3">{pagerRow}</YStack>
+        <YStack py="$3">
+          <XStack
+            height={pagerHeight}
+            flexShrink={0}
+            alignItems="center"
+            justifyContent="center"
+          >
+            {pager}
+          </XStack>
+        </YStack>
       </Page.Footer>
     </Page>
   );

@@ -34,6 +34,7 @@ import type { SimpleDbEntityCustomRpc } from '../entity/SimpleDbEntityCustomRPC'
 import type { SimpleDbEntityDappConnection } from '../entity/SimpleDbEntityDappConnection';
 import type { SimpleDbEntityDefaultWalletSettings } from '../entity/SimpleDbEntityDefaultWalletSettings';
 import type { SimpleDbEntityDeFi } from '../entity/SimpleDbEntityDeFi';
+import type { SimpleDbEntityDeviceWarranty } from '../entity/SimpleDbEntityDeviceWarranty';
 import type { SimpleDbEntityEarn } from '../entity/SimpleDbEntityEarn';
 import type { SimpleDbEntityEarnExtra } from '../entity/SimpleDbEntityEarnExtra';
 import type { SimpleDbEntityEarnOrders } from '../entity/SimpleDbEntityEarnOrders';
@@ -78,6 +79,7 @@ import type { SimpleDbEntitySwapConfigs } from '../entity/SimpleDbEntitySwapConf
 import type { SimpleDbEntitySwapHistory } from '../entity/SimpleDbEntitySwapHistory';
 import type { SimpleDbEntitySwapNetworksSort } from '../entity/SimpleDbEntitySwapNetworksSort';
 import type { SimpleDbEntitySwapProSelectToken } from '../entity/SimpleDbEntitySwapProSelectToken';
+import type { SimpleDbEntitySwapTwapOrders } from '../entity/SimpleDbEntitySwapTwapOrders';
 import type { SimpleDbEntityUniversalSearch } from '../entity/SimpleDbEntityUniversalSearch';
 import type { SimpleDbEntityV4MigrationResult } from '../entity/SimpleDbEntityV4MigrationResult';
 import type { SimpleDbEntityWalletBanner } from '../entity/SimpleDbEntityWalletBanner';
@@ -159,6 +161,10 @@ export class SimpleDbProxy
   swapProSelectToken = this._createProxyService(
     'swapProSelectToken',
   ) as SimpleDbEntitySwapProSelectToken;
+
+  swapTwapOrders = this._createProxyService(
+    'swapTwapOrders',
+  ) as SimpleDbEntitySwapTwapOrders;
 
   localTokens = this._createProxyService(
     'localTokens',
@@ -309,6 +315,10 @@ export class SimpleDbProxy
   firmwareArtifactCache = this._createProxyService(
     'firmwareArtifactCache',
   ) as SimpleDbEntityFirmwareArtifactCache;
+
+  deviceWarranty = this._createProxyService(
+    'deviceWarranty',
+  ) as SimpleDbEntityDeviceWarranty;
 
   appStatus = this._createProxyService('appStatus') as SimpleDbEntityAppStatus;
 

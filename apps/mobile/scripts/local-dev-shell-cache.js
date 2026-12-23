@@ -8,8 +8,6 @@ const CACHE_ROOT = path.resolve(
   __dirname,
   '../out-dir-bundle/dev-shell/local-cache',
 );
-const BUILD_INPUT_FILES = ['build-mobile-dev-shell.js'];
-
 function getPaths(compatibility, cacheRoot) {
   if (
     !['ios', 'android'].includes(compatibility.platform) ||
@@ -32,14 +30,21 @@ function getBuildDigest(
   { repoRoot = path.resolve(__dirname, '../../..') } = {},
 ) {
   const {
+    computeNativeShellYarnLockDigest,
     getShellInputPaths,
     hashShellInputFiles,
   } = require('../plugins/devVendor');
-  const inputFiles = [
-    ...BUILD_INPUT_FILES.map((name) => `apps/mobile/scripts/${name}`),
-    ...getShellInputPaths(platform, repoRoot),
-  ];
-  return hashShellInputFiles([...new Set(inputFiles)].toSorted(), repoRoot);
+  const filesDigest = hashShellInputFiles(
+    getShellInputPaths(platform, repoRoot),
+    repoRoot,
+  );
+  const yarnLockDigest = computeNativeShellYarnLockDigest(platform, repoRoot);
+  return crypto
+    .createHash('sha256')
+    .update('onekey-mobile-dev-shell-build-v3\0')
+    .update(`files=${filesDigest}\0`)
+    .update(`yarn-lock=${yarnLockDigest}\0`)
+    .digest('hex');
 }
 
 async function getArtifactMetadata(artifactPath) {

@@ -1,9 +1,48 @@
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
+import { getRestrictedNetworkLogRoute } from './networkFilter';
+
 import type { IAvailabilitySnapshotParams } from '../types';
 
 export { isEnableLogNetwork } from './networkFilter';
+
+// Users export this log, and a code that a service or an engine sends can be
+// text that repeats what it was sent, such as an account address. Every line
+// holds a status or a code only when it is a number.
+const numberOrNothing = (value: unknown) =>
+  typeof value === 'number' ? value : '';
+
+// A line of a request whose log is restricted: see getRestrictedNetworkLogRoute.
+const restrictedLine = ({
+  requestType,
+  method,
+  route,
+  statusCode,
+  requestId,
+  responseCode,
+}: {
+  requestType: string;
+  method: string;
+  route: string;
+  statusCode: unknown;
+  requestId?: string;
+  responseCode: unknown;
+}) =>
+  `${requestType}:${method}:${route}:${numberOrNothing(
+    statusCode,
+  )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
+    responseCode,
+  )}, errorMessage: `;
+
+const LIGHTNING_INVOICE_DECODE_PATH_RE = /(\/invoices\/decode\/)[^/?#]+/i;
+
+const sanitizeLightningDecodePath = (path: string) =>
+  LIGHTNING_INVOICE_DECODE_PATH_RE.test(path)
+    ? path
+        .replace(LIGHTNING_INVOICE_DECODE_PATH_RE, '$1:invoice')
+        .replace(/[?#].*$/, '')
+    : undefined;
 
 export class NetworkScene extends BaseScene {
   /**
@@ -48,9 +87,15 @@ export class NetworkScene extends BaseScene {
     path = '/',
     requestId?: string,
   ) {
-    return `${requestType}:${method}:${path}, requestId: ${requestId || ''}`;
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath) return `${requestType}:${method}:${redactedPath}`;
+    return `${requestType}:${method}:${
+      getRestrictedNetworkLogRoute(path) ?? path
+    }, requestId: ${requestId || ''}`;
   }
 
+  // The end line takes no message: a service's message can repeat what it was
+  // sent, and the field stays empty.
   @LogToLocal({ level: 'debug' })
   public end({
     requestType,
@@ -59,7 +104,6 @@ export class NetworkScene extends BaseScene {
     statusCode,
     requestId,
     responseCode = 0,
-    responseErrorMessage,
   }: {
     requestType: string;
     method: string;
@@ -67,13 +111,26 @@ export class NetworkScene extends BaseScene {
     statusCode: number;
     requestId?: string;
     responseCode?: number;
-    responseErrorMessage?: string;
   }) {
-    return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
-      requestId || ''
-    }, responseCode: ${responseCode}, errorMessage: ${
-      responseErrorMessage || ''
-    }`;
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath)
+      return `${requestType}:${method}:${redactedPath}:${numberOrNothing(statusCode)}`;
+    const route = getRestrictedNetworkLogRoute(path);
+    if (route) {
+      return restrictedLine({
+        requestType,
+        method,
+        route,
+        statusCode,
+        requestId,
+        responseCode,
+      });
+    }
+    return `${requestType}:${method}:${path}:${numberOrNothing(
+      statusCode,
+    )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
+      responseCode,
+    )}, errorMessage: `;
   }
 
   @LogToLocal({ level: 'debug' })
@@ -94,8 +151,24 @@ export class NetworkScene extends BaseScene {
     responseCode?: number;
     errorMessage?: string;
   }) {
-    return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
-      requestId || ''
-    }, responseCode: ${responseCode}, errorMessage: ${errorMessage || ''}`;
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath)
+      return `${requestType}:${method}:${redactedPath}:${numberOrNothing(statusCode)}`;
+    const route = getRestrictedNetworkLogRoute(path);
+    if (route) {
+      return restrictedLine({
+        requestType,
+        method,
+        route,
+        statusCode,
+        requestId,
+        responseCode,
+      });
+    }
+    return `${requestType}:${method}:${path}:${numberOrNothing(
+      statusCode,
+    )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
+      responseCode,
+    )}, errorMessage: ${errorMessage || ''}`;
   }
 }

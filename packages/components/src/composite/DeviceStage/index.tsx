@@ -90,8 +90,10 @@ import {
   STEP_POSE,
   STEP_TEXT,
   errorNoticeFits,
+  getConfirmSecondsLeft,
   resolveBtcHighIndexSub,
   resolveCapsuleText,
+  resolveConfirmExpiryText,
   resolveDeviceNotFoundText,
   resolveErrorMessage,
   resolveInstallText,
@@ -108,6 +110,7 @@ import {
   InstallProgress,
   PairingCodeForm,
 } from './ThirdPartyPanels';
+import { useStagePreference } from './useStagePreference';
 import { WalletTypeOptions } from './WalletTypeOptions';
 
 import type { ICardArrangement } from './arrangements';
@@ -535,6 +538,36 @@ function fireStepHaptic(step: IDeviceStageStep) {
   Haptics.impact(ImpactFeedbackStyle.Heavy);
 }
 
+// The whole seconds a confirm's request has left, ticking once a second until 0; undefined without a deadline.
+function useConfirmSecondsLeft(expiresAt: number | undefined) {
+  const [secondsLeft, setSecondsLeft] = useState(() =>
+    expiresAt === undefined
+      ? undefined
+      : getConfirmSecondsLeft(expiresAt, Date.now()),
+  );
+  useEffect(() => {
+    if (expiresAt === undefined) {
+      setSecondsLeft(undefined);
+      return undefined;
+    }
+    const tick = () => {
+      const left = getConfirmSecondsLeft(expiresAt, Date.now());
+      setSecondsLeft(left);
+      return left;
+    };
+    if (!tick()) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      if (!tick()) {
+        clearInterval(timer);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [expiresAt]);
+  return secondsLeft;
+}
+
 export function DeviceStage({
   step,
   deviceType,
@@ -551,6 +584,7 @@ export function DeviceStage({
   confirmDescription,
   confirmDescriptionDanger,
   confirmCount,
+  confirmExpiresAt,
   qrValue,
   qrValueUr,
   qrNoticeI18n,
@@ -790,28 +824,24 @@ export function DeviceStage({
   // the answer that was right, the stage the person closed, the device
   // taken away mid-ask. Render-time bump, change-guarded.
   const panelEpochsRef = useRef<Partial<Record<ICardArrangement, number>>>({});
-  // The passphrase form also wants to know when it is ENTERED: the exit
-  // epoch above fires as the card is left, before the fire-and-forget
-  // save of that very exit has broadcast the remembered choice back, so
-  // sampling the Keep-accessible seed on it read the value from before
-  // the save. The form stays mounted while parked; only a fresh entry
-  // should read the preference, and it must read the current one.
-  const passphraseEntryEpochRef = useRef(0);
   const prevStepRef = useRef(step);
   if (prevStepRef.current !== step) {
     const leftBehind = panelLeftBehind(prevStepRef.current, step);
-    if (step === 'passphraseOnApp') {
-      passphraseEntryEpochRef.current += 1;
-    }
     prevStepRef.current = step;
     if (leftBehind) {
       panelEpochsRef.current[leftBehind] =
         (panelEpochsRef.current[leftBehind] ?? 0) + 1;
     }
   }
-  const passphraseEntryEpoch = passphraseEntryEpochRef.current;
+  const [keepAccessible, setKeepAccessible] = useStagePreference(
+    step === 'passphraseOnApp' && passphraseMode === 'create',
+    passphraseKeepAccessible,
+  );
+  const [keepShortcut, setKeepShortcut] = useStagePreference(
+    step === 'passphraseIntro',
+    passphraseIntroKeepShortcut,
+  );
   const pinEpoch = panelEpochsRef.current.pinOnApp ?? 0;
-  const introEpoch = panelEpochsRef.current.passphraseIntro ?? 0;
   const passphraseEpoch = panelEpochsRef.current.passphraseOnApp ?? 0;
   const pairingEpoch = panelEpochsRef.current.pairingCode ?? 0;
   const authFailureEpoch = panelEpochsRef.current.authFailure ?? 0;
@@ -1430,6 +1460,9 @@ export function DeviceStage({
   const capsuleGlyphRef = useRef<'device' | 'done' | 'error' | 'bluetooth'>(
     'device',
   );
+  const confirmSecondsLeft = useConfirmSecondsLeft(
+    step === 'confirm' ? confirmExpiresAt : undefined,
+  );
   if (pose === 'capsule') {
     // Straight off the live step: the column's words freeze on card
     // steps, but the capsule always speaks the present.
@@ -1437,7 +1470,7 @@ export function DeviceStage({
       step === 'openApp'
         ? resolveWalletMatchOpenAppText(intl, openAppReason, appName, vendor)
         : undefined;
-    const nextCapsuleText =
+    const liveCapsuleText =
       walletMatchText ??
       resolveCapsuleText(
         intl,
@@ -1449,6 +1482,14 @@ export function DeviceStage({
         waitStalled ? (connectionType ?? 'usb') : undefined,
         localizedDoneTitle,
       );
+    // A request that lasts only so long counts down where the device's name was (S6.6).
+    const nextCapsuleText =
+      confirmSecondsLeft === undefined
+        ? liveCapsuleText
+        : {
+            ...liveCapsuleText,
+            sub: resolveConfirmExpiryText(intl, confirmSecondsLeft),
+          };
     // Same words, same object: the capsule row's memo then bails on
     // every render that changed nothing it shows.
     if (
@@ -1755,18 +1796,18 @@ export function DeviceStage({
         <View onLayout={panelMeasureHandlers.passphraseIntro.tail}>
           <PassphraseIntro
             onContinue={onPassphraseIntroContinue}
-            resetSignal={introEpoch}
-            keepShortcutDefault={passphraseIntroKeepShortcut}
+            keepShortcut={keepShortcut}
+            onKeepShortcutChange={setKeepShortcut}
           />
         </View>
       </YStack>
     ),
     [
       intl,
-      introEpoch,
+      keepShortcut,
       onPassphraseIntroContinue,
       panelMeasureHandlers,
-      passphraseIntroKeepShortcut,
+      setKeepShortcut,
     ],
   );
   const passphrasePanel = useMemo(
@@ -1785,10 +1826,10 @@ export function DeviceStage({
               entry stays: Trezor supports it. */}
           <PassphraseForm
             mode={passphraseMode}
-            initialKeepAccessible={passphraseKeepAccessible}
+            keepAccessible={keepAccessible}
+            onKeepAccessibleChange={setKeepAccessible}
             asciiCreationFeedback={passphraseAsciiCreationFeedback}
             allowProtocolV2Utf8={passphraseAllowUtf8}
-            activationSignal={passphraseEntryEpoch}
             onSubmit={onPassphraseSubmit}
             onSwitchToDevice={onSwitchToDevice}
             onAttachPin={vendor ? undefined : onPassphraseAttachPin}
@@ -1807,9 +1848,9 @@ export function DeviceStage({
       passphraseAnimated,
       passphraseAsciiCreationFeedback,
       passphraseAllowUtf8,
-      passphraseEntryEpoch,
+      keepAccessible,
       passphraseEpoch,
-      passphraseKeepAccessible,
+      setKeepAccessible,
       passphraseMode,
       passphraseText,
       vendor,

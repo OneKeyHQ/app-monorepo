@@ -1,3 +1,4 @@
+import type { ComponentRef, Ref } from 'react';
 import { memo, useLayoutEffect, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
@@ -37,6 +38,7 @@ import type { IRouteRows } from './SwapRoutePaths';
 import type { IListItemProps } from '../../../components/ListItem';
 
 export type ISwapProviderListItemProps = {
+  ref?: Ref<ComponentRef<typeof Stack>>;
   providerResult: IFetchQuoteResult;
   currencySymbol: string;
   fromTokenAmount?: string;

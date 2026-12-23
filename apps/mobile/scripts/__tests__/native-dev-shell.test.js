@@ -21,14 +21,17 @@ const {
   getAndroidLocalBuildEnvironment,
   getAndroidPrivateSessionRenewalArgs,
   getContractManifest,
+  getMetroCommandArgs,
   getNativeRuntimeBundleUrl,
   getShellArtifactTag,
   getShellCompatibility,
   launchNativeApp,
   parseAndroidDevices,
+  assertMetroBindHostForTarget,
   parseArgs,
   parseIosSimulators,
   parseMetroBaseUrl,
+  parseMetroBindHost,
   parseMetroPort,
   prewarmNativeRuntimeBundles,
   prepareWebEmbedForDevSession,
@@ -125,16 +128,71 @@ describe('native-dev-shell', () => {
         'http://10.0.2.2:8081',
         '--metro-port',
         '8082',
+        '--metro-bind-host',
+        '127.0.0.1',
       ]),
     ).toMatchObject({
       command: 'launch',
       device: 'emulator-5554',
       metroPort: '8082',
+      metroBindHost: '127.0.0.1',
       metroUrl: 'http://10.0.2.2:8081',
       platform: 'android',
       shell: 'remote',
       vendor: 'local',
     });
+  });
+
+  it('supports explicit loopback binding without changing the physical-device default', () => {
+    expect(parseMetroBindHost()).toBe('0.0.0.0');
+    expect(
+      getMetroCommandArgs({ metroPort: 8084, metroBindHost: '127.0.0.1' }),
+    ).toEqual([
+      'workspace',
+      '@onekeyhq/mobile',
+      'native-bundle',
+      '--port',
+      '8084',
+      '--host',
+      '127.0.0.1',
+    ]);
+    expect(getMetroCommandArgs({ metroPort: 8084 }).at(-1)).toBe('0.0.0.0');
+    for (const value of ['', 'localhost', '::', '192.168.1.1', '--port=8081']) {
+      expect(() => parseMetroBindHost(value)).toThrow(
+        '--metro-bind-host must be',
+      );
+      expect(() =>
+        parseArgs(['launch', '--platform', 'ios', '--metro-bind-host', value]),
+      ).toThrow();
+    }
+    expect(() =>
+      assertMetroBindHostForTarget({
+        listenerHost: '127.0.0.1',
+        platform: 'ios',
+        physical: true,
+      }),
+    ).toThrow(/Physical iOS devices cannot reach Metro bound to 127\.0\.0\.1/);
+    expect(() =>
+      assertMetroBindHostForTarget({
+        listenerHost: '0.0.0.0',
+        platform: 'ios',
+        physical: true,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertMetroBindHostForTarget({
+        listenerHost: '127.0.0.1',
+        platform: 'ios',
+        physical: false,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertMetroBindHostForTarget({
+        listenerHost: '127.0.0.1',
+        platform: 'android',
+        physical: true,
+      }),
+    ).not.toThrow();
   });
 
   it('keeps worktree and device identity in a unique runtime session ID', () => {
@@ -1709,10 +1767,16 @@ describe('native-dev-shell', () => {
       }),
     );
 
+    const nativeContractKey = '4'.repeat(64);
+    const expectedCompatibility = getShellCompatibility({
+      nativeContractKey,
+      platform: 'android',
+    });
     const manifest = await writeArtifactManifest({
       artifact: artifactPath,
-      expectedExactTag: getShellCompatibility({ platform: 'android' }).exactTag,
+      expectedExactTag: expectedCompatibility.exactTag,
       expectedWebEmbedInputKey: '1'.repeat(64),
+      nativeContractKey,
       output: outputPath,
       platform: 'android',
       webEmbedReceipt: receiptPath,
@@ -1733,7 +1797,7 @@ describe('native-dev-shell', () => {
         outputTreeDigest: '3'.repeat(64),
       },
     });
-    expect(manifest.nativeContractKey).toMatch(/^[0-9a-f]{64}$/u);
+    expect(manifest.nativeContractKey).toBe(nativeContractKey);
     const computeExpectedArtifactKey = (shellInputKey) =>
       crypto
         .createHash('sha256')
@@ -1752,8 +1816,10 @@ describe('native-dev-shell', () => {
     expect(computeExpectedArtifactKey('f'.repeat(64))).not.toBe(
       manifest.shellArtifactKey,
     );
-    expect(manifest.shellCompatibilityKey).toMatch(/^[0-9a-f]{64}$/u);
-    expect(manifest.shellInputKey).toMatch(/^[0-9a-f]{64}$/u);
+    expect(manifest.shellCompatibilityKey).toBe(
+      expectedCompatibility.shellCompatibilityKey,
+    );
+    expect(manifest.shellInputKey).toBe(expectedCompatibility.shellInputKey);
     expect(JSON.parse(fs.readFileSync(outputPath, 'utf8'))).toEqual(manifest);
   });
 
@@ -1775,6 +1841,7 @@ describe('native-dev-shell', () => {
           artifact: path.join(temporaryDirectory, 'shell'),
           expectedExactTag: 'stale-native-build',
           expectedWebEmbedInputKey: '1'.repeat(64),
+          nativeContractKey: '4'.repeat(64),
           output,
           platform,
           webEmbedReceipt: receiptPath,
@@ -1801,6 +1868,7 @@ describe('native-dev-shell', () => {
     const manifest = await writeArtifactManifest({
       artifact: artifactPath,
       expectedWebEmbedInputKey: '1'.repeat(64),
+      nativeContractKey: '4'.repeat(64),
       output: outputPath,
       platform: 'android',
       webEmbedReceipt: receiptPath,
@@ -1859,6 +1927,7 @@ describe('native-dev-shell', () => {
       writeArtifactManifest({
         artifact: temporaryDirectory,
         expectedWebEmbedInputKey: '1'.repeat(64),
+        nativeContractKey: '4'.repeat(64),
         output: path.join(temporaryDirectory, 'artifact.json'),
         platform: 'ios',
         webEmbedReceipt: receiptPath,

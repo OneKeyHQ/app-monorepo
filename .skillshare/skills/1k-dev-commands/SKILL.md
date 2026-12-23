@@ -1,6 +1,6 @@
 ---
 name: 1k-dev-commands
-description: OneKey development commands plus branch, commit, validation, and PR conventions.
+description: Dev launches (app:desktop/web/ext, Mobile DevSession) and branch/commit/PR workflow. Excludes lint.
 allowed-tools: Bash, Read
 ---
 
@@ -18,7 +18,7 @@ For branch naming, commit format, rebasing, and PR conventions, read [git-workfl
   - **Troubleshooting**: Inspect startup logs first; use clean/reinstall only
     when evidence points to stale build artifacts or broken dependencies
 
-- `yarn app:web:rspack` - Start web development server (port 3000)
+- `yarn app:web` - Start web development server (port 3000)
   - **Runtime**: 15-30 seconds to start
   - **Common issues**: Port 3000 already in use, rspack compilation errors
   - **Troubleshooting**: Identify the process using port 3000 before stopping
@@ -45,6 +45,12 @@ For branch naming, commit format, rebasing, and PR conventions, read [git-workfl
   - **Runtime**: 1-2 minutes (includes Metro bundler)
   - **Common issues**: Android SDK path, emulator setup, gradle build failures
   - **Prerequisites**: Android Studio, SDK tools, emulator configured
+
+- `yarn app:android:device` - Start low-memory Android physical-device / hardware BLE development through DevSession
+  - **Mode**: Enables `NODE_USE_ENV_PROXY=1`, `ONEKEY_DEV_HERMES_BYTECODE=true` (host-side `hermesc` delta bytecode + gzip), `ONEKEY_DEV_LEAN=true` (strips Gallery and unused locale JSONs), `ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE=true` (keeps `@onekeyfe/hd-*` / `@onekeyfe/hwk-*` out of `common.hbc` for live edits), and USB `adb reverse`
+  - **Reloading `bg` / hardware SDK edits**: Run `yarn app:android:reload` after editing `ServiceHardware` or `node_modules/@onekeyfe/hd-*` so both `main` and `bg` reload the updated `.hbc` deltas over USB
+
+- `yarn app:android:ble-apk` - Build and install a standalone offline `UNION_BUILD=true` `ProdRelease` APK signed with `debug.keystore` for pure firmware/BLE testing with zero Metro traffic and minimal RAM
 
 - Direct local native builds: `yarn workspace @onekeyhq/mobile ios` and
   `yarn workspace @onekeyhq/mobile android`. Use them only when explicitly
@@ -90,11 +96,8 @@ For branch naming, commit format, rebasing, and PR conventions, read [git-workfl
   untracked JS/TS files may be changed by `oxlint --fix` and `oxfmt`; inspect the
   worktree first and preserve unrelated user changes.
 
-**Pre-commit workflow:**
-
-```bash
-yarn agent:check --profile commit && git commit -m "your message"
-```
+Follow the [commit workflow](references/git-workflow.md#committing-changes)
+to stage and verify the final diff.
 
 ### PR Readiness And Remote Status
 

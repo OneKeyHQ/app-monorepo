@@ -1,8 +1,6 @@
 ---
 name: 1k-retrospective
-description: >
-  Analyze accumulated bug fix cases and propose updates to the self-testing checklist.
-  Use periodically (weekly/monthly) to evolve quality checks based on real issues.
+description: Analyze accumulated bug-fix cases and propose self-testing checklist updates periodically to evolve quality checks.
 allowed-tools: Read, Grep, Glob, Write, StrReplace
 ---
 
@@ -16,7 +14,7 @@ When the retrospective includes the bloat gate, run `yarn check:bloat --benchmar
 
 ### Step 1: Read Cases
 
-Read `.claude/skills/1k-retrospective/references/case-studies.md`. Count cases since the last `<!-- Retrospective completed -->` marker. If fewer than 3 new cases, report "Not enough new cases" and stop.
+Read [references/case-studies.md](references/case-studies.md). Count cases since the last `<!-- Retrospective completed -->` marker. If fewer than 3 new cases, report "Not enough new cases" and stop.
 
 ### Step 2: Analyze Patterns
 
@@ -41,7 +39,7 @@ Housekeeping: archive candidates [list], zero-hit checks [list]
 
 ### Step 5: Apply Changes (after user confirmation)
 
-Rules when modifying `self-testing.mdc`:
+Rules when modifying [references/self-testing.md](references/self-testing.md):
 1. **Max 150 lines** — if exceeded, consolidate similar items or move details to `references/patterns.md`
 2. **One-liner check items only** — no code examples in the rule file
 3. **Keep 9-section structure** — new items go into existing sections, no new sections

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -6,6 +6,14 @@ import { useIntl } from 'react-intl';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
+import {
+  buildManagePageFirstFrameKey,
+  readFirstFrame,
+  warmFirstFrame,
+} from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
+import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { ISupportedSymbol } from '@onekeyhq/shared/types/earn';
@@ -15,6 +23,7 @@ import {
   type IEarnTokenInfo,
   type IEarnWithdrawActionIcon,
   type IProtocolInfo,
+  type IStakeProtocolListItem,
 } from '@onekeyhq/shared/types/staking';
 
 import { buildLocalTxStatusSyncId } from '../../../utils/utils';
@@ -23,9 +32,132 @@ import { resolveProviderWithdrawApproval } from './providerWithdrawApproval';
 import {
   buildManagePageApproveInfo,
   buildManagePageRequestKey,
+  isSupplyClosedForNoneHeld,
 } from './useManagePage.utils';
+import { isVerifiedEarnBalance } from './verifiedBalance';
 
 export { EManagePositionType };
+
+export type IManagePageExternalOwner = {
+  ownerToken?: string;
+  validationRevision: string;
+  isReady: boolean;
+  hasError: boolean;
+  isCurrent: () => boolean;
+  verifyCurrent: () => Promise<boolean>;
+  retry: () => Promise<boolean>;
+};
+
+const alwaysCurrent = () => true;
+const alwaysVerified = async () => true;
+const noRetry = async () => false;
+
+type IStakingService = typeof backgroundApiProxy.serviceStaking;
+
+// A position's window as a hover on it warmed it: the form opens on it and
+// reads again at once (WD-19)
+type IManagePageFirstFrame = {
+  earnAccount: NonNullable<
+    Awaited<ReturnType<IStakingService['getEarnAccount']>>
+  >;
+  managePageData: Awaited<ReturnType<IStakingService['getManagePage']>>;
+  protocolList: Awaited<ReturnType<IStakingService['getProtocolList']>>;
+  requestKey: string;
+  depositsEnabled?: boolean;
+};
+
+type IWarmManagePageParams = {
+  accountId: string;
+  indexedAccountId: string | undefined;
+  networkId: string;
+  symbol: ISupportedSymbol;
+  provider: string;
+  vault: string | undefined;
+  type?: EManagePositionType;
+  reserveAddress?: string;
+  marketAddress?: string;
+};
+
+export function warmManagePageData(params: IWarmManagePageParams) {
+  if (isEarnOwnerGuardedAccount(params.accountId)) {
+    return Promise.resolve(undefined);
+  }
+  const type = params.type ?? EManagePositionType.Staking;
+  const requestKey = buildManagePageRequestKey({ ...params, type });
+  return warmFirstFrame(buildManagePageFirstFrameKey(requestKey), async () => {
+    const { accountId, networkId, indexedAccountId, symbol, provider, vault } =
+      params;
+    const earnAccount = await backgroundApiProxy.serviceStaking.getEarnAccount({
+      accountId,
+      networkId,
+      indexedAccountId,
+      btcOnlyTaproot: true,
+    });
+    if (!earnAccount?.accountAddress) return undefined;
+    if (type !== EManagePositionType.Staking) {
+      const managePageData =
+        await backgroundApiProxy.serviceStaking.getBorrowManagePage({
+          accountId: earnAccount.accountId,
+          networkId,
+          provider,
+          marketAddress: params.marketAddress || '',
+          reserveAddress: params.reserveAddress || '',
+          type,
+        });
+      return { earnAccount, managePageData, requestKey };
+    }
+    const needsVerifiedProtocol = earnUtils.shouldSendEarnProtocolVault({
+      providerName: provider,
+    });
+    const [managePageData, protocolList, stakingConfig] = await Promise.all([
+      backgroundApiProxy.serviceStaking.getManagePage({
+        accountId: earnAccount.accountId,
+        networkId,
+        symbol,
+        provider,
+        vault,
+        accountAddress: earnAccount.accountAddress,
+        shareInFlight: true,
+        publicKey: networkUtils.isBTCNetwork(networkId)
+          ? earnAccount.account.pub
+          : undefined,
+      }),
+      backgroundApiProxy.serviceStaking.getProtocolList({
+        symbol,
+        accountId: earnAccount.accountId,
+        networkId,
+        filterNetworkId: networkId,
+        includeWithdrawOnly: true,
+        skipStakingConfigFilter: needsVerifiedProtocol,
+      }),
+      needsVerifiedProtocol
+        ? backgroundApiProxy.serviceStaking.getStakingConfigs({
+            networkId,
+            provider,
+            symbol,
+          })
+        : undefined,
+    ]);
+    if (
+      needsVerifiedProtocol &&
+      !earnUtils.findEarnProtocol({
+        protocols: protocolList ?? [],
+        networkId,
+        providerName: provider,
+        protocolVault: vault,
+      })
+    )
+      return undefined;
+    const firstFrame: IManagePageFirstFrame = {
+      earnAccount,
+      managePageData,
+      protocolList,
+      requestKey,
+      depositsEnabled: stakingConfig?.enabled === true,
+    };
+    return firstFrame;
+  }).catch(() => undefined);
+}
 
 /**
  * Load account actions and protocol metadata, resolving missing receipt
@@ -33,6 +165,7 @@ export { EManagePositionType };
  * requests return no form data; request keys isolate protocol switches.
  */
 export const useManagePage = ({
+  catalogProtocol,
   accountId,
   networkId,
   indexedAccountId,
@@ -44,6 +177,7 @@ export const useManagePage = ({
   marketAddress,
   revalidateOnFocus = true,
   undefinedResultIfReRun = false,
+  externalOwner,
 }: {
   accountId: string;
   indexedAccountId: string | undefined;
@@ -56,6 +190,8 @@ export const useManagePage = ({
   marketAddress?: string;
   revalidateOnFocus?: boolean;
   undefinedResultIfReRun?: boolean;
+  externalOwner?: IManagePageExternalOwner;
+  catalogProtocol?: IStakeProtocolListItem;
 }) => {
   const { locale } = useIntl();
   const { id: currencyId } = useCurrency();
@@ -65,7 +201,7 @@ export const useManagePage = ({
   // protocol switch: child effects (e.g. allowance fetch) run before this
   // hook's own reload effect flips isLoading, so isLoading alone can't guard
   // the first render where fresh params meet stale data.
-  const requestKey = buildManagePageRequestKey({
+  const baseRequestKey = buildManagePageRequestKey({
     accountId,
     indexedAccountId,
     networkId,
@@ -76,17 +212,95 @@ export const useManagePage = ({
     reserveAddress,
     marketAddress,
   });
-
+  const isExternal = Boolean(
+    externalOwner && accountUtils.isExternalAccount({ accountId }),
+  );
+  const ownerCurrent = isExternal ? externalOwner?.isCurrent : alwaysCurrent;
+  const verifyOwner = isExternal
+    ? externalOwner?.verifyCurrent
+    : alwaysVerified;
+  const ownerReady = !isExternal || Boolean(externalOwner?.isReady);
+  const matchedOffer =
+    type === EManagePositionType.Staking &&
+    catalogProtocol?.symbol === symbol &&
+    (!earnUtils.shouldSendEarnProtocolVault({ providerName: provider }) ||
+      Boolean(vault)) &&
+    catalogProtocol.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly
+      ? earnUtils.findEarnProtocol({
+          protocols: [catalogProtocol],
+          networkId,
+          providerName: provider,
+          protocolVault: vault,
+        })
+      : undefined;
+  const accountKey = isExternal
+    ? JSON.stringify([baseRequestKey, externalOwner?.ownerToken])
+    : baseRequestKey;
+  const fromDepositCatalog = Boolean(matchedOffer);
+  const requestKey = fromDepositCatalog ? `deposit:${accountKey}` : accountKey;
   const needsVerifiedProtocol =
-    earnUtils.shouldSendEarnProtocolVault({ providerName: provider }) &&
-    type === EManagePositionType.Staking;
+    type === EManagePositionType.Staking &&
+    earnUtils.shouldSendEarnProtocolVault({ providerName: provider });
+  // Read once, as the window opens. A provider whose withdrawal approval
+  // comes from its details, and an owner-checked external wallet, wait for
+  // their own read.
+  const [firstFrame] = useState(() =>
+    !matchedOffer &&
+    !isExternal &&
+    type === EManagePositionType.Staking &&
+    getEarnProtocol(provider).getWithdrawApprovalSource() !== 'detail'
+      ? readFirstFrame<IManagePageFirstFrame>(
+          buildManagePageFirstFrameKey(baseRequestKey),
+        )
+      : undefined,
+  );
+  const initResult = useMemo(() => {
+    if (!firstFrame?.protocolList || firstFrame.requestKey !== requestKey) {
+      return undefined;
+    }
+    return {
+      managePageData: firstFrame.managePageData,
+      protocolList: firstFrame.protocolList,
+      earnAccount: firstFrame.earnAccount,
+      requestKey: firstFrame.requestKey,
+      depositsEnabled: firstFrame.depositsEnabled === true,
+      withdrawApprove: firstFrame.managePageData.withdrawApprove,
+      withdrawApprovalUnavailable: false,
+    };
+  }, [firstFrame, requestKey]);
+
+  const explicitRefreshCount = useRef(0);
+  const [allowanceRefreshVersion, setAllowanceRefreshVersion] = useState(0);
   const {
     result,
     isLoading = true,
     run,
   } = usePromiseResult(
     async () => {
+      const shareInFlight = explicitRefreshCount.current === 0;
+      // A read with nothing to show, settled for this request
+      const emptyResult = () => ({
+        managePageData: undefined,
+        protocolList: undefined,
+        earnAccount: undefined,
+        withdrawApprove: undefined,
+        withdrawApprovalUnavailable: undefined,
+        requestKey,
+      });
+      const ownerErrorResult = () => ({
+        managePageData: undefined,
+        protocolList: undefined,
+        earnAccount: undefined,
+        withdrawApprove: undefined,
+        withdrawApprovalUnavailable: undefined,
+        ownerError: true,
+        requestKey,
+      });
       try {
+        if (isExternal && !ownerCurrent?.()) return undefined;
+        if (isExternal && !(await verifyOwner?.())) {
+          return ownerCurrent?.() ? ownerErrorResult() : undefined;
+        }
         const isBorrowType = [
           EManagePositionType.Supply,
           EManagePositionType.Borrow,
@@ -102,20 +316,51 @@ export const useManagePage = ({
             btcOnlyTaproot: true,
           });
 
+        // No address on this network: the page says so, for an external
+        // wallet as for any other
         if (!earnAccount || !earnAccount.accountAddress) {
-          return undefined;
+          return isExternal && ownerCurrent?.() ? emptyResult() : undefined;
+        }
+
+        if (isExternal) {
+          if (!ownerCurrent?.()) return undefined;
+          const currentAddress =
+            await backgroundApiProxy.serviceAccount.getAccountAddressForApi({
+              accountId: earnAccount.accountId,
+              networkId,
+            });
+          if (!ownerCurrent?.()) return undefined;
+          if (!(await verifyOwner?.())) {
+            return ownerCurrent?.() ? ownerErrorResult() : undefined;
+          }
+          if (!currentAddress) return emptyResult();
+          const addressesMatch = networkUtils.isEvmNetwork({ networkId })
+            ? currentAddress.toLowerCase() ===
+              earnAccount.accountAddress.toLowerCase()
+            : currentAddress === earnAccount.accountAddress;
+          if (!ownerCurrent?.()) return undefined;
+          if (!addressesMatch) return ownerErrorResult();
         }
 
         if (isBorrowType) {
           const managePageData =
             await backgroundApiProxy.serviceStaking.getBorrowManagePage({
-              accountId,
+              accountId: earnAccount.accountId,
               networkId,
               provider,
               marketAddress: marketAddress || '',
               reserveAddress: reserveAddress || '',
+              ...(isExternal
+                ? { expectedAccountAddress: earnAccount.accountAddress }
+                : {}),
               type: type as 'supply' | 'withdraw' | 'borrow' | 'repay',
             });
+
+          if (isExternal && !ownerCurrent?.()) return undefined;
+          if (isExternal && !(await verifyOwner?.())) {
+            return ownerCurrent?.() ? ownerErrorResult() : undefined;
+          }
+          if (isExternal && !ownerCurrent?.()) return undefined;
 
           return {
             managePageData,
@@ -131,43 +376,65 @@ export const useManagePage = ({
         const [managePageData, protocolList, stakingConfig] = await Promise.all(
           [
             backgroundApiProxy.serviceStaking.getManagePage({
+              ...(fromDepositCatalog && { fromDepositCatalog }),
               accountId: networkAccountId,
               networkId,
               symbol,
               provider,
               vault,
               accountAddress: earnAccount.accountAddress,
+              shareInFlight,
               publicKey: networkUtils.isBTCNetwork(networkId)
                 ? earnAccount.account.pub
                 : undefined,
             }),
-            backgroundApiProxy.serviceStaking.getProtocolList({
-              symbol,
-              accountId: networkAccountId,
-              networkId,
-              filterNetworkId: networkId,
-              includeWithdrawOnly: true,
-              skipStakingConfigFilter: needsVerifiedProtocol,
-            }),
+            fromDepositCatalog && needsVerifiedProtocol
+              ? undefined
+              : backgroundApiProxy.serviceStaking.getProtocolList({
+                  symbol,
+                  accountId: networkAccountId,
+                  networkId,
+                  filterNetworkId: networkId,
+                  includeWithdrawOnly: true,
+                  skipStakingConfigFilter: needsVerifiedProtocol,
+                  ...(fromDepositCatalog && { throwOnReadError: true }),
+                }),
+            // Its failure fails the read, which offers Retry, rather than
+            // closing deposits without a word (G2.4)
             needsVerifiedProtocol
-              ? backgroundApiProxy.serviceStaking
-                  .getStakingConfigs({ networkId, provider, symbol })
-                  .catch(() => null)
+              ? backgroundApiProxy.serviceStaking.getStakingConfigs({
+                  networkId,
+                  provider,
+                  symbol,
+                })
               : undefined,
           ],
         );
 
+        // A catalog form can only deposit. A separate withdrawal form
+        // resolves its own receipt approval and matured positions.
         const { withdrawApprove, withdrawApprovalUnavailable } =
-          await resolveProviderWithdrawApproval({
-            provider,
-            networkId,
-            symbol,
-            vault,
-            locale,
-            currencyId,
-            managePageData,
-            protocolList,
-          });
+          fromDepositCatalog || !protocolList
+            ? {
+                withdrawApprove: managePageData.withdrawApprove,
+                withdrawApprovalUnavailable: true,
+              }
+            : await resolveProviderWithdrawApproval({
+                provider,
+                networkId,
+                symbol,
+                vault,
+                locale,
+                currencyId,
+                managePageData,
+                protocolList,
+              });
+
+        if (isExternal && !ownerCurrent?.()) return undefined;
+        if (isExternal && !(await verifyOwner?.())) {
+          return ownerCurrent?.() ? ownerErrorResult() : undefined;
+        }
+        if (isExternal && !ownerCurrent?.()) return undefined;
 
         return {
           managePageData,
@@ -179,18 +446,12 @@ export const useManagePage = ({
           withdrawApprovalUnavailable,
         };
       } catch {
-        // Settle the result with the CURRENT requestKey on failure. Otherwise a
-        // rejected switch would keep the previous protocol's requestKey around,
-        // leaving isStaleData (and the switch-loading confirm button) stuck
-        // forever with no retry path — this modal doesn't revalidate on focus.
-        // Falling back to an empty result matches the pre-remount failure
-        // behavior (empty form); the user can switch protocols again to retry.
-        return {
-          managePageData: undefined,
-          protocolList: undefined,
-          earnAccount: undefined,
-          requestKey,
-        };
+        if (isExternal && !ownerCurrent?.()) return undefined;
+        // Settle the result with the CURRENT requestKey on failure, so a
+        // rejected switch does not keep the previous protocol's requestKey
+        // (and the switch-loading confirm button) around. A failed read is
+        // not the wallet's fault, external or not: the page offers Retry
+        return { ...emptyResult(), loadFailed: true };
       }
     },
     [
@@ -205,46 +466,87 @@ export const useManagePage = ({
       marketAddress,
       requestKey,
       needsVerifiedProtocol,
+      fromDepositCatalog,
       locale,
       currencyId,
+      isExternal,
+      ownerCurrent,
+      verifyOwner,
     ],
-    { watchLoading: true, revalidateOnFocus, undefinedResultIfReRun },
+    {
+      watchLoading: true,
+      revalidateOnFocus,
+      undefinedResultIfReRun,
+      initResult,
+    },
   );
 
-  const { protocolList, earnAccount } = result || {};
-  const matchingProtocol = earnUtils.findEarnProtocol({
-    protocols: protocolList ?? [],
-    networkId,
-    providerName: provider,
-    protocolVault: vault,
-  });
-  // Drop stale or unregistered data before it can become tokenInfo/protocolInfo.
-  const managePageData =
+  const refresh = useCallback(
+    async (...args: Parameters<typeof run>) => {
+      // An explicit refresh after settlement must start a new read even if a
+      // pre-operation preview of this same form is still pending.
+      explicitRefreshCount.current += 1;
+      try {
+        await run(...args);
+        setAllowanceRefreshVersion((version) => version + 1);
+      } finally {
+        explicitRefreshCount.current -= 1;
+      }
+    },
+    [run],
+  );
+
+  const isCurrentResult =
     result?.requestKey === requestKey &&
-    (!needsVerifiedProtocol || matchingProtocol)
-      ? result?.managePageData
-      : undefined;
-
-  const withdrawApprove = managePageData ? result?.withdrawApprove : undefined;
-  const withdrawApprovalUnavailable = Boolean(
-    managePageData && result?.withdrawApprovalUnavailable,
+    (!isExternal || Boolean(ownerCurrent?.()));
+  const ownerError = Boolean(
+    isExternal &&
+    (externalOwner?.hasError ||
+      (isCurrentResult &&
+        result &&
+        'ownerError' in result &&
+        result.ownerError)),
   );
-
-  // True while the data on screen was fetched for different params (protocol
-  // switch in flight). Computed during render — no effect-timing dependence.
-  const isStaleData = !!result && result.requestKey !== requestKey;
-
-  const resolvedProtocolVault = useMemo(() => {
-    if (!earnUtils.shouldSendEarnProtocolVault({ providerName: provider })) {
-      return vault;
-    }
-    return earnUtils.findEarnProtocol({
+  const loadFailed = Boolean(
+    isCurrentResult && result && 'loadFailed' in result && result.loadFailed,
+  );
+  const protocolList = isCurrentResult ? result.protocolList : undefined;
+  const earnAccount = isCurrentResult ? result.earnAccount : undefined;
+  // Catalog entries synthesize Available. Non-vault providers still need
+  // the account's registered group, even when the manage page allows deposits.
+  const matchingProtocol =
+    (needsVerifiedProtocol ? matchedOffer : undefined) ??
+    earnUtils.findEarnProtocol({
       protocols: protocolList ?? [],
       networkId,
       providerName: provider,
       protocolVault: vault,
-    })?.provider.vault;
-  }, [networkId, protocolList, provider, vault]);
+    });
+  const managePageData =
+    isCurrentResult && (!needsVerifiedProtocol || matchingProtocol)
+      ? result.managePageData
+      : undefined;
+  const withdrawApprove = managePageData ? result?.withdrawApprove : undefined;
+  const withdrawApprovalUnavailable = Boolean(
+    managePageData && result?.withdrawApprovalUnavailable,
+  );
+  const depositsEnabled =
+    isCurrentResult && result && 'depositsEnabled' in result
+      ? result.depositsEnabled
+      : undefined;
+
+  // True while the data on screen was fetched for different params (protocol
+  // switch in flight). Computed during render — no effect-timing dependence.
+  const isStaleData = isExternal
+    ? !isCurrentResult
+    : !!result && result.requestKey !== requestKey;
+
+  const resolvedProtocolVault = useMemo(() => {
+    if (!needsVerifiedProtocol) {
+      return vault;
+    }
+    return matchingProtocol?.provider.vault;
+  }, [matchingProtocol, needsVerifiedProtocol, vault]);
 
   const tokenInfo: IEarnTokenInfo | undefined = useMemo(() => {
     if (!managePageData) {
@@ -293,17 +595,22 @@ export const useManagePage = ({
       return undefined;
     }
 
-    const balanceBN = new BigNumber(actionData.data.balance || '0');
+    const rawBalance = actionData.data.balance;
+    const balanceBN = new BigNumber(rawBalance || '0');
     const balanceParsed = balanceBN.isNaN() ? '0' : balanceBN.toFixed();
+    const balanceVerified = isVerifiedEarnBalance(rawBalance);
 
     return {
       balanceParsed,
+      balanceVerified,
       token: actionData.data.token.info,
       price: actionData.data.token.price,
       networkId,
       provider,
       vault: resolvedProtocolVault,
-      accountId,
+      // The account the balance was read for: on an HD wallet the route
+      // names none, and the forms count balances against this one
+      accountId: earnAccount?.accountId ?? accountId,
     };
   }, [
     managePageData,
@@ -311,6 +618,7 @@ export const useManagePage = ({
     provider,
     resolvedProtocolVault,
     accountId,
+    earnAccount?.accountId,
     type,
   ]);
 
@@ -336,6 +644,7 @@ export const useManagePage = ({
     return {
       symbol,
       provider,
+      ...(fromDepositCatalog && { fromDepositCatalog }),
       vault: resolvedProtocolVault,
       networkId,
       earnAccount,
@@ -381,12 +690,14 @@ export const useManagePage = ({
       morphoTokenRate: matchingProtocol?.provider.morphoTokenRate,
       // approve
       approve,
+      allowanceRefreshVersion,
       approveAsset: approve?.approveAsset ?? managePageData.approveAsset,
       borrowAllowance: managePageData.borrowAllowance,
       withdrawApprove,
     } as IProtocolInfo;
   }, [
     managePageData,
+    fromDepositCatalog,
     matchingProtocol,
     symbol,
     provider,
@@ -394,20 +705,42 @@ export const useManagePage = ({
     networkId,
     earnAccount,
     withdrawApprove,
+    allowanceRefreshVersion,
   ]);
 
-  const depositDisabled = useMemo(() => {
+  // Closed whatever the account holds
+  const depositClosed = useMemo(() => {
+    if (fromDepositCatalog && !matchingProtocol) return true;
+    if (isExternal && (!ownerReady || !isCurrentResult || !managePageData)) {
+      return true;
+    }
     if (!managePageData) {
       return false;
     }
-    // Only disable deposits after this selection has loaded; the tab follows this flag.
-    if (
-      needsVerifiedProtocol &&
-      (!result?.depositsEnabled ||
-        matchingProtocol?.provider.group ===
-          EStakeProtocolGroupEnum.WithdrawOnly)
-    ) {
+    // Withdraw-only closes deposits for every provider (Babylon too), not
+    // only a vault's; the server's own action flag may lag (G2.4)
+    return (
+      matchingProtocol?.provider.group ===
+        EStakeProtocolGroupEnum.WithdrawOnly ||
+      Boolean(needsVerifiedProtocol && !depositsEnabled)
+    );
+  }, [
+    managePageData,
+    fromDepositCatalog,
+    needsVerifiedProtocol,
+    depositsEnabled,
+    matchingProtocol,
+    isExternal,
+    ownerReady,
+    isCurrentResult,
+  ]);
+
+  const depositDisabled = useMemo(() => {
+    if (depositClosed) {
       return true;
+    }
+    if (!managePageData) {
+      return false;
     }
     const isSwapManagePage = !!(managePageData.buy || managePageData.sell);
     if (
@@ -440,15 +773,19 @@ export const useManagePage = ({
       managePageData.buy?.payButton?.disabled ??
       false
     );
-  }, [
-    managePageData,
-    type,
-    needsVerifiedProtocol,
-    result?.depositsEnabled,
-    matchingProtocol?.provider.group,
-  ]);
+  }, [managePageData, type, depositClosed]);
+
+  // Closed by the server only as the account holds none of the token, which
+  // a form paying with another token doesn't need
+  const depositNeedsHolding = useMemo(
+    () => !depositClosed && isSupplyClosedForNoneHeld({ managePageData, type }),
+    [depositClosed, managePageData, type],
+  );
 
   const withdrawDisabled = useMemo(() => {
+    if (isExternal && (!ownerReady || !isCurrentResult || !managePageData)) {
+      return true;
+    }
     if (withdrawApprovalUnavailable) {
       return true;
     }
@@ -482,7 +819,14 @@ export const useManagePage = ({
       managePageData.sell?.payButton?.disabled ??
       false
     );
-  }, [managePageData, type, withdrawApprovalUnavailable]);
+  }, [
+    managePageData,
+    type,
+    withdrawApprovalUnavailable,
+    isExternal,
+    ownerReady,
+    isCurrentResult,
+  ]);
 
   const alerts = useMemo(
     () => managePageData?.alerts || [],
@@ -506,15 +850,32 @@ export const useManagePage = ({
     [managePageData?.ongoingValidator],
   );
 
+  // The ADA form reads its delegate action directly instead of the deposit tab.
+  const formData = useMemo(() => {
+    if (!fromDepositCatalog || !depositClosed || !managePageData?.delegate) {
+      return managePageData;
+    }
+    return {
+      ...managePageData,
+      delegate: { ...managePageData.delegate, disabled: true },
+    };
+  }, [depositClosed, fromDepositCatalog, managePageData]);
+
   return {
-    managePageData,
-    isLoading,
+    managePageData: formData,
+    isLoading:
+      isLoading ||
+      (isExternal && (!ownerReady || !isCurrentResult) && !ownerError),
     isStaleData,
-    run,
+    ownerError,
+    loadFailed,
+    retryOwner: externalOwner?.retry ?? noRetry,
+    run: refresh,
     tokenInfo,
     earnAccount,
     protocolInfo,
     depositDisabled,
+    depositNeedsHolding,
     withdrawDisabled,
     withdrawApprovalUnavailable,
     alerts,

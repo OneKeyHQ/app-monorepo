@@ -9,6 +9,7 @@ import {
   SizableText,
   XStack,
   YStack,
+  useSafeAreaInsets,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -40,8 +41,9 @@ export function MobileSubsidyLayout({
   faq: ReactNode;
 }) {
   const intl = useIntl();
+  const { bottom } = useSafeAreaInsets();
   return (
-    <ScrollView flex={1}>
+    <ScrollView flex={1} contentContainerStyle={{ paddingBottom: bottom }}>
       <YStack
         width="100%"
         maxWidth={960}
@@ -70,7 +72,8 @@ export function MobileSubsidyLayout({
                   childrenAsText={false}
                   variant="tertiary"
                   size="small"
-                  mx="$0"
+                  ml="$0"
+                  mr="$-1.5"
                   my="$0"
                   px="$0"
                   py="$0"

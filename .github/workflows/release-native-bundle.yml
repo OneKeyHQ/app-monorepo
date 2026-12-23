@@ -75,12 +75,6 @@ on:
         required: false
       SENTRY_DSN_EXT:
         required: false
-      APPLEID:
-        required: false
-      APPLEIDPASS:
-        required: false
-      ASC_PROVIDER:
-        required: false
       QA_JS_BUNDLE_SERVER_URL:
         required: false
       QA_JS_BUNDLE_UPLOAD_SECRET:
@@ -122,7 +116,11 @@ jobs:
   # Fetches the licensed brand font without running repository code; build
   # jobs below restore it from an encrypted artifact.
   private-fonts:
-    if: ${{ !github.event.workflow_run || github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository))
+      }}
     uses: ./.github/workflows/private-fonts.yml
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
@@ -149,30 +147,42 @@ jobs:
   # ends up grouping them under whichever value the server sees last, and the
   # JS bundle's internal constant disagrees with the URL it was fetched from.
   prepare-bundle-version:
-    if: ${{ !github.event.workflow_run || github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository))
+      }}
     runs-on: ubuntu-latest
     outputs:
       build_bundle_version: ${{ steps.compute.outputs.value }}
     steps:
-      - name: Validate workflow_run source
-        if: github.event_name == 'workflow_run'
-        run: |
-          if [ "${{ github.event.workflow_run.head_repository.full_name }}" != "${{ github.repository }}" ]; then
-            echo "::error::Rejecting workflow_run from fork repository"
-            exit 1
-          fi
-
       - name: Download upstream workflow parameters
         # No continue-on-error: under workflow_run we MUST align with
         # daily-build's WORKFLOW_BUNDLE_VERSION; a silent download failure
         # would let Priority 3 recompute a fresh timestamp and re-introduce
         # the cross-platform drift this workflow was changed to fix.
         if: ${{ github.event.workflow_run }}
-        uses: dawidd6/action-download-artifact@268677152d06ba59fcec7a7f0b5d961b6ccd7e1e # v2.28.0
-        with:
-          name: workflow-params
-          run_id: ${{ github.event.workflow_run.id }}
-          path: ${{ runner.temp }}/workflow-params
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+
+          artifact_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${UPSTREAM_RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(((.name | test("^workflow-params-[0-9]+$")) or .name == "workflow-params") and (.expired | not)) | .id' | head -n 1)
+          if [[ -z "$artifact_id" ]]; then
+            echo "::error::Missing active workflow-params artifact from upstream workflow_run ${UPSTREAM_RUN_ID}"
+            exit 1
+          fi
+
+          params_zip="${RUNNER_TEMP}/workflow-params.zip"
+          params_dir="${RUNNER_TEMP}/workflow-params"
+          rm -rf "$params_zip" "$params_dir"
+          mkdir -p "$params_dir"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$params_zip"
+          unzip -qo "$params_zip" -d "$params_dir"
+          rm -f "$params_zip"
 
       - name: Compute BUILD_BUNDLE_VERSION
         id: compute
@@ -239,12 +249,20 @@ jobs:
   # buildWebEmbed() in build-bundle-base.js falls back to running Rspack
   # locally per-platform. Acceptable for ad-hoc testing.
   release-native-bundle:
-    # `needs:` alone gives us the right gating: if prepare-bundle-version
-    # skips (workflow_run from a fork) or fails, the matrix arms also skip.
-    # No explicit `if:` here — adding `!cancelled() && !failure()` would
-    # silently bypass the fork-source rejection.
     needs: [prepare-bundle-version, private-fonts]
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository)) &&
+        (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
+          (inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' &&
+            github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/')))))
+      }}
     name: release-native-bundle (${{ matrix.platform }})
+    permissions:
+      contents: read
+      packages: read
+      actions: read
     runs-on: ubuntu-latest
     # Run iOS and Android JS bundles in parallel. Each platform's build is
     # independent (separate out-dir-bundle/<platform> + own zip artifact +
@@ -275,7 +293,7 @@ jobs:
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
-# verifies the result against this checkout's brand.lock.json.
+      # verifies the result against this checkout's brand.lock.json.
       - name: Restore private fonts
         if: needs.private-fonts.outputs.artifact != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -362,10 +380,15 @@ jobs:
         env:
           INPUT_BRANCH: ${{ inputs.branch }}
           INPUT_COMMIT: ${{ inputs.commit }}
+          WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WR_COMMIT: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ -n "$INPUT_BRANCH" ]; then
             BRANCH="$INPUT_BRANCH"
             COMMIT="$INPUT_COMMIT"
+          elif [ -n "$WR_COMMIT" ]; then
+            BRANCH="$WR_BRANCH"
+            COMMIT="$WR_COMMIT"
           else
             BRANCH="${{ github.ref_name }}"
             COMMIT="${{ github.sha }}"
@@ -466,13 +489,100 @@ jobs:
           name: ${{ inputs.web_embed_artifact }}
           path: apps/web-embed/web-build
 
+      - name: Install ORAS
+        id: install-oras
+        continue-on-error: true
+        uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d # v2.0.1
+        with:
+          version: 1.3.1
+
+      - name: Pull Official OTA Base Bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
+          INSTALL_ORAS_OUTCOME: ${{ steps.install-oras.outcome }}
+        run: |
+          set -euo pipefail
+
+          RESOLVER_DIR="$RUNNER_TEMP/ota-base-resolver-${PLATFORM}"
+          RESOLVER_JSON_PATH="$RESOLVER_DIR/resolver-api.json"
+          RESOLVER_SCRIPT="$RESOLVER_DIR/ota-base-bundle-oci.js"
+          rm -rf "$RESOLVER_DIR"
+          mkdir -p "$RESOLVER_DIR"
+          trap 'rm -rf "$RESOLVER_DIR"' EXIT
+
+          # Fetch the OTA base manifest resolver strictly from protected branch `x`
+          # (never from inputs.checkout_ref workspace) so older target refs or
+          # unreviewed branch code cannot break or bypass digest-pinned resolution.
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/development/scripts/ota-base-bundle-oci.js?ref=x" > "$RESOLVER_JSON_PATH" || \
+             ! node -e '
+               const fs = require("node:fs");
+               const [jsonPath, scriptPath] = process.argv.slice(1);
+               const payload = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+               if (
+                 payload.type !== "file" ||
+                 payload.path !== "development/scripts/ota-base-bundle-oci.js" ||
+                 payload.encoding !== "base64" ||
+                 typeof payload.content !== "string" ||
+                 payload.content.trim().length === 0
+               ) {
+                 process.exit(1);
+               }
+               fs.writeFileSync(
+                 scriptPath,
+                 Buffer.from(payload.content.replace(/\s+/g, ""), "base64"),
+               );
+             ' "$RESOLVER_JSON_PATH" "$RESOLVER_SCRIPT" || [ ! -s "$RESOLVER_SCRIPT" ]; then
+            echo "::warning::Failed to fetch trusted OTA base resolver script from branch x for ${PLATFORM} ${BUILD_APP_VERSION}; skipping Hermes base optimization and diff bundle, continuing with full-only archive."
+            exit 0
+          fi
+
+          if [ "$(node "$RESOLVER_SCRIPT" is-supported --app-version "$BUILD_APP_VERSION")" != "true" ]; then
+            echo "Incremental OTA is not enabled for version $BUILD_APP_VERSION (< 6.8.0); skipping base bundle pull."
+            exit 0
+          fi
+
+          if [ "${INSTALL_ORAS_OUTCOME:-}" != "success" ] || ! command -v oras >/dev/null 2>&1; then
+            echo "::warning::ORAS installation failed or oras CLI is unavailable for ${PLATFORM} ${BUILD_APP_VERSION}; skipping Hermes base optimization and diff bundle, continuing with full-only archive."
+            exit 0
+          fi
+
+          BASE_DIR="$RUNNER_TEMP/ota-base-${PLATFORM}"
+          rm -rf "$BASE_DIR"
+          mkdir -p "$BASE_DIR"
+
+          if ! printf '%s' "$GHCR_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin; then
+            echo "::warning::Failed to log in to GHCR; attempting anonymous read-only digest pull."
+          fi
+
+          # Always read the CODEOWNERS-reviewed pinned manifest record from trusted
+          # branch `x` (never from the PR checkout workspace or manual inputs) and
+          # pull exclusively by immutable `@sha256:...` digest.
+          if ! PULL_RESULT="$(node "$RESOLVER_SCRIPT" pull-pinned \
+            --repo "$GITHUB_REPOSITORY" \
+            --trusted-ref x \
+            --app-version "$BUILD_APP_VERSION" \
+            --platform "$PLATFORM" \
+            --output-dir "$BASE_DIR")"; then
+            echo "::warning::Trusted GHCR base manifest digest pull failed for ${PLATFORM} ${BUILD_APP_VERSION}; skipping Hermes base optimization and diff bundle, continuing with full-only archive."
+            rm -rf "$BASE_DIR"
+            exit 0
+          fi
+          echo "$PULL_RESULT"
+
+          if [ ! -s "$BASE_DIR/base-metadata.json" ] || [ ! -s "$BASE_DIR/base-release.json" ] || [ ! -d "$BASE_DIR/base-bundle" ]; then
+            echo "::warning::No valid CODEOWNERS-reviewed pinned base bundle available for ${PLATFORM} ${BUILD_APP_VERSION} on branch x; skipping Hermes base optimization and diff bundle, continuing with full-only archive."
+            rm -rf "$BASE_DIR"
+            exit 0
+          fi
+
+          echo "ONEKEY_OTA_BASE_DIR=$BASE_DIR" >> "$GITHUB_ENV"
+
       - name: Build Bundle
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
           JPUSH_KEY: ${{ secrets.JPUSH_KEY }}
-          APPLEID: ${{ secrets.APPLEID }}
-          APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-          ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UNION_BUILD: 'true'
           ENABLE_NATIVE_BACKGROUND_THREAD: 'true'
@@ -494,6 +604,46 @@ jobs:
         # failure aborts publishing the OTA artifact to QA / users).
         run: node apps/mobile/scripts/check-split-bundle-integrity.js
 
+      - name: Generate Diff Bundle
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+
+          BASE_DIR="${ONEKEY_OTA_BASE_DIR:-}"
+          if [ -z "$BASE_DIR" ] || [ ! -s "$BASE_DIR/base-metadata.json" ] || [ ! -d "$BASE_DIR/base-bundle" ]; then
+            echo "No verified OTA base bundle staged in ONEKEY_OTA_BASE_DIR; continuing with full-only archive."
+            exit 0
+          fi
+
+          TARGET_DIST_DIR="apps/mobile/out-dir-bundle/${PLATFORM}/dist"
+          DIFF_ZIP_PATH="apps/mobile/out-dir-bundle-zip/${PLATFORM}-diff-bundle.zip"
+          DIFF_ZIP_INFO_PATH="apps/mobile/out-dir-bundle-zip/${PLATFORM}-diff-bundle.zip.info"
+          DIFF_MANIFEST_INFO_PATH="apps/mobile/out-dir-bundle-zip/${PLATFORM}.diff-manifest.json.info"
+          DIFF_MANIFEST_PATH="${TARGET_DIST_DIR}/diff-manifest.json"
+
+          DIFF_GEN_ARGS=(
+            --app-type "$PLATFORM"
+            --app-version "$BUILD_APP_VERSION"
+            --base-app-version "$BUILD_APP_VERSION"
+            --build-number "$BUILD_NUMBER"
+            --bundle-version "$BUILD_BUNDLE_VERSION"
+            --base-metadata-path "$BASE_DIR/base-metadata.json"
+            --base-bundle-dir "$BASE_DIR/base-bundle"
+            --target-bundle-dir "$TARGET_DIST_DIR"
+            --output-zip-path "$DIFF_ZIP_PATH"
+            --output-diff-zip-info-path "$DIFF_ZIP_INFO_PATH"
+            --output-diff-manifest-info-path "$DIFF_MANIFEST_INFO_PATH"
+            --output-diff-manifest-path "$DIFF_MANIFEST_PATH"
+          )
+          if [ -s "$BASE_DIR/base-asset-index.json" ]; then
+            DIFF_GEN_ARGS+=(--base-asset-index-path "$BASE_DIR/base-asset-index.json")
+          fi
+          if ! node development/scripts/generate-ota-diff-bundle.js "${DIFF_GEN_ARGS[@]}"; then
+            echo "::warning::Optional diff bundle generation failed for ${PLATFORM} ${BUILD_APP_VERSION}; cleaning partial diff outputs and continuing with full-only archive."
+            rm -f "$DIFF_ZIP_PATH" "$DIFF_ZIP_INFO_PATH" "$DIFF_MANIFEST_INFO_PATH" "$DIFF_MANIFEST_PATH"
+          fi
+
       - name: upload zips
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         # Hard fail: the downstream `qa-upload` job downloads this artifact.
@@ -502,7 +652,7 @@ jobs:
         # rerun-failed-jobs only reruns qa-upload, never recreating the
         # bundle artifact.
         with:
-          name: release-native-bundle-${{ matrix.platform }}-zips-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: release-native-bundle-${{ matrix.platform }}-zips-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.COMMIT }}
           path: |
             ./apps/mobile/out-dir-bundle-zip
             !**/.DS_Store
@@ -511,7 +661,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         continue-on-error: true
         with:
-          name: release-native-bundle-${{ matrix.platform }}-sources-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: release-native-bundle-${{ matrix.platform }}-sources-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.COMMIT }}
           path: |
             ./apps/mobile/out-dir-bundle/${{ matrix.platform }}
             !**/.DS_Store
@@ -525,7 +675,7 @@ jobs:
         run: |
           mkdir -p ./qa-upload-meta
           jq -n \
-            --arg artifact_name "release-native-bundle-${{ matrix.platform }}-zips-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${{ github.sha }}" \
+            --arg artifact_name "release-native-bundle-${{ matrix.platform }}-zips-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${COMMIT}" \
             --arg commit "$COMMIT" \
             --arg branch "$BRANCH" \
             --arg commit_message "$COMMIT_MESSAGE" \
@@ -553,7 +703,7 @@ jobs:
           artifact-version-code: '${{ env.BUILD_NUMBER }}'
           artifact-download-url: '${{ env.ARTIFACTS_URL }}'
           artifact-bundle-version: '${{ env.BUILD_BUNDLE_VERSION }}'
-          artifact-build-source: '${{ inputs.build_source || ''daily-build'' }}'
+          artifact-build-source: "${{ inputs.build_source || 'daily-build' }}"
           artifact-branch: '${{ env.BRANCH }}'
           artifact-commit: '${{ env.COMMIT }}'
 
@@ -616,7 +766,7 @@ jobs:
           path: ./bundle-zip
 
       - name: Upload QA Bundles
-        uses: onekeyhq/actions/qa-bundle-upload@6fdecec4fe7a9cdacaf894ad567ab5097d2042cc # pin to SHA (OneKeyHQ/actions#110)
+        uses: OneKeyHQ/actions/qa-bundle-upload@a11b54b3db245525ba8bfe5a3ed6d4245e634c87 # pin to SHA (OneKeyHQ/actions#111)
         with:
           server-url: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
           upload-secret: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}

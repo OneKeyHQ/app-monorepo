@@ -1,6 +1,7 @@
-import type { PropsWithChildren, ReactElement } from 'react';
+import type { PropsWithChildren, ReactElement, ReactNode } from 'react';
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -15,13 +16,15 @@ import { useDebouncedCallback } from 'use-debounce';
 
 import {
   Accordion,
-  Alert,
   Dialog,
   Divider,
   HeightTransition,
   Icon,
   IconButton,
   Image,
+  Notice,
+  NoticeGroup,
+  NumberSizeableText,
   Page,
   Popover,
   SizableText,
@@ -30,13 +33,23 @@ import {
   Toast,
   XStack,
   YStack,
+  useIsKeyboardShown,
 } from '@onekeyhq/components';
+import type { IButtonProps } from '@onekeyhq/components';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import {
+  ANIMATE_ONLY_HEIGHT,
   ANIMATE_ONLY_OPACITY,
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
+import {
+  AmountKeypad,
+  AmountKeypadPanel,
+  AmountKeypadShortcut,
+  AmountRejectShake,
+} from '@onekeyhq/kit/src/components/AmountKeypad';
 import {
   PercentageStageOnKeyboard,
   calcPercentBalance,
@@ -50,10 +63,47 @@ import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discov
 import { useEarnActions } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { isAccountIdDeactivatedBotWallet } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showBotWalletDeactivatedWarningDialog } from '@onekeyhq/kit/src/utils/botWalletWarningDialog';
-import { validateAmountInputForStaking } from '@onekeyhq/kit/src/utils/validateAmountInput';
+import {
+  fillLeadingZero,
+  getStartAmount,
+  validateAmountInputForStaking,
+} from '@onekeyhq/kit/src/utils/validateAmountInput';
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
+import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import { EarnAprSuffixText } from '@onekeyhq/kit/src/views/Earn/components/EarnAprSuffixText';
+import {
+  EarnFeeShortReason,
+  EarnWaysFundingValue,
+  EarnWaysRow,
+  buildEarnBalanceNeed,
+  ceilEarnWayAmount,
+  getEarnWaysSecondaryAction,
+  resolveEarnFeeRowState,
+  shouldEstimateEarnFee,
+  showsEarnFeeRow,
+  useEarnFeeShortReason,
+  useEarnFeeShortfall,
+  useEarnWays,
+} from '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow';
+import { useEarnWaysNeed } from '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/useEarnWaysNeed';
 import { ProtocolListContent } from '@onekeyhq/kit/src/views/Earn/components/showProtocolListDialog';
+import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
+import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
+} from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
+import { useEarnSelectorRevision } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnSelectorRevision';
+import { useReportEarnFormRunning } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFormRunning';
+import { usePublishEarnOfferPreview } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnOfferPreview';
+import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
+import { isEarnSignatureReusable } from '@onekeyhq/kit/src/views/Earn/tasks/earnSignatureExpiry';
+import {
+  getTaskAccountAddress,
+  isTaskAccountAddress,
+  isTaskAccountCurrent,
+  normalizeTaskAccountAddress,
+} from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -61,10 +111,12 @@ import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
-import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
 import { getEarnProviderDisplayName } from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import type { IFeeUTXO } from '@onekeyhq/shared/types/fee';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
@@ -85,6 +137,11 @@ import {
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { getWrappedTaskInterruption } from '../../earnDepositTask/interruption';
+import { createPermitStakeWorkflow } from '../../earnDepositTask/permitStakeWorkflow';
+import {
+  getPermitStakeWorkflowKey,
+  permitStakeWorkflowRegistry,
+} from '../../earnDepositTask/permitStakeWorkflowRegistry';
 import { queryRetainedTaskStatus } from '../../earnDepositTask/queryRetainedTaskStatus';
 import { isRetryableDepositRecordingStatus } from '../../earnDepositTask/state';
 import { useDepositTask } from '../../earnDepositTask/useDepositTask';
@@ -97,36 +154,50 @@ import { usePendleLayoutState } from '../../hooks/usePendleLayoutState';
 import { useQuoteRefresh } from '../../hooks/useQuoteRefresh';
 import { useTrackTokenAllowance } from '../../hooks/useUtilsHooks';
 import {
+  EARN_EMPTIED_HOLD_MS,
   countDecimalPlaces,
   getStakeTransactionConfirmationAction,
+  getTypedAmountValue,
+  isEarnSuccessCode,
   isInvalidAmount,
   normalizeEarnActionAmountScope,
+  readEarnCheckAmountResponse,
   resolveStakeSubmissionConfirmation,
   shouldShowStakingSummaryCard,
   validateWrapStake,
 } from '../../utils/utils';
 import { BtcFeeRateInput } from '../BtcFeeRateInput';
 import { CalculationListItem } from '../CalculationList';
+import {
+  EARN_FOOT_ROW_INSET,
+  EarnFormFooter,
+  useIsEarnActionInline,
+} from '../EarnFormFooter';
 import { showEarnRiskWarningDialog } from '../EarnRiskWarningDialog';
 import {
   EstimateNetworkFee,
   useShowStakeEstimateGasAlert,
   waitForStakeEstimateGasAlert,
 } from '../EstimateNetworkFee';
+import { useEarnFeeSponsored } from '../EstimateNetworkFee/useEarnFeeSponsored';
 import {
   type IManagePageV2ReceiveInputConfig,
   ManagePageV2ReceiveInput,
 } from '../ManagePageV2ReceiveInput';
 import { EarnActionIcon } from '../ProtocolDetails/EarnActionIcon';
 import { EarnPlatformBonusSection } from '../ProtocolDetails/EarnPlatformBonusSection';
-import { EarnText } from '../ProtocolDetails/EarnText';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+} from '../ProtocolDetails/EarnText';
 import { EarnTooltip } from '../ProtocolDetails/EarnTooltip';
 import { EarnValidatorSelect } from '../ProtocolDetails/EarnValidatorSelect';
 import {
   PendleAccordionTriggerContent,
   PendleSummarySection,
+  usePendleTransactionDetails,
 } from '../ProtocolDetails/PendleSharedComponents';
-import { ProtocolImage, formatTvl } from '../ProtocolDisplayShared';
+import { formatTvl } from '../ProtocolDisplayShared';
 import {
   calcPriceImpactInfo,
   showHighPriceImpactDialog,
@@ -138,20 +209,41 @@ import {
 } from '../StakeProgress';
 import {
   StakingAmountInput,
+  useEarnAmountBoxCarry,
   useOnBlurAmountValue,
 } from '../StakingAmountInput';
-import { StakingAmountInputSkeleton } from '../StakingAmountInput/StakingAmountInputSkeleton';
+import { StakingAmountResultLine } from '../StakingAmountResultLine';
 import StakingFormWrapper from '../StakingFormWrapper';
 import { TradeOrBuy } from '../TradeOrBuy';
 import { formatStakingDistanceToNowStrict } from '../utils';
 
+import {
+  EarnFormCompactContext,
+  EarnFormFold,
+  EarnFormRow,
+  EarnFormSummary,
+  EarnFormSummaryPart,
+  buildOutcomeValueFromText,
+  buildRewardNoteRows,
+  buildRewardsOutcome,
+  buildRowKeys,
+  splitPendleRewardRows,
+  withoutPendleDateRows,
+} from './EarnFormSummary';
+import { ProtocolSwitchRow } from './ProtocolSwitchRow';
+import { hasStakingRewardsSummary } from './StakingConfirmationSummary';
+import { useEarnRewardTokens } from './useEarnRewardTokens';
+
+import type { IEarnOutcome } from './EarnFormSummary';
 import type {
   IDepositTask,
   IDepositTaskState,
 } from '../../earnDepositTask/state';
 import type {
+  IDepositTaskHandle,
   IDirectDepositTaskConfig,
   IEarnStakeConfirmParams,
+  IStakeWorkflowHandoff,
 } from '../../earnDepositTask/types';
 import type { IRetainedDepositTask } from '../../earnDepositTask/useRetainedDepositTask';
 import type { IEarnActionGuard } from '../../hooks/useEarnActionGuard';
@@ -161,11 +253,78 @@ import type {
 } from '../../pages/ManagePosition/components/ManagePositionContent';
 import type { FontSizeTokens } from 'tamagui';
 
+// How long a form that just took another protocol's place keeps its amount
+// box looking in use while what it still reads comes in
+const AMOUNT_BOX_SETTLE_MS = 3000;
+
+function ClosingDepositLine() {
+  const [closed, setClosed] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setClosed(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return (
+    <YStack
+      h={closed ? 0 : 28}
+      transition="quick"
+      animateOnly={ANIMATE_ONLY_HEIGHT}
+    />
+  );
+}
+
 function withRewardUnit(text: string, rewardUnit: string): string {
   return /\s*(APY|APR)\s*$/i.test(text) ? text : `${text} ${rewardUnit}`;
 }
 
-function getProtocolAprDisplay({
+function getStakeOutcome({
+  confirmation,
+  isMarket,
+  withoutValues,
+  annualLabel,
+  maturityLabel,
+  tokens,
+}: {
+  confirmation?: IStakeTransactionConfirmation;
+  isMarket: boolean;
+  withoutValues: boolean;
+  annualLabel: string;
+  maturityLabel: string;
+  tokens?: string[];
+}): IEarnOutcome | undefined {
+  if (isMarket) {
+    const { outcomeRow } = splitPendleRewardRows(
+      (confirmation?.rewards ?? []).filter((reward) =>
+        Boolean(
+          reward?.title?.text?.trim() && reward.description?.text?.trim(),
+        ),
+      ),
+    );
+    const value = withoutValues
+      ? undefined
+      : buildOutcomeValueFromText(outcomeRow?.description);
+    return {
+      label: outcomeRow?.title.text.trim() || maturityLabel,
+      tooltip: outcomeRow?.tooltip,
+      values: value ? [value] : [],
+      isEarning: true,
+      hasNoteLine: true,
+    };
+  }
+  if (
+    confirmation &&
+    !hasStakingRewardsSummary({ transactionConfirmation: confirmation })
+  ) {
+    return undefined;
+  }
+  return buildRewardsOutcome({
+    transactionConfirmation: confirmation,
+    placeholderLabel: annualLabel,
+    withoutValues,
+    offerTokens: tokens,
+  });
+}
+
+export function getProtocolAprDisplay({
   protocol,
   fallbackText,
 }: {
@@ -216,6 +375,8 @@ function getProtocolAprDisplay({
 
   return undefined;
 }
+
+export { ProtocolSwitchRow } from './ProtocolSwitchRow';
 
 function ProtocolSwitchTriggerRow({
   currentProtocol,
@@ -279,62 +440,23 @@ function ProtocolSwitchTriggerRow({
   }
 
   return (
-    <XStack
-      role={isSwitchEnabled ? 'button' : undefined}
-      userSelect={isSwitchEnabled ? 'none' : undefined}
-      alignItems="center"
-      justifyContent="space-between"
-      gap="$3"
-      px="$3"
-      py="$2"
-      bg="$bgSubdued"
-      borderRadius="$2"
-      hoverStyle={isSwitchEnabled ? { bg: '$bgHover' } : undefined}
-      pressStyle={isSwitchEnabled ? { bg: '$bgActive' } : undefined}
-      onPress={isSwitchEnabled ? onPress : undefined}
-    >
-      <XStack flex={1} minWidth={0} gap="$3" alignItems="center">
-        <ProtocolImage
-          logoURI={currentProtocol?.provider.logoURI || fallbackProviderLogoUri}
-          networkLogoURI={currentProtocol?.network.logoURI}
-        />
-        <YStack flex={1} minWidth={0} gap="$0.5">
-          {isLoading && !providerName ? (
-            <Skeleton h="$5" w={96} borderRadius="$2" />
-          ) : (
-            <SizableText size="$bodyLgMedium" numberOfLines={1} flex={1}>
-              {providerName}
-            </SizableText>
-          )}
-          {subtitle ? (
-            <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
-              {subtitle}
-            </SizableText>
-          ) : null}
-        </YStack>
-      </XStack>
-      <XStack alignItems="center" gap="$1" flexShrink={0}>
-        <YStack alignItems="flex-end" gap="$0.5">
-          {aprElement}
-          {tvlText ? (
-            <SizableText size="$bodySm" color="$textSubdued">
-              {`TVL ${tvlText}`}
-            </SizableText>
-          ) : null}
-        </YStack>
-        {showChevron ? (
-          <Icon
-            name="ChevronGrabberVerSolid"
-            color={isSwitchEnabled ? '$iconSubdued' : '$iconDisabled'}
-            size="$5"
-          />
-        ) : null}
-      </XStack>
-    </XStack>
+    <ProtocolSwitchRow
+      testID="earn-protocol-switch-trigger"
+      logoURI={currentProtocol?.provider.logoURI || fallbackProviderLogoUri}
+      networkLogoURI={currentProtocol?.network.logoURI}
+      name={providerName}
+      subtitle={subtitle}
+      aprElement={aprElement}
+      tvlText={tvlText}
+      isLoading={isLoading}
+      isSwitchEnabled={isSwitchEnabled}
+      showChevron={Boolean(showChevron)}
+      onPress={onPress}
+    />
   );
 }
 
-function ProtocolSwitcher({
+export function ProtocolSwitcher({
   tokenSymbol,
   accountId,
   fallbackProviderName,
@@ -462,6 +584,7 @@ type IUniversalStakeProps = {
   accountId: string;
   networkId: string;
   balance: string;
+  isBalanceVerified?: boolean;
 
   tokenImageUri?: string;
   /**
@@ -471,8 +594,12 @@ type IUniversalStakeProps = {
   tokenImageLoading?: boolean;
   tokenSymbol?: string;
   isStakeAssetLoading?: boolean;
+  isStakeAssetRefreshing?: boolean;
 
   decimals?: number;
+  collapsesDepositLine?: boolean;
+  initialAmount?: string;
+  preserveSubmittedAmount?: boolean;
 
   providerName?: string;
   providerLogo?: string;
@@ -482,6 +609,7 @@ type IUniversalStakeProps = {
 
   isDisabled?: boolean;
   recoveryBlocked?: boolean;
+  balanceLoading?: boolean;
 
   estimateFeeUTXO?: Required<Pick<IFeeUTXO, 'feeRate'>>[];
 
@@ -515,9 +643,19 @@ type IUniversalStakeProps = {
   // Setup transactions must settle before deposit is quoted and submitted.
   preparationPolicy?: 'confirm-setup-before-deposit';
   footerActionOverride?: IManagePositionFooterAction;
+  autoSubmitKey?: number;
+  completedFunding?: { kind: 'bridge' | 'swap'; actionLabel: string };
+  // Pays with what a funding step brought (Pay with), on every platform: its
+  // confirmation is single-use, so a retry goes through onConfirm again
+  isFundedDeposit?: boolean;
+  isAutoSubmitCurrent?: () => boolean;
+  onAutoSubmit?: () => void;
   protocolSwitchConfig?: IManagePositionProtocolSwitchConfig;
   showApyDetail?: boolean;
   suppressPlatformBonus?: boolean;
+  hideTradeOrBuy?: boolean;
+  offerSwitch?: ReactNode;
+  onAmountChange?: (amount: string) => void;
   isInModalContext?: boolean;
   showStandaloneKeyboardFooter?: boolean;
   ongoingValidator?: IEarnSelectField;
@@ -530,30 +668,48 @@ type IUniversalStakeProps = {
   tokenSelectorTriggerProps?: Partial<
     NonNullable<IAmountInputFormItemProps['tokenSelectorTriggerProps']>
   >;
+  amountBoxBottom?: ReactNode;
+  amountBoxTestID?: string;
+  onRefreshBalance?: () => Promise<unknown> | void;
   isQuoteExpired?: boolean;
   onQuoteReset?: () => void;
-  onTaskRecoveryComplete?: () => void;
+  onTaskRecoveryComplete?: (reason?: 'remoteUnknown') => void;
   refreshKey?: number;
   onQuoteRefreshingChange?: (loading: boolean) => void;
   pendleSlippage?: number;
   retainedTask?: IRetainedDepositTask | null;
 };
 
+// The validator message signed for a Stakefish deposit, with the provider's
+// expiry for it (STK-10)
+type IStakefishPermit = {
+  signature: string;
+  message: string;
+  accountAddress: string;
+  expiredAt?: string;
+};
+
 export function UniversalStake({
   accountId,
   networkId,
   balance,
+  isBalanceVerified = false,
   decimals,
+  collapsesDepositLine,
+  initialAmount,
+  preserveSubmittedAmount,
   minTransactionFee = '0',
   tokenImageUri,
   tokenImageLoading,
   tokenSymbol,
   isStakeAssetLoading,
+  isStakeAssetRefreshing,
   providerName = '',
   providerLogo,
   estimateFeeUTXO,
   isDisabled,
   recoveryBlocked = false,
+  balanceLoading,
   onConfirm,
   onFeeRateChange,
   protocolInfo,
@@ -564,11 +720,19 @@ export function UniversalStake({
   currentAllowance,
   beforeFooter,
   actionGuard,
-  preparationPolicy,
+  preparationPolicy: configuredPreparationPolicy,
   footerActionOverride,
+  autoSubmitKey,
+  completedFunding,
+  isFundedDeposit,
+  isAutoSubmitCurrent,
+  onAutoSubmit,
   protocolSwitchConfig,
   showApyDetail = false,
   suppressPlatformBonus = false,
+  hideTradeOrBuy = false,
+  offerSwitch,
+  onAmountChange,
   isInModalContext = false,
   showStandaloneKeyboardFooter = false,
   ongoingValidator,
@@ -579,6 +743,9 @@ export function UniversalStake({
   stakeType,
   inputTitle,
   tokenSelectorTriggerProps,
+  amountBoxBottom,
+  amountBoxTestID,
+  onRefreshBalance,
   isQuoteExpired,
   onQuoteReset,
   onTaskRecoveryComplete,
@@ -589,11 +756,64 @@ export function UniversalStake({
 }: PropsWithChildren<IUniversalStakeProps>) {
   const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const intl = useIntl();
+  const earnCopy = useEarnDesktopHomeCopy();
+  const isCompact = useContext(EarnFormCompactContext);
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isEarnPhoneSheet = useIsEarnPhoneSheet();
+  // The phone panel's Details give way to the keyboard, so the year's
+  // earnings stay in view over the lifted button (P491)
+  const isKeyboardShown = useIsKeyboardShown();
+  const hidesDetailsForKeyboard =
+    isEarnPhoneSheet && isCompact && isKeyboardShown;
   const navigation = useAppNavigation();
   const { handleOpenWebSite } = useBrowserAction().current;
   const showEstimateGasAlert = useShowStakeEstimateGasAlert();
-  const [editableAmountValue, setAmountValue] = useState('');
-  const amountValue = retainedTask?.task.identity.amount ?? editableAmountValue;
+  // Per-address drafts are part of the desktop design's draft identity; native
+  // keeps one form draft until the phone design can be verified on devices
+  const externalAmount = isEarnOwnerGuardedAccount(accountId);
+  const earnAccount = protocolInfo?.earnAccount;
+  const draftAddress =
+    externalAmount &&
+    earnAccount?.accountId === accountId &&
+    earnAccount.networkId === networkId
+      ? earnAccount.accountAddress
+      : undefined;
+  const draftKey = externalAmount
+    ? draftAddress &&
+      JSON.stringify([
+        accountId,
+        networkId,
+        normalizeTaskAccountAddress(networkId, draftAddress),
+      ])
+    : 'form';
+  const draftGuard = useCommittedEarnScopeGuard(draftKey ?? '');
+  const [drafts, setDrafts] = useState<Record<string, string>>(() =>
+    draftKey ? { [draftKey]: getStartAmount(initialAmount, decimals) } : {},
+  );
+  const editableAmountValue = (draftKey && drafts[draftKey]) || '';
+  const setAmountValue = useCallback(
+    (value: string) => {
+      if (!draftKey || !draftGuard.isCurrent()) return;
+      setDrafts((previous) =>
+        previous[draftKey] === value
+          ? previous
+          : { ...previous, [draftKey]: value },
+      );
+    },
+    [draftKey, draftGuard],
+  );
+  const typedAmountValue =
+    retainedTask?.task.identity.amount ?? editableAmountValue;
+  const amountValue = getTypedAmountValue(typedAmountValue);
+  const isRawPrecisionOverflow =
+    decimals !== undefined && countDecimalPlaces(typedAmountValue) > decimals;
+  const isAmountPrecisionExceeded =
+    decimals !== undefined && countDecimalPlaces(amountValue) > decimals;
+  const isAmountPrecisionInvalid = isAmountPrecisionExceeded && !retainedTask;
+  const precisionScope = useCommittedEarnScopeGuard(
+    String(isAmountPrecisionExceeded),
+  );
+  const reviewPrecisionScope = useCommittedEarnScopeGuard(String(decimals));
   const isRetainedTask = Boolean(retainedTask);
   const transactionConfirmationAmountRef = useRef(amountValue);
   const [approving, setApproving] = useState<boolean>(false);
@@ -636,20 +856,27 @@ export function UniversalStake({
 
   const { getPermitSignature } = useEarnPermitApprove();
   const signPersonalMessage = useEarnSignMessageWithoutVerify();
-  const { getPermitCache, updatePermitCache } = useEarnActions().current;
+  const { getPermitCache, updatePermitCache, removePermitCache } =
+    useEarnActions().current;
 
-  const isStakefishProvider = useMemo(
-    () => earnUtils.isStakefishProvider({ providerName }),
-    [providerName],
-  );
-  const isPendleProvider = useMemo(
-    () => earnUtils.isPendleProvider({ providerName }),
+  const earnProtocol = useMemo(
+    () => getEarnProtocol(providerName),
     [providerName],
   );
   const isProtocolExecutedStake = useMemo(
     () => earnUtils.isProtocolExecutedStake({ providerName }),
     [providerName],
   );
+  const stakePresentation = useMemo(
+    () => earnProtocol.getStakePresentation(),
+    [earnProtocol],
+  );
+  const stakePlan = earnProtocol.planStake({
+    stakeType,
+    preparationPolicy: configuredPreparationPolicy,
+  });
+  const { preparationPolicy, requiresCurrentQuote: requiresCurrentStakeQuote } =
+    stakePlan;
   const actionSymbol = useMemo(
     () => requestSymbol || tokenInfo?.token.symbol || tokenSymbol || '',
     [requestSymbol, tokenInfo?.token.symbol, tokenSymbol],
@@ -665,6 +892,8 @@ export function UniversalStake({
     approveTarget.networkId,
     approveTarget.spenderAddress,
     approveTarget.token?.address,
+    postWrapApproveTarget?.spenderAddress,
+    postWrapApproveTarget?.token?.address,
     approveType,
     normalizeEarnActionAmountScope(amountValue),
     transactionInputTokenAddress,
@@ -694,19 +923,29 @@ export function UniversalStake({
     onTaskReady: onDepositTaskReady,
     onTaskChange: onDepositTaskChange,
     finishRecordingTask,
-    clearTask: clearDepositTask,
+    clearTaskAfterCancel,
     clearTaskBeforeAnySend,
   } = useDepositTask(
     approvalScopeKey,
     recordingOwnerKey,
     retainedTask,
-    Boolean(preparationPolicy),
+    earnUtils.isEtherFiProvider({ providerName }),
   );
   const approvalScopeGuard = useCommittedEarnScopeGuard(
     JSON.stringify([approvalScopeKey, recoveryBlocked]),
   );
   const recoveryActionGuard = useCommittedEarnScopeGuard(
     String(recoveryBlocked),
+  );
+  const permitWorkflowRef = useRef<
+    { scope: string; cancel: () => void } | undefined
+  >(undefined);
+  useEffect(
+    () => () => {
+      if (permitWorkflowRef.current?.scope === approvalScopeKey)
+        permitWorkflowRef.current.cancel();
+    },
+    [approvalScopeKey],
   );
   const recordingOwnerGuard = useCommittedEarnScopeGuard(recordingOwnerKey);
   const retainedQueryRef = useRef<AbortController | undefined>(undefined);
@@ -716,34 +955,41 @@ export function UniversalStake({
     },
     [recordingOwnerKey],
   );
-  const isStakefishEthStake = useMemo(
-    () => isStakefishProvider && actionSymbol.toUpperCase() === 'ETH',
-    [actionSymbol, isStakefishProvider],
-  );
-  const isStakefishCreateNewValidator = useMemo(() => {
-    if (!isStakefishEthStake || !selectedValidator) {
-      return false;
-    }
+  const validatorStake = useMemo(() => {
     const selectedOption = ongoingValidator?.select?.options?.find(
       (option) => option.value === selectedValidator,
     );
-    return selectedOption?.extra?.isCreateNewValidator === true;
+    return earnProtocol.resolveValidatorStake({
+      symbol: actionSymbol,
+      selectedValidator,
+      isCreateNewValidator:
+        selectedOption?.extra?.isCreateNewValidator === true,
+    });
   }, [
-    isStakefishEthStake,
+    earnProtocol,
+    actionSymbol,
     selectedValidator,
     ongoingValidator?.select?.options,
   ]);
-  const stakefishPermitSignatureRef = useRef<string | undefined>(undefined);
-  const stakefishPermitMessageRef = useRef<string | undefined>(undefined);
+  const requiresValidatorSignature = validatorStake.mode === 'create';
+  const stakefishPermitRef = useRef<IStakefishPermit | undefined>(undefined);
+  // Another try sends the kept message again only while the provider still
+  // takes it
+  const readStakefishPermit = useCallback(() => {
+    const kept = stakefishPermitRef.current;
+    if (kept && !isEarnSignatureReusable(kept.expiredAt, Date.now()))
+      stakefishPermitRef.current = undefined;
+    return stakefishPermitRef.current;
+  }, []);
 
   useEffect(() => {
-    stakefishPermitSignatureRef.current = undefined;
-    stakefishPermitMessageRef.current = undefined;
+    stakefishPermitRef.current = undefined;
   }, [
     accountId,
     amountValue,
     actionSymbol,
     networkId,
+    taskAccountAddress,
     providerName,
     selectedValidator,
   ]);
@@ -795,8 +1041,9 @@ export function UniversalStake({
       // Check permit cache first
       const permitCache = getPermitCache({
         providerName,
-        approveSpenderAddress: earnUtils.resolveEarnAllowanceSpenderAddress({
+        approveSpenderAddress: getEarnProtocol(
           providerName,
+        ).resolveAllowanceSpenderAddress({
           networkId: approveTarget.networkId,
           approveType,
           approveSpenderAddress: approveTarget.spenderAddress,
@@ -806,7 +1053,14 @@ export function UniversalStake({
         tokenAddress: approveTarget.token?.address || '',
         amount: amountValue,
       });
-      if (permitCache) {
+      if (
+        permitCache?.accountAddress &&
+        taskAccountAddress &&
+        isTaskAccountAddress(
+          { networkId, accountAddress: taskAccountAddress },
+          permitCache.accountAddress,
+        )
+      ) {
         permitSignatureRef.current = permitCache.signature;
         permit2DataRef.current = permitCache.permit2Data;
         return false;
@@ -826,6 +1080,8 @@ export function UniversalStake({
     approveTarget.accountId,
     approveTarget.networkId,
     approveTarget.token?.address,
+    taskAccountAddress,
+    networkId,
   ]);
   const lastFocusedShouldApproveRef = useRef(shouldApproveWhenFocused);
   if (isFocus) {
@@ -834,19 +1090,30 @@ export function UniversalStake({
   const shouldApprove = isFocus
     ? shouldApproveWhenFocused
     : useApprove && lastFocusedShouldApproveRef.current;
-  const isWrapStake = stakeType === 'wrap';
+  const isWrapStake = stakePlan.execution === 'wrappedTask';
   const confirmationAction = getStakeTransactionConfirmationAction({
     stakeType,
     shouldApprove,
     usePermitApprove: usePermit2Approve,
   });
   const isPreparationStep = isWrapStake || confirmationAction === 'approve';
+  // A permit is consumed by the deposit, but signing it is still a setup
+  // step. Keep the preview gate separate from fee and submission actions.
+  const awaitingApproval =
+    isEarnDesktopDesign &&
+    useApprove &&
+    (shouldApprove ||
+      approving ||
+      loadingAllowance ||
+      (Boolean(approveTarget.token && !approveTarget.token.isNative) &&
+        !allowanceAvailable));
   const isPreparationQuoteDeferred = Boolean(
-    preparationPolicy && isPreparationStep,
+    awaitingApproval || (preparationPolicy && isPreparationStep),
   );
   const estimateFeeScope = useCommittedEarnScopeGuard(
     JSON.stringify([
       accountId,
+      protocolInfo?.earnAccount?.accountAddress,
       networkId,
       providerName,
       protocolInfo?.vault,
@@ -863,18 +1130,37 @@ export function UniversalStake({
       preparationPolicy,
     ]),
   );
+  const feeDisplayScopeKey = JSON.stringify([
+    accountId,
+    protocolInfo?.earnAccount?.accountAddress,
+    networkId,
+    providerName,
+    protocolInfo?.vault,
+    tokenInfo?.token.address,
+    actionSymbol,
+    transactionInputTokenAddress,
+    transactionOutputTokenAddress,
+    stakeType,
+    approveTarget.spenderAddress,
+    approveType,
+    allowance,
+    confirmationAction,
+    preparationPolicy,
+  ]);
+  const [displayFee, setDisplayFee] = useState<{
+    feePayerAddress?: string;
+    scope: string;
+    amount: string;
+    fee?: IEarnEstimateFeeResp;
+  }>();
   const hideYieldPreview = Boolean(
-    preparationPolicy && (isPreparationStep || shouldApprove),
+    isPreparationQuoteDeferred || (preparationPolicy && shouldApprove),
   );
 
   const [transactionConfirmation, setTransactionConfirmation] = useState<
     IStakeTransactionConfirmation | undefined
   >();
-  // Stakefish: identity for existing validator
-  const stakefishIdentity =
-    isStakefishProvider && !isStakefishCreateNewValidator
-      ? selectedValidator
-      : undefined;
+  const validatorIdentity = validatorStake.identity;
 
   const fetchTransactionConfirmation = useCallback(
     async (
@@ -893,7 +1179,7 @@ export function UniversalStake({
           accountAddress: protocolInfo?.earnAccount?.accountAddress || '',
           action: ECheckAmountActionType.STAKING,
           amount,
-          identity: stakefishIdentity,
+          identity: validatorIdentity,
           inputTokenAddress: depositTokenAddress,
           outputTokenAddress: transactionOutputTokenAddress,
           slippage: pendleSlippage,
@@ -908,7 +1194,7 @@ export function UniversalStake({
       shouldSendProtocolVault,
       protocolInfo?.vault,
       protocolInfo?.earnAccount?.accountAddress,
-      stakefishIdentity,
+      validatorIdentity,
       transactionInputTokenAddress,
       transactionOutputTokenAddress,
       pendleSlippage,
@@ -918,6 +1204,7 @@ export function UniversalStake({
   const transactionConfirmationScopeRef = useRef({
     fetchConfirmation: fetchTransactionConfirmation,
     isPreparationQuoteDeferred,
+    isAmountPrecisionInvalid,
     amount: amountValue,
     generation: 0,
   });
@@ -928,16 +1215,24 @@ export function UniversalStake({
         fetchTransactionConfirmation ||
       transactionConfirmationScopeRef.current.isPreparationQuoteDeferred !==
         isPreparationQuoteDeferred ||
+      transactionConfirmationScopeRef.current.isAmountPrecisionInvalid !==
+        isAmountPrecisionInvalid ||
       transactionConfirmationScopeRef.current.amount !== amountValue
     ) {
       transactionConfirmationScopeRef.current = {
         fetchConfirmation: fetchTransactionConfirmation,
         isPreparationQuoteDeferred,
+        isAmountPrecisionInvalid,
         amount: amountValue,
         generation: transactionConfirmationScopeRef.current.generation + 1,
       };
     }
-  }, [amountValue, fetchTransactionConfirmation, isPreparationQuoteDeferred]);
+  }, [
+    amountValue,
+    fetchTransactionConfirmation,
+    isAmountPrecisionInvalid,
+    isPreparationQuoteDeferred,
+  ]);
   useLayoutEffect(
     () => () => {
       transactionConfirmationScopeRef.current.generation += 1;
@@ -948,6 +1243,11 @@ export function UniversalStake({
     | { fetchConfirmation: typeof fetchTransactionConfirmation; amount: string }
     | undefined
   >(undefined);
+  const [displayQuote, setDisplayQuote] = useState<{
+    fetchConfirmation: typeof fetchTransactionConfirmation;
+    amount: string;
+    confirmation?: IStakeTransactionConfirmation;
+  }>();
   const updateTransactionConfirmation = useCallback(
     (
       response: IStakeTransactionConfirmation | undefined,
@@ -958,12 +1258,21 @@ export function UniversalStake({
         amount,
       };
       setTransactionConfirmation(response);
+      setDisplayQuote({
+        fetchConfirmation: fetchTransactionConfirmation,
+        amount,
+        confirmation: response,
+      });
     },
     [fetchTransactionConfirmation, amountValue],
   );
 
   const [transactionConfirmationLoading, setTransactionConfirmationLoading] =
     useState(false);
+  const [failedQuote, setFailedQuote] = useState<{
+    fetchConfirmation: typeof fetchTransactionConfirmation;
+    amount: string;
+  }>();
   // Whether getTransactionConfirmation has settled at least once (success OR
   // failure). The summary placeholder below is restricted to this first-load
   // window: protocols whose response carries no summary would otherwise pulse
@@ -972,8 +1281,20 @@ export function UniversalStake({
   const [transactionConfirmationSettled, setTransactionConfirmationSettled] =
     useState(false);
 
+  useEffect(() => {
+    if (!isAmountPrecisionInvalid) return;
+    transactionConfirmationDataScopeRef.current = undefined;
+    setDisplayQuote(undefined);
+    setFailedQuote(undefined);
+  }, [isAmountPrecisionInvalid]);
+
   const debouncedFetchTransactionConfirmation = useDebouncedCallback(
     async (amount?: string) => {
+      if (
+        isEarnDesktopDesign &&
+        transactionConfirmationScopeRef.current.isPreparationQuoteDeferred
+      )
+        return;
       const fetchConfirmation = fetchTransactionConfirmation;
       const generation = transactionConfirmationScopeRef.current.generation;
       const isCurrentRequest = () =>
@@ -986,6 +1307,7 @@ export function UniversalStake({
           return;
         }
         updateTransactionConfirmation(resp, amount);
+        setFailedQuote(undefined);
         if (
           resp &&
           amount &&
@@ -995,7 +1317,9 @@ export function UniversalStake({
           onQuoteReset?.();
         }
       } catch {
-        // keep stale state
+        if (isCurrentRequest()) {
+          setFailedQuote({ fetchConfirmation, amount: amount || '' });
+        }
       } finally {
         if (isCurrentRequest()) {
           setTransactionConfirmationSettled(true);
@@ -1009,16 +1333,24 @@ export function UniversalStake({
   useEffect(() => {
     // Switching ETH/WETH can keep the same amount, but the old quote describes a different action.
     transactionConfirmationDataScopeRef.current = undefined;
+    if (awaitingApproval) {
+      setDisplayQuote(undefined);
+      setFailedQuote(undefined);
+    }
     setTransactionConfirmation(undefined);
     setTransactionConfirmationLoading(false);
     setTransactionConfirmationSettled(false);
-  }, [fetchTransactionConfirmation, isPreparationQuoteDeferred]);
+  }, [
+    awaitingApproval,
+    fetchTransactionConfirmation,
+    isPreparationQuoteDeferred,
+  ]);
 
   const protocolVault = shouldSendProtocolVault
     ? protocolInfo?.vault || ''
     : undefined;
 
-  const fetchEstimateFeeResp = useCallback(
+  const fetchEstimateWithPayer = useCallback(
     async (
       amount?: string,
       action = confirmationAction,
@@ -1047,7 +1379,7 @@ export function UniversalStake({
         approveType?: EApproveType.Permit;
       } = usePermit2Approve ? { approveType: EApproveType.Permit } : {};
 
-      // Request the gas-limit estimate without placing a Permit in a GET query.
+      // Force the server's gas-limit estimate without placing a Permit in a GET query.
       const account = useCachedMorphoPermit
         ? undefined
         : await backgroundApiProxy.serviceAccount.getAccount({
@@ -1068,7 +1400,9 @@ export function UniversalStake({
         stakeType: deposit?.stakeType ?? stakeType,
         ...permitParams,
       });
-      return resp;
+      return resp
+        ? { fee: resp, feePayerAddress: account?.address }
+        : undefined;
     },
     [
       accountId,
@@ -1085,6 +1419,11 @@ export function UniversalStake({
     ],
   );
 
+  const fetchEstimateFeeResp = useCallback(
+    async (...params: Parameters<typeof fetchEstimateWithPayer>) =>
+      (await fetchEstimateWithPayer(...params))?.fee,
+    [fetchEstimateWithPayer],
+  );
   const estimateFeeRequestIdRef = useRef(0);
   const debouncedFetchEstimateFeeResp = useDebouncedCallback(
     async (amount?: string) => {
@@ -1105,40 +1444,37 @@ export function UniversalStake({
         amountNumber.gt(allowanceNumber)
       ) {
         setEstimateFeeResp(undefined);
+        setDisplayFee({ scope: feeDisplayScopeKey, amount: amount ?? '' });
         return;
       }
-      const resp = await fetchEstimateFeeResp(amount);
-      if (isCurrentScope() && requestId === estimateFeeRequestIdRef.current) {
-        setEstimateFeeResp(resp);
+      try {
+        const estimate = await fetchEstimateWithPayer(amount);
+        const resp = estimate?.fee;
+        if (isCurrentScope() && requestId === estimateFeeRequestIdRef.current) {
+          setEstimateFeeResp(resp);
+          setDisplayFee({
+            scope: feeDisplayScopeKey,
+            amount: amount ?? '',
+            fee: resp,
+            feePayerAddress: estimate?.feePayerAddress,
+          });
+        }
+      } catch (error) {
+        if (!isCurrentScope() || requestId !== estimateFeeRequestIdRef.current)
+          return;
+        setDisplayFee({ scope: feeDisplayScopeKey, amount: amount ?? '' });
+        throw error;
       }
     },
     350,
   );
-
-  useLayoutEffect(() => {
-    if (!preparationPolicy) return;
-    estimateFeeRequestIdRef.current += 1;
-    setEstimateFeeResp(undefined);
-    if (isRetainedTask) {
-      debouncedFetchEstimateFeeResp.cancel();
-      return;
-    }
-    if (new BigNumber(amountValue).gt(0)) {
-      void debouncedFetchEstimateFeeResp(amountValue);
-    }
-  }, [
-    estimateFeeScope,
-    preparationPolicy,
-    amountValue,
-    debouncedFetchEstimateFeeResp,
-    isRetainedTask,
-  ]);
 
   const checkEstimateGasAlert = useCallback(
     async (
       onNext: () => Promise<void> | undefined,
       action = confirmationAction,
       isCurrent: () => boolean = () => true,
+      isActionCurrent: () => boolean = isCurrent,
     ) => {
       if (!isCurrent()) return;
       if (usePermit2Approve) {
@@ -1152,7 +1488,7 @@ export function UniversalStake({
           if (isCurrent()) setApproving(false);
         },
       );
-      if (!isCurrent()) return;
+      if (!isActionCurrent()) return;
       if (!response) {
         return onNext();
       }
@@ -1169,7 +1505,7 @@ export function UniversalStake({
         ),
         estFiatValue: response.feeFiatValue,
       });
-      if (accepted && isCurrent()) await onNext();
+      if (accepted && isActionCurrent()) await onNext();
     },
     [
       usePermit2Approve,
@@ -1180,7 +1516,6 @@ export function UniversalStake({
     ],
   );
 
-  const prevShouldApproveRef = useRef<boolean | undefined>(undefined);
   const wrapStakeLabel = useMemo(
     () =>
       intl.formatMessage(
@@ -1311,8 +1646,12 @@ export function UniversalStake({
     if (shouldShowPostWrapApproveStep) {
       return ETranslations.global_approve;
     }
-    return isPendleProvider ? ETranslations.global_swap : undefined;
-  }, [isPendleProvider, shouldShowPostWrapApproveStep]);
+    // A market's stake is a purchase (Pendle's PT): "Buy", as its page and
+    // its position say, not the trade behind it (12-11)
+    return stakePresentation.action === 'swap'
+      ? ETranslations.global_buy
+      : undefined;
+  }, [stakePresentation.action, shouldShowPostWrapApproveStep]);
 
   const stakeProgressStep3LabelId = shouldShowPostWrapApproveStep
     ? ETranslations.earn_deposit
@@ -1327,18 +1666,9 @@ export function UniversalStake({
       return;
     }
     const amountValueBN = new BigNumber(amountValue);
-    // Check if shouldApprove transitioned from true to false and amount is valid
-    if (
-      prevShouldApproveRef.current === true &&
-      !shouldApprove &&
-      !amountValueBN.isNaN() &&
-      amountValueBN.gt(0)
-    ) {
-      void debouncedFetchEstimateFeeResp(amountValue);
-    }
-    prevShouldApproveRef.current = shouldApprove;
     if (
       !isPreparationQuoteDeferred &&
+      !isAmountPrecisionInvalid &&
       !isInvalidAmount(amountValue) &&
       amountValueBN.isGreaterThan(0)
     ) {
@@ -1357,16 +1687,37 @@ export function UniversalStake({
     debouncedFetchEstimateFeeResp,
     debouncedFetchTransactionConfirmation,
     fetchTransactionConfirmation,
-    stakefishIdentity,
+    validatorIdentity,
     isPreparationQuoteDeferred,
     isRetainedTask,
+    isAmountPrecisionInvalid,
   ]);
 
+  const fetchCurrentRefreshQuote = useCallback(
+    async (amount: string) => {
+      const scope = transactionConfirmationScopeRef.current;
+      if (scope.isAmountPrecisionInvalid)
+        throw new OneKeyLocalError('Earn amount precision changed');
+      const generation = scope.generation;
+      const result = await fetchTransactionConfirmation(amount);
+      if (
+        transactionConfirmationScopeRef.current.generation !== generation ||
+        transactionConfirmationScopeRef.current.isAmountPrecisionInvalid
+      )
+        throw new OneKeyLocalError('Earn amount precision changed');
+      return result;
+    },
+    [fetchTransactionConfirmation],
+  );
   const { quoteRefreshing, handleLocalRefreshQuote } = useQuoteRefresh({
-    enabled: isPendleProvider && !isRetainedTask,
+    enabled:
+      stakePresentation.quoteRefresh === 'periodic' &&
+      !awaitingApproval &&
+      !isRetainedTask &&
+      !isAmountPrecisionInvalid,
     refreshKey,
     amountValue,
-    fetchTransactionConfirmation,
+    fetchTransactionConfirmation: fetchCurrentRefreshQuote,
     setTransactionConfirmation: updateTransactionConfirmation,
     onQuoteReset,
     onQuoteRefreshingChange,
@@ -1392,35 +1743,116 @@ export function UniversalStake({
   const [amountValidation, setAmountValidation] = useState<{
     message: string;
     alerts: ICheckAmountAlert[];
+    failed?: boolean;
   }>({ message: '', alerts: [] });
   const amountValidationRef = useRef(amountValidation);
   const updateAmountValidation = useCallback(
-    (next: { message: string; alerts: ICheckAmountAlert[] }) => {
+    (next: {
+      message: string;
+      alerts: ICheckAmountAlert[];
+      failed?: boolean;
+    }) => {
       amountValidationRef.current = next;
       setAmountValidation(next);
     },
     [],
   );
-  const { message: checkAmountMessage, alerts: checkAmountAlerts } =
-    amountValidation;
+  const {
+    message: checkAmountMessage,
+    alerts: checkAmountAlerts,
+    failed: checkAmountFailed,
+  } = amountValidation;
   const [checkAmountLoading, setCheckAmountLoading] = useState(false);
   const checkAmountLoadingRef = useRef(false);
   const updateCheckAmountLoading = useCallback((loading: boolean) => {
     checkAmountLoadingRef.current = loading;
     setCheckAmountLoading(loading);
   }, []);
+  // Consuming a handoff removes autoSubmitKey. Keep its last value so that
+  // only a new handoff, not consumption, starts another amount check.
+  const [checkHandoffKey, setCheckHandoffKey] = useState(autoSubmitKey);
+  const [handoffCheckEpoch, setHandoffCheckEpoch] = useState(0);
+  const isHandoffTaskActive = Boolean(activeDepositTask);
+  const suspendHandoffFormCheck =
+    checkHandoffKey !== undefined && isHandoffTaskActive;
+  const [settledHandoffCheck, setSettledHandoffCheck] = useState<{
+    key: number;
+    amount: string;
+    scope: ReturnType<typeof useCommittedEarnScopeGuard>;
+  }>();
+  const [failedHandoffCheck, setFailedHandoffCheck] = useState<{
+    key: number;
+    amount: string;
+    scope: ReturnType<typeof useCommittedEarnScopeGuard>;
+    message: string;
+  }>();
+  const failedHandoffCheckRef = useRef(failedHandoffCheck);
+  useLayoutEffect(() => {
+    failedHandoffCheckRef.current = failedHandoffCheck;
+  }, [failedHandoffCheck]);
+  const failedAutoSubmitKeyRef = useRef<number | undefined>(undefined);
+  if (autoSubmitKey !== undefined && autoSubmitKey !== checkHandoffKey) {
+    setCheckHandoffKey(autoSubmitKey);
+  }
+  const handoffCheckScope = useCommittedEarnScopeGuard(
+    checkHandoffKey !== undefined
+      ? JSON.stringify([
+          checkHandoffKey,
+          accountId,
+          protocolInfo?.earnAccount?.accountAddress,
+          networkId,
+          actionSymbol,
+          providerName,
+          protocolVault,
+          transactionInputTokenAddress,
+          transactionOutputTokenAddress,
+          pendleSlippage,
+          stakeType,
+          validatorIdentity,
+          decimals,
+          isAmountPrecisionInvalid,
+          amountValue,
+        ])
+      : 'no-handoff',
+  );
+  const activeHandoffCheckScope = suspendHandoffFormCheck
+    ? undefined
+    : handoffCheckScope;
   const checkAmountRequestIdRef = useRef(0);
+  useLayoutEffect(() => {
+    checkAmountRequestIdRef.current += 1;
+  }, [isAmountPrecisionInvalid]);
+  useLayoutEffect(() => {
+    if (checkHandoffKey === undefined) return undefined;
+    checkAmountRequestIdRef.current += 1;
+    setSettledHandoffCheck(undefined);
+    setFailedHandoffCheck(undefined);
+    if (!isHandoffTaskActive) setHandoffCheckEpoch((previous) => previous + 1);
+    updateCheckAmountLoading(false);
+    return () => {
+      checkAmountRequestIdRef.current += 1;
+    };
+  }, [
+    checkHandoffKey,
+    handoffCheckScope,
+    isHandoffTaskActive,
+    updateCheckAmountLoading,
+  ]);
+  const [checkedAmount, setCheckedAmount] = useState<{
+    amount: string;
+    requestId: number;
+  }>();
   const wrapValidationAttemptRef = useRef(0);
 
   const quoteLoading = checkAmountLoading || transactionConfirmationLoading;
 
   const requestCheckAmount = useCallback(
-    (
+    async (
       amount: string,
       identity?: string,
       deposit?: { inputTokenAddress: string; stakeType: IEarnStakeType },
-    ) =>
-      backgroundApiProxy.serviceStaking.checkAmount({
+    ) => {
+      const response = await backgroundApiProxy.serviceStaking.checkAmount({
         accountId,
         networkId,
         symbol: actionSymbol,
@@ -1437,7 +1869,13 @@ export function UniversalStake({
         outputTokenAddress: transactionOutputTokenAddress,
         slippage: pendleSlippage,
         stakeType: deposit?.stakeType ?? stakeType,
-      }),
+      });
+      const message: unknown = response.message;
+      return {
+        ...response,
+        message: typeof message === 'string' && message.trim() ? message : '',
+      };
+    },
     [
       accountId,
       networkId,
@@ -1456,10 +1894,14 @@ export function UniversalStake({
       amount,
       identity,
       requestId,
+      handoffKey,
+      handoffScope,
     }: {
       amount: string;
       identity?: string;
       requestId: number;
+      handoffKey?: number;
+      handoffScope: ReturnType<typeof useCommittedEarnScopeGuard>;
     }) => {
       if (
         requestId !== checkAmountRequestIdRef.current ||
@@ -1472,22 +1914,87 @@ export function UniversalStake({
       if (new BigNumber(amount).isLessThanOrEqualTo(0)) {
         return;
       }
+      if (handoffKey !== undefined && getCurrentDepositTaskHandle()) {
+        if (requestId === checkAmountRequestIdRef.current) {
+          updateCheckAmountLoading(false);
+        }
+        return;
+      }
       updateCheckAmountLoading(true);
       try {
         const response = await requestCheckAmount(amount, identity);
-        if (requestId !== checkAmountRequestIdRef.current) {
+        if (
+          requestId !== checkAmountRequestIdRef.current ||
+          (handoffKey !== undefined &&
+            (!handoffScope.isCurrent() || getCurrentDepositTaskHandle()))
+        ) {
           return;
         }
 
-        if (Number(response.code) === 0) {
+        const verdict = readEarnCheckAmountResponse(response);
+        if (verdict.passed) {
           updateAmountValidation({
             message: '',
-            alerts: response.data?.alerts || [],
+            alerts: verdict.alerts,
           });
+          setCheckedAmount({ amount, requestId });
+          if (handoffKey !== undefined) {
+            setSettledHandoffCheck({
+              key: handoffKey,
+              amount,
+              scope: handoffScope,
+            });
+            setFailedHandoffCheck(undefined);
+          }
         } else {
-          updateAmountValidation({ message: response.message, alerts: [] });
+          const message =
+            response.message ||
+            intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            });
+          if (handoffKey !== undefined) {
+            failedAutoSubmitKeyRef.current = handoffKey;
+            setFailedHandoffCheck({
+              key: handoffKey,
+              amount,
+              scope: handoffScope,
+              message,
+            });
+          }
+          updateAmountValidation({ message, alerts: [], failed: true });
         }
       } catch (error) {
+        if (handoffKey !== undefined) {
+          if (
+            requestId === checkAmountRequestIdRef.current &&
+            handoffScope.isCurrent() &&
+            !getCurrentDepositTaskHandle()
+          ) {
+            const message = intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            });
+            failedAutoSubmitKeyRef.current = handoffKey;
+            setFailedHandoffCheck({
+              key: handoffKey,
+              amount,
+              scope: handoffScope,
+              message,
+            });
+            updateAmountValidation({ message, alerts: [], failed: true });
+          }
+          return;
+        }
+        // A check that could not run leaves this amount unchecked: the button
+        // stays off with a message rather than keeping the last amount's result
+        if (requestId === checkAmountRequestIdRef.current) {
+          updateAmountValidation({
+            message: intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            }),
+            alerts: [],
+            failed: true,
+          });
+        }
         if (!preparationPolicy || !isWrapStake) throw error;
         if (requestId === checkAmountRequestIdRef.current) {
           errorToastUtils.toastIfError(error);
@@ -1506,6 +2013,9 @@ export function UniversalStake({
     checkAmount.cancel();
     checkAmountRequestIdRef.current += 1;
     const requestId = checkAmountRequestIdRef.current;
+    // A verdict holds only for what it was asked: another validator, slippage
+    // or deposit type with the same amount waits for its own
+    setCheckedAmount((current) => (current ? undefined : current));
     const amount = amountValue || '0';
     const cleanup = () => {
       checkAmount.cancel();
@@ -1515,77 +2025,229 @@ export function UniversalStake({
     };
 
     if (isRetainedTask) {
+      if (checkHandoffKey !== undefined) setSettledHandoffCheck(undefined);
       updateAmountValidation({ message: '', alerts: [] });
       updateCheckAmountLoading(false);
       return cleanup;
     }
 
-    if (isInvalidAmount(amount)) {
+    if (suspendHandoffFormCheck) {
+      updateCheckAmountLoading(false);
+      return cleanup;
+    }
+    if (!activeHandoffCheckScope) return cleanup;
+
+    if (isAmountPrecisionInvalid || isInvalidAmount(amount)) {
+      if (checkHandoffKey !== undefined)
+        setSettledHandoffCheck({
+          key: checkHandoffKey,
+          amount,
+          scope: activeHandoffCheckScope,
+        });
       updateCheckAmountLoading(false);
       return cleanup;
     }
 
     if (new BigNumber(amount).isLessThanOrEqualTo(0)) {
+      if (checkHandoffKey !== undefined)
+        setSettledHandoffCheck({
+          key: checkHandoffKey,
+          amount,
+          scope: activeHandoffCheckScope,
+        });
       updateAmountValidation({ message: '', alerts: [] });
       updateCheckAmountLoading(false);
       return cleanup;
     }
 
+    // The button waits for this amount's check from the keystroke on, not
+    // from when the debounce fires
     updateCheckAmountLoading(true);
-    void checkAmount({ amount, identity: stakefishIdentity, requestId });
+    void checkAmount({
+      amount,
+      identity: validatorIdentity,
+      requestId,
+      handoffKey: checkHandoffKey,
+      handoffScope: activeHandoffCheckScope,
+    });
     return cleanup;
   }, [
     checkAmount,
-    stakefishIdentity,
+    validatorIdentity,
     amountValue,
     updateAmountValidation,
     updateCheckAmountLoading,
     isRetainedTask,
+    isAmountPrecisionInvalid,
+    checkHandoffKey,
+    handoffCheckEpoch,
+    activeHandoffCheckScope,
+    suspendHandoffFormCheck,
+    requestCheckAmount,
   ]);
 
+  const isInitialAmountAppliedRef = useRef(
+    Boolean(getStartAmount(initialAmount, decimals)),
+  );
+  const amountAccountScope = JSON.stringify([accountId, networkId, draftKey]);
+  const amountSeedRef = useRef<{
+    handoffKey: number | undefined;
+    accountScope: string;
+    pendingAmount?: string;
+  }>({
+    handoffKey: autoSubmitKey,
+    accountScope: amountAccountScope,
+  });
+  useLayoutEffect(() => {
+    const current = amountSeedRef.current;
+    const accountScope = amountAccountScope;
+    const newHandoff =
+      autoSubmitKey !== undefined && current.handoffKey !== autoSubmitKey;
+    if (newHandoff) {
+      amountSeedRef.current = {
+        handoffKey: autoSubmitKey,
+        accountScope,
+      };
+      isInitialAmountAppliedRef.current = false;
+    } else if (current.accountScope !== accountScope) {
+      amountSeedRef.current = {
+        handoffKey: current.handoffKey,
+        accountScope,
+      };
+      if (current.handoffKey !== undefined || externalAmount)
+        isInitialAmountAppliedRef.current = true;
+    }
+  }, [amountAccountScope, autoSubmitKey, externalAmount]);
+  const userEditRevisionRef = useRef(0);
+  const [emptyEditRevision, setEmptyEditRevision] = useState(0);
+  const autoSubmittedKeyRef = useRef<number | undefined>(undefined);
+  const cancelAutoSubmitForEdit = useCallback(() => {
+    if (
+      autoSubmitKey === undefined ||
+      autoSubmittedKeyRef.current === autoSubmitKey
+    )
+      return;
+    autoSubmittedKeyRef.current = autoSubmitKey;
+    onAutoSubmit?.();
+  }, [autoSubmitKey, onAutoSubmit]);
   const onChangeAmountValue = useCallback(
-    (value: string) => {
+    (text: string, isUserEdit = false) => {
+      if (!draftKey || !draftGuard.isCurrent()) return false;
       if (
         submitting ||
         submissionLockRef.current ||
         activeDepositTask ||
         getCurrentDepositTaskHandle()
       )
-        return;
-      if (!validateAmountInputForStaking(value, decimals)) {
-        return;
+        return false;
+      if (isUserEdit) {
+        userEditRevisionRef.current += 1;
+        isInitialAmountAppliedRef.current = true;
+        amountSeedRef.current.pendingAmount = undefined;
+        if (text === '' && typedAmountValue === '')
+          setEmptyEditRevision((revision) => revision + 1);
+        cancelAutoSubmitForEdit();
       }
-      estimateFeeRequestIdRef.current += 1;
+      const value = fillLeadingZero(text);
+      const isReducingPrecision = Boolean(
+        isRawPrecisionOverflow &&
+        countDecimalPlaces(value) < countDecimalPlaces(typedAmountValue) &&
+        validateAmountInputForStaking(
+          value,
+          countDecimalPlaces(typedAmountValue),
+        ),
+      );
+      if (
+        !validateAmountInputForStaking(value, decimals) &&
+        !isReducingPrecision
+      ) {
+        return false;
+      }
+      const normalizedAmount = getTypedAmountValue(value);
+      const amountChanged = normalizedAmount !== amountValue;
+      if (amountChanged) estimateFeeRequestIdRef.current += 1;
       const valueBN = new BigNumber(value);
       if (valueBN.isNaN()) {
         if (value === '') {
           setAmountValue('');
           updateAmountValidation({ message: '', alerts: [] });
-          void debouncedFetchEstimateFeeResp();
+          if (amountChanged) void debouncedFetchEstimateFeeResp();
+          return true;
         }
-        return;
+        return false;
       }
       const isOverflowDecimals = Boolean(
         decimals &&
         Number(decimals) > 0 &&
         countDecimalPlaces(value) > decimals,
       );
-      if (!isOverflowDecimals) {
+      if (!isOverflowDecimals || isReducingPrecision) {
         setAmountValue(value);
-        void debouncedFetchEstimateFeeResp(value);
+        if (amountChanged) void debouncedFetchEstimateFeeResp(normalizedAmount);
+        return true;
       }
+      return false;
     },
     [
       decimals,
       debouncedFetchEstimateFeeResp,
+      amountValue,
       submitting,
       updateAmountValidation,
       getCurrentDepositTaskHandle,
       activeDepositTask,
+      cancelAutoSubmitForEdit,
+      isRawPrecisionOverflow,
+      typedAmountValue,
+      draftKey,
+      draftGuard,
+      setAmountValue,
     ],
   );
+  const onUserChangeAmountValue = useCallback(
+    (value: string) => {
+      return onChangeAmountValue(value, true);
+    },
+    [onChangeAmountValue],
+  );
 
-  const onBlurAmountValue = useOnBlurAmountValue(amountValue, setAmountValue);
+  const onAmountChangeRef = useRef(onAmountChange);
+  onAmountChangeRef.current = onAmountChange;
+  const initialAmountRef = useRef(initialAmount);
+  initialAmountRef.current = initialAmount;
+  useEffect(() => {
+    if (initialAmountRef.current && !isInitialAmountAppliedRef.current) return;
+    onAmountChangeRef.current?.(typedAmountValue);
+  }, [emptyEditRevision, typedAmountValue]);
+  useEffect(() => {
+    if (
+      isInitialAmountAppliedRef.current ||
+      !initialAmount ||
+      decimals === undefined ||
+      isRetainedTask
+    ) {
+      return;
+    }
+    const startAmount = getStartAmount(initialAmount, decimals);
+    if (startAmount) {
+      if (!onChangeAmountValue(startAmount)) return;
+      if (getTypedAmountValue(startAmount) !== amountValue) {
+        amountSeedRef.current.pendingAmount = getTypedAmountValue(startAmount);
+      }
+    }
+    isInitialAmountAppliedRef.current = true;
+  }, [
+    amountValue,
+    decimals,
+    initialAmount,
+    isRetainedTask,
+    onChangeAmountValue,
+  ]);
+
+  const onBlurAmountValue = useOnBlurAmountValue(
+    typedAmountValue,
+    setAmountValue,
+  );
   const [stakeProgressStep, setStakeProgressStep] = useState(
     EStakeProgressStep.approve,
   );
@@ -1672,8 +2334,8 @@ export function UniversalStake({
 
   const onMax = useCallback(() => {
     showNativeTokenMaxToast();
-    onChangeAmountValue(maxAmountValue);
-  }, [maxAmountValue, onChangeAmountValue, showNativeTokenMaxToast]);
+    onUserChangeAmountValue(maxAmountValue);
+  }, [maxAmountValue, onUserChangeAmountValue, showNativeTokenMaxToast]);
 
   const onSelectPercentageStage = useCallback(
     (percent: number) => {
@@ -1681,16 +2343,22 @@ export function UniversalStake({
         onMax();
         return;
       }
-      onChangeAmountValue(
+      onUserChangeAmountValue(
         calcPercentBalance({
           balance,
           percent,
-          decimals,
+          decimals: Math.min(decimals ?? 6, 6),
         }),
       );
     },
-    [balance, decimals, onChangeAmountValue, onMax],
+    [balance, decimals, onUserChangeAmountValue, onMax],
   );
+
+  // Bumped to shake the amount when the keypad refuses a key
+  const [amountRejectTick, setAmountRejectTick] = useState(0);
+  const handleAmountReject = useCallback(() => {
+    setAmountRejectTick((tick) => tick + 1);
+  }, []);
 
   const currentValue = useMemo<string | undefined>(() => {
     if (Number(amountValue) > 0 && Number(tokenInfo?.price) > 0) {
@@ -1714,70 +2382,169 @@ export function UniversalStake({
   }, [protocolInfo?.remainingCap]);
 
   const isCheckAmountMessageError =
-    amountValue?.length > 0 && !!checkAmountMessage;
+    amountValue?.length > 0 && (!!checkAmountMessage || !!checkAmountFailed);
+  // An amount the form will not send (over the balance, refused by the check,
+  // or finer than the token) has no fee: its row shows a dash (WAYS-06)
+  const canEstimateFee =
+    !isRetainedTask &&
+    shouldEstimateEarnFee({
+      amount: amountValue,
+      isInsufficientBalance,
+      isAmountInvalid: isAmountPrecisionInvalid || isCheckAmountMessageError,
+    });
+  useLayoutEffect(() => {
+    estimateFeeRequestIdRef.current += 1;
+    setEstimateFeeResp(undefined);
+    debouncedFetchEstimateFeeResp.cancel();
+    if (canEstimateFee) {
+      void debouncedFetchEstimateFeeResp(amountValue);
+    }
+    return () => debouncedFetchEstimateFeeResp.cancel();
+  }, [
+    estimateFeeScope,
+    preparationPolicy,
+    amountValue,
+    debouncedFetchEstimateFeeResp,
+    canEstimateFee,
+  ]);
+  const isHandoffCheckPending =
+    !isRetainedTask &&
+    checkHandoffKey !== undefined &&
+    (settledHandoffCheck?.key !== checkHandoffKey ||
+      settledHandoffCheck.amount !== (amountValue || '0') ||
+      settledHandoffCheck.scope !== handoffCheckScope);
+  const currentHandoffCheckFailure =
+    !isRetainedTask &&
+    !suspendHandoffFormCheck &&
+    failedHandoffCheck &&
+    failedHandoffCheck.key === checkHandoffKey &&
+    failedHandoffCheck.amount === (amountValue || '0') &&
+    failedHandoffCheck.scope === handoffCheckScope
+      ? failedHandoffCheck
+      : undefined;
+  const retryHandoffCheck = useCallback(() => {
+    if (
+      !currentHandoffCheckFailure ||
+      currentHandoffCheckFailure !== failedHandoffCheckRef.current ||
+      !currentHandoffCheckFailure.scope.isCurrent() ||
+      getCurrentDepositTaskHandle() ||
+      checkAmountLoadingRef.current
+    )
+      return;
+    setFailedHandoffCheck(undefined);
+    setHandoffCheckEpoch((previous) => previous + 1);
+  }, [currentHandoffCheckFailure, getCurrentDepositTaskHandle]);
 
   const amountInputDisabled = useMemo(() => {
     return (
-      isDisabled || isStakingCapFull || submitting || Boolean(activeDepositTask)
+      isDisabled ||
+      isStakeAssetLoading ||
+      isStakingCapFull ||
+      submitting ||
+      Boolean(activeDepositTask)
     );
-  }, [activeDepositTask, isDisabled, isStakingCapFull, submitting]);
+  }, [
+    activeDepositTask,
+    isDisabled,
+    isStakeAssetLoading,
+    isStakingCapFull,
+    submitting,
+  ]);
+
+  // The Earn window keeps what the box shows for the next protocol's loading
+  // form. Loaded, this form's box looks in use while its own asset is still
+  // read, with the balance it had if it shows the same token: it doesn't dim
+  // and lose its chips a second time (QA 054)
+  const amountBoxTitle =
+    inputTitle || intl.formatMessage({ id: ETranslations.earn_deposit });
+  const amountBoxToken = {
+    selectedTokenImageUri: tokenImageUri,
+    selectedTokenImageLoading: tokenImageLoading,
+    selectedTokenSymbol: tokenSymbol,
+    selectedNetworkImageUri: networkLogoURI,
+    ...tokenSelectorTriggerProps,
+  };
+  const amountBoxCarry = useEarnAmountBoxCarry(
+    !isStakeAssetLoading &&
+      !balanceLoading &&
+      amountBoxToken.selectedTokenSymbol
+      ? {
+          title: amountBoxTitle,
+          tokenSymbol: amountBoxToken.selectedTokenSymbol,
+          tokenImageUri: amountBoxToken.selectedTokenImageUri,
+          networkImageUri: amountBoxToken.selectedNetworkImageUri,
+          hasTokenPicker: Boolean(
+            amountBoxToken.onPress || amountBoxToken.popover?.content,
+          ),
+          fiatValue: currentValue,
+          currency: currencySymbol,
+          balance,
+        }
+      : undefined,
+  );
+  const carriedAmountBox = amountBoxCarry?.box.current;
+  // What still comes in after the form lands (its asset, the asset's
+  // approval) takes a second or so; a box still waiting after that takes its
+  // disabled look, as one that can't be used does
+  const [isAmountBoxSettling, setIsAmountBoxSettling] = useState(() =>
+    Boolean(carriedAmountBox),
+  );
+  useEffect(() => {
+    if (!isAmountBoxSettling) return undefined;
+    const timer = setTimeout(
+      () => setIsAmountBoxSettling(false),
+      AMOUNT_BOX_SETTLE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [isAmountBoxSettling]);
+  const holdsAmountBoxLook =
+    isAmountBoxSettling &&
+    amountInputDisabled &&
+    !isStakingCapFull &&
+    !submitting &&
+    !activeDepositTask;
+  const isOwnBalanceLoading =
+    Boolean(balanceLoading) ||
+    Boolean(isStakeAssetLoading) ||
+    (Boolean(footerActionOverride?.loading) && !offerSwitch);
+  const carriedBalance =
+    holdsAmountBoxLook &&
+    isOwnBalanceLoading &&
+    carriedAmountBox?.tokenSymbol === amountBoxToken.selectedTokenSymbol &&
+    carriedAmountBox?.networkImageUri === amountBoxToken.selectedNetworkImageUri
+      ? carriedAmountBox?.balance
+      : undefined;
 
   const approvalReady = earnUtils.isEarnApprovalReady({
     networkId,
     tokenIsNative: approveTarget.token?.isNative,
     approveSpenderAddress: approveTarget.spenderAddress,
   });
-  const assertApproval = useCallback(
-    async (isCurrent: () => boolean) => {
-      if (!approvalReady || !isCurrent())
-        throw new OneKeyLocalError('Earn approval is unavailable');
-      if (
-        approveTarget.token &&
-        !approveTarget.token.isNative &&
-        networkId.startsWith('evm--')
-      ) {
-        await backgroundApiProxy.serviceStaking.assertEarnApproval({
-          networkId,
-          accountId,
-          provider: providerName,
-          symbol: earnUtils.isEtherFiProvider({ providerName })
-            ? actionSymbol
-            : (protocolInfo?.symbol ?? actionSymbol),
-          vault: protocolInfo?.vault,
-          action: 'stake',
-          tokenAddress: approveTarget.token.address,
-          spenderAddress: approveTarget.spenderAddress,
-        });
-      }
-      if (!isCurrent()) throw new OneKeyLocalError('Earn selection changed');
-    },
-    [
-      approvalReady,
-      networkId,
-      accountId,
-      providerName,
-      protocolInfo?.symbol,
-      protocolInfo?.vault,
-      actionSymbol,
-      approveTarget.token,
-      approveTarget.spenderAddress,
-    ],
-  );
-
   const isDisable = useMemo(() => {
     const amountValueBN = BigNumber(amountValue);
     return (
       !approvalReady ||
+      isAmountPrecisionInvalid ||
+      isHandoffCheckPending ||
       amountValueBN.isNaN() ||
       amountValueBN.isLessThanOrEqualTo(0) ||
       isInsufficientBalance ||
       isCheckAmountMessageError ||
       checkAmountAlerts.length > 0 ||
       isStakingCapFull ||
-      checkAmountLoading
+      checkAmountLoading ||
+      // Only the amount on screen, once checked, can be sent
+      (!isRetainedTask &&
+        !suspendHandoffFormCheck &&
+        checkedAmount?.amount !== amountValue)
     );
   }, [
     approvalReady,
+    isAmountPrecisionInvalid,
+    isHandoffCheckPending,
+    isRetainedTask,
+    suspendHandoffFormCheck,
+    checkedAmount?.amount,
     amountValue,
     isCheckAmountMessageError,
     checkAmountAlerts.length,
@@ -1796,8 +2563,10 @@ export function UniversalStake({
     actionGuard,
     footerActionOverride,
     isDisabled,
-    isStakeAssetLoading,
     recoveryBlocked,
+    isStakeAssetLoading,
+    isStakeAssetRefreshing,
+    isAmountPrecisionExceeded,
     isInvalid: isDisable,
     isInvalidWithoutValidation: false,
     isInvalidAfterWrapWithoutValidation: false,
@@ -1807,15 +2576,19 @@ export function UniversalStake({
       actionGuard,
       footerActionOverride,
       isDisabled,
-      isStakeAssetLoading,
       recoveryBlocked,
+      isStakeAssetLoading,
+      isStakeAssetRefreshing,
+      isAmountPrecisionExceeded,
       isInvalid: isDisable,
       isInvalidWithoutValidation:
+        isAmountPrecisionExceeded ||
         !new BigNumber(amountValue).isFinite() ||
         new BigNumber(amountValue).lte(0) ||
         isInsufficientBalance ||
         isStakingCapFull,
       isInvalidAfterWrapWithoutValidation:
+        isAmountPrecisionExceeded ||
         !new BigNumber(amountValue).isFinite() ||
         new BigNumber(amountValue).lte(0) ||
         isStakingCapFull,
@@ -1824,15 +2597,24 @@ export function UniversalStake({
       actionGuard,
       footerActionOverride,
       isDisabled,
-      isStakeAssetLoading,
       recoveryBlocked,
+      isStakeAssetLoading,
+      isStakeAssetRefreshing,
+      isAmountPrecisionExceeded,
       isDisable,
       amountValue,
       isInsufficientBalance,
       isStakingCapFull,
     ],
   );
+  const assetRefreshGenerationRef = useRef(0);
   useLayoutEffect(() => {
+    if (
+      resetActionState.isStakeAssetRefreshing &&
+      !resetActionStateRef.current.isStakeAssetRefreshing
+    ) {
+      assetRefreshGenerationRef.current += 1;
+    }
     resetActionStateRef.current = resetActionState;
   }, [resetActionState]);
   const verifyPreparedAction = useCallback(async (isCurrent: () => boolean) => {
@@ -1842,6 +2624,7 @@ export function UniversalStake({
       actionState.isDisabled ||
       actionState.recoveryBlocked ||
       actionState.isStakeAssetLoading ||
+      actionState.isStakeAssetRefreshing ||
       actionState.isInvalid ||
       actionState.footerActionOverride ||
       actionState.actionGuard?.action ||
@@ -1859,6 +2642,7 @@ export function UniversalStake({
       !current.isDisabled &&
       !current.recoveryBlocked &&
       !current.isStakeAssetLoading &&
+      !current.isStakeAssetRefreshing &&
       !current.isInvalid &&
       !current.footerActionOverride &&
       !current.actionGuard?.action &&
@@ -1880,11 +2664,13 @@ export function UniversalStake({
         !state.isDisabled &&
         !state.recoveryBlocked &&
         !state.isStakeAssetLoading &&
+        !state.isStakeAssetRefreshing &&
         !checkAmountLoadingRef.current &&
         (isWrapStake && step !== 'wrap'
           ? !state.isInvalidAfterWrapWithoutValidation
           : !state.isInvalidWithoutValidation) &&
         !amountValidationRef.current.message &&
+        !amountValidationRef.current.failed &&
         amountValidationRef.current.alerts.length === 0 &&
         !state.footerActionOverride &&
         !state.actionGuard?.action &&
@@ -1896,23 +2682,202 @@ export function UniversalStake({
     [isWrapStake],
   );
 
+  const assertStakeApproval = useCallback(
+    async (
+      isCurrent: () => boolean,
+      target: { spenderAddress: string; token?: IToken },
+    ) => {
+      if (!isCurrent() || resetActionStateRef.current.isAmountPrecisionExceeded)
+        throw new OneKeyLocalError('Earn selection changed');
+      if (!networkUtils.isEvmNetwork({ networkId }) || target.token?.isNative)
+        return;
+      if (
+        !earnUtils.isEarnApprovalReady({
+          networkId,
+          tokenIsNative: target.token?.isNative,
+          approveSpenderAddress: target.spenderAddress,
+        })
+      )
+        throw new OneKeyLocalError('Earn approval is unavailable');
+      if (
+        !target.token?.address ||
+        !target.spenderAddress ||
+        approveTarget.accountId !== accountId ||
+        approveTarget.networkId !== networkId
+      )
+        throw new OneKeyLocalError('Earn approval is unavailable');
+      const address = await getTaskAccountAddress({ accountId, networkId });
+      if (
+        !isCurrent() ||
+        resetActionStateRef.current.isAmountPrecisionExceeded ||
+        !address ||
+        (taskAccountAddress &&
+          !isTaskAccountAddress(
+            { networkId, accountAddress: taskAccountAddress },
+            address,
+          ))
+      )
+        throw new OneKeyLocalError('Earn approval account changed');
+      await backgroundApiProxy.serviceStaking.assertEarnApproval({
+        networkId,
+        accountId,
+        expectedAccountAddress: address,
+        provider: providerName,
+        symbol: earnUtils.isEtherFiProvider({ providerName })
+          ? actionSymbol
+          : (protocolInfo?.symbol ?? actionSymbol),
+        vault: protocolInfo?.vault,
+        ...(protocolInfo?.fromDepositCatalog && { fromDepositCatalog: true }),
+        action: 'stake',
+        tokenAddress: target.token.address,
+        spenderAddress: target.spenderAddress,
+      });
+      if (
+        !isCurrent() ||
+        resetActionStateRef.current.isAmountPrecisionExceeded ||
+        !(await isTaskAccountCurrent({
+          accountId,
+          networkId,
+          accountAddress: address,
+        })) ||
+        !isCurrent() ||
+        resetActionStateRef.current.isAmountPrecisionExceeded
+      )
+        throw new OneKeyLocalError('Earn selection changed');
+    },
+    [
+      accountId,
+      actionSymbol,
+      approveTarget.accountId,
+      approveTarget.networkId,
+      networkId,
+      protocolInfo?.symbol,
+      protocolInfo?.fromDepositCatalog,
+      protocolInfo?.vault,
+      providerName,
+      taskAccountAddress,
+    ],
+  );
+
   const verifyDepositTaskSend = useCallback(
     async (
       isCurrent: () => boolean,
       step: 'wrap' | 'resetApproval' | 'approve' | 'deposit',
+      signal: AbortSignal,
     ) => {
-      if (!canSendDepositTask(isCurrent, step)) return false;
-      const verify =
-        resetActionStateRef.current.actionGuard?.verifyBeforeAction;
-      if (verify && !(await verify({ allowRevoke: false }))) return false;
-      if (!canSendDepositTask(isCurrent, step)) return false;
-      if (step !== 'wrap') await assertApproval(isCurrent);
-      return Boolean(
-        canSendDepositTask(isCurrent, step) &&
-        resetActionStateRef.current.actionGuard?.verifyBeforeAction === verify,
-      );
+      const deadline = Date.now() + 30_000;
+      const isActive = () => !signal.aborted && isCurrent();
+      const waitForAssetRefresh = async () => {
+        while (resetActionStateRef.current.isStakeAssetRefreshing) {
+          if (!isActive()) return false;
+          const remaining = deadline - Date.now();
+          if (remaining <= 0)
+            throw new OneKeyLocalError('Earn balance refresh timed out');
+          await new Promise<void>((resolve) => {
+            const timer: { timeout?: ReturnType<typeof setTimeout> } = {};
+            const finish = () => {
+              clearTimeout(timer.timeout);
+              signal.removeEventListener('abort', finish);
+              resolve();
+            };
+            timer.timeout = setTimeout(finish, Math.min(100, remaining));
+            signal.addEventListener('abort', finish, { once: true });
+            if (signal.aborted) finish();
+          });
+        }
+        return isActive();
+      };
+      while (isActive()) {
+        if (
+          resetActionStateRef.current.isStakeAssetRefreshing &&
+          !(await waitForAssetRefresh())
+        )
+          return false;
+        if (!canSendDepositTask(isCurrent, step)) return false;
+        const refreshGeneration = assetRefreshGenerationRef.current;
+        const verify =
+          resetActionStateRef.current.actionGuard?.verifyBeforeAction;
+        if (verify && !(await verify({ allowRevoke: false }))) return false;
+        if (!isActive()) return false;
+        if (assetRefreshGenerationRef.current === refreshGeneration) {
+          if (!canSendDepositTask(isCurrent, step)) return false;
+          if (step !== 'wrap') {
+            if (isWrapStake && !postWrapApproveTarget)
+              throw new OneKeyLocalError('Wrapped approval is unavailable');
+            await assertStakeApproval(
+              isCurrent,
+              isWrapStake && postWrapApproveTarget
+                ? postWrapApproveTarget
+                : approveTarget,
+            );
+          }
+          if (!isActive()) return false;
+          if (assetRefreshGenerationRef.current === refreshGeneration) {
+            return Boolean(
+              canSendDepositTask(isCurrent, step) &&
+              resetActionStateRef.current.actionGuard?.verifyBeforeAction ===
+                verify,
+            );
+          }
+        }
+        if (Date.now() >= deadline)
+          throw new OneKeyLocalError('Earn balance refresh timed out');
+      }
+      return false;
     },
-    [canSendDepositTask, assertApproval],
+    [
+      canSendDepositTask,
+      assertStakeApproval,
+      isWrapStake,
+      postWrapApproveTarget,
+      approveTarget,
+    ],
+  );
+
+  const confirmStakePriceImpact = useCallback(
+    (confirmation?: IStakeTransactionConfirmation) => {
+      if (stakePresentation.priceImpact !== 'confirm') return true;
+      const payFiatValue =
+        Number(amountValue) > 0 && Number(tokenInfo?.price) > 0
+          ? new BigNumber(amountValue)
+              .multipliedBy(tokenInfo?.price ?? '0')
+              .toFixed()
+          : undefined;
+      const impactInfo = calcPriceImpactInfo({
+        payFiatValue,
+        receiveConfig: receiveInputConfig,
+        receiveDescription: confirmation?.receive,
+      });
+      return impactInfo
+        ? showHighPriceImpactDialog(intl, {
+            percent: impactInfo.percent,
+            lossAmount: `${currencySymbol}${impactInfo.lossAmount}`,
+          })
+        : true;
+    },
+    [
+      stakePresentation.priceImpact,
+      amountValue,
+      tokenInfo?.price,
+      receiveInputConfig,
+      intl,
+      currencySymbol,
+    ],
+  );
+
+  const getReceiptOutcome = useCallback(
+    (quote?: IStakeTransactionConfirmation) => {
+      if (!isEarnDesktopDesignPlatform() || !quote) return undefined;
+      const projected = getStakeOutcome({
+        confirmation: quote,
+        isMarket: stakePresentation.transactionLayout === 'market',
+        withoutValues: false,
+        annualLabel: earnCopy.estAnnualRewards,
+        maturityLabel: earnCopy.atMaturityYouGet,
+      });
+      return projected?.values.length ? projected : undefined;
+    },
+    [earnCopy, stakePresentation.transactionLayout],
   );
 
   const prepareDepositTask = useCallback(
@@ -1933,7 +2898,7 @@ export function UniversalStake({
       );
       if (signal.aborted || !isCurrent()) return { type: 'cancelled' };
       const alerts = validation.data?.alerts || [];
-      const valid = String(validation.code) === '0';
+      const valid = isEarnSuccessCode(validation.code);
       if (!valid || alerts.length > 0) {
         updateAmountValidation({
           message: valid
@@ -1943,6 +2908,7 @@ export function UniversalStake({
                 id: ETranslations.global_an_error_occurred,
               }),
           alerts,
+          failed: !valid,
         });
         return { type: 'cancelled' };
       }
@@ -1960,6 +2926,16 @@ export function UniversalStake({
         const accepted = await showBotWalletDeactivatedWarningDialog(signal);
         if (!accepted || signal.aborted || !isCurrent())
           return { type: 'cancelled' };
+      }
+      const priceImpactDecision = confirmStakePriceImpact(confirmation);
+      if (
+        (typeof priceImpactDecision === 'boolean'
+          ? !priceImpactDecision
+          : !(await priceImpactDecision)) ||
+        signal.aborted ||
+        !isCurrent()
+      ) {
+        return { type: 'cancelled' };
       }
       const fee = await fetchEstimateFeeResp(
         amountValue,
@@ -1983,13 +2959,16 @@ export function UniversalStake({
       }
       if (
         signal.aborted ||
-        !(await verifyDepositTaskSend(isCurrent, 'deposit'))
+        !(await verifyDepositTaskSend(isCurrent, 'deposit', signal))
       ) {
         return { type: 'cancelled' };
       }
       return {
         type: 'confirm',
         effectiveApy: confirmation?.effectiveApy,
+        receiptOutcome: confirmation
+          ? (getReceiptOutcome(confirmation) ?? null)
+          : undefined,
       };
     },
     [
@@ -2005,8 +2984,19 @@ export function UniversalStake({
       checkAmount,
       updateCheckAmountLoading,
       updateAmountValidation,
+      confirmStakePriceImpact,
+      getReceiptOutcome,
     ],
   );
+
+  const onApproveRef = useRef<(() => Promise<void>) | undefined>(undefined);
+
+  const resetAmount = useCallback(() => {
+    setAmountValue('');
+    updateAmountValidation({ message: '', alerts: [] });
+    // Reset stakefish permit signature and message
+    stakefishPermitRef.current = undefined;
+  }, [setAmountValue, updateAmountValidation]);
 
   const submitStake = useCallback(
     async (
@@ -2016,10 +3006,61 @@ export function UniversalStake({
         signature: string;
         unsignedMessage?: IEarnPermit2ApproveSignData;
       },
+      workflowHandoff?: IStakeWorkflowHandoff,
     ) => {
       const isCurrent = isApprovalCurrent ?? approvalScopeGuard.capture();
-      if (!isCurrent()) return;
-      await assertApproval(isCurrent);
+      const isPrecisionCurrent = precisionScope.capture();
+      const isReviewPrecisionCurrent = reviewPrecisionScope.capture();
+      const isSubmissionCurrent = () =>
+        isCurrent() &&
+        isPrecisionCurrent() &&
+        isReviewPrecisionCurrent() &&
+        !resetActionStateRef.current.isAmountPrecisionExceeded;
+      if (!isSubmissionCurrent()) return;
+      if (!approvalReady)
+        throw new OneKeyLocalError('Earn approval is unavailable');
+      if (approveTarget.token || useApprove) {
+        await assertStakeApproval(isSubmissionCurrent, approveTarget);
+      }
+      if (usePermit2Approve && !workflowHandoff) {
+        try {
+          const address = await getTaskAccountAddress({
+            accountId: approveTarget.accountId,
+            networkId: approveTarget.networkId,
+          });
+          if (!isSubmissionCurrent()) return;
+          if (
+            taskAccountAddress &&
+            !isTaskAccountAddress(
+              { networkId, accountAddress: taskAccountAddress },
+              address,
+            )
+          )
+            throw new OneKeyLocalError('Task account changed before stake');
+          const ownerKey = getPermitStakeWorkflowKey({
+            networkId: approveTarget.networkId,
+            accountAddress: address,
+            provider: providerName,
+            vault: protocolVault,
+          });
+          if (
+            permitStakeWorkflowRegistry.find(ownerKey, approveTarget.accountId)
+          ) {
+            if (preparationPolicy)
+              Toast.message({
+                title: intl.formatMessage({ id: ETranslations.global_pending }),
+              });
+            else await onApproveRef.current?.();
+            return;
+          }
+        } catch (error) {
+          if (isCurrent()) {
+            errorToastUtils.toastIfError(error);
+            errorToastUtils.showToastOfError(error);
+          }
+          return;
+        }
+      }
       Keyboard.dismiss();
 
       if (preparationPolicy && isWrapStake) {
@@ -2027,9 +3068,10 @@ export function UniversalStake({
         const attempt = wrapValidationAttemptRef.current;
         try {
           const validation = await validateWrapStake({
-            check: () => requestCheckAmount(amountValue, stakefishIdentity),
+            check: () => requestCheckAmount(amountValue, validatorIdentity),
             isCurrent: () =>
-              isCurrent() && attempt === wrapValidationAttemptRef.current,
+              isSubmissionCurrent() &&
+              attempt === wrapValidationAttemptRef.current,
           });
           if (validation.status === 'stale') return;
           if (validation.status === 'invalid') {
@@ -2042,6 +3084,7 @@ export function UniversalStake({
                       id: ETranslations.global_an_error_occurred,
                     })),
               alerts: validation.alerts,
+              failed: validation.alerts.length === 0,
             });
             return;
           }
@@ -2054,13 +3097,22 @@ export function UniversalStake({
         }
       }
 
+      const hasCurrentQuote =
+        displayQuote?.fetchConfirmation === fetchTransactionConfirmation &&
+        displayQuote?.amount === amountValue &&
+        displayQuote.confirmation === transactionConfirmation &&
+        !(
+          failedQuote?.fetchConfirmation === fetchTransactionConfirmation &&
+          failedQuote.amount === amountValue
+        );
+      let fetchedSubmissionQuote = false;
       let depositConfirmation = transactionConfirmation;
-      if (preparationPolicy || isPendleProvider) {
+      if (preparationPolicy || requiresCurrentStakeQuote) {
         try {
           depositConfirmation = await resolveStakeSubmissionConfirmation({
             deferredSetupQuote: Boolean(preparationPolicy),
             isWrapStake,
-            isPendleProvider,
+            requiresCurrentQuote: requiresCurrentStakeQuote,
             shouldApprove,
             confirmation: transactionConfirmation,
             isCurrentConfirmation:
@@ -2068,7 +3120,11 @@ export function UniversalStake({
                 fetchTransactionConfirmation &&
               transactionConfirmationDataScopeRef.current?.amount ===
                 amountValue,
-            fetchConfirmation: () => fetchTransactionConfirmation(amountValue),
+            fetchConfirmation: async () => {
+              const fresh = await fetchTransactionConfirmation(amountValue);
+              fetchedSubmissionQuote = true;
+              return fresh;
+            },
           });
         } catch (error) {
           if (isCurrent()) {
@@ -2078,16 +3134,16 @@ export function UniversalStake({
           return;
         }
       }
-      if (!isCurrent()) return;
+      if (!isSubmissionCurrent()) return;
       // A successful empty preview is valid for legacy protocols; only request failures block submission.
       // Bot Wallet deactivated warning
       const isDeactivatedBot = await isAccountIdDeactivatedBotWallet({
         accountId,
       });
-      if (!isCurrent()) return;
+      if (!isSubmissionCurrent()) return;
       if (isDeactivatedBot) {
         const confirmed = await showBotWalletDeactivatedWarningDialog();
-        if (!confirmed || !isCurrent()) {
+        if (!confirmed || !isSubmissionCurrent()) {
           return;
         }
       }
@@ -2097,48 +3153,16 @@ export function UniversalStake({
       // of the gate inside useUniversalStake — that one only covers the transaction
       // itself, and once accepted this call resolves immediately. Only create-new
       // validator stakes sign, so a top up never reaches this dialog.
-      if (
-        isStakefishCreateNewValidator &&
-        !stakefishPermitSignatureRef.current
-      ) {
+      if (requiresValidatorSignature && !readStakefishPermit()) {
         const riskAcceptedBeforeSigning = await showEarnRiskWarningDialog({
           provider: providerName,
           symbol: actionSymbol,
           networkId,
           title: intl.formatMessage({ id: ETranslations.global_warning }),
         });
-        if (!riskAcceptedBeforeSigning || !isCurrent()) {
+        if (!riskAcceptedBeforeSigning || !isSubmissionCurrent()) {
           return;
         }
-      }
-
-      // Stakefish ETH: sign before building the staking transaction. Only the
-      // create-new-validator flow needs it; the Earn API routes a top up by
-      // publicKey (the selected validator) and the signature would take priority
-      // over it in the stake build, so signing a top up only blocks the build.
-      if (
-        isStakefishCreateNewValidator &&
-        !stakefishPermitSignatureRef.current
-      ) {
-        setApproving(true);
-        try {
-          const { signature, message } = await signPersonalMessage({
-            networkId,
-            accountId,
-            provider: providerName,
-            symbol: actionSymbol,
-            amount: new BigNumber(amountValue).toFixed(),
-            action: 'stake',
-          });
-          if (!isCurrent()) return;
-          stakefishPermitSignatureRef.current = signature;
-          stakefishPermitMessageRef.current = message;
-        } catch (error) {
-          console.error('Stakefish permit sign error:', error);
-          setApproving(false);
-          return;
-        }
-        setApproving(false);
       }
 
       // A permit explicitly obtained for this action remains bound to it even
@@ -2156,9 +3180,9 @@ export function UniversalStake({
           signedPermit?.signature ?? permitSignatureRef.current;
         finalUnsignedMessage =
           signedPermit?.unsignedMessage ?? permit2DataRef.current;
-      } else if (isStakefishCreateNewValidator) {
-        finalPermitSignature = stakefishPermitSignatureRef.current;
-        finalMessage = stakefishPermitMessageRef.current;
+      } else if (requiresValidatorSignature) {
+        finalPermitSignature = stakefishPermitRef.current?.signature;
+        finalMessage = stakefishPermitRef.current?.message;
       }
 
       const permitSignatureParams = finalPermitSignature
@@ -2170,40 +3194,29 @@ export function UniversalStake({
           }
         : undefined;
 
-      // Stakefish specific params: validatorPubkey only for existing validator.
-      const stakefishParams =
-        isStakefishProvider &&
-        !isStakefishCreateNewValidator &&
-        selectedValidator
+      const validatorParams =
+        validatorStake.mode === 'existing' && selectedValidator
           ? { validatorPubkey: selectedValidator }
           : undefined;
 
-      const resetAmount = () => {
-        setAmountValue('');
-        updateAmountValidation({ message: '', alerts: [] });
-        // Reset stakefish permit signature and message
-        stakefishPermitSignatureRef.current = undefined;
-        stakefishPermitMessageRef.current = undefined;
-      };
+      const confirmationFee =
+        usePermit2Approve && new BigNumber(amountValue).gt(allowance)
+          ? freshFee
+          : (freshFee ?? estimateFeeResp);
       const handleConfirm = async () => {
-        if (!isCurrent() || submissionLockRef.current) return;
+        if (!isSubmissionCurrent() || submissionLockRef.current) return;
         submissionLockRef.current = true;
         setSubmitting(true);
-        let wrapState: 'submitted' | 'failed' | 'unknown' | undefined;
         let taskSettled = false;
-        const isWrappedDepositTask = Boolean(preparationPolicy && isWrapStake);
+        let attemptHandle: IDepositTaskHandle | undefined;
+        let attemptPermit: IStakefishPermit | undefined;
         const canRecoverDepositRecording = recordingOwnerGuard.isCurrent;
-        const handleInterruptedWrap = () => {
-          const interruption = isWrappedDepositTask
-            ? getWrappedTaskInterruption(
-                getCurrentDepositTaskHandle()?.getTask(),
-              )
-            : wrapState;
-          if (
-            !isWrapStake ||
-            (interruption !== 'submitted' && interruption !== 'unknown') ||
-            !isCurrent()
-          )
+        const handleInterruptedWrap = (task?: IDepositTask) => {
+          if (!isWrapStake || !isCurrent()) return;
+          const interruption = getWrappedTaskInterruption(
+            task ?? getCurrentDepositTaskHandle()?.getTask(),
+          );
+          if (interruption !== 'submitted' && interruption !== 'unknown')
             return;
           if (!getCurrentDepositTaskHandle()) resetAmount();
           Toast.message({
@@ -2211,7 +3224,7 @@ export function UniversalStake({
               id:
                 interruption === 'submitted'
                   ? ETranslations.feedback_transaction_submitted
-                  : ETranslations.global_unknown,
+                  : ETranslations.global_an_error_occurred,
             }),
             message: postWrapApproveTarget?.token?.symbol
               ? `${intl.formatMessage({ id: ETranslations.global_wallet_balance })}: ${postWrapApproveTarget.token.symbol}`
@@ -2222,36 +3235,113 @@ export function UniversalStake({
           if (
             preparationPolicy &&
             isApprovalCurrent &&
-            !(await verifyPreparedAction(isCurrent))
+            !(await verifyPreparedAction(isSubmissionCurrent))
           ) {
             return;
           }
-          if (isWrapStake && !isWrappedDepositTask) {
-            let shouldShowApproveStep = true;
-            try {
-              const allowanceValue = await fetchPostWrapAllowance();
-              shouldShowApproveStep =
-                getShouldShowPostWrapApproveStep(allowanceValue);
-            } catch {
-              shouldShowApproveStep = true;
-            }
-            if (!isCurrent()) return;
-            setShouldShowPostWrapApproveStepOverride(shouldShowApproveStep);
-            setStakeProgressStep(EStakeProgressStep.approve);
-          }
-
           const started = await onConfirm?.(
             {
               amount: amountValue,
+              receiptOutcome:
+                hasCurrentQuote || fetchedSubmissionQuote
+                  ? getReceiptOutcome(depositConfirmation)
+                  : undefined,
               effectiveApy: depositConfirmation?.effectiveApy,
               stakeType,
-              taskMode:
-                preparationPolicy && isWrapStake ? 'deposit' : undefined,
-              taskAccountAddress,
-              beforeDepositTaskSend:
-                preparationPolicy && isWrapStake
-                  ? (step) => verifyDepositTaskSend(isCurrent, step)
-                  : undefined,
+              taskMode: isWrapStake ? 'deposit' : undefined,
+              taskAccountAddress:
+                workflowHandoff?.accountAddress ?? taskAccountAddress,
+              isSendCurrent: recordingOwnerGuard.capture(),
+              isReviewPrecisionCurrent,
+              workflowHandoff,
+              workflowSpenderAddress: workflowHandoff
+                ? approveTarget.spenderAddress
+                : undefined,
+              stakefishSignTask: requiresValidatorSignature
+                ? {
+                    isResultCurrent: recordingOwnerGuard.capture(),
+                    sign: async (accountAddress) => {
+                      if (!isSubmissionCurrent()) return undefined;
+                      const kept = readStakefishPermit();
+                      if (
+                        kept &&
+                        isTaskAccountAddress(
+                          { networkId, accountAddress: kept.accountAddress },
+                          accountAddress,
+                        )
+                      ) {
+                        attemptPermit = kept;
+                        return {
+                          signature: kept.signature,
+                          message: kept.message,
+                        };
+                      }
+                      setApproving(true);
+                      try {
+                        const signed = await signPersonalMessage({
+                          networkId,
+                          accountId,
+                          provider: providerName,
+                          symbol: actionSymbol,
+                          amount: new BigNumber(amountValue).toFixed(),
+                          action: 'stake',
+                          expectedAccountAddress: accountAddress,
+                        });
+                        if (!isSubmissionCurrent())
+                          throw new OneKeyLocalError(
+                            'Stakefish action expired',
+                          );
+                        attemptPermit = { ...signed, accountAddress };
+                        stakefishPermitRef.current = attemptPermit;
+                        return signed;
+                      } catch (error) {
+                        if (isCurrent())
+                          defaultLogger.staking.page.workflowDiagnostic(
+                            { flow: 'earn', step: 'signStakefishPermit' },
+                            error,
+                          );
+                        return undefined;
+                      } finally {
+                        if (isCurrent()) setApproving(false);
+                      }
+                    },
+                    beforeDeposit: async (signal) => {
+                      let fee = confirmationFee;
+                      if (
+                        !fee ||
+                        Number(fee.coverFeeSeconds || 0) / 3600 / 24 <= 5
+                      ) {
+                        setApproving(true);
+                        try {
+                          fee = await fetchEstimateFeeResp(
+                            amountValue,
+                            ECheckAmountActionType.STAKING,
+                          );
+                        } finally {
+                          if (isCurrent()) setApproving(false);
+                        }
+                      }
+                      if (signal.aborted || !isSubmissionCurrent())
+                        return false;
+                      const days =
+                        Number(fee?.coverFeeSeconds || 0) / 3600 / 24;
+                      if (fee && days > 5)
+                        return waitForStakeEstimateGasAlert({
+                          showAlert: showEstimateGasAlert,
+                          daysConsumed: formatStakingDistanceToNowStrict(
+                            fee.coverFeeSeconds,
+                          ),
+                          estFiatValue: fee.feeFiatValue,
+                          signal,
+                        });
+                      return true;
+                    },
+                  }
+                : undefined,
+              beforeDepositTaskSend: isWrapStake
+                ? (step, signal) =>
+                    verifyDepositTaskSend(isCurrent, step, signal)
+                : undefined,
               prepareWrappedDeposit:
                 preparationPolicy && isWrapStake && postWrapApproveTarget?.token
                   ? (signal) =>
@@ -2261,67 +3351,84 @@ export function UniversalStake({
                         postWrapApproveTarget.token?.address ?? '',
                       )
                   : undefined,
-              canSendDepositTask:
-                preparationPolicy && isWrapStake
-                  ? (step) => canSendDepositTask(isCurrent, step)
-                  : undefined,
-              onDepositTaskReady:
-                preparationPolicy && isWrapStake
-                  ? onDepositTaskReady
-                  : undefined,
-              onDepositTaskChange:
-                preparationPolicy && isWrapStake
-                  ? onDepositTaskChange
-                  : undefined,
-              canRecoverDepositRecording: isWrappedDepositTask
+              canSendDepositTask: isWrapStake
+                ? (step) => canSendDepositTask(isCurrent, step)
+                : undefined,
+              onDepositTaskReady: isWrapStake
+                ? (handle) => {
+                    const accepted = onDepositTaskReady(handle);
+                    if (accepted) attemptHandle = handle;
+                    return accepted;
+                  }
+                : undefined,
+              onDepositTaskChange: isWrapStake
+                ? onDepositTaskChange
+                : undefined,
+              canRecoverDepositRecording: isWrapStake
                 ? canRecoverDepositRecording
                 : undefined,
-              onDepositTaskSettled:
-                preparationPolicy && isWrapStake
-                  ? async (taskId, txid) => {
-                      if (
-                        !canRecoverDepositRecording() ||
-                        !isCurrent() ||
-                        !(await finishRecordingTask(taskId, txid, isCurrent)) ||
-                        !canRecoverDepositRecording()
-                      )
-                        return;
-                      taskSettled = true;
-                      if (isCurrent()) {
-                        resetAmount();
-                        onQuoteReset?.();
-                      }
+              onDepositTaskSettled: isWrapStake
+                ? async (taskId, txid) => {
+                    if (
+                      !canRecoverDepositRecording() ||
+                      !isCurrent() ||
+                      !(await finishRecordingTask(taskId, txid, isCurrent)) ||
+                      !canRecoverDepositRecording()
+                    )
+                      return;
+                    taskSettled = true;
+                    if (isCurrent()) {
+                      resetAmount();
+                      onQuoteReset?.();
                     }
-                  : undefined,
-              onStepChange: isWrappedDepositTask
-                ? undefined
-                : handleStakeProgressChange,
-              onWrapStateChange:
-                isWrapStake && !isWrappedDepositTask
-                  ? (state) => {
-                      wrapState = state;
-                    }
-                  : undefined,
+                  }
+                : undefined,
+              onStepChange: isWrapStake ? undefined : handleStakeProgressChange,
               ...permitSignatureParams,
-              ...stakefishParams,
+              ...validatorParams,
             },
-            isCurrent,
+            isSubmissionCurrent,
           );
           if (started === false) {
-            if (getCurrentDepositTaskHandle()?.wasCancelled?.()) {
-              handleInterruptedWrap();
-              clearDepositTask();
-            } else if (!clearTaskBeforeAnySend()) handleInterruptedWrap();
+            const cancelledHandle = attemptHandle;
+            if (
+              cancelledHandle &&
+              isCurrent() &&
+              clearTaskAfterCancel(cancelledHandle)
+            ) {
+              handleInterruptedWrap(cancelledHandle.getTask());
+            } else if (
+              cancelledHandle &&
+              !clearTaskBeforeAnySend(cancelledHandle) &&
+              getCurrentDepositTaskHandle() === cancelledHandle
+            ) {
+              handleInterruptedWrap(cancelledHandle.getTask());
+            }
             return;
           }
           if (!isCurrent()) return;
-          if (!taskSettled && !isWrappedDepositTask) {
+          if (
+            !taskSettled &&
+            !isWrapStake &&
+            !workflowHandoff &&
+            !preserveSubmittedAmount
+          ) {
             resetAmount();
             // Auto-refresh quote countdown after swap completes
             onQuoteReset?.();
           }
         } catch (error) {
-          if (!clearTaskBeforeAnySend()) handleInterruptedWrap();
+          // The provider may have refused the message the build carried: the
+          // next try signs again
+          if (attemptPermit && stakefishPermitRef.current === attemptPermit)
+            stakefishPermitRef.current = undefined;
+          if (
+            attemptHandle &&
+            !clearTaskBeforeAnySend(attemptHandle) &&
+            getCurrentDepositTaskHandle() === attemptHandle
+          )
+            handleInterruptedWrap(attemptHandle.getTask());
+          if (!isCurrent()) return;
           // Closing the fee dialog settles its promise before transaction building finishes.
           errorToastUtils.toastIfError(error);
           errorToastUtils.showToastOfError(error);
@@ -2331,54 +3438,20 @@ export function UniversalStake({
         }
       };
 
-      // Check high price impact (Pendle only)
-      if (isPendleProvider) {
-        const payFiatValue =
-          Number(amountValue) > 0 && Number(tokenInfo?.price) > 0
-            ? new BigNumber(amountValue)
-                .multipliedBy(tokenInfo?.price ?? '0')
-                .toFixed()
-            : undefined;
-        const impactInfo = calcPriceImpactInfo({
-          payFiatValue,
-          receiveConfig: receiveInputConfig,
-          receiveDescription: depositConfirmation?.receive,
-        });
-        if (impactInfo) {
-          const userConfirmed = await showHighPriceImpactDialog(intl, {
-            percent: impactInfo.percent,
-            lossAmount: `${currencySymbol}${impactInfo.lossAmount}`,
-          });
-          if (!userConfirmed || !isCurrent()) return;
-        }
+      const priceImpactDecision = confirmStakePriceImpact(depositConfirmation);
+      if (
+        (typeof priceImpactDecision === 'boolean'
+          ? !priceImpactDecision
+          : !(await priceImpactDecision)) ||
+        !isSubmissionCurrent()
+      ) {
+        return;
       }
 
-      let cachedPermitFee: Awaited<ReturnType<typeof fetchEstimateFeeResp>> =
-        undefined;
-      if (
-        !freshFee &&
-        finalPermitSignature &&
-        usePermit2Approve &&
-        earnUtils.isMorphoProvider({ providerName })
-      ) {
-        try {
-          cachedPermitFee = await fetchEstimateFeeResp(
-            amountValue,
-            undefined,
-            undefined,
-            true,
-          );
-        } catch (error) {
-          if (isCurrent()) errorToastUtils.showToastOfError(error);
-          return;
-        }
+      if (requiresValidatorSignature) {
+        await handleConfirm();
+        return;
       }
-      if (!isCurrent()) return;
-      const currentFee = freshFee ?? cachedPermitFee;
-      const confirmationFee =
-        usePermit2Approve && new BigNumber(amountValue).gt(allowance)
-          ? currentFee
-          : (currentFee ?? estimateFeeResp);
       if (confirmationFee) {
         const daySpent =
           Number(confirmationFee.coverFeeSeconds || 0) / 3600 / 24;
@@ -2390,8 +3463,9 @@ export function UniversalStake({
               confirmationFee.coverFeeSeconds,
             ),
             estFiatValue: confirmationFee.feeFiatValue,
+            signal: workflowHandoff?.signal,
           });
-          if (accepted && isCurrent()) await handleConfirm();
+          if (accepted && isSubmissionCurrent()) await handleConfirm();
           return;
         }
       }
@@ -2401,6 +3475,7 @@ export function UniversalStake({
           handleConfirm,
           ECheckAmountActionType.STAKING,
           isCurrent,
+          isSubmissionCurrent,
         );
         return;
       }
@@ -2409,46 +3484,52 @@ export function UniversalStake({
     },
     [
       usePermit2Approve,
-      assertApproval,
+      useApprove,
+      approvalReady,
+      assertStakeApproval,
+      approveTarget,
       approvalScopeGuard,
+      precisionScope,
+      reviewPrecisionScope,
       approveType,
       allowance,
       estimateFeeResp,
+      displayQuote,
+      failedQuote,
+      getReceiptOutcome,
       shouldApprove,
       onConfirm,
       amountValue,
       showEstimateGasAlert,
       checkEstimateGasAlert,
-      isStakefishProvider,
-      isPendleProvider,
+      fetchEstimateFeeResp,
+      confirmStakePriceImpact,
+      validatorStake.mode,
+      requiresCurrentStakeQuote,
       selectedValidator,
-      isStakefishCreateNewValidator,
+      requiresValidatorSignature,
+      readStakefishPermit,
       signPersonalMessage,
       networkId,
       accountId,
       taskAccountAddress,
       actionSymbol,
       providerName,
+      protocolVault,
       onQuoteReset,
       intl,
-      currencySymbol,
-      tokenInfo?.price,
-      receiveInputConfig,
       transactionConfirmation,
       fetchTransactionConfirmation,
-      fetchEstimateFeeResp,
       preparationPolicy,
       requestCheckAmount,
-      stakefishIdentity,
+      validatorIdentity,
       stakeType,
       isWrapStake,
       postWrapApproveTarget?.token,
-      fetchPostWrapAllowance,
-      getShouldShowPostWrapApproveStep,
       handleStakeProgressChange,
       onDepositTaskReady,
       onDepositTaskChange,
-      clearDepositTask,
+      clearTaskAfterCancel,
       clearTaskBeforeAnySend,
       finishRecordingTask,
       recordingOwnerGuard,
@@ -2457,6 +3538,8 @@ export function UniversalStake({
       verifyDepositTaskSend,
       canSendDepositTask,
       prepareDepositTask,
+      preserveSubmittedAmount,
+      resetAmount,
       updateAmountValidation,
     ],
   );
@@ -2477,13 +3560,22 @@ export function UniversalStake({
     [submitStake],
   );
 
+  const { isCurrent: isAccountSelectionCurrent } = useEarnSelectorRevision();
   const startDirectDepositTask = useCallback(
     async (resumeTaskState?: IDepositTaskState) => {
-      const isCurrent = approvalScopeGuard.capture();
+      // Suspense reconnects the same desktop form. A different committed scope
+      // has its own guard even when the user later returns to this account.
+      const isCurrent = isEarnDesktopDesignPlatform()
+        ? () => approvalScopeGuard.isCurrent() && isAccountSelectionCurrent()
+        : approvalScopeGuard.capture();
+      const isPrecisionCurrent = isEarnDesktopDesignPlatform()
+        ? precisionScope.isCurrent
+        : precisionScope.capture();
+      const isSendAttemptCurrent = () => isCurrent() && isPrecisionCurrent();
       const canRecoverDepositRecording = recordingOwnerGuard.isCurrent;
       const token = approveTarget.token;
       if (
-        !isCurrent() ||
+        !isSendAttemptCurrent() ||
         submissionLockRef.current ||
         !onConfirm ||
         !token ||
@@ -2500,18 +3592,36 @@ export function UniversalStake({
       Keyboard.dismiss();
       submissionLockRef.current = true;
       setSubmitting(true);
+      let attemptHandle: IDepositTaskHandle | undefined;
       try {
         const started = await onConfirm(
           {
             amount: amountValue,
+            receiptOutcome:
+              !resumeTaskState &&
+              displayQuote?.fetchConfirmation ===
+                fetchTransactionConfirmation &&
+              displayQuote?.amount === amountValue &&
+              !(
+                failedQuote?.fetchConfirmation ===
+                  fetchTransactionConfirmation &&
+                failedQuote.amount === amountValue
+              )
+                ? getReceiptOutcome(displayQuote.confirmation)
+                : undefined,
             stakeType: 'normal',
             taskMode: 'deposit',
             taskAccountAddress,
             resumeTaskState,
-            beforeDepositTaskSend: (step) =>
-              verifyDepositTaskSend(isCurrent, step),
-            canSendDepositTask: (step) => canSendDepositTask(isCurrent, step),
-            onDepositTaskReady,
+            beforeDepositTaskSend: (step, signal) =>
+              verifyDepositTaskSend(isSendAttemptCurrent, step, signal),
+            canSendDepositTask: (step) =>
+              canSendDepositTask(isSendAttemptCurrent, step),
+            onDepositTaskReady: (handle) => {
+              const accepted = onDepositTaskReady(handle);
+              if (accepted) attemptHandle = handle;
+              return accepted;
+            },
             onDepositTaskChange,
             canRecoverDepositRecording,
             onDepositTaskSettled: async (taskId, txid) => {
@@ -2535,9 +3645,12 @@ export function UniversalStake({
                 networkId,
                 symbol: token.symbol,
               }),
+              allowanceVerificationMode: preparationPolicy
+                ? undefined
+                : 'legacy',
               confirmReset: (signal) =>
                 new Promise<boolean>((resolve, reject) => {
-                  if (signal.aborted || !isCurrent()) {
+                  if (signal.aborted || !isSendAttemptCurrent()) {
                     resolve(false);
                     return;
                   }
@@ -2576,7 +3689,7 @@ export function UniversalStake({
                         confirming = true;
                         try {
                           await instance.close();
-                          finish(!signal.aborted && isCurrent());
+                          finish(!signal.aborted && isSendAttemptCurrent());
                         } catch (error) {
                           if (!settled) {
                             settled = true;
@@ -2600,20 +3713,18 @@ export function UniversalStake({
                   }
                 }),
               prepareDeposit: (signal) =>
-                prepareDepositTask(signal, isCurrent, token.address),
+                prepareDepositTask(signal, isSendAttemptCurrent, token.address),
             },
           },
           isCurrent,
         );
-        if (!started) {
-          if (getCurrentDepositTaskHandle()?.wasCancelled?.()) {
-            clearDepositTask();
-          } else {
-            clearTaskBeforeAnySend();
-          }
+        if (!started && isCurrent()) {
+          const cancelledHandle = attemptHandle;
+          if (cancelledHandle && !clearTaskAfterCancel(cancelledHandle))
+            clearTaskBeforeAnySend(cancelledHandle);
         }
       } catch (error) {
-        clearTaskBeforeAnySend();
+        if (attemptHandle) clearTaskBeforeAnySend(attemptHandle);
         if (isCurrent()) {
           errorToastUtils.toastIfError(error);
           errorToastUtils.showToastOfError(error);
@@ -2625,6 +3736,12 @@ export function UniversalStake({
     },
     [
       approvalScopeGuard,
+      isAccountSelectionCurrent,
+      precisionScope,
+      displayQuote,
+      failedQuote,
+      fetchTransactionConfirmation,
+      getReceiptOutcome,
       approveTarget,
       onConfirm,
       accountId,
@@ -2641,10 +3758,96 @@ export function UniversalStake({
       onQuoteReset,
       intl,
       prepareDepositTask,
-      clearDepositTask,
+      clearTaskAfterCancel,
       clearTaskBeforeAnySend,
-      getCurrentDepositTaskHandle,
+      preparationPolicy,
+      setAmountValue,
       updateAmountValidation,
+    ],
+  );
+
+  // Starts a kept task's state over through the page's onConfirm: a retained
+  // task, or a funded deposit whose single-use confirmation is spent
+  const resumeDepositTaskState = useCallback(
+    async (state: IDepositTaskState, onRecovered?: () => void) => {
+      if (!onConfirm) return;
+      const current = state.getTask();
+      if (!current.steps.some((step) => step.kind === 'wrap')) {
+        await startDirectDepositTask(state);
+        return;
+      }
+      const wrappedToken = postWrapApproveTarget?.token;
+      const isCurrent = approvalScopeGuard.capture();
+      if (
+        !isCurrent() ||
+        !isWrapStake ||
+        !wrappedToken ||
+        submissionLockRef.current
+      )
+        return;
+      submissionLockRef.current = true;
+      setSubmitting(true);
+      try {
+        await onConfirm(
+          {
+            amount: current.identity.amount,
+            stakeType: 'wrap',
+            taskMode: 'deposit',
+            taskAccountAddress,
+            resumeTaskState: state,
+            beforeDepositTaskSend: (step, signal) =>
+              verifyDepositTaskSend(isCurrent, step, signal),
+            canSendDepositTask: (step) => canSendDepositTask(isCurrent, step),
+            prepareWrappedDeposit: preparationPolicy
+              ? (signal) =>
+                  prepareDepositTask(signal, isCurrent, wrappedToken.address)
+              : undefined,
+            onDepositTaskReady,
+            onDepositTaskChange,
+            canRecoverDepositRecording: recordingOwnerGuard.isCurrent,
+            onDepositTaskSettled: async (taskId, txid) => {
+              if (
+                isCurrent() &&
+                (await finishRecordingTask(taskId, txid, isCurrent)) &&
+                recordingOwnerGuard.isCurrent()
+              ) {
+                setAmountValue('');
+                updateAmountValidation({ message: '', alerts: [] });
+                onQuoteReset?.();
+                onRecovered?.();
+              }
+            },
+          },
+          isCurrent,
+        );
+      } catch (error) {
+        if (isCurrent()) {
+          errorToastUtils.toastIfError(error);
+          errorToastUtils.showToastOfError(error);
+        }
+      } finally {
+        submissionLockRef.current = false;
+        setSubmitting(false);
+      }
+    },
+    [
+      onConfirm,
+      startDirectDepositTask,
+      postWrapApproveTarget,
+      approvalScopeGuard,
+      isWrapStake,
+      taskAccountAddress,
+      verifyDepositTaskSend,
+      canSendDepositTask,
+      prepareDepositTask,
+      preparationPolicy,
+      onDepositTaskReady,
+      onDepositTaskChange,
+      recordingOwnerGuard,
+      finishRecordingTask,
+      setAmountValue,
+      updateAmountValidation,
+      onQuoteReset,
     ],
   );
 
@@ -2685,80 +3888,12 @@ export function UniversalStake({
       }
       return;
     }
-    if (!onConfirm) return;
-    if (!current.steps.some((step) => step.kind === 'wrap')) {
-      await startDirectDepositTask(state);
-      return;
-    }
-    const wrappedToken = postWrapApproveTarget?.token;
-    const isCurrent = approvalScopeGuard.capture();
-    if (
-      !isCurrent() ||
-      !isWrapStake ||
-      !wrappedToken ||
-      submissionLockRef.current
-    )
-      return;
-    submissionLockRef.current = true;
-    setSubmitting(true);
-    try {
-      await onConfirm(
-        {
-          amount: current.identity.amount,
-          stakeType: 'wrap',
-          taskMode: 'deposit',
-          taskAccountAddress,
-          resumeTaskState: state,
-          beforeDepositTaskSend: (step) =>
-            verifyDepositTaskSend(isCurrent, step),
-          canSendDepositTask: (step) => canSendDepositTask(isCurrent, step),
-          prepareWrappedDeposit: (signal) =>
-            prepareDepositTask(signal, isCurrent, wrappedToken.address),
-          onDepositTaskReady,
-          onDepositTaskChange,
-          canRecoverDepositRecording: recordingOwnerGuard.isCurrent,
-          onDepositTaskSettled: async (taskId, txid) => {
-            if (
-              isCurrent() &&
-              (await finishRecordingTask(taskId, txid, isCurrent)) &&
-              recordingOwnerGuard.isCurrent()
-            ) {
-              setAmountValue('');
-              updateAmountValidation({ message: '', alerts: [] });
-              onQuoteReset?.();
-              onTaskRecoveryComplete?.();
-            }
-          },
-        },
-        isCurrent,
-      );
-    } catch (error) {
-      if (isCurrent()) {
-        errorToastUtils.toastIfError(error);
-        errorToastUtils.showToastOfError(error);
-      }
-    } finally {
-      submissionLockRef.current = false;
-      setSubmitting(false);
-    }
+    await resumeDepositTaskState(state, onTaskRecoveryComplete);
   }, [
     getRetainedTaskState,
     retainedTask,
-    onConfirm,
-    startDirectDepositTask,
-    postWrapApproveTarget,
-    approvalScopeGuard,
-    isWrapStake,
-    taskAccountAddress,
-    verifyDepositTaskSend,
-    canSendDepositTask,
-    prepareDepositTask,
-    onDepositTaskReady,
-    onDepositTaskChange,
     recordingOwnerGuard,
-    finishRecordingTask,
-    updateAmountValidation,
-    onQuoteReset,
+    resumeDepositTaskState,
     onTaskRecoveryComplete,
   ]);
 
@@ -2766,7 +3901,12 @@ export function UniversalStake({
 
   // Holds the latest onApprove so the USDT reset flow (defined before onApprove)
   // can re-enter the approve step once the allowance has been reset to 0.
-  const onApproveRef = useRef<(() => Promise<void>) | undefined>(undefined);
+  const permitAttemptRef = useRef<symbol | undefined>(undefined);
+  const approvalInvocationRef = useRef<symbol | undefined>(undefined);
+  useLayoutEffect(() => {
+    permitAttemptRef.current = undefined;
+    approvalInvocationRef.current = undefined;
+  }, [approvalScopeKey]);
   // Whitelist flag for the deliberate USDT-reset re-entry (OK-58027): that
   // flow re-enters onApprove while approving === true, so the reentry guard
   // must let it through (review P0). A ref (not a param) keeps onApprove
@@ -2782,25 +3922,21 @@ export function UniversalStake({
         networkId: approveTarget.networkId,
       });
       if (!isCurrent()) return;
-      await assertApproval(isCurrent);
+      await assertStakeApproval(isCurrent, approveTarget);
+      if (!approveTarget.token)
+        throw new OneKeyLocalError('Earn approval token is unavailable');
       const approveResetInfo: IApproveInfo = {
         owner: account.address,
         spender: approveTarget.spenderAddress,
         amount: '0',
         isMax: false,
-        tokenInfo: {
-          ...tokenInfo?.token,
-          address: tokenInfo?.token.address ?? '',
-          symbol: tokenInfo?.token.symbol ?? '',
-          decimals: tokenInfo?.token.decimals ?? 0,
-          isNative: !!tokenInfo?.token.isNative,
-          name: tokenInfo?.token.name ?? (tokenInfo?.token.symbol || ''),
-        },
+        tokenInfo: approveTarget.token,
       };
       const approvesInfo = [approveResetInfo];
       await navigationToTxConfirm({
         approvesInfo,
         isNavigationCurrent: isCurrent,
+        onBeforeSend: () => assertStakeApproval(isCurrent, approveTarget),
         onSuccess(data) {
           if (!isCurrent()) return;
           // Poll for allowance updates until it becomes 0
@@ -2926,16 +4062,13 @@ export function UniversalStake({
       });
     },
     [
-      approveTarget.accountId,
-      approveTarget.networkId,
-      approveTarget.spenderAddress,
+      approveTarget,
+      assertStakeApproval,
       fetchAllowanceResponse,
       navigationToTxConfirm,
       preparationPolicy,
-      assertApproval,
       verifyPreparedAction,
       intl,
-      tokenInfo?.token,
     ],
   );
 
@@ -3010,9 +4143,10 @@ export function UniversalStake({
             return true;
           }
         } catch (error) {
-          defaultLogger.staking.page.permitSignError({
-            error: error instanceof Error ? error.message : String(error),
-          });
+          defaultLogger.staking.page.workflowDiagnostic(
+            { flow: 'earn', step: 'pollAllowance', networkId },
+            error,
+          );
         }
 
         if (attempt < maxAttempts - 1) {
@@ -3029,280 +4163,506 @@ export function UniversalStake({
       usePermit2Approve,
       tokenInfo?.token?.isNative,
       fetchAllowanceResponse,
+      networkId,
     ],
   );
 
   const onApprove = useCallback(async () => {
-    Keyboard.dismiss();
-    const isCurrent = approvalScopeGuard.capture();
-    // Take the approving lock synchronously BEFORE any await (review P1):
-    // the confirm button's loading derives from `approving`, so awaiting
-    // first would leave a double-tap window as wide as one bg IPC roundtrip.
-    // The USDT reset flow (OK-58027) re-enters deliberately with
-    // approving === true, so it is whitelisted via usdtResetReentryRef —
-    // blocking it would dead-end the flow with the button stuck loading
-    // (review P0)
-    const isUsdtResetReentry = usdtResetReentryRef.current;
-    usdtResetReentryRef.current = false;
-    if (approving && !isUsdtResetReentry) {
-      return;
-    }
-    setApproving(true);
-    // OK-59196: the approve step is the user's first on-chain action in the
-    // two-step flow and bypasses useUniversalStake, so the one-time risk
-    // disclaimer must gate here too (once accepted it resolves immediately)
-    const riskConfirmed = await showEarnRiskWarningDialog({
-      provider: providerName,
-      symbol: actionSymbol,
-      networkId: approveTarget.networkId,
-      title: intl.formatMessage({ id: ETranslations.global_warning }),
-    });
-    if (!isCurrent()) return;
-    if (!riskConfirmed) {
-      setApproving(false);
-      return;
-    }
-    let approveAllowance = allowance;
+    if (approvalInvocationRef.current && !usdtResetReentryRef.current) return;
+    if (usePermit2Approve && permitAttemptRef.current) return;
+    const approvalInvocation = Symbol('approval-invocation');
+    approvalInvocationRef.current = approvalInvocation;
+    const permitAttempt = usePermit2Approve
+      ? Symbol('permit-attempt')
+      : undefined;
+    if (permitAttempt) permitAttemptRef.current = permitAttempt;
     try {
-      const allowanceInfo = await fetchAllowanceResponse();
-      approveAllowance = allowanceInfo.allowanceParsed;
-    } catch (e) {
-      if (preparationPolicy && isCurrent()) {
-        errorToastUtils.toastIfError(e);
-        errorToastUtils.showToastOfError(e);
+      Keyboard.dismiss();
+      const isCurrent = approvalScopeGuard.capture();
+      // Take the approving lock synchronously BEFORE any await (review P1):
+      // the confirm button's loading derives from `approving`, so awaiting
+      // first would leave a double-tap window as wide as one bg IPC roundtrip.
+      // The USDT reset flow (OK-58027) re-enters deliberately with
+      // approving === true, so it is whitelisted via usdtResetReentryRef —
+      // blocking it would dead-end the flow with the button stuck loading
+      // (review P0)
+      const isUsdtResetReentry = usdtResetReentryRef.current;
+      usdtResetReentryRef.current = false;
+      if (approving && !isUsdtResetReentry) {
+        return;
+      }
+      setApproving(true);
+      // OK-59196: the approve step is the user's first on-chain action in the
+      // two-step flow and bypasses useUniversalStake, so the one-time risk
+      // disclaimer must gate here too (once accepted it resolves immediately)
+      const riskConfirmed = await showEarnRiskWarningDialog({
+        provider: providerName,
+        symbol: actionSymbol,
+        networkId: approveTarget.networkId,
+        title: intl.formatMessage({ id: ETranslations.global_warning }),
+      });
+      if (!isCurrent()) return;
+      if (!riskConfirmed) {
         setApproving(false);
         return;
       }
-      console.error(e);
-    }
-    if (!isCurrent()) return;
-    permitSignatureRef.current = undefined;
-    permit2DataRef.current = undefined;
-    showStakeProgressRef.current[amountValue] = true;
-
-    const allowanceBN = BigNumber(approveAllowance);
-    const amountBN = BigNumber(amountValue);
-
-    if (
-      preparationPolicy &&
-      (!allowanceBN.isFinite() || allowanceBN.isNegative())
-    ) {
-      Toast.error({
-        title: intl.formatMessage({
-          id: ETranslations.global_an_error_occurred,
-        }),
-      });
-      setApproving(false);
-      return;
-    }
-
-    if (tokenInfo?.token && earnUtils.isUSDTonETHNetwork(tokenInfo?.token)) {
-      if (allowanceBN.gt(0) && amountBN.gt(allowanceBN)) {
-        showResetUSDTApproveValueDialog(isCurrent);
-        return;
-      }
-    }
-
-    if (preparationPolicy && usePermit2Approve && amountBN.lte(allowanceBN)) {
-      setApproving(false);
-      await onSubmit(undefined, isCurrent);
-      return;
-    }
-
-    if (preparationPolicy && amountBN.lte(allowanceBN)) {
-      retryAllowance();
-      setApproving(false);
-      return;
-    }
-
-    if (usePermit2Approve) {
-      const handlePermit2Approve = async () => {
-        try {
-          // Check permit cache first
-          const permitCache = getPermitCache({
-            providerName,
-            approveSpenderAddress: earnUtils.resolveEarnAllowanceSpenderAddress(
-              {
-                providerName,
-                networkId: approveTarget.networkId,
-                approveType,
-                approveSpenderAddress: approveTarget.spenderAddress,
-              },
-            ),
-            accountId: approveTarget.accountId,
-            networkId: approveTarget.networkId,
-            tokenAddress: tokenInfo?.token?.address ?? '',
-            amount: amountValue,
-          });
-
-          if (permitCache) {
-            permitSignatureRef.current = permitCache.signature;
-            permit2DataRef.current = permitCache.permit2Data;
-            const cachedFee = await fetchEstimateFeeResp(
-              amountValue,
-              undefined,
-              undefined,
-              true,
-            );
-            if (!isCurrent()) return;
-            setEstimateFeeResp(cachedFee);
-            await onSubmit(cachedFee, isCurrent, {
-              signature: permitCache.signature,
-              unsignedMessage: permitCache.permit2Data,
-            });
-            if (isCurrent()) setApproving(false);
-            return;
-          }
-
-          const { signature, unsignedMessage } = await getPermitSignature({
-            networkId: approveTarget.networkId,
-            accountId: approveTarget.accountId,
-            token: tokenInfo?.token as IToken,
-            amountValue,
-            providerName,
-            vaultAddress: protocolVault || '',
-            beforeSign: () => assertApproval(isCurrent),
-          });
-          if (!isCurrent()) return;
-          permitSignatureRef.current = signature;
-          permit2DataRef.current = unsignedMessage;
-
-          // Update permit cache
-          updatePermitCache({
-            providerName,
-            approveSpenderAddress: earnUtils.resolveEarnAllowanceSpenderAddress(
-              {
-                providerName,
-                networkId: approveTarget.networkId,
-                approveType,
-                approveSpenderAddress: approveTarget.spenderAddress,
-              },
-            ),
-            accountId: approveTarget.accountId,
-            networkId: approveTarget.networkId,
-            tokenAddress: tokenInfo?.token?.address ?? '',
-            amount: amountValue,
-            signature,
-            permit2Data: unsignedMessage,
-            expiredAt: Date.now() + 24 * 60 * 60 * 1000, // 24 hours
-          });
-
-          const freshFee = await fetchEstimateFeeResp(amountValue);
-          if (!isCurrent()) return;
-          setEstimateFeeResp(freshFee);
-
-          await onSubmit(freshFee, isCurrent, { signature, unsignedMessage });
-          if (isCurrent()) setApproving(false);
-        } catch (error: unknown) {
-          if (isCurrent()) {
-            errorToastUtils.toastIfError(error);
-            errorToastUtils.showToastOfError(error);
-            console.error('Permit sign error:', error);
-            defaultLogger.staking.page.permitSignError({
-              error: error instanceof Error ? error.message : String(error),
-            });
-            setApproving(false);
-          }
-        }
-      };
-
-      void checkEstimateGasAlert(handlePermit2Approve, undefined, isCurrent);
-      return;
-    }
-
-    const account = await backgroundApiProxy.serviceAccount.getAccount({
-      accountId: approveTarget.accountId,
-      networkId: approveTarget.networkId,
-    });
-    if (!isCurrent()) return;
-    if (
-      preparationPolicy &&
-      isUsdtResetReentry &&
-      !(await verifyPreparedAction(isCurrent))
-    ) {
-      if (isCurrent()) setApproving(false);
-      return;
-    }
-
-    try {
-      await assertApproval(isCurrent);
-    } catch (error) {
-      if (isCurrent()) setApproving(false);
-      throw error;
-    }
-    await navigationToTxConfirm({
-      approvesInfo: [
-        {
-          owner: account.address,
-          spender: approveTarget.spenderAddress,
-          amount: amountValue,
-          tokenInfo: approveTarget.token,
-        },
-      ],
-      isNavigationCurrent: isCurrent,
-      onSuccess(data) {
-        if (!isCurrent()) return;
-        const txid =
-          data[0]?.signedTx?.txid?.trim() || data[0]?.decodedTx?.txid?.trim();
-        if (!txid && preparationPolicy) {
-          Toast.message({
-            title: intl.formatMessage({ id: ETranslations.global_pending }),
-          });
+      let approveAllowance = allowance;
+      try {
+        const allowanceInfo = await fetchAllowanceResponse();
+        approveAllowance = allowanceInfo.allowanceParsed;
+      } catch (e) {
+        if (preparationPolicy && isCurrent()) {
+          errorToastUtils.toastIfError(e);
+          errorToastUtils.showToastOfError(e);
+          setApproving(false);
           return;
         }
-        trackAllowance(txid || data[0].decodedTx.txid);
-        allowanceAbortRef.current?.abort();
-        const abortController = new AbortController();
-        allowanceAbortRef.current = abortController;
-        void (async () => {
+        defaultLogger.staking.page.workflowDiagnostic(
+          { flow: 'earn', step: 'readAllowance', networkId },
+          e,
+        );
+      }
+      if (!isCurrent()) return;
+      permitSignatureRef.current = undefined;
+      permit2DataRef.current = undefined;
+      showStakeProgressRef.current[amountValue] = true;
+
+      const allowanceBN = BigNumber(approveAllowance);
+      const amountBN = BigNumber(amountValue);
+
+      if (
+        preparationPolicy &&
+        (!allowanceBN.isFinite() || allowanceBN.isNegative())
+      ) {
+        Toast.error({
+          title: intl.formatMessage({
+            id: ETranslations.global_an_error_occurred,
+          }),
+        });
+        setApproving(false);
+        return;
+      }
+
+      if (tokenInfo?.token && earnUtils.isUSDTonETHNetwork(tokenInfo?.token)) {
+        if (allowanceBN.gt(0) && amountBN.gt(allowanceBN)) {
+          showResetUSDTApproveValueDialog(isCurrent);
+          return;
+        }
+      }
+
+      if (preparationPolicy && usePermit2Approve && amountBN.lte(allowanceBN)) {
+        setApproving(false);
+        await onSubmit(undefined, isCurrent);
+        return;
+      }
+
+      if (preparationPolicy && amountBN.lte(allowanceBN)) {
+        retryAllowance();
+        setApproving(false);
+        return;
+      }
+
+      if (usePermit2Approve) {
+        const handlePermit2Approve = async () => {
           try {
-            if (preparationPolicy) {
-              const status = await waitForTxFinalStatus({
-                accountId: approveTarget.accountId,
-                networkId: approveTarget.networkId,
-                txid: txid || data[0].decodedTx.txid,
-                signal: abortController.signal,
-              });
-              if (status !== EOnChainHistoryTxStatus.Success || !isCurrent()) {
-                return;
-              }
-            }
-            const allowanceReady = await waitForAllowanceAfterApprove({
-              requiredAmount: amountValue,
-              signal: abortController.signal,
+            const frozenAddress = await getTaskAccountAddress({
+              accountId: approveTarget.accountId,
+              networkId: approveTarget.networkId,
             });
-            if (!allowanceReady || !isCurrent()) {
+            if (!isCurrent()) return;
+            if (
+              !frozenAddress ||
+              (taskAccountAddress &&
+                !isTaskAccountAddress(
+                  { networkId, accountAddress: taskAccountAddress },
+                  frozenAddress,
+                ))
+            ) {
+              throw new OneKeyLocalError('Task account changed before Permit');
+            }
+            const permitOwnerKey = getPermitStakeWorkflowKey({
+              networkId: approveTarget.networkId,
+              accountAddress: frozenAddress,
+              provider: providerName,
+              vault: protocolVault,
+            });
+            const existing = permitStakeWorkflowRegistry.find(
+              permitOwnerKey,
+              approveTarget.accountId,
+            );
+            if (existing) {
+              let recoveryStatus: 'pending' | 'confirmed' | 'failed' =
+                'pending';
+              const task =
+                existing.kind === 'owned'
+                  ? existing.controller.getTask()
+                  : undefined;
+              const step = task?.steps[task.currentStepIndex];
+              if (
+                existing.kind === 'owned' &&
+                step?.kind === 'deposit' &&
+                step.status.type === 'unknown' &&
+                step.attemptId
+              ) {
+                const lease = permitStakeWorkflowRegistry.acquireRecovery(
+                  permitOwnerKey,
+                  approveTarget.accountId,
+                  existing.token,
+                );
+                if (lease) {
+                  try {
+                    const status = await waitForTxFinalStatus({
+                      accountId: approveTarget.accountId,
+                      networkId: approveTarget.networkId,
+                      txid: step.status.txid,
+                      expectedAccountAddress: frozenAddress,
+                    });
+                    if (
+                      isCurrent() &&
+                      (await isTaskAccountCurrent({
+                        accountId: approveTarget.accountId,
+                        networkId: approveTarget.networkId,
+                        accountAddress: frozenAddress,
+                      })) &&
+                      isCurrent() &&
+                      (status === EOnChainHistoryTxStatus.Success ||
+                        status === EOnChainHistoryTxStatus.Failed) &&
+                      existing.controller.recordRecovery({
+                        stepId: step.id,
+                        attemptId: step.attemptId,
+                        txid: step.status.txid,
+                        status:
+                          status === EOnChainHistoryTxStatus.Success
+                            ? 'confirmed'
+                            : 'failed',
+                      })
+                    ) {
+                      const released = permitStakeWorkflowRegistry.release(
+                        permitOwnerKey,
+                        approveTarget.accountId,
+                        existing.token,
+                      );
+                      if (released)
+                        recoveryStatus =
+                          status === EOnChainHistoryTxStatus.Success
+                            ? 'confirmed'
+                            : 'failed';
+                    }
+                  } finally {
+                    permitStakeWorkflowRegistry.releaseRecovery(
+                      permitOwnerKey,
+                      approveTarget.accountId,
+                      existing.token,
+                      lease,
+                    );
+                  }
+                }
+              }
+              if (isCurrent()) {
+                let message = ETranslations.global_pending;
+                if (recoveryStatus === 'confirmed')
+                  message = ETranslations.global_done;
+                else if (recoveryStatus === 'failed')
+                  message = ETranslations.global_failed;
+                Toast.message({
+                  title: intl.formatMessage({ id: message }),
+                });
+                setApproving(false);
+              }
               return;
             }
-            const freshFee = await fetchEstimateFeeResp(
-              amountValue,
-              ECheckAmountActionType.STAKING,
+            const cacheKey = {
+              providerName,
+              approveSpenderAddress: getEarnProtocol(
+                providerName,
+              ).resolveAllowanceSpenderAddress({
+                networkId: approveTarget.networkId,
+                approveType,
+                approveSpenderAddress: approveTarget.spenderAddress,
+              }),
+              accountId: approveTarget.accountId,
+              networkId: approveTarget.networkId,
+              tokenAddress: tokenInfo?.token?.address ?? '',
+              amount: amountValue,
+            };
+            const resultCurrent = recordingOwnerGuard.capture();
+            const workflow = createPermitStakeWorkflow<{
+              signature: string;
+              unsignedMessage?: IEarnPermit2ApproveSignData;
+              fee: IEarnEstimateFeeResp | undefined;
+            }>({
+              taskId: generateUUID(),
+              identity: {
+                accountId: approveTarget.accountId,
+                networkId: approveTarget.networkId,
+                accountAddress: frozenAddress,
+                provider: providerName,
+                action: 'stake',
+                intent: {
+                  amount: amountValue,
+                  symbol: actionSymbol,
+                  inputTokenAddress: transactionInputTokenAddress ?? '',
+                  protocolVault: protocolVault ?? '',
+                  spenderAddress: approveTarget.spenderAddress,
+                },
+              },
+              isCurrent,
+              isResultCurrent: resultCurrent,
+              onSubmitted: (signed) =>
+                removePermitCache({
+                  ...cacheKey,
+                  expectedSignature: signed.signature,
+                  expectedAccountAddress: frozenAddress,
+                }),
+              onAsyncError: (error) => {
+                if (isCurrent()) errorToastUtils.showToastOfError(error);
+              },
+              sign: async (signal) => {
+                const cached = getPermitCache(cacheKey);
+                let hasCachedPermit = false;
+                let signed: {
+                  signature: string;
+                  unsignedMessage?: IEarnPermit2ApproveSignData;
+                };
+                if (
+                  cached?.accountAddress &&
+                  isTaskAccountAddress(
+                    { networkId, accountAddress: frozenAddress },
+                    cached.accountAddress,
+                  )
+                ) {
+                  signed = {
+                    signature: cached.signature,
+                    unsignedMessage: cached.permit2Data,
+                  };
+                  hasCachedPermit = true;
+                } else {
+                  const result = await getPermitSignature({
+                    networkId: approveTarget.networkId,
+                    accountId: approveTarget.accountId,
+                    token: tokenInfo?.token as IToken,
+                    amountValue,
+                    providerName,
+                    vaultAddress: protocolVault || '',
+                    expectedAccountAddress: frozenAddress,
+                    beforeSign: () =>
+                      assertStakeApproval(isCurrent, approveTarget),
+                  });
+                  if (signal.aborted || !isCurrent()) return undefined;
+                  signed = result;
+                  updatePermitCache({
+                    ...cacheKey,
+                    accountAddress: frozenAddress,
+                    signature: result.signature,
+                    permit2Data: result.unsignedMessage,
+                    expiredAt: Date.now() + 24 * 60 * 60 * 1000,
+                  });
+                }
+                if (signal.aborted || !isCurrent()) return undefined;
+                permitSignatureRef.current = signed.signature;
+                permit2DataRef.current = signed.unsignedMessage;
+                const fee = await fetchEstimateFeeResp(
+                  amountValue,
+                  undefined,
+                  undefined,
+                  hasCachedPermit,
+                );
+                if (signal.aborted || !isCurrent()) return undefined;
+                setEstimateFeeResp(fee);
+                return { ...signed, fee };
+              },
+              submit: async (signed, handoff) => {
+                await onSubmit(
+                  signed.fee,
+                  isCurrent,
+                  {
+                    signature: signed.signature,
+                    unsignedMessage: signed.unsignedMessage,
+                  },
+                  handoff,
+                );
+              },
+            });
+            const reservation = permitStakeWorkflowRegistry.reserve(
+              permitOwnerKey,
+              approveTarget.accountId,
+              workflow,
             );
-            if (!isCurrent()) return;
-            setEstimateFeeResp(freshFee);
-            await onSubmit(freshFee, isCurrent);
-          } catch (error) {
+            if (!reservation) {
+              Toast.message({
+                title: intl.formatMessage({ id: ETranslations.global_pending }),
+              });
+              setApproving(false);
+              return;
+            }
+            const unsubscribe = workflow.subscribe(() => {
+              const task = workflow.getTask();
+              const step = task.steps[task.currentStepIndex];
+              const handedOff =
+                task.steps.at(-1)?.kind === 'deposit' &&
+                task.steps.at(-1)?.status.type === 'handedOff';
+              const terminal =
+                step?.status.type === 'cancelled' ||
+                (step?.status.type === 'failed' &&
+                  (step.kind === 'sign' ||
+                    step.kind === 'wait' ||
+                    step.kind === 'external' ||
+                    step.status.stage === 'beforeSend')) ||
+                handedOff;
+              if (
+                terminal &&
+                permitStakeWorkflowRegistry.release(
+                  permitOwnerKey,
+                  approveTarget.accountId,
+                  reservation,
+                )
+              ) {
+                unsubscribe();
+                if (handedOff && isCurrent() && !preserveSubmittedAmount) {
+                  resetAmount();
+                  onQuoteReset?.();
+                }
+              }
+            });
+            permitWorkflowRef.current = {
+              scope: approvalScopeKey,
+              cancel: workflow.cancel,
+            };
+            try {
+              await workflow.run();
+            } finally {
+              if (permitWorkflowRef.current?.cancel === workflow.cancel)
+                permitWorkflowRef.current = undefined;
+            }
+            if (isCurrent()) setApproving(false);
+          } catch (error: unknown) {
             if (isCurrent()) {
               errorToastUtils.toastIfError(error);
               errorToastUtils.showToastOfError(error);
-            }
-          } finally {
-            if (isCurrent()) {
+              defaultLogger.staking.page.workflowDiagnostic(
+                { flow: 'earn', step: 'signPermit', networkId },
+                error,
+              );
               setApproving(false);
             }
           }
-        })();
-      },
-      onFail() {
+        };
+        await checkEstimateGasAlert(handlePermit2Approve, undefined, isCurrent);
+        return;
+      }
+
+      const account = await backgroundApiProxy.serviceAccount.getAccount({
+        accountId: approveTarget.accountId,
+        networkId: approveTarget.networkId,
+      });
+      if (!isCurrent()) return;
+      if (
+        preparationPolicy &&
+        isUsdtResetReentry &&
+        !(await verifyPreparedAction(isCurrent))
+      ) {
         if (isCurrent()) setApproving(false);
-      },
-      onCancel() {
-        if (isCurrent()) setApproving(false);
-      },
-    });
+        return;
+      }
+
+      try {
+        await assertStakeApproval(isCurrent, approveTarget);
+      } catch (error) {
+        if (isCurrent()) {
+          setApproving(false);
+          errorToastUtils.showToastOfError(error);
+        }
+        return;
+      }
+      await navigationToTxConfirm({
+        approvesInfo: [
+          {
+            owner: account.address,
+            spender: approveTarget.spenderAddress,
+            amount: amountValue,
+            tokenInfo: approveTarget.token,
+          },
+        ],
+        isNavigationCurrent: isCurrent,
+        onBeforeSend: () => assertStakeApproval(isCurrent, approveTarget),
+        onSuccess(data) {
+          if (!isCurrent()) return;
+          const txid =
+            data[0]?.signedTx?.txid?.trim() || data[0]?.decodedTx?.txid?.trim();
+          if (!txid && preparationPolicy) {
+            Toast.message({
+              title: intl.formatMessage({ id: ETranslations.global_pending }),
+            });
+            return;
+          }
+          trackAllowance(txid || data[0].decodedTx.txid);
+          allowanceAbortRef.current?.abort();
+          const abortController = new AbortController();
+          allowanceAbortRef.current = abortController;
+          void (async () => {
+            try {
+              if (preparationPolicy) {
+                const status = await waitForTxFinalStatus({
+                  accountId: approveTarget.accountId,
+                  networkId: approveTarget.networkId,
+                  txid: txid || data[0].decodedTx.txid,
+                  signal: abortController.signal,
+                });
+                if (
+                  status !== EOnChainHistoryTxStatus.Success ||
+                  !isCurrent()
+                ) {
+                  return;
+                }
+              }
+              const allowanceReady = await waitForAllowanceAfterApprove({
+                requiredAmount: amountValue,
+                signal: abortController.signal,
+              });
+              if (!allowanceReady || !isCurrent()) {
+                return;
+              }
+              const freshFee = await fetchEstimateFeeResp(
+                amountValue,
+                ECheckAmountActionType.STAKING,
+              );
+              if (!isCurrent()) return;
+              setEstimateFeeResp(freshFee);
+              await onSubmit(freshFee, isCurrent);
+            } catch (error) {
+              if (isCurrent()) {
+                errorToastUtils.toastIfError(error);
+                errorToastUtils.showToastOfError(error);
+              }
+            } finally {
+              if (isCurrent()) {
+                setApproving(false);
+              }
+            }
+          })();
+        },
+        onFail() {
+          if (isCurrent()) setApproving(false);
+        },
+        onCancel() {
+          if (isCurrent()) setApproving(false);
+        },
+      });
+    } finally {
+      if (approvalInvocationRef.current === approvalInvocation)
+        approvalInvocationRef.current = undefined;
+      if (permitAttempt && permitAttemptRef.current === permitAttempt)
+        permitAttemptRef.current = undefined;
+    }
   }, [
+    resetAmount,
+    preserveSubmittedAmount,
+    onQuoteReset,
     approvalScopeGuard,
-    assertApproval,
+    approvalScopeKey,
+    recordingOwnerGuard,
+    taskAccountAddress,
+    networkId,
     approving,
     allowance,
     amountValue,
@@ -3310,10 +4670,8 @@ export function UniversalStake({
     usePermit2Approve,
     preparationPolicy,
     verifyPreparedAction,
-    approveTarget.accountId,
-    approveTarget.networkId,
-    approveTarget.spenderAddress,
-    approveTarget.token,
+    approveTarget,
+    assertStakeApproval,
     navigationToTxConfirm,
     fetchAllowanceResponse,
     showResetUSDTApproveValueDialog,
@@ -3325,6 +4683,8 @@ export function UniversalStake({
     providerName,
     actionSymbol,
     updatePermitCache,
+    removePermitCache,
+    transactionInputTokenAddress,
     onSubmit,
     waitForAllowanceAfterApprove,
     fetchEstimateFeeResp,
@@ -3355,7 +4715,7 @@ export function UniversalStake({
     effectiveReceiveInputConfig,
     receiveArrowOverlayStyle,
   } = usePendleLayoutState({
-    providerName,
+    transactionLayout: stakePresentation.transactionLayout,
     transactionConfirmation,
     amountValue,
     showApyDetail,
@@ -3371,7 +4731,8 @@ export function UniversalStake({
   // During approve/submit flow, don't show expired refresh — the transaction is in progress.
   // After swap completes, onQuoteReset will restart the countdown.
   const isTransacting = approving || submitting;
-  const effectiveShowExpiredRefresh = showExpiredRefresh && !isTransacting;
+  const effectiveShowExpiredRefresh =
+    showExpiredRefresh && !isTransacting && !awaitingApproval;
 
   const accordionContent = useMemo(() => {
     const items: ReactElement[] = [];
@@ -3404,26 +4765,7 @@ export function UniversalStake({
         </CalculationListItem>,
       );
     }
-    if (estimateFeeResp) {
-      items.push(
-        <EstimateNetworkFee
-          key="network-fee"
-          isVisible
-          estimateFeeResp={estimateFeeResp}
-          onPress={() => {
-            showEstimateGasAlert({
-              daysConsumed: daysSpent,
-              estFiatValue: estimateFeeResp.feeFiatValue,
-            });
-          }}
-        />,
-      );
-    }
-
-    if (
-      providerName?.toLowerCase() === EEarnProviderEnum.Babylon.toLowerCase() &&
-      estimateFeeUTXO
-    ) {
+    if (stakePresentation.feeInput === 'utxo' && estimateFeeUTXO) {
       items.push(
         <BtcFeeRateInput
           key="btc-fee-rate-input"
@@ -3435,15 +4777,12 @@ export function UniversalStake({
     return items;
   }, [
     amountValue,
-    daysSpent,
-    estimateFeeResp,
     estimateFeeUTXO,
     isPendleLikeLayout,
     isPreparationQuoteDeferred,
     onFeeRateChange,
     pendleAccordionItems,
-    providerName,
-    showEstimateGasAlert,
+    stakePresentation.feeInput,
     transactionConfirmation?.receive,
   ]);
   const isAccordionTriggerDisabled = !amountValue;
@@ -3451,6 +4790,24 @@ export function UniversalStake({
     const amountBN = new BigNumber(amountValue);
     return !amountBN.isNaN() && amountBN.gt(0);
   }, [amountValue]);
+  const hadPositiveAmountRef = useRef(isPositiveAmount);
+  const [holdingEmptiedAmount, setHoldingEmptiedAmount] = useState(false);
+  const isEmptiedHolding =
+    !isPositiveAmount && (holdingEmptiedAmount || hadPositiveAmountRef.current);
+  useEffect(() => {
+    if (isPositiveAmount) {
+      hadPositiveAmountRef.current = true;
+      setHoldingEmptiedAmount(false);
+      return undefined;
+    }
+    if (!hadPositiveAmountRef.current) return undefined;
+    setHoldingEmptiedAmount(true);
+    const timer = setTimeout(() => {
+      hadPositiveAmountRef.current = false;
+      setHoldingEmptiedAmount(false);
+    }, EARN_EMPTIED_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [isPositiveAmount, typedAmountValue]);
   const hasVisibleTaskSetup = activeDepositTask?.steps.some((step) => {
     if (step.kind === 'deposit' || step.status.type === 'skipped') return false;
     if (
@@ -3461,13 +4818,23 @@ export function UniversalStake({
       return true;
     return !['waiting', 'ready', 'preparing'].includes(step.status.type);
   });
+  // A window that keeps its form short leaves the steps to its button
+  // ("Approve and Deposit") until the press, as its lending form and its
+  // bridge do (11-10): the path says nothing the button doesn't, until a
+  // step runs
+  const hasStartedSetup =
+    approving || Boolean(showStakeProgressRef.current[amountValue]);
+  const showsSetupProgress =
+    !activeDepositTask &&
+    isPositiveAmount &&
+    (isWrapStake ||
+      (useApprove &&
+        (shouldApprove || showStakeProgressRef.current[amountValue]))) &&
+    (!isCompact || hasStartedSetup);
   const isShowStakeProgress =
     Boolean(hasVisibleTaskSetup) ||
-    (!activeDepositTask &&
-      isPositiveAmount &&
-      (isWrapStake ||
-        (useApprove &&
-          (shouldApprove || showStakeProgressRef.current[amountValue]))));
+    showsSetupProgress ||
+    Boolean(completedFunding && (isPositiveAmount || activeDepositTask));
   const currentDepositTaskStep =
     activeDepositTask?.steps[activeDepositTask.currentStepIndex];
   const depositTaskStatus = currentDepositTaskStep?.status;
@@ -3491,18 +4858,14 @@ export function UniversalStake({
     (depositTaskStatus?.type === 'ready' ||
       depositTaskStatus?.type === 'cancelled' ||
       depositTaskStatus?.type === 'failed' ||
-      (depositTaskStatus?.type === 'unknown' &&
-        depositTaskStatus.txid &&
-        !depositTaskStatus.txidConflict) ||
+      depositTaskStatus?.type === 'unknown' ||
       depositTaskStatus?.type === 'confirming' ||
       depositTaskStatus?.type === 'verifying'),
   );
   const depositTaskCanQuery =
     (!isRecoveryOnly || canResumeRetainedTask) &&
     Boolean(
-      (depositTaskStatus?.type === 'unknown' &&
-        depositTaskStatus.txid &&
-        !depositTaskStatus.txidConflict) ||
+      depositTaskStatus?.type === 'unknown' ||
       (isRecoveryOnly &&
         (depositTaskStatus?.type === 'confirming' ||
           depositTaskStatus?.type === 'verifying')),
@@ -3525,6 +4888,10 @@ export function UniversalStake({
         depositTaskStatus?.type === 'confirming' ||
         depositTaskStatus?.type === 'verifying')) ||
     depositRecording?.status === 'pending',
+  );
+  // The Earn window holds its offers still while this form runs a deposit
+  useReportEarnFormRunning(
+    submitting || approving || Boolean(activeDepositTask),
   );
   const stakeProgressCurrentStep = useMemo(() => {
     if (activeDepositTask && isWrapStake) {
@@ -3549,7 +4916,9 @@ export function UniversalStake({
     stakeProgressStep,
   ]);
 
-  const isUnresolvedReset = (step: IDepositTask['steps'][number]) =>
+  const isUnresolvedReset = (
+    step: NonNullable<typeof activeDepositTask>['steps'][number],
+  ) =>
     step.kind === 'resetApproval' &&
     !step.resetRequired &&
     !step.resetSendStarted &&
@@ -3559,7 +4928,7 @@ export function UniversalStake({
       step.status.type === 'preparing' ||
       (step.status.type === 'failed' &&
         step.status.stage === 'beforeSend' &&
-        step.status.preparationFailed));
+        step.resetPreparationFailed));
   const currentResetIsUnresolved = Boolean(
     currentDepositTaskStep &&
     isUnresolvedReset(currentDepositTaskStep) &&
@@ -3581,7 +4950,11 @@ export function UniversalStake({
       else if (step.kind === 'approve')
         label = intl.formatMessage({ id: ETranslations.global_approve });
       let status: 'waiting' | 'current' | 'completed' | 'submitted' = 'waiting';
-      if (step.status.type === 'succeeded') status = 'completed';
+      if (
+        step.status.type === 'succeeded' ||
+        step.status.type === 'allowanceSatisfied'
+      )
+        status = 'completed';
       else if (step.status.type === 'handedOff') status = 'submitted';
       else if (
         activeDepositTask.steps.indexOf(step) ===
@@ -3592,12 +4965,43 @@ export function UniversalStake({
             activeDepositTask.currentStepIndex + 1)
       )
         status = 'current';
-      return { id: step.id, label, status };
+      const isRunning =
+        status === 'current' &&
+        ['preparing', 'sending', 'confirming', 'verifying'].includes(
+          step.status.type,
+        );
+      return { id: step.id, label, status, isRunning };
     });
-  const stakeProgress = taskProgressSteps ? (
-    <StakeTaskProgress steps={taskProgressSteps} />
-  ) : (
+  const nativeWrapStepLabel =
+    isEarnDesktopDesign &&
+    isWrapStake &&
+    depositTaskLoading &&
+    earnUtils.isNativeProvider({ providerName })
+      ? taskProgressSteps?.find((step) => step.status === 'current')?.label
+      : undefined;
+  const completedFundingLabel = completedFunding
+    ? intl.formatMessage({
+        id:
+          completedFunding.kind === 'bridge'
+            ? ETranslations.swap_page_bridge
+            : ETranslations.global_swap,
+      })
+    : undefined;
+  const fundingAction = completedFunding
+    ? (completedFunding.kind === 'bridge'
+        ? earnCopy.bridgeAnd
+        : earnCopy.swapAnd)(completedFunding.actionLabel)
+    : undefined;
+  const fundingStep = completedFundingLabel
+    ? {
+        id: 'funding',
+        label: completedFundingLabel,
+        status: 'completed' as const,
+      }
+    : undefined;
+  let stakeProgress = (
     <StakeProgress
+      completedStepLabel={completedFundingLabel}
       approveType={approveType}
       currentStep={stakeProgressCurrentStep}
       step1Label={isWrapStake ? wrapStakeLabel : undefined}
@@ -3605,6 +5009,29 @@ export function UniversalStake({
       step3LabelId={stakeProgressStep3LabelId}
     />
   );
+  if (taskProgressSteps) {
+    stakeProgress = (
+      <StakeTaskProgress
+        steps={
+          fundingStep ? [fundingStep, ...taskProgressSteps] : taskProgressSteps
+        }
+      />
+    );
+  } else if (fundingStep && completedFunding && !showsSetupProgress) {
+    stakeProgress = (
+      <StakeTaskProgress
+        steps={[
+          fundingStep,
+          {
+            id: 'deposit',
+            label: completedFunding.actionLabel,
+            status: 'current',
+            isRunning: submitting,
+          },
+        ]}
+      />
+    );
+  }
 
   const onConfirmText = useMemo(() => {
     if (activeDepositTask) {
@@ -3637,37 +5064,63 @@ export function UniversalStake({
     if (effectiveShowExpiredRefresh) {
       return intl.formatMessage({ id: ETranslations.global_refresh });
     }
+    if (
+      fundingAction &&
+      (submitting ||
+        approving ||
+        activeDepositTask ||
+        autoSubmitKey !== undefined)
+    ) {
+      return fundingAction;
+    }
+    if (nativeWrapStepLabel) return nativeWrapStepLabel;
+    if (
+      isEarnDesktopDesignPlatform() &&
+      activeDepositTask &&
+      depositTaskLoading &&
+      !isWrapStake
+    ) {
+      return intl.formatMessage({
+        id:
+          hasVisibleTaskSetup && !isWrapStake
+            ? ETranslations.earn_approve_deposit
+            : ETranslations.earn_deposit,
+      });
+    }
     if (!useApprove) {
       if (isWrapStake) {
         return wrapStakeLabel;
       }
       return intl.formatMessage({
-        id: isPendleProvider
-          ? ETranslations.global_swap
-          : ETranslations.global_continue,
+        id:
+          stakePresentation.action === 'swap'
+            ? ETranslations.global_buy
+            : ETranslations.earn_deposit,
       });
     }
     if (shouldApprove) {
-      // One tap covers both steps when the deposit follows the approve on its
-      // own: a Permit2 signature, or a protocol that submits the deposit itself
-      // (OK-66931).
-      return intl.formatMessage(
-        {
-          id:
-            usePermit2Approve || isProtocolExecutedStake
-              ? ETranslations.earn_approve_deposit
-              : ETranslations.global_approve,
-        },
-        { amount: amountValue, symbol: tokenInfo?.token.symbol || '' },
-      );
+      // The button names what one press runs: a wrapped stake approves alone;
+      // every other deposit follows its approval in the same press (a Permit2
+      // signature, a protocol that submits it itself, OK-66931, or the direct
+      // approve-then-deposit task)
+      if (isWrapStake) {
+        return intl.formatMessage({ id: ETranslations.global_approve });
+      }
+      return stakePresentation.action === 'swap'
+        ? earnCopy.approveAnd(
+            intl.formatMessage({ id: ETranslations.global_buy }),
+          )
+        : intl.formatMessage({ id: ETranslations.earn_approve_deposit });
     }
     return intl.formatMessage({
-      id: isPendleProvider
-        ? ETranslations.global_swap
-        : ETranslations.earn_deposit,
+      id:
+        stakePresentation.action === 'swap'
+          ? ETranslations.global_buy
+          : ETranslations.earn_deposit,
     });
   }, [
     activeDepositTask,
+    earnCopy,
     depositRecordingCanFinish,
     depositRecording?.status,
     isRecoveryOnly,
@@ -3676,16 +5129,19 @@ export function UniversalStake({
     depositTaskCanQuery,
     depositTaskStatus,
     effectiveShowExpiredRefresh,
+    fundingAction,
+    submitting,
+    approving,
+    autoSubmitKey,
+    depositTaskLoading,
+    nativeWrapStepLabel,
+    hasVisibleTaskSetup,
     useApprove,
     shouldApprove,
     intl,
     isWrapStake,
     wrapStakeLabel,
-    usePermit2Approve,
-    isProtocolExecutedStake,
-    amountValue,
-    tokenInfo?.token.symbol,
-    isPendleProvider,
+    stakePresentation.action,
   ]);
 
   const confirmOnPress = useMemo(() => {
@@ -3706,7 +5162,11 @@ export function UniversalStake({
                 setAmountValue('');
                 updateAmountValidation({ message: '', alerts: [] });
                 onQuoteReset?.();
-                onTaskRecoveryComplete?.();
+                onTaskRecoveryComplete?.(
+                  depositRecording.status === 'remoteUnknown'
+                    ? 'remoteUnknown'
+                    : undefined,
+                );
               } else {
                 Toast.message({
                   title: intl.formatMessage({
@@ -3759,17 +5219,38 @@ export function UniversalStake({
           depositTaskStatus?.type === 'cancelled' ||
           depositTaskStatus?.type === 'failed'
         ) {
+          // A funded deposit's confirmation releases its funding once closed:
+          // the page reserves it again, for the same task, on onConfirm
+          if (isFundedDeposit && handle.taskState) {
+            void resumeDepositTaskState(handle.taskState);
+            return;
+          }
           void handle.retry().then(() => {
-            if (handle.wasCancelled?.()) clearDepositTask(handle);
-            else clearTaskBeforeAnySend();
+            if (
+              !clearTaskAfterCancel(handle) &&
+              getCurrentDepositTaskHandle() === handle
+            )
+              clearTaskBeforeAnySend(handle);
           });
         } else if (depositTaskStatus?.type === 'ready') void handle.run();
       };
     }
     if (effectiveShowExpiredRefresh) return handleLocalRefreshQuote;
-    if (preparationPolicy && useApprove && !usePermit2Approve && !isWrapStake)
+    if (
+      (preparationPolicy || shouldApprove) &&
+      useApprove &&
+      !usePermit2Approve &&
+      !isProtocolExecutedStake &&
+      !isWrapStake
+    )
       return () => void startDirectDepositTask();
     if (shouldApprove) return onApprove;
+    if (
+      usePermit2Approve &&
+      permitSignatureRef.current &&
+      new BigNumber(amountValue).gt(allowance)
+    )
+      return onApprove;
     return () => onSubmit();
   }, [
     activeDepositTask,
@@ -3779,13 +5260,18 @@ export function UniversalStake({
     depositTaskStatus,
     canResumeRetainedTask,
     resumeRetainedDepositTask,
+    isFundedDeposit,
+    resumeDepositTaskState,
     effectiveShowExpiredRefresh,
     preparationPolicy,
     useApprove,
     usePermit2Approve,
+    amountValue,
+    allowance,
     isWrapStake,
+    isProtocolExecutedStake,
     startDirectDepositTask,
-    clearDepositTask,
+    clearTaskAfterCancel,
     clearTaskBeforeAnySend,
     getCurrentDepositTaskHandle,
     getRecordingHandle,
@@ -3796,6 +5282,7 @@ export function UniversalStake({
     handleLocalRefreshQuote,
     onApprove,
     onSubmit,
+    setAmountValue,
     updateAmountValidation,
     onQuoteReset,
     onTaskRecoveryComplete,
@@ -3817,11 +5304,17 @@ export function UniversalStake({
   const runConfirmOnPress = useCallback(() => {
     if (!submissionLockRef.current) return confirmOnPress();
   }, [confirmOnPress]);
-  let baseConfirmLoading =
-    loadingAllowance || approving || submitting || checkAmountLoading;
+  // The spinner is for what the press started. A read the form makes on its
+  // own (the allowance, the amount's check) keeps the button from being
+  // pressed and leaves its look alone: with nothing typed the button blinked
+  // into a spinner at each such read, twice as a protocol's form came in
+  // (QA 054)
+  let baseConfirmLoading = approving || submitting;
   let baseConfirmDisabled = Boolean(
     isDisabled ||
     isDisable ||
+    loadingAllowance ||
+    checkAmountLoading ||
     (preparationPolicy && useApprove && !allowanceAvailable),
   );
   if (activeDepositTask) {
@@ -3836,9 +5329,47 @@ export function UniversalStake({
       );
   } else if (effectiveShowExpiredRefresh) {
     baseConfirmLoading = quoteRefreshing;
-    baseConfirmDisabled = false;
+    baseConfirmDisabled = isAmountPrecisionInvalid;
   }
+  const footerOverride =
+    isRecoveryOnly ||
+    depositRecordingCanRetry ||
+    depositRecordingCanFinish ||
+    (depositTaskCanQuery && footerActionOverride?.allowStatusQuery)
+      ? undefined
+      : footerActionOverride;
+  const footerGuard =
+    isRecoveryOnly ||
+    depositTaskCanQuery ||
+    depositRecordingCanRetry ||
+    depositRecordingCanFinish
+      ? undefined
+      : actionGuard;
+  // The amount on screen is fine as far as the form can tell, and what the
+  // button waits for is on its way (the amount's check, the allowance): it
+  // keeps its look through that, as the withdraw form's does (QA 050)
+  const amountToCheck = BigNumber(amountValue);
+  const isCheckingAmount = Boolean(
+    !activeDepositTask &&
+    !effectiveShowExpiredRefresh &&
+    !isDisabled &&
+    !approving &&
+    !submitting &&
+    approvalReady &&
+    !isAmountPrecisionInvalid &&
+    amountToCheck.isFinite() &&
+    amountToCheck.gt(0) &&
+    !isInsufficientBalance &&
+    !isStakingCapFull &&
+    (checkAmountLoading ||
+      isHandoffCheckPending ||
+      loadingAllowance ||
+      (!isRetainedTask &&
+        !suspendHandoffFormCheck &&
+        checkedAmount?.amount !== amountValue)),
+  );
   const guardedAction = useEarnActionGuard({
+    isChecking: isCheckingAmount,
     action: {
       text: onConfirmText,
       onPress: runConfirmOnPress,
@@ -3849,77 +5380,264 @@ export function UniversalStake({
         (isStakeAssetLoading &&
           !depositTaskCanQuery &&
           !depositRecordingCanRetry &&
+          !depositRecordingCanFinish) ||
+        (isStakeAssetRefreshing &&
+          !depositTaskCanQuery &&
+          !depositRecordingCanRetry &&
           !depositRecordingCanFinish),
       ),
     },
-    override:
-      isRecoveryOnly || depositRecordingCanRetry || depositRecordingCanFinish
-        ? undefined
-        : footerActionOverride,
-    guard:
-      isRecoveryOnly ||
-      depositTaskCanQuery ||
-      depositRecordingCanRetry ||
-      depositRecordingCanFinish
-        ? undefined
-        : actionGuard,
+    override: footerOverride,
+    guard: footerGuard,
     identity: actionIdentity,
   });
+  // The button doesn't act on a typed amount: a deposit underway (its
+  // status, retry or finish), or the page's or a guard's own action
+  const isAmountFreeAction = Boolean(
+    activeDepositTask || footerOverride || footerGuard?.action,
+  );
+  // While the asset loads, the word the form shows idle
+  let loadingConfirmText = wrapStakeLabel;
+  if (!isWrapStake) {
+    loadingConfirmText = intl.formatMessage({
+      id:
+        stakePresentation.action === 'swap'
+          ? ETranslations.global_buy
+          : ETranslations.earn_deposit,
+    });
+  }
   const effectiveOnConfirmText =
     isStakeAssetLoading &&
     !depositTaskCanQuery &&
     !depositRecordingCanRetry &&
     !depositRecordingCanFinish
-      ? ''
+      ? fundingAction || loadingConfirmText
       : guardedAction.text;
   const effectiveConfirmOnPress = useCallback(() => {
     if (!recoveryBlocked && recoveryActionGuard.isCurrent()) {
       return guardedAction.onPress();
     }
   }, [guardedAction, recoveryActionGuard, recoveryBlocked]);
-  const effectiveConfirmLoading = Boolean(
-    (isStakeAssetLoading &&
-      !depositRecordingCanRetry &&
-      !depositRecordingCanFinish) ||
-    guardedAction.loading,
+  const scopedDisplayFee =
+    displayFee?.scope === feeDisplayScopeKey ? displayFee : undefined;
+  const shownFee =
+    (isPositiveAmount || isEmptiedHolding) && !isAmountPrecisionInvalid
+      ? scopedDisplayFee?.fee
+      : undefined;
+  const isFeeUpdating = Boolean(
+    isPositiveAmount &&
+    !isAmountPrecisionInvalid &&
+    !isRetainedTask &&
+    scopedDisplayFee?.amount !== amountValue,
   );
+  // "OneKey Sponsored" in the fee's place when every transaction the press
+  // signs is sponsored (WAYS-05)
+  const isFeeSponsored = useEarnFeeSponsored({
+    accountId,
+    networkId,
+    sponsor: isFeeUpdating ? undefined : shownFee?.sponsor,
+    needsApproval: Boolean(
+      (useApprove && shouldApprove && !usePermit2Approve) || isWrapStake,
+    ),
+  });
+  // What is short, the amount's token or the fee's coin, and the ways to
+  // bring it (WAYS-01, P483, P499): shown on the desktop design and when the
+  // phone sheet phase is active; legacy mobile/small-screen keeps TradeOrBuy.
+  const usesWaysDesign = isEarnDesktopDesign || isEarnPhoneSheet;
+  const canUseWays =
+    usesWaysDesign &&
+    !isRetainedTask &&
+    !activeDepositTask &&
+    !isDisabled &&
+    !footerActionOverride;
+  const feeShortfall = useEarnFeeShortfall({
+    accountId: canUseWays ? accountId : undefined,
+    networkId: canUseWays ? networkId : undefined,
+    feePayerAddress: canUseWays ? scopedDisplayFee?.feePayerAddress : undefined,
+    feeFiatValue: isFeeUpdating ? undefined : shownFee?.feeFiatValue,
+    // A deposit of the network's coin spends it besides the fee
+    reservedNativeAmount: tokenInfo?.token.isNative ? amountValue : undefined,
+    isSponsored: isFeeSponsored,
+    enabled: canUseWays && canEstimateFee && !isFeeUpdating,
+  });
+  const feeShortReason = useEarnFeeShortReason(feeShortfall.feeShortfall);
+  const stakeToken = tokenInfo?.token;
+  const balanceNeed = useMemo(
+    () =>
+      stakeToken
+        ? buildEarnBalanceNeed({
+            token: stakeToken,
+            networkId,
+            accountId,
+            walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
+            amount: isPositiveAmount ? amountValue : '0',
+            balance,
+          })
+        : undefined,
+    [accountId, amountValue, balance, isPositiveAmount, networkId, stakeToken],
+  );
+  const wayPick = useEarnWaysNeed({
+    balanceNeed,
+    feeNeed: feeShortfall.need,
+    isFeeShort: feeShortfall.isFeeShort,
+  });
+  // No way fixes an amount the vault can't take: more decimals than its
+  // token's, or a vault already full
+  const vaultRefusesAmount = isAmountPrecisionInvalid || isStakingCapFull;
+  const ways = useEarnWays({
+    need: canUseWays && !vaultRefusesAmount ? wayPick.need : undefined,
+    purpose: wayPick.purpose,
+    // Both footers draw Receive beside Buy, the window's and the details
+    // page's (OK-68939)
+    pairOutsideWays: true,
+    refresh:
+      wayPick.purpose === 'balance' ? onRefreshBalance : feeShortfall.refresh,
+    isCurrent: () =>
+      approvalScopeGuard.isCurrent() && isAccountSelectionCurrent(),
+    verifyCurrent: actionGuard?.verifyBeforeAction,
+    enabled: canUseWays,
+  });
+  // While the ways have the button it runs the way picked, and says so. A
+  // press already running, or a recovery to settle first, keeps the form's
+  const waysButton =
+    canUseWays && ways.active && !submitting && !approving && !recoveryBlocked
+      ? ways.button
+      : undefined;
+  const isFeeShort = canUseWays && feeShortfall.isFeeShort;
+  // The token's own read holds the button the same way: off, not spinning
+  const effectiveConfirmLoading = Boolean(guardedAction.loading);
   const effectiveConfirmDisabled = Boolean(
     recoveryBlocked ||
     submitting ||
     (isStakeAssetLoading &&
       !depositRecordingCanRetry &&
       !depositRecordingCanFinish) ||
-    guardedAction.disabled,
+    (isStakeAssetRefreshing &&
+      !depositTaskCanQuery &&
+      !depositRecordingCanRetry &&
+      !depositRecordingCanFinish) ||
+    guardedAction.disabled ||
+    // The fee can't be paid: the ways run instead, or nothing
+    isFeeShort,
   );
+  const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  // On native the modal's form types its amount on the in-app keypad
+  // (Send's keypad zone) instead of the system keyboard; a form whose
+  // button stands inline keeps the system keyboard
+  const editor = useAmountEditor(typedAmountValue ?? '');
+  const isInAppKeypad = platformEnv.isNative && !isActionInline;
+  const showsWaysRow = canUseWays && ways.visible;
+  const confirmText = waysButton?.label ?? effectiveOnConfirmText;
+  const confirmButtonProps: IButtonProps = waysButton
+    ? {
+        onPress: () => {
+          void ways.run();
+        },
+        loading: waysButton.loading,
+        disabled: waysButton.disabled,
+        ...(waysButton.icon ? { icon: waysButton.icon } : null),
+      }
+    : {
+        onPress: effectiveConfirmOnPress,
+        loading: effectiveConfirmLoading,
+        disabled: effectiveConfirmDisabled,
+      };
 
-  const footerContent = (
-    <YStack bg="$bgApp" gap="$5">
-      {isShowStakeProgress ? <Stack>{stakeProgress}</Stack> : null}
-      <Page.FooterActions
-        p={0}
-        onConfirmText={effectiveOnConfirmText}
-        buttonContainerProps={{
-          $gtMd: {
-            ml: '0',
-          },
-          w: '100%',
-        }}
-        confirmButtonProps={{
-          onPress: effectiveConfirmOnPress,
-          loading: effectiveConfirmLoading,
-          disabled: effectiveConfirmDisabled,
-          w: '100%',
-        }}
-      />
-    </YStack>
-  );
+  useEffect(() => {
+    if (
+      autoSubmitKey === undefined ||
+      autoSubmittedKeyRef.current === autoSubmitKey
+    ) {
+      return;
+    }
+    if (failedAutoSubmitKeyRef.current === autoSubmitKey) {
+      autoSubmittedKeyRef.current = autoSubmitKey;
+      onAutoSubmit?.();
+      return;
+    }
+    if (isAutoSubmitCurrent && !isAutoSubmitCurrent()) {
+      autoSubmittedKeyRef.current = autoSubmitKey;
+      onAutoSubmit?.();
+      return;
+    }
+    const pendingAmount = amountSeedRef.current.pendingAmount;
+    if (pendingAmount !== undefined) {
+      if (pendingAmount !== amountValue) return;
+      amountSeedRef.current.pendingAmount = undefined;
+    }
+    if (
+      isInitialAmountAppliedRef.current &&
+      initialAmount &&
+      getTypedAmountValue(initialAmount) !== amountValue
+    ) {
+      autoSubmittedKeyRef.current = autoSubmitKey;
+      onAutoSubmit?.();
+      return;
+    }
+    if (
+      !isInitialAmountAppliedRef.current ||
+      !initialAmount ||
+      checkedAmount?.amount !== amountValue ||
+      checkedAmount.requestId !== checkAmountRequestIdRef.current ||
+      effectiveShowExpiredRefresh ||
+      effectiveConfirmDisabled ||
+      effectiveConfirmLoading ||
+      footerActionOverride ||
+      actionGuard?.action ||
+      isRetainedTask
+    ) {
+      return;
+    }
+    autoSubmittedKeyRef.current = autoSubmitKey;
+    const editRevision = userEditRevisionRef.current;
+    onAutoSubmit?.();
+    if (userEditRevisionRef.current !== editRevision) return;
+    if (isAutoSubmitCurrent && !isAutoSubmitCurrent()) return;
+    void effectiveConfirmOnPress();
+  }, [
+    actionGuard?.action,
+    amountValue,
+    autoSubmitKey,
+    checkedAmount,
+    effectiveConfirmDisabled,
+    effectiveConfirmLoading,
+    effectiveConfirmOnPress,
+    effectiveShowExpiredRefresh,
+    footerActionOverride,
+    initialAmount,
+    failedHandoffCheck,
+    isAutoSubmitCurrent,
+    isRetainedTask,
+    onAutoSubmit,
+  ]);
+
+  // The second button: Receive beside Buy while nothing held covers the need
+  const footSecondaryAction = waysButton
+    ? getEarnWaysSecondaryAction(ways)
+    : undefined;
+  // Over the details page's button, with the page's own spacing: the steps
+  // and the ways 20 px apart, and 20 px over the button. Each part keeps its
+  // own space, as the row draws nothing while Buy and Receive are buttons
+  const showsPageProgress = isShowStakeProgress && !waysButton;
+  const pageFootRows =
+    showsPageProgress || showsWaysRow ? (
+      <YStack>
+        {showsPageProgress ? <Stack pb="$5">{stakeProgress}</Stack> : null}
+        {showsWaysRow ? <EarnWaysRow ways={ways} pb="$5" /> : null}
+      </YStack>
+    ) : undefined;
 
   const summaryContent = useMemo(() => {
     if (!hasSummarySection) return null;
     if (usePendleSummaryLayout) {
       return (
         <PendleSummarySection
-          rewardRows={pendleRewardRows}
+          // In the window the maturity date is the strip's under the form
+          rewardRows={
+            isCompact
+              ? withoutPendleDateRows(pendleRewardRows)
+              : pendleRewardRows
+          }
           tipText={pendleTipText}
           loading={quoteLoading}
         />
@@ -4047,6 +5765,7 @@ export function UniversalStake({
     hasSummarySection,
     usePendleSummaryLayout,
     pendleRewardRows,
+    isCompact,
     pendleTipText,
     transactionConfirmation,
     quoteLoading,
@@ -4055,14 +5774,18 @@ export function UniversalStake({
 
   const shouldShowSummaryCard = shouldShowStakingSummaryCard({
     isDisabled,
-    isPendleProvider,
+    usesMarketLayout: stakePresentation.transactionLayout === 'market',
     amountValue,
     hasSummarySection,
     showPendleTransactionSection,
   });
 
   let tradeOrBuyContent: ReactElement | null = null;
-  if (!isPendleProvider) {
+  if (
+    !usesWaysDesign &&
+    !hideTradeOrBuy &&
+    stakePresentation.transactionLayout !== 'market'
+  ) {
     tradeOrBuyContent = isStakeAssetLoading ? (
       <XStack h="$8" />
     ) : (
@@ -4102,7 +5825,7 @@ export function UniversalStake({
   // Stakefish's trending entry uses a compact colored "earn starts" row instead
   // of the full title/value summary, so reserve the height of that row as well.
   const shouldReserveCompactSummary =
-    Boolean(protocolSwitchConfig) && isStakefishProvider;
+    Boolean(protocolSwitchConfig) && stakePresentation.summary === 'validator';
   const summaryPending =
     !hideYieldPreview &&
     !hasSummarySection &&
@@ -4110,6 +5833,9 @@ export function UniversalStake({
     (!protocolSwitchConfig || shouldReserveCompactSummary) &&
     !isDisabled &&
     isPositiveAmount &&
+    !isAmountPrecisionInvalid &&
+    // A retained task's view asks for neither a quote nor a fee
+    !isRetainedTask &&
     !transactionConfirmationSettled;
 
   const summaryLoadingContent = useMemo(() => {
@@ -4142,77 +5868,489 @@ export function UniversalStake({
     (!shouldShowPlatformBonus && tradeOrBuyContent),
   );
 
+  const shownQuoteScope = displayQuote;
+  const hasMatchingQuoteScope =
+    shownQuoteScope?.fetchConfirmation === fetchTransactionConfirmation;
+  const shownConfirmation =
+    hasMatchingQuoteScope &&
+    !isPreparationQuoteDeferred &&
+    !isRetainedTask &&
+    !isAmountPrecisionInvalid
+      ? displayQuote?.confirmation
+      : undefined;
+  const hasFailedCurrentQuote =
+    failedQuote?.fetchConfirmation === fetchTransactionConfirmation &&
+    failedQuote.amount === amountValue;
+  const activePreview =
+    isEarnDesktopDesign &&
+    !hideYieldPreview &&
+    !hasFailedCurrentQuote &&
+    shownQuoteScope?.amount === amountValue
+      ? shownConfirmation
+      : undefined;
+  usePublishEarnOfferPreview(activePreview);
+  const hasSummaryValues =
+    (isPositiveAmount || isEmptiedHolding) &&
+    Boolean(shownConfirmation) &&
+    !hasFailedCurrentQuote;
+  // An amount with more decimals than the token has is never quoted or
+  // estimated: its figures are not on their way
+  const isSummaryUpdating = Boolean(
+    !isPreparationQuoteDeferred &&
+    !isAmountPrecisionInvalid &&
+    !isRetainedTask &&
+    ((isEmptiedHolding && !shownConfirmation) ||
+      (isPositiveAmount &&
+        !hasFailedCurrentQuote &&
+        (quoteLoading || shownQuoteScope?.amount !== amountValue))),
+  );
+  const pendleSummaryRows = splitPendleRewardRows(
+    isPendleLikeLayout
+      ? (shownConfirmation?.rewards ?? []).filter(
+          (reward) =>
+            Boolean(reward?.title?.text?.trim()) &&
+            Boolean(reward?.description?.text?.trim()),
+        )
+      : [],
+  );
+  const pendleDetailRows = usePendleTransactionDetails({
+    transactionConfirmation: shownConfirmation,
+    amountValue: shownQuoteScope?.amount ?? '',
+    isPendleLikeLayout,
+    placeholder: !hasSummaryValues,
+  });
+  const offerRewardTokens = useEarnRewardTokens({
+    networkId,
+    providerName: providerName ?? '',
+    symbol: actionSymbol,
+    vault: protocolInfo?.vault,
+    preview: isEarnDesktopDesign ? (activePreview ?? null) : undefined,
+    enabled: !isPendleLikeLayout && !hideYieldPreview,
+  });
+  const outcome = hideYieldPreview
+    ? undefined
+    : getStakeOutcome({
+        confirmation: shownConfirmation,
+        isMarket: isPendleLikeLayout,
+        withoutValues: !hasSummaryValues,
+        annualLabel: earnCopy.estAnnualRewards,
+        maturityLabel: earnCopy.atMaturityYouGet,
+        tokens: offerRewardTokens,
+      });
+  const formSummaryRows: ReactElement[] = [];
+  const isPendleRowsReserved =
+    isPendleLikeLayout &&
+    !pendleSummaryRows.detailRows.length &&
+    !pendleDetailRows.length;
+  const feeRowState = resolveEarnFeeRowState({
+    canEstimate: canEstimateFee,
+    isLoading: isFeeUpdating,
+    feeFiatValue: shownFee?.feeFiatValue,
+    isSponsored: isFeeSponsored,
+    isFunding: canUseWays && ways.phase === 'funding' && ways.purpose === 'fee',
+    isFeeShort,
+  });
+  // What stands in for the fee: why it can't be paid, the way bringing its
+  // coin, or a dash for an amount that won't be sent
+  let feeStandIn: ReactNode;
+  if (feeRowState === 'short') {
+    feeStandIn = <EarnFeeShortReason>{feeShortReason}</EarnFeeShortReason>;
+  } else if (feeRowState === 'funding') {
+    feeStandIn = <EarnWaysFundingValue ways={ways} />;
+  } else if (feeRowState === 'dash') {
+    feeStandIn = (
+      <SizableText size="$bodyMdMedium" color="$textSubdued">
+        –
+      </SizableText>
+    );
+  }
+  const sponsoredFeeText = (
+    <SizableText size="$bodyMdMedium" color="$textSuccess">
+      {intl.formatMessage({ id: ETranslations.wallet_onekey_sponsored__title })}
+    </SizableText>
+  );
+  // The Earn window pins the fee to the foot, over the ways and the button
+  // (GLOBAL-03)
+  const pinsFeeToFoot =
+    isCompact &&
+    Boolean(isInModalContext) &&
+    stakePresentation.transactionLayout !== 'market';
+  let feeRow: ReactElement | undefined;
+  if (preparationPolicy && estimateFeeResp) {
+    feeRow = (
+      <EstimateNetworkFee
+        key="network-fee"
+        isVisible
+        estimateFeeResp={estimateFeeResp}
+        value={feeStandIn}
+        isSponsored={feeRowState === 'sponsored'}
+        onPress={() =>
+          showEstimateGasAlert({
+            daysConsumed: daysSpent,
+            estFiatValue: estimateFeeResp.feeFiatValue,
+          })
+        }
+      />
+    );
+  } else if (!usePermit2Approve) {
+    // A dash is the row's own look without a value
+    let feeValue: ReactNode = feeRowState === 'dash' ? undefined : feeStandIn;
+    if (feeRowState === 'sponsored') {
+      feeValue = sponsoredFeeText;
+    } else if (
+      feeRowState === 'amount' &&
+      shownFee &&
+      Number(shownFee.feeFiatValue) > 0
+    ) {
+      const feeText = (
+        <NumberSizeableText
+          size="$bodyMdMedium"
+          formatter="value"
+          formatterOptions={{ currency: currencySymbol }}
+        >
+          {shownFee.feeFiatValue}
+        </NumberSizeableText>
+      );
+      // The wide desktop design's fee is plain text (WAYS-08): the loss check
+      // runs on submit. The phone and narrow (< 768 px) layouts keep the dialog
+      feeValue = isEarnDesktopDesign ? (
+        feeText
+      ) : (
+        <XStack
+          ai="center"
+          cursor="pointer"
+          onPress={() =>
+            showEstimateGasAlert({
+              daysConsumed: daysSpent,
+              estFiatValue: shownFee.feeFiatValue,
+            })
+          }
+        >
+          {feeText}
+          <Icon
+            name="ChevronRightSmallOutline"
+            size="$5"
+            color="$iconSubdued"
+          />
+        </XStack>
+      );
+    }
+    feeRow = (
+      <EarnFormRow
+        key="network-fee"
+        testID="earn-stake-network-fee"
+        label={intl.formatMessage({
+          id: ETranslations.global_est_network_fee,
+        })}
+        isLoading={feeRowState === 'loading'}
+        value={feeValue}
+      />
+    );
+  }
+  if (isPendleLikeLayout) {
+    if (isPendleRowsReserved) {
+      earnCopy.pendleRowTitles.forEach((title) => {
+        formSummaryRows.push(<EarnFormRow key={title} label={title} />);
+      });
+    }
+    const keys = buildRowKeys(
+      pendleSummaryRows.detailRows.map((row) => row.title.text),
+    );
+    pendleSummaryRows.detailRows.forEach((row, index) => {
+      formSummaryRows.push(
+        <EarnFormRow
+          key={keys[index]}
+          label={row.title.text}
+          tooltip={row.tooltip}
+          value={
+            hasSummaryValues ? (
+              <EarnText text={row.description} size="$bodyMdMedium" />
+            ) : undefined
+          }
+        />,
+      );
+    });
+    formSummaryRows.push(...pendleDetailRows);
+  } else {
+    formSummaryRows.push(
+      ...buildRewardNoteRows({
+        transactionConfirmation: shownConfirmation,
+        withoutValues: !hasSummaryValues,
+      }),
+    );
+    if (shownConfirmation?.receive) {
+      const receive = shownConfirmation.receive;
+      formSummaryRows.push(
+        <EarnFormRow
+          key="receive"
+          label={receive.title.text}
+          tooltip={receive.tooltip}
+          value={
+            hasSummaryValues ? (
+              <EarnText text={receive.description} size="$bodyMdMedium" />
+            ) : undefined
+          }
+        />,
+      );
+    }
+    if (feeRow && !pinsFeeToFoot) formSummaryRows.push(feeRow);
+  }
+  const footFeeRow = pinsFeeToFoot && !isPendleLikeLayout ? feeRow : undefined;
+  // Over the window's button the row is there while it has something to show
+  const showsFootFee = showsEarnFeeRow({
+    state: feeRowState,
+    feeFiatValue: (preparationPolicy && estimateFeeResp
+      ? estimateFeeResp
+      : shownFee
+    )?.feeFiatValue,
+  });
+  const formSummary = (
+    <EarnFormSummary
+      outcome={outcome}
+      isLoading={isSummaryUpdating}
+      isDimmed={isEmptiedHolding}
+      rows={formSummaryRows}
+      detailsPlaceholder={isPendleRowsReserved}
+      footnote={
+        pendleTipText || (!shouldShowPlatformBonus && tradeOrBuyContent) ? (
+          <YStack gap="$3">
+            {pendleTipText ? (
+              <EarnText text={pendleTipText} size="$bodySm" />
+            ) : null}
+            {shouldShowPlatformBonus ? null : tradeOrBuyContent}
+          </YStack>
+        ) : undefined
+      }
+    />
+  );
+  const receiveAmount = earnUtils.extractAmountFromText(
+    shownConfirmation?.receive?.description,
+  );
+  const hasReceiveFigure =
+    hasSummaryValues && new BigNumber(receiveAmount).gt(0);
+  const receiveLine = hasReceiveFigure
+    ? `≈ ${numberFormat(receiveAmount, { formatter: 'balance' })} ${effectiveReceiveInputConfig?.tokenSymbol ?? ''}`
+    : '–';
+  const precisionErrorText = isAmountPrecisionInvalid
+    ? intl.formatMessage(
+        { id: ETranslations.wallet_bulk_send_error_max_decimal_places },
+        { decimals },
+      )
+    : undefined;
+  let amountErrorText: string | undefined;
+  if (isPositiveAmount && !isDisabled) {
+    if (isAmountPrecisionInvalid) {
+      amountErrorText = precisionErrorText;
+    } else if (isInsufficientBalance) {
+      // How much is missing, which says the balance is short too, rounded
+      // up as the ways' button says it
+      amountErrorText = intl.formatMessage(
+        { id: ETranslations.defi_emode_amount_short__desc },
+        {
+          short: `${numberFormat(
+            ceilEarnWayAmount(
+              new BigNumber(amountValue).minus(balance),
+              decimals,
+            ),
+            { formatter: 'balance' },
+          )} ${tokenSymbol ?? ''}`.trim(),
+        },
+      );
+    } else if (isCheckAmountMessageError) {
+      amountErrorText = checkAmountMessage;
+    }
+  }
+  const canShowInlineAmountError =
+    isEarnDesktopDesign &&
+    stakePresentation.transactionLayout === 'standard' &&
+    !showReceiveInput &&
+    !currentHandoffCheckFailure;
+  // The desktop design says a precision error in the same line (WAYS-06)
+  const showInlinePrecisionError = Boolean(
+    canShowInlineAmountError && isAmountPrecisionInvalid && amountErrorText,
+  );
+  const showInlineCheckAmountError = Boolean(
+    canShowInlineAmountError &&
+    !isAmountPrecisionInvalid &&
+    !isInsufficientBalance &&
+    isCheckAmountMessageError &&
+    amountErrorText,
+  );
+  const showInlineBalanceError = Boolean(
+    canShowInlineAmountError &&
+    !isRetainedTask &&
+    !amountInputDisabled &&
+    !balanceLoading &&
+    isBalanceVerified &&
+    isInsufficientBalance &&
+    amountErrorText,
+  );
+  const isDuplicateBalanceCheckError = Boolean(
+    showInlineBalanceError &&
+    isCheckAmountMessageError &&
+    typeof checkAmountMessage === 'string' &&
+    checkAmountMessage.trim().toLowerCase() ===
+      amountErrorText?.trim().toLowerCase(),
+  );
+
+  const amountBox = (
+    <Stack
+      position="relative"
+      opacity={amountInputDisabled && !holdsAmountBoxLook ? 0.7 : 1}
+    >
+      <StakingAmountInput
+        title={amountBoxTitle}
+        disabled={amountInputDisabled}
+        holdsLook={holdsAmountBoxLook}
+        hasError={
+          isAmountPrecisionInvalid ||
+          isInsufficientBalance ||
+          isCheckAmountMessageError
+        }
+        value={typedAmountValue}
+        onChange={onUserChangeAmountValue}
+        onBlur={onBlurAmountValue}
+        tokenSelectorTriggerProps={{
+          ...amountBoxToken,
+          disabled: amountInputDisabled || tokenSelectorTriggerProps?.disabled,
+          showDisabledChevron:
+            holdsAmountBoxLook ||
+            tokenSelectorTriggerProps?.showDisabledChevron,
+        }}
+        balanceProps={{
+          value: carriedBalance ?? balance,
+          onPress: onMax,
+          // During a protocol switch the on-screen balance still belongs
+          // to the previous protocol/network — show the built-in balance
+          // skeleton instead of a stale value that jumps on load. The
+          // same token's balance is the same one: it stays
+          loading: carriedBalance === undefined && isOwnBalanceLoading,
+        }}
+        inputProps={{
+          placeholder: '0',
+          autoFocus: !amountInputDisabled,
+        }}
+        valueProps={{
+          value: currentValue,
+          currency: currencySymbol,
+        }}
+        enableMaxAmount
+        usePercentageKeyboardAccessory
+        onAmountFocusChange={onAmountFocusChange}
+        onSelectPercentageStage={onSelectPercentageStage}
+        bottomContent={amountBoxBottom}
+        boxTestID={amountBoxTestID}
+        onRefreshBalance={onRefreshBalance}
+        keypad={
+          isInAppKeypad ? { editor, maxDecimals: decimals ?? 6 } : undefined
+        }
+        inAppKeypad={isInAppKeypad}
+      />
+      {amountInputDisabled ? (
+        <Stack position="absolute" w="100%" h="100%" zIndex={1} />
+      ) : null}
+    </Stack>
+  );
+
+  // Send's keypad zone under the form: the quick amounts (100% is Max)
+  // until there's an amount, then the button in their place. A button that
+  // doesn't act on an amount takes the slot from the start.
+  const keypadZone = isInAppKeypad
+    ? (action: ReactNode) => (
+        <AmountKeypadPanel
+          showAction={Number(typedAmountValue) > 0 || isAmountFreeAction}
+          action={action}
+          shortcuts={[25, 50, 100].map((stage) => (
+            <AmountKeypadShortcut
+              key={stage}
+              testID={`earn-amount-shortcut-${stage}`}
+              disabled={amountInputDisabled || !(Number(balance) > 0)}
+              onPress={() => onSelectPercentageStage(stage)}
+            >
+              {`${stage}%`}
+            </AmountKeypadShortcut>
+          ))}
+        >
+          <AmountKeypad
+            editor={editor}
+            testID="earn-amount-keypad"
+            value={typedAmountValue ?? ''}
+            onChange={onUserChangeAmountValue}
+            maxDecimals={decimals ?? 6}
+            onReject={handleAmountReject}
+            disabled={amountInputDisabled}
+            accessibilityAnnouncement={`${typedAmountValue || '0'} ${
+              tokenSymbol ?? ''
+            }`}
+          />
+        </AmountKeypadPanel>
+      )
+    : undefined;
+
   return (
     <StakingFormWrapper>
       <Stack position="relative">
         <YStack gap="$2">
-          {isStakeAssetLoading ? (
-            <StakingAmountInputSkeleton
-              title={
-                inputTitle ||
-                intl.formatMessage({ id: ETranslations.earn_deposit })
-              }
-            />
+          {isInAppKeypad ? (
+            <AmountRejectShake trigger={amountRejectTick}>
+              {amountBox}
+            </AmountRejectShake>
           ) : (
-            <Stack position="relative" opacity={amountInputDisabled ? 0.7 : 1}>
-              <StakingAmountInput
-                title={
-                  inputTitle ||
-                  intl.formatMessage({ id: ETranslations.earn_deposit })
-                }
-                disabled={amountInputDisabled}
-                hasError={isInsufficientBalance || isCheckAmountMessageError}
-                value={amountValue}
-                onChange={onChangeAmountValue}
-                onBlur={onBlurAmountValue}
-                tokenSelectorTriggerProps={{
-                  selectedTokenImageUri: tokenImageUri,
-                  selectedTokenImageLoading: tokenImageLoading,
-                  selectedTokenSymbol: tokenSymbol,
-                  selectedNetworkImageUri: networkLogoURI,
-                  ...tokenSelectorTriggerProps,
-                  disabled:
-                    amountInputDisabled || tokenSelectorTriggerProps?.disabled,
-                }}
-                balanceProps={{
-                  value: balance,
-                  onPress: onMax,
-                  // During a protocol switch the on-screen balance still belongs
-                  // to the previous protocol/network — show the built-in balance
-                  // skeleton instead of a stale value that jumps on load.
-                  loading: Boolean(footerActionOverride?.loading),
-                }}
-                inputProps={{
-                  placeholder: '0',
-                  autoFocus: !amountInputDisabled,
-                }}
-                valueProps={{
-                  value: currentValue,
-                  currency: currentValue ? currencySymbol : undefined,
-                }}
-                enableMaxAmount
-                usePercentageKeyboardAccessory
-                onAmountFocusChange={onAmountFocusChange}
-                onSelectPercentageStage={onSelectPercentageStage}
-              />
-              {amountInputDisabled ? (
-                <Stack position="absolute" w="100%" h="100%" zIndex={1} />
-              ) : null}
-            </Stack>
+            amountBox
           )}
-          <ManagePageV2ReceiveInput
-            receive={
-              isPreparationQuoteDeferred
-                ? undefined
-                : transactionConfirmation?.receive
-            }
-            config={effectiveReceiveInputConfig}
-            fiatSymbol={currencySymbol}
-            payFiatValue={currentValue}
-            loading={quoteLoading}
-          />
+          {showInlineCheckAmountError ||
+          showInlineBalanceError ||
+          showInlinePrecisionError ? (
+            <SizableText
+              testID="earn-inline-amount-error"
+              px="$3.5"
+              size="$bodyMd"
+              color="$textCritical"
+            >
+              {amountErrorText}
+            </SizableText>
+          ) : null}
+          {collapsesDepositLine ? <ClosingDepositLine /> : null}
+          {isPendleLikeLayout && showReceiveInput ? (
+            <HeightTransition duration={200} skipInitialAnimation>
+              <YStack pt="$2">
+                {amountErrorText ? (
+                  <SizableText
+                    testID="earn-amount-error"
+                    px="$3.5"
+                    size="$bodyMd"
+                    color="$textCritical"
+                  >
+                    {amountErrorText}
+                  </SizableText>
+                ) : (
+                  <StakingAmountResultLine
+                    testID="earn-pendle-receive-amount"
+                    label={intl.formatMessage({
+                      id: ETranslations.swap_review_you_receive,
+                    })}
+                    value={receiveLine}
+                    isPlaceholder={!hasReceiveFigure}
+                    loading={isSummaryUpdating || isEmptiedHolding}
+                  />
+                )}
+              </YStack>
+            </HeightTransition>
+          ) : (
+            <ManagePageV2ReceiveInput
+              receive={
+                isPreparationQuoteDeferred
+                  ? undefined
+                  : transactionConfirmation?.receive
+              }
+              config={effectiveReceiveInputConfig}
+              fiatSymbol={currencySymbol}
+              payFiatValue={currentValue}
+              loading={quoteLoading}
+            />
+          )}
         </YStack>
-        {showReceiveInput ? (
+        {showReceiveInput && !isPendleLikeLayout ? (
           <Stack
             ai="center"
             position="absolute"
@@ -4238,47 +6376,62 @@ export function UniversalStake({
           </Stack>
         ) : null}
       </Stack>
-      {isCheckAmountMessageError ? (
-        <Alert
-          icon="InfoCircleOutline"
-          type="critical"
-          title={checkAmountMessage}
-        />
-      ) : null}
-      {checkAmountAlerts.length > 0 ? (
-        <>
-          {checkAmountAlerts.map((alert, index) => (
-            <Alert
-              key={index}
-              type="warning"
-              renderTitle={() => {
-                return <EarnText text={alert.text} size="$bodyMdMedium" />;
-              }}
-              action={
-                alert.button
-                  ? {
-                      primary: alert.button.text.text,
-                      onPrimaryPress: () => {
-                        if (alert.button?.data?.link) {
-                          handleOpenWebSite({
-                            navigation,
-                            useCurrentWindow: false,
-                            webSite: {
-                              url: alert.button.data.link,
-                              title: alert.button.data.link,
-                              logo: undefined,
-                              sortIndex: undefined,
-                            },
-                          });
-                        }
-                      },
-                    }
-                  : undefined
-              }
-            />
-          ))}
-        </>
-      ) : null}
+      <NoticeGroup>
+        {currentHandoffCheckFailure ? (
+          <Notice
+            type="critical"
+            announce
+            title={currentHandoffCheckFailure.message}
+            action={{
+              primary: intl.formatMessage({ id: ETranslations.global_retry }),
+              onPrimaryPress: retryHandoffCheck,
+            }}
+          />
+        ) : null}
+        {!currentHandoffCheckFailure &&
+        (isAmountPrecisionInvalid || isCheckAmountMessageError) &&
+        !showInlinePrecisionError &&
+        !showInlineCheckAmountError &&
+        !isDuplicateBalanceCheckError &&
+        // The line under the box says the balance is short; the server's
+        // word on the same amount ("Deposit balance insufficient") would
+        // say it twice
+        !(showInlineBalanceError && !isAmountPrecisionInvalid) &&
+        !(isPendleLikeLayout && showReceiveInput) ? (
+          <Notice
+            type="critical"
+            announce
+            title={precisionErrorText ?? checkAmountMessage}
+          />
+        ) : null}
+        {checkAmountAlerts.map((alert, index) => (
+          <Notice
+            key={index}
+            {...getCheckAmountAlertProps(alert)}
+            action={
+              alert.button
+                ? {
+                    primary: alert.button.text.text,
+                    onPrimaryPress: () => {
+                      if (alert.button?.data?.link) {
+                        handleOpenWebSite({
+                          navigation,
+                          useCurrentWindow: false,
+                          webSite: {
+                            url: alert.button.data.link,
+                            title: alert.button.data.link,
+                            logo: undefined,
+                            sortIndex: undefined,
+                          },
+                        });
+                      }
+                    },
+                  }
+                : undefined
+            }
+          />
+        ))}
+      </NoticeGroup>
 
       {protocolSwitchConfig ? (
         <ProtocolSwitcher
@@ -4290,12 +6443,45 @@ export function UniversalStake({
           protocolSwitchConfig={protocolSwitchConfig}
           disabled={approving || submitting || Boolean(activeDepositTask)}
         />
-      ) : null}
+      ) : (
+        offerSwitch
+      )}
 
-      {shouldShowSummaryCard &&
+      {stakePresentation.transactionLayout !== 'market' ? (
+        <>
+          {ongoingValidator ? (
+            <EarnValidatorSelect
+              field={ongoingValidator}
+              value={selectedValidator}
+              onChange={setSelectedValidator}
+              disabled={amountInputDisabled}
+            />
+          ) : null}
+          {isCompact ? (
+            <EarnFormSummaryPart part="result">
+              {formSummary}
+            </EarnFormSummaryPart>
+          ) : (
+            formSummary
+          )}
+          {stakePresentation.feeInput === 'utxo' &&
+          estimateFeeUTXO &&
+          isPositiveAmount ? (
+            <BtcFeeRateInput
+              estimateFeeUTXO={estimateFeeUTXO}
+              onFeeRateChange={onFeeRateChange}
+            />
+          ) : null}
+        </>
+      ) : null}
+      {stakePresentation.transactionLayout === 'market' &&
+      shouldShowSummaryCard &&
       (!protocolSwitchConfig || summaryCardHasBodyContent) ? (
         <YStack
           p="$3.5"
+          // Its rule takes its own width off the sides, so the rows inside
+          // stand on the form's line: the amount box's 14 px inset
+          px={14 - StyleSheet.hairlineWidth}
           // The larger top padding exists to breathe above the summary heading
           // (est. rewards / APY / validator). When the card only holds the
           // trade-or-buy row (trending entry), keep the padding symmetric.
@@ -4426,6 +6612,22 @@ export function UniversalStake({
                       gap="$2.5"
                     >
                       {accordionContent}
+                      {Number(amountValue) > 0 &&
+                      !isPendleLikeLayout &&
+                      estimateFeeResp ? (
+                        <EstimateNetworkFee
+                          isVisible
+                          estimateFeeResp={estimateFeeResp}
+                          value={feeStandIn}
+                          isSponsored={feeRowState === 'sponsored'}
+                          onPress={() => {
+                            showEstimateGasAlert({
+                              daysConsumed: daysSpent,
+                              estFiatValue: estimateFeeResp.feeFiatValue,
+                            });
+                          }}
+                        />
+                      ) : null}
                     </Accordion.Content>
                   </Accordion.HeightAnimator>
                 </Accordion.Item>
@@ -4437,7 +6639,7 @@ export function UniversalStake({
       ) : null}
       {platformBonusContent}
       {preparationPolicy && useApprove && allowanceError ? (
-        <Alert
+        <Notice
           type="critical"
           title={intl.formatMessage({
             id: ETranslations.global_an_error_occurred,
@@ -4449,52 +6651,74 @@ export function UniversalStake({
         />
       ) : null}
       {depositRecording?.status === 'remoteUnknown' ? (
-        <Alert
+        <Notice
           type="warning"
+          announce
           title={intl.formatMessage({ id: ETranslations.global_sync_error })}
           description={intl.formatMessage({
             id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
           })}
         />
       ) : null}
+      {stakePresentation.transactionLayout !== 'market' &&
+      isCompact &&
+      !hidesDetailsForKeyboard ? (
+        <EarnFormSummaryPart part="details">{formSummary}</EarnFormSummaryPart>
+      ) : null}
       {beforeFooter}
       {isInModalContext ? (
-        <Page.Footer>
-          <Stack
-            bg="$bgApp"
-            flexDirection="column"
-            $gtMd={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              jc: 'space-between',
-            }}
-          >
-            <Stack pl="$5" $md={{ pt: '$5' }}>
-              {isShowStakeProgress ? stakeProgress : null}
-            </Stack>
-
-            <Page.FooterActions
-              onConfirmText={effectiveOnConfirmText}
-              confirmButtonProps={{
-                onPress: effectiveConfirmOnPress,
-                loading: effectiveConfirmLoading,
-                disabled: effectiveConfirmDisabled,
-              }}
-            />
-          </Stack>
-          {platformEnv.isNativeIOSPhone ? null : (
-            <PercentageStageOnKeyboard
-              isAmountFocused={isAmountFocused && !amountInputDisabled}
-              onSelectPercentageStage={
-                amountInputDisabled ? undefined : onSelectPercentageStage
-              }
-              reserveSpaceUntilKeyboardShown={!amountInputDisabled}
-            />
-          )}
-        </Page.Footer>
+        <EarnFormFooter
+          isInModalContext
+          secondaryAction={footSecondaryAction}
+          extraContent={
+            footFeeRow || showsWaysRow ? (
+              <YStack>
+                {footFeeRow ? (
+                  // In line with the rows over it and the words in the amount
+                  // box (their 14 px inset), as every Earn form's fee row
+                  <EarnFormFold shows={showsFootFee}>
+                    <YStack px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}>
+                      {footFeeRow}
+                    </YStack>
+                  </EarnFormFold>
+                ) : null}
+                {showsWaysRow ? (
+                  <EarnWaysRow
+                    ways={ways}
+                    pt={footFeeRow && showsFootFee ? '$4' : undefined}
+                    pb={isActionInline ? '$3' : undefined}
+                    px={isActionInline ? undefined : '$5'}
+                  />
+                ) : null}
+              </YStack>
+            ) : undefined
+          }
+          // While the ways have the button it runs a way, not these steps
+          progress={isShowStakeProgress && !waysButton ? stakeProgress : null}
+          confirmText={confirmText}
+          confirmButtonProps={confirmButtonProps}
+          keypadZone={keypadZone}
+          keyboardStage={
+            isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
+              <PercentageStageOnKeyboard
+                isAmountFocused={isAmountFocused && !amountInputDisabled}
+                onSelectPercentageStage={
+                  amountInputDisabled ? undefined : onSelectPercentageStage
+                }
+                reserveSpaceUntilKeyboardShown={!amountInputDisabled}
+              />
+            )
+          }
+        />
       ) : (
         <>
-          <YStack>{footerContent}</YStack>
+          <EarnFormFooter
+            isInModalContext={false}
+            secondaryAction={footSecondaryAction}
+            extraContent={pageFootRows}
+            confirmText={confirmText}
+            confirmButtonProps={confirmButtonProps}
+          />
           {platformEnv.isNative &&
           !platformEnv.isNativeIOSPhone &&
           showStandaloneKeyboardFooter ? (

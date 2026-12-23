@@ -27,6 +27,7 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  getLimitOrderDefaultPriceReverse,
   getLimitOrderDisplayAmounts,
   getLimitOrderDisplayPrice,
 } from './LimitOrderCard.utils';
@@ -106,6 +107,8 @@ const LimitOrderCard = ({
         <SwapTxHistoryAvatar
           fromUri={fromTokenInfo?.logoURI ?? ''}
           toUri={toTokenInfo?.logoURI ?? ''}
+          fromSymbol={fromTokenInfo?.symbol}
+          toSymbol={toTokenInfo?.symbol}
         />
         <YStack>
           <XStack alignItems="center" gap="$1" flex={1}>
@@ -166,7 +169,14 @@ const LimitOrderCard = ({
     ],
   );
 
-  const [limitPriceReverse, setLimitPriceReverse] = useState(false);
+  // The flip button toggles away from the default direction, which already
+  // quotes the stablecoin side of the order.
+  const [limitPriceFlipped, setLimitPriceFlipped] = useState(false);
+  const limitPriceReverse =
+    getLimitOrderDefaultPriceReverse({
+      fromSymbol: fromTokenInfo?.symbol,
+      toSymbol: toTokenInfo?.symbol,
+    }) !== limitPriceFlipped;
   const limitPrice = useMemo(() => {
     const calculateLimitPrice = getLimitOrderDisplayPrice({
       fromAmount: decimalsAmount.fromAmount,
@@ -190,7 +200,7 @@ const LimitOrderCard = ({
   ]);
 
   const onReverseLimitPrice = useCallback(() => {
-    setLimitPriceReverse((pre) => !pre);
+    setLimitPriceFlipped((pre) => !pre);
   }, []);
 
   const renderAmount = useCallback(() => {
@@ -338,6 +348,7 @@ const LimitOrderCard = ({
             {label}
           </SizableText>
           <Progress
+            animated={false}
             w={gtMd ? progressWidth : 120}
             h="$1"
             progressColor="$neutral5"

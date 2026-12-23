@@ -23,9 +23,7 @@ export type IRecordingResult =
   | 'superseded'
   | 'remoteUnknown'
   | 'localUnavailable'
-  | 'notTracked'
-  | 'recordedAwaitingOwner'
-  | 'untrackedAwaitingOwner';
+  | 'notTracked';
 
 export type IRecoverableDepositTaskHandle = IDepositTaskHandle & {
   subscribeRecovery: (listener: () => void) => () => void;
@@ -97,9 +95,7 @@ export function createDepositRecording({
       }
       if (!state) return;
       let nextStatus: IRecordingState['status'] = 'succeeded';
-      if (result === 'untrackedAwaitingOwner') nextStatus = 'notTracked';
-      else if (result && result !== 'recordedAwaitingOwner')
-        nextStatus = result;
+      if (result) nextStatus = result;
       state = {
         ...state,
         status: nextStatus,
@@ -117,11 +113,6 @@ export function createDepositRecording({
           );
         return;
       }
-      if (
-        result === 'recordedAwaitingOwner' ||
-        result === 'untrackedAwaitingOwner'
-      )
-        return;
       if (active && isCurrent()) {
         try {
           await onComplete?.();
@@ -213,7 +204,8 @@ export async function runDepositTask<TPrepared>({
   if (resume && !taskState) {
     throw new OneKeyLocalError('Missing retained deposit task state');
   }
-  const isTaskCurrent = () => !signal.aborted && isCurrent();
+  let disposed = false;
+  const isTaskCurrent = () => !disposed && !signal.aborted && isCurrent();
   const state = taskState ?? createDepositTaskState(task);
   const recordingOwner = Symbol('deposit-task-recording');
   recording?.subscribeState((binding, snapshot) =>
@@ -253,7 +245,6 @@ export async function runDepositTask<TPrepared>({
   });
   const abort = () => controller.cancel();
   signal.addEventListener('abort', abort, { once: true });
-  let disposed = false;
   const handle: IRecoverableDepositTaskHandle = {
     ...controller,
     taskState: state,

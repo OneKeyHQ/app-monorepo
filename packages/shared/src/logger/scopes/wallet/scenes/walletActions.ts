@@ -3,6 +3,8 @@ import type { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import { BaseScene } from '../../../base/baseScene';
 import { LogToServer } from '../../../base/decorators';
 
+import type { IEarnAnalyticsLayout } from '../../staking/scenes/page';
+
 // Entry that opened the action. Also carried by the Receive QR page so its
 // own events (receivePageShown / receiveSwitchNetwork) can be split by entry.
 export type IWalletActionSource =
@@ -22,6 +24,8 @@ export type IWalletActionSource =
   | 'rewardCenter'
   | 'bulkSend'
   | 'approval';
+
+export type ITwapTopUpEntry = 'form' | 'orderDetail';
 
 export type IWalletActionBaseParams = {
   walletType: string;
@@ -64,8 +68,11 @@ export class WalletActionsScene extends BaseScene {
     return params;
   }
 
+  // layout: the Earn design the entry opens, as the Earn funnel events carry
   @LogToServer()
-  public actionEarn(params: IWalletActionBaseParams) {
+  public actionEarn(
+    params: IWalletActionBaseParams & { layout?: IEarnAnalyticsLayout },
+  ) {
     return params;
   }
 
@@ -181,12 +188,16 @@ export class WalletActionsScene extends BaseScene {
   @LogToServer()
   public buyOnLowBalance({
     source,
+    swapType,
+    entry,
     networkId,
     tokenSymbol,
     tokenAddress,
     walletType,
   }: {
     source: 'swap' | 'perp';
+    swapType?: 'twap';
+    entry?: ITwapTopUpEntry;
     networkId: string;
     tokenSymbol: string;
     tokenAddress: string;
@@ -194,6 +205,7 @@ export class WalletActionsScene extends BaseScene {
   }) {
     return {
       source,
+      ...(swapType ? { swapType, entry } : {}),
       networkId,
       tokenSymbol,
       tokenAddress,

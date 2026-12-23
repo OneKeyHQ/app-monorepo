@@ -17,8 +17,13 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
+import { MarketStockAlwaysOpenIcon } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockAlwaysOpenIcon';
 import { MarketStockStar } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockStar';
-import { parseMarketStockNumber } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
+import {
+  isMarketStockAlwaysOpen,
+  parseMarketStockNumber,
+} from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
 import type { IMarketToken } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/MarketTokenData';
 import {
   applyMarketSectionPreview,
@@ -399,6 +404,10 @@ const StockSearchRow = memo(
   }) => {
     const handlePress = useCallback(() => onPress(item), [item, onPress]);
     const marketTags = item.tags?.filter(Boolean) ?? [];
+    const lines = formatMarketStockListingLines({
+      name: item.name,
+      ticker: item.symbol,
+    });
     return (
       <XStack
         testID={`market-stock-selector-row-${item.stockId}`}
@@ -431,14 +440,21 @@ const StockSearchRow = memo(
               size="md"
               borderRadius="$full"
               tokenImageUri={item.logoUrl}
+              symbol={item.symbol}
               fallbackIcon="CryptoCoinOutline"
               placeholder={null}
               loadingStrategy="static"
             />
             <YStack flex={1} minWidth={0} gap="$1" justifyContent="center">
-              <SizableText size="$headingSm" numberOfLines={1}>
-                {item.symbol}
-              </SizableText>
+              {/* The company name leads; the ticker follows the tags below. */}
+              <XStack alignItems="center" gap="$1" minWidth={0}>
+                <SizableText size="$headingSm" numberOfLines={1} flexShrink={1}>
+                  {lines.title}
+                </SizableText>
+                {isMarketStockAlwaysOpen(item) ? (
+                  <MarketStockAlwaysOpenIcon />
+                ) : null}
+              </XStack>
               <XStack height={16} alignItems="center" gap="$1.5" minWidth={0}>
                 {marketTags.map((tag) => (
                   <Badge
@@ -460,7 +476,7 @@ const StockSearchRow = memo(
                   numberOfLines={1}
                   flexShrink={1}
                 >
-                  {item.name}
+                  {lines.subtitle ?? ''}
                 </SizableText>
               </XStack>
             </YStack>

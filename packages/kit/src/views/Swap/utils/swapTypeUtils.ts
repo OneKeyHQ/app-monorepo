@@ -1,6 +1,13 @@
+import { EPageType } from '@onekeyhq/components/src/hocs/PageType/pageType';
 import {
+  SWAP_PRO_ENABLED,
+  canNetworkEnterSwap,
   getSwapSupportCheckType,
+  getSwapTopTabType,
   getVisibleSwapTabSwitchType,
+  isSwapProModeActive,
+  isSwapTwapSupportedNetwork,
+  swapProFeatureConfig,
 } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   EProtocolOfExchange,
@@ -14,7 +21,32 @@ import type {
 
 import { filterStockPayTokenCandidates } from '../hooks/swapStockChannelUtils';
 
-export { getSwapSupportCheckType, getVisibleSwapTabSwitchType };
+export {
+  SWAP_PRO_ENABLED,
+  getSwapSupportCheckType,
+  getSwapTopTabType,
+  getVisibleSwapTabSwitchType,
+  isSwapProModeActive,
+  isSwapTwapSupportedNetwork,
+  swapProFeatureConfig,
+};
+
+/**
+ * Limit orders belong to the Trade page, the only host that mounts the swap
+ * form without a page type. Every other host (the home trade panel, Market
+ * detail, each swap modal) passes the modal page type and offers Market only,
+ * unless the form already sits on Limit (a limit order's "Trade again"), so
+ * it is never left on Limit without a way back.
+ */
+export function shouldShowSwapOrderTypeSelect({
+  pageType,
+  swapType,
+}: {
+  pageType?: EPageType;
+  swapType: ESwapTabSwitchType;
+}) {
+  return pageType !== EPageType.modal || swapType === ESwapTabSwitchType.LIMIT;
+}
 
 export function getVisibleSwapTabSwitchUpdate({
   currentSwapType,
@@ -40,15 +72,17 @@ export function getSwapNetworkSupportTabSwitchTypes({
   supportSingleSwap,
   supportCrossChainSwap,
   supportLimit,
+  supportTwap,
   supportStock,
 }: {
   supportSingleSwap?: boolean;
   supportCrossChainSwap?: boolean;
   supportLimit?: boolean;
+  supportTwap?: boolean;
   supportStock?: boolean;
 }) {
   const supportTypes: ESwapTabSwitchType[] = [];
-  if (supportSingleSwap || supportCrossChainSwap) {
+  if (canNetworkEnterSwap({ supportSingleSwap, supportCrossChainSwap })) {
     supportTypes.push(ESwapTabSwitchType.SWAP);
   }
   if (supportCrossChainSwap) {
@@ -56,6 +90,9 @@ export function getSwapNetworkSupportTabSwitchTypes({
   }
   if (supportLimit) {
     supportTypes.push(ESwapTabSwitchType.LIMIT);
+  }
+  if (supportTwap) {
+    supportTypes.push(ESwapTabSwitchType.TWAP);
   }
   if (supportStock) {
     supportTypes.push(ESwapTabSwitchType.STOCK);
@@ -74,6 +111,9 @@ export function getSwapExecutionType({
 }) {
   if (protocol === EProtocolOfExchange.LIMIT) {
     return ESwapTabSwitchType.LIMIT;
+  }
+  if (protocol === EProtocolOfExchange.TWAP) {
+    return ESwapTabSwitchType.TWAP;
   }
   if (protocol === EProtocolOfExchange.STOCK) {
     return ESwapTabSwitchType.STOCK;

@@ -22,6 +22,7 @@ import type {
   ETranslations,
   ETranslationsMock,
 } from '@onekeyhq/shared/src/locale';
+import type { IMemoAddressPolicy } from '@onekeyhq/shared/src/utils/memoAddressPolicyUtils';
 import type { IPrivacyChainBlockTime } from '@onekeyhq/shared/src/utils/privacyChainSyncPolicy';
 import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnect/payTypes';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
@@ -311,6 +312,9 @@ export type IVaultSettings = {
     publicAddressPattern?: string;
     // Formats of wallet-known private recipients; never a public-chain claim.
     privateAddressPattern?: string;
+    // Addresses eligible for watching/portfolio flows on this local-wallet chain.
+    // Absent: falls back to `publicAddressPattern` if set, otherwise every address.
+    watchingAddressPattern?: string;
     // Names a history endpoint the chain keeps private when its pool is not
     // known (an unknown counterparty). Absent: a generic "Shielded".
     hiddenEndpointLabelId?: ETranslations | ETranslationsMock;
@@ -352,6 +356,12 @@ export type IVaultSettings = {
   memoMaxLength?: number; // Fallback: character-based limit (legacy)
   numericOnlyMemo?: boolean;
   /**
+   * When set, memos are only supported for recipient addresses matching this
+   * policy (e.g. Zcash shielded `u1` addresses). UI hides the memo input for
+   * unsupported addresses and validation rejects memos for them.
+   */
+  memoAddressPolicy?: IMemoAddressPolicy;
+  /**
    * If true, Vault has implemented validateMemo() for precise validation
    * Form validation will call vault.validateMemo() instead of using memoMaxLength
    */
@@ -370,7 +380,6 @@ export type IVaultSettings = {
 
   hasResource?: boolean;
   hasRewardCenter?: boolean;
-  resourceKey?: MessageDescriptor['id'];
 
   withL1BaseFee?: boolean;
 
@@ -443,6 +452,7 @@ export type IVaultSettings = {
   // Max recipients per OneToMany bulk send tx (contract call or native batch).
   // Larger lists are split into multiple txs to stay under per-tx limits.
   // Leave unset when the vault splits by other means (e.g. SOL tx size).
+  // An account may allow fewer: read vault.getBulkSendMaxTransfersPerTx().
   bulkSendMaxTransfersPerTx?: number;
 };
 
@@ -495,6 +505,7 @@ export type IPrepareImportedAccountsParams = {
   importedCredential: ICoreImportedCredentialEncryptHex;
   networks?: string[]; // onlyAvailableOnCertainNetworks
   createAtNetwork: string;
+  allowRetiredNetwork?: boolean;
   name: string;
   template?: string; // TODO use deriveInfo
   deriveInfo?: IAccountDeriveInfo;
@@ -776,7 +787,10 @@ export type ITransferPayload = {
   paymentId?: string;
   note?: string;
   tokenInfo?: IToken;
+  // The token's price as the send form showed it: the confirmation shows the amount's worth before the request is read.
+  tokenPrice?: string;
   isCustomHexData?: boolean;
+  tronResourceLoginTxUuid?: string;
   isTronResourceAutoClaimed?: boolean;
   txOriginalFee?: {
     totalNative: string;
@@ -838,6 +852,8 @@ export interface IBuildDecodedTxParams {
   saveToLocalHistory?: boolean;
   isToContract?: boolean;
   sourceInfo?: IDappSourceInfo;
+  // The new confirm page shows what activating a TRON recipient costs: only it waits for that network lookup.
+  withRecipientActivation?: boolean;
 }
 export type ISendConfirmationPreparation = {
   unsignedTxs: IUnsignedTxPro[];
@@ -896,10 +912,16 @@ export interface IBroadcastTransactionParams {
   networkId: string;
   accountAddress: string;
   signedTx: ISignedTxPro;
+  // First dispatch only. A later preflight failure cannot rule out a prior send.
+  twapWrapDispatch?: 'initial' | 'relay';
   signature?: string;
   rawTxType?: 'json' | 'hex';
   tronResourceRentalInfo?: ITronResourceRentalInfo;
   gasAccountUiState?: IGasAccountUiState;
+  // The Gas Account submit this broadcast belongs to. An id rather than the
+  // abort signal itself, so the params stay serializable: the transport looks
+  // the submit's controller up and sends nothing once it was cancelled.
+  gasAccountSubmitId?: string;
   isPrivateSend?: boolean;
   useDefaultRpc?: boolean;
   reviewQuoteValidUntil?: number;
@@ -945,6 +967,7 @@ export type ISignTransactionParams = ISignTransactionParamsBase & {
 
 export interface IBatchSignTransactionParamsBase {
   unsignedTxs: IUnsignedTxPro[];
+  preserveBatchTxIds?: boolean;
   feeInfos?: ISendSelectedFeeInfo[];
   nativeAmountInfo?: INativeAmountInfo;
   signOnly?: boolean;
@@ -977,6 +1000,20 @@ export interface IBatchSignTransactionParamsBase {
   // When set, emits BatchSignTxProgress before signing each tx so the UI can
   // show which tx of the batch is being signed.
   progressEventId?: string;
+  // Set by the tx confirm page when the developer setting waived its
+  // insufficient balance check. The background then signs only while
+  // developer sign-only holds on its side too and the account can sign
+  // without sending.
+  devSignOnlyRequired?: boolean;
+  // What the caller's confirmation decided for each tx: the uuids listed
+  // were left out as already broadcast, and this call may only finish their
+  // record; every other tx was shown as a payment. The call rejects at a tx
+  // for which that no longer holds, before signing it: one left out that
+  // would have to be signed or sent again (the chain ruled the earlier
+  // payload out, or the record of it is gone), or one shown as a payment
+  // that turns out to be on the network already. Omitted: nothing is
+  // checked.
+  replayOnlyTxUuids?: string[];
 }
 
 // What a vault's pre-send step gets. `signOnly` and the two pre-broadcast
@@ -992,7 +1029,14 @@ export type IPreActionsBeforeSendingParams = Pick<
   | 'reviewQuoteValidUntil'
 >;
 
+// Background-only. Never pass callbacks or promises across the UI bridge.
+export interface IExternalSignGuard {
+  assertActive: () => void;
+  interrupted: Promise<never>;
+}
+
 export interface ISignMessageParams extends IPbkdf2KdfParams {
+  externalSignGuard?: IExternalSignGuard;
   messages: IUnsignedMessage[];
   password: string;
   deviceParams: IDeviceSharedCallParams | undefined;

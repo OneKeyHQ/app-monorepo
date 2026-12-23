@@ -20,6 +20,11 @@ on:
         type: boolean
         default: false
 
+permissions:
+  actions: read
+  contents: read
+  packages: read
+
 env:
   # Release artifacts must ship the licensed brand font; fonts-sync fails
   # instead of falling back to the open-source face.
@@ -47,6 +52,14 @@ jobs:
       - name: Show executed time
         run: |
           echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
+
+      - name: Validate workflow_run source
+        if: github.event_name == 'workflow_run'
+        run: |
+          if [ "${{ github.event.workflow_run.head_repository.full_name }}" != "${{ github.repository }}" ]; then
+            echo "::error::Rejecting workflow_run from fork repository"
+            exit 1
+          fi
 
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -232,6 +245,8 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           IS_WORKFLOW_RUN: ${{ github.event_name == 'workflow_run' }}
+          WORKFLOW_GITHUB_SHA: ${{ github.sha }}
+          EAS_BUILD_RECORD_PATH: ${{ runner.temp }}/eas-build-records-ios.json
           ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
           CREDENTIALS_JSON: ${{ secrets.CREDENTIALS_JSON }}
           DIST_CERT_P12: ${{ secrets.DIST_CERT_P12 }}
@@ -256,6 +271,15 @@ jobs:
             apps/mobile/ios/certs/appclip-profile.mobileprovision \
             apps/mobile/ios/certs/market-widget-profile.mobileprovision \
             apps/mobile/ios/certs/liveactivity-profile.mobileprovision
+
+      - name: Upload EAS build records
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eas-build-records-ios-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ github.sha }}
+          path: ${{ runner.temp }}/eas-build-records-ios.json
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Unmount dependency image
         if: always() && steps.dependencies.outcome != 'skipped'

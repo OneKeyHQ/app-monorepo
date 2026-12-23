@@ -3,7 +3,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -45,7 +44,7 @@ const SidebarTooltipGroupContext = createContext<
 >(undefined);
 
 export function SidebarTooltipGroup({ children }: { children: ReactNode }) {
-  const group = useMemo(createSidebarTooltipGroup, []);
+  const [group] = useState(createSidebarTooltipGroup);
   return (
     <SidebarTooltipGroupContext.Provider value={group}>
       {children}

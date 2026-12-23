@@ -12,6 +12,7 @@ import {
   OneKeyServerApiError,
 } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { assertNotRetiredMegafuelEstimate } from '@onekeyhq/shared/src/utils/feeUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 import type {
@@ -27,6 +28,10 @@ import type {
   ISubsidySummary,
 } from '@onekeyhq/shared/types/subsidy';
 
+import {
+  devSettingsPersistAtom,
+  getDevSettingsSwapGasAccountApproveSequenceEnabled,
+} from '../states/jotai/atoms/devSettings';
 import { settingsPersistAtom } from '../states/jotai/atoms/settings';
 import { vaultFactory } from '../vaults/factory';
 import { FIL_MIN_BASE_FEE } from '../vaults/impls/fil/utils';
@@ -183,6 +188,57 @@ class ServiceGas extends ServiceBase {
     });
   }
 
+  // Gas Account part of a batch estimate (OK-68612). The backend evaluates a
+  // sequence for sponsorship only when all four fields arrive together, so
+  // they are sent as a set or not at all: any other caller keeps today's
+  // request body. Honors the same global opt-out as `estimateFee`.
+  private async buildGasAccountBatchRequest({
+    encodedTxs,
+    accountAddress,
+    gasAccountEnabled,
+    lockedUserNonce,
+    scenario,
+  }: IBatchEstimateFeeParams) {
+    if (
+      gasAccountEnabled !== true ||
+      !accountAddress ||
+      !scenario ||
+      typeof lockedUserNonce !== 'number' ||
+      !Number.isSafeInteger(lockedUserNonce)
+    ) {
+      return undefined;
+    }
+    const [{ useGasAccountByDefault }, devSettings] = await Promise.all([
+      settingsPersistAtom.get(),
+      devSettingsPersistAtom.get(),
+    ]);
+    if (
+      useGasAccountByDefault === false ||
+      !getDevSettingsSwapGasAccountApproveSequenceEnabled(devSettings)
+    ) {
+      return undefined;
+    }
+    return {
+      fields: { accountAddress, gasAccountEnabled, lockedUserNonce, scenario },
+      // The backend checks each leg's nonce as a JSON integer
+      // (lockedUserNonce + i), while an EVM encodedTx may carry a hex string.
+      encodedTxList: encodedTxs.map((encodedTx) => {
+        if (
+          typeof encodedTx !== 'object' ||
+          encodedTx === null ||
+          Array.isArray(encodedTx)
+        ) {
+          return encodedTx;
+        }
+        const { nonce } = encodedTx as { nonce?: number | string };
+        const nonceBN = new BigNumber(nonce ?? NaN);
+        return typeof nonce === 'string' && nonceBN.isInteger()
+          ? { ...encodedTx, nonce: nonceBN.toNumber() }
+          : encodedTx;
+      }),
+    };
+  }
+
   @backgroundMethod()
   async batchEstimateFee(params: IBatchEstimateFeeParams) {
     const settings = await getVaultSettings({ networkId: params.networkId });
@@ -222,22 +278,26 @@ class ServiceGas extends ServiceBase {
 
     const { accountId, networkId, encodedTxs } = params;
     const client = await this.getClient(EServiceEndpointEnum.Wallet);
+    const headers = await this.getGasAccountRequestHeaders({ accountId });
+    const gasAccountRequest = await this.buildGasAccountBatchRequest(params);
 
     const resp = await client.post<IServerBatchEstimateFeeResponse>(
       '/wallet/v1/account/estimate-fee-batch',
       {
         networkId,
-        encodedTxList: encodedTxs,
+        encodedTxList: gasAccountRequest?.encodedTxList ?? encodedTxs,
+        ...gasAccountRequest?.fields,
       },
       {
         signal: controller.signal,
-        headers: await this.getGasAccountRequestHeaders({ accountId }),
+        headers,
       },
     );
 
     this._estimateFeeController = null;
 
     const feeInfo = resp.data.data;
+    feeInfo.result.forEach((txFee) => assertNotRetiredMegafuelEstimate(txFee));
 
     const batchFeeResult = {
       common: {
@@ -280,6 +340,10 @@ class ServiceGas extends ServiceBase {
     this._estimateFeeController = null;
 
     const feeInfo = resp.data.data;
+    // Fail closed at the response boundary: nothing downstream (review pages,
+    // Swap / Market direct send, the signer) may see a retired sponsored
+    // estimate whose gas price was zeroed by the server.
+    assertNotRetiredMegafuelEstimate(feeInfo);
     let nativeTokenPrice = feeInfo.nativeTokenPrice?.price;
     if (
       nativeTokenPrice === undefined &&
@@ -351,7 +415,6 @@ class ServiceGas extends ServiceBase {
       }),
       feeNeoN3: feeInfo.feeNeoN3,
       feeStarknet: feeInfo.feeStarknet,
-      megafuelEligible: feeInfo.megafuelEligible,
       payer: feeInfo.payer,
       gasAccountEligible: feeInfo.gasAccountEligible,
       gasAccountQuote: feeInfo.gasAccountQuote,

@@ -7,6 +7,7 @@ import {
   ESubsidyTronState,
 } from '@onekeyhq/shared/types/subsidy';
 import type {
+  ISubsidyFiatAmount,
   ISubsidyGaRecord,
   ISubsidyRecord,
   ISubsidySummary,
@@ -17,9 +18,9 @@ import {
   buildSubsidyRecordRow,
   buildSubsidySummaryView,
   formatSubsidyCount,
-  getSubsidyPageCount,
-  getSubsidyPageSize,
-  isSubsidyPagePastEnd,
+  getSubsidyCurrencyUnit,
+  getSubsidyRecordPages,
+  hasPendingSubsidyRecord,
 } from './subsidyRecordUtils';
 
 function gaRecord(ga: Partial<ISubsidyGaRecord['ga']> = {}): ISubsidyGaRecord {
@@ -62,6 +63,20 @@ function tronRecord(
   };
 }
 
+// The sponsor cost in the currency of the request, as the server converts it.
+function fiatCost(
+  overrides: Partial<ISubsidyFiatAmount> = {},
+): ISubsidyFiatAmount {
+  return {
+    value: '0.57',
+    currency: 'cny',
+    rate: '7.125',
+    rateUpdatedAt: '2026-12-08T09:00:00.000Z',
+    basis: 'reconcile_time_usd_at_current_rate',
+    ...overrides,
+  };
+}
+
 describe('buildSubsidyRecordRow: Gas Account sponsorship', () => {
   it('shows the sponsor cost and the generic title when no scenario is returned', () => {
     expect(buildSubsidyRecordRow(gaRecord())).toEqual({
@@ -70,7 +85,7 @@ describe('buildSubsidyRecordRow: Gas Account sponsorship', () => {
       titleId: ETranslations.subsidy_network_fee__title,
       networkId: 'evm--8453',
       createdAt: '2026-11-10T02:24:00.000Z',
-      amountUsd: '0.08',
+      amount: { value: '0.08', currency: 'usd' },
     });
   });
 
@@ -83,22 +98,62 @@ describe('buildSubsidyRecordRow: Gas Account sponsorship', () => {
     expect(buildSubsidyRecordRow(gaRecord({ scenario })).titleId).toBe(title);
   });
 
+  it('shows the sponsor cost in the currency the server converted it to', () => {
+    expect(
+      buildSubsidyRecordRow(gaRecord({ sponsorCostFiat: fiatCost() })).amount,
+    ).toEqual({ value: '0.57', currency: 'cny' });
+  });
+
+  // The server answers in USD when it cannot convert, whatever was asked for.
+  it('shows the sponsor cost in USD when the server fell back to it', () => {
+    const sponsorCostFiat = fiatCost({
+      value: '0.08',
+      currency: 'usd',
+      rate: '1',
+      rateUpdatedAt: null,
+      fallback: { requested: 'cny', reason: 'rate_unavailable' },
+    });
+    expect(buildSubsidyRecordRow(gaRecord({ sponsorCostFiat })).amount).toEqual(
+      { value: '0.08', currency: 'usd' },
+    );
+  });
+
+  it('keeps the USD cost of a server that does not convert yet', () => {
+    expect(buildSubsidyRecordRow(gaRecord()).amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
+    expect(
+      buildSubsidyRecordRow(gaRecord({ sponsorCostFiat: null })).amount,
+    ).toEqual({ value: '0.08', currency: 'usd' });
+  });
+
   it('reports a pending settlement instead of an amount', () => {
     const row = buildSubsidyRecordRow(
       gaRecord({ sponsorCostUsd: null, amountStatus: 'pending' }),
     );
-    expect(row.amountUsd).toBeUndefined();
+    expect(row.amount).toBeUndefined();
     expect(row.statusId).toBe(ETranslations.subsidy_settling__title);
+    expect(row.isPending).toBe(true);
+  });
+
+  it('does not mark a record with an amount as pending', () => {
+    expect(buildSubsidyRecordRow(gaRecord()).isPending).toBeUndefined();
+    // The amount is what the row shows, so there is nothing left to wait for.
+    expect(
+      buildSubsidyRecordRow(gaRecord({ amountStatus: 'pending' })).isPending,
+    ).toBeUndefined();
   });
 
   it.each(['unavailable', 'evidenced', 'a-status-added-later'])(
     'leaves a missing amount blank when the status is %s, never 0',
     (amountStatus) => {
       const row = buildSubsidyRecordRow(
-        gaRecord({ sponsorCostUsd: null, amountStatus }),
+        gaRecord({ sponsorCostUsd: null, sponsorCostFiat: null, amountStatus }),
       );
-      expect(row.amountUsd).toBeUndefined();
+      expect(row.amount).toBeUndefined();
       expect(row.statusId).toBeUndefined();
+      expect(row.isPending).toBeUndefined();
     },
   );
 });
@@ -123,8 +178,32 @@ describe('buildSubsidyRecordRow: TRON energy', () => {
   ])('labels the %s state as %s and never shows an amount', (state, label) => {
     const row = buildSubsidyRecordRow(tronRecord({ state }));
     expect(row.statusId).toBe(label);
-    expect(row.amountUsd).toBeUndefined();
+    expect(row.amount).toBeUndefined();
     expect(row.icon).toBe('FlashSolid');
+  });
+
+  it('marks only an issuance on its way to the supplier as pending', () => {
+    expect(
+      buildSubsidyRecordRow(tronRecord({ state: 'dispatching' })).isPending,
+    ).toBe(true);
+    ['supplier_accepted', 'supplier_rejected', 'unknown'].forEach((state) => {
+      expect(
+        buildSubsidyRecordRow(tronRecord({ state })).isPending,
+      ).toBeUndefined();
+    });
+  });
+});
+
+describe('hasPendingSubsidyRecord', () => {
+  it('is true as soon as one record of the list is pending', () => {
+    const settled = buildSubsidyRecordRow(gaRecord());
+    const pending = buildSubsidyRecordRow(
+      gaRecord({ sponsorCostUsd: null, amountStatus: 'pending' }),
+    );
+    expect(hasPendingSubsidyRecord([settled, pending])).toBe(true);
+    expect(hasPendingSubsidyRecord([settled])).toBe(false);
+    expect(hasPendingSubsidyRecord([])).toBe(false);
+    expect(hasPendingSubsidyRecord(undefined)).toBe(false);
   });
 });
 
@@ -191,10 +270,23 @@ describe('buildSubsidySummaryView', () => {
 
   it('reads the sponsor cost, settled count and accepted TRON attempts', () => {
     expect(buildSubsidySummaryView(summary)).toEqual({
-      sponsorCostUsd: '12.86',
+      sponsorCost: { value: '12.86', currency: 'usd' },
       gaSettledCount: 18,
       tronAcceptedCount: 3,
     });
+  });
+
+  // The total is the server's own: it converts the sum once, which is not the
+  // sum of the converted records.
+  it('reads the total in the currency the server converted it to', () => {
+    const view = buildSubsidySummaryView({
+      ...summary,
+      ga: {
+        ...summary.ga,
+        sponsorCostFiat: { ...fiatCost({ value: '91.63' }), coveredCount: 12 },
+      } as ISubsidySummary['ga'],
+    });
+    expect(view.sponsorCost).toEqual({ value: '91.63', currency: 'cny' });
   });
 
   it('keeps a zero count as 0', () => {
@@ -233,15 +325,21 @@ describe('buildSubsidySummaryView', () => {
     ).toBeUndefined();
   });
 
+  // The zero comes without a currency: nothing was converted, so it is shown
+  // in the user's own.
   it('displays a null sponsor cost as zero even when there are settled records', () => {
     expect(
       buildSubsidySummaryView({
         ...summary,
-        ga: { ...summary.ga, sponsorCostUsd: null } as ISubsidySummary['ga'],
+        ga: {
+          ...summary.ga,
+          sponsorCostUsd: null,
+          sponsorCostFiat: null,
+        } as ISubsidySummary['ga'],
         tron: undefined,
       }),
     ).toEqual({
-      sponsorCostUsd: '0',
+      sponsorCost: { value: '0' },
       gaSettledCount: 18,
       tronAcceptedCount: undefined,
     });
@@ -249,12 +347,12 @@ describe('buildSubsidySummaryView', () => {
 
   it('keeps missing responses and sources unknown', () => {
     expect(buildSubsidySummaryView({ ...summary, ga: undefined })).toEqual({
-      sponsorCostUsd: undefined,
+      sponsorCost: undefined,
       gaSettledCount: undefined,
       tronAcceptedCount: 3,
     });
     expect(buildSubsidySummaryView(undefined)).toEqual({
-      sponsorCostUsd: undefined,
+      sponsorCost: undefined,
       gaSettledCount: undefined,
       tronAcceptedCount: undefined,
     });
@@ -262,70 +360,104 @@ describe('buildSubsidySummaryView', () => {
   });
 });
 
-describe('getSubsidyPageSize', () => {
-  it('fits whole rows into the list area', () => {
-    expect(getSubsidyPageSize(340, 52)).toBe(6);
-    expect(getSubsidyPageSize(700, 64)).toBe(10);
-  });
-
-  it('stays within what the server accepts (1-50)', () => {
-    expect(getSubsidyPageSize(10, 52)).toBe(1);
-    expect(getSubsidyPageSize(5000, 52)).toBe(50);
-  });
-});
-
-describe('getSubsidyPageCount', () => {
-  it('rounds the last partial page up', () => {
-    expect(getSubsidyPageCount(15, 7)).toBe(3);
-    expect(getSubsidyPageCount(14, 7)).toBe(2);
-  });
-
-  it('is one page for an empty list', () => {
-    expect(getSubsidyPageCount(0, 7)).toBe(1);
-  });
-
-  it('is unknown when the total or the page size is unknown', () => {
-    expect(getSubsidyPageCount(null, 7)).toBeUndefined();
-    expect(getSubsidyPageCount(undefined, 7)).toBeUndefined();
-    expect(getSubsidyPageCount(15, undefined)).toBeUndefined();
-  });
-});
-
-describe('isSubsidyPagePastEnd', () => {
-  const emptyPage = {
-    page: 3,
-    isSettled: true,
-    itemCount: 0,
-    isPartial: false,
-    hasMore: false,
+describe('getSubsidyCurrencyUnit', () => {
+  const currencyMap = {
+    usd: { unit: '$' },
+    cny: { unit: '¥' },
+    twd: { unit: 'NT$' },
   };
+  const userCurrency = { id: 'cny', symbol: '¥' };
 
-  it('is past the end for a settled, complete, empty later page', () => {
-    expect(isSubsidyPagePastEnd(emptyPage)).toBe(true);
+  it('uses the symbol of the currency the amount is in', () => {
+    expect(
+      getSubsidyCurrencyUnit({ currency: 'twd', currencyMap, userCurrency }),
+    ).toBe('NT$');
   });
 
-  it('never applies to the first page, which is simply empty', () => {
-    expect(isSubsidyPagePastEnd({ ...emptyPage, page: 1 })).toBe(false);
+  // The amount is in USD when the server could not convert it: the user's
+  // own symbol on it would misstate the value.
+  it('does not put the symbol of the user on an amount in another currency', () => {
+    expect(
+      getSubsidyCurrencyUnit({ currency: 'usd', currencyMap, userCurrency }),
+    ).toBe('$');
   });
 
-  it('waits for the page to settle before judging a cached or kept copy', () => {
-    expect(isSubsidyPagePastEnd({ ...emptyPage, isSettled: false })).toBe(
-      false,
+  it('shows an amount without a currency in the currency of the user', () => {
+    expect(
+      getSubsidyCurrencyUnit({
+        currency: undefined,
+        currencyMap,
+        userCurrency,
+      }),
+    ).toBe('¥');
+  });
+
+  it('falls back to the saved symbol of the user while the currency list is empty', () => {
+    expect(
+      getSubsidyCurrencyUnit({
+        currency: 'cny',
+        currencyMap: {},
+        userCurrency,
+      }),
+    ).toBe('¥');
+    expect(
+      getSubsidyCurrencyUnit({
+        currency: 'usd',
+        currencyMap: {},
+        userCurrency,
+      }),
+    ).toBe('$');
+  });
+
+  it('names a currency it has no symbol for by its code', () => {
+    expect(
+      getSubsidyCurrencyUnit({ currency: 'xof', currencyMap, userCurrency }),
+    ).toBe('XOF');
+    // A code named like an inherited member finds no symbol either.
+    expect(
+      getSubsidyCurrencyUnit({
+        currency: 'constructor',
+        currencyMap,
+        userCurrency,
+      }),
+    ).toBe('CONSTRUCTOR');
+  });
+});
+
+describe('getSubsidyRecordPages', () => {
+  const items = [7, 6, 6, 6, 6, 6].map((day, index) => ({
+    ...buildSubsidyRecordRow(gaRecord()),
+    id: String(index),
+    createdAt: new Date(2026, 11, day, 12).toISOString(),
+  }));
+
+  it.each([52, 64])(
+    'packs whole rows of height %i and counts a heading on every page',
+    (height) => {
+      // A second day costs another heading and a gap. A continuation only
+      // needs its heading, so the next page can fit one more row.
+      const available = 3 * height + 20;
+      const pages = getSubsidyRecordPages(items, available, height);
+      expect(pages.map((page) => page.length)).toEqual([2, 3, 1]);
+      expect(pages.flat()).toEqual(items);
+      expect(
+        getSubsidyRecordPages(items, available - 1, height).map(
+          (page) => page.length,
+        ),
+      ).toEqual([2, 2, 2]);
+    },
+  );
+
+  it('never leaves a date heading alone at the bottom', () => {
+    const pages = getSubsidyRecordPages(items, 20 + 64 + 16 + 20, 64);
+    expect(pages[0]).toEqual([items[0]]);
+    expect(pages.flat()).toEqual(items);
+  });
+
+  it('handles an empty list and keeps at least one row on a short screen', () => {
+    expect(getSubsidyRecordPages([], 1, 64)).toEqual([]);
+    expect(getSubsidyRecordPages(items, 1, 64)).toEqual(
+      items.map((item) => [item]),
     );
-    expect(isSubsidyPagePastEnd({ ...emptyPage, itemCount: undefined })).toBe(
-      false,
-    );
-  });
-
-  it('keeps an empty page whose source failed, so it can be retried in place', () => {
-    expect(isSubsidyPagePastEnd({ ...emptyPage, isPartial: true })).toBe(false);
-  });
-
-  it('keeps an empty page that still has a successor', () => {
-    expect(isSubsidyPagePastEnd({ ...emptyPage, hasMore: true })).toBe(false);
-  });
-
-  it('is not past the end while the page has records', () => {
-    expect(isSubsidyPagePastEnd({ ...emptyPage, itemCount: 4 })).toBe(false);
   });
 });

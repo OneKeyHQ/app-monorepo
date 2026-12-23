@@ -59,12 +59,17 @@ function getCanonicalTabId(tabId: string) {
   return tabId.trim();
 }
 
-function buildPrimaryTabs(fixedTabNames: IFixedTabNames): IPerpDynamicTab[] {
-  return PRIMARY_TAB_IDS.map((tabId) => ({
-    tabId,
-    name: fixedTabNames[tabId],
-    tokens: [],
-  }));
+function buildPrimaryTabs(
+  fixedTabNames: IFixedTabNames,
+  { includeSpot = true }: { includeSpot?: boolean } = {},
+): IPerpDynamicTab[] {
+  return PRIMARY_TAB_IDS.filter((tabId) => includeSpot || tabId !== 'spot').map(
+    (tabId) => ({
+      tabId,
+      name: fixedTabNames[tabId],
+      tokens: [],
+    }),
+  );
 }
 
 function normalizeServerTabs(serverTabs: IPerpDynamicTab[] | null | undefined) {
@@ -96,11 +101,13 @@ function normalizeServerTabs(serverTabs: IPerpDynamicTab[] | null | undefined) {
 function buildPerpTokenSelectorTabs({
   serverTabs,
   fixedTabNames,
+  includeSpot = true,
 }: {
   serverTabs: IPerpDynamicTab[] | null | undefined;
   fixedTabNames: IFixedTabNames;
+  includeSpot?: boolean;
 }) {
-  const primaryTabs = buildPrimaryTabs(fixedTabNames);
+  const primaryTabs = buildPrimaryTabs(fixedTabNames, { includeSpot });
   const categoryTabs = buildPerpTokenSelectorCategoryTabs({
     serverTabs,
     fixedTabNames,
@@ -159,6 +166,46 @@ function getPerpTokenSelectorHotTab(
   return normalizeServerTabs(serverTabs).find((tab) =>
     isPerpTokenSelectorHotTab(tab),
   );
+}
+
+function buildSimplePerpMarketTabs({
+  serverTabs,
+  fixedTabNames,
+  availableTokenNames,
+}: {
+  serverTabs: IPerpDynamicTab[] | null | undefined;
+  fixedTabNames: IFixedTabNames;
+  availableTokenNames?: readonly string[];
+}) {
+  const availableTokens = availableTokenNames
+    ? new Set(availableTokenNames.map((name) => name.trim()))
+    : undefined;
+  const tabs = buildPerpTokenSelectorCategoryTabs({
+    serverTabs,
+    fixedTabNames,
+  }).filter(
+    (tab) =>
+      tab.tabId === 'perps' ||
+      tab.tokens.some((token) => {
+        const name = token.trim();
+        return (
+          name && (availableTokens === undefined || availableTokens.has(name))
+        );
+      }),
+  );
+  const hot = tabs.find(isPerpTokenSelectorHotTab);
+  const newList = tabs.find((tab) => normalizeTabId(tab.tabId) === 'newlist');
+  return [
+    { tabId: 'favorites', name: fixedTabNames.favorites, tokens: [] },
+    ...[hot, newList].filter(
+      (tab): tab is IPerpDynamicTab => tab !== undefined,
+    ),
+    ...tabs.filter(
+      (tab) =>
+        !isPerpTokenSelectorHotTab(tab) &&
+        normalizeTabId(tab.tabId) !== 'newlist',
+    ),
+  ];
 }
 
 function getPerpTokenSelectorFallbackTabId(tabs: IPerpDynamicTab[]) {
@@ -527,6 +574,68 @@ function getPerpTokenSelectorSortAssetCtxsByDex<T>({
   return snapshotAssetCtxsByDex;
 }
 
+type IPerpTokenSelectorFrozenSort<Perp, Spot> = {
+  key: string;
+  sort: IPerpTokenSelectorSortSnapshotKey;
+  perp: Perp;
+  spotSort: IPerpTokenSelectorSortSnapshotKey;
+  spot: Spot | undefined;
+};
+
+function getSortKey(sort: IPerpTokenSelectorSortSnapshotKey) {
+  return JSON.stringify([
+    sort.field,
+    sort.direction,
+    sort.sortSource,
+    sort.sortSourceTab,
+  ]);
+}
+
+export function capturePerpTokenSelectorFrozenSort<
+  Perp extends ReadonlyArray<ReadonlyArray<unknown> | undefined>,
+  Spot extends Record<string, unknown>,
+>({
+  previous,
+  sort,
+  perp,
+  spot,
+}: {
+  previous?: IPerpTokenSelectorFrozenSort<Perp, Spot>;
+  sort: IPerpTokenSelectorSortSnapshotKey;
+  perp: Perp;
+  spot?: Spot;
+}): IPerpTokenSelectorFrozenSort<Perp, Spot> {
+  if (!previous)
+    return { key: getSortKey(sort), sort, perp, spotSort: sort, spot };
+
+  const refreshPerp = shouldRefreshPerpTokenSelectorSortSnapshot({
+    lastSort: previous.sort,
+    ...sort,
+    snapshotEmpty:
+      !previous.perp.some((rows) => rows?.length) &&
+      perp.some((rows) => rows?.length),
+  });
+  const refreshSpot =
+    spot !== undefined &&
+    shouldRefreshPerpTokenSelectorSortSnapshot({
+      lastSort: previous.spotSort,
+      // Favorites can switch from manual order to volume without changing direction.
+      ...sort,
+      snapshotEmpty:
+        Object.keys(previous.spot ?? {}).length === 0 &&
+        Object.keys(spot).length > 0,
+    });
+  if (!refreshPerp && !refreshSpot) return previous;
+
+  return {
+    key: getSortKey(sort),
+    sort,
+    perp: refreshPerp ? perp : previous.perp,
+    spotSort: refreshSpot ? sort : previous.spotSort,
+    spot: refreshSpot ? spot : previous.spot,
+  };
+}
+
 function shouldRefreshPerpTokenSelectorSortSnapshot({
   lastSort,
   field,
@@ -555,6 +664,7 @@ export {
   buildPrimaryTabs,
   buildPerpTokenSelectorCategoryTabs,
   buildPerpTokenSelectorTabs,
+  buildSimplePerpMarketTabs,
   comparePerpTokenSelectorSortValues,
   filterPerpTokenSelectorSpotItemsBySearch,
   filterPerpTokenSelectorSpotItemsByVolume,

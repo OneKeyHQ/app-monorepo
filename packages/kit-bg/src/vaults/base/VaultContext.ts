@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars, @typescript-eslint/require-await, max-classes-per-file */
 import type { ICoreApiNetworkInfo } from '@onekeyhq/core/src/types';
+import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -74,8 +75,13 @@ export class VaultContext {
     return getVaultSettingsNetworkInfo({ networkId: this.networkId });
   }
 
-  async getCoreApiNetworkInfo(): Promise<ICoreApiNetworkInfo> {
-    const network = await this.getNetwork();
+  async getCoreApiNetworkInfo({
+    allowRetiredNetwork = false,
+  }: { allowRetiredNetwork?: boolean } = {}): Promise<ICoreApiNetworkInfo> {
+    const retiredNetwork = allowRetiredNetwork
+      ? getRetiredPresetNetwork(this.networkId)
+      : undefined;
+    const network = retiredNetwork ?? (await this.getNetwork());
     const networkInfo = await this.getNetworkInfo();
     // check presetNetworks.extensions.providerOptions
     const { addressPrefix, curve } = networkInfo;

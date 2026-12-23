@@ -10,6 +10,8 @@ import { createStore } from 'jotai';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { globalJotaiStorageReadyHandler } from '@onekeyhq/kit-bg/src/states/jotai/jotaiStorage';
 import type { IBuildUnsignedTxParams } from '@onekeyhq/kit-bg/src/vaults/types';
+import appGlobals from '@onekeyhq/shared/src/appGlobals';
+import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import { XMR_NOT_SYNCED_ERROR_CODE } from '@onekeyhq/shared/src/config/xmr';
 import {
   OneKeyInternalError,
@@ -22,6 +24,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ESwapEventAPIStatus } from '@onekeyhq/shared/src/logger/scopes/swap/scenes/swapEstimateFee';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { getSwapErrorMessage } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
+import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type {
   IFetchBuildTxResponse,
@@ -33,6 +36,8 @@ import type {
 } from '@onekeyhq/shared/types/swap/types';
 import {
   EProtocolOfExchange,
+  ESwapDirectionType,
+  ESwapNetworkFeeLevel,
   ESwapQuoteKind,
   ESwapQuoteSource,
   ESwapRateDifferenceUnit,
@@ -42,15 +47,35 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
+import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import {
+  AccountSelectorJotaiProvider,
+  activeAccountsAtom,
+  defaultActiveAccountInfo,
+} from '../../../states/jotai/contexts/accountSelector';
 import {
   ProviderJotaiContextSwap,
+  buildSwapInputAmountDraft,
   swapFromTokenAmountAtom,
+  swapInputAmountDraftsAtom,
   swapQuoteActionLockAtom,
   swapQuoteListAtom,
   swapRecentTokenPairSelectionAtom,
+  swapSelectFromTokenAtom,
+  swapSelectToTokenAtom,
+  swapStepNetFeeLevelAtom,
   swapStepsAtom,
+  swapToAnotherAccountAddressAtom,
+  swapToTokenAmountAtom,
+  swapTwapIntervalSecondsAtom,
+  swapTwapNumberOfPartsAtom,
+  swapTwapPriceProtectionPercentAtom,
+  swapTwapProtectionDraftAtom,
+  swapTwapProtectionRateAtom,
   swapTypeSwitchAtom,
+  useSwapToAnotherAccountSwitch,
 } from '../../../states/jotai/contexts/swap';
+import { getTwapPairKey } from '../twap/utils/twapDisplayUtils';
 import { buildSwapReviewState } from '../utils/buildSwapReviewState';
 import { createSwapReviewAnalytics } from '../utils/swapReviewAnalytics';
 
@@ -88,6 +113,12 @@ const mockGetVaultSettings = jest.fn<
   Promise<{ supportBatchEstimateFee?: Record<string, boolean> }>,
   []
 >(async () => ({}));
+// Dev mode is off unless a case turns it on, so the Gas Account approve + swap
+// sequence request (OK-68612) stays out of every other case.
+const mockDevSettings: {
+  enabled: boolean;
+  settings: { disableSwapGasAccountApproveSequence?: boolean };
+} = { enabled: false, settings: {} };
 type INavigateTxConfirm = ReturnType<
   typeof import('../../../hooks/useSignatureConfirm').useSignatureConfirm
 >['navigationToTxConfirm'];
@@ -106,7 +137,12 @@ const mockLogEstimateFee = jest.spyOn(
 );
 const mockLogSendTx = jest.spyOn(defaultLogger.swap.swapSendTx, 'swapSendTx');
 const mockUpdateUnsignedTx = jest.fn(
-  async ({ unsignedTx }: { unsignedTx: IUnsignedTxPro }) => unsignedTx,
+  async ({
+    unsignedTx,
+  }: {
+    unsignedTx: IUnsignedTxPro;
+    nonceInfo?: { nonce: number };
+  }) => unsignedTx,
 );
 const mockPrecheckUnsignedTxs = jest.fn<Promise<void>, unknown[]>(
   async () => undefined,
@@ -117,9 +153,17 @@ const mockSignAndSendTransaction = jest.fn<
   Promise<ISignedTxPro>,
   [{ unsignedTx: IUnsignedTxPro }]
 >();
+const mockResolveAcceptance = jest.fn<Promise<unknown>, unknown[]>();
+const mockGetNextNonce = jest.fn(async () => 11);
 const mockSignMessage = jest.fn<Promise<string>, unknown[]>();
 const mockSaveSendHistory = jest.fn(async () => undefined);
 const mockGenerateSwapHistory = jest.fn(async () => undefined);
+const mockSelectSwapRecipient = jest.fn<Promise<void>, [string]>(
+  async () => undefined,
+);
+const mockClearSwapRecipientSelection = jest.fn<Promise<void>, [string]>(
+  async () => undefined,
+);
 type IApprovalNotificationState = {
   swapApprovingTransaction?: ISwapApproveTransaction;
 };
@@ -163,8 +207,13 @@ const quote: IFetchQuoteResult = {
   quoteResultCtx: {},
 };
 let mockSelectedQuote = quote;
-let mockFromAccountId = 'hd-repro--0';
-let mockToAccountId = 'hd-repro--0';
+let mockGasAccountEnabled = false;
+let mockFromAccountId: string | undefined = 'hd-repro--0';
+let mockToAccountId: string | undefined = 'hd-repro--0';
+let mockRecipientSettings = {
+  swapToAnotherAccountSwitchOn: false,
+  swapEnableRecipientAddress: true,
+};
 const watchOnlyAccountId =
   'watching--60--0x0000000000000000000000000000000000000002';
 
@@ -187,13 +236,28 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     {
       currencyInfo: { id: 'usd', symbol: '$' },
       isFirstTimeSwap: false,
-      useGasAccountByDefault: false,
+      useGasAccountByDefault: mockGasAccountEnabled,
     },
     jest.fn(),
   ],
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
-  useSettingsAtom: () => [{}, jest.fn()],
+  useSettingsAtom: () => [
+    mockRecipientSettings,
+    (
+      update: (
+        prev: typeof mockRecipientSettings,
+      ) => typeof mockRecipientSettings,
+    ) => {
+      mockRecipientSettings = update(mockRecipientSettings);
+    },
+  ],
   useInAppNotificationAtom: () => [mockNotificationState, mockSetNotification],
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings')
+  >('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings'),
+  useDevSettingsPersistAtom: () => [mockDevSettings],
 }));
 jest.mock('../../../hooks/useSignatureConfirm', () => ({
   useSignatureConfirm: () => ({
@@ -249,6 +313,9 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
       getLocalWalletHasPendingSend: () => mockXmrPending(),
     },
     serviceSwap: {
+      selectSwapRecipient: (id: string) => mockSelectSwapRecipient(id),
+      clearSwapRecipientSelection: (id: string) =>
+        mockClearSwapRecipientSelection(id),
       fetchSwapTokenDetails: () => mockFetchSwapTokenDetails(),
       prepareSwapBuildTxContext: (params: {
         accountId: string;
@@ -261,6 +328,9 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceHistory: { saveSendConfirmHistoryTxs: () => mockSaveSendHistory() },
     serviceNotification: { blockNotificationForTxId: async () => undefined },
     serviceSend: {
+      resolveBroadcastAcceptanceFactByUuid: (...args: unknown[]) =>
+        mockResolveAcceptance(...args),
+      getNextNonce: () => mockGetNextNonce(),
       updateUnsignedTx: (params: Parameters<typeof mockUpdateUnsignedTx>[0]) =>
         mockUpdateUnsignedTx(params),
       precheckUnsignedTxs: (...args: unknown[]) =>
@@ -279,6 +349,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
       fetchAccountDetails: () => mockFetchAccountDetails(),
     },
     serviceNetwork: { getVaultSettings: () => mockGetVaultSettings() },
+    serviceCustomRpc: { getCustomRpcForNetwork: async () => undefined },
     serviceGas: {
       buildEstimateFeeParams: async ({
         encodedTx,
@@ -344,18 +415,26 @@ function renderExecutionReview({
   });
   const onSwapBroadcast = jest.fn<void, [isReviewCurrent?: () => boolean]>();
   const Wrapper = ({ children }: { children?: ReactNode }) => (
-    <ProviderJotaiContextSwap store={store}>
-      {children}
-    </ProviderJotaiContextSwap>
+    <AccountSelectorJotaiProvider store={store}>
+      <ProviderJotaiContextSwap store={store}>
+        {children}
+      </ProviderJotaiContextSwap>
+    </AccountSelectorJotaiProvider>
   );
+  const isFocusedRef = { current: true };
   const hook = renderHook(
-    () => useSwapBuildTx({ onSwapBroadcast, buildTxSource }),
+    () =>
+      useSwapBuildTx({
+        onSwapBroadcast,
+        buildTxSource,
+        isFocused: isFocusedRef.current,
+      }),
     {
       wrapper: Wrapper,
     },
   );
   hook.result.current.beginSwapReview();
-  return { ...hook, store, onSwapBroadcast };
+  return { ...hook, store, onSwapBroadcast, isFocusedRef };
 }
 
 describe('useSwapBuildTx confirmed execution ownership', () => {
@@ -396,6 +475,551 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
     mockSaveSendHistory.mockClear();
     mockGenerateSwapHistory.mockClear();
     mockNavigateTxConfirm.mockReset();
+  });
+
+  describe('TWAP review input', () => {
+    const recipient = {
+      address: '0x1111111111111111111111111111111111111111',
+      networkId: fromToken.networkId,
+      accountInfo: undefined,
+    };
+
+    function reviewTwap() {
+      mockSelectedQuote = {
+        ...quote,
+        protocol: EProtocolOfExchange.TWAP,
+        toTokenInfo: { ...toToken, networkId: fromToken.networkId },
+      };
+      mockRecipientSettings.swapToAnotherAccountSwitchOn = true;
+      const { result, store, rerender, unmount, isFocusedRef } =
+        renderExecutionReview({ reviewQuote: mockSelectedQuote });
+      act(() => {
+        store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.TWAP);
+        store.set(swapFromTokenAmountAtom(), { value: '1', isInput: true });
+        store.set(swapToTokenAmountAtom(), { value: '2', isInput: false });
+        store.set(swapToAnotherAccountAddressAtom(), recipient);
+      });
+      const { consumeInput: consume } = result.current.captureTwapReviewInput(
+        recipient.address,
+      );
+      return { store, consume, rerender, unmount, isFocusedRef, result };
+    }
+
+    afterEach(() => {
+      mockSelectedQuote = quote;
+      mockRecipientSettings.swapToAnotherAccountSwitchOn = false;
+    });
+
+    it('clears the submitted recipient and amounts without hiding the entry', () => {
+      const { store, consume } = reviewTwap();
+      expect(store.get(swapToAnotherAccountAddressAtom())).toBe(recipient);
+      act(consume);
+      expect(mockRecipientSettings).toEqual({
+        swapToAnotherAccountSwitchOn: false,
+        swapEnableRecipientAddress: true,
+      });
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+      expect(store.get(swapToTokenAmountAtom()).value).toBe('');
+      // Another entry turning the switch back on must not revive the address.
+      expect(store.get(swapToAnotherAccountAddressAtom())).toEqual({
+        address: undefined,
+        networkId: undefined,
+        accountInfo: undefined,
+      });
+    });
+
+    it('resets the shared switch only when the cleared form regains focus', () => {
+      const { store, consume, isFocusedRef, rerender } = reviewTwap();
+      isFocusedRef.current = false;
+      rerender();
+      act(consume);
+      expect(
+        store.get(swapToAnotherAccountAddressAtom()).address,
+      ).toBeUndefined();
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+      isFocusedRef.current = true;
+      rerender();
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(false);
+    });
+
+    it('keeps a new recipient selected before the form regains focus', () => {
+      const { store, consume, isFocusedRef, rerender } = reviewTwap();
+      isFocusedRef.current = false;
+      rerender();
+      act(consume);
+      act(() => store.set(swapToAnotherAccountAddressAtom(), { ...recipient }));
+      isFocusedRef.current = true;
+      rerender();
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+      expect(store.get(swapToAnotherAccountAddressAtom())).toEqual(recipient);
+    });
+
+    it('clears the submitted draft when another Swap opens on the default account', () => {
+      mockToAccountId = 'hd-repro--1';
+      const { store, consume, isFocusedRef, rerender } = reviewTwap();
+      isFocusedRef.current = false;
+      // Opening the wallet Swap modal resets the shared switch and resolves
+      // the TO account back to the sender without editing this TWAP draft.
+      mockRecipientSettings.swapToAnotherAccountSwitchOn = false;
+      mockToAccountId = mockFromAccountId;
+      rerender();
+      act(consume);
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+      expect(store.get(swapToTokenAmountAtom()).value).toBe('');
+      mockRecipientSettings.swapToAnotherAccountSwitchOn = true;
+      rerender();
+      expect(
+        store.get(swapToAnotherAccountAddressAtom()).address,
+      ).toBeUndefined();
+    });
+
+    it('clears only the submitted TWAP draft after resolving the account on return from Stock', () => {
+      const { store, consume, rerender } = reviewTwap();
+      const draft = buildSwapInputAmountDraft({
+        fromTokenAmount: store.get(swapFromTokenAmountAtom()),
+        toTokenAmount: store.get(swapToTokenAmountAtom()),
+      });
+      if (!draft) throw new OneKeyLocalError('Expected a TWAP draft');
+      const stockInput = { value: '7', isInput: true };
+      act(() => {
+        store.set(swapInputAmountDraftsAtom(), {
+          [ESwapTabSwitchType.TWAP]: draft,
+        });
+        store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.STOCK);
+        store.set(swapFromTokenAmountAtom(), stockInput);
+      });
+      act(consume);
+      expect(store.get(swapFromTokenAmountAtom())).toBe(stockInput);
+      expect(store.get(swapToAnotherAccountAddressAtom())).toBe(recipient);
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+      const payerId = mockFromAccountId;
+      mockFromAccountId = undefined;
+      act(() => {
+        store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.TWAP);
+        store.set(swapFromTokenAmountAtom(), draft.fromTokenAmount);
+        store.set(swapToTokenAmountAtom(), draft.toTokenAmount);
+        store.set(swapInputAmountDraftsAtom(), {});
+      });
+      expect(store.get(swapFromTokenAmountAtom())).toBe(draft.fromTokenAmount);
+      mockFromAccountId = payerId;
+      rerender();
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+      expect(
+        store.get(swapToAnotherAccountAddressAtom()).address,
+      ).toBeUndefined();
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(false);
+    });
+
+    describe('extension recipient ownership', () => {
+      const previous = platformEnv.isExtensionUi;
+      const previousProxy = appGlobals.$backgroundApiProxy;
+      const mockedAccount =
+        jest.requireMock<typeof import('./useSwapAccount')>('./useSwapAccount');
+      let restoreAddressInfo: (() => void) | undefined;
+      beforeEach(() => {
+        platformEnv.isExtensionUi = true;
+        appGlobals.$backgroundApiProxy = backgroundApiProxy;
+        mockSelectSwapRecipient.mockClear();
+        mockClearSwapRecipientSelection.mockClear();
+      });
+      afterEach(() => {
+        restoreAddressInfo?.();
+        restoreAddressInfo = undefined;
+        platformEnv.isExtensionUi = previous;
+        appGlobals.$backgroundApiProxy = previousProxy;
+      });
+
+      function renderRecipientSwitch(store: ReturnType<typeof createStore>) {
+        const { result } = renderHook(useSwapToAnotherAccountSwitch, {
+          wrapper: ({ children }) => (
+            <ProviderJotaiContextSwap store={store}>
+              {children}
+            </ProviderJotaiContextSwap>
+          ),
+        });
+        return result;
+      }
+
+      function selectRecipient(store: ReturnType<typeof createStore>) {
+        const result = renderRecipientSwitch(store);
+        act(() => {
+          result.current[1](true);
+          store.set(swapToAnotherAccountAddressAtom(), (prev) => ({
+            ...prev,
+            ...recipient,
+          }));
+        });
+        return {
+          id: store.get(swapToAnotherAccountAddressAtom()).selectionId,
+          resetAutomatically: () => result.current[1](false),
+          enabled: () => result.current[0],
+        };
+      }
+
+      it.each([true, false])(
+        'resets to the sender after another window selects the same address (local ID: %s)',
+        (hasId) => {
+          const { useSwapAddressInfo } =
+            jest.requireActual<typeof import('./useSwapAccount')>(
+              './useSwapAccount',
+            );
+          const { store } = reviewTwap();
+          const senderAddress = '0x0000000000000000000000000000000000000002';
+          store.set(swapSelectToTokenAtom(), mockSelectedQuote.toTokenInfo);
+          store.set(activeAccountsAtom(), {
+            0: {
+              ...defaultActiveAccountInfo(),
+              ready: true,
+              network: presetNetworksMap.eth,
+              account: {
+                id: 'sender',
+                addressDetail: { address: senderAddress },
+              } as INetworkAccount,
+            },
+          });
+          const localId = hasId ? selectRecipient(store).id : undefined;
+          const otherWindow = selectRecipient(createStore());
+          const { result } = renderHook(
+            () => ({
+              recipient: useSwapAddressInfo(ESwapDirectionType.TO),
+              reset: useSwapToAnotherAccountSwitch()[2],
+            }),
+            {
+              wrapper: ({ children }) => (
+                <AccountSelectorJotaiProvider store={store}>
+                  <ProviderJotaiContextSwap store={store}>
+                    {children}
+                  </ProviderJotaiContextSwap>
+                </AccountSelectorJotaiProvider>
+              ),
+            },
+          );
+          expect(result.current.recipient.address).toBe(recipient.address);
+          act(result.current.reset);
+          expect(mockClearSwapRecipientSelection.mock.calls).toEqual(
+            hasId ? [[localId]] : [],
+          );
+          expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+          expect(otherWindow.enabled()).toBe(true);
+          expect(result.current.recipient.address).toBe(senderAddress);
+          expect(result.current.recipient.usesCustomRecipient).toBe(false);
+          const replacement = selectRecipient(store);
+          expect(replacement.id).toBeTruthy();
+          expect(replacement.id).not.toBe(localId);
+          expect(replacement.id).not.toBe(otherWindow.id);
+          expect(result.current.recipient.address).toBe(recipient.address);
+        },
+      );
+
+      it.each(['unchanged', 'toggled', 'off', 'reselected', 'edited'])(
+        'consumes only the submitted local recipient of a regular swap (%s)',
+        async (change) => {
+          const actual =
+            jest.requireActual<typeof import('./useSwapAccount')>(
+              './useSwapAccount',
+            );
+          const addressInfo = jest
+            .spyOn(mockedAccount, 'useSwapAddressInfo')
+            .mockImplementation(actual.useSwapAddressInfo);
+          restoreAddressInfo = () => addressInfo.mockRestore();
+          mockRecipientSettings.swapToAnotherAccountSwitchOn = true;
+          const { result, store, rerender } = renderExecutionReview({
+            reviewQuote: {
+              ...quote,
+              toTokenInfo: { ...toToken, networkId: fromToken.networkId },
+            },
+          });
+          act(() => {
+            store.set(swapFromTokenAmountAtom(), {
+              value: '0.1',
+              isInput: true,
+            });
+            store.set(swapSelectFromTokenAtom(), fromToken);
+            store.set(swapSelectToTokenAtom(), {
+              ...toToken,
+              networkId: fromToken.networkId,
+            });
+            store.set(activeAccountsAtom(), {
+              0: {
+                ...defaultActiveAccountInfo(),
+                ready: true,
+                network: presetNetworksMap.eth,
+                account: {
+                  id: 'hd-repro--0',
+                  addressDetail: {
+                    address: '0x0000000000000000000000000000000000000002',
+                  },
+                } as INetworkAccount,
+              },
+            });
+          });
+          const local = selectRecipient(store);
+          const started = deferred<void>();
+          const sent = deferred<ISignedTxPro>();
+          mockSignAndSendTransaction.mockImplementationOnce(() => {
+            started.resolve();
+            return sent.promise;
+          });
+          let execution: Promise<void> | undefined;
+          await act(async () => {
+            execution = result.current.preSwapStepsStart();
+            await started.promise;
+          });
+          const other = selectRecipient(createStore());
+          if (change === 'toggled' || change === 'off') {
+            mockRecipientSettings.swapToAnotherAccountSwitchOn = false;
+            rerender();
+            if (change === 'toggled') {
+              mockRecipientSettings.swapToAnotherAccountSwitchOn = true;
+              rerender();
+            }
+          }
+          if (change === 'edited') {
+            act(() =>
+              store.set(swapFromTokenAmountAtom(), {
+                value: '0.2',
+                isInput: true,
+              }),
+            );
+          }
+          const replacement =
+            change === 'reselected' ? selectRecipient(store) : undefined;
+          await act(async () => {
+            sent.resolve({ txid: 'swap-tx', rawTx: '', encodedTx: {} });
+            await execution;
+          });
+          expect(mockGenerateSwapHistory).toHaveBeenCalledTimes(1);
+          mockRecipientSettings.swapToAnotherAccountSwitchOn = true;
+          rerender();
+          const keep = change === 'reselected' || change === 'edited';
+          expect(other.enabled()).toBe(true);
+          expect(store.get(swapToAnotherAccountAddressAtom())).toMatchObject({
+            address: keep ? recipient.address : undefined,
+            selectionId: keep ? (replacement ?? local).id : null,
+          });
+          expect(mockClearSwapRecipientSelection.mock.calls).toEqual(
+            keep ? [] : [[local.id]],
+          );
+        },
+      );
+
+      it('resets the owning window before the background acknowledges the clear', async () => {
+        const { store } = reviewTwap();
+        const pending = deferred<void>();
+        mockClearSwapRecipientSelection.mockReturnValueOnce(pending.promise);
+        const owner = selectRecipient(store);
+        const result = renderRecipientSwitch(store);
+        act(result.current[2]);
+        expect(mockClearSwapRecipientSelection).toHaveBeenCalledWith(owner.id);
+        expect(result.current[0]).toBe(false);
+        const replacement = selectRecipient(store);
+        await act(async () => {
+          pending.resolve();
+          await pending.promise;
+        });
+        expect(result.current[0]).toBe(true);
+        expect(store.get(swapToAnotherAccountAddressAtom()).selectionId).toBe(
+          replacement.id,
+        );
+      });
+
+      it('keeps Funding controls local across Reset and re-selection', () => {
+        const store = createStore();
+        store.set(swapToAnotherAccountAddressAtom(), {
+          ...recipient,
+          enabled: true,
+          showCustomRecipient: true,
+        });
+        const result = renderRecipientSwitch(store);
+        act(result.current[2]);
+        expect(store.get(swapToAnotherAccountAddressAtom())).toEqual({
+          enabled: false,
+          showCustomRecipient: true,
+          address: undefined,
+          accountInfo: undefined,
+          networkId: undefined,
+        });
+        selectRecipient(store);
+        expect(result.current[0]).toBe(true);
+        expect(mockSelectSwapRecipient).not.toHaveBeenCalled();
+        expect(mockClearSwapRecipientSelection).not.toHaveBeenCalled();
+        expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(false);
+      });
+
+      it('keeps ordinary single-runtime Reset on the shared settings path', () => {
+        platformEnv.isExtensionUi = false;
+        const { store } = reviewTwap();
+        const result = renderRecipientSwitch(store);
+        act(result.current[2]);
+        expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(false);
+        expect(
+          store.get(swapToAnotherAccountAddressAtom()).address,
+        ).toBeUndefined();
+        expect(mockClearSwapRecipientSelection).not.toHaveBeenCalled();
+      });
+
+      it('clears only the submitted selection when another window picks the same address', () => {
+        const { result, store } = reviewTwap();
+        const { id: submitted, resetAutomatically } = selectRecipient(store);
+        const { consumeInput } = result.current.captureTwapReviewInput(
+          recipient.address,
+        );
+        const { id: replacement } = selectRecipient(createStore());
+        expect(submitted).toBeTruthy();
+        expect(replacement).toBeTruthy();
+        expect(replacement).not.toBe(submitted);
+        expect(mockSelectSwapRecipient.mock.calls).toEqual([
+          [submitted],
+          [replacement],
+        ]);
+        act(consumeInput);
+        expect(mockClearSwapRecipientSelection.mock.calls).toEqual([
+          [submitted],
+        ]);
+        // Refocusing with a different target account can reset the switch
+        // again after TWAP has consumed the local address.
+        act(resetAutomatically);
+        expect(mockClearSwapRecipientSelection).toHaveBeenLastCalledWith(
+          submitted,
+        );
+        expect(mockClearSwapRecipientSelection).toHaveBeenCalledTimes(2);
+        expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+        expect(
+          store.get(swapToAnotherAccountAddressAtom()).address,
+        ).toBeUndefined();
+      });
+
+      it('clears only the local draft without a selection ID', () => {
+        const { store, consume } = reviewTwap();
+        act(consume);
+        expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+        expect(mockClearSwapRecipientSelection).not.toHaveBeenCalled();
+        expect(
+          store.get(swapToAnotherAccountAddressAtom()).address,
+        ).toBeUndefined();
+      });
+    });
+
+    function reviewWithFixedRate() {
+      const { result, store } = reviewTwap();
+      const target = {
+        pairKey: getTwapPairKey(fromToken, mockSelectedQuote.toTokenInfo),
+        rate: '1500',
+        toIsBase: false,
+      };
+      act(() => store.set(swapTwapProtectionRateAtom(), target));
+      const { consumeInput } = result.current.captureTwapReviewInput(
+        recipient.address,
+      );
+      return { store, target, consumeInput };
+    }
+
+    it('preserves a different fixed rate with the same rounded percentage', () => {
+      const { store, target, consumeInput } = reviewWithFixedRate();
+      act(() => {
+        store.set(swapTwapProtectionRateAtom(), { ...target, rate: '1500.01' });
+      });
+      act(consumeInput);
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('1');
+      expect(store.get(swapToAnotherAccountAddressAtom())).toBe(recipient);
+    });
+
+    it('clears a submitted fixed rate order even if a refreshed quote changes its percentage', () => {
+      const { store, consumeInput } = reviewWithFixedRate();
+      act(() => store.set(swapTwapPriceProtectionPercentAtom(), (v) => v + 1));
+      act(consumeInput);
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+      expect(
+        store.get(swapToAnotherAccountAddressAtom()).address,
+      ).toBeUndefined();
+    });
+
+    type IReview = ReturnType<typeof reviewTwap>;
+    it.each<[string, (review: IReview) => void]>([
+      [
+        'reselecting the same recipient',
+        ({ store }) => {
+          store.set(swapToAnotherAccountAddressAtom(), { ...recipient });
+        },
+      ],
+      [
+        'editing the amount',
+        ({ store }) => {
+          store.set(swapFromTokenAmountAtom(), { value: '3', isInput: true });
+        },
+      ],
+      [
+        'switching accounts',
+        ({ rerender }) => {
+          mockFromAccountId = 'hd-repro--1';
+          rerender();
+        },
+      ],
+      [
+        'changing the buy token',
+        ({ rerender }) => {
+          mockSelectedQuote = {
+            ...mockSelectedQuote,
+            toTokenInfo: {
+              ...mockSelectedQuote.toTokenInfo,
+              contractAddress: '0x2222222222222222222222222222222222222222',
+            },
+          };
+          rerender();
+        },
+      ],
+      [
+        'switching tabs',
+        ({ store }) => {
+          store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+        },
+      ],
+      [
+        'changing the interval',
+        ({ store }) => {
+          store.set(swapTwapIntervalSecondsAtom(), (v) => v + 60);
+        },
+      ],
+      [
+        'changing the part count',
+        ({ store }) => {
+          store.set(swapTwapNumberOfPartsAtom(), (v) => v + 1);
+        },
+      ],
+      [
+        'starting a new protection rate edit',
+        ({ store }) => {
+          store.set(swapTwapProtectionDraftAtom(), {
+            pairKey: getTwapPairKey(fromToken, mockSelectedQuote.toTokenInfo),
+            field: 'rate',
+            text: '',
+            toIsBase: false,
+          });
+        },
+      ],
+      [
+        'changing price protection',
+        ({ store }) => {
+          store.set(swapTwapPriceProtectionPercentAtom(), (v) => v + 1);
+        },
+      ],
+      [
+        'reopening review',
+        ({ result }) => {
+          result.current.captureTwapReviewInput(recipient.address);
+        },
+      ],
+      ['leaving the form', ({ unmount }) => unmount()],
+    ])('preserves the next draft on late success after %s', (_, change) => {
+      const review = reviewTwap();
+      const { store, consume } = review;
+      act(() => change(review));
+      const amount = store.get(swapFromTokenAmountAtom());
+      act(consume);
+      expect(store.get(swapFromTokenAmountAtom())).toBe(amount);
+      expect(store.get(swapToAnotherAccountAddressAtom())).toEqual(recipient);
+      expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
+    });
   });
 
   describe('XMR Swap Review', () => {
@@ -1863,6 +2487,537 @@ describe('useSwapBuildTx review rebuild', () => {
     ).toBeUndefined();
     expect(mockGetVaultSettings).toHaveBeenCalledTimes(1);
     expect(mockBatchEstimateFee).toHaveBeenCalledTimes(1);
+  });
+
+  describe('Gas Account approve + swap sequence (OK-68612)', () => {
+    const gasCommon = {
+      feeDecimals: 9,
+      feeSymbol: 'Gwei',
+      nativeDecimals: 18,
+      nativeSymbol: 'ETH',
+      nativeTokenPrice: 1000,
+    };
+    const token = {
+      ...toToken,
+      networkId: fromToken.networkId,
+      isNative: false,
+    };
+    const approvalQuote = {
+      ...quote,
+      fromTokenInfo: token,
+      allowanceResult: { allowanceTarget: '0x4', amount: '0' },
+    };
+    const userPaid = {
+      common: gasCommon,
+      txFees: ['50000', '230000'].map((gasLimit) => ({
+        gas: ['1', '2', '3'].map((gasPrice) => ({ gasPrice, gasLimit })),
+        payer: 'user',
+      })),
+    };
+    const sponsored = (
+      expiresAt = String(Date.now() + 120_000),
+      quoteId = 'quote-1',
+    ) => ({
+      ...userPaid,
+      txFees: [
+        {
+          ...userPaid.txFees[0],
+          payer: 'gasAccount',
+          gasAccountEligible: true,
+          gasAccountQuote: {
+            quoteId,
+            maxFee: '1',
+            expiresAt,
+            sequenceId: 'sequence-1',
+            sequenceLegCount: 2,
+          },
+        },
+        userPaid.txFees[1],
+      ],
+    });
+
+    beforeEach(() => {
+      mockSelectedQuote = approvalQuote;
+      mockGasAccountEnabled = true;
+      mockDevSettings.enabled = true;
+      platformEnv.isNative = false;
+      globalJotaiStorageReadyHandler.resolveReady(true);
+      mockBatchEstimateFee.mockReset().mockResolvedValue(sponsored());
+      mockFetchSwapTokenDetails
+        .mockReset()
+        .mockResolvedValue([{ balanceParsed: '100' }]);
+      mockSignAndSendTransaction.mockReset().mockResolvedValue({
+        txid: 'sent',
+        rawTx: '',
+        encodedTx: {},
+      });
+      mockResolveAcceptance
+        .mockReset()
+        .mockResolvedValue({ status: 'unknown' });
+      mockGetVaultSettings.mockResolvedValue({
+        supportBatchEstimateFee: { 'evm--1': true },
+      });
+      const build = buildResponse('98');
+      mockFetchBuildTx.mockReset().mockResolvedValue({
+        ...build,
+        result: {
+          ...build.result,
+          fromTokenInfo: token,
+          gasAccountEnabled: true,
+        },
+      });
+      mockPrepareUnsignedTx.mockReset().mockImplementation(async (params) => {
+        const nonce = params.approveInfo ? 7 : 8;
+        return {
+          ...params,
+          encodedTx: {
+            to: params.approveInfo ? '0x4' : '0x5',
+            value: '0',
+            nonce,
+          },
+          nonce,
+          uuid: params.approveInfo ? 'approve-id' : 'swap-id',
+        };
+      });
+    });
+
+    async function reviewApprovalSwap({
+      customFee = false,
+      separate = false,
+    } = {}) {
+      const { result, store } = renderExecutionReview({
+        reviewQuote: approvalQuote,
+        steps: [
+          {
+            type: separate
+              ? ESwapStepType.APPROVE_TX
+              : ESwapStepType.BATCH_APPROVE_SWAP,
+            status: ESwapStepStatus.READY,
+          },
+        ],
+        preSwapData: {
+          fromToken: token,
+          fromTokenAmount: approvalQuote.fromAmount,
+          toTokenAmount: approvalQuote.toAmount,
+          slippage: 1,
+          supportNetworkFeeLevel: true,
+        },
+      });
+      if (customFee) {
+        act(() =>
+          store.set(swapStepNetFeeLevelAtom(), {
+            networkFeeLevel: ESwapNetworkFeeLevel.HIGH,
+            customPriorityFee: {
+              customValue: '9',
+              customRange: { min: '1', max: '10' },
+            },
+          }),
+        );
+      }
+      await act(async () => {
+        await result.current.preSwapBeforeStepActions(
+          approvalQuote,
+          token,
+          toToken,
+        );
+      });
+      const state = () => store.get(swapStepsAtom());
+      const confirm = async () => {
+        await act(async () => {
+          await result.current.preSwapStepsStart(state());
+        });
+      };
+      return { state, confirm, preSwapData: state().preSwapData };
+    }
+
+    afterEach(() => {
+      mockSelectedQuote = quote;
+      mockDevSettings.enabled = false;
+      mockGasAccountEnabled = false;
+      mockDevSettings.settings = {};
+      mockFetchSwapTokenDetails
+        .mockReset()
+        .mockResolvedValue([{ balanceParsed: '100' }]);
+    });
+
+    it('requests one quote for the sequence and marks the swap leg as funded by it', async () => {
+      const { preSwapData } = await reviewApprovalSwap();
+
+      expect(preSwapData.stepBeforeActionsError).toBeUndefined();
+      expect(mockBatchEstimateFee).toHaveBeenCalledTimes(1);
+      expect(mockBatchEstimateFee).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountAddress: '0x0000000000000000000000000000000000000002',
+          gasAccountEnabled: true,
+          scenario: 'swap',
+          lockedUserNonce: 7,
+        }),
+      );
+      const gasInfos = preSwapData.netWorkFee?.gasInfos;
+      expect(gasInfos).toHaveLength(2);
+      expect(gasInfos?.[0].gasInfo.gasAccountQuote?.quoteId).toBe('quote-1');
+      expect(gasInfos?.[0].gasInfo.gasAccountSequenceFunded).toBeUndefined();
+      expect(gasInfos?.[1].gasInfo.payer).toBe('user');
+      expect(gasInfos?.[1].gasInfo.gasAccountSequenceFunded).toBe(true);
+    });
+
+    it('uses both normal rates despite a custom fee and sends the quote only on approve', async () => {
+      const { confirm, state } = await reviewApprovalSwap({ customFee: true });
+      mockBatchEstimateFee.mockResolvedValueOnce(sponsored(undefined, 'fresh'));
+      await confirm();
+
+      expect(mockBatchEstimateFee).toHaveBeenCalledTimes(2);
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+      expect(mockSignAndSendTransaction).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          gasAccountUiState: expect.objectContaining({
+            gasAccountQuote: expect.objectContaining({ quoteId: 'fresh' }),
+            lockedUserNonce: 7,
+          }),
+          reviewQuoteValidUntil: expect.any(Number),
+          useDefaultRpc: true,
+        }),
+      );
+      expect(mockSignAndSendTransaction).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          gasAccountUiState: undefined,
+          useDefaultRpc: true,
+        }),
+      );
+      for (const [index, fee] of userPaid.txFees.entries()) {
+        expect(mockUpdateUnsignedTx).toHaveBeenNthCalledWith(
+          index + 1,
+          expect.objectContaining({
+            feeInfo: expect.objectContaining({ gas: fee.gas[1] }),
+          }),
+        );
+      }
+      expect(state().steps[0].status).toBe(ESwapStepStatus.PENDING);
+    });
+
+    it('does not use a sponsored response when the user disabled Gas Account', async () => {
+      mockGasAccountEnabled = false;
+      const { preSwapData } = await reviewApprovalSwap();
+      expect(mockBatchEstimateFee).toHaveBeenCalledWith(
+        expect.objectContaining({ gasAccountEnabled: false }),
+      );
+      expect(
+        preSwapData.netWorkFee?.gasInfos?.map(({ gasInfo }) => gasInfo.payer),
+      ).toEqual(['user', 'user']);
+    });
+
+    it('never requests a sequence when approval is a separate step', async () => {
+      await reviewApprovalSwap({ separate: true });
+      expect(mockBatchEstimateFee).toHaveBeenCalledWith(
+        expect.objectContaining({ gasAccountEnabled: false }),
+      );
+    });
+
+    it('requires a new confirmation of the combined user fee after sponsorship is lost', async () => {
+      const { confirm, state } = await reviewApprovalSwap();
+      mockBatchEstimateFee.mockResolvedValue(userPaid);
+      await confirm();
+      expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+      expect(mockNavigateTxConfirm).not.toHaveBeenCalled();
+      expect(state().steps[0].status).toBe(ESwapStepStatus.READY);
+      expect(state().preSwapData.reviewRequiresConfirmation).toBe(true);
+      expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe('0.56');
+      expect(
+        state().preSwapData.netWorkFee?.gasInfos?.map(
+          ({ gasInfo }) => gasInfo.payer,
+        ),
+      ).toEqual(['user', 'user']);
+      await confirm();
+      expect(mockBatchEstimateFee).toHaveBeenLastCalledWith(
+        expect.objectContaining({ gasAccountEnabled: false }),
+      );
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+      for (const [params] of mockSignAndSendTransaction.mock.calls) {
+        expect(params).not.toMatchObject({ useDefaultRpc: true });
+      }
+    });
+
+    it.each([
+      ['both fees increase', '100000', '460000', '1.12'],
+      ['only approve increases', '60000', '220000', '0.56'],
+      ['only swap increases', '40000', '240000', '0.56'],
+    ])(
+      'returns to review before signing when %s',
+      async (_, approve, swap, total) => {
+        const { confirm, state } = await reviewApprovalSwap();
+        mockBatchEstimateFee.mockResolvedValueOnce(userPaid);
+        await confirm();
+        mockBatchEstimateFee.mockResolvedValue({
+          ...userPaid,
+          txFees: [approve, swap].map((gasLimit) => ({
+            payer: 'user',
+            gas: [{ gasLimit, gasPrice: '2' }],
+          })),
+        });
+        await confirm();
+        expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+        expect(state().preSwapData.reviewRequiresConfirmation).toBe(true);
+        expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe(total);
+        await confirm();
+        expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it('checks a higher fee even when the first preview was already self-paid', async () => {
+      mockBatchEstimateFee.mockResolvedValueOnce(userPaid);
+      const { confirm, state } = await reviewApprovalSwap();
+      mockBatchEstimateFee.mockResolvedValue({
+        ...userPaid,
+        txFees: [
+          { payer: 'user', gas: [{ gasLimit: '50000', gasPrice: '3' }] },
+          userPaid.txFees[1],
+        ],
+      });
+      await confirm();
+      expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+      expect(state().preSwapData.reviewRequiresConfirmation).toBe(true);
+      expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe('0.61');
+      await confirm();
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+    });
+
+    it('blocks even approve when the balance only covers the first fee', async () => {
+      const { confirm, state } = await reviewApprovalSwap();
+      mockBatchEstimateFee.mockResolvedValue(userPaid);
+      mockFetchSwapTokenDetails
+        .mockResolvedValueOnce([{ balanceParsed: '100' }])
+        .mockResolvedValue([{ balanceParsed: '0.0001' }]);
+      await confirm();
+      expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe('0.56');
+      expect(state().preSwapData.stepBeforeActionsError).toBe(true);
+      expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+    });
+
+    it('rechecks the displayed EIP-1559 fee after rejection even when caps are unchanged', async () => {
+      const { confirm, state } = await reviewApprovalSwap();
+      const estimate = (baseFeePerGas: string) => ({
+        common: gasCommon,
+        txFees: ['50000', '230000'].map((gasLimit) => ({
+          payer: 'user',
+          gasEIP1559: [
+            {
+              gasLimit,
+              baseFeePerGas,
+              maxPriorityFeePerGas: '1',
+              maxFeePerGas: '5',
+            },
+          ],
+        })),
+      });
+      mockSignAndSendTransaction.mockRejectedValueOnce({ code: 40_213 });
+      mockBatchEstimateFee
+        .mockResolvedValueOnce(sponsored())
+        .mockResolvedValueOnce(estimate('1'))
+        .mockResolvedValueOnce(estimate('2'))
+        .mockResolvedValueOnce(estimate('1'));
+      await confirm();
+      expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe('0.56');
+      await confirm();
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(1);
+      expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe('0.84');
+      await confirm();
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(3);
+    });
+
+    it('keeps the combined fees visible on an unfunded self-paid preview', async () => {
+      mockBatchEstimateFee.mockResolvedValue(userPaid);
+      mockFetchSwapTokenDetails
+        .mockResolvedValueOnce([{ balanceParsed: '100' }])
+        .mockResolvedValue([{ balanceParsed: '0' }]);
+      const { preSwapData } = await reviewApprovalSwap();
+      expect(preSwapData.netWorkFee?.gasFeeFiatValue).toBe('0.56');
+      expect(preSwapData.stepBeforeActionsError).toBe(true);
+    });
+
+    it('re-estimates both legs as self-paid instead of retrying a rejected approve', async () => {
+      const { confirm, state } = await reviewApprovalSwap();
+      mockBatchEstimateFee
+        .mockResolvedValueOnce(sponsored())
+        .mockResolvedValueOnce(userPaid);
+      mockSignAndSendTransaction.mockRejectedValueOnce({ code: 40_213 });
+      await confirm();
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(1);
+      expect(mockBatchEstimateFee).toHaveBeenLastCalledWith(
+        expect.objectContaining({ gasAccountEnabled: false }),
+      );
+      expect(state().steps[0].status).toBe(ESwapStepStatus.READY);
+      expect(state().preSwapData.reviewRequiresConfirmation).toBe(true);
+      expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe('0.56');
+      expect(
+        state().preSwapData.netWorkFee?.gasInfos?.[1].gasInfo
+          .gasAccountSequenceFunded,
+      ).toBeUndefined();
+    });
+
+    it('does not fall back to separate transactions if repricing a rejected first leg fails', async () => {
+      mockBatchEstimateFee.mockResolvedValueOnce(userPaid);
+      const { confirm, state } = await reviewApprovalSwap();
+      mockBatchEstimateFee
+        .mockResolvedValueOnce(sponsored())
+        .mockRejectedValueOnce(new Error('network unavailable'));
+      mockSignAndSendTransaction.mockRejectedValueOnce({ code: 40_213 });
+      await confirm();
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(1);
+      expect(mockNavigateTxConfirm).not.toHaveBeenCalled();
+      expect(state().steps[0].status).toBe(ESwapStepStatus.FAILED);
+    });
+
+    it.each(['accepted', 'unconfirmed', 'lookupFailed'])(
+      'checks an ambiguous approval before continuing (%s)',
+      async (outcome) => {
+        const log = jest.spyOn(defaultLogger.app.error, 'log');
+        const { confirm, state } = await reviewApprovalSwap();
+        mockSignAndSendTransaction.mockRejectedValueOnce({ code: 90_219 });
+        const accepted = outcome === 'accepted';
+        if (outcome === 'lookupFailed') {
+          mockResolveAcceptance.mockRejectedValueOnce(new Error('private'));
+        }
+        if (accepted)
+          mockResolveAcceptance.mockResolvedValue({
+            status: 'accepted',
+            txid: 'approve-tx',
+          });
+        await confirm();
+        expect(mockResolveAcceptance).toHaveBeenCalledWith(
+          expect.objectContaining({ uuid: 'approve-id', networkId: 'evm--1' }),
+        );
+        expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(
+          accepted ? 2 : 1,
+        );
+        if (!accepted) {
+          expect(log).toHaveBeenCalledWith(
+            `[Swap] approvalAcceptance: ${outcome}`,
+          );
+          expect(state().steps[0].submitResultUnknown).toBe(true);
+          await confirm();
+          expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(1);
+        }
+        log.mockRestore();
+      },
+    );
+
+    it('stops when an approval timeout resolves to a failed transaction', async () => {
+      const { confirm, state } = await reviewApprovalSwap();
+      mockSignAndSendTransaction.mockRejectedValueOnce(new Error('timeout'));
+      mockResolveAcceptance.mockResolvedValue({
+        status: 'accepted',
+        txid: 'failed-approve',
+        sourceTxFailed: true,
+      });
+      await confirm();
+      expect(mockResolveAcceptance).toHaveBeenCalledTimes(1);
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(1);
+      expect(state().steps[0]).toMatchObject({
+        status: ESwapStepStatus.FAILED,
+        canRetry: false,
+        txHash: 'failed-approve',
+      });
+    });
+
+    it('refreshes an expired fee quote once before sending', async () => {
+      const { confirm } = await reviewApprovalSwap();
+      mockBatchEstimateFee.mockResolvedValueOnce(
+        sponsored('2020-01-01T00:00:00Z'),
+      );
+      await confirm();
+      expect(mockBatchEstimateFee).toHaveBeenCalledTimes(3);
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps batch transaction data and amounts out of refresh and fallback logs', async () => {
+      const emit = jest.spyOn(defaultLogger.swap.swapEstimateFee, '_emitLog');
+      const { confirm } = await reviewApprovalSwap();
+      mockBatchEstimateFee
+        .mockResolvedValueOnce(sponsored('2020-01-01T00:00:00Z'))
+        .mockResolvedValueOnce(sponsored())
+        .mockRejectedValueOnce(new Error('private-estimate-error'));
+      mockSignAndSendTransaction.mockRejectedValueOnce({ code: 40_213 });
+      await confirm();
+      expect(emit).toHaveBeenCalledTimes(4);
+      for (const [, [payload]] of emit.mock.calls) {
+        expect(payload).toMatchObject({ isBatch: true });
+        expect(payload).not.toHaveProperty('fromTokenAmount');
+        expect(payload).not.toHaveProperty('toTokenAmount');
+        expect(payload).not.toHaveProperty('router');
+        expect(payload).not.toHaveProperty('encodedTx');
+        expect(JSON.stringify(payload)).not.toContain('private-');
+      }
+      emit.mockRestore();
+    });
+
+    it('refreshes both nonces once when the sponsor reports a stale nonce', async () => {
+      const { confirm } = await reviewApprovalSwap();
+      mockBatchEstimateFee.mockResolvedValueOnce({
+        ...userPaid,
+        txFees: [
+          {
+            ...userPaid.txFees[0],
+            gasAccountSkipReason: 'sponsor_user_nonce_stale',
+          },
+          userPaid.txFees[1],
+        ],
+      });
+      mockUpdateUnsignedTx.mockImplementation(
+        async ({ unsignedTx, nonceInfo }) => {
+          if (!nonceInfo) return unsignedTx;
+          return {
+            ...unsignedTx,
+            nonce: nonceInfo.nonce,
+            encodedTx: {
+              from: '0x2',
+              to: unsignedTx.approveInfo ? '0x4' : '0x5',
+              value: '0',
+              nonce: nonceInfo.nonce,
+            },
+          };
+        },
+      );
+      await confirm();
+      expect(mockGetNextNonce).toHaveBeenCalledTimes(1);
+      expect(mockBatchEstimateFee).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          lockedUserNonce: 11,
+          encodedTxs: [
+            expect.objectContaining({ nonce: 11 }),
+            expect.objectContaining({ nonce: 12 }),
+          ],
+        }),
+      );
+      expect(mockSignAndSendTransaction).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          unsignedTx: expect.objectContaining({ nonce: 12 }),
+        }),
+      );
+    });
+
+    it.each([
+      ['dev mode is off', { enabled: false, settings: {} }],
+      [
+        'the dev switch turns it off',
+        {
+          enabled: true,
+          settings: { disableSwapGasAccountApproveSequence: true },
+        },
+      ],
+    ])('does not request sponsorship when %s', async (_, devSettings) => {
+      mockDevSettings.enabled = devSettings.enabled;
+      mockDevSettings.settings = devSettings.settings;
+
+      await reviewApprovalSwap();
+
+      expect(mockBatchEstimateFee).toHaveBeenCalledTimes(1);
+      expect(mockBatchEstimateFee).toHaveBeenCalledWith(
+        expect.objectContaining({ gasAccountEnabled: false }),
+      );
+    });
   });
 
   it('starts the EVM nonce read while build-tx is pending', async () => {

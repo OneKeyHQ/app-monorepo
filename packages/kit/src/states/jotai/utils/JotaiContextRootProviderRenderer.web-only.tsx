@@ -190,15 +190,18 @@ function JotaiContextRootProviderRendererCmp({
             return <SwapRootProviderLazy key={key} />;
           }
           case EJotaiContextStoreNames.swapModal:
+          case EJotaiContextStoreNames.swapStockFunding:
           case EJotaiContextStoreNames.swapHomeMore:
-          case EJotaiContextStoreNames.swapHomeToken: {
+          case EJotaiContextStoreNames.swapHomeToken:
+          case EJotaiContextStoreNames.swapHomeTradePanel: {
             return (
               <SwapModalRootProviderLazy key={key} storeName={storeName} />
             );
           }
           case EJotaiContextStoreNames.swapTokenSelector:
           case EJotaiContextStoreNames.marketSwap:
-          case EJotaiContextStoreNames.marketSwapReview: {
+          case EJotaiContextStoreNames.marketSwapReview:
+          case EJotaiContextStoreNames.earnSwapReview: {
             return null;
           }
           case EJotaiContextStoreNames.earn: {

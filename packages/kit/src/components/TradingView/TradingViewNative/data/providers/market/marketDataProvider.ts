@@ -3,6 +3,7 @@ import {
   type IMarketKLinePointType,
   fetchMarketKLineData,
 } from '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketKLineData';
+import { sendMarketKLineRequestEarly } from '@onekeyhq/kit/src/components/TradingView/utils/marketKLineRequest';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -17,9 +18,11 @@ import {
   getTradingViewNativeMarketTokenKey,
   getTradingViewNativeSourceKey,
 } from '../../getTradingViewNativeSource';
+import { getHistoryTimeFrom } from '../../kLinePoints';
 import { logTradingViewNativeDataError } from '../../tradingViewNativeDataLogger';
 
 import type { ITradingViewNativeSource } from '../../../types';
+import type { ITradingViewNativeKLineInterval } from '../../tradingViewNativeIntervals';
 import type {
   ITradingViewNativeDataProvider,
   ITradingViewNativeHistoryDataProvider,
@@ -33,6 +36,11 @@ const MARKET_WS_INTERVAL_SECONDS = 15 * 60;
 const MARKET_CONTRACT_HISTORY_PAGE_SIZE = 299;
 const MARKET_NATIVE_HISTORY_PAGE_SIZE = 200;
 const MARKET_HISTORY_REQUEST_CANDLE_COUNT = 2000;
+// A chart without the websocket feed reloads its latest candles on this
+// timer. A refresh tries once: one request, or one to each source while
+// neither has candles. The first candles of a sparse 1m or 5m chart also
+// load its older windows, as at opening. Same pace as the Asset provider.
+const MARKET_HISTORY_REFRESH_INTERVAL = 30_000;
 const MARKET_HISTORY_SOURCE_CACHE_MAX_SIZE = 100;
 
 // This main-runtime cache survives chart remounts and resets with the UI runtime.
@@ -58,6 +66,39 @@ function cacheUnavailableMarketHistoryTokenKey(tokenKey: string) {
 
 export function clearTradingViewNativeMarketDataProviderCache() {
   unavailableMarketHistoryTokenKeys.clear();
+}
+
+/**
+ * Sends the first history request of a chart of this token before the chart
+ * mounts, unless the chart is known to load another source instead.
+ */
+export function sendTradingViewNativeMarketHistoryRequestEarly({
+  interval,
+  source,
+}: {
+  interval: ITradingViewNativeKLineInterval;
+  source: Extract<ITradingViewNativeSource, { kind: 'market' }>;
+}) {
+  if (
+    unavailableMarketHistoryTokenKeys.has(
+      getTradingViewNativeMarketTokenKey(source),
+    )
+  ) {
+    return false;
+  }
+  const timeTo = Math.floor(Date.now() / 1000);
+  sendMarketKLineRequestEarly({
+    interval: interval.label,
+    networkId: source.networkId,
+    timeFrom: getHistoryTimeFrom({
+      candleCount: MARKET_HISTORY_REQUEST_CANDLE_COUNT,
+      intervalSeconds: interval.seconds,
+      timeTo,
+    }),
+    timeTo,
+    tokenAddress: source.tokenAddress,
+  });
+  return true;
 }
 
 function normalizeMarketWsSymbol(symbol: string) {
@@ -105,12 +146,13 @@ export function createTradingViewNativeMarketDataProvider({
         ? fallbackHistoryProvider.hasMoreHistory(page)
         : !primaryHistoryUnavailable &&
           page.receivedPointCount >= marketHistoryPageSize,
+    historyRefreshInterval: MARKET_HISTORY_REFRESH_INTERVAL,
     isReady: canUseMarketHistory || Boolean(normalizedFallbackCoinGeckoId),
     key: getTradingViewNativeSourceKey(source),
     realtimeInterval: '15',
     supportsRealtime: source.realtime === 'websocket',
     fetchHistory: async (request) => {
-      const { interval, signal, timeFrom, timeTo } = request;
+      const { autoHandleError, interval, signal, timeFrom, timeTo } = request;
       const selectHistorySource = (historySource: 'fallback' | 'primary') => {
         selectedHistorySource ??= historySource;
       };
@@ -123,6 +165,7 @@ export function createTradingViewNativeMarketDataProvider({
         timeFrom,
         timeTo,
         autoHandleError: false,
+        autoToast: autoHandleError,
         kLineDataFallback:
           selectedHistorySource === 'primary'
             ? undefined
@@ -136,6 +179,7 @@ export function createTradingViewNativeMarketDataProvider({
                   0,
                 );
                 return fallbackHistoryProvider.fetchHistory({
+                  autoHandleError,
                   interval,
                   signal,
                   timeFrom: Math.min(

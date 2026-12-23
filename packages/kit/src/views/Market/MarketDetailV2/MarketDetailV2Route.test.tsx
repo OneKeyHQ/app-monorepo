@@ -46,7 +46,7 @@ jest.mock('../../../components/LazyLoadPage', () => ({
         };
       }, []);
       return (
-        <div data-testid="lazy-route">{props.route.params.tokenAddress}</div>
+        <div data-testid="lazy-route">{props.route.params?.tokenAddress}</div>
       );
     },
 }));
@@ -62,6 +62,7 @@ jest.mock('@react-navigation/native', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => false,
   rootNavigationRef: {
     get current() {
       return mockNavigation;
@@ -289,5 +290,34 @@ describe('createMarketDetailV2Route', () => {
     );
     expect(view.getByTestId('direct-route')).toBe(detail);
     expect(detail.textContent).toBe('0xshib');
+  });
+
+  it('does not throw when route params are missing or not an object', () => {
+    const MarketDetailRoute = createMarketDetailV2Route();
+    const props = buildRouteProps('eth');
+
+    expect(() =>
+      render(
+        <MarketDetailRoute
+          {...props}
+          route={{
+            ...props.route,
+            params: undefined as unknown as IRouteProps['route']['params'],
+          }}
+        />,
+      ),
+    ).not.toThrow();
+
+    expect(() =>
+      render(
+        <MarketDetailRoute
+          {...props}
+          route={{
+            ...props.route,
+            params: 'invalid' as unknown as IRouteProps['route']['params'],
+          }}
+        />,
+      ),
+    ).not.toThrow();
   });
 });

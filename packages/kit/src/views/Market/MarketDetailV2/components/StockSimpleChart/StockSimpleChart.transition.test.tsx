@@ -3,6 +3,7 @@ import type { PropsWithChildren } from 'react';
 
 import { act, render, screen } from '@testing-library/react';
 
+import { US_MARKET_23X5_CONFIG } from '@onekeyhq/shared/src/utils/tradingHoursUtils.testFixtures';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type {
   IMarketStockPublicDetail,
@@ -98,7 +99,17 @@ const points: IMarketTokenChart = [
   [1_800_000_000, 10],
   [1_800_000_300, 12],
 ];
-function result(range: IStockSimpleChartRange, data = points) {
+function result(
+  range: IStockSimpleChartRange,
+  data = points,
+): {
+  data: IMarketTokenChart;
+  loadedAt?: number;
+  range: IStockSimpleChartRange;
+  scopeKey: string;
+  assetKey: string;
+  status: string;
+} {
   return {
     data,
     range,
@@ -145,7 +156,7 @@ it.each(['1D', '1W', '1M'] as const)(
         price: '173.73',
         previousClose: '168.89',
         priceUpdatedAt: '2026-11-11T21:00:00Z',
-        marketStatus: { isOpen: true },
+        marketStatus: { isOpen: true, session: 'OVERNIGHT' },
         tags: ['US'],
       } as IMarketStockPublicDetail,
       onRangeChange,
@@ -199,6 +210,237 @@ it.each(['1D', '1W', '1M'] as const)(
     }
   },
 );
+
+it.each([
+  // Hong Kong trades while the US session it reports is overnight.
+  ['1Y', '2026-12-22T02:46:31Z', '2026-12-22T02:43:00Z', true],
+  ['5Y', '2026-12-22T02:46:31Z', '2026-12-22T02:43:00Z', true],
+  // Its lunch break: the quote stops while the US status stays open.
+  ['1Y', '2026-12-22T04:39:39Z', '2026-12-22T03:58:00.009Z', false],
+  ['5Y', '2026-12-22T04:39:39Z', '2026-12-22T03:58:00.009Z', false],
+  ['1Y', '2026-12-22T08:30:00Z', '2026-12-22T07:58:00Z', false],
+] as const)(
+  'pulses a Hong Kong Share %s line at %s, quoted at %s, only while it trades',
+  (range, now, priceUpdatedAt, pulseLastPoint) => {
+    const data: IMarketTokenChart = [
+      [Date.parse('2026-12-21T08:00:00Z') / 1000, 44.61],
+      [Date.parse('2026-12-22T08:00:00Z') / 1000, 44.89],
+    ];
+    const props = {
+      ...base,
+      isNative: false,
+      networkId: '',
+      tokenAddress: '',
+      priceMode: 'share' as const,
+      stockId: 'TCENT',
+      range,
+      stockDetail: {
+        price: '44.89',
+        priceUpdatedAt,
+        marketStatus: { isOpen: true, session: 'OVERNIGHT' },
+        tags: ['HK'],
+      } as IMarketStockPublicDetail,
+    };
+    mockPromiseResult.mockReturnValue({
+      result: {
+        data,
+        loadedAt: Date.parse(now),
+        range,
+        scopeKey: buildStockSimpleChartScopeKey({
+          ...props,
+          sessionsSupported: false,
+        }),
+        assetKey: buildStockSimpleChartAssetKey(props),
+        status: 'success',
+      },
+      isLoading: false,
+      run: jest.fn(),
+    });
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(now));
+    try {
+      render(<StockSimpleChartContent {...props} />);
+      expect(mockChart.mock.calls.at(-1)?.[0]).toMatchObject({
+        data,
+        pulseLastPoint,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it.each([
+  // The quote is stamped minutes behind the newest bucket.
+  ['1D', 'REGULAR', '2026-12-21T19:04:00Z', '2026-12-21T19:06:11Z', true],
+  // Overnight the quote stays at the regular close.
+  ['1D', 'OVERNIGHT', '2026-12-22T02:42:00Z', '2026-12-22T02:45:03Z', true],
+  ['1Y', 'REGULAR', '2026-12-21T21:00:00Z', '2026-12-21T19:06:11Z', true],
+  // After the close the quote is the daily bucket's own price, not a live one.
+  ['1Y', 'POST_MARKET', '2026-12-21T21:00:00Z', '2026-12-21T22:00:00Z', false],
+  ['5Y', 'OVERNIGHT', '2026-12-21T21:00:00Z', '2026-12-22T02:45:03Z', false],
+  // A closed market never pulses, however recent its last bucket.
+  ['1D', 'CLOSED', '2026-12-22T00:59:00Z', '2026-12-22T01:01:00Z', false],
+] as const)(
+  'pulses a Share %s line in %s only while it runs, without a new point',
+  (range, session, tail, now, pulseLastPoint) => {
+    const data: IMarketTokenChart = [
+      [Date.parse('2026-12-20T21:00:00Z') / 1000, 141.2],
+      [Date.parse(tail) / 1000, 141.6],
+    ];
+    // Past the close a daily line settles on the closing quote, in place.
+    const isDailyClosed = range !== '1D' && session !== 'REGULAR';
+    const drawn: IMarketTokenChart = isDailyClosed
+      ? [data[0], [data[1][0], 141.44]]
+      : data;
+    const props = {
+      ...base,
+      isNative: false,
+      networkId: '',
+      tokenAddress: '',
+      priceMode: 'share' as const,
+      stockId: 'NVDA',
+      range,
+      stockDetail: {
+        price: '141.44',
+        priceUpdatedAt:
+          session === 'REGULAR'
+            ? '2026-12-21T19:02:59Z'
+            : '2026-12-21T21:00:00Z',
+        marketStatus: { isOpen: session !== 'CLOSED', session },
+        tags: ['US'],
+      } as IMarketStockPublicDetail,
+    };
+    mockPromiseResult.mockReturnValue({
+      result: {
+        data,
+        loadedAt: Date.parse(now),
+        range,
+        scopeKey: buildStockSimpleChartScopeKey(props),
+        assetKey: buildStockSimpleChartAssetKey(props),
+        status: 'success',
+      },
+      isLoading: false,
+      run: jest.fn(),
+    });
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(now));
+    try {
+      render(<StockSimpleChartContent {...props} />);
+      expect(mockChart.mock.calls.at(-1)?.[0]).toMatchObject({
+        data: drawn,
+        pulseLastPoint,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it.each([
+  ['2026-12-21T18:55:00Z', true],
+  ['2026-12-21T15:00:00Z', false],
+] as const)(
+  'keeps the 1Y line but drops its pulse once refreshes stop landing (%s)',
+  (loadedAt, pulseLastPoint) => {
+    const data: IMarketTokenChart = [
+      [Date.parse('2026-12-18T21:00:00Z') / 1000, 141.2],
+      [Date.parse('2026-12-21T21:00:00Z') / 1000, 141.6],
+    ];
+    const props = {
+      ...base,
+      isNative: false,
+      networkId: '',
+      tokenAddress: '',
+      priceMode: 'share' as const,
+      stockId: 'NVDA',
+      range: '1Y' as const,
+      stockDetail: {
+        price: '141.44',
+        priceUpdatedAt: '2026-12-21T18:57:59Z',
+        marketStatus: { isOpen: true, session: 'REGULAR' },
+        tags: ['US'],
+      } as IMarketStockPublicDetail,
+    };
+    mockPromiseResult.mockReturnValue({
+      result: {
+        data,
+        loadedAt: Date.parse(loadedAt),
+        range: props.range,
+        scopeKey: buildStockSimpleChartScopeKey(props),
+        assetKey: buildStockSimpleChartAssetKey(props),
+        status: 'success',
+      },
+      isLoading: false,
+      run: jest.fn(),
+    });
+    const clock = jest
+      .spyOn(Date, 'now')
+      .mockReturnValue(Date.parse('2026-12-21T19:00:00Z'));
+    try {
+      render(<StockSimpleChartContent {...props} />);
+      expect(mockChart.mock.calls.at(-1)?.[0]).toMatchObject({
+        data,
+        pulseLastPoint,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it("extends All sessions to today's scheduled close after the overnight window advances", () => {
+  const props = {
+    ...base,
+    isNative: false,
+    networkId: '',
+    tokenAddress: '',
+    priceMode: 'share' as const,
+    stockId: 'AAPL',
+    session: 'fullHours' as const,
+    stockDetail: {
+      marketStatus: { isOpen: true, session: 'REGULAR' },
+      tags: ['US'],
+    } as IMarketStockPublicDetail,
+    tradingHours: {
+      ...US_MARKET_23X5_CONFIG,
+      sessions: US_MARKET_23X5_CONFIG.sessions.map((session) =>
+        session.key === 'overnight'
+          ? {
+              ...session,
+              start: session.start + 86_400,
+              end: session.end + 86_400,
+            }
+          : session,
+      ),
+    },
+  };
+  const history: IMarketTokenChart = [
+    [Date.parse('2026-12-07T02:05:00Z') / 1000, 155],
+    [Date.parse('2026-12-07T15:59:00Z') / 1000, 160],
+  ];
+  mockPromiseResult.mockReturnValue({
+    result: {
+      data: history,
+      range: '1D',
+      scopeKey: buildStockSimpleChartScopeKey(props),
+      assetKey: buildStockSimpleChartAssetKey(props),
+      status: 'success',
+    },
+    isLoading: false,
+    run: jest.fn(),
+  });
+  const clock = jest
+    .spyOn(Date, 'now')
+    .mockReturnValue(Date.parse('2026-12-07T16:00:00Z'));
+  try {
+    render(<StockSimpleChartContent {...props} />);
+    expect(mockChart.mock.calls.at(-1)?.[0]).toMatchObject({
+      data: history,
+      timeSpanEnd: Date.parse('2026-12-08T01:00:00Z') / 1000,
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
 
 it('renders the Swap asset independently of the Market detail identity', () => {
   mockTokenDetail.mockReturnValue({

@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Button, Checkbox, SizableText, XStack } from '@onekeyhq/components';
+import { MOBILE_TRADING_FILTER_CHECKBOX_PROPS } from '@onekeyhq/kit/src/components/mobileTradingFilter';
 import { usePositionFilterByCurrentTokenAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -49,17 +50,12 @@ export function MobilePositionsListHeader({
       alignItems="center"
       bg="$bgApp"
     >
-      {/* Left: Filter checkbox - same style as TP/SL checkbox in trading form */}
       <Checkbox
         testID="perp-handle-filter-change-checkbox"
         label={intl.formatMessage({
           id: ETranslations.perps_hide_other_pairs,
         })}
-        labelProps={{ fontSize: '$bodyXs' }}
-        containerProps={{ p: '$0', alignItems: 'center' }}
-        width="$3.5"
-        height="$3.5"
-        borderWidth={1.5}
+        {...MOBILE_TRADING_FILTER_CHECKBOX_PROPS}
         value={filterByCurrentToken}
         onChange={handleFilterChange}
       />
@@ -67,13 +63,14 @@ export function MobilePositionsListHeader({
       {/* Right: Close all button */}
       <Button
         testID="perp-btn"
-        size="small"
+        size="medium"
+        py="$1"
         variant="secondary"
         disabled={totalPositionCount === 0 || !canCloseAll}
         onPress={handleCloseAll}
         childrenAsText={false}
       >
-        <SizableText size="$bodyXsMedium">
+        <SizableText size="$bodySmMedium" position="relative" top={1}>
           {intl.formatMessage({ id: ETranslations.perp_position_close })}
         </SizableText>
       </Button>

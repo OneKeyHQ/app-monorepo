@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
+import { buildSwapRecipientAddressSettingsUpdate } from '@onekeyhq/kit/src/views/Swap/utils/incognitoSettings';
 import {
   type ISwapLimitPriceInput,
   type ISwapMaxAmountSnapshot,
@@ -23,13 +24,27 @@ import {
   type ISwapProPositionsRuntimeData,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapProPositionsCacheUtils';
 import { isStockQuoteInputAmountMatched } from '@onekeyhq/kit/src/views/Swap/utils/swapStockTradeControl';
+import { useSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { dangerAllNetworkRepresent } from '@onekeyhq/shared/src/config/presetNetworks';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ICustomPriorityFeeOverride } from '@onekeyhq/shared/src/utils/marketPresetFeeUtils';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { clampLimitRateDecimals } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import {
+  SWAP_TWAP_DEFAULT_INTERVAL_SECONDS,
+  SWAP_TWAP_DEFAULT_PARTS,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  canNetworkEnterSwap,
+  isSwapTwapSupportedNetwork,
+} from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import { normalizeXmrSwapToken } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import {
   checkWrappedTokenPair,
@@ -45,6 +60,7 @@ import {
   mevSwapNetworks,
   swapProTimeRangeItems,
 } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import {
   type ESwapDirectionType,
   ESwapNetworkFeeLevel,
@@ -219,10 +235,13 @@ export const {
     if (swapType === ESwapTabSwitchType.LIMIT) {
       return net.supportLimit;
     }
+    if (swapType === ESwapTabSwitchType.TWAP) {
+      return isSwapTwapSupportedNetwork(net);
+    }
     if (swapType === ESwapTabSwitchType.STOCK) {
       return net.supportStock;
     }
-    return net.supportSingleSwap || net.supportCrossChainSwap;
+    return canNetworkEnterSwap(net);
   });
   const allNetwork = {
     networkId: getNetworkIdsMap().onekeyall,
@@ -240,10 +259,91 @@ export const {
   atom: swapToAnotherAccountAddressAtom,
   use: useSwapToAnotherAccountAddressAtom,
 } = contextAtom<{
+  // Funding owns both recipient controls; other Swap surfaces use global settings.
+  enabled?: boolean;
+  // An explicit Reset opts this extension window out of the shared switch
+  // until it selects another recipient. An untouched window still inherits it.
+  selectionId?: string | null;
+  showCustomRecipient?: boolean;
   networkId: string | undefined;
   address: string | undefined;
   accountInfo: IAccountSelectorActiveAccountInfo | undefined;
 }>({ networkId: undefined, address: undefined, accountInfo: undefined });
+
+export function useSwapToAnotherAccountSwitch() {
+  const [recipient, setRecipient] = useSwapToAnotherAccountAddressAtom();
+  const [settings, setSettings] = useSettingsAtom();
+  const enabled =
+    recipient.enabled ??
+    (recipient.selectionId !== null && settings.swapToAnotherAccountSwitchOn);
+  const isScoped = recipient.enabled !== undefined;
+  const setEnabled = useCallback(
+    (value: boolean) => {
+      if (isScoped) {
+        setRecipient((prev) => ({ ...prev, enabled: value }));
+      } else if (platformEnv.isExtensionUi) {
+        // The address stays local. Selecting it again starts a new selection.
+        // Automatic resets (including account sync on refocus) must only clear
+        // the selection from their own window.
+        const selectionId = value ? generateUUID() : recipient.selectionId;
+        if (!selectionId) return;
+        if (value) setRecipient((prev) => ({ ...prev, selectionId }));
+        // Resolve the UI proxy on interaction. Importing it here would
+        // initialize the background API for every consumer of the Swap atoms.
+        const service = appGlobals.$backgroundApiProxy.serviceSwap;
+        const update = value
+          ? service.selectSwapRecipient(selectionId)
+          : service.clearSwapRecipientSelection(selectionId);
+        void update.catch(() =>
+          defaultLogger.app.error.log('Failed to update Swap recipient'),
+        );
+      } else {
+        setSettings((prev) => ({
+          ...prev,
+          swapToAnotherAccountSwitchOn: value,
+        }));
+      }
+    },
+    [isScoped, recipient.selectionId, setRecipient, setSettings],
+  );
+  const resetRecipient = useCallback(() => {
+    setEnabled(false);
+    setRecipient((prev) => ({
+      ...prev,
+      ...(platformEnv.isExtensionUi && !isScoped ? { selectionId: null } : {}),
+      address: undefined,
+      networkId: undefined,
+      accountInfo: undefined,
+    }));
+  }, [isScoped, setEnabled, setRecipient]);
+  return [enabled, setEnabled, resetRecipient] as const;
+}
+
+export function useSwapRecipientAddressSetting() {
+  const [recipient, setRecipient] = useSwapToAnotherAccountAddressAtom();
+  const [settings, setSettings] = useSettingsAtom();
+  const isScoped = recipient.enabled !== undefined;
+  const { swapIncognitoMode } = settings;
+  const visible =
+    recipient.showCustomRecipient ?? settings.swapEnableRecipientAddress;
+  const setVisible = useCallback(
+    (value: boolean) => {
+      if (isScoped) {
+        setRecipient((prev) => ({
+          ...prev,
+          showCustomRecipient: value,
+          enabled: value || swapIncognitoMode ? prev.enabled : false,
+        }));
+      } else {
+        setSettings((prev) =>
+          buildSwapRecipientAddressSettingsUpdate(prev, value),
+        );
+      }
+    },
+    [isScoped, setRecipient, setSettings, swapIncognitoMode],
+  );
+  return [visible, setVisible] as const;
+}
 
 // swap select token
 export const {
@@ -252,12 +352,14 @@ export const {
 } = contextAtom<ISwapToken | undefined>(undefined, {
   coldStartCache: true,
   coldStartCacheKey: CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectFromTokenAtom,
+  coldStartCacheTransform: (token) => token && normalizeXmrSwapToken(token),
 });
 
 export const { atom: swapSelectToTokenAtom, use: useSwapSelectToTokenAtom } =
   contextAtom<ISwapToken | undefined>(undefined, {
     coldStartCache: true,
     coldStartCacheKey: CONTEXT_ATOM_COLD_START_CACHE_KEYS.swapSelectToTokenAtom,
+    coldStartCacheTransform: (token) => token && normalizeXmrSwapToken(token),
   });
 
 export type ISwapTokenPair = { fromToken: ISwapToken; toToken: ISwapToken };
@@ -390,6 +492,13 @@ export const {
   use: useSwapInitialSelectedTokensSyncedAtom,
 } = contextAtom<boolean>(false);
 
+// True while a stock funding entry is still looking up its source token, so
+// the pay side stays a skeleton instead of offering an empty selector.
+export const {
+  atom: swapStockFundingSourceLoadingAtom,
+  use: useSwapStockFundingSourceLoadingAtom,
+} = contextAtom<boolean>(false);
+
 export const {
   atom: swapSwapModalSelectFromTokenAtom,
   use: useSwapModalSelectFromTokenAtom,
@@ -488,6 +597,7 @@ export const {
   address?: string;
   receivingAddress?: string;
   quoteRequestId?: string;
+  streamStartedAt?: number;
   manualRefresh?: boolean;
   hasMultiplierMismatch?: boolean;
   multiplierMismatch?: { from: boolean; to: boolean };
@@ -1187,10 +1297,12 @@ export const {
 export const { atom: swapProTokenValueAtom, use: useSwapProTokenValueAtom } =
   contextAtom<string>('');
 
+// Limit orders being cancelled, by order id: the same order can be listed
+// twice on one page.
 export const {
-  atom: swapProEnableCurrentSymbolAtom,
-  use: useSwapProEnableCurrentSymbolAtom,
-} = contextAtom<boolean>(false);
+  atom: swapLimitOrdersCancelingAtom,
+  use: useSwapLimitOrdersCancelingAtom,
+} = contextAtom<Record<string, boolean>>({});
 
 export const {
   atom: swapProLimitPriceValueAtom,
@@ -1212,7 +1324,10 @@ export const {
 });
 
 export const { atom: swapProErrorAlertAtom, use: useSwapProErrorAlertAtom } =
-  contextAtom<{ title: string; message?: string } | undefined>(undefined);
+  contextAtom<
+    | { type: 'warning' | 'critical'; title: string; message?: string }
+    | undefined
+  >(undefined);
 
 function readSwapLimitSelectedPair(get: import('jotai').Getter) {
   if (get(swapProTradeTypeAtom()) === ESwapProTradeType.LIMIT) {
@@ -1283,3 +1398,60 @@ export const {
   }
   return {};
 });
+
+export const {
+  atom: swapTwapIntervalSecondsAtom,
+  use: useSwapTwapIntervalSecondsAtom,
+} = contextAtom<number>(SWAP_TWAP_DEFAULT_INTERVAL_SECONDS);
+
+export const {
+  atom: swapTwapNumberOfPartsAtom,
+  use: useSwapTwapNumberOfPartsAtom,
+} = contextAtom<number>(SWAP_TWAP_DEFAULT_PARTS);
+
+export const {
+  atom: swapTwapPriceProtectionPercentAtom,
+  use: useSwapTwapPriceProtectionPercentAtom,
+} = contextAtom<number>(5);
+
+export const {
+  atom: swapTwapProtectionRateAtom,
+  use: useSwapTwapProtectionRateAtom,
+} = contextAtom<
+  { pairKey: string; rate: string; toIsBase: boolean } | undefined
+>(undefined);
+
+export const {
+  atom: swapTwapProtectionDraftAtom,
+  use: useSwapTwapProtectionDraftAtom,
+} = contextAtom<
+  | {
+      pairKey: string;
+      field: 'rate' | 'percent';
+      text: string;
+      toIsBase: boolean;
+      displayOnly?: boolean;
+      blurred?: boolean;
+    }
+  | undefined
+>(undefined);
+
+export const {
+  atom: swapTwapPriceProtectionEditedAtom,
+  use: useSwapTwapPriceProtectionEditedAtom,
+} = contextAtom<boolean>(false);
+
+export const {
+  atom: swapTwapPriceProtectionConfirmedAtom,
+  use: useSwapTwapPriceProtectionConfirmedAtom,
+} = contextAtom<{ orderKey: string; maxPercent: number } | undefined>(
+  undefined,
+);
+
+export const {
+  atom: swapTwapRateInvertedAtom,
+  use: useSwapTwapRateInvertedAtom,
+} = contextAtom<boolean>(false);
+
+export const { atom: swapTwapOrdersAtom, use: useSwapTwapOrdersAtom } =
+  contextAtom<ISwapTwapLocalOrder[]>([]);

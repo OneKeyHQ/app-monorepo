@@ -75,6 +75,15 @@ import type { WebView } from 'react-native-webview';
 
 type IBrowserHistoryInput = Omit<IBrowserHistory, 'id' | 'createdAt'>;
 
+type IOpenWebSiteParams = {
+  navigation?: ReturnType<typeof useAppNavigation>;
+  useCurrentWindow?: boolean;
+  tabId?: string;
+  webSite?: IMatchDAppItemType['webSite'];
+  dApp?: IMatchDAppItemType['dApp'];
+  isLinkOpen?: IMatchDAppItemType['isLinkOpen'];
+};
+
 function loggerForEmptyData(tabs: IWebTab[], fnName: string) {
   if (!tabs || tabs.length === 0) {
     defaultLogger.discovery.browser.setTabsDataFunctionName(fnName);
@@ -170,6 +179,49 @@ function isLocalhostUrlAllowedInDAppBrowser() {
     devSettings.settings?.allowLocalhostUrlInDAppBrowser,
   );
   return result;
+}
+
+// Whether `gotoSite` checks this input for a wallet credential before it opens
+// it: a web search, which it opens for anything that is not a URL, and text
+// with a localhost host that the user typed or submitted, which it opens as a
+// page. A link the app or a page opens, such as a bookmark, a history entry or
+// a page's navigation, is no typed text, so only a web search is checked there.
+export function shouldCheckBrowserInput(
+  input: string,
+  options?: { isLinkOpen?: boolean },
+): boolean {
+  const allowLocalhostUrl = isLocalhostUrlAllowedInDAppBrowser();
+  const isLocalhost = uriUtils.isLocalhostUrl(input);
+  if (isLocalhost && !options?.isLinkOpen) {
+    return true;
+  }
+  return (
+    // A blocked local URL is kept as it is, to show the block page.
+    (allowLocalhostUrl || !isLocalhost) &&
+    uriUtils.isWebSearchInput(input, { allowLocalhostUrl })
+  );
+}
+
+// The input of each tab that is waiting for its credential check. An entry
+// lives only while its check runs: a later `gotoSite` call for the tab removes
+// it, so the input does not replace what that call opened, and the check
+// removes its own entry when it answers.
+const pendingInputChecks = new Map<string, object>();
+
+async function isInputWithheld(tabKey: string, input: string) {
+  const check = {};
+  pendingInputChecks.set(tabKey, check);
+  try {
+    const isWalletSecret =
+      await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
+        input,
+      );
+    return isWalletSecret || pendingInputChecks.get(tabKey) !== check;
+  } finally {
+    if (pendingInputChecks.get(tabKey) === check) {
+      pendingInputChecks.delete(tabKey);
+    }
+  }
 }
 
 function normalizeWebNavigationUrlForComparison(
@@ -1150,11 +1202,24 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         siteMode,
         isNewWindow,
         isInPlace,
+        isLinkOpen,
       }: IGotoSiteFnParams,
     ) => {
       if (url) {
         if (parseReferralLandingUrl(url)) {
           handleDeepLinkUrl({ url });
+          return false;
+        }
+
+        // A wallet credential is not opened, neither as a web search, which
+        // the search engine would receive, nor as a localhost page. Input of
+        // this tab still being checked is replaced by this call.
+        const tabKey = id ?? '';
+        pendingInputChecks.delete(tabKey);
+        if (
+          shouldCheckBrowserInput(url, { isLinkOpen }) &&
+          (await isInputWithheld(tabKey, url))
+        ) {
           return false;
         }
 
@@ -1248,7 +1313,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
     async (
       _,
       set,
-      { dApp, webSite, isNewWindow, tabId }: IMatchDAppItemType,
+      { dApp, webSite, isNewWindow, tabId, isLinkOpen }: IMatchDAppItemType,
     ) => {
       if (webSite) {
         let favicon: string | undefined;
@@ -1267,6 +1332,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           title: webSite.title,
           favicon,
           isNewWindow,
+          isLinkOpen,
         });
       }
       if (dApp) {
@@ -1277,28 +1343,24 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           dAppId: dApp.dappId,
           favicon: dApp.logo || dApp.originLogo,
           isNewWindow,
+          isLinkOpen,
         });
       }
     },
   );
 
-  handleOpenWebSite = contextAtomMethod(
-    (
+  private openWebSite = contextAtomMethod(
+    async (
       get,
       set,
       {
         useCurrentWindow,
         tabId,
-        navigation: _navigation,
         webSite,
         dApp,
-      }: {
-        navigation?: ReturnType<typeof useAppNavigation>;
-        useCurrentWindow?: boolean;
-        tabId?: string;
-        webSite?: IMatchDAppItemType['webSite'];
-        dApp?: IMatchDAppItemType['dApp'];
-      },
+        isLinkOpen,
+      }: IOpenWebSiteParams,
+      awaitOpen: boolean,
     ) => {
       const url = dApp?.url ?? webSite?.url;
       if (url && parseReferralLandingUrl(url)) {
@@ -1336,6 +1398,9 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
       const openDApp = async () => {
         const isBrowserDataReady = await this.ensureBrowserDataReady.call(set);
         if (!isBrowserDataReady) {
+          if (awaitOpen) {
+            throw new OneKeyLocalError('Notification browser is not ready');
+          }
           return false;
         }
 
@@ -1357,6 +1422,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           dApp,
           isNewWindow,
           tabId,
+          isLinkOpen,
         });
         if (opened) {
           this.setDisplayHomePage.call(set, false);
@@ -1373,17 +1439,15 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           // switching to MultiTabBrowser. Create and activate the destination
           // tab first, then reveal MultiTabBrowser to avoid a visible flash of
           // the old active tab.
-          void (async () => {
-            const opened = await openDApp();
-            if (opened) {
-              appEventBus.emit(
-                EAppEventBusNames.ClearSavedBrowserActiveTab,
-                undefined,
-              );
-              await switchTabAsync(targetTab);
-            }
-          })();
-          return;
+          const opened = await openDApp();
+          if (opened) {
+            appEventBus.emit(
+              EAppEventBusNames.ClearSavedBrowserActiveTab,
+              undefined,
+            );
+            await switchTabAsync(targetTab);
+          }
+          return opened;
         }
 
         // Serialize: dismiss any overlay (e.g. UniversalSearchModal) first,
@@ -1392,32 +1456,32 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         // dismiss + tab switch + Main re-attach in one UIKit tick, creating
         // orphan RNSScreenStack instances on iOS that accumulate across
         // repeated search→open cycles and eventually freeze the UI.
-        void (async () => {
-          await switchTabAsync(targetTab);
-          if (platformEnv.isNative) {
-            clearPendingDiscoveryUrl();
-            appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
-              tab: ETranslations.global_browser,
-              openUrl: true,
-              shouldConsumePendingUrl: false,
-            });
-          }
-          await openDApp();
-        })();
-      } else {
-        // Already on Discovery/MultiTabBrowser — still emit the event to
-        // pop inner pages and set the selected browser sub-tab.
-        if (platformEnv.isNative) {
-          clearPendingDiscoveryUrl();
-          appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
-            tab: ETranslations.global_browser,
-            openUrl: true,
-            shouldConsumePendingUrl: false,
-          });
-        }
-        void openDApp();
+        await switchTabAsync(targetTab);
       }
+      // Also pop inner pages and select the browser sub-tab when already there.
+      if (platformEnv.isNative) {
+        clearPendingDiscoveryUrl();
+        appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
+          tab: ETranslations.global_browser,
+          openUrl: true,
+          shouldConsumePendingUrl: false,
+        });
+      }
+      return openDApp();
     },
+  );
+
+  handleOpenWebSite = contextAtomMethod(
+    (_, set, params: IOpenWebSiteParams) => {
+      void this.openWebSite.call(set, params, false).catch(() => {
+        defaultLogger.app.error.log('Failed to open website');
+      });
+    },
+  );
+
+  handleOpenWebSiteAndWait = contextAtomMethod(
+    (_, set, params: IOpenWebSiteParams) =>
+      this.openWebSite.call(set, params, true),
   );
 
   onNavigation = contextAtomMethod(
@@ -1508,6 +1572,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
             isNewWindow,
             isInPlace,
             id: tab.id,
+            isLinkOpen: true,
           });
         }
       }
@@ -1725,6 +1790,7 @@ export function useBrowserAction() {
   const gotoSite = actions.gotoSite.use();
   const openMatchDApp = actions.openMatchDApp.use();
   const handleOpenWebSite = actions.handleOpenWebSite.use();
+  const handleOpenWebSiteAndWait = actions.handleOpenWebSiteAndWait.use();
   const onNavigation = actions.onNavigation.use();
   const addUrlToPhishingCache = actions.addUrlToPhishingCache.use();
   const pauseDappInteraction = actions.pauseDappInteraction.use();
@@ -1735,6 +1801,7 @@ export function useBrowserAction() {
     gotoSite,
     openMatchDApp,
     handleOpenWebSite,
+    handleOpenWebSiteAndWait,
     onNavigation,
     addUrlToPhishingCache,
     pauseDappInteraction,

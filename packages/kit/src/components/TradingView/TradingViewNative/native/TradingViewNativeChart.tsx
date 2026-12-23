@@ -17,7 +17,7 @@ import {
   Skia,
   useTypeface,
 } from '@shopify/react-native-skia';
-import { Image } from 'react-native';
+import { Image, PixelRatio } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
   cancelAnimation,
@@ -28,6 +28,7 @@ import {
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { Stack, useTheme, useThemeName } from '@onekeyhq/components';
+import { useChartTypeface } from '@onekeyhq/kit/src/components/LightweightChart/native/useChartTypeface';
 import RNFS from '@onekeyhq/shared/src/modules3rdParty/react-native-fs';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { getDateFormatTemplate } from '@onekeyhq/shared/src/utils/dateUtils';
@@ -85,6 +86,7 @@ import {
 } from '../utils/subIndicatorRender';
 
 import {
+  type ITradingViewNativeChartRuntime,
   type ITradingViewNativeChartSize,
   createTradingViewNativeChartRuntime,
   navigateTradingViewNativeChartRuntime,
@@ -105,6 +107,7 @@ import {
   getTradingViewNativeSkiaLegendText,
 } from './chartSkiaRenderer';
 import {
+  getInterTabularFigures,
   getTradingViewNativeSkiaDigitMetrics,
   getTradingViewNativeSkiaPriceAxisLabelWidth,
 } from './chartSkiaText';
@@ -187,6 +190,11 @@ function useOneKeyWatermarkSvg(): SkSVG | null {
 // Fallback for a canvas size that never matches the pane count.
 const SUB_INDICATOR_RESIZE_HOLD_TIMEOUT_MS = 300;
 
+type IChartHistory = Pick<
+  ITradingViewNativeChartRuntime,
+  'points' | 'indicatorSeries' | 'subIndicatorPanes'
+>;
+
 const EMPTY_SUB_INDICATOR_PANES: readonly ITradingViewNativeSubIndicatorRenderPane[] =
   [];
 export const TradingViewNativeChart = memo(
@@ -194,6 +202,7 @@ export const TradingViewNativeChart = memo(
     drawingStorageKey,
     indicatorPanesStorageKey,
     loadDrawingHistory,
+    restoreDrawingColor,
     enableDrawings = false,
     enableNavigationControls = true,
     prioritizePageScroll = false,
@@ -201,6 +210,7 @@ export const TradingViewNativeChart = memo(
     candleTimeMode = 'calendar',
     chartComponents,
     onInteractionChange,
+    onCrosshairVisibleChange,
     onSkiaError,
     chartSettings,
     chartType,
@@ -213,23 +223,30 @@ export const TradingViewNativeChart = memo(
     indicatorSeries,
     indicatorSeriesSettingsKey,
     initialRightOffset,
+    defaultPriceRangeScale,
+    initialZoomScale,
     isMobileLayout = false,
     resizesWithSubIndicatorPanes = false,
     isSwitchingInterval,
     locale,
     priceAxisFontSize = TRADING_VIEW_NATIVE_AXIS_FONT_SIZE,
     priceAxisTickCount,
+    marketDetailLayout = false,
+    holdToInspect = marketDetailLayout,
+    compactPriceLabels,
     showLegend = true,
     showPriceLegend = true,
     timeAxisFontSize = TRADING_VIEW_NATIVE_AXIS_FONT_SIZE,
     timeAxisHeight = TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT,
     timeAxisBorderWidth,
+    onChartDrawn,
     onChartWidthChange,
     onSubIndicatorSettingsPress,
     onViewportRequestApplied,
     onVisiblePointRangeChange,
     candleLabels,
     points,
+    zeroVolumeIsMissing,
     subIndicatorPanes: inputSubIndicatorPanes = EMPTY_SUB_INDICATOR_PANES,
     testID,
     viewportRequest,
@@ -274,6 +291,8 @@ export const TradingViewNativeChart = memo(
           hasVolume,
           indicatorSeries,
           initialRightOffset,
+          initialZoomScale,
+          defaultPriceRangeScale,
           points,
           subIndicatorPanes,
         }),
@@ -326,6 +345,7 @@ export const TradingViewNativeChart = memo(
       subIndicatorPanes,
       storageKey: drawingStorageKey,
       loadHistory: loadDrawingHistory,
+      restoreColor: restoreDrawingColor,
       candleIntervalSeconds,
       priceDecimalPlaces,
       chartRuntime,
@@ -390,6 +410,18 @@ export const TradingViewNativeChart = memo(
         onInteractionChange?.(false);
       };
     }, [onInteractionChange]);
+    useAnimatedReaction(
+      () => chartRuntime.value.crosshair.visible,
+      (visible, previous) => {
+        if (onCrosshairVisibleChange && visible !== (previous ?? false))
+          scheduleOnRN(onCrosshairVisibleChange, visible);
+      },
+      [chartRuntime, onCrosshairVisibleChange],
+    );
+    useEffect(
+      () => () => onCrosshairVisibleChange?.(false),
+      [onCrosshairVisibleChange],
+    );
     useEffect(() => {
       reportInteraction(
         'drawingTool',
@@ -415,14 +447,21 @@ export const TradingViewNativeChart = memo(
     });
     const theme = useTheme();
     const themeName = useThemeName();
+    const indicatorTypeface = useChartTypeface();
+    const pixelRatio = PixelRatio.get();
+    // At the canvas edge, let the measured native view own both borders.
+    const frameBottomTimeAxis = !subIndicatorPanes.some(
+      (pane) => pane.isVisible,
+    );
     const priceAxisTypeface = useTypeface(PRICE_AXIS_FONT_URI ?? null);
     const watermarkSvg = useOneKeyWatermarkSvg();
     const background = chartSettings.background.colors[0];
     const grid = chartSettings.grid.horizontalColor;
-    const timeAxisBorder = extendTimeAxisBorderToCanvasEdge
-      ? theme.border.val
-      : undefined;
+    const timeAxisBorder = theme.border.val;
     const axisText = theme.textSubdued.val;
+    const badgeBackground = theme.bgStrong.val;
+    const dexBackground = theme.bgInfo.val;
+    const dexText = theme.textInfo.val;
     const line = theme.text.val;
     const downColor = chartSettings.candles.body.downColor;
     const upColor = chartSettings.candles.body.upColor;
@@ -432,6 +471,9 @@ export const TradingViewNativeChart = memo(
       () => ({
         colors: {
           axisText,
+          badgeBackground,
+          dexBackground,
+          dexText,
           background,
           down: downColor,
           grid,
@@ -443,6 +485,9 @@ export const TradingViewNativeChart = memo(
       }),
       [
         axisText,
+        badgeBackground,
+        dexBackground,
+        dexText,
         background,
         downColor,
         grid,
@@ -539,7 +584,11 @@ export const TradingViewNativeChart = memo(
           fontFamily: SYSTEM_FONT_FAMILY,
           legendFont,
           priceAxisTypeface,
+          tabularFigures: true,
           priceAxisFontSize,
+          timeAxisFont: indicatorTypeface
+            ? Skia.Font(indicatorTypeface, timeAxisFontSize)
+            : undefined,
           timeAxisFontSize,
           timeAxisBorderWidth,
           tradingLineLabelFont,
@@ -548,6 +597,7 @@ export const TradingViewNativeChart = memo(
       },
       [scenePalette],
       [
+        indicatorTypeface,
         legendFont,
         priceAxisTypeface,
         priceAxisFontSize,
@@ -581,7 +631,10 @@ export const TradingViewNativeChart = memo(
           'worklet';
 
           return getTradingViewNativeSkiaPriceAxisLabelWidth(
-            label,
+            resources.value.tabularFigures &&
+              resources.value.legendSubscriptFont
+              ? getInterTabularFigures(label)
+              : label,
             measuredPriceAxisFont,
             priceAxisDigitMetrics.value,
           );
@@ -687,6 +740,9 @@ export const TradingViewNativeChart = memo(
           chartSettings: runtime.chartSettings,
           chartType: runtime.chartType,
           crosshair: runtime.crosshair,
+          timeAxisAboveIndicators: true,
+          drawTimeAxisBorders: !frameBottomTimeAxis,
+          pixelRatio,
           extendTimeAxisBorderToCanvasEdge,
           currentPriceLabel: runtime.currentPriceLabel,
           priceAxisDecimalPlaces,
@@ -704,6 +760,8 @@ export const TradingViewNativeChart = memo(
           priceRangeScale: runtime.priceRangeScale,
           priceScaleMode: runtime.priceScaleMode,
           resources: resources.value,
+          marketDetailLayout,
+          compactPriceLabels,
           showLegend,
           showPriceLegend,
           subIndicatorPanes: applyTradingViewNativeSubIndicatorPriceScales(
@@ -715,6 +773,7 @@ export const TradingViewNativeChart = memo(
           viewport: runtime.viewport,
           watermarkOpacity: scenePalette.value.watermarkOpacity,
           width: runtime.size.width,
+          zeroVolumeIsMissing,
         });
       },
       [
@@ -733,17 +792,22 @@ export const TradingViewNativeChart = memo(
         priceDecimalPlaces,
         enableDrawings,
         drawingText,
+        frameBottomTimeAxis,
+        pixelRatio,
         extendTimeAxisBorderToCanvasEdge,
         isMobileLayout,
         priceAxisFontSize,
         priceAxisTickCount,
         priceAxisWidth,
         resources,
+        marketDetailLayout,
+        compactPriceLabels,
         scenePalette,
         showLegend,
         showPriceLegend,
         timeAxisFontSize,
         timeAxisHeight,
+        zeroVolumeIsMissing,
       ],
       onSkiaError,
     );
@@ -777,6 +841,20 @@ export const TradingViewNativeChart = memo(
       [onChartReady],
     );
 
+    useAnimatedReaction(
+      () =>
+        Boolean(onChartDrawn) &&
+        canvasSize.value.width > 0 &&
+        canvasSize.value.height > 0 &&
+        chartRuntime.value.points.length > 0,
+      (isDrawn, wasDrawn) => {
+        if (!onChartDrawn || !isDrawn || wasDrawn) return;
+        // Skia submits the picture before the next frame.
+        requestAnimationFrame(() => scheduleOnRN(onChartDrawn, Date.now()));
+      },
+      [onChartDrawn],
+    );
+
     const handleChartWidthChange = useCallback((nextChartWidth: number) => {
       setChartWidth((currentChartWidth) =>
         currentChartWidth === nextChartWidth
@@ -786,8 +864,14 @@ export const TradingViewNativeChart = memo(
     }, []);
 
     const handleVisiblePointRangeChange = useCallback(
-      (startIndex: number, endIndex: number, followsLive: boolean) => {
+      (
+        startIndex: number,
+        endIndex: number,
+        followsLive: boolean,
+        centerIndex: number,
+      ) => {
         onVisiblePointRangeChange?.({
+          centerIndex,
           endIndex,
           followsLive,
           startIndex,
@@ -871,13 +955,15 @@ export const TradingViewNativeChart = memo(
           (current.chartWidth !== previous?.chartWidth ||
             current.followsLive !== previous?.followsLive ||
             current.startIndex !== previous?.startIndex ||
-            current.endIndex !== previous?.endIndex)
+            current.endIndex !== previous?.endIndex ||
+            current.centerIndex !== previous?.centerIndex)
         ) {
           scheduleOnRN(
             handleVisiblePointRangeChange,
             current.startIndex,
             current.endIndex,
             current.followsLive,
+            current.centerIndex,
           );
         }
       },
@@ -988,6 +1074,13 @@ export const TradingViewNativeChart = memo(
       if (
         previousPictureInput.candleIntervalSeconds !== candleIntervalSeconds
       ) {
+        // Pass plain chart data in one string. Worklets otherwise clones each
+        // candle and indicator value individually on the JS thread.
+        const history = JSON.stringify({
+          points,
+          indicatorSeries,
+          subIndicatorPanes,
+        });
         const freshRuntime = createTradingViewNativeChartRuntime({
           candleIntervalSeconds,
           candleTimeMode,
@@ -996,10 +1089,10 @@ export const TradingViewNativeChart = memo(
           chartType,
           currentPriceLabel,
           hasVolume,
-          indicatorSeries,
+          indicatorSeries: [],
           initialRightOffset,
-          points,
-          subIndicatorPanes,
+          points: [],
+          subIndicatorPanes: [],
         });
         scheduleOnUI(() => {
           'worklet';
@@ -1011,7 +1104,7 @@ export const TradingViewNativeChart = memo(
             return;
           }
           const sizedRuntime = resizeTradingViewNativeChartRuntime(
-            freshRuntime,
+            { ...freshRuntime, ...(JSON.parse(history) as IChartHistory) },
             chartRuntime.value.size,
             priceAxisWidth.value,
           );
@@ -1021,12 +1114,21 @@ export const TradingViewNativeChart = memo(
         });
         return;
       }
-      const replacementPoints = shouldReplaceAllPoints ? points : null;
-      const replacementIndicatorSeries = shouldReplaceAllIndicatorSeries
-        ? indicatorSeries
-        : null;
-      const replacementSubIndicatorPanes =
-        subIndicatorPanesUpdate.replacementPanes;
+      // Keep live ticks incremental. A history backfill or a settings change
+      // only needs to transfer the series being replaced.
+      const replacement =
+        shouldReplaceAllPoints ||
+        shouldReplaceAllIndicatorSeries ||
+        subIndicatorPanesUpdate.replacementPanes
+          ? JSON.stringify({
+              points: shouldReplaceAllPoints ? points : undefined,
+              indicatorSeries: shouldReplaceAllIndicatorSeries
+                ? indicatorSeries
+                : undefined,
+              subIndicatorPanes:
+                subIndicatorPanesUpdate.replacementPanes ?? undefined,
+            })
+          : undefined;
       const latestSubIndicatorPaneValues =
         subIndicatorPanesUpdate.latestPaneValues;
       const latestPoint = points[points.length - 1] ?? null;
@@ -1039,11 +1141,14 @@ export const TradingViewNativeChart = memo(
         'worklet';
 
         const runtime = chartRuntime.value;
+        const history = replacement
+          ? (JSON.parse(replacement) as Partial<IChartHistory>)
+          : undefined;
         const nextPoints =
-          replacementPoints ??
+          history?.points ??
           (latestPoint ? [...runtime.points.slice(0, -1), latestPoint] : []);
         const nextIndicatorSeries =
-          replacementIndicatorSeries ??
+          history?.indicatorSeries ??
           runtime.indicatorSeries.map((series, index) => {
             const latestValue = latestIndicatorSeriesValues[index];
             if (!latestValue || latestValue.key !== series.key) {
@@ -1057,7 +1162,7 @@ export const TradingViewNativeChart = memo(
             };
           });
         const nextSubIndicatorPanes =
-          replacementSubIndicatorPanes ??
+          history?.subIndicatorPanes ??
           applyTradingViewNativeSubIndicatorLatestPaneValues({
             hasLatestPoint: Boolean(latestPoint),
             latestPaneValues: latestSubIndicatorPaneValues,
@@ -1263,6 +1368,7 @@ export const TradingViewNativeChart = memo(
     const {
       activePaneId: priceScalePaneId,
       controlsBottomInset: priceScaleControlsBottomInset,
+      mainPriceAxisLayout,
       handleAutoScalePress: handlePriceScaleAutoPress,
       handleLogScalePress: handlePriceScaleLogPress,
       handleMainPriceScaleReset,
@@ -1277,6 +1383,8 @@ export const TradingViewNativeChart = memo(
       resetGesture: priceAxisResetGesture,
       scaleGesture: priceAxisScaleGesture,
     } = useTradingViewNativePriceScale({
+      floatingPriceAxis: compactPriceLabels ?? marketDetailLayout,
+      defaultPriceRangeScale,
       chartRuntime,
       chartSize,
       chartWidth,
@@ -1338,11 +1446,13 @@ export const TradingViewNativeChart = memo(
     );
 
     const chartGestures = useTradingViewNativeChartGestures({
+      holdToInspect,
       prioritizePageScroll,
       chartRuntime,
       decayOffset,
       isClickInteractionEnabled: chartSettings.options.clickInteraction,
       isCrosshairEnabled: chartSettings.options.crossLine,
+      isVibrationEnabled: chartSettings.options.vibration,
       onChartDragStart: handleNavigationChartDragStart,
       onInteractionChange: onInteractionChange
         ? handleGestureInteraction
@@ -1433,6 +1543,19 @@ export const TradingViewNativeChart = memo(
               <Picture picture={picture} />
             </Canvas>
           </GestureDetector>
+          {frameBottomTimeAxis && pointCount > 0 ? (
+            <Stack
+              pointerEvents="none"
+              position="absolute"
+              bottom={0}
+              left={0}
+              right={0}
+              height={timeAxisHeight}
+              borderColor="$border"
+              borderTopWidth={1 / pixelRatio}
+              borderBottomWidth={1 / pixelRatio}
+            />
+          ) : null}
           {showNavigationControls && chartWidth > 0 && pointCount > 0 ? (
             <TradingViewNativeNavigationControls
               backgroundColor={background}
@@ -1440,12 +1563,13 @@ export const TradingViewNativeChart = memo(
               isResetVisible={isNavigationResetVisible}
               isVisible={isNavigationVisible}
               onAction={handleNavigationAction}
-              timeAxisHeight={timeAxisHeight}
+              timeAxisHeight={mainPriceAxisLayout.bottomInset}
               testID={testID}
             />
           ) : null}
           {chartSettings.options.yAxis && priceAxisControlWidth > 0 ? (
             <TradingViewNativePriceScaleControls
+              compact={marketDetailLayout || compactPriceLabels}
               backgroundColor={background}
               isAutoScale={isPriceScaleAuto}
               isLogScaleAvailable={isActiveLogScaleAvailable}

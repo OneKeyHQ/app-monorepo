@@ -6,6 +6,7 @@ import type {
   ISwapReviewReady,
 } from '@onekeyhq/shared/types/swap/reviewAnalytics';
 import {
+  ESwapQuoteSource,
   ESwapSource,
   type ISwapTxInfo,
 } from '@onekeyhq/shared/types/swap/types';
@@ -213,6 +214,21 @@ describe('swap review analytics lifecycle', () => {
         expect.objectContaining({ swapSource: ESwapSource.MARKET }),
       );
     }
+  });
+
+  it('excludes dialog mount and body render from the time spent on a tip', () => {
+    const { session, logger, at } = createHarness();
+    at(120);
+    session.tipShown();
+    at(500);
+    session.tipShown();
+    at(5120);
+    session.tipContinued();
+    at(5150);
+    session.open({ ...openParams, swapType: 'TWAP' });
+    expect(logger.swapReviewOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ openDelayMs: 5150, tipWaitMs: 5000 }),
+    );
   });
 
   it('omits the trade entry when the review has no source', () => {
@@ -442,6 +458,31 @@ describe('swap review API correlation', () => {
     mockEstimateFee.mockClear();
     mockSendTx.mockClear();
   });
+
+  it.each(['estimateFee', 'sendTx'] as const)(
+    'does not report shared %s events for Dust Sweep',
+    async (event) => {
+      const sweepInfo = {
+        ...swapInfo,
+        quoteSource: ESwapQuoteSource.SWEEP,
+        reviewAnalyticsContext: undefined,
+      };
+      const response = { txId: 'tx-1' };
+      const failure = new Error('Request failed');
+
+      await expect(
+        trackSwapReviewApi(event, sweepInfo, async () => response),
+      ).resolves.toBe(response);
+      await expect(
+        trackSwapReviewApi(event, sweepInfo, async () => {
+          throw failure;
+        }),
+      ).rejects.toBe(failure);
+
+      expect(mockEstimateFee).not.toHaveBeenCalled();
+      expect(mockSendTx).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     [

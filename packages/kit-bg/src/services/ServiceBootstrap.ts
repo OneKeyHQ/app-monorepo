@@ -188,7 +188,7 @@ class ServiceBootstrap extends ServiceBase {
     const runtimeProfile = await travelModeManager.getRuntimeProfile();
     if (
       runtimeProfile.kind !== 'travel-mode' &&
-      (await this.backgroundApi.serviceApp?.resumeInterruptedAppReset?.())
+      (await this.backgroundApi.serviceApp?.waitForAppResetDecision?.())
     ) {
       this.resumingAppReset = true;
       return;

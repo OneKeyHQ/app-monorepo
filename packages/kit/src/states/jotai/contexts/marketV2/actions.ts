@@ -1,5 +1,6 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
+import { createStore } from 'jotai';
 import { cloneDeep } from 'lodash';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -27,8 +28,10 @@ import { ERookieTaskType } from '@onekeyhq/shared/types/rookieGuide';
 
 import {
   contextAtomMethod,
+  detailAtomMethod,
   isNativeAtom,
   marketPerpsResolutionAtom,
+  marketV2StorageReadyAtom,
   marketWatchListV2Atom,
   marketWatchListV2RefreshRequestIdAtom,
   networkIdAtom,
@@ -55,6 +58,31 @@ export const homeResettingFlags: Record<string, number> = {};
 
 const uniqByFn = getMarketWatchlistKey;
 
+function isSameWatchListV2(
+  prev: IMarketWatchListItemV2[] | undefined,
+  next: IMarketWatchListItemV2[],
+): boolean {
+  if (!prev || prev.length !== next.length) {
+    return false;
+  }
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.chainId !== b.chainId ||
+      a.contractAddress !== b.contractAddress ||
+      a.assetId !== b.assetId ||
+      a.stockId !== b.stockId ||
+      a.perpsCoin !== b.perpsCoin ||
+      a.isNative !== b.isNative ||
+      a.sortIndex !== b.sortIndex
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 let watchQueue: Promise<unknown> = Promise.resolve();
 const watchOps = new Map<string, [boolean, Promise<unknown>]>();
 
@@ -75,20 +103,20 @@ async function waitOp(key: string, add: boolean) {
 
 class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
   // Token Detail Actions
-  setTokenDetail = contextAtomMethod(
+  setTokenDetail = detailAtomMethod(
     (_, set, payload: IMarketTokenDetail | undefined) => {
       set(tokenDetailAtom(), payload);
     },
   );
 
-  setTokenDetailLoading = contextAtomMethod((get, set, payload: boolean) => {
+  setTokenDetailLoading = detailAtomMethod((get, set, payload: boolean) => {
     if (!payload) {
       set(tokenDetailRequestIdAtom(), get(tokenDetailRequestIdAtom()) + 1);
     }
     set(tokenDetailLoadingAtom(), payload);
   });
 
-  setTokenDetailPreview = contextAtomMethod(
+  setTokenDetailPreview = detailAtomMethod(
     (_, set, payload: IMarketTokenDetailPreview | undefined) => {
       set(tokenDetailPreviewAtom(), payload);
       if (!payload) {
@@ -100,7 +128,7 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
     },
   );
 
-  prepareTokenDetailPreview = contextAtomMethod(
+  prepareTokenDetailPreview = detailAtomMethod(
     (
       get,
       set,
@@ -184,35 +212,35 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
     },
   );
 
-  clearTokenDetailPreview = contextAtomMethod((_, set) => {
+  clearTokenDetailPreview = detailAtomMethod((_, set) => {
     set(tokenDetailPreviewAtom(), undefined);
   });
 
-  setTokenAddress = contextAtomMethod((_, set, payload: string) => {
+  setTokenAddress = detailAtomMethod((_, set, payload: string) => {
     set(tokenAddressAtom(), payload);
   });
 
-  setNetworkId = contextAtomMethod((_, set, payload: string) => {
+  setNetworkId = detailAtomMethod((_, set, payload: string) => {
     set(networkIdAtom(), payload);
   });
 
-  setIsNative = contextAtomMethod((_, set, payload: boolean) => {
+  setIsNative = detailAtomMethod((_, set, payload: boolean) => {
     set(isNativeAtom(), payload);
   });
 
-  setTokenDetailWebsocket = contextAtomMethod(
+  setTokenDetailWebsocket = detailAtomMethod(
     (_, set, payload: IMarketTokenDetailWebsocket | undefined) => {
       set(tokenDetailWebsocketAtom(), payload);
     },
   );
 
-  setPerpsInfo = contextAtomMethod(
+  setPerpsInfo = detailAtomMethod(
     (_, set, payload: IMarketPerpsInfo | undefined) => {
       set(perpsInfoAtom(), payload);
     },
   );
 
-  clearTokenDetail = contextAtomMethod((get, set) => {
+  clearTokenDetail = detailAtomMethod((get, set) => {
     set(tokenDetailRequestIdAtom(), get(tokenDetailRequestIdAtom()) + 1);
     set(tokenDetailAtom(), undefined);
     set(tokenDetailPreviewAtom(), undefined);
@@ -224,7 +252,7 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
     set(perpsInfoAtom(), undefined);
   });
 
-  prepareStockTokenDetail = contextAtomMethod(
+  prepareStockTokenDetail = detailAtomMethod(
     (
       get,
       set,
@@ -278,7 +306,7 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
 
   // Fill an empty detail from the last response for this token so a revisit
   // renders real values on its first frame; the initial request replaces it.
-  seedTokenDetailFromCache = contextAtomMethod(
+  seedTokenDetailFromCache = detailAtomMethod(
     (
       get,
       set,
@@ -335,7 +363,7 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
     },
   );
 
-  applyChartPriceUpdate = contextAtomMethod(
+  applyChartPriceUpdate = detailAtomMethod(
     (
       get,
       set,
@@ -388,7 +416,7 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
     },
   );
 
-  changeActiveToken = contextAtomMethod(
+  changeActiveToken = detailAtomMethod(
     async (
       get,
       set,
@@ -527,7 +555,7 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
     });
   });
 
-  fetchTokenDetail = contextAtomMethod(
+  fetchTokenDetail = detailAtomMethod(
     async (
       get,
       set,
@@ -722,7 +750,12 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
 
   // Existing WatchList Actions
   flushWatchListV2Atom = contextAtomMethod(
-    (_, set, payload: IMarketWatchListItemV2[]) => {
+    (get, set, payload: IMarketWatchListItemV2[]) => {
+      // Avoid emitting a fresh empty/identical snapshot on focus refreshes;
+      // new array references bypass watchlist hook focus throttling and re-trigger loading.
+      if (isSameWatchListV2(get(marketWatchListV2Atom()).data, payload)) {
+        return;
+      }
       const result = { data: payload };
       set(marketWatchListV2Atom(), result);
     },
@@ -750,7 +783,10 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
     ) {
       return;
     }
-    return this.flushWatchListV2Atom.call(set, data.data);
+    this.flushWatchListV2Atom.call(set, data.data);
+    if (!get(marketV2StorageReadyAtom())) {
+      set(marketV2StorageReadyAtom(), true);
+    }
   });
 
   isInWatchListV2 = contextAtomMethod(
@@ -1108,6 +1144,27 @@ export function useWatchListV2Actions() {
     addPerpsIntoWatchListV2,
     removePerpsFromWatchListV2,
   });
+}
+
+export function useRefreshWatchListV2OnEvents(
+  actions: ReturnType<typeof useWatchListV2Actions>,
+) {
+  useEffect(() => {
+    const refresh = () => actions.current.refreshWatchListV2();
+    appEventBus.on(EAppEventBusNames.RefreshMarketWatchList, refresh);
+    appEventBus.on(EAppEventBusNames.MarketWatchListV2Changed, refresh);
+    return () => {
+      appEventBus.off(EAppEventBusNames.RefreshMarketWatchList, refresh);
+      appEventBus.off(EAppEventBusNames.MarketWatchListV2Changed, refresh);
+    };
+  }, [actions]);
+}
+
+// The state of one token page, which starts from the preview its opener left.
+export function createTokenDetailStore(preview?: IMarketTokenDetailPreview) {
+  const store = createStore();
+  store.set(createActions().setTokenDetailPreview.atom(), preview);
+  return store;
 }
 
 export function useTokenDetailActions() {

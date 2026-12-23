@@ -81,8 +81,8 @@ import keylessCloudSyncUtils from '../ServicePrimeCloudSync/keylessCloudSyncUtil
 import {
   PUBLIC_ACCOUNT_SNAPSHOT_PREFIX,
   PublicAccountSnapshotUnsupportedError,
-  normalizePublicAccountSnapshotRecord,
 } from '../ServicePrimeCloudSync/publicAccountSnapshot';
+import { parseAccountSnapshotOrV4Record } from '../ServicePrimeCloudSync/walletAccountsV4';
 
 import {
   logHardwareCloudSyncDiagnostic,
@@ -3137,7 +3137,7 @@ class ServiceKeylessCloudSync extends ServiceBase {
           payload.accountId.startsWith(PUBLIC_ACCOUNT_SNAPSHOT_PREFIX)
         ) {
           try {
-            normalizePublicAccountSnapshotRecord(rawDataJson);
+            parseAccountSnapshotOrV4Record(rawDataJson);
           } catch {
             throw new PublicAccountSnapshotUnsupportedError();
           }

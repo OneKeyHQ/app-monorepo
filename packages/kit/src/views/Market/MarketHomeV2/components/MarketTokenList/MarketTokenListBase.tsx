@@ -1054,9 +1054,7 @@ function MarketTokenListBase({
         stickyHeader
         showHeader={showTableHeader ? !useDesktopPortal : false}
         scrollEnabled={!webTabIntegrated}
-        draggable={draggable}
         tabIntegrated={tabIntegrated}
-        onDragEnd={onDragEnd}
         columns={marketTokenColumns}
         headerRowProps={md ? undefined : { height: 36 }}
         onEndReached={webTabIntegrated ? undefined : handleEndReached}

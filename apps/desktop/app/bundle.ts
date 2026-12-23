@@ -21,6 +21,8 @@ import {
   setNativeVersion,
 } from './libs/store';
 
+import type { IVerifiedFileCache } from './libs/verifiedFileCache';
+
 export const readMetadataFileSha256 = async (
   signature: string,
   expected?: { appVersion?: string; bundleVersion?: string },
@@ -200,7 +202,8 @@ export const verifySha256 = (filePath: string, sha256: string) => {
     stampSHA256Failure('EMPTY_PATH');
     return false;
   }
-  if (!sha256) {
+  const normalizedExpected = (sha256 ?? '').trim().toLowerCase();
+  if (!normalizedExpected) {
     stampSHA256Failure('EMPTY_EXPECTED_HASH');
     return false;
   }
@@ -216,8 +219,13 @@ export const verifySha256 = (filePath: string, sha256: string) => {
   if (!fileSha256) {
     return false;
   }
-  logger.info('bundle-download-verifySha256', sha256, fileSha256);
-  if (fileSha256 !== sha256) {
+  logger.info('bundle-download-verifySha256', normalizedExpected, fileSha256);
+  const actualBuf = Buffer.from(fileSha256, 'utf8');
+  const expectedBuf = Buffer.from(normalizedExpected, 'utf8');
+  if (
+    actualBuf.length !== expectedBuf.length ||
+    !crypto.timingSafeEqual(actualBuf, expectedBuf)
+  ) {
     stampSHA256Failure('MISMATCH');
     return false;
   }
@@ -347,9 +355,18 @@ export const readVerifiedFileSha512 = (
   sha512: string,
 ): Buffer | undefined => {
   try {
+    const normalizedExpected = (sha512 ?? '').trim().toLowerCase();
+    if (!normalizedExpected) {
+      return undefined;
+    }
     const file = readRegularFileBuffer(filePath);
     const hash = crypto.createHash('sha512').update(file).digest('hex');
-    return hash === sha512 ? file : undefined;
+    const actualBuf = Buffer.from(hash, 'utf8');
+    const expectedBuf = Buffer.from(normalizedExpected, 'utf8');
+    return actualBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(actualBuf, expectedBuf)
+      ? file
+      : undefined;
   } catch {
     return undefined;
   }
@@ -672,11 +689,15 @@ export const readVerifiedBundleFile = ({
   metadata,
   driveLetter,
   url,
+  verifiedCache,
 }: {
   bundleDirPath: string;
   metadata: Record<string, string>;
   driveLetter: string;
   url: string;
+  // When provided, a previously verified buffer for the same path + sha512 is
+  // served without re-reading/re-hashing, and a fresh verification is stored.
+  verifiedCache?: IVerifiedFileCache;
 }): { filePath: string; buffer: Buffer } => {
   if (!bundleDirPath) {
     throw new OneKeyLocalError('Bundle directory path not found');
@@ -715,6 +736,10 @@ export const readVerifiedBundleFile = ({
       `File ${url}, sha512 not found in metadata.json`,
     );
   }
+  const cachedBuffer = verifiedCache?.get(filePath, sha512);
+  if (cachedBuffer) {
+    return { filePath, buffer: cachedBuffer };
+  }
   const buffer = readVerifiedFileSha512(filePath, sha512);
   if (!buffer) {
     logger.info(
@@ -724,6 +749,7 @@ export const readVerifiedBundleFile = ({
     unmatchedFileDialog();
     throw new OneKeyLocalError(`File ${url} sha512 mismatch`);
   }
+  verifiedCache?.set(filePath, sha512, buffer);
   return { filePath, buffer };
 };
 

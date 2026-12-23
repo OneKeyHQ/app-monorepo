@@ -1,4 +1,4 @@
-import { StackActions } from '@react-navigation/native';
+import { CommonActions, StackActions } from '@react-navigation/native';
 
 import { Toast, rootNavigationRef } from '@onekeyhq/components';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
@@ -25,7 +25,10 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
-import { EModalMarketRoutes } from '../../../views/Market/router/types';
+import {
+  EModalMarketRoutes,
+  type IModalMarketParamList,
+} from '../../../views/Market/router/types';
 import { prepareMarketDetailTabBarTransition } from '../../../views/Market/utils/marketDetailNavigation';
 import { markMarketHomeDeeplinkEntry } from '../../../views/Market/utils/marketHomeEntryNavigation';
 
@@ -41,6 +44,43 @@ type IWidgetDestination =
   | { kind: 'detail'; detail: IWidgetDetail }
   | { kind: 'stock'; stockId: string }
   | { kind: 'home' };
+
+type IWidgetEditorParams =
+  IModalMarketParamList[EModalMarketRoutes.MarketWidgetEditor];
+
+function updateFocusedWidgetEditor(params: IWidgetEditorParams) {
+  const root = rootNavigationRef.current;
+  const rootState = root?.getRootState();
+  const modal = rootState?.routes[rootState.index];
+  if (!root || modal?.name !== ERootRoutes.Modal) return false;
+
+  const modalStack = modal.state;
+  const market = modalStack?.routes[modalStack.index ?? 0];
+  const editorStack = market?.state;
+  const editor = editorStack?.routes[editorStack.index ?? 0];
+  if (
+    market?.name !== EModalRoutes.MarketModal ||
+    !editorStack?.key ||
+    !editor?.key ||
+    editor.name !== EModalMarketRoutes.MarketWidgetEditor
+  ) {
+    return false;
+  }
+
+  const current = editor.params as IWidgetEditorParams | undefined;
+  if (
+    current?.profileId !== params.profileId ||
+    current?.kind !== params.kind
+  ) {
+    // The editor form is keyed by its widget binding, so this starts a fresh session.
+    root.dispatch({
+      ...CommonActions.replaceParams(params),
+      source: editor.key,
+      target: editorStack.key,
+    });
+  }
+  return true;
+}
 
 function dismissAndroidMoreMenu() {
   if (!platformEnv.isNativeAndroid) return;
@@ -169,13 +209,16 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
         destination.widgetKind ||
         destination.editorSession
       ) {
+        const params: IWidgetEditorParams = {
+          profileId: destination.profileId,
+          kind: destination.widgetKind,
+          editorSession: destination.editorSession,
+        };
+        if (platformEnv.isNativeIOS && updateFocusedWidgetEditor(params))
+          return;
         navigation?.pushModal(EModalRoutes.MarketModal, {
           screen: EModalMarketRoutes.MarketWidgetEditor,
-          params: {
-            profileId: destination.profileId,
-            kind: destination.widgetKind,
-            editorSession: destination.editorSession,
-          },
+          params,
         });
       } else {
         navigation?.pushModal(EModalRoutes.MarketModal, {

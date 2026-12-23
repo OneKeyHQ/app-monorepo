@@ -19,8 +19,16 @@ import {
 } from '@onekeyhq/shared/types/tx';
 
 import {
+  type EParseTxComponentRole,
   EParseTxComponentType,
   ETransferDirection,
+  type IDisplayComponent,
+  type IDisplayComponentAddress,
+  type IDisplayComponentApprove,
+  type IDisplayComponentDefault,
+  type IDisplayComponentInternalAssets,
+  type IDisplayComponentNetwork,
+  type IDisplayComponentToken,
 } from '../../types/signatureConfirm';
 import { EEarnLabels, type IStakingInfo } from '../../types/staking';
 import { ETranslations } from '../locale';
@@ -28,15 +36,6 @@ import { appLocale } from '../locale/appLocale';
 
 import tokenRebaseUtils from './tokenRebaseUtils';
 
-import type {
-  IDisplayComponent,
-  IDisplayComponentAddress,
-  IDisplayComponentApprove,
-  IDisplayComponentDefault,
-  IDisplayComponentInternalAssets,
-  IDisplayComponentNetwork,
-  IDisplayComponentToken,
-} from '../../types/signatureConfirm';
 import type { ISwapTxInfo } from '../../types/swap/types';
 
 export function buildTxActionDirection({
@@ -444,13 +443,16 @@ export function convertAddressToSignatureConfirmAddress({
   address,
   label,
   showAccountName,
+  role,
 }: {
   address: string;
   label?: string;
   showAccountName?: boolean;
+  role?: EParseTxComponentRole;
 }): IDisplayComponentAddress {
   return {
     type: EParseTxComponentType.Address,
+    ...(role ? { role } : undefined),
     label:
       label ??
       appLocale.intl.formatMessage({
@@ -514,11 +516,13 @@ function convertAssetTransferActionToSignatureConfirmComponent({
       icon: send.icon,
       symbol: send.symbol,
       amount: '',
-      amountParsed: send.amount,
+      amountParsed: send.selfTransferDisplayAmount ?? send.amount,
       networkId: send.networkId,
       isNFT: send.isNFT,
       NFTType: send.NFTType,
       transferDirection: ETransferDirection.Out,
+      tokenIdOnNetwork: send.tokenIdOnNetwork,
+      isNative: send.isNative,
     };
 
     components.push(assetsComponent);
@@ -545,6 +549,8 @@ function convertAssetTransferActionToSignatureConfirmComponent({
       isNFT: receive.isNFT,
       NFTType: receive.NFTType,
       transferDirection: ETransferDirection.In,
+      tokenIdOnNetwork: receive.tokenIdOnNetwork,
+      isNative: receive.isNative,
     };
 
     components.push(assetsComponent);

@@ -57,7 +57,10 @@ import {
 } from '@onekeyhq/shared/src/consts/appMenuConsts';
 import { DESKTOP_WEBVIEW_OVERLAY_PARTITION } from '@onekeyhq/shared/src/consts/desktopWebviewPartitions';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { makeIpcSafeError } from '@onekeyhq/shared/src/errors/utils/electronIpcError';
+import {
+  DESKTOP_API_UNTRUSTED_SENDER_MESSAGE,
+  makeIpcSafeError,
+} from '@onekeyhq/shared/src/errors/utils/electronIpcError';
 import { sanitizeTrezorThpModuleLogData } from '@onekeyhq/shared/src/hardware/trezorThpLogRedact';
 import { resolveDesktopCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
@@ -72,7 +75,7 @@ import {
   readVerifiedFileSha512,
   verifyBundleDirectoryStructure,
 } from './bundle';
-import { ipcMessageKeys } from './config';
+import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
 import { ElectronTranslations, i18nText, initLocale } from './i18n';
 import { createBeforeQuitHandler } from './libs/appQuitHandlers';
 import {
@@ -106,6 +109,11 @@ import {
   isDesktopApiMethodAllowed,
 } from './libs/desktopApiModuleAllowlist';
 import { createFetchStreamRelay } from './libs/fetchStreamRelay';
+import {
+  getFloatingChartWindowOptions,
+  isFloatingChartWindowRequest,
+  setupFloatingChartWindow,
+} from './libs/floatingChartWindow';
 import {
   createMainWindowClosedHandler,
   createSafelyBrowserWindowGetter,
@@ -147,6 +155,10 @@ import { registerShortcuts, unregisterShortcuts } from './libs/shortcuts';
 import { createSoftRestartRenderer } from './libs/softRestart';
 import * as store from './libs/store';
 import { getBackgroundColor } from './libs/utils';
+import {
+  createVerifiedFileCache,
+  isRangeRequest,
+} from './libs/verifiedFileCache';
 import {
   isWcPayEmbedUrl,
   stripFrameBlockingHeaders,
@@ -357,6 +369,93 @@ const toggleFocusedWebViewDevTools = () => {
   target.toggleDevTools();
 };
 
+function getWalletShellWindow(): BrowserWindow | undefined {
+  const window =
+    globalThis.$desktopMainAppFunctions?.getSafelyBrowserWindow?.();
+  return window === getMainWindow() ? window : undefined;
+}
+
+function getFocusedWalletShellContents(window: BrowserWindow) {
+  if (window === getWalletShellWindow() && window.isFocused()) {
+    const contents = window.webContents;
+    if (!contents.isDevToolsFocused()) return contents;
+  }
+}
+
+function sendShellSelectAll(window: BrowserWindow, fromContextMenu: boolean) {
+  const contents = getFocusedWalletShellContents(window);
+  if (!contents) return;
+
+  const frame = contents.mainFrame;
+  if (
+    globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
+      contents.id,
+      frame,
+      frame,
+    )
+  ) {
+    frame.send(ipcMessageKeys.EDIT_SELECT_ALL, fromContextMenu);
+  }
+}
+
+function selectAllInFocusedChildFrame(
+  window: BrowserWindow,
+  contextMenuFrame?: Electron.WebFrameMain,
+) {
+  const contents = getFocusedWalletShellContents(window);
+  if (!contents) return;
+
+  const frame = contents.focusedFrame;
+  if (
+    frame &&
+    !frame.detached &&
+    frame.parent &&
+    frame.top === contents.mainFrame &&
+    (!contextMenuFrame || frame === contextMenuFrame)
+  ) {
+    contents.selectAll();
+  }
+}
+
+function selectAllFromApplicationMenu(
+  _item: Electron.MenuItem,
+  invokedFromWindow: Electron.BaseWindow | undefined,
+) {
+  const walletWindow = getWalletShellWindow();
+  const window = BrowserWindow.getFocusedWindow();
+  if (
+    walletWindow === invokedFromWindow &&
+    walletWindow &&
+    window !== walletWindow
+  ) {
+    return;
+  }
+
+  if (window) {
+    const contents = window.webContents;
+    if (contents.isDevToolsFocused()) {
+      contents.devToolsWebContents?.selectAll();
+    } else if (window === walletWindow) {
+      sendShellSelectAll(window, false);
+    } else if (isMac) {
+      Menu.sendActionToFirstResponder('selectAll:');
+    } else {
+      contents.selectAll();
+    }
+  } else {
+    // Detached DevTools belonging to a webview have no focused BrowserWindow.
+    const inspected = electronWebContents
+      .getAllWebContents()
+      .find((contents) => contents.isDevToolsFocused());
+    const devTools = inspected?.devToolsWebContents;
+    if (devTools) {
+      devTools.selectAll();
+    } else if (isMac) {
+      Menu.sendActionToFirstResponder('selectAll:');
+    }
+  }
+}
+
 const initMenu = () => {
   const template = [
     {
@@ -447,8 +546,10 @@ const initMenu = () => {
           label: i18nText(ElectronTranslations.global_delete),
         },
         {
-          role: 'selectAll',
           label: i18nText(ElectronTranslations.menu_select_all),
+          accelerator: 'CmdOrCtrl+A',
+          registerAccelerator: false,
+          click: selectAllFromApplicationMenu,
         },
       ],
     },
@@ -564,7 +665,29 @@ const initMenu = () => {
     showSaveImageAs: true,
     showSearchWithGoogle: false,
     showLookUpSelection: false,
-    showSelectAll: true,
+    showSelectAll: false,
+    prepend: (actions, { frame, isEditable, editFlags }, window) => {
+      const walletWindow = getWalletShellWindow();
+      if (!walletWindow || walletWindow !== window)
+        return [actions.selectAll()];
+
+      if (frame?.parent) {
+        return [
+          {
+            ...actions.selectAll(),
+            click: () => selectAllInFocusedChildFrame(walletWindow, frame),
+          },
+        ];
+      }
+      return isEditable && editFlags.canSelectAll
+        ? [
+            {
+              ...actions.selectAll(),
+              click: () => sendShellSelectAll(walletWindow, true),
+            },
+          ]
+        : [];
+    },
     labels: {
       cut: i18nText(ElectronTranslations.menu_cut),
       copy: i18nText(ElectronTranslations.global_copy),
@@ -670,6 +793,15 @@ const { softRestartRenderer, isSoftRestarting } = createSoftRestartRenderer({
   getProcessMas: () => process.mas,
 });
 
+function setRecoveryAsMainWindow(recoveryWindow: BrowserWindow) {
+  setMainWindow(recoveryWindow);
+  recoveryWindow.once('closed', () => {
+    if (getMainWindow() === recoveryWindow) {
+      setMainWindow(null);
+    }
+  });
+}
+
 async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
   await trezorBleWindowCleanup;
   if (bleQuitStarted) return null;
@@ -705,17 +837,13 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     logger,
     appVersion: currentAppVersion,
     bootFailCount,
-    createRecoveryWindow,
+    createRecoveryWindow: () =>
+      createRecoveryWindow({ reason: 'boot-threshold' }),
   });
   bootFailCount = bootFailRecovery.bootFailCount;
   const recoveryWin = bootFailRecovery.recoveryWindow;
   if (recoveryWin) {
-    setMainWindow(recoveryWin);
-    recoveryWin.on('closed', () => {
-      if (getMainWindow() === recoveryWin) {
-        setMainWindow(null);
-      }
-    });
+    setRecoveryAsMainWindow(recoveryWin);
     return recoveryWin;
   }
 
@@ -762,6 +890,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     minHeight: isDevServer ? undefined : minHeight / ratio,
     backgroundColor: getBackgroundColor(theme),
     webPreferences: {
+      additionalArguments: [WALLET_SHELL_PRELOAD_ARGUMENT],
       spellcheck: false,
       webviewTag: true,
       // Disabling origin checks breaks Turnstile child-frame commits in
@@ -989,6 +1118,19 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
       setAppReady: (ready) => {
         isAppReady = ready;
       },
+      onReloadLimitReached: (crashedWindow) => {
+        if (getMainWindow() !== crashedWindow) return;
+        const recoveryWindow = createRecoveryWindow({
+          reason: 'renderer-crash',
+          selectedOta:
+            !isLocalUnpacked && !isDev && !isPerfCiMode && bundleIndexHtmlPath
+              ? bundleData
+              : undefined,
+        });
+        setRecoveryAsMainWindow(recoveryWindow);
+        crashedWindow.destroy();
+        showMainWindow();
+      },
     }),
   );
 
@@ -1047,9 +1189,22 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     isAppReady = true;
   });
 
-  browserWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void openExternalUrl(url);
+  browserWindow.webContents.setWindowOpenHandler((details) => {
+    if (isFloatingChartWindowRequest(details)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: getFloatingChartWindowOptions(
+          details.features,
+        ),
+      };
+    }
+    void openExternalUrl(details.url);
     return { action: 'deny' };
+  });
+  browserWindow.webContents.on('did-create-window', (childWindow, details) => {
+    if (isFloatingChartWindowRequest(details)) {
+      setupFloatingChartWindow(childWindow, browserWindow);
+    }
   });
 
   const isTrustedMainSender = (
@@ -1070,6 +1225,18 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
       return false;
     }
   };
+
+  browserWindow.webContents.ipc.on(
+    ipcMessageKeys.EDIT_SELECT_ALL_IN_CHILD_FRAME,
+    (event) => {
+      if (
+        event.sender === browserWindow.webContents &&
+        isTrustedMainSender(event)
+      ) {
+        selectAllInFocusedChildFrame(browserWindow);
+      }
+    },
+  );
 
   ipcMain.removeAllListeners(ipcMessageKeys.APP_READY);
   ipcMain.on(ipcMessageKeys.APP_READY, (event) => {
@@ -1279,9 +1446,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
           '[DESKTOP_API_CALL] Rejected call from non-main renderer',
           senderId,
         );
-        throw new OneKeyLocalError(
-          'DESKTOP_API_CALL is only allowed from the main window',
-        );
+        throw new OneKeyLocalError(DESKTOP_API_UNTRUSTED_SENDER_MESSAGE);
       }
       const { module, method, params } = payload;
       if (!allowedModules.has(module)) {
@@ -1653,8 +1818,16 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
       }
     }
     uninterceptFileProtocolIfNeeded();
+    // Media elements re-fetch their source as Range requests on every play;
+    // reuse the already read/verified bytes instead of re-reading and
+    // re-hashing the whole file per range. Scoped to this handler so a
+    // re-registration (new bundle / soft restart) starts empty.
+    const rangeRequestFileCache = createVerifiedFileCache();
     session.defaultSession.protocol.handle(PROTOCOL, (request) => {
       try {
+        const rangeCache = isRangeRequest(request)
+          ? rangeRequestFileCache
+          : undefined;
         const cleanUrl = request.url.split(/[?#]/, 1)[0];
         const isJsSdkFile = cleanUrl.indexOf('/static/js-sdk') > -1;
         const isIFrameHtml = cleanUrl.endsWith('/static/js-sdk/iframe.html');
@@ -1727,6 +1900,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
             metadata,
             driveLetter,
             url: targetUrl,
+            verifiedCache: rangeCache,
           });
           return createBufferResponse(buffer, filePath, request);
         }
@@ -1756,11 +1930,12 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
         if (!resolvedStat || !resolvedStat.isFile()) {
           return Response.error();
         }
-        return createBufferResponse(
-          fs.readFileSync(resolved),
-          resolved,
-          request,
-        );
+        let builtinBuffer = rangeCache?.get(resolved);
+        if (!builtinBuffer) {
+          builtinBuffer = fs.readFileSync(resolved);
+          rangeCache?.set(resolved, undefined, builtinBuffer);
+        }
+        return createBufferResponse(builtinBuffer, resolved, request);
       } catch (error) {
         logger.error('protocol.handle(file) error:', error);
         return Response.error();
@@ -2547,6 +2722,7 @@ function reportWatchdogToSentry(params: {
   cpuTrend?: number[];
   episodeEscalated?: boolean;
 }) {
+  if (params.reason === 'sustained-high-cpu-mild') return;
   try {
     const { captureMessage, setContext } = require('@sentry/electron/main') as {
       captureMessage: (msg: string, level?: string) => void;

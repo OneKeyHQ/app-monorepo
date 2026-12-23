@@ -200,6 +200,17 @@ describe('resolveVerifiedSwapBalance', () => {
     ).toBeUndefined();
   });
 
+  it('drops a balance while the explicitly selected address is unresolved', () => {
+    expect(
+      resolveVerifiedSwapBalance({
+        ...current,
+        accountAddress: undefined,
+        isAddressInfoReady: false,
+        isSourceAccountUnresolved: true,
+      }),
+    ).toBeUndefined();
+  });
+
   it('drops another account figure while the address lookup is pending', () => {
     // Switching account only clears the address once its cross-network lookup
     // resolves; the stored identity decides in the meantime so the previous

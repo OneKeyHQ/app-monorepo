@@ -12,12 +12,12 @@ import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Dialog,
   Divider,
   HeightTransition,
   Icon,
+  Notice,
   NumberSizeableText,
   Popover,
   SizableText,
@@ -182,7 +182,7 @@ const PreSwapDialogContent = ({
   >(undefined);
   const [isRefreshingQuote, setIsRefreshingQuote] = useState(false);
   const isRefreshingQuoteRef = useRef(false);
-  const resumeQuoteAfterTipRef = useRef<(() => void) | undefined>(undefined);
+  const resumeQuoteRef = useRef<(() => void) | undefined>(undefined);
   const isMountedRef = useRef(true);
   const analyticsPreparationCount = useRef(0);
   const [analyticsPreparationRevision, setAnalyticsPreparationRevision] =
@@ -495,6 +495,19 @@ const PreSwapDialogContent = ({
     }
   }, [quoteExpired]);
 
+  // Returning to review after a fee change resumes the original provider
+  // deadline. A second confirmation must not extend the quote's lifetime.
+  useEffect(() => {
+    if (
+      preSwapData.reviewRequiresConfirmation &&
+      swapSteps.steps[0]?.type === ESwapStepType.BATCH_APPROVE_SWAP &&
+      swapSteps.steps[0].status === ESwapStepStatus.READY
+    ) {
+      resumeQuoteRef.current?.();
+      resumeQuoteRef.current = undefined;
+    }
+  }, [preSwapData.reviewRequiresConfirmation, swapSteps.steps]);
+
   const isQuoteValid = useCallback(() => !checkExpired(), [checkExpired]);
 
   useEffect(() => {
@@ -681,8 +694,8 @@ const PreSwapDialogContent = ({
       quoteResult?.quoteId,
       getSwapReviewOrderId(preSwapData.swapBuildResultData?.swapInfo),
     );
+    resumeQuoteRef.current = resumeQuote;
     if (validatedQuoteShowTip) {
-      resumeQuoteAfterTipRef.current = resumeQuote;
       setShowPreSwapTipInfo(validatedQuoteShowTip);
     } else {
       if (refreshReviewQuote) {
@@ -710,13 +723,12 @@ const PreSwapDialogContent = ({
       isPrimaryButtonDisabled ||
       !isQuoteValid()
     ) {
-      resumeQuoteAfterTipRef.current?.();
-      resumeQuoteAfterTipRef.current = undefined;
+      resumeQuoteRef.current?.();
+      resumeQuoteRef.current = undefined;
       setShowPreSwapTipInfo(undefined);
       return;
     }
-    const resumeQuote = resumeQuoteAfterTipRef.current;
-    resumeQuoteAfterTipRef.current = undefined;
+    const resumeQuote = resumeQuoteRef.current;
     if (refreshReviewQuote) {
       onConfirm(captureQuoteValidity(), resumeQuote);
     } else {
@@ -731,8 +743,8 @@ const PreSwapDialogContent = ({
     captureQuoteValidity,
   ]);
   const tipOnCancel = useCallback(() => {
-    resumeQuoteAfterTipRef.current?.();
-    resumeQuoteAfterTipRef.current = undefined;
+    resumeQuoteRef.current?.();
+    resumeQuoteRef.current = undefined;
     setShowPreSwapTipInfo(undefined);
   }, []);
   const handleRetry = useCallback(() => {
@@ -1387,9 +1399,8 @@ const PreSwapDialogContent = ({
           ) : null}
 
           {showMarketableFillTip ? (
-            <Alert
+            <Notice
               type="warning"
-              icon="InfoCircleOutline"
               title={intl.formatMessage({
                 id: ETranslations.limit_marketable_fill_tip,
               })}

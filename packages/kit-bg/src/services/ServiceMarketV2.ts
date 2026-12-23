@@ -1,4 +1,5 @@
 // cspell:ignore financials
+import { Semaphore } from 'async-mutex';
 import { chunk, isNil } from 'lodash';
 import pLimit from 'p-limit';
 
@@ -11,6 +12,7 @@ import {
   DEFAULT_MARKET_STOCK_SORT_TYPE,
   MARKET_STOCK_BATCH_MAX_IDS,
 } from '@onekeyhq/shared/src/consts/marketConsts';
+import { IMPL_XMR } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyError, OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
@@ -21,14 +23,24 @@ import { getDefaultLocale } from '@onekeyhq/shared/src/locale/getDefaultLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import marketWidget from '@onekeyhq/shared/src/modules/MarketWidget';
 import type { IMarketWidgetConfiguration } from '@onekeyhq/shared/src/modules/MarketWidget/types';
+import {
+  getMarketBasicConfigValidUntil,
+  requestMarketBasicConfig,
+} from '@onekeyhq/shared/src/request/marketBasicConfigApi';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marketTokenBatchUtils';
-import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import {
+  getLegacyNativeAliasAddresses,
+  getMarketWatchlistKey,
+  isLegacyNativeFavorite,
+} from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { dedupeTokenSelectorFavoriteCoins } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
 import { getDefaultStockTokenVariant } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { getDeviceTimeZone } from '@onekeyhq/shared/src/utils/timeZoneUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import { PERPS_ASSET_TYPE_VERSION } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type {
@@ -83,6 +95,8 @@ import {
   settingsPersistAtom,
 } from '../states/jotai/atoms';
 import { perpTokenFavoritesPersistAtom } from '../states/jotai/atoms/perps';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
+import { isAddressWithheldFromBackend } from '../vaults/localWallet/isLocalWalletNetwork';
 
 import ServiceBase from './ServiceBase';
 import { MOCK_MARKET_BANNER_LIST } from './ServiceMarketV2.const';
@@ -113,6 +127,16 @@ type INormalizedMarketTokenListRequestParams = IMarketTokenListRequestParams & {
 type IFetchMarketTokenListOptions = {
   forceRemote?: boolean;
 };
+
+function isLegacyNativeSpotWatchlistItem(item: IMarketWatchListItemV2) {
+  return (
+    !item.assetId &&
+    !item.stockId &&
+    !item.perpsCoin &&
+    Boolean(item.chainId) &&
+    isLegacyNativeFavorite(item)
+  );
+}
 
 @backgroundClass()
 class ServiceMarketV2 extends ServiceBase {
@@ -158,6 +182,10 @@ class ServiceMarketV2 extends ServiceBase {
 
   // Cache for batch token list items with auto-expiration
   // Key: chainId:contractAddress, Value: { data, timestamp }
+  private _legacyWatchlistMigrationMutex = new Semaphore(1);
+
+  private _watchlistWriteMutex = new Semaphore(1);
+
   private _marketTokenBatchCache = new Map<
     string,
     { data: IMarketTokenListItem; timestamp: number }
@@ -380,23 +408,21 @@ class ServiceMarketV2 extends ServiceBase {
     return this.memoizedFetchMarketChains();
   }
 
+  private invalidatedMarketBasicConfigs =
+    new WeakSet<IMarketBasicConfigResponse>();
+
   // Category names in the config are localized by the server. Some language
   // pickers (e.g. onboarding) switch locale without restarting the app, so the
   // locale must be part of the cache key.
   private memoizedFetchMarketBasicConfig = memoizee(
-    async (locale: string, autoHandleError?: boolean) => {
+    async (locale: string, timeZone: string, autoHandleError?: boolean) => {
       const client = await this.getClient(EServiceEndpointEnum.Utility);
-      const response = await client.get<IMarketBasicConfigResponse>(
-        '/utility/v2/market/basic-config',
-        {
-          params: {
-            configVersion: 2,
-          },
-          headers: { 'x-onekey-request-locale': locale },
-          ...(autoHandleError === false ? { autoHandleError: false } : {}),
-        },
-      );
-      return response.data;
+      return requestMarketBasicConfig({
+        client,
+        locale,
+        timeZone,
+        autoHandleError,
+      });
     },
     {
       maxAge: timerUtils.getTimeDurationMs({ hour: 1 }),
@@ -407,16 +433,39 @@ class ServiceMarketV2 extends ServiceBase {
   @backgroundMethod()
   async fetchMarketBasicConfig(options?: { autoHandleError?: boolean }) {
     const locale = await this._getMarketTokenBatchCacheLocale();
+    const timeZone = getDeviceTimeZone();
     try {
-      return await this.memoizedFetchMarketBasicConfig(
+      const response = await this.memoizedFetchMarketBasicConfig(
         locale,
+        timeZone,
         options?.autoHandleError,
       );
+      const validUntil = getMarketBasicConfigValidUntil(response);
+      if (validUntil === undefined || validUntil * 1000 <= Date.now()) {
+        // Concurrent consumers must invalidate the same stale response only once.
+        if (!this.invalidatedMarketBasicConfigs.has(response)) {
+          this.invalidatedMarketBasicConfigs.add(response);
+          void this.memoizedFetchMarketBasicConfig.delete(
+            locale,
+            timeZone,
+            options?.autoHandleError,
+          );
+        }
+        if (validUntil !== undefined) {
+          return await this.memoizedFetchMarketBasicConfig(
+            locale,
+            timeZone,
+            options?.autoHandleError,
+          );
+        }
+      }
+      return response;
     } catch (error) {
       // memoizee({ promise: true }) retains rejected promises. Drop the
       // failure so reconnect / retry can reach the network again.
       void this.memoizedFetchMarketBasicConfig.delete(
         locale,
+        timeZone,
         options?.autoHandleError,
       );
       if (options?.autoHandleError === false)
@@ -470,6 +519,7 @@ class ServiceMarketV2 extends ServiceBase {
     timeFrom,
     timeTo,
     autoHandleError,
+    autoToast,
   }: {
     tokenAddress: string;
     networkId: string;
@@ -477,6 +527,7 @@ class ServiceMarketV2 extends ServiceBase {
     timeFrom?: number;
     timeTo?: number;
     autoHandleError?: boolean;
+    autoToast?: boolean;
   }) {
     const innerInterval = normalizeMarketApiKLineInterval(interval);
 
@@ -492,14 +543,20 @@ class ServiceMarketV2 extends ServiceBase {
       ...(autoHandleError === false ? { autoHandleError: false } : {}),
     };
 
-    const client = await this.getClient(EServiceEndpointEnum.Utility);
-    const response = await client.get<{
-      code: number;
-      message: string;
-      data: IMarketTokenKLineResponse;
-    }>('/utility/v2/market/token/kline', requestConfig);
-    const { data } = response.data;
-    return data;
+    try {
+      const client = await this.getClient(EServiceEndpointEnum.Utility);
+      const response = await client.get<{
+        code: number;
+        message: string;
+        data: IMarketTokenKLineResponse;
+      }>('/utility/v2/market/token/kline', requestConfig);
+      const { data } = response.data;
+      return data;
+    } catch (error) {
+      // An HTTP 403 raises a toast even when autoHandleError is off.
+      if (autoToast === false) errorToastUtils.toastIfErrorDisable(error);
+      throw error;
+    }
   }
 
   @backgroundMethod()
@@ -547,7 +604,14 @@ class ServiceMarketV2 extends ServiceBase {
     cursor?: string;
     timeFrom?: number;
     timeTo?: number;
-  }) {
+  }): Promise<IMarketAccountTokenTransactionsResponse> {
+    // Keep XMR private even if the vault settings fail to load.
+    if (
+      networkUtils.getNetworkImpl({ networkId }) === IMPL_XMR ||
+      (await isAddressWithheldFromBackend({ networkId }))
+    ) {
+      return { list: [] };
+    }
     const client = await this.getClient(EServiceEndpointEnum.Utility);
     const response = await client.get<{
       code: number;
@@ -730,9 +794,15 @@ class ServiceMarketV2 extends ServiceBase {
   async buildMarketWatchListV2SyncItems({
     watchList,
     isDeleted,
+    dataTime,
+    dataTimeByKey,
+    allowHistoricalTime,
   }: {
     watchList: IMarketWatchListItemV2[];
     isDeleted?: boolean;
+    dataTime?: number;
+    dataTimeByKey?: ReadonlyMap<string, number>;
+    allowHistoricalTime?: boolean;
   }): Promise<IDBCloudSyncItem[]> {
     const syncManagers = this.backgroundApi.servicePrimeCloudSync.syncManagers;
     const syncCredential =
@@ -741,10 +811,16 @@ class ServiceMarketV2 extends ServiceBase {
     const syncItems = (
       await Promise.all(
         watchList.map(async (watchListItem) => {
+          const itemDataTime =
+            dataTimeByKey?.get(getMarketWatchlistKey(watchListItem)) ??
+            dataTime;
           return syncManagers.marketWatchList.buildSyncItemByDBQuery({
             syncCredential,
             dbRecord: watchListItem,
-            dataTime: undefined,
+            dataTime: itemDataTime,
+            ...(itemDataTime !== undefined && allowHistoricalTime
+              ? { allowHistoricalTime: true }
+              : undefined),
             isDeleted,
           });
         }),
@@ -760,18 +836,27 @@ class ServiceMarketV2 extends ServiceBase {
     skipSaveLocalSyncItem,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     skipEventEmit,
+    dataTime,
+    dataTimeByKey,
+    allowHistoricalTime,
   }: {
     fn: () => Promise<void>;
     watchList: IMarketWatchListItemV2[];
     isDeleted: boolean;
     skipSaveLocalSyncItem?: boolean;
     skipEventEmit?: boolean;
+    dataTime?: number;
+    dataTimeByKey?: ReadonlyMap<string, number>;
+    allowHistoricalTime?: boolean;
   }) {
     let syncItems: IDBCloudSyncItem[] = [];
     if (!skipSaveLocalSyncItem) {
       syncItems = await this.buildMarketWatchListV2SyncItems({
         watchList,
         isDeleted,
+        dataTime,
+        dataTimeByKey,
+        allowHistoricalTime,
       });
     }
     await this.backgroundApi.localDb.addAndUpdateFreshSyncItems({
@@ -780,16 +865,21 @@ class ServiceMarketV2 extends ServiceBase {
     });
   }
 
-  @backgroundMethod()
-  async addMarketWatchListV2({
+  private async _addMarketWatchListV2Locked({
     watchList,
     skipSaveLocalSyncItem,
     skipEventEmit,
+    dataTime,
+    dataTimeByKey,
+    allowHistoricalTime,
     callerName,
   }: {
     watchList: IMarketWatchListItemV2[];
     skipSaveLocalSyncItem?: boolean;
     skipEventEmit?: boolean;
+    dataTime?: number;
+    dataTimeByKey?: ReadonlyMap<string, number>;
+    allowHistoricalTime?: boolean;
     callerName: string;
   }) {
     const currentData =
@@ -803,6 +893,9 @@ class ServiceMarketV2 extends ServiceBase {
       isDeleted: false,
       skipSaveLocalSyncItem,
       skipEventEmit,
+      dataTime,
+      dataTimeByKey,
+      allowHistoricalTime,
       fn: async () => {
         const result =
           await this.backgroundApi.simpleDb.marketWatchListV2.addMarketWatchListV2(
@@ -818,15 +911,156 @@ class ServiceMarketV2 extends ServiceBase {
   }
 
   @backgroundMethod()
-  async removeMarketWatchListV2({
+  async addMarketWatchListV2({
+    watchList,
+    skipSaveLocalSyncItem,
+    skipEventEmit,
+    callerName,
+  }: {
+    watchList: IMarketWatchListItemV2[];
+    skipSaveLocalSyncItem?: boolean;
+    skipEventEmit?: boolean;
+    callerName: string;
+  }) {
+    return this._watchlistWriteMutex.runExclusive(() =>
+      this._addMarketWatchListV2Locked({
+        watchList,
+        skipSaveLocalSyncItem,
+        skipEventEmit,
+        callerName,
+      }),
+    );
+  }
+
+  private async _getMarketWatchListCloudSyncItem(
+    item: IMarketWatchListItemV2,
+  ): Promise<IDBCloudSyncItem | undefined> {
+    const manager =
+      this.backgroundApi.servicePrimeCloudSync?.syncManagers?.marketWatchList;
+    if (
+      !manager ||
+      typeof manager.buildSyncTargetByDBQuery !== 'function' ||
+      typeof manager.buildSyncKeyInfo !== 'function' ||
+      typeof this.backgroundApi.localDb?.getSyncItemSafe !== 'function'
+    ) {
+      return undefined;
+    }
+    const target = await manager.buildSyncTargetByDBQuery({ dbRecord: item });
+    const keyInfo = await manager.buildSyncKeyInfo({ target });
+    if (!keyInfo?.key) return undefined;
+    return this.backgroundApi.localDb.getSyncItemSafe({
+      id: keyInfo.key,
+    });
+  }
+
+  private async _hasLiveMarketWatchListCloudSyncItem(
+    item: IMarketWatchListItemV2,
+  ): Promise<boolean> {
+    const existingSyncItem = await this._getMarketWatchListCloudSyncItem(item);
+    return Boolean(existingSyncItem && !existingSyncItem.isDeleted);
+  }
+
+  private async _expandLegacyNativeAliasesForRemoval(
+    items: IMarketWatchListItemV2[],
+  ): Promise<IMarketWatchListItemV2[]> {
+    const removedAssetIds = [
+      ...new Set(
+        items
+          .map((item) => item.assetId?.trim())
+          .filter((assetId): assetId is string => Boolean(assetId)),
+      ),
+    ];
+    if (
+      removedAssetIds.length === 0 ||
+      typeof this.backgroundApi.serviceMarket
+        ?.getCanonicalNativeWatchlistNetworkId !== 'function'
+    ) {
+      return items;
+    }
+    const currentData = await this.getMarketWatchListV2();
+    const legacyNativeEntries = (currentData?.data ?? []).filter(
+      isLegacyNativeSpotWatchlistItem,
+    );
+    const hasCloudSyncLookup = Boolean(
+      this.backgroundApi.servicePrimeCloudSync?.syncManagers?.marketWatchList &&
+      typeof this.backgroundApi.localDb?.getSyncItemSafe === 'function',
+    );
+    if (legacyNativeEntries.length === 0 && !hasCloudSyncLookup) {
+      return items;
+    }
+
+    const deduped = new Map(
+      items.map((item) => [getMarketWatchlistKey(item), item]),
+    );
+    await Promise.all(
+      removedAssetIds.map(async (assetId) => {
+        try {
+          const canonicalNetworkId =
+            await this.backgroundApi.serviceMarket.getCanonicalNativeWatchlistNetworkId(
+              { assetId },
+            );
+          if (!canonicalNetworkId) return;
+          legacyNativeEntries.forEach((entry) => {
+            if (entry.chainId === canonicalNetworkId) {
+              const key = getMarketWatchlistKey(entry);
+              if (!deduped.has(key)) deduped.set(key, entry);
+            }
+          });
+          if (hasCloudSyncLookup) {
+            const nativeTokenAddress =
+              typeof this.backgroundApi.serviceToken?.getNativeTokenAddress ===
+              'function'
+                ? await this.backgroundApi.serviceToken
+                    .getNativeTokenAddress({ networkId: canonicalNetworkId })
+                    .catch(() => '')
+                : '';
+            const candidateAddresses = [
+              ...new Set([
+                ...getLegacyNativeAliasAddresses(canonicalNetworkId),
+                ...(nativeTokenAddress ? [nativeTokenAddress] : []),
+              ]),
+            ];
+            for (const contractAddress of candidateAddresses) {
+              const legacyAlias: IMarketWatchListItemV2 = {
+                chainId: canonicalNetworkId,
+                contractAddress,
+                isNative: true,
+              };
+              const aliasKey = getMarketWatchlistKey(legacyAlias);
+              if (
+                !deduped.has(aliasKey) &&
+                (await this._hasLiveMarketWatchListCloudSyncItem(legacyAlias))
+              ) {
+                deduped.set(aliasKey, legacyAlias);
+              }
+            }
+          }
+        } catch (error) {
+          // Optional alias cleanup must never block removing the listing favorite.
+          defaultLogger.app?.error?.log(
+            `[ServiceMarketV2] _expandLegacyNativeAliasesForRemoval failed (${assetId}): ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }),
+    );
+    return [...deduped.values()];
+  }
+
+  private async _removeMarketWatchListV2Locked({
     items,
     skipSaveLocalSyncItem,
     skipEventEmit,
+    dataTime,
+    allowHistoricalTime,
     callerName,
   }: {
     items: IMarketWatchListItemV2[];
     skipSaveLocalSyncItem?: boolean;
     skipEventEmit?: boolean;
+    dataTime?: number;
+    allowHistoricalTime?: boolean;
     callerName: string;
   }) {
     return this.withMarketWatchListV2CloudSync({
@@ -834,6 +1068,8 @@ class ServiceMarketV2 extends ServiceBase {
       isDeleted: true,
       skipSaveLocalSyncItem,
       skipEventEmit,
+      dataTime,
+      allowHistoricalTime,
       fn: async () => {
         const result =
           await this.backgroundApi.simpleDb.marketWatchListV2.removeMarketWatchListV2(
@@ -845,6 +1081,200 @@ class ServiceMarketV2 extends ServiceBase {
         appEventBus.emit(EAppEventBusNames.MarketWatchListV2Changed, undefined);
         return result;
       },
+    });
+  }
+
+  @backgroundMethod()
+  async removeMarketWatchListV2({
+    items,
+    skipSaveLocalSyncItem,
+    skipExpandLegacyAliases,
+    skipEventEmit,
+    dataTime,
+    allowHistoricalTime,
+    callerName,
+  }: {
+    items: IMarketWatchListItemV2[];
+    skipSaveLocalSyncItem?: boolean;
+    skipExpandLegacyAliases?: boolean;
+    skipEventEmit?: boolean;
+    dataTime?: number;
+    allowHistoricalTime?: boolean;
+    callerName: string;
+  }) {
+    const itemsToRemove =
+      skipSaveLocalSyncItem || skipExpandLegacyAliases
+        ? items
+        : await this._expandLegacyNativeAliasesForRemoval(items);
+
+    return this._watchlistWriteMutex.runExclusive(() =>
+      this._removeMarketWatchListV2Locked({
+        items: itemsToRemove,
+        skipSaveLocalSyncItem,
+        skipEventEmit,
+        dataTime,
+        allowHistoricalTime,
+        callerName,
+      }),
+    );
+  }
+
+  @backgroundMethod()
+  async migrateLegacyNativeWatchListItemsV2({
+    items,
+  }: {
+    items: IMarketWatchListItemV2[];
+  }): Promise<{ migratedKeys: string[]; unresolvedKeys: string[] }> {
+    const candidateKeys = [
+      ...new Set(
+        items
+          .filter(isLegacyNativeSpotWatchlistItem)
+          .map(getMarketWatchlistKey),
+      ),
+    ];
+    if (
+      candidateKeys.length === 0 ||
+      typeof this.backgroundApi.serviceMarket?.resolveNativeMarketAssetId !==
+        'function'
+    ) {
+      return { migratedKeys: [], unresolvedKeys: [] };
+    }
+
+    return this._legacyWatchlistMigrationMutex.runExclusive(async () => {
+      const currentData = await this.getMarketWatchListV2();
+      const currentByKey = new Map(
+        (currentData?.data ?? []).map((entry) => [
+          getMarketWatchlistKey(entry),
+          entry,
+        ]),
+      );
+      const stillPresent = candidateKeys
+        .map((key) => currentByKey.get(key))
+        .filter((entry): entry is IMarketWatchListItemV2 => Boolean(entry));
+      if (stillPresent.length === 0) {
+        return { migratedKeys: [], unresolvedKeys: [] };
+      }
+
+      const limit = pLimit(4);
+      const resolvedEntries: Array<{
+        existing: IMarketWatchListItemV2;
+        assetId: string;
+      }> = [];
+      const unresolvedKeys: string[] = [];
+
+      await Promise.all(
+        stillPresent.map((existing) =>
+          limit(async () => {
+            try {
+              const assetId =
+                await this.backgroundApi.serviceMarket.resolveNativeMarketAssetId(
+                  { networkId: existing.chainId },
+                );
+              const canonicalNetworkId =
+                assetId &&
+                typeof this.backgroundApi.serviceMarket
+                  .getCanonicalNativeWatchlistNetworkId === 'function'
+                  ? await this.backgroundApi.serviceMarket.getCanonicalNativeWatchlistNetworkId(
+                      { assetId },
+                    )
+                  : existing.chainId;
+              if (assetId && canonicalNetworkId === existing.chainId) {
+                resolvedEntries.push({ existing, assetId });
+              } else {
+                unresolvedKeys.push(getMarketWatchlistKey(existing));
+              }
+            } catch (error) {
+              // Leave transient lookup failures retryable on a later refresh.
+              defaultLogger.app?.error?.log(
+                `[ServiceMarketV2] migrateLegacyNativeWatchListItemsV2 lookup failed (${existing.chainId}): ${
+                  error instanceof Error ? error.message : String(error)
+                }`,
+              );
+            }
+          }),
+        ),
+      );
+      if (resolvedEntries.length === 0) {
+        return { migratedKeys: [], unresolvedKeys };
+      }
+
+      // Hold the watchlist write mutex across the final re-read and writes so
+      // concurrent removals/clears cannot be resurrected by migration.
+      return this._watchlistWriteMutex.runExclusive(async () => {
+        const latestKeys = new Set(
+          ((await this.getMarketWatchListV2())?.data ?? []).map(
+            getMarketWatchlistKey,
+          ),
+        );
+        const toAddByKey = new Map<string, IMarketWatchListItemV2>();
+        const historicalDataTimeByKey = new Map<string, number>();
+        const toRemove: IMarketWatchListItemV2[] = [];
+
+        for (const { existing, assetId } of resolvedEntries) {
+          if (latestKeys.has(getMarketWatchlistKey(existing))) {
+            const existingSyncItem =
+              await this._getMarketWatchListCloudSyncItem(existing);
+            if (!existingSyncItem?.isDeleted) {
+              const listingItem: IMarketWatchListItemV2 = {
+                chainId: '',
+                contractAddress: '',
+                assetId,
+                sortIndex: existing.sortIndex,
+              };
+              const listingKey = getMarketWatchlistKey(listingItem);
+              const listingSyncItem =
+                await this._getMarketWatchListCloudSyncItem(listingItem);
+              // Do not write a listing locally when Cloud Sync already holds a
+              // newer deletion for it (the sync pool would reject the older add).
+              const listingHasNewerDeletion = Boolean(
+                listingSyncItem?.isDeleted &&
+                (existingSyncItem?.dataTime === undefined ||
+                  (listingSyncItem.dataTime !== undefined &&
+                    listingSyncItem.dataTime >= existingSyncItem.dataTime)),
+              );
+              if (
+                !listingHasNewerDeletion &&
+                !latestKeys.has(listingKey) &&
+                !toAddByKey.has(listingKey)
+              ) {
+                toAddByKey.set(listingKey, listingItem);
+                if (existingSyncItem?.dataTime !== undefined) {
+                  historicalDataTimeByKey.set(
+                    listingKey,
+                    existingSyncItem.dataTime,
+                  );
+                }
+              }
+              toRemove.push(existing);
+            }
+          }
+        }
+        if (toRemove.length === 0) {
+          return { migratedKeys: [], unresolvedKeys };
+        }
+
+        // Persist listing favorites before removing legacy records to avoid data loss on write failure.
+        // Preserve the legacy sync record's historical dataTime so migration never outranks an earlier removal.
+        if (toAddByKey.size > 0) {
+          await this._addMarketWatchListV2Locked({
+            watchList: [...toAddByKey.values()],
+            dataTimeByKey: historicalDataTimeByKey,
+            allowHistoricalTime: historicalDataTimeByKey.size > 0,
+            callerName: 'migrateLegacyNativeWatchListItemsV2',
+          });
+        }
+        // Keep legacy chain records intact on Cloud Sync so older clients
+        // (which skip empty-chainId asset listings) do not lose existing favorites.
+        await this._removeMarketWatchListV2Locked({
+          items: toRemove,
+          skipSaveLocalSyncItem: true,
+          callerName: 'migrateLegacyNativeWatchListItemsV2',
+        });
+        return {
+          migratedKeys: toRemove.map(getMarketWatchlistKey),
+          unresolvedKeys,
+        };
+      });
     });
   }
 
@@ -916,10 +1346,12 @@ class ServiceMarketV2 extends ServiceBase {
 
   @backgroundMethod()
   async clearAllMarketWatchListV2() {
-    const result =
-      await this.backgroundApi.simpleDb.marketWatchListV2.clearAllMarketWatchListV2();
-    appEventBus.emit(EAppEventBusNames.MarketWatchListV2Changed, undefined);
-    return result;
+    return this._watchlistWriteMutex.runExclusive(async () => {
+      const result =
+        await this.backgroundApi.simpleDb.marketWatchListV2.clearAllMarketWatchListV2();
+      appEventBus.emit(EAppEventBusNames.MarketWatchListV2Changed, undefined);
+      return result;
+    });
   }
 
   @backgroundMethod()
@@ -1282,9 +1714,19 @@ class ServiceMarketV2 extends ServiceBase {
     query,
     cursor,
     limit = 20,
-  }: IMarketStockPublicSearchRequest) {
+    allowHex64Query,
+  }: IMarketStockPublicSearchRequest & {
+    // For a token's own contract address that code supplies, never for typed
+    // text.
+    allowHex64Query?: boolean;
+  }) {
     const normalizedQuery = query.trim();
-    if (!normalizedQuery) {
+    if (
+      !normalizedQuery ||
+      isWalletSecretSearchInput(normalizedQuery, {
+        allowHex64: allowHex64Query,
+      })
+    ) {
       return { items: [], total: 0 } satisfies IMarketStockPublicListResponse;
     }
 
@@ -1419,7 +1861,12 @@ class ServiceMarketV2 extends ServiceBase {
   async fetchMarketStockChart(params: IMarketStockPublicChartRequest) {
     const { stockId } = params;
     const chartParams = params.interval
-      ? { interval: params.interval, from: params.from, to: params.to }
+      ? {
+          interval: params.interval,
+          from: params.from,
+          to: params.to,
+          ...(params.period ? { period: params.period } : undefined),
+        }
       : {
           period: params.period ?? '1d',
           ...(params.session ? { session: params.session } : undefined),

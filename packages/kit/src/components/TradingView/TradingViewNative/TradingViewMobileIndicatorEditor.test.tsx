@@ -125,13 +125,22 @@ jest.mock('@onekeyhq/components', () => {
     ColorPicker: ({
       onChange,
       testID,
+      colors,
+      columns,
+      swatchSize,
     }: {
       onChange: (value: string) => void;
       testID: string;
+      colors?: readonly string[];
+      columns?: number;
+      swatchSize?: number;
     }) => (
       <button
         type="button"
         data-testid={testID}
+        data-palette={colors ? 'custom' : 'default'}
+        data-columns={columns ?? 'default'}
+        data-swatch-size={swatchSize ?? 'default'}
         onClick={() => onChange('#abcdef')}
       >
         Color
@@ -217,6 +226,14 @@ function renderEditor(id: string, onSave = jest.fn(), onClose = jest.fn()) {
 }
 
 describe('TradingViewMobileIndicatorEditor', () => {
+  it('offers the color picker default palette in its default layout', () => {
+    renderEditor('BOLL');
+    const picker = screen.getByTestId('mobile-indicator-color-middle');
+    expect(picker.dataset.palette).toBe('default');
+    expect(picker.dataset.columns).toBe('default');
+    expect(picker.dataset.swatchSize).toBe('default');
+  });
+
   it('saves the focused numeric text together with curve visibility, color and width', async () => {
     const { onSave, onClose } = renderEditor('MA');
     fireEvent.change(

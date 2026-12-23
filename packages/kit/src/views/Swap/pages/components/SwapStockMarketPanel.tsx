@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+// cspell:words tokenholder
 import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
@@ -557,6 +558,9 @@ export function SwapStockMarketPanel({
   const {
     stockDetail,
     stockId,
+    stockQuoteFetchedAt,
+    stockEnteredAt,
+    stockChartSelectionRef,
     isStockDetailReady,
     isStockDetailStatusError,
     selectedTokenVariant,
@@ -572,10 +576,15 @@ export function SwapStockMarketPanel({
     selectSession,
     showsSessions,
     chartRanges,
+    tradingHours,
   } = useStockSimpleChartSelection(
     priceMode,
     stockDetail?.marketStatus?.session,
     hasStockSimpleChartSessions(stockDetail),
+    stockId,
+    stockQuoteFetchedAt,
+    stockEnteredAt,
+    stockChartSelectionRef,
   );
   const { displayStockTokenDetail: tokenDetail, currentStockToken } =
     useSwapStockTradeContext();
@@ -747,6 +756,7 @@ export function SwapStockMarketPanel({
               height={32}
               capsuleSession={capsuleSession}
               session={session}
+              tradingHours={tradingHours}
               onSessionChange={selectSession}
             />
           ) : null}
@@ -791,6 +801,7 @@ export function SwapStockMarketPanel({
               height={32}
               capsuleSession={capsuleSession}
               session={session}
+              tradingHours={tradingHours}
               onSessionChange={selectSession}
             />
           ) : null}
@@ -847,6 +858,7 @@ export function SwapStockMarketPanel({
           onRangeChange={handleChartRangeChange}
           range={range}
           session={session}
+          tradingHours={tradingHours}
           stockId={stockId}
           stockDetail={stockDetail}
           tokenDetail={tokenDetail}
@@ -1017,6 +1029,14 @@ export function SwapStockMarketPanel({
             tokenDetail={tokenDetail}
             networkId={currentStockToken?.networkId}
             loading={Boolean(selection?.stockSelectionPending) || !tokenDetail}
+            corporateActionToken={
+              stockId && selectedTokenVariant?.contractAddress
+                ? { ...selectedTokenVariant, stockId }
+                : undefined
+            }
+            tokenholderProtections={
+              selectedTokenVariant?.tokenholderProtections
+            }
           />
           <XStack justifyContent="center">
             <Button

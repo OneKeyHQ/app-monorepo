@@ -1,6 +1,7 @@
 import { createIntl } from 'react-intl';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import enUS from '@onekeyhq/shared/src/locale/json/en_US.json';
 import type {
   IFetchBuildTxResponse,
   IFetchQuoteResult,
@@ -10,6 +11,7 @@ import {
   assertXmrSwapBalance,
   assertXmrSwapSyncReady,
   getXmrSwapOrderDeadline,
+  isXmrSwapBalanceBelowWalletTotal,
   readXmrSwapAmountAtomic,
   readXmrSwapTotalAtomic,
   readXmrSwapTransfer,
@@ -17,6 +19,7 @@ import {
 
 const intl = createIntl({
   locale: 'en',
+  messages: enUS,
   onError: (error) => {
     if (error.code !== 'MISSING_TRANSLATION') throw error;
   },
@@ -165,6 +168,13 @@ describe('Monero Swap execution', () => {
     expect(() =>
       assertXmrSwapSyncReady({
         state: { enabled: true, paused: false },
+        readiness: { blocksLeft: 3_712_284, canSend: false },
+        intl,
+      }),
+    ).toThrow('3,712,284 blocks left');
+    expect(() =>
+      assertXmrSwapSyncReady({
+        state: { enabled: true, paused: false },
         readiness: { blocksLeft: 99, canSend: true },
         intl,
       }),
@@ -195,5 +205,45 @@ describe('Monero Swap execution', () => {
         intl,
       }),
     ).toThrow('0.25 XMR not yet spendable');
+  });
+
+  it('flags the pay row while the balance it shows is below the wallet total', () => {
+    const walletTotal = '338801130000';
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({
+        walletTotal,
+        shownBalance: '0.23541174',
+      }),
+    ).toBe(true);
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({
+        walletTotal,
+        shownBalance: '0.33880113',
+      }),
+    ).toBe(false);
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({ walletTotal, shownBalance: '0' }),
+    ).toBe(true);
+  });
+
+  it('flags nothing while either figure is unknown', () => {
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({ shownBalance: '0.23541174' }),
+    ).toBe(false);
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({
+        walletTotal: '',
+        shownBalance: '0.23541174',
+      }),
+    ).toBe(false);
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({ walletTotal: '338801130000' }),
+    ).toBe(false);
+    expect(
+      isXmrSwapBalanceBelowWalletTotal({
+        walletTotal: '338801130000',
+        shownBalance: '',
+      }),
+    ).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
-import type { PropsWithChildren } from 'react';
+import type { ContextType, PropsWithChildren } from 'react';
 
+import { NavigationContext } from '@react-navigation/core';
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -42,6 +43,23 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 
 let mockLocale = 'en-US';
+// Which networks the account can already pay on. The default leaves the
+// account empty, where nothing is funded and no default has to wait.
+const mockNoFundingAccount = { accountKey: '' };
+let mockFundingAccount: { accountKey: string; indexedAccountId?: string } =
+  mockNoFundingAccount;
+let mockFundedNetworks: {
+  fundedNetworkIds?: ReadonlySet<string>;
+  isSettled: boolean;
+} = { fundedNetworkIds: new Set(), isSettled: true };
+jest.mock(
+  '@onekeyhq/kit/src/views/Swap/hooks/useSwapStockFundedNetworks',
+  () => ({
+    useSwapStockFundingAccount: () => mockFundingAccount,
+    useSwapStockFundedNetworks: () => mockFundedNetworks,
+  }),
+);
+
 jest.mock('@onekeyhq/kit/src/hooks/useLocaleVariant', () => ({
   useLocaleVariant: () => mockLocale,
 }));
@@ -126,9 +144,340 @@ describe('StockDetailProvider', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockLocale = 'en-US';
+    mockFundingAccount = mockNoFundingAccount;
+    mockFundedNetworks = { fundedNetworkIds: new Set(), isSettled: true };
     focusControl.__resetFocus();
     // Stock resources are cached per stock; keep each case on a cold start.
     swrCacheUtils.clearAll();
+  });
+
+  describe('default variant and pay balances', () => {
+    const variantsResponse: IMarketStockTokenVariantsResponse = {
+      stockId: 'AAPL',
+      defaultTokenId: 'aapl-ondo',
+      items: [
+        {
+          tokenId: 'aapl-xstock',
+          issuer: 'xstock',
+          networkId: 'sol--101',
+          contractAddress: 'AAPLx',
+          currency: 'USD',
+          status: 'active',
+          tradingEnabled: true,
+        },
+        {
+          tokenId: 'aapl-ondo',
+          issuer: 'ondo',
+          networkId: 'evm--1',
+          contractAddress: '0xaapl',
+          currency: 'USD',
+          status: 'active',
+          tradingEnabled: true,
+        },
+      ],
+    };
+
+    beforeEach(() => {
+      mockFundingAccount = {
+        accountKey: 'wallet|account',
+        indexedAccountId: 'account',
+      };
+      serviceMarketV2.fetchMarketStockTokenVariants.mockResolvedValue(
+        variantsResponse,
+      );
+    });
+
+    it('waits for the pay balances, then opens on the variant the account can pay for', async () => {
+      mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() => {
+        expect(result.current.tokenVariants).toHaveLength(2);
+      });
+      expect(result.current.selectedTokenVariant).toBeUndefined();
+
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe(
+          'aapl-xstock',
+        );
+      });
+    });
+
+    it('falls back to the plain default when no pay network is funded', async () => {
+      mockFundedNetworks = { fundedNetworkIds: new Set(), isSettled: true };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result } = renderHook(() => useStockDetail(), { wrapper });
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      });
+    });
+
+    it('keeps the variant it opened on when balances only arrive after the wait', async () => {
+      mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: true };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      });
+
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await flushTaskQueues();
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+    });
+
+    it('keeps a hand pick when balances arrive afterwards', async () => {
+      mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: true };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      });
+      act(() => {
+        result.current.setSelectedTokenId('aapl-xstock');
+      });
+
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['evm--1']),
+        isSettled: true,
+      };
+      rerender();
+      await flushTaskQueues();
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-xstock');
+    });
+
+    it('opens on the token the route names without waiting for balances', async () => {
+      mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider
+          stockId="AAPL"
+          initialNetworkId="evm--1"
+          initialTokenAddress="0xaapl"
+        >
+          {children}
+        </StockDetailProvider>
+      );
+      const { result } = renderHook(() => useStockDetail(), { wrapper });
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      });
+    });
+
+    it("picks the default again once another account's balances are known", async () => {
+      mockFundedNetworks = { fundedNetworkIds: new Set(), isSettled: true };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      });
+      // A hand pick belongs to the account it was made with.
+      act(() => {
+        result.current.setSelectedTokenId('aapl-ondo');
+      });
+
+      // The next account's balances are still loading: nothing moves yet.
+      mockFundingAccount = {
+        accountKey: 'wallet|other',
+        indexedAccountId: 'other',
+      };
+      mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+      rerender();
+      await flushTaskQueues();
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe(
+          'aapl-xstock',
+        );
+      });
+
+      // Decided for this account: its later balances change nothing.
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['evm--1']),
+        isSettled: true,
+      };
+      rerender();
+      await flushTaskQueues();
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-xstock');
+    });
+
+    it('picks from the cached list once the balances settle when its refresh failed', async () => {
+      swrCacheUtils.set(
+        swrKeys.marketStockTokenVariants({ stockId: 'AAPL', locale: 'en-us' }),
+        variantsResponse,
+      );
+      serviceMarketV2.fetchMarketStockTokenVariants.mockRejectedValue(
+        new Error('offline'),
+      );
+      mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() =>
+        expect(
+          serviceMarketV2.fetchMarketStockTokenVariants.mock.calls.length,
+        ).toBeGreaterThan(0),
+      );
+      await flushTaskQueues();
+      // Still waiting for the balances: nothing is picked yet.
+      expect(result.current.tokenVariants).toHaveLength(2);
+      expect(result.current.selectedTokenVariant).toBeUndefined();
+
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe(
+          'aapl-xstock',
+        );
+      });
+    });
+
+    it('picks again for another account after a hand pick made during the wait', async () => {
+      mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() => {
+        expect(result.current.tokenVariants).toHaveLength(2);
+      });
+      // Picked before any default was decided for this account.
+      act(() => {
+        result.current.setSelectedTokenId('aapl-ondo');
+      });
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+
+      mockFundingAccount = {
+        accountKey: 'wallet|other',
+        indexedAccountId: 'other',
+      };
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe(
+          'aapl-xstock',
+        );
+      });
+    });
+
+    it('does not read a network change on the same account as another account', async () => {
+      mockFundedNetworks = { fundedNetworkIds: new Set(), isSettled: true };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      });
+
+      // The account key ends in the derive type of the selected network.
+      mockFundingAccount = {
+        accountKey: 'wallet|account|taproot',
+        indexedAccountId: 'account',
+      };
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await flushTaskQueues();
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+    });
+
+    it('keeps the token the route names when the account changes', async () => {
+      mockFundedNetworks = { fundedNetworkIds: new Set(), isSettled: true };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider
+          stockId="AAPL"
+          initialNetworkId="evm--1"
+          initialTokenAddress="0xaapl"
+        >
+          {children}
+        </StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      });
+
+      mockFundingAccount = {
+        accountKey: 'wallet|other',
+        indexedAccountId: 'other',
+      };
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await flushTaskQueues();
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+    });
+
+    it('shows the token a trading page keeps without waiting for balances', async () => {
+      mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider
+          stockId="AAPL"
+          preserveInitialToken
+          initialNetworkId="sol--101"
+          initialTokenAddress="AAPLx"
+        >
+          {children}
+        </StockDetailProvider>
+      );
+      const { result } = renderHook(() => useStockDetail(), { wrapper });
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe(
+          'aapl-xstock',
+        );
+      });
+    });
   });
 
   it('loads stock resources immediately when the initial stock ID becomes available', async () => {
@@ -178,6 +527,8 @@ describe('StockDetailProvider', () => {
         serviceMarketV2.fetchMarketStockTokenVariants.mock.calls,
       ).toHaveLength(0);
 
+      const enteredAt = Date.now() + 1000;
+      jest.setSystemTime(enteredAt);
       state.stockId = 'AAPL';
       rerender();
       await act(async () => {
@@ -189,6 +540,7 @@ describe('StockDetailProvider', () => {
       ).toHaveLength(1);
       expect(result.current.isStockDetailReady).toBe(true);
       expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      expect(result.current.stockEnteredAt).toBe(enteredAt);
 
       await act(async () => {
         await jest.advanceTimersByTimeAsync(STOCK_TOKEN_VARIANTS_POLLING_MS);
@@ -206,8 +558,11 @@ describe('StockDetailProvider', () => {
       expect(
         serviceMarketV2.fetchMarketStockTokenVariants.mock.calls,
       ).toHaveLength(3);
+      expect(result.current.stockEnteredAt).toBe(enteredAt);
       unmount();
     } finally {
+      swrCacheUtils.clearAll();
+      swrCacheUtils.flushNow();
       jest.useRealTimers();
     }
   });
@@ -1423,6 +1778,191 @@ describe('StockDetailProvider', () => {
       expect(result.current.portfolioNetworkId).toBe('evm--1');
     });
   });
+
+  it('scopes stockChartSelectionRef to the current stock visit', async () => {
+    serviceMarketV2.fetchMarketStockDetail.mockResolvedValue({
+      stockId: 'GOOGL',
+      symbol: 'GOOGL',
+      name: 'Alphabet',
+      logoUrl: '',
+      assetType: 'stock',
+      currency: 'USD',
+      categories: [],
+      aliases: [],
+    });
+    serviceMarketV2.fetchMarketStockTokenVariants.mockResolvedValue({
+      stockId: 'GOOGL',
+      items: [],
+    });
+
+    let stockId = 'GOOGL';
+    const firstMount = renderHook(() => useStockDetail(), {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId={stockId}>{children}</StockDetailProvider>
+      ),
+    });
+
+    await waitFor(() => {
+      expect(firstMount.result.current.isStockDetailReady).toBe(true);
+    });
+    const firstRef = firstMount.result.current.stockChartSelectionRef;
+    expect(firstRef).toBeDefined();
+    if (firstRef) {
+      firstRef.current = {
+        range: '1D',
+        session: 'overnight',
+        lastSession: 'overnight',
+      };
+    }
+
+    // Re-rendering for the same stock preserves the visit ref.
+    firstMount.rerender();
+    expect(firstMount.result.current.stockChartSelectionRef).toBe(firstRef);
+    expect(firstMount.result.current.stockChartSelectionRef?.current).toEqual({
+      range: '1D',
+      session: 'overnight',
+      lastSession: 'overnight',
+    });
+
+    // Switching stocks in place creates a fresh empty ref.
+    stockId = 'MSFT';
+    firstMount.rerender();
+    expect(firstMount.result.current.stockChartSelectionRef).not.toBe(firstRef);
+    expect(
+      firstMount.result.current.stockChartSelectionRef?.current,
+    ).toBeUndefined();
+
+    // Unmounting and re-entering the same stock starts with an empty ref.
+    firstMount.unmount();
+    const secondMount = renderHook(() => useStockDetail(), {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="GOOGL">{children}</StockDetailProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(secondMount.result.current.isStockDetailReady).toBe(true);
+    });
+    expect(secondMount.result.current.stockChartSelectionRef).not.toBe(
+      firstRef,
+    );
+    expect(
+      secondMount.result.current.stockChartSelectionRef?.current,
+    ).toBeUndefined();
+    secondMount.unmount();
+  });
+
+  it('omits stockChartSelectionRef for non-stock routes', () => {
+    const { result, unmount } = renderHook(() => useStockDetail(), {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <StockDetailProvider>{children}</StockDetailProvider>
+      ),
+    });
+    expect(result.current.stockChartSelectionRef).toBeUndefined();
+    unmount();
+  });
+
+  it('resets the chart entry when returning from another tab, but keeps it while staying on the same tab', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    serviceMarketV2.fetchMarketStockDetail.mockResolvedValue({
+      stockId: 'GOOGL',
+      symbol: 'GOOGL',
+      name: 'Alphabet',
+      logoUrl: '',
+      assetType: 'stock',
+      currency: 'USD',
+      categories: [],
+      aliases: [],
+    });
+    serviceMarketV2.fetchMarketStockTokenVariants.mockResolvedValue({
+      stockId: 'GOOGL',
+      items: [],
+    });
+
+    const tabListeners = new Set<() => void>();
+    let tabIndex = 1;
+    const tabState = () => ({
+      type: 'tab',
+      index: tabIndex,
+      routes: [
+        { key: 'tab-home', state: { key: 'stack-home' } },
+        { key: 'tab-market', state: { key: 'stack-market' } },
+      ],
+    });
+    const tabNavigation = {
+      getState: tabState,
+      addListener: (_event: string, listener: () => void) => {
+        tabListeners.add(listener);
+        return () => {
+          tabListeners.delete(listener);
+        };
+      },
+    };
+    const stackNavigation = {
+      getState: () => ({ type: 'stack', key: 'stack-market' }),
+      getParent: () => tabNavigation,
+    };
+    const navigationValue = stackNavigation as unknown as ContextType<
+      typeof NavigationContext
+    >;
+
+    const createWrapper = (value: ContextType<typeof NavigationContext>) => {
+      function TabNavigationWrapper({ children }: PropsWithChildren) {
+        return (
+          <NavigationContext.Provider value={value}>
+            <StockDetailProvider stockId="GOOGL">
+              {children}
+            </StockDetailProvider>
+          </NavigationContext.Provider>
+        );
+      }
+      return TabNavigationWrapper;
+    };
+
+    const { result, unmount } = renderHook(() => useStockDetail(), {
+      wrapper: createWrapper(navigationValue),
+    });
+
+    await waitFor(() => {
+      expect(result.current.isStockDetailReady).toBe(true);
+    });
+    const initialRef = result.current.stockChartSelectionRef;
+    const initialEnteredAt = result.current.stockEnteredAt;
+    expect(initialRef).toBeDefined();
+    if (initialRef) {
+      initialRef.current = {
+        range: '1D',
+        session: 'overnight',
+        lastSession: 'overnight',
+      };
+    }
+
+    // Same-tab state emissions (e.g. root modal open/close) keep the entry.
+    now.mockReturnValue(1_800_000_030_000);
+    act(() => {
+      tabListeners.forEach((listener) => listener());
+    });
+    expect(result.current.stockChartSelectionRef).toBe(initialRef);
+    expect(result.current.stockEnteredAt).toBe(initialEnteredAt);
+
+    // Switching away to Wallet and back to Market creates a fresh chart entry.
+    act(() => {
+      tabIndex = 0;
+      tabListeners.forEach((listener) => listener());
+    });
+    expect(result.current.stockChartSelectionRef).toBe(initialRef);
+
+    now.mockReturnValue(1_800_000_060_000);
+    act(() => {
+      tabIndex = 1;
+      tabListeners.forEach((listener) => listener());
+    });
+    expect(result.current.stockChartSelectionRef).not.toBe(initialRef);
+    expect(result.current.stockChartSelectionRef?.current).toBeUndefined();
+    expect(result.current.stockEnteredAt).toBe(1_800_000_060_000);
+
+    unmount();
+    now.mockRestore();
+  });
 });
 
 describe('Stock detail status freshness', () => {
@@ -1606,6 +2146,137 @@ describe('Stock detail status freshness', () => {
     expect(result.current.stockDetail).toEqual(refreshedDetail);
     expect(result.current.isStockDetailReady).toBe(true);
     expect(result.current.isStockDetailStatusError).toBe(false);
+    unmount();
+  });
+
+  it('keeps context reference stable across unchanged token variant polling ticks', async () => {
+    jest.useFakeTimers({ now: 1_800_000_000_000 });
+    const baseVariant: IMarketStockTokenVariant = {
+      tokenId: 'aapl-ondo',
+      issuer: 'ondo',
+      networkId: 'evm--1',
+      contractAddress: '0xaapl',
+      currency: 'USD',
+      status: 'active',
+      tradingEnabled: true,
+    };
+    service.fetchMarketStockDetail.mockResolvedValue(detail);
+    service.fetchMarketStockTokenVariants
+      .mockResolvedValueOnce({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant }],
+      })
+      .mockResolvedValueOnce({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant }],
+      })
+      .mockResolvedValueOnce({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant, status: 'paused', tradingEnabled: false }],
+      });
+
+    let renderCount = 0;
+    const { result, unmount } = renderHook(
+      () => {
+        renderCount += 1;
+        return useStockDetail();
+      },
+      { wrapper },
+    );
+
+    await act(async () => jest.advanceTimersByTimeAsync(0));
+    expect(result.current.tokenVariants).toHaveLength(1);
+    expect(result.current.isTokenVariantsLoading).toBe(false);
+    const settledVariantsRef = result.current.tokenVariants;
+    const settledRenderCount = renderCount;
+
+    // 6s background poll returns an equivalent payload: no consumer re-render.
+    await act(async () => jest.advanceTimersByTimeAsync(6000));
+    expect(service.fetchMarketStockTokenVariants.mock.calls).toHaveLength(2);
+    expect(renderCount).toBe(settledRenderCount);
+    expect(result.current.tokenVariants).toBe(settledVariantsRef);
+    expect(result.current.isTokenVariantsLoading).toBe(false);
+
+    // Next 6s poll changes variant status: consumers update immediately.
+    await act(async () => jest.advanceTimersByTimeAsync(6000));
+    expect(service.fetchMarketStockTokenVariants.mock.calls).toHaveLength(3);
+    expect(renderCount).toBeGreaterThan(settledRenderCount);
+    expect(result.current.tokenVariants[0].tradingEnabled).toBe(false);
+    unmount();
+  });
+
+  it('keeps retry loading state when a stale token-variant poll resolves after a newer request fails', async () => {
+    jest.useFakeTimers({ now: 1_800_000_000_000 });
+    const baseVariant: IMarketStockTokenVariant = {
+      tokenId: 'aapl-ondo',
+      issuer: 'ondo',
+      networkId: 'evm--1',
+      contractAddress: '0xaapl',
+      currency: 'USD',
+      status: 'active',
+      tradingEnabled: true,
+    };
+    const stalePoll = createDeferred<IMarketStockTokenVariantsResponse>();
+    const recoveryRetry = createDeferred<IMarketStockTokenVariantsResponse>();
+
+    service.fetchMarketStockDetail.mockResolvedValue(detail);
+    service.fetchMarketStockTokenVariants
+      .mockResolvedValueOnce({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant }],
+      })
+      .mockReturnValueOnce(stalePoll.promise)
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockReturnValueOnce(recoveryRetry.promise);
+
+    const { result, unmount } = renderHook(() => useStockDetail(), { wrapper });
+
+    await act(async () => jest.advanceTimersByTimeAsync(0));
+    expect(result.current.tokenVariants).toHaveLength(1);
+    expect(result.current.isTokenVariantsLoading).toBe(false);
+
+    // 6s poll A starts and remains pending while newer retry B starts and fails.
+    await act(async () => jest.advanceTimersByTimeAsync(6000));
+    expect(service.fetchMarketStockTokenVariants.mock.calls).toHaveLength(2);
+
+    await act(async () => result.current.retryTokenVariants());
+    expect(service.fetchMarketStockTokenVariants.mock.calls).toHaveLength(3);
+    expect(result.current.isTokenVariantsError).toBe(true);
+    expect(result.current.isTokenVariantsLoading).toBe(false);
+
+    // Stale poll A later resolves; its result is discarded and must not clear
+    // the failure flag that re-enables loading UI for the next retry.
+    await act(async () => {
+      stalePoll.resolve({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant }],
+      });
+      await Promise.resolve();
+    });
+    expect(result.current.isTokenVariantsError).toBe(true);
+
+    let recoveryPromise: Promise<void> | undefined;
+    await act(async () => {
+      recoveryPromise = result.current.retryTokenVariants();
+      await Promise.resolve();
+    });
+    expect(result.current.isTokenVariantsLoading).toBe(true);
+
+    await act(async () => {
+      recoveryRetry.resolve({
+        stockId: 'AAPL',
+        defaultTokenId: 'aapl-ondo',
+        items: [{ ...baseVariant }],
+      });
+      await recoveryPromise;
+    });
+    expect(result.current.isTokenVariantsLoading).toBe(false);
+    expect(result.current.isTokenVariantsError).toBe(false);
     unmount();
   });
 });

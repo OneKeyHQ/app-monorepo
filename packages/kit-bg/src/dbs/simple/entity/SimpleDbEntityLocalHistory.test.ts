@@ -1,6 +1,7 @@
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { createUntrackedMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
+import { EParseTxType } from '@onekeyhq/shared/types/signatureConfirm';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
 import {
@@ -56,6 +57,25 @@ describe('local wallet history persistence boundary', () => {
       }),
     ).toBe(true);
   });
+});
+
+it('reserves both nonces for a pending self-sponsored revocation', async () => {
+  const entity = new SimpleDbEntityLocalHistory();
+  const base = tx();
+  jest.spyOn(entity, 'getAccountLocalHistoryPendingTxs').mockResolvedValue([
+    { ...base, decodedTx: { ...base.decodedTx, nonce: 1 } },
+    {
+      ...base,
+      decodedTx: {
+        ...base.decodedTx,
+        nonce: 3,
+        txParseType: EParseTxType.RevokeDelegation,
+      },
+    },
+  ]);
+  await expect(
+    entity.getPendingNonceList({ networkId: 'evm--1', accountAddress: '0x1' }),
+  ).resolves.toEqual([1, 3, 4]);
 });
 
 describe('pending history timestamps', () => {

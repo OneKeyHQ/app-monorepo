@@ -11,6 +11,8 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import { isTabBarHiddenByRequest } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
+import { marketSelectedRowKeyStore } from '../MarketTabLayout/marketTabLayoutState';
+
 import {
   buildReplacedMarketDetailParams,
   dismissDiscoveryMarketDetailForTrade,
@@ -18,7 +20,7 @@ import {
   finishMarketDetailTabBarTransition,
   getCurrentMarketStockDetailId,
   getCurrentMarketStockDetailRoute,
-  getNativeMarketListResetParams,
+  getMarketDetailIOSNavigationOptions,
   openOrReplaceMarketDetailRoute,
   prepareMarketDetailTabBarTransition,
   replaceFocusedMarketDetailRoute,
@@ -59,7 +61,9 @@ const emitNavigationState = () => {
   }
 };
 
+let mockIsInPageTwoColumn = false;
 jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => mockIsInPageTwoColumn,
   rootNavigationRef: {
     get current() {
       return mockRootNavigationCurrent;
@@ -541,6 +545,41 @@ describe('marketDetailNavigation', () => {
       },
     );
 
+    describe('on an iPad that shows the detail beside its list', () => {
+      const banner = { key: 'banner', name: 'MarketBannerDetail' };
+      const detail = { key: 'detail', name: 'MarketNativeDetail' };
+      const openWith = (routes: Parameters<typeof createTabs>[0]) =>
+        getRootStateMock.mockReturnValue({
+          key: 'root',
+          routes: [{ name: 'main', state: createTabs(routes) }],
+        });
+
+      beforeEach(() => {
+        mockIsInPageTwoColumn = true;
+      });
+      afterEach(() => {
+        mockIsInPageTwoColumn = false;
+      });
+
+      it.each([
+        { place: 'the market home', routes: [list, detail] },
+        { place: 'a topic page', routes: [list, banner, detail] },
+      ])('keeps the detail beside $place', ({ routes }) => {
+        openWith(routes);
+        expect(
+          dismissDiscoveryMarketDetailForTrade('detail', ETabRoutes.Perp),
+        ).toBe('ready');
+        expect(dispatchMock).not.toHaveBeenCalled();
+      });
+
+      it('still stops a request that another detail has overtaken', () => {
+        openWith([list, detail]);
+        expect(
+          dismissDiscoveryMarketDetailForTrade('previous', ETabRoutes.Perp),
+        ).toBe('cancelled');
+      });
+    });
+
     it('preserves the banner list and earlier routes while removing every stacked detail', () => {
       const banner = {
         key: 'banner',
@@ -700,6 +739,14 @@ describe('marketDetailNavigation', () => {
     it('never hides the tab bar off Android', () => {
       platformEnv.isNativeAndroid = false;
       prepareMarketDetailTabBarTransition();
+      expect(isTabBarHiddenByRequest()).toBe(false);
+    });
+
+    // The bar stays there, and the detail never takes the request over.
+    it('keeps the tab bar for a detail that opens beside its list', () => {
+      mockIsInPageTwoColumn = true;
+      prepareMarketDetailTabBarTransition();
+      mockIsInPageTwoColumn = false;
       expect(isTabBarHiddenByRequest()).toBe(false);
     });
 
@@ -1023,6 +1070,47 @@ describe('marketDetailNavigation', () => {
         marketTokenPreviewId: 'preview-2',
       }).marketTokenPreviewId,
     ).toBe('preview-2');
+  });
+
+  describe('the highlighted row of the iPad list beside the detail', () => {
+    const token = {
+      routeName: 'MarketDetailV2',
+      params: { tokenAddress: '0xabc', network: 'eth' },
+    };
+    const stock = {
+      routeName: 'MarketStockDetail',
+      params: { stockId: 'TSLA' },
+    };
+
+    beforeEach(() => marketSelectedRowKeyStore.set('AAPL'));
+    afterEach(() => marketSelectedRowKeyStore.set(undefined));
+
+    it.each([
+      { name: 'moves to the stock', target: stock, expected: 'TSLA' },
+      { name: 'is cleared for a token', target: token, expected: undefined },
+    ])('$name that replaces the open detail', ({ target, expected }) => {
+      getRootStateMock.mockReturnValue(bannerThenTokenState);
+      expect(openOrReplaceMarketDetailRoute(target)).toBe(true);
+      expect(marketSelectedRowKeyStore.get()).toBe(expected);
+    });
+
+    it.each([
+      { name: 'moves to the stock', target: stock, expected: 'TSLA' },
+      { name: 'is cleared for a token', target: token, expected: undefined },
+    ])('$name that replaces the focused detail', ({ target, expected }) => {
+      getCurrentRouteMock.mockReturnValue({
+        name: 'MarketDetailV2',
+        key: 'detail-1',
+      });
+      expect(replaceFocusedMarketDetailRoute(target)).toBe(true);
+      expect(marketSelectedRowKeyStore.get()).toBe(expected);
+    });
+
+    it('stays when no detail was replaced', () => {
+      expect(openOrReplaceMarketDetailRoute(stock)).toBe(false);
+      expect(replaceFocusedMarketDetailRoute(stock)).toBe(false);
+      expect(marketSelectedRowKeyStore.get()).toBe('AAPL');
+    });
   });
 
   it('resets stacked details to a single current detail', () => {
@@ -1591,7 +1679,6 @@ describe('marketDetailNavigation', () => {
   it('pops to the list when previous route is a leftover detail', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         routes: [
           { name: 'TabMarket' },
@@ -1606,7 +1693,6 @@ describe('marketDetailNavigation', () => {
   it('pops once when previous route is the market list', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: false,
         routes: [{ name: 'TabMarket' }, { name: 'MarketDetailV2' }],
         index: 1,
@@ -1617,7 +1703,6 @@ describe('marketDetailNavigation', () => {
   it('pops once from a banner-list token detail', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: false,
         from: EEnterWay.BannerList,
         routes: [
@@ -1633,7 +1718,6 @@ describe('marketDetailNavigation', () => {
   it('pops once when previous route is the banner list', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         routes: [
           { name: 'TabMarket' },
@@ -1648,7 +1732,6 @@ describe('marketDetailNavigation', () => {
   it('pops once from SwapPro market detail', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         from: EEnterWay.SwapPro,
         routes: [{ name: 'SwapProMarketDetail' }],
@@ -1660,23 +1743,16 @@ describe('marketDetailNavigation', () => {
   it('resets native empty history to TabMarket', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         routes: [{ name: 'MarketDetailV2' }],
         index: 0,
       }),
-    ).toEqual({
-      type: 'reset',
-      name: 'TabMarket',
-      params: getNativeMarketListResetParams(),
-    });
-    expect(getNativeMarketListResetParams()).toBeUndefined();
+    ).toEqual({ type: 'reset' });
   });
 
   it('keeps search-entry native back switching to Market', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         from: EEnterWay.Search,
         routes: [{ name: 'TabMarket' }, { name: 'MarketDetailV2' }],
@@ -1688,17 +1764,12 @@ describe('marketDetailNavigation', () => {
   it('resets native search empty history onto the Market tab', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         from: EEnterWay.Search,
         routes: [{ name: 'MarketDetailV2' }],
         index: 0,
       }),
-    ).toEqual({
-      type: 'reset',
-      name: 'TabMarket',
-      params: getNativeMarketListResetParams(),
-    });
+    ).toEqual({ type: 'reset' });
   });
 });
 
@@ -1710,7 +1781,6 @@ describe('back from a stock detail opened by Swap view full data', () => {
     (isNative) => {
       expect(
         resolveMarketDetailBackAction({
-          isTabletDetailView: false,
           isNative,
           from: EEnterWay.SwapStock,
           routes: stockStack,
@@ -1723,7 +1793,6 @@ describe('back from a stock detail opened by Swap view full data', () => {
   it('resets a detail-only Market stack before returning to Swap', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: false,
         from: EEnterWay.SwapStock,
         routes: [{ name: 'MarketStockDetail' }],
@@ -1732,24 +1801,11 @@ describe('back from a stock detail opened by Swap view full data', () => {
     ).toEqual({ type: 'resetAndSwitchSwap' });
   });
 
-  it('keeps the tablet split view on its own pop', () => {
-    expect(
-      resolveMarketDetailBackAction({
-        isTabletDetailView: true,
-        isNative: true,
-        from: EEnterWay.SwapStock,
-        routes: stockStack,
-        index: 1,
-      }),
-    ).toEqual({ type: 'pop' });
-  });
-
   it.each([undefined, EEnterWay.HomeTab, EEnterWay.Others, EEnterWay.Link])(
     'leaves other entries (%p) on the Market list',
     (from) => {
       expect(
         resolveMarketDetailBackAction({
-          isTabletDetailView: false,
           isNative: false,
           from,
           routes: stockStack,
@@ -1794,5 +1850,78 @@ describe('runAfterNextFrame', () => {
     expect(callback).toHaveBeenCalledTimes(1);
     frames.forEach((frame) => frame(0));
     expect(callback).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('getMarketDetailIOSNavigationOptions', () => {
+  it('returns undefined outside native iOS', () => {
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: false,
+        isNativeIOS26Plus: false,
+        isNativeIOSPad: false,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('omits gestureResponseDistance on iOS 26+ so top-area swipe-back works across the full width', () => {
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: true,
+        isNativeIOSPad: false,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'portrait',
+      gestureEnabled: true,
+    });
+
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: true,
+        isNativeIOSPad: true,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'default',
+      gestureEnabled: true,
+    });
+  });
+
+  it('keeps the edge-bounded full-screen pan gesture on pre-iOS 26', () => {
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: false,
+        isNativeIOSPad: false,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'portrait',
+      gestureEnabled: true,
+      fullScreenGestureEnabled: true,
+      gestureResponseDistance: {
+        end: 64,
+      },
+    });
+
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: false,
+        isNativeIOSPad: true,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'default',
+      gestureEnabled: true,
+      fullScreenGestureEnabled: true,
+      gestureResponseDistance: {
+        end: 64,
+      },
+    });
   });
 });

@@ -1,10 +1,12 @@
-import { memo, useMemo } from 'react';
+import { memo } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import {
   Divider,
   ESwitchSize,
+  Icon,
+  IconButton,
   Popover,
   SizableText,
   Stack,
@@ -13,6 +15,7 @@ import {
   YStack,
   usePopoverContext,
 } from '@onekeyhq/components';
+import type { IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   TRADING_VIEW_NATIVE_MULTI_CHART_PRESETS,
@@ -23,63 +26,23 @@ import type {
   ITradingViewNativeMultiChartSyncOption,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
-import { getTradingViewNativeMultiChartEqualRects } from './multiChartLayout';
+import { HEADER_ICON_BUTTON_STYLE_PROPS } from '../../TradingViewChartControls/utils/NativeChartControlsShared';
 
-const GLYPH_WIDTH = 18;
-const GLYPH_HEIGHT = 14;
-const GLYPH_GAP = 2;
-const EDGE_EPSILON = 1e-6;
+// The closed frame carries more visual weight than the open fullscreen arrows.
+// Compensate for only part of its extra SVG inset without resizing the button.
+const LAYOUT_TRIGGER_ICON_PROPS = {
+  ...HEADER_ICON_BUTTON_STYLE_PROPS.iconProps,
+  scale: 1.05,
+};
 
-// Drawn from the preset's own cells, so a new preset needs no icon asset.
-function LayoutGlyph({
-  color,
-  preset,
-}: {
-  color: '$icon' | '$iconSubdued';
-  preset: ITradingViewNativeMultiChartPreset;
-}) {
-  const rects = useMemo(
-    () => getTradingViewNativeMultiChartEqualRects(preset),
-    [preset],
-  );
-  return (
-    <Stack width={GLYPH_WIDTH} height={GLYPH_HEIGHT} position="relative">
-      {rects.map((rect, index) => {
-        const right = rect.left + rect.width;
-        const bottom = rect.top + rect.height;
-        const left =
-          rect.left * GLYPH_WIDTH +
-          (rect.left > EDGE_EPSILON ? GLYPH_GAP / 2 : 0);
-        const top =
-          rect.top * GLYPH_HEIGHT +
-          (rect.top > EDGE_EPSILON ? GLYPH_GAP / 2 : 0);
-        return (
-          <Stack
-            // The cells of a preset never reorder.
-            // eslint-disable-next-line react/no-array-index-key
-            key={index}
-            position="absolute"
-            left={left}
-            top={top}
-            width={
-              right * GLYPH_WIDTH -
-              (right < 1 - EDGE_EPSILON ? GLYPH_GAP / 2 : 0) -
-              left
-            }
-            height={
-              bottom * GLYPH_HEIGHT -
-              (bottom < 1 - EDGE_EPSILON ? GLYPH_GAP / 2 : 0) -
-              top
-            }
-            borderWidth={1.5}
-            borderColor={color}
-            borderRadius={2}
-          />
-        );
-      })}
-    </Stack>
-  );
-}
+const PRESET_ICONS: Record<ITradingViewNativeMultiChartPreset, IKeyOfIcons> = {
+  // The family's frame with no divider.
+  '1': 'StopOutline',
+  '2h': 'LayoutColumnOutline',
+  '2v': 'Layout2RowsOutline',
+  '3': 'LayoutColumn2RowsOutline',
+  '4': 'LayoutWindowOutline',
+};
 
 const SYNC_OPTION_LABELS: Record<
   ITradingViewNativeMultiChartSyncOption,
@@ -138,8 +101,9 @@ function LayoutOptions({
                 void closePopover?.();
               }}
             >
-              <LayoutGlyph
-                preset={item}
+              <Icon
+                name={PRESET_ICONS[item]}
+                size="$5"
                 color={isActive ? '$icon' : '$iconSubdued'}
               />
             </Stack>
@@ -196,22 +160,18 @@ export const TradingViewNativeMultiChartLayoutSelect = memo(
         placement="bottom-end"
         floatingPanelProps={{ width: 'auto' }}
         renderTrigger={
-          <Stack
+          <IconButton
             testID="trading-view-multi-chart-layout-trigger"
-            role="button"
             aria-label={title}
-            width={28}
-            height={28}
-            flexShrink={0}
-            alignItems="center"
-            justifyContent="center"
-            borderRadius="$2"
-            hoverStyle={{ bg: '$bgHover' }}
-            cursor="pointer"
-            userSelect="none"
-          >
-            <LayoutGlyph preset={preset} color="$iconSubdued" />
-          </Stack>
+            hotKey
+            size="small"
+            variant="tertiary"
+            icon={PRESET_ICONS[preset]}
+            iconSize="$5"
+            title={title}
+            {...HEADER_ICON_BUTTON_STYLE_PROPS}
+            iconProps={LAYOUT_TRIGGER_ICON_PROPS}
+          />
         }
         renderContent={
           <LayoutOptions

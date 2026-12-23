@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -17,10 +17,10 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import type { IMarketPriceSource } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type {
   IMarketStockPublicDetail,
+  IMarketStockTradingHours,
   IMarketTokenDetail,
 } from '@onekeyhq/shared/types/marketV2';
 
@@ -35,10 +35,14 @@ import {
   type IStockSimpleChartRangeChange,
   type IStockSimpleChartSession,
   STOCK_SIMPLE_CHART_POLLING_MS,
+  applyStockSimpleChartClosingPrice,
   buildStockSimpleChartAssetKey,
   buildStockSimpleChartScopeKey,
   fetchStockSimpleChartPoints,
+  getStockSimpleChartActiveSessionWindow,
   hasStockSimpleChartSessions,
+  isStockSimpleChartListingPaused,
+  isStockSimpleChartRangeLive,
   isStockSimpleChartSessionFromPreviousDay,
   isStockSimpleChartSessionRunning,
   isStockSimpleChartSessionSeriesCurrent,
@@ -56,6 +60,21 @@ import {
   shouldMergeStockSimpleChartLivePrice,
   shouldStoreStockSimpleChartSeries,
 } from './stockSimpleChartData';
+import {
+  buildStockSimpleChartSeriesCacheKey,
+  getFreshStockSimpleChartSeries,
+  stockSimpleChartSeriesCache,
+} from './stockSimpleChartSeriesCache';
+import {
+  buildStockSimpleChartAreaSegments,
+  fetchStockSimpleChartSessionPoints,
+  getStockSimpleChartSessionPoints,
+  isStockSimpleChartDailyRange,
+  resolveStockSimpleChartUntaggedSession,
+} from './stockSimpleChartSessions';
+
+import type { IStockSimpleChartSeries } from './stockSimpleChartSeriesCache';
+import type { IStockSimpleChartSessionLabels } from './stockSimpleChartSessions';
 
 export type { IStockSimpleChartRange } from './stockSimpleChartData';
 
@@ -76,28 +95,11 @@ type IStockSimpleChartState = {
   sessionsSupported: boolean;
 };
 
-type IStockSimpleChartSeries = {
-  key: string;
-  data: IMarketTokenChart;
-  loadedAt: number;
-  seq: number;
-};
-
-// Reuse public series on native Market entries and keyed Swap tab remounts in
-// the UI runtime; no storage writes or background-runtime ownership are needed.
-const STOCK_SIMPLE_CHART_CACHE_TTL_MS = 5 * 60 * 1000;
-const stockSimpleChartSeriesCache = new LRUCache<
-  string,
-  { requestedSeq: number; series?: IStockSimpleChartSeries }
->({ max: 20, ttl: STOCK_SIMPLE_CHART_CACHE_TTL_MS });
 let stockSimpleChartRequestSeq = 0;
 const EMPTY_CHART_POINTS: IMarketTokenChart = [];
-
-function getFreshStockSimpleChartSeries(series?: IStockSimpleChartSeries) {
-  if (!series) return undefined;
-  const age = Date.now() - series.loadedAt;
-  return age >= 0 && age < STOCK_SIMPLE_CHART_CACHE_TTL_MS ? series : undefined;
-}
+// The share's sessions behind a tokenized price only move when a session
+// changes over; buckets newer than them are named by today's trading windows.
+const STOCK_SIMPLE_CHART_SESSION_POLLING_MS = 5 * 60 * 1000;
 
 type IStockSimpleChartProps = {
   active?: boolean;
@@ -108,10 +110,15 @@ type IStockSimpleChartProps = {
   // Share price only: a slice of the latest trading day, drawn instead of
   // `range`.
   session?: IStockSimpleChartSession;
+  tradingHours?: IMarketStockTradingHours;
   priceMode: IMarketPriceSource;
   priceScaleFormat?: 'stock' | 'full';
   onPriceUpdate?: (price: number | undefined) => void;
   onRangeChange?: (change: IStockSimpleChartRangeChange | undefined) => void;
+  // Native only: once the first frame with a line is drawn, at `shownAt`.
+  // `isKeptData`: it was loaded by an earlier open and shows until this open's
+  // response arrives.
+  onChartShown?: (chart: { isKeptData: boolean; shownAt: number }) => void;
   onRequestRetry?: () => void;
   requestError?: boolean;
 };
@@ -143,10 +150,12 @@ export function StockSimpleChartContent({
   marketAssetId,
   range,
   session,
+  tradingHours,
   priceMode,
   priceScaleFormat,
   onPriceUpdate,
   onRangeChange,
+  onChartShown,
   requestError = false,
   onRequestRetry,
   retainPreviousRange = false,
@@ -246,7 +255,10 @@ export function StockSimpleChartContent({
     stockId: requestStockId,
     tokenAddress: requestTokenAddress,
   });
-  const remountCacheKey = JSON.stringify([scopeKey, requestIsNative]);
+  const remountCacheKey = buildStockSimpleChartSeriesCacheKey({
+    isNative: requestIsNative,
+    scopeKey,
+  });
   const [initialSeries] = useState(() =>
     retainOnRemount
       ? getFreshStockSimpleChartSeries(
@@ -482,6 +494,24 @@ export function StockSimpleChartContent({
     range: displayedRange,
   });
   const marketSession = stockDetail?.marketStatus?.session;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const rawActiveSessionWindow = getStockSimpleChartActiveSessionWindow({
+    nowSeconds,
+    session: displayedSession,
+    tradingHours,
+  });
+  const activeSessionWindowStart = rawActiveSessionWindow?.start;
+  const activeSessionWindowEnd = rawActiveSessionWindow?.end;
+  const activeSessionWindow = useMemo(
+    () =>
+      activeSessionWindowEnd === undefined
+        ? undefined
+        : {
+            start: activeSessionWindowStart,
+            end: activeSessionWindowEnd,
+          },
+    [activeSessionWindowEnd, activeSessionWindowStart],
+  );
   const isSessionRunning =
     requestPriceMode === 'share' &&
     isStockSimpleChartSessionRunning({
@@ -489,12 +519,29 @@ export function StockSimpleChartContent({
       session: displayedSession,
     });
   const isSessionSeriesCurrent = isStockSimpleChartSessionSeriesCurrent({
-    nowSeconds: Math.floor(Date.now() / 1000),
+    nowSeconds,
     points: displayedChartState.data,
     session: displayedSession,
+    sessionWindow: activeSessionWindow,
   });
   // The market is in the session and the series is today's run of it.
   const isSessionLive = isSessionRunning && isSessionSeriesCurrent;
+  const isRangeLive = isStockSimpleChartRangeLive({
+    loadedAt: displayedChartState.loadedAt,
+    marketSession,
+    nowSeconds,
+    points: displayedChartState.data,
+    priceMode: requestPriceMode,
+    range: displayedRange,
+    session: displayedSession,
+    sessionsSupported: displayedSessionsSupported,
+  });
+  const isListingPaused = isStockSimpleChartListingPaused({
+    nowSeconds,
+    priceMode: requestPriceMode,
+    priceUpdatedAt: stockDetail?.priceUpdatedAt,
+    sessionsSupported: displayedSessionsSupported,
+  });
   // Yesterday's run: a later session before it has begun today, or the run
   // still on screen right after the open until the chart refreshes.
   const isPreviousDaySession =
@@ -530,13 +577,16 @@ export function StockSimpleChartContent({
     points: displayedChartState.data,
     priceMode: requestPriceMode,
     priceUpdatedAt: stockDetail?.priceUpdatedAt,
+    range: displayedRange,
     session: displayedSession,
   });
   // The quote can trail the newest bucket by a minute or two, which holds the
-  // live tail back. Today's run of a session the market is in is live on its
-  // own buckets, so its last point keeps pulsing through those gaps.
+  // live tail back. A series still gaining buckets is live on its own, so its
+  // last point keeps pulsing through those gaps.
   const pulseLastPoint =
-    (shouldMergeLivePrice || isSessionLive) &&
+    active &&
+    !isListingPaused &&
+    (shouldMergeLivePrice || isSessionLive || isRangeLive) &&
     resolveStockSimpleChartPulseLastPoint({
       stockDetail,
       stockId,
@@ -548,13 +598,22 @@ export function StockSimpleChartContent({
         intervalSeconds,
         livePrice: shouldMergeLivePrice ? livePrice : undefined,
         nowSeconds: Math.floor(Date.now() / 1000),
-        points: displayedChartState.data,
+        points: applyStockSimpleChartClosingPrice({
+          livePrice,
+          points: displayedChartState.data,
+          priceMode: requestPriceMode,
+          priceUpdatedAt: stockDetail?.priceUpdatedAt,
+          range: displayedRange,
+        }),
       }),
     [
       displayedChartState.data,
+      displayedRange,
       intervalSeconds,
       livePrice,
+      requestPriceMode,
       shouldMergeLivePrice,
+      stockDetail?.priceUpdatedAt,
     ],
   );
 
@@ -565,8 +624,101 @@ export function StockSimpleChartContent({
         isSessionLive,
         points: chartData,
         session: displayedSession,
+        sessionWindow: activeSessionWindow,
       }),
-    [chartData, displayedSession, isSessionLive],
+    [activeSessionWindow, chartData, displayedSession, isSessionLive],
+  );
+
+  // US listings only: the area under regular trading is a gradient and the
+  // hover card names each point's session, for the share and its tokens alike.
+  const showSessionAreas =
+    Boolean(stockId) && hasStockSimpleChartSessions(stockDetail);
+  const tokenSessionRange =
+    requestPriceMode === 'token' &&
+    showSessionAreas &&
+    !isStockSimpleChartDailyRange(displayedRange)
+      ? displayedRange
+      : undefined;
+  // The result keeps its stock and range: while another range loads the
+  // previous result stays around and must not be drawn on the new series.
+  const { result: tokenSessionResult } = usePromiseResult(
+    async () => {
+      if (!active || !stockId || !tokenSessionRange) return undefined;
+      return {
+        stockId,
+        range: tokenSessionRange,
+        points: await fetchStockSimpleChartSessionPoints({
+          stockId,
+          range: tokenSessionRange,
+        }),
+      };
+    },
+    [active, stockId, tokenSessionRange],
+    {
+      checkIsFocused: false,
+      pollingInterval: STOCK_SIMPLE_CHART_SESSION_POLLING_MS,
+      // A failed refresh keeps the last sessions; a failed first load has
+      // none, so the tokenized price keeps the dotted area.
+      keepResultIfError: true,
+    },
+  );
+  const tokenSessionPoints =
+    tokenSessionResult &&
+    tokenSessionResult.stockId === stockId &&
+    tokenSessionResult.range === tokenSessionRange
+      ? tokenSessionResult.points
+      : undefined;
+  const sessionPoints =
+    requestPriceMode === 'share'
+      ? getStockSimpleChartSessionPoints(displayedChartState.data)
+      : tokenSessionPoints;
+  const currentTradingHours =
+    tradingHours && tradingHours.validUntil > nowSeconds
+      ? tradingHours
+      : undefined;
+  const sessionLabels = useMemo<IStockSimpleChartSessionLabels>(
+    () => ({
+      preMarket: intl.formatMessage({
+        id: ETranslations.trading_hours_pre_market,
+      }),
+      regular: intl.formatMessage({
+        id: ETranslations.trading_hours_regular_market,
+      }),
+      postMarket: intl.formatMessage({
+        id: ETranslations.trading_hours_post_market,
+      }),
+      overnight: intl.formatMessage({
+        id: ETranslations.trading_hours_overnight,
+      }),
+      closed: intl.formatMessage({ id: ETranslations.market_status_closed }),
+      halted: intl.formatMessage({
+        id: ETranslations.trading_hours_trading_halts,
+      }),
+    }),
+    [intl],
+  );
+  const untaggedSession = resolveStockSimpleChartUntaggedSession(
+    requestPriceMode === 'share' ? displayedSession : undefined,
+  );
+  const areaSegments = useMemo(
+    () =>
+      showSessionAreas
+        ? buildStockSimpleChartAreaSegments({
+            range: displayedRange,
+            sessionPoints,
+            untaggedSession,
+            tradingHours: currentTradingHours,
+            labels: sessionLabels,
+          })
+        : undefined,
+    [
+      currentTradingHours,
+      displayedRange,
+      sessionLabels,
+      sessionPoints,
+      showSessionAreas,
+      untaggedSession,
+    ],
   );
 
   const renderChartError = () => (
@@ -696,6 +848,14 @@ export function StockSimpleChartContent({
   useEffect(() => {
     onRangeChange?.(active ? rangeChange : undefined);
   }, [active, onRangeChange, rangeChange]);
+  const [mountedAt] = useState(() => Date.now());
+  const isKeptData = seriesLoadedAt !== undefined && seriesLoadedAt < mountedAt;
+  // The frame's report can wait for a busy JS thread, so it carries the flag of
+  // the render that drew it.
+  const handleChartDrawn = useCallback(
+    (drawnAt: number) => onChartShown?.({ isKeptData, shownAt: drawnAt }),
+    [isKeptData, onChartShown],
+  );
   // Unmounting (Pro mode, leaving the page) hands the header back to 24h.
   useEffect(() => () => reportRangeChange(undefined), [reportRangeChange]);
 
@@ -757,6 +917,10 @@ export function StockSimpleChartContent({
           showCurrentPriceLabel
           priceScaleFormat={priceScaleFormat}
           hoverLabelLargePrice
+          areaSegments={chartPlaceholder ? undefined : areaSegments}
+          onChartDrawn={
+            onChartShown && !chartPlaceholder ? handleChartDrawn : undefined
+          }
         />
       ) : null}
       {placeholder}

@@ -4,19 +4,21 @@ import {
   type IOnChainHistoryTx,
   type IOnChainHistoryTxTransfer,
 } from '../../types/history';
-import { EDecodedTxStatus } from '../../types/tx';
+import { EDecodedTxActionType, EDecodedTxStatus } from '../../types/tx';
 
 import {
   convertHistoryTxsFiatCurrency,
   convertToSectionGroups,
   getHistoryTxDetailInfo,
   getOnChainHistoryTransferDisplayAddress,
+  getPrivateSendHistoryDisplaySends,
   getUtxoHistoryDisplayValue,
+  getUtxoHistoryOwnAddress,
   scaleFeeFiatValueToNativeFee,
 } from './historyUtils';
 
 import type { ICurrencyItem } from '../../types/currency';
-import type { IDecodedTxTransferInfo } from '../../types/tx';
+import type { IDecodedTx, IDecodedTxTransferInfo } from '../../types/tx';
 
 function transfer(
   values: Partial<IOnChainHistoryTxTransfer>,
@@ -32,6 +34,138 @@ function transfer(
     ...values,
   };
 }
+
+describe('getPrivateSendHistoryDisplaySends', () => {
+  const decodedTx: IDecodedTx = {
+    txid: 'btc-payment',
+    owner: 'wallet',
+    signer: 'wallet',
+    accountId: 'btc-account',
+    networkId: 'btc--0',
+    status: EDecodedTxStatus.Confirmed,
+    isFinal: true,
+    actions: [],
+    extraInfo: null,
+    nativeAmount: '303.70841663',
+    utxoNetAmount: '1.10000568',
+    totalFeeInNative: '0.00000568',
+  };
+  const input: IDecodedTxTransferInfo = {
+    from: 'wallet',
+    to: '',
+    tokenIdOnNetwork: '',
+    name: 'Bitcoin',
+    icon: 'btc-icon',
+    symbol: 'BTC',
+    isNative: true,
+    isOwn: true,
+    amount: '2',
+    rawAmount: '2',
+    price: '75600',
+  };
+
+  it('combines native BTC debits into one display payment without mutating the inputs', () => {
+    const sends = [input, { ...input, from: 'other-input', amount: '3' }];
+    expect(getPrivateSendHistoryDisplaySends({ decodedTx, sends })).toEqual([
+      { ...input, amount: '1.1', rawAmount: undefined },
+    ]);
+    expect(sends.map(({ amount }) => amount)).toEqual(['2', '3']);
+  });
+
+  it('corrects legacy indexed BTC debits when only owned change was recorded', () => {
+    const sends = [{ ...input, amount: '303.70841663', rawAmount: undefined }];
+    const legacyTx: IDecodedTx = {
+      ...decodedTx,
+      utxoNetAmount: undefined,
+      nativeAmount: '1.10000568',
+      actions: [
+        {
+          type: EDecodedTxActionType.ASSET_TRANSFER,
+          assetTransfer: {
+            from: 'wallet',
+            to: 'provider',
+            sends,
+            receives: [
+              { ...input, amount: '302.60841095', rawAmount: undefined },
+            ],
+          },
+        },
+      ],
+    };
+    expect(
+      getPrivateSendHistoryDisplaySends({
+        decodedTx: legacyTx,
+        sends,
+        isIndexedHistory: true,
+      }),
+    ).toEqual([{ ...sends[0], amount: '1.1' }]);
+    expect(
+      getPrivateSendHistoryDisplaySends({ decodedTx: legacyTx, sends }),
+    ).toBe(sends);
+  });
+
+  it('preserves a legacy indexed self-transfer whose amount was projected', () => {
+    const sends = [input];
+    const legacyTx: IDecodedTx = {
+      ...decodedTx,
+      utxoNetAmount: undefined,
+      nativeAmount: '1.99999432',
+      actions: [
+        {
+          type: EDecodedTxActionType.ASSET_TRANSFER,
+          assetTransfer: {
+            from: 'wallet',
+            to: 'wallet-other-address',
+            sends,
+            receives: [
+              { ...input, amount: '1.99999432', rawAmount: undefined },
+            ],
+          },
+        },
+      ],
+    };
+    expect(
+      getPrivateSendHistoryDisplaySends({
+        decodedTx: legacyTx,
+        sends,
+        isIndexedHistory: true,
+      }),
+    ).toBe(sends);
+  });
+
+  it.each<Partial<IDecodedTx>>([
+    { networkId: 'sol--101' },
+    { isFinal: false, status: EDecodedTxStatus.Pending },
+    { utxoNetAmount: undefined },
+    { utxoNetAmount: '0' },
+    { totalFeeInNative: undefined },
+    { totalFeeInNative: 'Infinity' },
+    { totalFeeInNative: '-1' },
+    { utxoNetAmount: '0.00000568' },
+  ])(
+    'preserves the transfer entries without a usable BTC debit (%j)',
+    (overrides) => {
+      const sends = [input];
+      expect(
+        getPrivateSendHistoryDisplaySends({
+          decodedTx: { ...decodedTx, ...overrides },
+          sends,
+        }),
+      ).toBe(sends);
+    },
+  );
+
+  it('preserves local send outputs and mixed asset entries', () => {
+    const localSends = [{ ...input, isOwn: undefined }];
+    const mixedSends = [input, { ...input, isNative: false }];
+    expect(
+      getPrivateSendHistoryDisplaySends({ decodedTx, sends: localSends }),
+    ).toBe(localSends);
+    expect(
+      getPrivateSendHistoryDisplaySends({ decodedTx, sends: mixedSends }),
+    ).toBe(mixedSends);
+  });
+});
 
 describe('getOnChainHistoryTransferDisplayAddress', () => {
   it('never returns a shielded label as an address', () => {
@@ -178,6 +312,113 @@ describe('getUtxoHistoryDisplayValue', () => {
   });
 });
 
+describe('getUtxoHistoryOwnAddress', () => {
+  // A Bitcoin account with fresh receive addresses (OK-69498): it spent from
+  // its 28th receive address, and its current one is the 29th.
+  const FRESH = 'bc1q-receive-29';
+  const SPENT = 'bc1q-receive-28';
+  const leg: IDecodedTxTransferInfo = {
+    from: SPENT,
+    to: '',
+    tokenIdOnNetwork: '',
+    name: 'Bitcoin',
+    icon: '',
+    symbol: 'BTC',
+    amount: '0.0001',
+    isNative: true,
+    isOwn: true,
+  };
+  const btcTx = (
+    sends: IDecodedTxTransferInfo[],
+    receives: IDecodedTxTransferInfo[] = [],
+    utxoFrom?: { address: string }[],
+  ): IDecodedTx => ({
+    txid: 'btc-tx',
+    owner: FRESH,
+    signer: SPENT,
+    accountId: 'btc-account',
+    networkId: 'btc--0',
+    status: EDecodedTxStatus.Confirmed,
+    extraInfo: null,
+    actions: [
+      {
+        type: EDecodedTxActionType.ASSET_TRANSFER,
+        assetTransfer: {
+          from: SPENT,
+          to: '',
+          sends,
+          receives,
+          utxoFrom: utxoFrom?.map((input) => ({
+            ...input,
+            balance: '0.0001',
+            balanceValue: '10000',
+            symbol: 'BTC',
+            isMine: true,
+          })),
+        },
+      },
+    ],
+  });
+
+  it('names the address a send spent from, not the account current one', () => {
+    expect(
+      getUtxoHistoryOwnAddress({ decodedTx: btcTx([leg]), isReceived: false }),
+    ).toBe(SPENT);
+  });
+
+  it('names the owned output a receipt paid to', () => {
+    const decodedTx = btcTx(
+      [{ ...leg, from: 'bc1q-payer', isOwn: false }],
+      [
+        { ...leg, from: '', to: 'bc1q-receive-12' },
+        { ...leg, from: '', to: 'bc1q-payer-change', isOwn: false },
+      ],
+    );
+    expect(getUtxoHistoryOwnAddress({ decodedTx, isReceived: true })).toBe(
+      'bc1q-receive-12',
+    );
+  });
+
+  it('gives null when the account used several addresses', () => {
+    const decodedTx = btcTx([leg, { ...leg, from: 'bc1q-change-3' }]);
+    expect(
+      getUtxoHistoryOwnAddress({ decodedTx, isReceived: false }),
+    ).toBeNull();
+    expect(
+      getUtxoHistoryOwnAddress({
+        decodedTx: btcTx([leg, { ...leg }]),
+        isReceived: false,
+      }),
+    ).toBe(SPENT);
+  });
+
+  it('reads the inputs of a transaction built here before the server marks it', () => {
+    const decodedTx = btcTx(
+      [{ ...leg, from: FRESH, isOwn: undefined }],
+      [],
+      [{ address: SPENT }],
+    );
+    expect(getUtxoHistoryOwnAddress({ decodedTx, isReceived: false })).toBe(
+      SPENT,
+    );
+  });
+
+  it('leaves it to the caller when no side is marked as the account', () => {
+    expect(
+      getUtxoHistoryOwnAddress({
+        decodedTx: btcTx([{ ...leg, isOwn: undefined }]),
+        isReceived: false,
+      }),
+    ).toBeUndefined();
+    expect(
+      getUtxoHistoryOwnAddress({
+        decodedTx: btcTx([], [{ ...leg, to: 'bc1q-x', isOwn: undefined }]),
+        isReceived: true,
+      }),
+    ).toBeUndefined();
+  });
+});
+
 describe('convertHistoryTxsFiatCurrency', () => {
   const currencyMap = {
     usd: { id: 'usd', value: '1' },
@@ -219,6 +460,26 @@ describe('convertHistoryTxsFiatCurrency', () => {
     };
   }
 
+  it('converts fee-only display rows and hides fees without rates', () => {
+    const tx = historyTx({ feeFiatCurrency: 'usd' });
+    const params = {
+      txs: [tx],
+      targetCurrency: 'cny',
+      hideUnconvertible: true,
+    };
+    const [converted] = convertHistoryTxsFiatCurrency({
+      ...params,
+      currencyMap,
+    });
+    expect(fiatOf(converted)).toMatchObject({
+      fiatCurrency: 'cny',
+      fee: '3.25',
+    });
+    const [hidden] = convertHistoryTxsFiatCurrency(params);
+    expect(hidden.decodedTx.totalFeeFiatValue).toBeUndefined();
+    expect(tx.decodedTx.totalFeeFiatValue).toBe('0.5');
+  });
+
   it('converts a row priced in another currency to the display currency', () => {
     const [converted] = convertHistoryTxsFiatCurrency({
       txs: [historyTx({ fiatCurrency: 'usd' })],
@@ -248,6 +509,23 @@ describe('convertHistoryTxsFiatCurrency', () => {
     expect(
       Number(converted.decodedTx.actions[0].assetTransfer?.sends[0].price),
     ).toBeCloseTo(2 / 6.5, 10);
+  });
+
+  it('keeps a CNY local fee when converting a USD private transfer quote', () => {
+    const tx = historyTx({ fiatCurrency: 'usd', feeFiatCurrency: 'cny' });
+    tx.decodedTx.totalFeeFiatValue = '7';
+    const [row] = convertHistoryTxsFiatCurrency({
+      txs: [tx],
+      targetCurrency: 'cny',
+      currencyMap,
+    });
+    expect(fiatOf(row)).toMatchObject({ fee: '7', send: '13' });
+    const [usd] = convertHistoryTxsFiatCurrency({
+      txs: [tx],
+      targetCurrency: 'usd',
+      currencyMap,
+    });
+    expect(Number(usd.decodedTx.totalFeeFiatValue)).toBeCloseTo(7 / 6.5);
   });
 
   it('returns rows already in the display currency untouched', () => {

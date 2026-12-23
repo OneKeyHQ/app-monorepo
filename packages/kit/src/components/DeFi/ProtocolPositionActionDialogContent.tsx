@@ -4,11 +4,11 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Dialog,
   Input,
   Keyboard,
+  Notice,
   Page,
   ScrollView,
   SizableText,
@@ -18,11 +18,11 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { AutoSizeAmountInput } from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
-import { SendAutoSizeAmountInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -63,7 +63,7 @@ import {
   isUserRejectedErrorMessage,
   normalizeActionPercent,
   useProtocolPositionActionSubmit,
-} from './ProtocolPositionActionDialog';
+} from './ProtocolPositionActionDialogShared';
 import { shouldShowProtocolPositionActionInlineSubmitError } from './protocolPositionActionErrorUtils';
 import { resolveProtocolPositionActionDialogLayout } from './protocolPositionActionLayoutUtils';
 import {
@@ -487,7 +487,7 @@ function ProtocolPositionActionAmountInput({
   return (
     <YStack gap="$5">
       {assetSelector}
-      <SendAutoSizeAmountInput
+      <AutoSizeAmountInput
         minHeight={DEFI_ACTION_HERO_MIN_HEIGHT}
         justifyContent="center"
         maxFontSize={MANUAL_AMOUNT_INPUT_MAX_FONT_SIZE}
@@ -1167,25 +1167,28 @@ function ProtocolPositionActionDialogContent({
     </YStack>
   );
   const feedbackNode = showFeedbackRegion ? (
-    <YStack gap="$3">
-      {showLiquidationWarning ? (
-        <Alert
-          type="warning"
-          icon="InfoCircleOutline"
-          description={intl.formatMessage({
-            id: ETranslations.defi_liquidation_withdraw_desc,
-          })}
-        />
-      ) : null}
-
+    <YStack gap="$2">
+      {/* First, because a small screen cuts the region off after about one alert. */}
       {inlineErrorMessage ? (
-        <Alert
+        <Notice
           type="critical"
-          icon="ErrorOutline"
+          announce
           title={intl.formatMessage({
             id: ETranslations.global_an_error_occurred,
           })}
           description={inlineErrorMessage}
+        />
+      ) : null}
+
+      {showLiquidationWarning ? (
+        <Notice
+          type="warning"
+          title={intl.formatMessage({
+            id: ETranslations.defi_liquidation_reminder,
+          })}
+          description={intl.formatMessage({
+            id: ETranslations.defi_liquidation_withdraw_desc,
+          })}
         />
       ) : null}
 

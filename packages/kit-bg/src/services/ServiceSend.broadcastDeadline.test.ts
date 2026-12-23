@@ -43,17 +43,14 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
 }));
 
 jest.mock('@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils', () => ({
-  GasAccountSubmitCancelledError: function GasAccountSubmitCancelledError() {
-    const error = new Error('Gas Account submit cancelled');
-    error.name = 'GasAccountSubmitCancelledError';
-    return error;
-  },
+  ...jest.requireActual<
+    typeof import('@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils')
+  >('@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils'),
   MAX_GAS_ACCOUNT_RETRY_ATTEMPTS: 3,
   abortableWait: jest.fn().mockResolvedValue(undefined),
   getGasAccountErrorCode: (error: { code?: number }) => error.code,
   getGasAccountRetryAfterSec: (error: { retryAfterSec?: number }) =>
     error.retryAfterSec,
-  isGasAccountSubmitCancelledError: () => false,
   shouldDeepRetryGasAccount: ({
     code,
     retryAfterSec,
@@ -84,6 +81,12 @@ jest.mock('./ServiceBase', () => ({
 
 jest.mock('../vaults/factory', () => ({
   vaultFactory: { getVault: jest.fn() },
+}));
+
+// Importing the EVM vault otherwise opens IndexedDB in Jest.
+jest.mock('../dbs/local/localDbInstance', () => ({
+  __esModule: true,
+  default: {},
 }));
 
 jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
@@ -128,9 +131,16 @@ import {
 // eslint-disable-next-line import-js/order, import/first
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 // eslint-disable-next-line import-js/order, import/first
+import {
+  type IBroadcastRecordsDb,
+  SimpleDbEntityBroadcastRecords,
+} from '../dbs/simple/entity/SimpleDbEntityBroadcastRecords';
+// eslint-disable-next-line import-js/order, import/first
 import type { ITransferPayload } from '../vaults/types';
 // eslint-disable-next-line import-js/order, import/first
 import { vaultFactory } from '../vaults/factory';
+// eslint-disable-next-line import-js/order, import/first
+import EvmVault from '../vaults/impls/evm/Vault';
 // eslint-disable-next-line import-js/order, import/first
 import ServiceSend from './ServiceSend';
 
@@ -364,6 +374,23 @@ function makeService() {
   };
 }
 
+function makeServiceWithBroadcastRecords() {
+  const fixture = makeService();
+  const broadcastRecords = new SimpleDbEntityBroadcastRecords();
+  let data: IBroadcastRecordsDb = { records: {} };
+  jest
+    .spyOn(broadcastRecords, 'getRawData')
+    .mockImplementation(async () => data);
+  jest
+    .spyOn(broadcastRecords, 'setRawData')
+    .mockImplementation(async (update) => {
+      data = typeof update === 'function' ? await update(data) : update;
+      return data;
+    });
+  Object.assign(fixture.backgroundApi.simpleDb, { broadcastRecords });
+  return { ...fixture, broadcastRecords };
+}
+
 function signAndSend(
   service: ServiceSend,
   options: {
@@ -371,6 +398,7 @@ function signAndSend(
     reviewQuoteValidUntil?: number;
     beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
     gasAccountUiState?: IGasAccountUiState;
+    gasAccountSubmitId?: string;
     transferPayload?: ITransferPayload;
     preserveBroadcastTxIdOnError?: boolean;
   } = {},
@@ -512,6 +540,56 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
   });
 
+  test.each([true, false])(
+    'classifies expiry before a sponsor retry using the admission verdict (refused: %s)',
+    async (refused) => {
+      const { service, vault, backgroundApi } = makeService();
+      const broadcastRecords = {
+        getRecord: jest.fn().mockResolvedValue(undefined),
+        upsertRecord: jest.fn(),
+        deleteRecord: jest.fn(),
+      };
+      Object.assign(backgroundApi.simpleDb, { broadcastRecords });
+      let now = 1000;
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+      vault.isSignedTxRejectedByBroadcast.mockResolvedValue(refused);
+      vault.broadcastTransaction.mockImplementationOnce(async () => {
+        now = 2000;
+        throw Object.assign(new Error('Admission overloaded'), {
+          code: 90_212,
+          retryAfterSec: 1,
+        });
+      });
+      await expect(
+        service.signAndSendTransaction({
+          networkId,
+          accountId,
+          unsignedTx: { ...unsignedTx, uuid: 'approval' },
+          signOnly: false,
+          useDefaultRpc: true,
+          reviewQuoteValidUntil: 1500,
+          gasAccountUiState: {
+            selectedPayer: 'gasAccount',
+            gasAccountQuote: {
+              quoteId: 'quote-1',
+              maxFee: '1',
+              expiresAt: '1500',
+            },
+          },
+        }),
+      ).rejects.toMatchObject({
+        data: {
+          swapReviewQuoteExpiredBeforeBroadcast: true,
+          definitelyNotSubmitted: refused,
+        },
+      });
+      expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
+      expect(broadcastRecords.deleteRecord).toHaveBeenCalledTimes(
+        refused ? 1 : 0,
+      );
+    },
+  );
+
   test.each(['direct', 'batch'] as const)(
     'does not trust a forged not-submitted marker on the %s send boundary',
     async (mode) => {
@@ -611,6 +689,472 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
       signAndSend(service, { preserveBroadcastTxIdOnError: true }),
     ).rejects.toBe(rejection);
     expect(getBroadcastTxContext(rejection, networkId)).toBeUndefined();
+  });
+
+  describe('TWAP wrap', () => {
+    const uuid = 'twap-wrap';
+    const params = {
+      accountId,
+      networkId,
+      unsignedTx: { ...unsignedTx, uuid },
+      signOnly: false,
+      isTwapWrap: true,
+      preserveBroadcastTxIdOnError: true,
+    };
+    // Synthetic bytes and their EVM transaction hash.
+    const localTx = {
+      ...signedTx,
+      rawTx: '0x1234',
+      txid: '0x56570de287d73cd1cb6092bb8fdee6173974955fdef345ae579ee9f475ea7432',
+    };
+    const otherHash = `0x${'b'.repeat(64)}`;
+
+    function makeWrapService() {
+      const fixture = makeServiceWithBroadcastRecords();
+      const { service, vault, backgroundApi } = fixture;
+      const post = jest
+        .fn()
+        .mockResolvedValue({ data: { data: { result: localTx.txid } } });
+      Object.assign(service, {
+        getClient: jest.fn().mockResolvedValue({ post }),
+      });
+      const getHeaders = jest.fn().mockResolvedValue({});
+      Object.assign(backgroundApi, {
+        serviceSend: service,
+        serviceGas: { getGasAccountRequestHeaders: getHeaders },
+      });
+      const evm = new EvmVault({
+        accountId,
+        networkId,
+        backgroundApi: service.backgroundApi,
+      });
+      vault.signTransaction.mockResolvedValue(localTx);
+      vault.broadcastTransaction.mockImplementation(
+        evm.broadcastTransaction.bind(evm),
+      );
+      vault.isSignedTxRejectedByBroadcast.mockImplementation(
+        evm.isSignedTxRejectedByBroadcast.bind(evm),
+      );
+      Object.assign(vault, { verifyTxId: evm.verifyTxId.bind(evm) });
+      return { ...fixture, post, getHeaders };
+    }
+
+    async function expectUncertainWrap(
+      fixture: ReturnType<typeof makeWrapService>,
+      replayTwapWrap = false,
+    ) {
+      const { service, broadcastRecords } = fixture;
+      const send = service.signAndSendTransaction(params);
+      await expect(send).rejects.not.toMatchObject({
+        data: { swapReviewSigningFailedBeforeBroadcast: true },
+      });
+      const error = await send.catch((caught: unknown) => caught);
+      expect(error).not.toHaveProperty('data.definitelyNotSubmitted', true);
+      expect(getBroadcastTxContext(error, networkId)).toEqual({
+        networkId,
+        txId: localTx.txid,
+        ...(replayTwapWrap && { replayTwapWrap }),
+      });
+      expect(await broadcastRecords.getRecord(uuid)).toMatchObject({
+        signedTx: localTx,
+        isBroadcast: false,
+        isSettled: false,
+      });
+      return error;
+    }
+
+    test.each([
+      40_016, 40_024, 40_025, 40_026, 40_030, 40_031, 40_034, 40_048, 40_049,
+      40_057, 40_059,
+    ])(
+      'keeps the signed hash after a Wallet rejection on the first POST (%s)',
+      async (code) => {
+        const fixture = makeWrapService();
+        fixture.post.mockRejectedValueOnce(new OneKeyServerApiError({ code }));
+        const error = await expectUncertainWrap(
+          fixture,
+          [40_016, 40_026, 40_030, 40_031, 40_049].includes(code),
+        );
+        expect(error).toMatchObject({ code });
+        expect(fixture.post).toHaveBeenCalledTimes(1);
+        expect(fixture.vault.signTransaction).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    test('keeps the signed hash for an untrusted error shaped like a Wallet refusal', async () => {
+      const fixture = makeWrapService();
+      fixture.post.mockRejectedValueOnce({
+        className: 'OneKeyServerApiError',
+        code: 40_049,
+      });
+      await expectUncertainWrap(fixture);
+    });
+
+    test('a second explicit refusal can only authorize another exact replay', async () => {
+      const { service, post, vault } = makeWrapService();
+      post
+        .mockRejectedValueOnce(new OneKeyServerApiError({ code: 40_049 }))
+        .mockRejectedValueOnce(new OneKeyServerApiError({ code: 40_049 }));
+      await expect(
+        service.signAndSendTransaction(params),
+      ).rejects.toMatchObject({ code: 40_049 });
+      const error = await service
+        .signAndSendTransaction({ ...params, twapWrapReplayTxId: localTx.txid })
+        .catch((e: unknown) => e);
+      expect(getBroadcastTxContext(error, networkId)).toEqual({
+        networkId,
+        txId: localTx.txid,
+        replayTwapWrap: true,
+      });
+      expect(vault.signTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(['record read', 'request headers', 'settings', 'response lost'])(
+      'preserves only an undispatched relay on failure (%s)',
+      async (stage) => {
+        const {
+          service,
+          post,
+          vault,
+          getHeaders,
+          backgroundApi,
+          broadcastRecords,
+        } = makeWrapService();
+        post.mockRejectedValueOnce(new OneKeyServerApiError({ code: 40_049 }));
+        await expect(
+          service.signAndSendTransaction(params),
+        ).rejects.toMatchObject({ code: 40_049 });
+        const failure = new OneKeyLocalError('Unavailable');
+        if (stage === 'record read')
+          jest
+            .spyOn(broadcastRecords, 'getRecord')
+            .mockRejectedValueOnce(failure);
+        else if (stage === 'request headers')
+          getHeaders.mockRejectedValueOnce(failure);
+        else if (stage === 'settings')
+          backgroundApi.serviceDevSetting.getDevSetting.mockRejectedValueOnce(
+            failure,
+          );
+        else post.mockRejectedValueOnce(failure);
+        const error = await service
+          .signAndSendTransaction({
+            ...params,
+            twapWrapReplayTxId: localTx.txid,
+          })
+          .catch((e: unknown) => e);
+        expect(getBroadcastTxContext(error, networkId)).toEqual({
+          networkId,
+          txId: localTx.txid,
+          ...(stage !== 'response lost' && { replayTwapWrap: true }),
+        });
+        expect(error).not.toHaveProperty(
+          'data.swapReviewSigningFailedBeforeBroadcast',
+          true,
+        );
+        expect(vault.signTransaction).toHaveBeenCalledTimes(1);
+        expect(post).toHaveBeenCalledTimes(stage === 'response lost' ? 2 : 1);
+      },
+    );
+
+    test('a refused wrap can only replay the original bytes even if the nonce changes', async () => {
+      const { service, vault, post } = makeWrapService();
+      post.mockRejectedValueOnce(new OneKeyServerApiError({ code: 40_049 }));
+      await expect(
+        service.signAndSendTransaction(params),
+      ).rejects.toMatchObject({ code: 40_049 });
+      await expect(
+        service.signAndSendTransaction({
+          ...params,
+          unsignedTx: { ...params.unsignedTx, nonce: 99 },
+          twapWrapReplayTxId: localTx.txid,
+        }),
+      ).resolves.toMatchObject({ ...localTx, isReplayedPayload: true });
+      expect(vault.signTransaction).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledTimes(2);
+      for (const call of [1, 2]) {
+        expect(post).toHaveBeenNthCalledWith(
+          call,
+          '/wallet/v1/account/send-transaction',
+          expect.objectContaining({ tx: localTx.rawTx }),
+          expect.any(Object),
+        );
+      }
+    });
+
+    test.each([
+      'evicted',
+      'different hash',
+      'different account',
+      'different network',
+      'changed bytes',
+    ])(
+      'never falls back to signing when the retry record is %s',
+      async (reason) => {
+        const { service, vault, post, broadcastRecords } = makeWrapService();
+        post.mockRejectedValueOnce(new OneKeyServerApiError({ code: 40_049 }));
+        await expect(
+          service.signAndSendTransaction(params),
+        ).rejects.toMatchObject({ code: 40_049 });
+        if (reason === 'evicted') await broadcastRecords.deleteRecord(uuid);
+        if (reason === 'different account')
+          await broadcastRecords.updateRecord(uuid, { accountId: 'other' });
+        if (reason === 'different network')
+          await broadcastRecords.updateRecord(uuid, { networkId: 'evm--10' });
+        if (reason === 'changed bytes')
+          await broadcastRecords.updateRecord(uuid, {
+            signedTx: { ...localTx, rawTx: '0x5678' },
+          });
+        const replay = service.signAndSendTransaction({
+          ...params,
+          twapWrapReplayTxId:
+            reason === 'different hash' ? otherHash : localTx.txid,
+        });
+        await expect(replay).rejects.toThrow();
+        await expect(replay).rejects.not.toMatchObject({
+          data: { swapReviewSigningFailedBeforeBroadcast: true },
+        });
+        expect(vault.signTransaction).toHaveBeenCalledTimes(1);
+        expect(post).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    test('ordinary sends keep their original Wallet refusal', async () => {
+      const { service, post, broadcastRecords } = makeWrapService();
+      const rejection = new OneKeyServerApiError({ code: 40_049 });
+      post.mockRejectedValueOnce(rejection);
+      await expect(
+        service.signAndSendTransaction({ ...params, isTwapWrap: false }),
+      ).rejects.toBe(rejection);
+      expect(getBroadcastTxContext(rejection, networkId)).toBeUndefined();
+      expect(await broadcastRecords.getRecord(uuid)).toBeUndefined();
+    });
+
+    test('a Wallet refusal on retry cannot override an earlier timeout', async () => {
+      const fixture = makeWrapService();
+      fixture.vault.checkShouldRetryBroadcastTx.mockResolvedValueOnce(true);
+      fixture.post
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockRejectedValueOnce(new OneKeyServerApiError({ code: 40_049 }));
+      await expectUncertainWrap(fixture);
+      expect(fixture.post).toHaveBeenCalledTimes(2);
+      expect(fixture.vault.signTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      'nonce too low',
+      'replacement transaction underpriced',
+      'Wallet reporting failure',
+    ])(
+      'retains the original wrap after custom RPC dispatch (%s)',
+      async (reason) => {
+        const fixture = makeWrapService();
+        // The user can disable their RPC while the request is in flight.
+        fixture.backgroundApi.serviceCustomRpc.getCustomRpcForNetwork.mockResolvedValueOnce(
+          {
+            enabled: true,
+            rpc: 'https://rpc.invalid',
+          },
+        );
+        const rpc = jest.fn();
+        const reporting = reason === 'Wallet reporting failure';
+        if (reporting) {
+          rpc.mockResolvedValueOnce(localTx);
+          fixture.post.mockRejectedValueOnce(
+            new OneKeyServerApiError({ code: 40_049 }),
+          );
+        } else {
+          rpc.mockRejectedValueOnce(new JsonRPCResponseError(reason));
+        }
+        Object.assign(fixture.vault, {
+          broadcastTransactionFromCustomRpc: rpc,
+        });
+        await expectUncertainWrap(fixture);
+        expect(rpc).toHaveBeenCalledTimes(1);
+        expect(fixture.post).toHaveBeenCalledTimes(reporting ? 1 : 0);
+      },
+    );
+
+    test.each(['RPC settings', 'request headers'])(
+      'rolls back only an undispatched wrap on failure reading %s',
+      async (stage) => {
+        const { service, backgroundApi, getHeaders, post, broadcastRecords } =
+          makeWrapService();
+        const lookup =
+          stage === 'RPC settings'
+            ? backgroundApi.serviceCustomRpc.getCustomRpcForNetwork
+            : getHeaders;
+        lookup.mockRejectedValueOnce(
+          new OneKeyLocalError('Storage unavailable'),
+        );
+        await expect(
+          service.signAndSendTransaction(params),
+        ).rejects.toMatchObject({
+          data: { swapReviewSigningFailedBeforeBroadcast: true },
+        });
+        expect(post).not.toHaveBeenCalled();
+        expect(await broadcastRecords.getRecord(uuid)).toBeUndefined();
+        await expect(
+          service.signAndSendTransaction(params),
+        ).resolves.toMatchObject(localTx);
+        expect(post).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    test('keeps the hash when Wallet headers fail after custom RPC dispatch', async () => {
+      const fixture = makeWrapService();
+      const { vault, backgroundApi, getHeaders, post } = fixture;
+      backgroundApi.serviceCustomRpc.getCustomRpcForNetwork.mockResolvedValue({
+        enabled: true,
+        rpc: 'https://rpc.invalid',
+      });
+      const rpc = jest.fn().mockResolvedValue(localTx);
+      Object.assign(vault, { broadcastTransactionFromCustomRpc: rpc });
+      getHeaders.mockRejectedValueOnce(
+        new OneKeyLocalError('Storage unavailable'),
+      );
+      await expectUncertainWrap(fixture);
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    test('accepts the matching hash and replays it without a second POST', async () => {
+      const { service, post, vault } = makeWrapService();
+      await expect(
+        service.signAndSendTransaction(params),
+      ).resolves.toMatchObject(localTx);
+      await expect(
+        service.signAndSendTransaction(params),
+      ).resolves.toMatchObject({
+        txid: localTx.txid,
+        isReplayedPayload: true,
+      });
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(vault.signTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      'different hash',
+      'lost response',
+      'lost response followed by a preflight failure',
+    ])(
+      'recovers only the signed hash after a default Wallet %s',
+      async (failure) => {
+        const fixture = makeWrapService();
+        const { post, vault, getHeaders } = fixture;
+        const retry =
+          failure === 'lost response followed by a preflight failure';
+        if (retry) {
+          vault.checkShouldRetryBroadcastTx.mockResolvedValueOnce(true);
+          getHeaders
+            .mockResolvedValueOnce({})
+            .mockRejectedValueOnce(new OneKeyLocalError('Storage unavailable'));
+        }
+        if (failure === 'different hash') {
+          post.mockResolvedValueOnce({ data: { data: { result: otherHash } } });
+        } else {
+          post.mockRejectedValueOnce(new OneKeyServerApiError('Response lost'));
+        }
+        await expectUncertainWrap(fixture);
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(getHeaders).toHaveBeenCalledTimes(retry ? 2 : 1);
+      },
+    );
+
+    test.each([{ txid: otherHash }, { rawTx: 'invalid' }])(
+      'stops before broadcast when the signed payload cannot be verified (%j)',
+      async (invalid) => {
+        const { service, vault, post, broadcastRecords } = makeWrapService();
+        vault.signTransaction.mockResolvedValue({ ...localTx, ...invalid });
+        const send = service.signAndSendTransaction(params);
+        await expect(send).rejects.toMatchObject({
+          data: { swapReviewSigningFailedBeforeBroadcast: true },
+        });
+        await expect(send).rejects.not.toThrow('invalid');
+        const error = await send.catch((caught: unknown) => caught);
+        expect(getBroadcastTxContext(error, networkId)).toBeUndefined();
+        expect(post).not.toHaveBeenCalled();
+        expect(await broadcastRecords.getRecord(uuid)).toBeUndefined();
+      },
+    );
+
+    test('a nonce reserved before signing can be retried without bypassing the reservation', async () => {
+      const { service, backgroundApi, post, vault } = makeWrapService();
+      backgroundApi.simpleDb.prime.getInfiniReservedNonces.mockResolvedValueOnce(
+        [42],
+      );
+      const request = {
+        ...params,
+        unsignedTx: { ...params.unsignedTx, nonce: 42 },
+      };
+      await expect(
+        service.signAndSendTransaction(request),
+      ).rejects.toMatchObject({
+        data: { swapReviewSigningFailedBeforeBroadcast: true },
+      });
+      expect(vault.signTransaction).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+      await expect(
+        service.signAndSendTransaction(request),
+      ).resolves.toMatchObject(localTx);
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    test('allows retry when a post-sign check fails before the first dispatch', async () => {
+      const { service, backgroundApi, post, broadcastRecords } =
+        makeWrapService();
+      backgroundApi.serviceDevSetting.getDevSetting.mockRejectedValueOnce(
+        new OneKeyLocalError('Settings unavailable'),
+      );
+      await expect(
+        service.signAndSendTransaction(params),
+      ).rejects.toMatchObject({
+        data: { swapReviewSigningFailedBeforeBroadcast: true },
+      });
+      expect(post).not.toHaveBeenCalled();
+      expect(await broadcastRecords.getRecord(uuid)).toBeUndefined();
+      await expect(
+        service.signAndSendTransaction(params),
+      ).resolves.toMatchObject(localTx);
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      ['internal account', {}, true],
+      [
+        'external account',
+        { accountId: 'external--60--injected--wallet' },
+        false,
+      ],
+      [
+        'earlier ambiguous attempt',
+        { hasEarlierAmbiguousAttempt: true },
+        false,
+      ],
+      ['ordinary transfer', { isTwapWrap: false }, false],
+    ] as const)(
+      'marks only definite local signing failures as retryable (%s)',
+      async (_case, overrides, retryable) => {
+        const { service, vault, broadcastRecords } =
+          makeServiceWithBroadcastRecords();
+        const failure = new OneKeyLocalError('Device disconnected');
+        vault.signTransaction.mockRejectedValue(failure);
+        const send = service.signAndSendTransaction({
+          ...params,
+          ...overrides,
+        });
+        if (retryable) {
+          await expect(send).rejects.toMatchObject({
+            message: failure.message,
+            data: { swapReviewSigningFailedBeforeBroadcast: true },
+          });
+        } else {
+          await expect(send).rejects.toBe(failure);
+        }
+        expect(vault.signTransaction).toHaveBeenCalledTimes(1);
+        expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+        expect(await broadcastRecords.getRecord(uuid)).toBeUndefined();
+      },
+    );
   });
 
   test('preserves a locally signed hash when the broadcast result is uncertain', async () => {
@@ -746,6 +1290,167 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     ).rejects.toBe(rejection);
     expect(getBroadcastTxContext(rejection, networkId)).toBeUndefined();
   });
+
+  test('never broadcasts a Gas Account submit cancelled while it was being signed', async () => {
+    const { service, vault } = makeService();
+    const signing = createDeferred<ISignedTxPro>();
+    vault.signTransaction.mockReturnValue(signing.promise);
+
+    const send = signAndSend(service, {
+      gasAccountSubmitId: 'left-while-signing',
+      gasAccountUiState: {
+        selectedPayer: 'gasAccount',
+        gasAccountQuote: { quoteId: 'quote-1' },
+      } as IGasAccountUiState,
+    });
+    // The page is left, and its request refused, before the signature is back.
+    await service.abortGasAccountSubmit('left-while-signing');
+    // However many other requests are refused while the device is waited for.
+    for (let i = 0; i < 25; i += 1) {
+      await service.abortGasAccountSubmit(`another-submit-${i}`);
+    }
+    signing.resolve(signedTx);
+
+    await expect(send).rejects.toMatchObject({
+      name: 'GasAccountSubmitCancelledError',
+    });
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+  });
+
+  test('keeps no record of a signed payload for a Gas Account submit cancelled while it was being signed', async () => {
+    const gasAccountUiState = {
+      selectedPayer: 'gasAccount',
+      gasAccountQuote: { quoteId: 'quote-1' },
+    } as IGasAccountUiState;
+    const spyOnRecord = (service: ServiceSend) =>
+      jest.spyOn(
+        service as unknown as {
+          rememberBroadcastAttempt: () => Promise<void>;
+        },
+        'rememberBroadcastAttempt',
+      );
+
+    // A submit that goes out is recorded before its request leaves.
+    const sent = makeService();
+    const sentRecord = spyOnRecord(sent.service);
+    await signAndSend(sent.service, {
+      gasAccountSubmitId: 'sent',
+      gasAccountUiState,
+    });
+    expect(sentRecord).toHaveBeenCalledTimes(1);
+
+    // One left while the device was waited for sends nothing, so there is nothing to ask the chain about later.
+    const { service, vault } = makeService();
+    const record = spyOnRecord(service);
+    const signing = createDeferred<ISignedTxPro>();
+    vault.signTransaction.mockReturnValue(signing.promise);
+    const send = signAndSend(service, {
+      gasAccountSubmitId: 'left-while-signing',
+      gasAccountUiState,
+    });
+    await service.abortGasAccountSubmit('left-while-signing');
+    signing.resolve(signedTx);
+    await expect(send).rejects.toMatchObject({
+      name: 'GasAccountSubmitCancelledError',
+    });
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  test('broadcasts a Gas Account submit when only another one was cancelled', async () => {
+    const { service, vault } = makeService();
+    await service.abortGasAccountSubmit('an-earlier-submit');
+
+    await expect(
+      signAndSend(service, {
+        gasAccountSubmitId: 'this-submit',
+        gasAccountUiState: {
+          selectedPayer: 'gasAccount',
+          gasAccountQuote: { quoteId: 'quote-1' },
+        } as IGasAccountUiState,
+      }),
+    ).resolves.toMatchObject({ txid: '0xtxid' });
+    expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['its first request', 1, 0, false],
+    ['a replacement for an ambiguous payload', 1, 0, true],
+    ['a retry', 2, 1, false],
+  ] as const)(
+    'sends nothing for a Gas Account submit cancelled while %s was being prepared',
+    async (_name, cancelledOnAttempt, expectedPosts, hasPrevious) => {
+      const { service, vault, backgroundApi, broadcastRecords } =
+        makeServiceWithBroadcastRecords();
+      const uuid = 'left-before-dispatch';
+      const previous = {
+        uuid,
+        networkId,
+        accountId,
+        signedTx: { ...signedTx, rawTx: 'earlier' },
+        supersededSignedTxs: [{ ...signedTx, rawTx: 'oldest' }],
+        attemptedAt: 123,
+        isBroadcast: false,
+        isSettled: false,
+      };
+      if (hasPrevious) {
+        await broadcastRecords.upsertRecord(previous);
+      }
+      const post = jest
+        .fn()
+        .mockRejectedValue({ code: 90_212, retryAfterSec: 1 });
+      let attempt = 0;
+      Object.assign(service, {
+        getClient: jest.fn().mockResolvedValue({ post }),
+      });
+      Object.assign(backgroundApi, {
+        serviceGas: {
+          // The page is left while the request headers are read: after the
+          // retry loop last looked, before the signed payload is posted.
+          getGasAccountRequestHeaders: jest.fn(async () => {
+            attempt += 1;
+            if (attempt === cancelledOnAttempt) {
+              await service.abortGasAccountSubmit('left-before-dispatch');
+            }
+            return {};
+          }),
+        },
+      });
+      // The vault hands the request to the service's transport, as VaultBase does.
+      vault.broadcastTransaction.mockImplementation(
+        async (params: Parameters<ServiceSend['broadcastTransaction']>[0]) => ({
+          txid: await service.broadcastTransaction(params),
+        }),
+      );
+
+      await expect(
+        service.signAndSendTransaction({
+          accountId,
+          networkId,
+          unsignedTx: { ...unsignedTx, uuid },
+          signOnly: false,
+          skipBroadcastRecordCheck: true,
+          hasEarlierAmbiguousAttempt: hasPrevious,
+          gasAccountSubmitId: 'left-before-dispatch',
+          gasAccountUiState: {
+            selectedPayer: 'gasAccount',
+            gasAccountQuote: { quoteId: 'quote-1' },
+          } as IGasAccountUiState,
+        }),
+      ).rejects.toMatchObject({ name: 'GasAccountSubmitCancelledError' });
+      expect(vault.broadcastTransaction).toHaveBeenCalledTimes(
+        cancelledOnAttempt,
+      );
+      expect(post).toHaveBeenCalledTimes(expectedPosts);
+      const record = await broadcastRecords.getRecord(uuid);
+      if (expectedPosts) {
+        // The vault could not rule out the first POST.
+        expect(record?.signedTx).toEqual(signedTx);
+      } else {
+        expect(record).toEqual(hasPrevious ? previous : undefined);
+      }
+    },
+  );
 
   test('verifies and durably claims a native ETH payment before broadcasting', async () => {
     const { service, vault, backgroundApi } = makeService();

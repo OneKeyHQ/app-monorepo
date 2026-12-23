@@ -26,6 +26,11 @@ export interface ITradingViewNativeFollowedTimeRange {
 }
 
 export interface ITradingViewNativeVisiblePointRangeChange extends ITradingViewNativeVisiblePointRange {
+  /**
+   * The point at the middle of the plot. While part of the plot is empty, as
+   * beside the newest candle, it is not the middle of the points in view.
+   */
+  centerIndex?: number;
   followsLive: boolean;
   /**
    * While the chart follows another one of a split view, the times it lines
@@ -223,6 +228,19 @@ export function clampTradingViewNativeZoomScale(scale: number) {
   );
 }
 
+/**
+ * The scale candles are drawn at. Beside a rail that is less than the smallest
+ * zoom, so the plot still shows the candles it shows without one.
+ */
+export function getTradingViewNativeDrawnZoomScale(scale: number) {
+  'worklet';
+
+  return Math.min(
+    Math.max(scale, TRADING_VIEW_NATIVE_MIN_ZOOM_SCALE / 10),
+    TRADING_VIEW_NATIVE_MAX_ZOOM_SCALE,
+  );
+}
+
 export function getTradingViewNativeRelativePinchScale({
   baselineScale,
   gestureScale,
@@ -300,7 +318,7 @@ export function getTradingViewNativePanOffsetBounds({
   }
 
   const resolvedCandleGap = candleGap ?? TRADING_VIEW_NATIVE_CANDLE_GAP;
-  const scale = clampTradingViewNativeZoomScale(zoomScale);
+  const scale = getTradingViewNativeDrawnZoomScale(zoomScale);
   const candleStep =
     (TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH + resolvedCandleGap) * scale;
   const rightOffsetWidth = getTradingViewNativeRightOffsetWidth({
@@ -568,7 +586,58 @@ export function getTradingViewNativePanStartOffsetAfterViewportPreservation({
   return preservedOffset - currentTranslationX * dragRatio;
 }
 
-export function getTradingViewNativeVisiblePointRange({
+function getTradingViewNativeLastCandlePosition({
+  candleGap,
+  chartWidth,
+  initialRightOffset,
+  offset,
+  pointCount,
+  zoomScale,
+}: {
+  candleGap: number;
+  chartWidth: number;
+  initialRightOffset?: ITradingViewNativeInitialRightOffset;
+  offset: number;
+  pointCount: number;
+  zoomScale: number;
+}) {
+  'worklet';
+
+  const clampedZoomScale = getTradingViewNativeDrawnZoomScale(zoomScale);
+  const clampedOffset = clampTradingViewNativePanOffset({
+    candleGap,
+    chartWidth,
+    initialRightOffset,
+    offset,
+    pointCount,
+    zoomScale: clampedZoomScale,
+  });
+  const rightOffsetWidth = getTradingViewNativeRightOffsetWidth({
+    candleGap,
+    chartWidth,
+    initialRightOffset,
+    zoomScale: clampedZoomScale,
+  });
+  return {
+    candleStep:
+      (TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH + candleGap) * clampedZoomScale,
+    halfCandleBodyWidth:
+      (TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH * clampedZoomScale) / 2,
+    lastCandleCenter:
+      chartWidth -
+      (candleGap + TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH / 2) *
+        clampedZoomScale +
+      clampedOffset -
+      rightOffsetWidth,
+  };
+}
+
+/**
+ * The point at the middle of the plot, or the nearest one when the middle is
+ * empty. A request to show a point puts it there, so this is the point that
+ * keeps the view in place when candles are inserted around it.
+ */
+export function getTradingViewNativeCenterPointIndex({
   candleGap,
   chartWidth,
   initialRightOffset,
@@ -582,6 +651,47 @@ export function getTradingViewNativeVisiblePointRange({
   offset: number;
   pointCount: number;
   zoomScale: number;
+}) {
+  'worklet';
+
+  if (chartWidth <= 0 || pointCount <= 0) {
+    return 0;
+  }
+
+  const { candleStep, lastCandleCenter } =
+    getTradingViewNativeLastCandlePosition({
+      candleGap: candleGap ?? TRADING_VIEW_NATIVE_CANDLE_GAP,
+      chartWidth,
+      initialRightOffset,
+      offset,
+      pointCount,
+      zoomScale,
+    });
+  const distanceFromNewest = Math.round(
+    (lastCandleCenter - chartWidth / 2) / candleStep,
+  );
+  return Math.min(
+    Math.max(pointCount - distanceFromNewest - 1, 0),
+    pointCount - 1,
+  );
+}
+
+export function getTradingViewNativeVisiblePointRange({
+  candleGap,
+  chartWidth,
+  initialRightOffset,
+  offset,
+  pointCount,
+  rightOverlayWidth = 0,
+  zoomScale,
+}: {
+  candleGap?: number;
+  chartWidth: number;
+  initialRightOffset?: ITradingViewNativeInitialRightOffset;
+  offset: number;
+  pointCount: number;
+  rightOverlayWidth?: number;
+  zoomScale: number;
 }): ITradingViewNativeVisiblePointRange {
   'worklet';
 
@@ -590,35 +700,22 @@ export function getTradingViewNativeVisiblePointRange({
     return { endIndex: 0, startIndex: 0 };
   }
 
-  const clampedZoomScale = clampTradingViewNativeZoomScale(zoomScale);
-  const clampedOffset = clampTradingViewNativePanOffset({
-    candleGap: resolvedCandleGap,
-    chartWidth,
-    initialRightOffset,
-    offset,
-    pointCount,
-    zoomScale: clampedZoomScale,
-  });
-  const candleStep =
-    (TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH + resolvedCandleGap) *
-    clampedZoomScale;
-  const halfCandleBodyWidth =
-    (TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH * clampedZoomScale) / 2;
-  const rightOffsetWidth = getTradingViewNativeRightOffsetWidth({
-    candleGap: resolvedCandleGap,
-    chartWidth,
-    initialRightOffset,
-    zoomScale: clampedZoomScale,
-  });
-  const lastCandleCenter =
-    chartWidth -
-    (resolvedCandleGap + TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH / 2) *
-      clampedZoomScale +
-    clampedOffset -
-    rightOffsetWidth;
+  const { candleStep, halfCandleBodyWidth, lastCandleCenter } =
+    getTradingViewNativeLastCandlePosition({
+      candleGap: resolvedCandleGap,
+      chartWidth,
+      initialRightOffset,
+      offset,
+      pointCount,
+      zoomScale,
+    });
   const newestVisibleDistance = Math.max(
     Math.ceil(
-      (lastCandleCenter - chartWidth - halfCandleBodyWidth) / candleStep,
+      (lastCandleCenter -
+        chartWidth -
+        rightOverlayWidth -
+        halfCandleBodyWidth) /
+        candleStep,
     ),
     0,
   );
@@ -662,7 +759,7 @@ export function getTradingViewNativeCandleX({
     return priceAxisX;
   }
 
-  const clampedZoomScale = clampTradingViewNativeZoomScale(zoomScale);
+  const clampedZoomScale = getTradingViewNativeDrawnZoomScale(zoomScale);
   const clampedIndex = Math.min(Math.max(Math.floor(index), 0), pointCount - 1);
   const distanceFromNewest = pointCount - clampedIndex - 1;
   const candleStep = TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH + resolvedCandleGap;
@@ -717,7 +814,7 @@ export function getTradingViewNativePointIndexAtX({
     return null;
   }
 
-  const clampedZoomScale = clampTradingViewNativeZoomScale(zoomScale);
+  const clampedZoomScale = getTradingViewNativeDrawnZoomScale(zoomScale);
   const candleStep =
     (TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH + resolvedCandleGap) *
     clampedZoomScale;

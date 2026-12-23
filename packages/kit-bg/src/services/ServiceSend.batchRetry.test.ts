@@ -86,6 +86,7 @@ jest.mock('../dbs/local/localDbInstance', () => ({
 jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
   appLocale: {
     intl: { formatMessage: ({ id }: { id: string }) => id },
+    getLocale: () => 'en-US',
     onLocaleChange: () => undefined,
   },
 }));
@@ -103,9 +104,23 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 // eslint-disable-next-line import-js/order, import/first
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+// eslint-disable-next-line import-js/order, import/first
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 // eslint-disable-next-line import-js/order, import/first
+import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
+// eslint-disable-next-line import-js/order, import/first
 import type { IBroadcastRecord } from '../dbs/simple/entity/SimpleDbEntityBroadcastRecords';
+// eslint-disable-next-line import-js/order, import/first
+import 'fake-indexeddb/auto';
+// eslint-disable-next-line import-js/order, import/first
+import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
+// eslint-disable-next-line import-js/order, import/first
+import { SimpleDbEntityEarnFunding } from '../dbs/simple/entity/SimpleDbEntityEarnFunding';
+// eslint-disable-next-line import-js/order, import/first
+import { createTableStore } from '../dbs/simple/tableStore/createTableStore';
+// eslint-disable-next-line import-js/order, import/first
+import type { IKnownTableStoreName } from '../dbs/simple/tableStore/types';
 // eslint-disable-next-line import-js/order, import/first
 import { vaultFactory } from '../vaults/factory';
 // eslint-disable-next-line import-js/order, import/first
@@ -150,6 +165,255 @@ describe('ServiceSend confirmed broadcast fact', () => {
     expect(broadcastRecords.getRecord).toHaveBeenCalledWith('u1');
     expect(broadcastRecords.updateRecord).not.toHaveBeenCalled();
     expect(broadcastRecords.deleteRecord).not.toHaveBeenCalled();
+  });
+
+  it('recovers a chain-confirmed broadcast when the local acceptance flag was not saved', async () => {
+    const { service, broadcastRecords, backgroundApi } = makeService();
+    broadcastRecords.records.set('u1', {
+      ...storedRecord(),
+      isBroadcast: false,
+    });
+    backgroundApi.serviceHistory.fetchHistoryTxDetails.mockResolvedValueOnce({
+      data: { tx: 'sig-u1', status: EOnChainHistoryTxStatus.Failed },
+    });
+    await expect(
+      service.resolveBroadcastAcceptanceFactByUuid({
+        uuid: 'u1',
+        accountId,
+        networkId,
+      }),
+    ).resolves.toEqual({
+      status: 'accepted',
+      ...request,
+      sourceTxFailed: true,
+    });
+    expect(broadcastRecords.updateRecord).not.toHaveBeenCalled();
+  });
+
+  it('retains a later chain failure even when the node had already accepted the transaction', async () => {
+    const { service, broadcastRecords, backgroundApi } = makeService();
+    broadcastRecords.records.set('u1', storedRecord());
+    backgroundApi.serviceHistory.fetchHistoryTxDetails.mockResolvedValueOnce({
+      data: { tx: 'sig-u1', status: EOnChainHistoryTxStatus.Failed },
+    });
+    await expect(
+      service.resolveBroadcastAcceptanceFactByUuid({
+        uuid: 'u1',
+        accountId,
+        networkId,
+      }),
+    ).resolves.toEqual({
+      status: 'accepted',
+      ...request,
+      sourceTxFailed: true,
+    });
+  });
+
+  it('does not infer acceptance from a signed transaction or mismatched account', async () => {
+    const { service, broadcastRecords, backgroundApi } = makeService();
+    broadcastRecords.records.set('u1', {
+      ...storedRecord(),
+      isBroadcast: false,
+    });
+    backgroundApi.serviceHistory.fetchHistoryTxDetails.mockResolvedValueOnce({
+      data: null,
+    });
+    await expect(
+      service.resolveBroadcastAcceptanceFactByUuid({
+        uuid: 'u1',
+        accountId,
+        networkId,
+      }),
+    ).resolves.toEqual({ status: 'unknown' });
+    await expect(
+      service.resolveBroadcastAcceptanceFactByUuid({
+        uuid: 'u1',
+        accountId: 'other',
+        networkId,
+      }),
+    ).resolves.toEqual({ status: 'unknown' });
+    expect(
+      backgroundApi.serviceHistory.fetchHistoryTxDetails,
+    ).toHaveBeenCalledTimes(1);
+  });
+
+  // PR-30: payloads re-signed under one uuid conflict, so the chain executes
+  // at most one; exactly one that settled is the send that went out. This
+  // used to stay unknown whenever a re-signed payload existed.
+  function resignedRecord(): IBroadcastRecord {
+    return {
+      ...storedRecord(),
+      supersededSignedTxs: [
+        { txid: 'older', rawTx: 'older-payload', encodedTx: null },
+      ],
+    };
+  }
+
+  function chainResults(
+    results: Record<string, EOnChainHistoryTxStatus | Error | undefined>,
+  ) {
+    return async ({ txid }: { txid: string }) => {
+      const result = results[txid];
+      if (result instanceof Error) throw result;
+      return { data: result ? { tx: txid, status: result } : null };
+    };
+  }
+
+  it.each([
+    [EOnChainHistoryTxStatus.Success, {}],
+    [EOnChainHistoryTxStatus.Failed, { sourceTxFailed: true }],
+  ])(
+    'accepts the one re-signed payload the chain executed (%s)',
+    async (status, extra) => {
+      const { service, broadcastRecords, backgroundApi } = makeService();
+      broadcastRecords.records.set('u1', resignedRecord());
+      backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementation(
+        chainResults({ older: status }),
+      );
+      await expect(
+        service.resolveBroadcastAcceptanceFactByUuid({
+          uuid: 'u1',
+          accountId,
+          networkId,
+        }),
+      ).resolves.toEqual({
+        status: 'accepted',
+        ...request,
+        txid: 'older',
+        ...extra,
+      });
+      expect(
+        backgroundApi.serviceHistory.fetchHistoryTxDetails,
+      ).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ['none of them settled and no node accepted the latest', {}, false],
+    [
+      'more than one reports a result',
+      {
+        older: EOnChainHistoryTxStatus.Success,
+        'sig-u1': EOnChainHistoryTxStatus.Success,
+      },
+      true,
+    ],
+    [
+      'a lookup fails',
+      {
+        older: EOnChainHistoryTxStatus.Success,
+        'sig-u1': new Error('history unavailable'),
+      },
+      true,
+    ],
+  ])(
+    'keeps a re-signed send unknown when %s',
+    async (_case, results, isBroadcast) => {
+      const { service, broadcastRecords, backgroundApi } = makeService();
+      broadcastRecords.records.set('u1', { ...resignedRecord(), isBroadcast });
+      backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementation(
+        chainResults(results),
+      );
+      await expect(
+        service.resolveBroadcastAcceptanceFactByUuid({
+          uuid: 'u1',
+          accountId,
+          networkId,
+        }),
+      ).resolves.toEqual({ status: 'unknown' });
+    },
+  );
+
+  it('accepts the latest re-signed payload a node took while none has settled', async () => {
+    const { service, broadcastRecords, backgroundApi } = makeService();
+    broadcastRecords.records.set('u1', resignedRecord());
+    backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementation(
+      chainResults({}),
+    );
+    // The replacement is still on its way: its hash is the send's
+    await expect(
+      service.resolveBroadcastAcceptanceFactByUuid({
+        uuid: 'u1',
+        accountId,
+        networkId,
+      }),
+    ).resolves.toEqual({ status: 'accepted', ...request });
+  });
+
+  it('ignores a re-signed result if another payload was signed during the check', async () => {
+    const { service, broadcastRecords, backgroundApi } = makeService();
+    broadcastRecords.records.set('u1', resignedRecord());
+    backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementation(
+      async ({ txid }: { txid: string }) => {
+        if (txid === 'sig-u1')
+          broadcastRecords.records.set('u1', {
+            ...resignedRecord(),
+            supersededSignedTxs: [
+              { txid: 'older', rawTx: 'older-payload', encodedTx: null },
+              storedRecord().signedTx,
+            ],
+            signedTx: { txid: 'newest', rawTx: 'newest', encodedTx: null },
+          });
+        return {
+          data:
+            txid === 'older'
+              ? { tx: txid, status: EOnChainHistoryTxStatus.Success }
+              : null,
+        };
+      },
+    );
+    await expect(
+      service.resolveBroadcastAcceptanceFactByUuid({
+        uuid: 'u1',
+        accountId,
+        networkId,
+      }),
+    ).resolves.toEqual({ status: 'unknown' });
+  });
+
+  it('ignores a chain result if the stored signed payload changed during the check', async () => {
+    const { service, broadcastRecords, backgroundApi } = makeService();
+    broadcastRecords.records.set('u1', {
+      ...storedRecord(),
+      isBroadcast: false,
+    });
+    let finishCheck:
+      | ((value: {
+          data: { tx: string; status: EOnChainHistoryTxStatus };
+        }) => void)
+      | undefined;
+    let markStarted: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementationOnce(
+      () => {
+        markStarted?.();
+        return new Promise<{
+          data: { tx: string; status: EOnChainHistoryTxStatus };
+        }>((resolve) => {
+          finishCheck = resolve;
+        });
+      },
+    );
+    const result = service.resolveBroadcastAcceptanceFactByUuid({
+      uuid: 'u1',
+      accountId,
+      networkId,
+    });
+    await started;
+    const replacement = storedRecord();
+    replacement.signedTx = {
+      txid: 'another-tx',
+      rawTx: 'different',
+      encodedTx: null,
+    };
+    broadcastRecords.records.set('u1', replacement);
+    finishCheck?.({
+      data: { tx: 'sig-u1', status: EOnChainHistoryTxStatus.Success },
+    });
+    await expect(result).resolves.toEqual({ status: 'unknown' });
+    expect(broadcastRecords.updateRecord).not.toHaveBeenCalled();
   });
 
   it('recovers an accepted transaction id by its scoped uuid without exposing its signed payload', async () => {
@@ -378,6 +642,8 @@ function makeService(
   broadcastRecords = createBroadcastRecordsStore(),
   vaultOverrides: Record<string, unknown> = {},
 ) {
+  const earnFunding = { getExternalSwapAcceptance: jest.fn() };
+  const recordExternalEarnSwapAcceptance = jest.fn().mockResolvedValue(true);
   const vault = {
     getTxDiagnosticContext: jest.fn(
       (tx: IUnsignedTxPro) => tx.solanaTxDiagnostic,
@@ -459,12 +725,18 @@ function makeService(
     },
     serviceHistory: {
       saveSendConfirmHistoryTxs: jest.fn().mockResolvedValue(undefined),
+      fetchHistoryTxDetails: jest.fn(),
+    },
+    serviceStaking: {
+      recordExternalEarnSwapAcceptance,
+      getExternalEarnSwapAcceptance: earnFunding.getExternalSwapAcceptance,
     },
     servicePrivacyChain: {
       onLocalWalletTransactionBroadcast: jest.fn().mockResolvedValue(undefined),
     },
     simpleDb: {
       broadcastRecords,
+      earnFunding,
     },
   };
   const Ctor = ServiceSend as unknown as new (args: {
@@ -475,8 +747,262 @@ function makeService(
     vault,
     backgroundApi,
     broadcastRecords,
+    earnFunding,
+    recordExternalEarnSwapAcceptance,
   };
 }
+
+it('records an Earn external swap hash before post-sign bookkeeping without rebroadcasting', async () => {
+  const { service, vault, backgroundApi, recordExternalEarnSwapAcceptance } =
+    makeService();
+  const account = 'external--wc--topic123--evm';
+  const network = 'evm--1';
+  backgroundApi.serviceAccount.getAccountAddressForApi.mockResolvedValue(
+    '0xaaa',
+  );
+  const unsignedTx = {
+    ...buildUnsignedTx('swap-uuid'),
+    encodedTx: { from: '0xaaa' },
+    swapInfo: { accountAddress: '0xaaa' } as IUnsignedTxPro['swapInfo'],
+  } as IUnsignedTxPro;
+  backgroundApi.serviceDevSetting.getDevSetting.mockRejectedValueOnce(
+    new Error('bookkeeping failed'),
+  );
+  await expect(
+    service.signAndSendTransaction({
+      accountId: account,
+      networkId: network,
+      unsignedTx,
+      signOnly: false,
+      preserveBatchTxIds: true,
+    }),
+  ).rejects.toThrow('bookkeeping failed');
+  expect(recordExternalEarnSwapAcceptance).toHaveBeenCalledWith(
+    expect.objectContaining({
+      uuid: 'swap-uuid',
+      senderAddress: '0xaaa',
+      accountId: account,
+      networkId: network,
+    }),
+  );
+  expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+});
+
+it('keeps an Earn external swap sent when recording its broadcast hash fails', async () => {
+  const { service, vault, backgroundApi, recordExternalEarnSwapAcceptance } =
+    makeService();
+  const account = 'external--wc--topic123--evm';
+  const network = 'evm--1';
+  const diagnostic = jest.spyOn(
+    defaultLogger.staking.page,
+    'workflowDiagnostic',
+  );
+  try {
+    backgroundApi.serviceAccount.getAccountAddressForApi.mockResolvedValue(
+      '0xaaa',
+    );
+    const storageError = new Error('storage write failed');
+    recordExternalEarnSwapAcceptance.mockRejectedValueOnce(storageError);
+    const unsignedTx = {
+      ...buildUnsignedTx('swap-uuid'),
+      encodedTx: { from: '0xaaa' },
+      swapInfo: { accountAddress: '0xaaa' } as IUnsignedTxPro['swapInfo'],
+    } as IUnsignedTxPro;
+    await expect(
+      service.signAndSendTransaction({
+        accountId: account,
+        networkId: network,
+        unsignedTx,
+        signOnly: false,
+        preserveBatchTxIds: true,
+      }),
+    ).resolves.toMatchObject({ txid: signatureOf('swap-uuid') });
+    expect(recordExternalEarnSwapAcceptance).toHaveBeenCalledTimes(1);
+    expect(diagnostic).toHaveBeenCalledWith(
+      {
+        flow: 'funding',
+        step: 'recordExternalAcceptance',
+        attemptId: 'swap-uuid',
+        networkId: network,
+        reason: 'recordFailed',
+      },
+      storageError,
+    );
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+  } finally {
+    diagnostic.mockRestore();
+  }
+});
+
+it('recovers an externally broadcast Earn swap from real funding storage after bookkeeping fails', async () => {
+  const {
+    service,
+    vault,
+    backgroundApi,
+    earnFunding,
+    recordExternalEarnSwapAcceptance,
+  } = makeService();
+  const account = 'external--wc--topic123--evm';
+  const network = 'evm--1';
+  const entity = new SimpleDbEntityEarnFunding({
+    store: createTableStore<{
+      scope: string;
+      groupId?: string;
+      status: string;
+      updatedAt: number;
+      swapTxUuid?: string;
+      destinationUuid?: string;
+      sourceScope?: string;
+      byteLength: number;
+      recordJson: string;
+    }>({
+      tableName: 'service_send_earn_funding_test' as IKnownTableStoreName,
+      primaryKey: 'scope',
+      columns: {
+        scope: 'TEXT',
+        groupId: 'TEXT',
+        status: 'TEXT',
+        updatedAt: 'INTEGER',
+        swapTxUuid: 'TEXT',
+        destinationUuid: 'TEXT',
+        sourceScope: 'TEXT',
+        byteLength: 'INTEGER',
+        recordJson: 'TEXT',
+      },
+      indexes: [
+        'groupId',
+        'status',
+        'updatedAt',
+        'swapTxUuid',
+        'destinationUuid',
+        'sourceScope',
+      ],
+      defaultOrderBy: { column: 'updatedAt', direction: 'desc' },
+    }),
+    legacyStorage: createMemoryStorage(null),
+  });
+  await entity.clearRawData();
+  const token = {
+    networkId: network,
+    contractAddress: '0xtoken',
+    symbol: 'T',
+    decimals: 18,
+  };
+  const sender = {
+    accountId: account,
+    networkId: network,
+    address: '0xaaa',
+    token,
+    amount: '1',
+  };
+  await entity.changeFunding('scope', {
+    type: 'claim',
+    attemptId: 'attempt',
+    swapTxUuid: 'swap-uuid',
+    swapRecovery: {
+      sender,
+      receiver: sender,
+      provider: { provider: 'p', providerName: 'P' },
+      useOrderId: false,
+      currency: { id: 'usd', symbol: '$' },
+      createdAt: 1,
+    },
+  });
+  recordExternalEarnSwapAcceptance.mockImplementation(
+    (params: Parameters<typeof entity.recordExternalSwapAcceptance>[0]) =>
+      entity.recordExternalSwapAcceptance(params),
+  );
+  earnFunding.getExternalSwapAcceptance.mockImplementation(
+    (params: Parameters<typeof entity.getExternalSwapAcceptance>[0]) =>
+      entity.getExternalSwapAcceptance(params),
+  );
+  backgroundApi.serviceAccount.getAccountAddressForApi.mockResolvedValue(
+    '0xaaa',
+  );
+  backgroundApi.serviceDevSetting.getDevSetting.mockRejectedValueOnce(
+    new Error('bookkeeping failed'),
+  );
+  const unsignedTx = {
+    ...buildUnsignedTx('swap-uuid'),
+    encodedTx: { from: '0xaaa' },
+    swapInfo: { accountAddress: '0xaaa' } as IUnsignedTxPro['swapInfo'],
+  } as IUnsignedTxPro;
+  await expect(
+    service.signAndSendTransaction({
+      accountId: account,
+      networkId: network,
+      unsignedTx,
+      signOnly: false,
+      preserveBatchTxIds: true,
+    }),
+  ).rejects.toThrow('bookkeeping failed');
+  const txid = signatureOf('swap-uuid');
+  await expect(
+    service.getBroadcastAcceptanceFactByUuid({
+      uuid: 'swap-uuid',
+      accountId: account,
+      networkId: network,
+    }),
+  ).resolves.toMatchObject({ status: 'accepted', txid });
+  backgroundApi.serviceAccount.getAccountAddressForApi.mockResolvedValue(
+    '0xbbb',
+  );
+  await expect(
+    service.getBroadcastAcceptanceFactByUuid({
+      uuid: 'swap-uuid',
+      accountId: account,
+      networkId: network,
+    }),
+  ).resolves.toEqual({ status: 'unknown' });
+  expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+});
+
+it('returns a recovered external acceptance only for the matching current account', async () => {
+  const { service, backgroundApi, earnFunding } = makeService();
+  const account = 'external--wc--topic123--evm';
+  const network = 'evm--1';
+  backgroundApi.serviceAccount.getAccountAddressForApi.mockResolvedValue(
+    '0xaaa',
+  );
+  earnFunding.getExternalSwapAcceptance.mockResolvedValue({
+    txid: '0xabc',
+    scope: 'scope-a',
+    attemptId: 'attempt-a',
+  });
+  await expect(
+    service.getBroadcastAcceptanceFact({
+      uuid: 'u',
+      accountId: account,
+      networkId: network,
+      txid: '0xabc',
+    }),
+  ).resolves.toMatchObject({ status: 'accepted' });
+  backgroundApi.serviceHistory.fetchHistoryTxDetails.mockResolvedValue({
+    data: { tx: '0xAbC', status: EOnChainHistoryTxStatus.Failed },
+  });
+  await expect(
+    service.resolveBroadcastAcceptanceFactByUuid({
+      uuid: 'u',
+      accountId: account,
+      networkId: network,
+      expectedAccountAddress: '0xAaA',
+    }),
+  ).resolves.toMatchObject({
+    status: 'accepted',
+    txid: '0xabc',
+    sourceTxFailed: true,
+  });
+  backgroundApi.serviceAccount.getAccountAddressForApi
+    .mockResolvedValueOnce('0xaaa')
+    .mockResolvedValueOnce('0xbbb');
+  await expect(
+    service.getBroadcastAcceptanceFactByUuid({
+      uuid: 'u',
+      accountId: account,
+      networkId: network,
+    }),
+  ).resolves.toEqual({ status: 'unknown' });
+});
 
 // Every call clones its inputs the way the UI → background bridge does on
 // extension and native dual-runtime builds: the background never sees the
@@ -484,7 +1010,12 @@ function makeService(
 function batchSend(
   service: ServiceSend,
   unsignedTxs: IUnsignedTxPro[],
-  options: { signOnly?: boolean; sentTxsTrackingId?: string } = {},
+  options: {
+    signOnly?: boolean;
+    sentTxsTrackingId?: string;
+    preserveBatchTxIds?: boolean;
+    replayOnlyTxUuids?: string[];
+  } = {},
 ) {
   return service.batchSignAndSendTransaction({
     accountId,
@@ -493,6 +1024,8 @@ function batchSend(
     signOnly: options.signOnly ?? false,
     transferPayload: undefined,
     sentTxsTrackingId: options.sentTxsTrackingId,
+    preserveBatchTxIds: options.preserveBatchTxIds,
+    replayOnlyTxUuids: options.replayOnlyTxUuids,
   });
 }
 
@@ -547,6 +1080,53 @@ function failBroadcastOnce(
 describe('ServiceSend.batchSignAndSendTransaction retry after partial failure', () => {
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('does not sign a refreshed batch transaction under another transaction ID', async () => {
+    const { service, vault } = makeService();
+    const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+    vault.refreshUnsignedTxBeforeBatchSign.mockImplementationOnce(
+      async (tx: IUnsignedTxPro) => ({ ...tx, uuid: 'u0' }),
+    );
+    await expect(
+      batchSend(service, unsignedTxs, { preserveBatchTxIds: true }),
+    ).rejects.toThrow('Transaction identity changed during batch preparation');
+    expect(signedUuids(vault)).toEqual(['u0']);
+  });
+
+  it('does not sign if final signing preparation changes the transaction ID', async () => {
+    const { service, vault } = makeService();
+    vault.refreshUnsignedTxBeforeSign.mockImplementationOnce(
+      async (tx: IUnsignedTxPro) => ({ ...tx, uuid: 'other' }),
+    );
+    await expect(
+      batchSend(service, [buildUnsignedTx('u0')], { preserveBatchTxIds: true }),
+    ).rejects.toThrow(
+      'Transaction identity changed during signing preparation',
+    );
+    expect(vault.signTransaction).not.toHaveBeenCalled();
+  });
+
+  it('retains ordinary batch behavior when ID preservation is not requested', async () => {
+    const { service, vault } = makeService();
+    vault.refreshUnsignedTxBeforeBatchSign.mockImplementationOnce(
+      async (tx: IUnsignedTxPro) => ({ ...tx, uuid: 'refreshed' }),
+    );
+    await expect(
+      batchSend(service, [buildUnsignedTx('u0'), buildUnsignedTx('u1')]),
+    ).resolves.toBeDefined();
+    expect(signedUuids(vault)).toEqual(['u0', 'refreshed']);
+  });
+
+  it('retains ordinary signing behavior when ID preservation is not requested', async () => {
+    const { service, vault } = makeService();
+    vault.refreshUnsignedTxBeforeSign.mockImplementationOnce(
+      async (tx: IUnsignedTxPro) => ({ ...tx, uuid: 'refreshed' }),
+    );
+    await expect(
+      batchSend(service, [buildUnsignedTx('u0')]),
+    ).resolves.toBeDefined();
+    expect(signedUuids(vault)).toEqual(['refreshed']);
   });
 
   it('replays a landed chunk instead of signing it again when the batch is retried', async () => {
@@ -1495,6 +2075,232 @@ describe('ServiceSend.batchSignAndSendTransaction retry after partial failure', 
           uuids: ['u0'],
         }),
       ).toEqual([{ uuid: 'u0', recorded: true }]);
+    });
+
+    // With the account named, the lookup settles a record the way a retry
+    // settles it before signing, so the confirm page shows what a retry does.
+    describe('a lookup that names the account', () => {
+      const lookup = (service: ServiceSend) =>
+        service.getBatchBroadcastedTxUuids({
+          sentTxsTrackingId: 'screen-1',
+          uuids: ['u0'],
+          networkId,
+          accountId,
+        });
+
+      it('reports a tx with no verdict as sent once the chain shows it landed', async () => {
+        const store = createBroadcastRecordsStore();
+        const { service, vault } = makeService(store);
+        failBroadcastOnce(vault, 'timeout of 10000ms exceeded');
+        await expect(
+          batchSend(service, [buildUnsignedTx('u0')], {
+            sentTxsTrackingId: 'screen-1',
+          }),
+        ).rejects.toThrow('timeout');
+        vault.checkSignedTxBroadcastStatus.mockResolvedValue(
+          ESignedTxBroadcastStatus.Broadcast,
+        );
+
+        expect(await lookup(service)).toEqual([
+          { uuid: 'u0', recorded: false },
+        ]);
+      });
+
+      it('reports a tx the chain ruled out, which a retry signs again', async () => {
+        const store = createBroadcastRecordsStore();
+        const { service, vault } = makeService(store);
+        failBroadcastOnce(vault, 'timeout of 10000ms exceeded');
+        await expect(
+          batchSend(service, [buildUnsignedTx('u0')], {
+            sentTxsTrackingId: 'screen-1',
+          }),
+        ).rejects.toThrow('timeout');
+        vault.checkSignedTxBroadcastStatus.mockResolvedValue(
+          ESignedTxBroadcastStatus.NotBroadcast,
+        );
+
+        expect(await lookup(service)).toEqual([
+          { uuid: 'u0', recorded: false, isRuledOut: true },
+        ]);
+        expect(store.records.has('u0')).toBe(false);
+        // nothing is on record any more, so the next lookup is silent
+        expect(await lookup(service)).toEqual([]);
+      });
+
+      it('keeps the record as the device has it when the chain cannot be asked', async () => {
+        const store = createBroadcastRecordsStore();
+        const { service, vault } = makeService(store);
+        failBroadcastOnce(vault, 'timeout of 10000ms exceeded');
+        await expect(
+          batchSend(service, [buildUnsignedTx('u0')], {
+            sentTxsTrackingId: 'screen-1',
+          }),
+        ).rejects.toThrow('timeout');
+        vault.checkSignedTxBroadcastStatus.mockRejectedValue(
+          new Error('rpc unreachable'),
+        );
+
+        expect(await lookup(service)).toEqual([
+          { uuid: 'u0', recorded: false, isAmbiguous: true },
+        ]);
+        expect(store.records.has('u0')).toBe(true);
+      });
+    });
+  });
+
+  // The confirm page leaves a tx that was broadcast but not recorded out of
+  // the amount and recipients of a retry, and names it in
+  // `replayOnlyTxUuids`.
+  describe('a retry whose confirmation left a broadcast tx out', () => {
+    const failHistoryOnce = (
+      backgroundApi: ReturnType<typeof makeService>['backgroundApi'],
+    ) =>
+      backgroundApi.serviceHistory.saveSendConfirmHistoryTxs.mockRejectedValueOnce(
+        new OneKeyLocalError('history db locked'),
+      );
+
+    it('finishes the record of that tx without signing it again', async () => {
+      const { service, vault, backgroundApi } = makeService();
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      failHistoryOnce(backgroundApi);
+      await expect(
+        batchSend(service, unsignedTxs, { sentTxsTrackingId: 'screen-1' }),
+      ).rejects.toThrow('history db locked');
+
+      await batchSend(service, unsignedTxs, {
+        sentTxsTrackingId: 'screen-1',
+        replayOnlyTxUuids: ['u0'],
+      });
+
+      expect(signedUuids(vault)).toEqual(['u0', 'u1']);
+      expect(broadcastTxids(vault)).toEqual([
+        signatureOf('u0'),
+        signatureOf('u1'),
+      ]);
+    });
+
+    it('replays that tx from the persisted record after a background restart', async () => {
+      const store = createBroadcastRecordsStore();
+      const first = makeService(store);
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      failHistoryOnce(first.backgroundApi);
+      await expect(
+        batchSend(first.service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+        }),
+      ).rejects.toThrow('history db locked');
+
+      const second = makeService(store);
+      await batchSend(second.service, unsignedTxs, {
+        sentTxsTrackingId: 'screen-1',
+        replayOnlyTxUuids: ['u0'],
+      });
+
+      expect(signedUuids(second.vault)).toEqual(['u1']);
+      expect(savedHistoryTxids(second.backgroundApi)).toEqual([
+        signatureOf('u0'),
+        signatureOf('u1'),
+      ]);
+    });
+
+    it('rejects before signing when the chain ruled that tx out since', async () => {
+      const store = createBroadcastRecordsStore();
+      const first = makeService(store);
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      failHistoryOnce(first.backgroundApi);
+      await expect(
+        batchSend(first.service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+        }),
+      ).rejects.toThrow('history db locked');
+
+      // a new background runtime, and the tx was dropped without landing
+      const second = makeService(store);
+      second.vault.checkSignedTxBroadcastStatus.mockResolvedValue(
+        ESignedTxBroadcastStatus.NotBroadcast,
+      );
+      await expect(
+        batchSend(second.service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+          replayOnlyTxUuids: ['u0'],
+        }),
+      ).rejects.toThrow('have changed since it was shown');
+      expect(signedUuids(second.vault)).toEqual([]);
+      expect(broadcastTxids(second.vault)).toEqual([]);
+
+      // a confirmation that includes it again signs it
+      await batchSend(second.service, unsignedTxs, {
+        sentTxsTrackingId: 'screen-1',
+      });
+      expect(signedUuids(second.vault)).toEqual(['u0', 'u1']);
+    });
+
+    // The other direction: a tx the confirmation showed as a payment.
+    it('rejects before signing when a tx shown as a payment landed since', async () => {
+      const store = createBroadcastRecordsStore();
+      const { service, vault } = makeService(store);
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      // u0 left the device with no verdict, so the review still counts it
+      failBroadcastOnce(vault, 'timeout of 10000ms exceeded');
+      await expect(
+        batchSend(service, unsignedTxs, { sentTxsTrackingId: 'screen-1' }),
+      ).rejects.toThrow('timeout');
+      answerStatusByTxid(vault, [signatureOf('u0')]);
+
+      await expect(
+        batchSend(service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+          replayOnlyTxUuids: [],
+        }),
+      ).rejects.toThrow('have changed since it was shown');
+      expect(signedUuids(vault)).toEqual(['u0']);
+      expect(broadcastTxids(vault)).toEqual([signatureOf('u0')]);
+
+      // a confirmation that leaves it out records it and pays the rest
+      await batchSend(service, unsignedTxs, {
+        sentTxsTrackingId: 'screen-1',
+        replayOnlyTxUuids: ['u0'],
+      });
+      expect(signedUuids(vault)).toEqual(['u0', 'u1']);
+    });
+
+    it('rejects a tx shown as a payment that an earlier attempt already recorded', async () => {
+      const { service, vault } = makeService();
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      await batchSend(service, [unsignedTxs[0]], {
+        sentTxsTrackingId: 'screen-1',
+      });
+
+      await expect(
+        batchSend(service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+          replayOnlyTxUuids: [],
+        }),
+      ).rejects.toThrow('have changed since it was shown');
+      expect(signedUuids(vault)).toEqual(['u0']);
+    });
+
+    it('checks nothing for a caller that names no decision', async () => {
+      const { service, vault } = makeService();
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      await batchSend(service, [unsignedTxs[0]], {
+        sentTxsTrackingId: 'screen-1',
+      });
+
+      await batchSend(service, unsignedTxs, { sentTxsTrackingId: 'screen-1' });
+      expect(signedUuids(vault)).toEqual(['u0', 'u1']);
+    });
+
+    it('rejects before signing when no record of that tx is left', async () => {
+      const { service, vault } = makeService();
+
+      await expect(
+        batchSend(service, [buildUnsignedTx('u0'), buildUnsignedTx('u1')], {
+          sentTxsTrackingId: 'screen-1',
+          replayOnlyTxUuids: ['u0'],
+        }),
+      ).rejects.toThrow('have changed since it was shown');
+      expect(signedUuids(vault)).toEqual([]);
     });
   });
 

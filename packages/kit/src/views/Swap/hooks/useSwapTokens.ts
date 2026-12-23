@@ -25,7 +25,6 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { useFuse } from '@onekeyhq/shared/src/modules3rdParty/fuse';
 import type { IFuseResult } from '@onekeyhq/shared/src/modules3rdParty/fuse';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -37,6 +36,7 @@ import {
   isTokenSelectorDappTokenFilterSupportedNetworkBase,
 } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
+import { swapPopularTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
   ESwapCrossChainStatus,
   ESwapTxHistoryStatus,
@@ -49,7 +49,6 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
-import { useDebounce } from '../../../hooks/useDebounce';
 import useListenTabFocusState from '../../../hooks/useListenTabFocusState';
 import {
   useSwapActions,
@@ -72,11 +71,13 @@ import {
   getSwapAnalyticsTokenListType,
   getSwapAnalyticsTokenRole,
 } from '../utils/swapStockAnalytics';
+import { getSwapTokenContractKeyword } from '../utils/swapTokenContractLookupUtils';
 import {
   buildSwapTokenListCacheKey,
   getSwapTokenSelectorCacheEpoch,
   isSwapTokenSelectorAccountRemoved,
   subscribeSwapTokenSelectorCache,
+  supportsSwapFullChainLists,
 } from '../utils/swapTokenSelectorCacheUtils';
 import { createSwapTokenSelectorSession } from '../utils/swapTokenSelectorSession';
 
@@ -86,16 +87,23 @@ import {
 } from './swapTokenFetchParamsUtils';
 import { useSwapAddressInfo } from './useSwapAccount';
 import { shouldUseSwapAddressForTokenFetch } from './useSwapAccount.utils';
+import { useSwapTokenContractLookup } from './useSwapTokenContractLookup';
 import {
   buildServerAuthoritativeSearchResults,
   findSwapWalletBalanceToken,
   isSwapSupportAllAccountsRequestCurrent,
   mergeSwapSearchTokenBalance,
   shouldLoadSwapAllNetworkTokenList,
+  sortAllNetworkTokens,
 } from './useSwapTokens.utils';
+
+import type { ISwapTokenContractLookupNetwork } from './useSwapTokenContractLookup';
 
 const EMPTY_SWAP_SUPPORT_ALL_ACCOUNTS: IAllNetworkAccountInfo[] = [];
 const EMPTY_SWAP_TOKEN_LIST: ISwapToken[] = [];
+const EMPTY_SWAP_TOKEN_SOURCES: (ISwapToken[] | undefined)[] = [];
+const EMPTY_SWAP_TOKEN_CONTRACT_LOOKUP_NETWORKS: ISwapTokenContractLookupNetwork[] =
+  [];
 const swapSupportAllAccountsCache = new LRUCache<
   string,
   IAllNetworkAccountInfo[]
@@ -132,37 +140,12 @@ appEventBus.on(
   invalidateSwapSupportAllAccounts,
 );
 
-export function useSwapTokenSearchKeyword() {
-  const [searchIntent, setSearchIntent] = useState({
-    keyword: '',
-    revision: 0,
-  });
-  const debouncedIntent = useDebounce(searchIntent, 500);
-  const setSearchKeyword = useCallback((text: string) => {
-    const keyword = text.trim();
-    setSearchIntent((previous) =>
-      previous.keyword === keyword
-        ? previous
-        : { keyword, revision: previous.revision + 1 },
-    );
-  }, []);
-  // A new round can have the same text as an earlier completed search. Debounce
-  // the round as well so clearing and retyping cannot reuse the old timer value.
-  return {
-    searchKeyword: searchIntent.keyword,
-    setSearchKeyword,
-    requestedSearchKeyword: searchIntent.keyword ? debouncedIntent.keyword : '',
-    searchRound: searchIntent.revision,
-    isSearchKeywordSettling:
-      Boolean(searchIntent.keyword) &&
-      searchIntent.revision !== debouncedIntent.revision,
-  };
-}
+export { useSwapTokenSearchKeyword } from './useSwapTokenSelectorSearch';
 
 export function useSwapTokenList(
   selectTokenModalType: ESwapDirectionType,
   currentNetworkId?: string,
-  keywords?: string,
+  typedKeywords?: string,
   from?: ESwapTabSwitchType,
   lpToken?: boolean,
   analyticsOverride?: {
@@ -172,7 +155,17 @@ export function useSwapTokenList(
   supportNetworksOverride?: ISwapNetwork[],
   searchRound = 0,
   isSearchPending = false,
+  // Networks this side of the swap cannot choose
+  disabledNetworkIds?: readonly string[],
 ) {
+  // 32-byte hex may be a private key and is not searched. The list below is
+  // then the one without search text, and useSwapTokenContractLookup answers
+  // from it.
+  const contractKeyword =
+    from === ESwapTabSwitchType.STOCK
+      ? undefined
+      : getSwapTokenContractKeyword(typedKeywords);
+  const keywords = contractKeyword ? undefined : typedKeywords;
   const isFocused = useIsFocused();
   const { gtMd } = useMedia();
   const [{ tokenCatch }] = useSwapTokenMapAtom();
@@ -327,13 +320,14 @@ export function useSwapTokenList(
     swapSupportAllAccountsRequestKey,
   ]);
 
+  const allNetworksId = swapSupportAllNetworks.find(
+    (network) => network.isAllNetworks,
+  )?.networkId;
   const searchNetworkId = resolveSwapTokenSearchNetworkId({
     selectedNetworkId: currentSelectNetwork?.networkId,
     keywords,
     swapType: from,
-    allNetworksId: swapSupportAllNetworks.find(
-      (network) => network.isAllNetworks,
-    )?.networkId,
+    allNetworksId,
   });
 
   const nextTokenFetchParams = useMemo(() => {
@@ -407,11 +401,7 @@ export function useSwapTokenList(
     networkId: tokenFetchParams.networkId,
   });
   const refreshFullChainLists =
-    Boolean(
-      platformEnv.isDesktop ||
-      platformEnv.isWeb ||
-      (platformEnv.isExtension && gtMd),
-    ) && from !== ESwapTabSwitchType.STOCK;
+    supportsSwapFullChainLists(gtMd) && from !== ESwapTabSwitchType.STOCK;
   const queryCoveredByWalletRefresh =
     refreshFullChainLists &&
     swapSupportAllAccounts.some(
@@ -528,29 +518,6 @@ export function useSwapTokenList(
       ?.identityVersion ?? 0) === cacheEpoch.identity
       ? swapAllNetworkTokenListMap[swapAllNetworkTokenListCacheKey]
       : undefined;
-  const sortAllNetworkTokens = useCallback((tokens: ISwapToken[]) => {
-    const havePriceTokens = tokens
-      .filter((token) => {
-        const priceBN = new BigNumber(token.price ?? '0');
-        return !priceBN.isNaN() && !priceBN.isZero();
-      })
-      ?.toSorted((a, b) => {
-        const aBalanceBN = new BigNumber(a.fiatValue ?? '0');
-        const bBalanceBN = new BigNumber(b.fiatValue ?? '0');
-        return bBalanceBN.comparedTo(aBalanceBN);
-      });
-    const noPriceTokens = tokens
-      .filter((token) => {
-        const priceBN = new BigNumber(token.price ?? '0');
-        return priceBN.isNaN() || priceBN.isZero();
-      })
-      ?.toSorted((a, b) => {
-        const aBalanceBN = new BigNumber(a.fiatValue ?? '0');
-        const bBalanceBN = new BigNumber(b.fiatValue ?? '0');
-        return bBalanceBN.comparedTo(aBalanceBN);
-      });
-    return [...havePriceTokens, ...noPriceTokens];
-  }, []);
   const filterSupportedAllNetworkTokens = useCallback(
     (tokens: ISwapToken[]) => {
       const supportedTokens = tokens.filter((token) =>
@@ -648,7 +615,6 @@ export function useSwapTokenList(
     [
       filterSupportedAllNetworkTokens,
       isTokenListFetchSettled,
-      sortAllNetworkTokens,
       swapAllNetworkTokenList,
       swapNetworks,
     ],
@@ -846,7 +812,6 @@ export function useSwapTokenList(
       const resultCount = currentTokensRef.current.length;
 
       defaultLogger.swap.tokenSelectorSearch.swapTokenSelectorSearch({
-        query: keywords,
         resultCount,
         networkId,
         networkName: currentSelectNetwork?.isAllNetworks
@@ -971,12 +936,94 @@ export function useSwapTokenList(
         swapTokenFetching ||
         !isAllNetworkListReady);
 
+  // A contract is matched and looked up only on the networks this side can
+  // choose: a token found elsewhere would be a row that cannot be selected.
+  const contractNetworks = useMemo(
+    () =>
+      disabledNetworkIds?.length
+        ? swapSupportAllNetworks.filter(
+            (network) => !disabledNetworkIds.includes(network.networkId),
+          )
+        : swapSupportAllNetworks,
+    [disabledNetworkIds, swapSupportAllNetworks],
+  );
+  // What the selector already has on the device: the wallet's holdings, the
+  // list shown without search text, and the popular tokens. With the DeFi
+  // tokens switch on, the first two hold the wallet's DeFi tokens only, and
+  // these are all the switch lets through: no popular token, and no lookup.
+  const contractKnownTokenSources = useMemo(() => {
+    if (!contractKeyword) {
+      return EMPTY_SWAP_TOKEN_SOURCES;
+    }
+    const networkIds = new Set(
+      contractNetworks.map((network) => network.networkId),
+    );
+    return [
+      swapAllNetworkTokenList,
+      unfilteredTokens,
+      lpToken
+        ? undefined
+        : [...networkIds].flatMap(
+            (networkId) => swapPopularTokens[networkId] ?? [],
+          ),
+    ].map((tokens) =>
+      tokens?.filter((token) => networkIds.has(token.networkId)),
+    );
+  }, [
+    contractKeyword,
+    contractNetworks,
+    lpToken,
+    swapAllNetworkTokenList,
+    unfilteredTokens,
+  ]);
+  const contractLookupNetworks = useMemo(
+    () =>
+      lpToken
+        ? EMPTY_SWAP_TOKEN_CONTRACT_LOOKUP_NETWORKS
+        : contractNetworks
+            .filter((network) => !network.isAllNetworks)
+            .map((network) => {
+              const account = swapSupportAllAccounts.find(
+                (item) => item.networkId === network.networkId,
+              );
+              return {
+                networkId: network.networkId,
+                name: network.name,
+                logoURI: network.logoURI,
+                accountAddress: account?.apiAddress,
+                accountId: account?.accountId,
+              };
+            }),
+    [contractNetworks, lpToken, swapSupportAllAccounts],
+  );
+  const contractLookup = useSwapTokenContractLookup({
+    keywords: contractKeyword,
+    knownTokenSources: contractKnownTokenSources,
+    networks: contractLookupNetworks,
+    protocol: from,
+    currency: requestCurrency,
+  });
+  const contractTokens = useMemo(
+    () => buildServerAuthoritativeSearchResults(contractLookup.tokens),
+    [contractLookup.tokens],
+  );
+  let listedTokens = currentTokens;
+  if (contractKeyword) {
+    // As with the remote results above, a contract's matches leave the list
+    // while the next search text settles.
+    listedTokens = isSearchPending ? EMPTY_SWAP_TOKEN_LIST : contractTokens;
+  }
+
   return {
     fetchLoading,
     lpTokenRequestLoading: Boolean(lpToken && fetchLoading),
-    currentTokens,
+    currentTokens: listedTokens,
     // Differs from the selected network when an address search was widened.
-    searchNetworkId,
+    // A contract is looked for on every network.
+    searchNetworkId: contractKeyword
+      ? (allNetworksId ?? searchNetworkId)
+      : searchNetworkId,
+    contractLookup,
   };
 }
 
@@ -1033,6 +1080,9 @@ export function useSwapSelectedTokenInfo({
   const loadSwapSelectTokenDetailDeb = useMemo(
     () =>
       debounce((fetchBalance: boolean) => {
+        if (!fetchBalance && !isFocusRef.current) {
+          return;
+        }
         const addressInfo = swapAddressInfoRef.current;
         let shouldFetchBalance = fetchBalance;
         // Only the forced balance refresh waits: browsing selector networks
@@ -1142,29 +1192,56 @@ export function useSwapSelectedTokenInfo({
             },
           }))
       ) {
-        loadSwapSelectTokenDetailDeb(true);
+        refreshRequestedRef.current = true;
+        setBalanceRefreshRequested((previous) =>
+          previous[type] ? previous : { ...previous, [type]: true },
+        );
+        if (isFocusRef.current) {
+          loadSwapSelectTokenDetailDeb(false);
+        }
       }
     },
-    [type, loadSwapSelectTokenDetailDeb],
+    [loadSwapSelectTokenDetailDeb, setBalanceRefreshRequested, type],
+  );
+  // One listener per hook, always calling the latest reload, and removed on
+  // unmount; a reload whose identity changed would otherwise stay subscribed.
+  const reloadSwapSelectTokenDetailRef = useRef(reloadSwapSelectTokenDetail);
+  reloadSwapSelectTokenDetailRef.current = reloadSwapSelectTokenDetail;
+  const onSwapTxHistoryStatusUpdate = useCallback(
+    (payload: Parameters<typeof reloadSwapSelectTokenDetail>[0]) => {
+      reloadSwapSelectTokenDetailRef.current(payload);
+    },
+    [],
+  );
+  useEffect(
+    () => () => {
+      appEventBus.off(
+        EAppEventBusNames.SwapTxHistoryStatusUpdate,
+        onSwapTxHistoryStatusUpdate,
+      );
+    },
+    [onSwapTxHistoryStatusUpdate],
   );
   const isModalPage = useIsOverlayPage();
   useEffect(() => {
     if (isFocused && isModalPage) {
       appEventBus.off(
         EAppEventBusNames.SwapTxHistoryStatusUpdate,
-        reloadSwapSelectTokenDetail,
+        onSwapTxHistoryStatusUpdate,
       );
       appEventBus.on(
         EAppEventBusNames.SwapTxHistoryStatusUpdate,
-        reloadSwapSelectTokenDetail,
+        onSwapTxHistoryStatusUpdate,
       );
     }
-  }, [isFocused, isModalPage, reloadSwapSelectTokenDetail]);
+  }, [isFocused, isModalPage, onSwapTxHistoryStatusUpdate]);
 
   useEffect(() => {
-    if (isFocused) {
-      loadSwapSelectTokenDetailDeb(false);
+    if (!isFocused) {
+      loadSwapSelectTokenDetailDeb.cancel();
+      return;
     }
+    loadSwapSelectTokenDetailDeb(false);
   }, [
     isFocused,
     type,
@@ -1197,25 +1274,25 @@ export function useSwapSelectedTokenInfo({
         if (isFocus) {
           appEventBus.off(
             EAppEventBusNames.SwapTxHistoryStatusUpdate,
-            reloadSwapSelectTokenDetail,
+            onSwapTxHistoryStatusUpdate,
           );
           appEventBus.on(
             EAppEventBusNames.SwapTxHistoryStatusUpdate,
-            reloadSwapSelectTokenDetail,
+            onSwapTxHistoryStatusUpdate,
           );
         } else if (isHiddenModel) {
           appEventBus.off(
             EAppEventBusNames.SwapTxHistoryStatusUpdate,
-            reloadSwapSelectTokenDetail,
+            onSwapTxHistoryStatusUpdate,
           );
         } else {
           appEventBus.off(
             EAppEventBusNames.SwapTxHistoryStatusUpdate,
-            reloadSwapSelectTokenDetail,
+            onSwapTxHistoryStatusUpdate,
           );
           appEventBus.on(
             EAppEventBusNames.SwapTxHistoryStatusUpdate,
-            reloadSwapSelectTokenDetail,
+            onSwapTxHistoryStatusUpdate,
           );
         }
       }

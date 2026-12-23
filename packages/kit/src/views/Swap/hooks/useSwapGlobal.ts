@@ -31,6 +31,7 @@ import {
   buildUnifiedSwapProviderManagers,
   canUseUnifiedSwapProviderManagers,
 } from '@onekeyhq/shared/src/utils/swapProviderManagerUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
@@ -57,6 +58,7 @@ import { hasSelectedAccountIdentity } from '../../../states/jotai/contexts/accou
 import { ESelectionUpdateOutcome } from '../../../states/jotai/contexts/accountSelector/outcomes';
 import {
   type ISwapInputAmountDraft,
+  type ISwapTokenPair,
   useGetSwapTabPrefillEditRevision,
   useSwapActions,
   useSwapColdStartScopeKey,
@@ -79,12 +81,13 @@ import {
   SWAP_COLD_START_HOME_SCENE_NAME,
   buildSwapAutomaticDefaultTokenContext,
   buildSwapDefaultSelectedTokensForNetwork,
-  buildSwapDefaultSelectedTokensFromHomeAccount,
   buildSwapDefaultTokenSeed,
   buildSwapInitParamsConsumptionKey,
+  buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount,
   buildSwapSelectedTokensColdStartContext,
   getSelectedTokensColdStartChannelSupport,
   getSwapSelectedTokensColdStartContextNetworkId,
+  getSwapSelectedTokensContextForAnotherHomeOwner,
   getSwapTokenSupportTypes,
   isSelectedAccountMatched,
   isSwapAccountSelectionSyncAccepted,
@@ -107,16 +110,24 @@ import {
   shouldDeferSwapDefaultTokenSeedContextUpdate,
 } from '../utils/swapDefaultTokenSeedUtils';
 import {
+  isHomeSwapPairSupported,
+  isUnsupportedHomeSwapNetwork,
+  resolveHomeSwapFallback,
+} from '../utils/swapHomePairUtils';
+import {
   getHomeSelectedAccountInfoFromContextStore,
   getLatestHomeSelectedAccountInfo,
 } from '../utils/swapHomeSelectedAccountUtils';
 import { isSwapNetworkCacheCompatible } from '../utils/swapNetworkCacheUtils';
+import { isSameSwapPair } from '../utils/swapSharedPairUtils';
 import {
   getSwapExecutionType,
   getSwapNetworkSupportTabSwitchTypes,
   getSwapSupportCheckType,
   getVisibleSwapTabSwitchType,
   getVisibleSwapTabSwitchUpdate,
+  isSwapProModeActive,
+  isSwapTwapSupportedNetwork,
 } from '../utils/swapTypeUtils';
 
 import { resolveMarketJumpIntentAfterHandoff } from './swapMarketJumpIntent';
@@ -226,6 +237,7 @@ function getSelectedTokensColdStartSwapType({
 export function useSwapInit(
   params?: ISwapInitParams,
   pendingSwapDraft?: React.RefObject<ISwapInputAmountDraft | undefined>,
+  homeNetworkId?: string,
 ) {
   const isFocused = useIsFocused();
   const checkRiskTokenForPrefill = useSwapTokenRiskCheck();
@@ -319,6 +331,14 @@ export function useSwapInit(
       initialStatusRef: initialDefaultConfigStatusRef,
       networkConfigStatus,
     });
+  const getAutomaticDefaultConfigStatus = useCallback(
+    (networkId?: string) =>
+      // XMR defaults need confirmed support from the current network response.
+      isXmrSwapNetwork(networkId)
+        ? networkConfigStatusRef.current
+        : getDefaultConfigStatus(),
+    [getDefaultConfigStatus, networkConfigStatusRef],
+  );
   const swapInitParamsSnapshot = {
     key: swapInitParamsConsumptionKey,
     swapTabPrefillRequestId: swapTabPrefill?.requestId,
@@ -349,7 +369,7 @@ export function useSwapInit(
   const [initialSelectedTokensSynced, setInitialSelectedTokensSynced] =
     useSwapInitialSelectedTokensSyncedAtom();
   const fromToken = useMemo(() => {
-    if (platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT) {
+    if (isSwapProModeActive(swapTypeSwitch, platformEnv.isNative)) {
       return swapProFromToken;
     }
     return swapFromToken;
@@ -359,7 +379,7 @@ export function useSwapInit(
     swapTypeSwitchRef.current = swapTypeSwitch;
   }
   const focusSwapPro = useMemo(() => {
-    return platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT;
+    return isSwapProModeActive(swapTypeSwitch, platformEnv.isNative);
   }, [swapTypeSwitch]);
   if (swapAddressInfoRef.current !== swapAddressInfo) {
     swapAddressInfoRef.current = swapAddressInfo;
@@ -419,8 +439,9 @@ export function useSwapInit(
         fromToken: swapFromToken,
         toToken,
         swapNetworks,
+        networkConfigStatus,
       }),
-    [swapFromToken, swapTypeSwitch, swapNetworks, toToken],
+    [networkConfigStatus, swapFromToken, swapTypeSwitch, swapNetworks, toToken],
   );
   const isNativeProTokenOwner =
     shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
@@ -846,6 +867,13 @@ export function useSwapInit(
     swapInitParamsConsumptionKey,
   ]);
 
+  const isHomeFallbackEntry =
+    params?.swapSource === ESwapSource.WALLET_HOME_TRADE_PANEL &&
+    !params.tradeAgainFromHistory &&
+    !params.importFromToken &&
+    !params.importToToken &&
+    !params.importNetworkId;
+
   const syncSwapSelectedAccountFromHome = useCallback(
     async ({
       homeSelectedAccount,
@@ -975,16 +1003,24 @@ export function useSwapInit(
         return { synced: false as const, cancelled: true as const };
       }
 
-      // The revision gate owns the account write. Token/cache side effects may
-      // only follow an accepted commit/noop, and only while the user has not
-      // changed token state during the async account preparation.
+      // Keep the outgoing pair visible. In the incoming Home column only the
+      // compatibility lookup can replace it, even if account sync finishes late.
+      const deferHomePairSync =
+        homeNetworkId &&
+        (homeNetworkId !== homeSelectedAccount.networkId ||
+          isHomeFallbackEntry) &&
+        isUnsupportedHomeSwapNetwork(
+          homeSelectedAccount.networkId,
+          swapNetworksRef.current,
+        );
+      // Account preparation may have yielded to a user edit.
       const selectedTokenStateIsCurrent =
         fromTokenRef.current === selectedTokenStateAtRequest.fromToken &&
         toTokenRef.current === selectedTokenStateAtRequest.toToken &&
         selectedTokensColdStartContextRef.current ===
           selectedTokenStateAtRequest.context &&
         swapTypeSwitchRef.current === selectedTokenStateAtRequest.swapType;
-      if (selectedTokenStateIsCurrent) {
+      if (selectedTokenStateIsCurrent && !deferHomePairSync) {
         const selectedTokensSyncAction =
           getSwapSelectedTokensHomeAccountSyncAction({
             cachedContext: selectedTokensColdStartContextRef.current,
@@ -1005,7 +1041,9 @@ export function useSwapInit(
               initialSelectedTokensSyncedRef.current &&
               networkConfigStatusRef.current === 'success'
                 ? 'success'
-                : getDefaultConfigStatus(),
+                : getAutomaticDefaultConfigStatus(
+                    homeSelectedAccount.networkId,
+                  ),
           });
         if (selectedTokensSyncAction.type === 'replace-with-defaults') {
           const { defaultTokens } = selectedTokensSyncAction;
@@ -1026,7 +1064,8 @@ export function useSwapInit(
             ? swapDefaultSetTokens[homeSelectedAccount.networkId]
             : undefined;
           const shouldPreserveLimitTabWithoutDefaultTokens =
-            swapTypeSwitchRef.current === ESwapTabSwitchType.LIMIT &&
+            (swapTypeSwitchRef.current === ESwapTabSwitchType.LIMIT ||
+              swapTypeSwitchRef.current === ESwapTabSwitchType.TWAP) &&
             !homeNetworkDefaultTokens?.limitFromToken &&
             !homeNetworkDefaultTokens?.limitToToken;
           clearSelectedTokensColdStartCache({
@@ -1036,6 +1075,25 @@ export function useSwapInit(
                 : undefined,
             resetSwapType: !shouldPreserveLimitTabWithoutDefaultTokens,
           });
+        } else if (hasSelectedTokens) {
+          // The pair stays through another Home account and is that account's
+          // from here on.
+          const cachedContext = selectedTokensColdStartContextRef.current;
+          const nextOwnerContext =
+            getSwapSelectedTokensContextForAnotherHomeOwner({
+              cachedContext,
+              selectedAccount,
+            });
+          if (nextOwnerContext) {
+            selectedTokensColdStartContextRef.current = nextOwnerContext;
+            // Only the context this sync read changes hands. The form may
+            // have been replaced while the account update was pending (the
+            // Home trade column starts over for another Home network), and
+            // the pair its successor loaded keeps its own context.
+            setSelectedTokensColdStartContext((current) =>
+              current === cachedContext ? nextOwnerContext : current,
+            );
+          }
         }
         const syncedSeedContext =
           getSwapDefaultTokenSeedContextForSyncedHomeAccount({
@@ -1061,6 +1119,8 @@ export function useSwapInit(
     [
       clearSelectedTokensColdStartCache,
       getSelectedAccount,
+      homeNetworkId,
+      isHomeFallbackEntry,
       markInitialSelectedTokensSynced,
       shouldPreserveUserInputAmount,
       setSelectedTokensColdStartContext,
@@ -1069,7 +1129,7 @@ export function useSwapInit(
       switchSwapTypeIfNeeded,
       updateSelectedAccount,
       swapNetworksRef,
-      getDefaultConfigStatus,
+      getAutomaticDefaultConfigStatus,
       networkConfigStatusRef,
     ],
   );
@@ -1098,7 +1158,11 @@ export function useSwapInit(
         !selectedTokensColdStartContextRef.current &&
         !params?.importFromToken &&
         !params?.importToToken &&
-        (!params?.swapSource || params.swapSource === ESwapSource.WALLET_HOME);
+        // Empty entries that start from the home account: its Swap action and
+        // the desktop home's trade column.
+        (!params?.swapSource ||
+          params.swapSource === ESwapSource.WALLET_HOME ||
+          params.swapSource === ESwapSource.WALLET_HOME_TRADE_PANEL);
       const emptyDefaultsAtRead = canBootstrapEmptyDefaults();
       const swapSelectionAtRead = swapSelectedAccountRef.current;
       const { selectedAccount, selectedAccountUpdatedAt, sourceRuntimeId } =
@@ -1325,6 +1389,7 @@ export function useSwapInit(
             supportSingleSwap: supportNet.supportSingleSwap,
             supportCrossChainSwap: supportNet.supportCrossChainSwap,
             supportLimit: supportNet.supportLimit,
+            supportTwap: isSwapTwapSupportedNetwork(supportNet),
             supportStock: supportNet.supportStock,
           })
         : [];
@@ -1406,7 +1471,152 @@ export function useSwapInit(
     }, 2000);
   }, [getSelectedAccount]);
 
+  // A refresh keeps the last usable catalog. Keep ordinary defaults out
+  // of the Home draft while the new catalog is pending.
+  const unsupportedHomeNetwork =
+    isHomeFallbackEntry &&
+    isUnsupportedHomeSwapNetwork(homeNetworkId, swapNetworks);
+  // The mirror restores same-entry drafts before the hook captures its
+  // edit revision. Protect them even while the catalog is still loading.
+  const hasPartialHomeDraft =
+    isHomeFallbackEntry &&
+    Boolean(homeNetworkId && params.importAccountKey) &&
+    Boolean(swapFromToken) !== Boolean(toToken) &&
+    !selectedTokensColdStartContext?.defaultTokenSeed &&
+    (!selectedTokensColdStartContext ||
+      selectedTokensColdStartContext.accountKey === params.importAccountKey);
+  const deferHomeDefaults =
+    unsupportedHomeNetwork ||
+    (hasPartialHomeDraft && networkConfigStatus !== 'success');
+  // Each Home entry owns one fallback, valid only until its first edit.
+  const [pendingHomeFallback, setPendingHomeFallback] = useState<
+    { revision: number; cachedPair?: ISwapTokenPair } | undefined
+  >(() => ({ revision: swapTabPrefillEditRevision }));
+  useEffect(() => {
+    const accountKey = params?.importAccountKey;
+    if (
+      !deferHomeDefaults ||
+      networkConfigStatus === 'pending' ||
+      !accountKey ||
+      !isFocused ||
+      pendingHomeFallback === undefined
+    ) {
+      return;
+    }
+    const readOwner = () => {
+      const home =
+        getHomeSelectedAccountInfoFromContextStore()?.selectedAccount;
+      return home?.walletId &&
+        home.networkId === homeNetworkId &&
+        buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(home) ===
+          accountKey
+        ? home
+        : undefined;
+    };
+    const home = readOwner();
+    if (!home) return;
+    if (hasPartialHomeDraft) {
+      markInitialSelectedTokensSynced();
+      return;
+    }
+    const readPair = () => ({
+      fromToken: fromTokenRef.current,
+      toToken: toTokenRef.current,
+    });
+    const previous = readPair();
+    const { revision, cachedPair } = pendingHomeFallback;
+    const hasEdits = () =>
+      revision !== getSwapTabPrefillEditRevision() ||
+      fromTokenAmountRef.current.value ||
+      toTokenAmountRef.current.value;
+    if (cachedPair) {
+      // Account compatibility is known. Only the catalog was provisional.
+      if (
+        networkConfigStatus === 'success' &&
+        isSameSwapPair(cachedPair, previous) &&
+        !hasEdits()
+      ) {
+        if (!isHomeSwapPairSupported(cachedPair, swapNetworks)) {
+          clearSelectedTokensColdStartCache();
+        }
+        setPendingHomeFallback(undefined);
+      }
+      return;
+    }
+    let cancelled = false;
+    // The Home form is keyed by owner and network. A later entry, user
+    // selection or Trade tab handoff wins over the eligibility lookup.
+    void (async () => {
+      const pair = await resolveHomeSwapFallback(
+        backgroundApiProxy.serviceNetwork,
+        home,
+        accountKey,
+        swapNetworks,
+        networkConfigStatus,
+      ).catch(() => null);
+      if (cancelled || !readOwner() || !isSameSwapPair(previous, readPair())) {
+        return;
+      }
+      // A failed lookup cannot establish incompatibility. Let the next
+      // focus or network refresh retry it without replacing user input.
+      if (pair === null || hasEdits()) {
+        // Show a confirmed rejection without clearing a newly typed amount.
+        if (pair === undefined && !previous.fromToken && !previous.toToken) {
+          setPendingHomeFallback(undefined);
+        }
+        markInitialSelectedTokensSynced();
+        return;
+      }
+      if (pair) {
+        const { context } = pair;
+        // An identity-preserving details refresh should neither cancel
+        // eligibility nor be overwritten by the earlier token snapshot.
+        if (!isSameSwapPair(previous, pair)) {
+          fromTokenRef.current = pair.fromToken;
+          toTokenRef.current = pair.toToken;
+          setSwapFromToken(pair.fromToken);
+          setToToken(pair.toToken);
+        }
+        selectedTokensColdStartContextRef.current = context;
+        setSelectedTokensColdStartContext(context);
+      } else {
+        clearSelectedTokensColdStartCache();
+      }
+      markInitialSelectedTokensSynced();
+      setPendingHomeFallback(
+        pair && networkConfigStatus === 'failed'
+          ? { revision, cachedPair: pair }
+          : undefined,
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    deferHomeDefaults,
+    hasPartialHomeDraft,
+    networkConfigStatus,
+    homeNetworkId,
+    params?.importAccountKey,
+    pendingHomeFallback,
+    isFocused,
+    swapNetworks,
+    getSwapTabPrefillEditRevision,
+    setSwapFromToken,
+    setToToken,
+    setSelectedTokensColdStartContext,
+    clearSelectedTokensColdStartCache,
+    markInitialSelectedTokensSynced,
+  ]);
+
   const syncDefaultSelectedToken = useCallback(async () => {
+    if (deferHomeDefaults) return;
+    if (params?.stockFunding) {
+      // This entry deliberately starts with an empty From. Its asynchronous
+      // funding selection must not compete with regular counterpart defaults.
+      finishSwapInitParamsSync();
+      return;
+    }
     if (
       swapTabPrefill &&
       consumedSwapInitParamsKeyRef.current !== swapInitParamsConsumptionKey
@@ -1876,7 +2086,9 @@ export function useSwapInit(
       fromToken: fromTokenRef.current,
       toToken: toTokenRef.current,
       swapNetworks: swapNetworksRef.current,
-      defaultConfigStatus: getDefaultConfigStatus(),
+      defaultConfigStatus: getAutomaticDefaultConfigStatus(
+        selectedTokensColdStartContextRef.current?.networkId,
+      ),
       selectedAccount: swapSelectedAccountRef.current,
       preserveSelectedTokens:
         hasImportTokenParams ||
@@ -1933,6 +2145,7 @@ export function useSwapInit(
           fromToken: fromTokenRef.current,
           toToken: toTokenRef.current,
           swapNetworks: swapNetworksRef.current,
+          networkConfigStatus: networkConfigStatusRef.current,
         }) === false
       ) {
         clearSelectedTokensColdStartCache();
@@ -2012,8 +2225,21 @@ export function useSwapInit(
     hasSelectedTokens = Boolean(fromTokenRef.current || toTokenRef.current);
     if (hasImportParams && params?.importNetworkId && !hasImportTokenParams) {
       // A cached network can still lose Swap support on refresh.
-      if (pendingSwapDraft?.current && getDefaultConfigStatus() === 'pending')
+      const isXmrImport = isXmrSwapNetwork(params.importNetworkId);
+      const importConfigStatus = getAutomaticDefaultConfigStatus(
+        params.importNetworkId,
+      );
+      if (
+        (isXmrImport || pendingSwapDraft?.current) &&
+        importConfigStatus === 'pending'
+      ) {
         return;
+      }
+      if (isXmrImport && importConfigStatus === 'failed') {
+        // Release the pickers while keeping the import available for a retry.
+        markInitialSelectedTokensSynced();
+        return;
+      }
       const importNetwork = swapNetworksRef.current.find(
         (net) => net.networkId === params.importNetworkId,
       );
@@ -2022,7 +2248,7 @@ export function useSwapInit(
       const draftNetworkStatus =
         pendingSwapDraft?.current && networkConfigStatusRef.current;
       const canUseLocalSwapDefaults =
-        getDefaultConfigStatus() === 'failed' &&
+        importConfigStatus === 'failed' &&
         draftNetworkStatus !== 'success' &&
         importSupportCheckType === ESwapTabSwitchType.SWAP &&
         !importNetwork;
@@ -2319,6 +2545,7 @@ export function useSwapInit(
         fromToken: fromTokenRef.current,
         toToken: toTokenRef.current,
         swapNetworks: swapNetworksRef.current,
+        networkConfigStatus: networkConfigStatusRef.current,
       }) !== false
     ) {
       syncSelectedTokensColdStartSwapType();
@@ -2340,6 +2567,7 @@ export function useSwapInit(
             fromToken: fromTokenRef.current,
             toToken: toTokenRef.current,
             swapNetworks: swapNetworksRef.current,
+            networkConfigStatus: networkConfigStatusRef.current,
           });
         if (selectedTokensColdStartChannelSupport === undefined) {
           return;
@@ -2384,14 +2612,17 @@ export function useSwapInit(
     const preferredDefaultSwapType = getCurrentRouteSwapType(
       swapTypeSwitchRef.current,
     );
+    const automaticDefaultConfigStatus = getAutomaticDefaultConfigStatus(
+      defaultTokenNetworkId,
+    );
     const defaultSelectedTokens = buildSwapDefaultSelectedTokensForNetwork({
       networkId: defaultTokenNetworkId,
       swapType: preferredDefaultSwapType,
       swapNetworks: swapNetworksRef.current,
-      defaultConfigStatus: getDefaultConfigStatus(),
+      defaultConfigStatus: automaticDefaultConfigStatus,
     });
     if (!defaultSelectedTokens) {
-      if (getDefaultConfigStatus() === 'pending') {
+      if (automaticDefaultConfigStatus === 'pending') {
         return;
       }
       clearSelectedTokensColdStartCache({
@@ -2421,12 +2652,22 @@ export function useSwapInit(
     const isAllNet = networkUtils.isAllNetwork({
       networkId: defaultTokenNetworkId,
     });
+    const resolvedTwapDefaultNetworkId =
+      preferredDefaultSwapType === ESwapTabSwitchType.TWAP
+        ? (defaultSelectedTokens.fromToken?.networkId ??
+          defaultSelectedTokens.toToken?.networkId)
+        : undefined;
     const accountNetwork = swapNetworksRef.current.find(
-      (net) => net.networkId === defaultTokenNetworkId,
+      (net) =>
+        net.networkId ===
+        (resolvedTwapDefaultNetworkId ?? defaultTokenNetworkId),
     );
     let netInfo = accountNetwork;
-    let netId = accountNetwork?.networkId ?? defaultTokenNetworkId;
-    if (isAllNet) {
+    let netId =
+      accountNetwork?.networkId ??
+      resolvedTwapDefaultNetworkId ??
+      defaultTokenNetworkId;
+    if (isAllNet && !resolvedTwapDefaultNetworkId) {
       netId = getNetworkIdsMap().onekeyall;
       const allNetDefaultToken = swapDefaultSetTokens[netId]?.fromToken;
       netInfo = swapNetworksRef.current.find(
@@ -2436,15 +2677,23 @@ export function useSwapInit(
 
     if (netId) {
       const shouldUseLimitDefaults =
-        preferredDefaultSwapType === ESwapTabSwitchType.LIMIT;
+        preferredDefaultSwapType === ESwapTabSwitchType.LIMIT ||
+        preferredDefaultSwapType === ESwapTabSwitchType.TWAP;
       if (
         shouldUseLimitDefaults &&
-        !netInfo &&
+        (!netInfo ||
+          (preferredDefaultSwapType === ESwapTabSwitchType.TWAP &&
+            typeof netInfo.supportTwap !== 'boolean')) &&
         getDefaultConfigStatus() === 'pending'
       ) {
         return;
       }
-      if (shouldUseLimitDefaults && !netInfo?.supportLimit) {
+      if (
+        shouldUseLimitDefaults &&
+        (preferredDefaultSwapType === ESwapTabSwitchType.TWAP
+          ? !isSwapTwapSupportedNetwork(netInfo)
+          : !netInfo?.supportLimit)
+      ) {
         clearSelectedTokensColdStartCache();
         finishSwapInitParamsSync();
         return;
@@ -2540,25 +2789,23 @@ export function useSwapInit(
         checkSupportTokenSwapType(defaultFromToken, true);
       }
       if (didSetDefaultSelectedTokens) {
-        const currentContext = homeAccountSyncResult.synced
-          ? buildSwapDefaultSelectedTokensFromHomeAccount({
+        const selectedTokens = {
+          fromToken: fromTokenRef.current,
+          toToken: toTokenRef.current,
+        };
+        const nextContext = homeAccountSyncResult.synced
+          ? buildSwapAutomaticDefaultTokenContext({
               homeSelectedAccount: {
                 ...homeAccountSyncResult.selectedAccount,
                 networkId: defaultTokenNetworkId,
               },
-              swapType: preferredDefaultSwapType,
-              swapNetworks: swapNetworksRef.current,
-              defaultConfigStatus: getDefaultConfigStatus(),
-            })?.context
+              ...selectedTokens,
+              swapType: defaultSelectedTokens.swapType,
+            })
           : getCurrentSelectedTokensColdStartContext();
-        if (currentContext) {
-          const nextContext = {
-            ...currentContext,
-            defaultTokenSeed: buildSwapDefaultTokenSeed({
-              fromToken: fromTokenRef.current,
-              toToken: toTokenRef.current,
-            }),
-          };
+        if (nextContext) {
+          nextContext.defaultTokenSeed ??=
+            buildSwapDefaultTokenSeed(selectedTokens);
           selectedTokensColdStartContextRef.current = nextContext;
           setSelectedTokensColdStartContext(nextContext);
         }
@@ -2568,7 +2815,9 @@ export function useSwapInit(
       switchSwapTypeIfNeeded(getCurrentRouteSwapType(ESwapTabSwitchType.SWAP));
     }
   }, [
+    deferHomeDefaults,
     params?.fromAmount,
+    params?.stockFunding,
     params?.tradeAgainFromHistory,
     params?.importFromToken,
     params?.importToToken,
@@ -2615,6 +2864,7 @@ export function useSwapInit(
     scheduleEmptyAccountRetry,
     shouldPreserveUserInputSelectedTokens,
     swapNetworksRef,
+    getAutomaticDefaultConfigStatus,
     getDefaultConfigStatus,
   ]);
 
@@ -2979,6 +3229,12 @@ export function useSwapInit(
 
   return {
     fetchLoading: networkListFetching,
+    showUnsupportedHomeNetwork: Boolean(
+      unsupportedHomeNetwork &&
+      pendingHomeFallback === undefined &&
+      !fromToken &&
+      !toToken,
+    ),
   };
 }
 

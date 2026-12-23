@@ -3,29 +3,46 @@ import type { PropsWithChildren, ReactNode } from 'react';
 
 import { act, isInaccessible, render } from '@testing-library/react';
 
+import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
+import type { IMarketSpotCategory } from '@onekeyhq/shared/types/marketV2';
+
+import { useMarketHomeViewAnalytics } from '../hooks/useMarketEnterAnalytics';
 
 import { MarketHomeV2 } from './MarketHomeV2';
 
 let mockBannerLoading = true;
 let mockCategoryLoading = false;
-let mockSplitViewType: 'main' | 'sub' | undefined;
-let mockIsSplitView = false;
+let mockSelectedMarketTab: 'watchlist' | 'trending' | 'perps' = 'trending';
+let mockWatchlistStorageReady = true;
+let mockSelectedSpotCategory: string | undefined;
+let mockSpotCategories: IMarketSpotCategory[];
 let mockIsNative = true;
+let mockIsNativeAndroid = false;
 let mockIsFocused = true;
+let mockLazyContainerRenders = true;
 let mockRootRoutersLength = 1;
+let mockRouteName: string = ETabMarketRoutes.TabMarket;
 const mockSetSelection = jest.fn();
 const mockActions = { current: { refreshWatchListV2: jest.fn() } };
+const mockUseMarketWatchListV2MountedAtom = jest.fn();
+const mockUseRefreshWatchListV2OnEvents = jest.fn();
+const mockAppErrorLog = jest.fn();
 let mockWindowControlsOffset = 0;
 let mockLayoutProps:
   | {
       externalTopOverlayTag?: number;
       externalTopOverlayHeight?: number;
+      filterBarProps?: { selectedCategory: string };
       searchHeader?: ReactNode;
     }
   | undefined;
 let mockSearchInputProps: Record<string, unknown> | undefined;
 
+jest.mock('@react-navigation/native', () => ({
+  useRoute: () => ({ name: mockRouteName }),
+}));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -39,10 +56,6 @@ jest.mock('@onekeyhq/components', () => {
     jest.requireActual<typeof import('react-freeze')>('react-freeze');
   const Wrapper = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
-    ESplitViewType: {
-      MAIN: 'main',
-      SUB: 'sub',
-    },
     Icon: ({ name }: { name: string }) => <span data-testid={`icon-${name}`} />,
     Page: Object.assign(Wrapper, {
       Header: () => null,
@@ -52,8 +65,6 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Wrapper,
     isLiquidGlassAvailable: () => true,
     isNativeTablet: () => false,
-    useIsSplitView: () => mockIsSplitView,
-    useSplitViewType: () => mockSplitViewType,
     useSafeAreaInsets: () => ({ top: 44 }),
     useMedia: () => ({ md: false }),
     YStack: React.forwardRef<
@@ -96,8 +107,11 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   get isNative() {
     return mockIsNative;
   },
+  get isNativeAndroid() {
+    return mockIsNativeAndroid;
+  },
   get isNativeIOS() {
-    return mockIsNative;
+    return mockIsNative && !mockIsNativeAndroid;
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
@@ -108,8 +122,8 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   EJotaiContextStoreNames: {},
   useMarketSelectedTabAtom: () => [
     {
-      tab: 'trending',
-      selectedSpotCategory: mockCategoryLoading ? 'missing' : undefined,
+      tab: mockSelectedMarketTab,
+      selectedSpotCategory: mockSelectedSpotCategory,
     },
     mockSetSelection,
   ],
@@ -121,13 +135,23 @@ jest.mock('@onekeyhq/shared/src/performance/init', () => ({
   debugLandingLog: jest.fn(),
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
-  defaultLogger: { market: { navigation: {} } },
+  defaultLogger: {
+    app: {
+      error: {
+        log: (...args: unknown[]) => {
+          mockAppErrorLog(...args);
+        },
+      },
+    },
+    market: { navigation: {} },
+  },
 }));
 jest.mock('../../../components/AccountSelector', () => ({
   AccountSelectorProviderMirror: ({ children }: PropsWithChildren) => children,
 }));
 jest.mock('../../../components/LazyPageContainer', () => ({
-  LazyPageContainer: ({ children }: PropsWithChildren) => children,
+  LazyPageContainer: ({ children }: PropsWithChildren) =>
+    mockLazyContainerRenders ? children : null,
 }));
 jest.mock('../../../components/TabPageHeader', () => ({
   TabPageHeader: () => null,
@@ -142,11 +166,19 @@ jest.mock(
   }),
 );
 jest.mock('../../../states/jotai/contexts/marketV2', () => ({
+  useMarketV2StorageReadyAtom: () => [mockWatchlistStorageReady],
+  useMarketWatchListV2MountedAtom: () => {
+    mockUseMarketWatchListV2MountedAtom();
+    return [mockWatchlistStorageReady];
+  },
+  useRefreshWatchListV2OnEvents: (...args: unknown[]) => {
+    mockUseRefreshWatchListV2OnEvents(...args);
+  },
   useWatchListV2Actions: () => mockActions,
 }));
 jest.mock('../hooks', () => ({
   useMarketBasicConfig: () => ({
-    spotCategories: [],
+    spotCategories: mockSpotCategories,
     stockCategories: [],
     assetCategories: [],
     networkList: [],
@@ -199,20 +231,23 @@ jest.mock('./layouts/MobileLayout', () => ({
     return <span data-testid="pager">{props?.searchHeader}</span>;
   },
 }));
-jest.mock('./utils', () => ({
-  ensureMarketTopCoinsCategory: () => [],
-  getMarketHomeFallbackSpotCategories: () => [],
-  isMarketStockCategory: () => false,
-}));
-
 beforeEach(() => {
   platformEnv.isDesktop = false;
+  mockSelectedMarketTab = 'trending';
+  mockWatchlistStorageReady = true;
+  mockSelectedSpotCategory = undefined;
+  mockSpotCategories = [];
   mockIsNative = true;
+  mockIsNativeAndroid = false;
   mockIsFocused = true;
+  mockLazyContainerRenders = true;
   mockRootRoutersLength = 1;
-  mockIsSplitView = false;
-  mockSplitViewType = undefined;
+  mockRouteName = ETabMarketRoutes.TabMarket;
   mockWindowControlsOffset = 0;
+  mockActions.current.refreshWatchListV2.mockClear();
+  mockUseMarketWatchListV2MountedAtom.mockClear();
+  mockUseRefreshWatchListV2OnEvents.mockClear();
+  mockAppErrorLog.mockClear();
 });
 
 it.each([false, true])(
@@ -247,6 +282,15 @@ it.each([false, true])(
   },
 );
 
+it('counts a home view on iPad only while the list is the page itself', () => {
+  mockBannerLoading = false;
+  const { rerender } = render(<MarketHomeV2 isInTabLayout />);
+  expect(useMarketHomeViewAnalytics).toHaveBeenLastCalledWith(true);
+  mockRouteName = ETabMarketRoutes.MarketDetailV2;
+  rerender(<MarketHomeV2 isInTabLayout />);
+  expect(useMarketHomeViewAnalytics).toHaveBeenLastCalledWith(false);
+});
+
 it('still freezes desktop Market when navigating away and restores it on return', async () => {
   mockIsNative = false;
   platformEnv.isDesktop = true;
@@ -275,6 +319,7 @@ it.each(['banner', 'category'])(
   (kind) => {
     mockBannerLoading = kind === 'banner';
     mockCategoryLoading = kind === 'category';
+    mockSelectedSpotCategory = kind === 'category' ? 'missing' : undefined;
     const screen = render(<MarketHomeV2 />);
     const loading = screen.getByTestId('loading');
     const header = screen.getByTestId('market-search-input').parentElement;
@@ -286,6 +331,7 @@ it.each(['banner', 'category'])(
 
     mockBannerLoading = false;
     mockCategoryLoading = false;
+    mockSelectedSpotCategory = undefined;
     screen.rerender(<MarketHomeV2 />);
     expect(screen.queryByTestId('loading')).toBeNull();
     expect(
@@ -297,6 +343,31 @@ it.each(['banner', 'category'])(
     expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayHeight');
   },
 );
+
+it('keeps the native Top Coins pager mounted during config revalidation on focus', () => {
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+  mockSelectedSpotCategory = MARKET_TOP_COINS_CATEGORY_ID;
+  mockSpotCategories = [{ type: 'trending', name: 'Trending' }];
+  const screen = render(<MarketHomeV2 />);
+  const pager = screen.getByTestId('pager');
+
+  mockIsFocused = false;
+  screen.rerender(<MarketHomeV2 />);
+
+  mockIsFocused = true;
+  mockCategoryLoading = true;
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.queryByTestId('loading')).toBeNull();
+  expect(screen.getByTestId('pager')).toBe(pager);
+  expect(mockLayoutProps?.filterBarProps?.selectedCategory).toBe(
+    MARKET_TOP_COINS_CATEGORY_ID,
+  );
+
+  mockCategoryLoading = false;
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.getByTestId('pager')).toBe(pager);
+});
 
 it('hands the opaque native search row to the collapsible Market header', () => {
   mockBannerLoading = false;
@@ -343,49 +414,104 @@ it('keeps the native search row pinned beside the window controls', () => {
   expect(mockLayoutProps?.searchHeader).toBeUndefined();
 });
 
-it('controls tablet split-view panes across landscape entry, detail back return, and portrait/landscape rotation', () => {
+it('keeps the Android loading fallback on Watchlist tab until watchlist storage is ready without duplicate startup reads', () => {
+  mockIsNativeAndroid = true;
   mockBannerLoading = false;
   mockCategoryLoading = false;
+  mockSelectedMarketTab = 'watchlist';
+  mockWatchlistStorageReady = false;
 
-  // 1. Landscape entry on MAIN pane: renders interactive search bar and market list
-  mockIsSplitView = true;
-  mockSplitViewType = 'main';
-  const mainScreen = render(<MarketHomeV2 />);
-  expect(mainScreen.getByTestId('market-search-input')).toBeTruthy();
-  expect(mainScreen.getByTestId('pager')).toBeTruthy();
-  expect(mainScreen.queryByTestId('icon-OnekeyLogoMonoIllus')).toBeNull();
-  mainScreen.unmount();
+  const screen = render(<MarketHomeV2 />);
+  expect(screen.getByTestId('loading')).toBeTruthy();
+  expect(screen.queryByTestId('pager')).toBeNull();
+  // Keeps watchlist atom mounted and event invalidation active while Android fallback is rendered.
+  expect(mockUseMarketWatchListV2MountedAtom).toHaveBeenCalledTimes(1);
+  expect(mockUseRefreshWatchListV2OnEvents).toHaveBeenCalledTimes(1);
+  // Initial hydration is owned by marketWatchListV2Atom's onMount.
+  expect(mockActions.current.refreshWatchListV2).not.toHaveBeenCalled();
 
-  // 2. Landscape entry or detail back-return on SUB pane: renders placeholder instead of duplicate list
-  mockIsSplitView = true;
-  mockSplitViewType = 'sub';
-  const subScreen = render(<MarketHomeV2 />);
-  expect(subScreen.getByTestId('icon-OnekeyLogoMonoIllus')).toBeTruthy();
-  expect(subScreen.queryByTestId('market-search-input')).toBeNull();
-  expect(subScreen.queryByTestId('pager')).toBeNull();
+  mockWatchlistStorageReady = true;
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.queryByTestId('loading')).toBeNull();
+  expect(screen.getByTestId('pager')).toBeTruthy();
+  // Flipping storage readiness while still focused must not fire a second read.
+  expect(mockActions.current.refreshWatchListV2).not.toHaveBeenCalled();
 
-  // 3. Rotate to portrait on SUB pane: placeholder is replaced by full Market home
-  mockIsSplitView = false;
-  subScreen.rerender(<MarketHomeV2 />);
-  expect(subScreen.queryByTestId('icon-OnekeyLogoMonoIllus')).toBeNull();
-  expect(subScreen.getByTestId('market-search-input')).toBeTruthy();
-  expect(subScreen.getByTestId('pager')).toBeTruthy();
+  mockIsFocused = false;
+  screen.rerender(<MarketHomeV2 />);
+  mockIsFocused = true;
+  screen.rerender(<MarketHomeV2 />);
+  expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledTimes(1);
+});
 
-  // 4. Rotate back to landscape on SUB pane: returns to placeholder
-  mockIsSplitView = true;
-  subScreen.rerender(<MarketHomeV2 />);
-  expect(subScreen.getByTestId('icon-OnekeyLogoMonoIllus')).toBeTruthy();
-  expect(subScreen.queryByTestId('market-search-input')).toBeNull();
-  expect(subScreen.queryByTestId('pager')).toBeNull();
-  subScreen.unmount();
+it('does not block or prematurely mount watchlist on desktop/iOS, and does not unmount Android layout when switching to Watchlist', () => {
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+  mockSelectedMarketTab = 'trending';
+  mockWatchlistStorageReady = false;
 
-  // 5. Portrait on MAIN pane: returns null so only SUB renders Market home
-  mockIsSplitView = false;
-  mockSplitViewType = 'main';
-  const portraitMainScreen = render(<MarketHomeV2 />);
-  expect(portraitMainScreen.queryByTestId('market-search-input')).toBeNull();
-  expect(portraitMainScreen.queryByTestId('pager')).toBeNull();
-  expect(
-    portraitMainScreen.queryByTestId('icon-OnekeyLogoMonoIllus'),
-  ).toBeNull();
+  // Desktop must not mount marketWatchListV2Atom before Watchlist tab mounts its own listener.
+  mockIsNative = false;
+  platformEnv.isDesktop = true;
+  const desktopScreen = render(<MarketHomeV2 />);
+  expect(desktopScreen.getByTestId('desktop-layout')).toBeTruthy();
+  expect(mockUseMarketWatchListV2MountedAtom).not.toHaveBeenCalled();
+  expect(mockUseRefreshWatchListV2OnEvents).not.toHaveBeenCalled();
+  desktopScreen.unmount();
+
+  // iOS does not use the Android-only full-page watchlist gate or mount helper,
+  // and keeps focus refresh active during banner loading.
+  platformEnv.isDesktop = false;
+  mockIsNative = true;
+  mockBannerLoading = true;
+  mockSelectedMarketTab = 'watchlist';
+  mockActions.current.refreshWatchListV2.mockClear();
+  const iosScreen = render(<MarketHomeV2 />);
+  expect(iosScreen.getByTestId('loading')).toBeTruthy();
+  expect(mockUseMarketWatchListV2MountedAtom).not.toHaveBeenCalled();
+  expect(mockActions.current.refreshWatchListV2).toHaveBeenCalledTimes(1);
+  mockBannerLoading = false;
+  iosScreen.rerender(<MarketHomeV2 />);
+  expect(iosScreen.queryByTestId('loading')).toBeNull();
+  expect(iosScreen.getByTestId('pager')).toBeTruthy();
+  iosScreen.unmount();
+
+  mockIsNativeAndroid = true;
+  mockSelectedMarketTab = 'trending';
+
+  const screen = render(<MarketHomeV2 />);
+  expect(screen.queryByTestId('loading')).toBeNull();
+  expect(screen.getByTestId('pager')).toBeTruthy();
+
+  mockSelectedMarketTab = 'watchlist';
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.queryByTestId('loading')).toBeNull();
+  expect(screen.getByTestId('pager')).toBeTruthy();
+});
+
+it('does not latch the Android watchlist gate while LazyPageContainer suppresses children on blurred mount', () => {
+  mockIsNativeAndroid = true;
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+  mockSelectedMarketTab = 'trending';
+  mockWatchlistStorageReady = false;
+  mockIsFocused = false;
+  mockLazyContainerRenders = false;
+
+  const screen = render(<MarketHomeV2 />);
+  expect(screen.queryByTestId('pager')).toBeNull();
+  expect(screen.queryByTestId('loading')).toBeNull();
+
+  // Navigating from Home directly into Favorites focuses Market for the first time.
+  mockSelectedMarketTab = 'watchlist';
+  mockIsFocused = true;
+  mockLazyContainerRenders = true;
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.getByTestId('loading')).toBeTruthy();
+  expect(screen.queryByTestId('pager')).toBeNull();
+
+  mockWatchlistStorageReady = true;
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.queryByTestId('loading')).toBeNull();
+  expect(screen.getByTestId('pager')).toBeTruthy();
 });

@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
+import { I18nManager } from 'react-native';
 
 import type { ColorTokens } from '@onekeyhq/components';
 import {
@@ -9,6 +10,7 @@ import {
   Button,
   Icon,
   IconButton,
+  NATIVE_HIT_SLOP,
   NumberSizeableText,
   Popover,
   SizableText,
@@ -43,6 +45,15 @@ import { openTransactionDetailsUrl } from '../../../utils/explorerUtils';
 import { ApprovalManagementTestIDs } from '../testIDs';
 
 import type { IntlShape } from 'react-intl';
+
+const viewTxHitSlop = NATIVE_HIT_SLOP && {
+  ...NATIVE_HIT_SLOP,
+  [I18nManager.isRTL ? 'left' : 'right']: 0,
+};
+const copyTxHitSlop = NATIVE_HIT_SLOP && {
+  ...NATIVE_HIT_SLOP,
+  [I18nManager.isRTL ? 'right' : 'left']: 0,
+};
 
 type IProps = {
   unsignedTx: IUnsignedTxPro;
@@ -286,6 +297,7 @@ function BulkRevokeItem(props: IProps) {
                 size="md"
                 showNetworkIcon
                 tokenImageUri={approveInfo.tokenInfo?.logoURI}
+                symbol={approveInfo.tokenInfo?.symbol}
                 networkId={
                   approveInfo.tokenInfo?.networkId ?? unsignedTx.networkId
                 }
@@ -390,7 +402,7 @@ function BulkRevokeItem(props: IProps) {
                 })}
               </SizableText>
               {status.txId ? (
-                <XStack alignItems="center" gap="$2" justifyContent="flex-end">
+                <XStack alignItems="center" gap="$3" justifyContent="flex-end">
                   <SizableText size="$bodyMdMedium">
                     {accountUtils.shortenAddress({
                       address: status.txId,
@@ -400,6 +412,7 @@ function BulkRevokeItem(props: IProps) {
                   </SizableText>
                   <IconButton
                     testID={ApprovalManagementTestIDs.bulkRevokeViewTxBtn}
+                    hitSlop={viewTxHitSlop}
                     title={intl.formatMessage({
                       id: ETranslations.global_view_in_blockchain_explorer,
                     })}
@@ -417,6 +430,7 @@ function BulkRevokeItem(props: IProps) {
                   />
                   <IconButton
                     testID={ApprovalManagementTestIDs.bulkRevokeCopyTxBtn}
+                    hitSlop={copyTxHitSlop}
                     title={intl.formatMessage({
                       id: ETranslations.global_copy,
                     })}

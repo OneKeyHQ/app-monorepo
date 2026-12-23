@@ -1,0 +1,598 @@
+/** @jest-environment jsdom */
+import type { ComponentProps } from 'react';
+
+import { fireEvent, render, screen } from '@testing-library/react';
+import BigNumber from 'bignumber.js';
+
+import type { IEarnPortfolioInvestment } from '@onekeyhq/shared/types/staking';
+
+import { useEarnHomeSelectionRequest } from '../../hooks/useEarnHomeSelectionRequest';
+
+import { EarnDesktopHome } from './EarnDesktopHome';
+import { publishHomeNetWorth } from './earnNetWorthStore';
+
+import type { EarnDesktopHero } from './EarnDesktopHero';
+
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isExtensionUiExpandTab: true },
+}));
+jest.mock('@onekeyhq/components', () => {
+  const Box = ({
+    children,
+    role,
+    testID,
+    display,
+    onPress,
+    onHoverIn,
+    onFocus,
+    onPressIn,
+    'aria-selected': selected,
+  }: ComponentProps<'div'> & {
+    testID?: string;
+    display?: string;
+    onPress?: () => void;
+    onHoverIn?: () => void;
+    onFocus?: () => void;
+    onPressIn?: () => void;
+  }) =>
+    role === 'tab' ? (
+      <button
+        type="button"
+        role="tab"
+        data-testid={testID}
+        aria-selected={selected}
+        onClick={onPress}
+        onMouseEnter={onHoverIn}
+        onFocus={onFocus}
+        onMouseDown={onPressIn}
+      >
+        {children}
+      </button>
+    ) : (
+      <div role={role} style={{ display }}>
+        {children}
+      </div>
+    );
+  return { XStack: Box, YStack: Box, SizableText: Box, useMedia: () => ({}) };
+});
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => jest.fn());
+jest.mock('../../earnPhoneRollout', () => ({ useEarnPhonePhase: () => false }));
+jest.mock('../../earnUtils', () => ({ EarnNavigation: {} }));
+jest.mock('../../hooks/useEarnLayout', () => ({
+  useIsEarnDesktopDesign: () => true,
+}));
+jest.mock('../EarnHomeBanner', () => ({}));
+jest.mock('../EarnTotalEarned/EarnEarningsPeriodContext', () => ({
+  EarnEarningsPeriodProvider: ({ children }: ComponentProps<'div'>) => children,
+}));
+jest.mock('../FAQContent', () => ({}));
+jest.mock('../phoneHome/EarnPhoneHomePage', () => ({}));
+jest.mock('../phoneHome/EarnPhoneLoansTab', () => ({}));
+jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
+  useCurrency: () => ({ id: 'usd' }),
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useActiveAccount: () => ({
+    activeAccount: { ready: true, account: { id: 'account' } },
+  }),
+}));
+jest.mock('../EarnTotalEarned/useEarnAccountTotalEarned', () => ({
+  useEarnAccountTotalEarned: () => ({}),
+}));
+// What the page's token lists read, as the tests set it
+const mockAssets = jest.fn((): Record<string, unknown> => ({}));
+jest.mock('./useEarnPageAvailableAssets', () => ({
+  useEarnPageAvailableAssets: () => mockAssets(),
+}));
+jest.mock('./earnNetWorthStore', () => ({
+  getHomeNetWorthAccountKey: () => 'account',
+  publishHomeNetWorth: jest.fn(),
+  clearHomeNetWorth: jest.fn(),
+}));
+jest.mock('../PortfolioTabContent', () => ({
+  PortfolioPendingTxsProvider: ({ children }: ComponentProps<'div'>) =>
+    children,
+}));
+jest.mock('./EarnAccountMarketsError', () => ({
+  EarnAccountMarketsError: ({
+    testID,
+    onRetry,
+  }: {
+    testID: string;
+    onRetry: () => void;
+  }) => (
+    <button type="button" data-testid={testID} onClick={onRetry}>
+      Retry
+    </button>
+  ),
+}));
+jest.mock('./EarnDesktopBorrowTab', () => ({
+  EarnDesktopBorrowTab: () => <div>Loans panel</div>,
+  useEarnDesktopOpenLoanPair: jest.fn(),
+}));
+jest.mock('./EarnDesktopEarnTab', () => ({
+  EarnDesktopEarnTab: () => <div>Earn panel</div>,
+}));
+jest.mock('./EarnDesktopGuideController', () => ({
+  EarnDesktopGuideController: () => null,
+}));
+jest.mock('./EarnDesktopHero', () => ({
+  EarnDesktopHero: (props: ComponentProps<typeof EarnDesktopHero>) => (
+    <div
+      data-testid="hero"
+      data-value={props.totalFiatValue}
+      data-income={props.earnings24h}
+      data-empty={props.isEmptyPortfolio}
+      data-positions={props.hasPositions}
+      data-loading={props.isLoading}
+      data-error={props.hasReadError}
+      data-priced={props.hasPricedPrincipal}
+      data-unpriced={props.hasUnpricedPosition}
+      data-protocols={props.shares.top.map((item) => item.key).join(',')}
+    />
+  ),
+}));
+jest.mock('./earnDesktopPressable', () => ({
+  buildKeyboardPressProps: jest.fn(),
+}));
+jest.mock('./EarnDesktopRewardPills', () => ({}));
+jest.mock('./EarnDesktopTiles', () => ({
+  EarnDesktopTiles: ({ onOpenLoans }: { onOpenLoans: () => void }) => (
+    <button type="button" onClick={onOpenLoans}>
+      Loans tile
+    </button>
+  ),
+}));
+jest.mock('./EarnDesktopYourLoans', () => ({
+  useEarnDesktopYourLoansProps: jest.fn(),
+}));
+jest.mock('./EarnPhoneHome', () => ({}));
+jest.mock('./EarnPhoneLoansPreview', () => ({}));
+
+function loan(fiatValue: string, accountDataUnavailable = false) {
+  return {
+    market: { provider: 'aave', networkId: 'evm--56' },
+    reserves: {
+      borrowed: { assets: [{ borrowedAmount: { amount: '1', fiatValue } }] },
+    },
+    accountDataUnavailable,
+  };
+}
+
+function markets(loans: ReturnType<typeof loan>[] = []) {
+  const hasError = loans.some((entry) => entry.accountDataUnavailable);
+  return {
+    entries: loans,
+    loans,
+    hasPositionSnapshot: !hasError,
+    isLoaded: !hasError,
+    hasError,
+  };
+}
+
+const mockMarkets = jest.fn(markets);
+// What the holdings read adds, as the tests set it
+const mockHold = jest.fn((): Record<string, unknown> => ({}));
+
+jest.mock('./useEarnDesktopHoldData', () => ({
+  useEarnDesktopOpenHoldRow: jest.fn(),
+  useEarnDesktopHoldData: () => ({
+    isAccountAligned: true,
+    marketList: [],
+    accountMarkets: mockMarkets(),
+    wallet: { isLoaded: true },
+    hold: {
+      rows: [],
+      isLoaded: true,
+      isDisplayUnavailable: true,
+      ...mockHold(),
+    },
+    lending: {
+      lendingTotal: 0,
+      interest24h: 0,
+      lendingSupplies: [],
+      supplied: new Map(),
+    },
+  }),
+}));
+jest.mock('./useEarnGuideHome', () => ({ useEarnGuideHome: jest.fn() }));
+jest.mock('./useEarnRouterEntries', () => ({
+  useEarnRouterEntries: () => ({}),
+}));
+
+const portfolioData: ComponentProps<typeof EarnDesktopHome>['portfolioData'] = {
+  hasUnpricedPrincipal: false,
+  investments: [],
+  earnTotalFiatValue: new BigNumber(0),
+  earnTotalEarnings24hFiatValue: new BigNumber(0),
+  cachedOverviewTotalFiatValue: undefined,
+  cachedOverviewEarnings24h: undefined,
+  isLoading: false,
+  isSettled: false,
+  principalRead: 'pending',
+  refresh: jest.fn(),
+};
+
+function Home({
+  openAt = 1,
+  loansRequestAt,
+  data = portfolioData,
+  value,
+  income,
+}: {
+  openAt?: number;
+  loansRequestAt?: number;
+  data?: typeof portfolioData;
+  value?: string;
+  income?: string;
+}) {
+  const earnRequestAt = useEarnHomeSelectionRequest({
+    path: '/defi?openAt=1',
+    params: { openAt: String(openAt) },
+  });
+  return (
+    <EarnDesktopHome
+      portfolioData={data}
+      displayTotalFiatValue={value}
+      displayEarnings24h={income}
+      onRefresh={jest.fn()}
+      bannerList={[]}
+      isBannerLoading={false}
+      faqList={[]}
+      isFaqLoading={false}
+      isActive
+      onOpenPortfolio={jest.fn()}
+      earnRequestAt={earnRequestAt}
+      loansRequestAt={loansRequestAt}
+    />
+  );
+}
+
+const position = (
+  code: string,
+  totalFiatValue: string,
+): IEarnPortfolioInvestment => ({
+  protocol: { providerDetail: { code, name: code, logoURI: '' } },
+  network: { networkId: 'evm--56', name: 'BNB Chain', logoURI: '' },
+  assets: [],
+  airdropAssets: [],
+  totalFiatValue,
+  earnings24hFiatValue: '0.12',
+});
+
+beforeEach(() => {
+  jest.mocked(publishHomeNetWorth).mockClear();
+  mockMarkets.mockReturnValue(markets());
+  mockAssets.mockReturnValue({});
+  mockHold.mockReturnValue({});
+});
+
+// OK-69806: tokens that could not be read were said twice on a wide screen,
+// over the tabs and in the Earn tab's list, each with a Retry of its own
+describe('the line over the tabs for a read that failed', () => {
+  const retryAssets = jest.fn(async () => undefined);
+  const retryHold = jest.fn(async () => undefined);
+
+  beforeEach(() => {
+    retryAssets.mockClear();
+    retryHold.mockClear();
+  });
+
+  it("leaves tokens the Earn tab's list is missing to that list's own Retry", () => {
+    mockAssets.mockReturnValue({
+      hasAssetError: true,
+      hasMissingAssetError: true,
+      retryAssets,
+    });
+    render(<Home />);
+    expect(screen.getByText('Earn panel')).toBeTruthy();
+    expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
+  });
+
+  // The Earn tab's list is out of view under the Loans tab: the cards over
+  // the tabs come from the same tokens, so the line says them there
+  it('says the missing tokens over the tabs while the Loans tab is open', () => {
+    mockAssets.mockReturnValue({
+      hasAssetError: true,
+      hasMissingAssetError: true,
+      retryAssets,
+    });
+    render(<Home />);
+    fireEvent.click(screen.getByTestId('earn-desktop-tab-loans'));
+    fireEvent.click(screen.getByTestId('earn-assets-retry'));
+    expect(retryAssets).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('earn-desktop-tab-earn'));
+    expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
+  });
+
+  it('says holdings that could not be read, and reads only those again', () => {
+    mockAssets.mockReturnValue({
+      hasAssetError: true,
+      hasMissingAssetError: true,
+      retryAssets,
+    });
+    mockHold.mockReturnValue({ failedSymbols: ['SOL'], retry: retryHold });
+    render(<Home />);
+    fireEvent.click(screen.getByTestId('earn-assets-retry'));
+    expect(retryHold).toHaveBeenCalledTimes(1);
+    expect(retryAssets).not.toHaveBeenCalled();
+  });
+
+  it('says a refresh of the tokens that failed while the list keeps its rows, as that list does not', () => {
+    mockAssets.mockReturnValue({
+      hasAssetError: true,
+      hasMissingAssetError: false,
+      retryAssets,
+    });
+    render(<Home />);
+    fireEvent.click(screen.getByTestId('earn-assets-retry'));
+    expect(retryAssets).toHaveBeenCalledTimes(1);
+    expect(retryHold).not.toHaveBeenCalled();
+  });
+});
+
+it('keeps loaded positions but withholds incomplete totals until retry succeeds', () => {
+  const good = position('native', '37');
+  const stale = position('unitas', '70');
+  const partial: typeof portfolioData = {
+    ...portfolioData,
+    retryFailedPositions: jest.fn(),
+    investments: [stale, good],
+    availableInvestments: [good],
+    isSettled: true,
+    principalRead: 'failed',
+  };
+  const view = render(<Home data={partial} value="37" income="0.12" />);
+  const hero = screen.getByTestId('hero');
+  expect(hero.dataset).toMatchObject({
+    value: '37',
+    priced: 'false',
+    error: 'true',
+    positions: 'true',
+    empty: 'false',
+    protocols: 'native',
+  });
+  expect(hero.dataset.income).toBeUndefined();
+  expect(screen.getByTestId('earn-home-data-retry')).toBeTruthy();
+  expect(publishHomeNetWorth).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('earn-home-data-retry'));
+  expect(partial.retryFailedPositions).toHaveBeenCalledTimes(1);
+  view.rerender(
+    <Home
+      data={{
+        ...partial,
+        principalRead: 'complete',
+        availableInvestments: undefined,
+      }}
+      value="107"
+      income="0.24"
+    />,
+  );
+  expect(hero.dataset).toMatchObject({
+    value: '107',
+    income: '0.24',
+    protocols: 'unitas,native',
+  });
+  expect(screen.queryByTestId('earn-home-data-retry')).toBeNull();
+  expect(publishHomeNetWorth).toHaveBeenCalledWith(
+    expect.objectContaining({ value: '107', earnings24h: '0.24' }),
+  );
+});
+
+it('waits for the first read, then avoids an empty home when only a failed cached vault remains', () => {
+  const view = render(<Home />);
+  const hero = screen.getByTestId('hero');
+  expect(hero.dataset).toMatchObject({ loading: 'true', empty: 'false' });
+  const failed: typeof portfolioData = {
+    ...portfolioData,
+    isSettled: true,
+    principalRead: 'failed',
+    investments: [position('unitas', '70')],
+    availableInvestments: [],
+  };
+  mockMarkets.mockReturnValue({
+    ...markets(),
+    hasPositionSnapshot: false,
+    isLoaded: false,
+  });
+  view.rerender(<Home data={failed} />);
+  expect(hero.dataset).toMatchObject({ loading: 'true', empty: 'false' });
+
+  mockMarkets.mockReturnValue(markets());
+  view.rerender(<Home data={failed} />);
+  expect(hero.dataset).toMatchObject({
+    loading: 'false',
+    positions: 'false',
+    empty: 'false',
+    error: 'true',
+    value: '0',
+    unpriced: 'true',
+  });
+  expect(hero.dataset.income).toBeUndefined();
+  expect(screen.getByTestId('earn-home-data-retry')).toBeTruthy();
+  expect(publishHomeNetWorth).not.toHaveBeenCalled();
+});
+
+it('counts only verified loans when markets also fail and ignores the last cached loan if all fail', () => {
+  const data: typeof portfolioData = {
+    ...portfolioData,
+    isSettled: true,
+    principalRead: 'failed',
+    availableInvestments: [],
+  };
+  const unavailable = loan('100', true);
+  mockMarkets.mockReturnValue(markets([unavailable, loan('3')]));
+  const view = render(<Home data={data} />);
+  const hero = screen.getByTestId('hero');
+  expect(hero.dataset).toMatchObject({
+    value: '-3',
+    priced: 'false',
+    error: 'true',
+    positions: 'true',
+    empty: 'false',
+  });
+  mockMarkets.mockReturnValue(markets([unavailable]));
+  view.rerender(<Home data={data} />);
+  expect(hero.dataset).toMatchObject({
+    value: '0',
+    positions: 'false',
+    empty: 'false',
+    error: 'true',
+    loading: 'false',
+  });
+  expect(hero.dataset.income).toBeUndefined();
+  expect(screen.getByTestId('earn-home-data-retry')).toBeTruthy();
+  expect(publishHomeNetWorth).not.toHaveBeenCalled();
+});
+
+it('shows available wide positions without publishing partial totals or inventing missing earnings', () => {
+  const partial: typeof portfolioData = {
+    ...portfolioData,
+    isSettled: true,
+    principalRead: 'complete',
+    investments: [position('native', '37')],
+    reportedPositions: [],
+    positionClaims: [],
+    hasRetainedPrincipal: true,
+    hasIncompletePrincipal: true,
+  };
+  const view = render(<Home data={partial} value="37" income="0.12" />);
+  const hero = screen.getByTestId('hero');
+  expect(hero.dataset).toMatchObject({
+    value: '37',
+    priced: 'false',
+    error: 'true',
+    protocols: 'native',
+    empty: 'false',
+  });
+  expect(publishHomeNetWorth).not.toHaveBeenCalled();
+
+  view.rerender(
+    <Home
+      data={{ ...partial, hasUnavailableEarnings: true }}
+      value="37"
+      income="0"
+    />,
+  );
+  expect(hero.dataset.income).toBeUndefined();
+
+  view.rerender(<Home data={{ ...partial, investments: [] }} />);
+  expect(hero.dataset).toMatchObject({
+    positions: 'false',
+    empty: 'false',
+    error: 'true',
+    value: '0',
+  });
+  expect(publishHomeNetWorth).not.toHaveBeenCalled();
+});
+
+it('does not count an unpriced pending withdrawal as an empty account', () => {
+  const complete: typeof portfolioData = {
+    ...portfolioData,
+    isSettled: true,
+    principalRead: 'complete',
+  };
+  const view = render(
+    <Home data={{ ...complete, hasUnpricedPrincipal: true }} />,
+  );
+  const hero = screen.getByTestId('hero');
+  expect(hero.dataset).toMatchObject({
+    empty: 'false',
+    positions: 'true',
+    unpriced: 'true',
+    priced: 'false',
+  });
+  view.rerender(<Home data={complete} />);
+  expect(hero.dataset).toMatchObject({
+    empty: 'true',
+    positions: 'false',
+    unpriced: 'false',
+  });
+});
+
+it('withholds net worth on missing debt even with fully priced vaults', () => {
+  mockMarkets.mockReturnValue(markets([loan('100', true)]));
+  render(
+    <Home
+      data={{
+        ...portfolioData,
+        isSettled: true,
+        principalRead: 'complete',
+        investments: [position('native', '37')],
+      }}
+      value="37"
+      income="1"
+    />,
+  );
+  const hero = screen.getByTestId('hero');
+  expect(hero.dataset).toMatchObject({
+    error: 'true',
+    priced: 'false',
+    empty: 'false',
+  });
+  expect(hero.dataset.income).toBeUndefined();
+  expect(screen.getByTestId('earn-home-data-retry')).toBeTruthy();
+  expect(publishHomeNetWorth).not.toHaveBeenCalled();
+});
+
+it('selects Earn for each new home request and preserves manual selection on replay', () => {
+  const view = render(<Home openAt={1} />);
+  const earn = screen.getByTestId('earn-desktop-tab-earn');
+  const loans = screen.getByTestId('earn-desktop-tab-loans');
+  expect(earn.getAttribute('aria-selected')).toBe('true');
+
+  fireEvent.click(loans);
+  expect(loans.getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
+    'flex',
+  );
+  expect(screen.getByText('Earn panel').parentElement?.style.display).toBe(
+    'none',
+  );
+
+  view.rerender(<Home openAt={2} />);
+  expect(earn.getAttribute('aria-selected')).toBe('true');
+  expect(loans.getAttribute('aria-selected')).toBe('false');
+  expect(screen.getByText('Earn panel').parentElement?.style.display).toBe(
+    'flex',
+  );
+  expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
+    'none',
+  );
+
+  fireEvent.click(loans);
+  view.rerender(<Home openAt={2} />);
+  view.rerender(<Home openAt={1} />);
+  expect(loans.getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
+    'flex',
+  );
+
+  view.rerender(<Home openAt={3} />);
+  expect(earn.getAttribute('aria-selected')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: 'Loans tile' }));
+  expect(loans.getAttribute('aria-selected')).toBe('true');
+  view.rerender(<Home openAt={4} />);
+  expect(earn.getAttribute('aria-selected')).toBe('true');
+  view.rerender(<Home openAt={4} loansRequestAt={5} />);
+  expect(loans.getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
+    'flex',
+  );
+});
+
+it('keeps Loans unmounted during cold start and preloads it hidden when pointed at', () => {
+  render(<Home openAt={10} />);
+  expect(screen.queryByText('Loans panel')).toBeNull();
+
+  fireEvent.mouseEnter(screen.getByTestId('earn-desktop-tab-loans'));
+  expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
+    'none',
+  );
+});

@@ -170,6 +170,9 @@ private func initializeNativeSentry() {
     options.environment = "production"
 #endif
     options.maxBreadcrumbs = 100
+    // Native network breadcrumbs keep the raw query string and fragment
+    // (http.query, http.fragment), and JS beforeBreadcrumb never sees them.
+    options.enableNetworkBreadcrumbs = false
     options.maxCacheItems = 60
     options.enableAppHangTracking = true
     options.appHangTimeoutInterval = 5.0
@@ -1431,10 +1434,10 @@ extension AppDelegate:JPUSHRegisterDelegate {
     if (notification.request.trigger?.isKind(of: UNPushNotificationTrigger.self) == true) {
       JPUSHService.handleRemoteNotification(userInfo)
       NotificationCenter.default.post(name: NSNotification.Name(J_APNS_NOTIFICATION_ARRIVED_EVENT), object: userInfo)
-      NitroModuleBridge.logInfo("App", "received remote notification: \(userInfo)")
+      NitroModuleBridge.logInfo("App", "received remote notification")
     } else {
       NotificationCenter.default.post(name: NSNotification.Name(J_LOCAL_NOTIFICATION_ARRIVED_EVENT), object: userInfo)
-      NitroModuleBridge.logInfo("App", "received local notification: \(userInfo)")
+      NitroModuleBridge.logInfo("App", "received local notification")
     }
 
     completionHandler(Int(UNNotificationPresentationOptions.badge.rawValue | UNNotificationPresentationOptions.sound.rawValue | UNNotificationPresentationOptions.alert.rawValue))
@@ -1451,9 +1454,9 @@ extension AppDelegate:JPUSHRegisterDelegate {
     if (response.notification.request.trigger?.isKind(of: UNPushNotificationTrigger.self) == true) {
       JPUSHService.handleRemoteNotification(userInfo)
       NotificationCenter.default.post(name: NSNotification.Name(J_APNS_NOTIFICATION_OPENED_EVENT), object: userInfo)
-      NitroModuleBridge.logInfo("App", "clicked remote notification: \(userInfo)")
+      NitroModuleBridge.logInfo("App", "clicked remote notification")
     } else {
-      NitroModuleBridge.logInfo("App", "clicked local notification: \(userInfo)")
+      NitroModuleBridge.logInfo("App", "clicked local notification")
       NotificationCenter.default.post(name: NSNotification.Name(J_LOCAL_NOTIFICATION_OPENED_EVENT), object: userInfo)
     }
 

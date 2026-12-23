@@ -361,6 +361,7 @@ export class ExternalControllerEvm extends ExternalControllerBase {
       );
     }
     const result = await provider.request<string>({
+      externalSignGuard: params.externalSignGuard,
       args: {
         method,
         params: callParams,
@@ -514,6 +515,9 @@ export class ExternalControllerEvm extends ExternalControllerBase {
       addressMap,
       createAtNetwork,
     });
+    await this.backgroundApi.serviceDappSide.clearExternalAccountsDisconnected({
+      accountIds: [accountId],
+    });
     appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
   }
 
@@ -577,6 +581,7 @@ export class ExternalControllerEvm extends ExternalControllerBase {
     });
     const provider = await connector.getProvider();
     // TODO check address or network matched
+    params.externalSignGuard?.assertActive();
     const result = await provider.request({
       // @ts-ignore
       method,

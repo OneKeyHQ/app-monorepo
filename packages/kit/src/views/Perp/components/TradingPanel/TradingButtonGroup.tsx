@@ -129,6 +129,8 @@ import {
 } from '../../utils/mobileLayoutTrace';
 import {
   type IPerpsMarketDataFreshness,
+  PERPS_MARKET_DATA_GRACE_MS,
+  PERPS_MARKET_DATA_STALE_MS,
   getPerpsMarketDataBlockedMessageIds,
   getPerpsMarketDataFreshness,
   isPerpsOrderFormDataOfInstrument,
@@ -261,6 +263,7 @@ async function getLatestPerpsMarketDataFreshness(
         readyState?.readyState === PERPS_WEBSOCKET_OPEN_READY_STATE,
       networkConnected: networkStatus?.connected,
       lastMessageAt: networkStatus?.lastMessageAt ?? null,
+      staleMs: PERPS_MARKET_DATA_STALE_MS + PERPS_MARKET_DATA_GRACE_MS,
     }),
     isDataOfInstrument,
   );
@@ -1375,7 +1378,7 @@ function SideButtonInternal({
         }
         const result = await showEnableTradingStepsDialog({
           accountStatus: latestPerpsAccountStatus,
-          onConfirm: async ({ closeDialog }) => {
+          onConfirm: async ({ closeDialog, signing }) => {
             if (shouldIgnoreResult()) {
               return stopResult;
             }
@@ -1384,6 +1387,7 @@ function SideButtonInternal({
               return stopResult;
             }
             return requestEnableTradingWithDepositFallback({
+              signing,
               beforeDeposit: () => {
                 closeDialog();
                 beforeDeposit?.();
@@ -1651,6 +1655,8 @@ function SideButtonInternal({
         showOrderConfirmDialog({
           sourcePage,
           overrideSide: side,
+          expectedAccountAddress:
+            submitState.perpsAccount?.accountAddress ?? undefined,
           intl,
           aggressiveLimitPriceWarning,
         });
@@ -2152,7 +2158,7 @@ function EmptySizeSideButton({
         }
         const result = await showEnableTradingStepsDialog({
           accountStatus: latestPerpsAccountStatus,
-          onConfirm: async ({ closeDialog }) => {
+          onConfirm: async ({ closeDialog, signing }) => {
             if (shouldIgnoreResult()) {
               return stopResult;
             }
@@ -2161,6 +2167,7 @@ function EmptySizeSideButton({
               return stopResult;
             }
             return requestEnableTradingWithDepositFallback({
+              signing,
               beforeDeposit: () => {
                 closeDialog();
                 beforeDeposit?.();

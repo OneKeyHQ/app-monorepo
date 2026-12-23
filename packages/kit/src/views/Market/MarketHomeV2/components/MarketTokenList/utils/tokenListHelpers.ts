@@ -1,20 +1,33 @@
+import { toMarketRowKey } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketRowKey';
 import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type {
   IMarketBasicConfigNetwork,
   IMarketTokenListItem,
 } from '@onekeyhq/shared/types/marketV2';
 
+import { parseMarketStockNumber } from '../../MarketStockList/utils';
+
 import type { IMarketTimeRangeValue } from '../../../types';
 import type { IMarketToken } from '../MarketTokenData';
 
-export function marketTokenKey(item: IMarketToken) {
-  if (item.assetId) return `asset:${item.assetId}`;
-  if (item.stockId) return `stock:${item.stockId}`;
-  return item.perpsCoin
-    ? `perps:${item.perpsCoin}`
-    : `${item.networkId}:${(item.address || '').toLowerCase()}:${item.isNative ? 1 : 0}`;
+export function marketTokenKey(
+  item: Pick<
+    IMarketToken,
+    'assetId' | 'stockId' | 'perpsCoin' | 'networkId' | 'address' | 'isNative'
+  >,
+) {
+  if (item.assetId) return toMarketRowKey(`asset:${item.assetId}`);
+  if (item.stockId) return toMarketRowKey(`stock:${item.stockId}`);
+  return toMarketRowKey(
+    item.perpsCoin
+      ? `perps:${item.perpsCoin}`
+      : `${item.networkId}:${normalizeTokenContractAddress({ networkId: item.networkId, contractAddress: item.address }) ?? ''}:${item.isNative ? 1 : 0}`,
+  );
 }
+
+export { toMarketRowKey };
 
 // Helper function to check if token is native and get normalized address for matching
 // Only uses fallback address length check when isNative field is not present (undefined)
@@ -22,10 +35,19 @@ export function marketTokenKey(item: IMarketToken) {
 export function getNativeTokenInfo(
   isNativeField: boolean | undefined,
   address: string | undefined,
+  networkId?: string,
 ) {
   const isNative =
     isNativeField !== undefined ? isNativeField : (address?.length ?? 0) < 30;
-  const normalizedAddress = isNative ? '' : (address ?? '').toLowerCase();
+  let normalizedAddress = '';
+  if (!isNative) {
+    normalizedAddress = networkId
+      ? (normalizeTokenContractAddress({
+          networkId,
+          contractAddress: address,
+        }) ?? '')
+      : (address ?? '').toLowerCase();
+  }
   return { isNative, normalizedAddress };
 }
 
@@ -266,6 +288,40 @@ export function calculateMarketTokenLivePriceChange({
   return ((price - priceChangeBasePrice) / priceChangeBasePrice) * 100;
 }
 
+/**
+ * The 24h change and turnover of a list row, for the detail page's preview.
+ * The row's own `change24h` and `turnover` follow the list's time range, and
+ * the detail page shows whatever it is given as 24h figures.
+ */
+export function getMarketToken24hQuote(
+  token: Pick<
+    IMarketToken,
+    | 'price'
+    | 'change24h'
+    | 'turnover'
+    | 'metricsTimeRange'
+    | 'priceChange24hPercent'
+    | 'price24hAgo'
+    | 'volume24h'
+  >,
+): { change24h: number | undefined; turnover: number | undefined } {
+  if (!token.metricsTimeRange) {
+    return { change24h: token.change24h, turnover: token.turnover };
+  }
+
+  return {
+    // The row's price is live, so measure it against the 24h base price the
+    // way the list does for its own range. The list's percentage is as old
+    // as the last list request.
+    change24h:
+      calculateMarketTokenLivePriceChange({
+        price: token.price,
+        priceChangeBasePrice: token.price24hAgo,
+      }) ?? token.priceChange24hPercent,
+    turnover: token.volume24h,
+  };
+}
+
 export function getMarketTokenNetworkLogoUri({
   tokenNetworkId,
   chainId,
@@ -361,7 +417,12 @@ export function transformApiItemToToken(
       : undefined;
 
   return {
-    id: `${item.address}${item.name}${tokenNetworkLogoUri}${item.symbol}`,
+    id: marketTokenKey({
+      networkId: tokenNetworkId,
+      address: item.address,
+      isNative: item.isNative,
+      stockId: resolveMarketStockId(item),
+    }),
     name: item.name,
     symbol: item.symbol,
     address: item.address,
@@ -383,6 +444,12 @@ export function transformApiItemToToken(
     networkLogoUri: tokenNetworkLogoUri,
     networkId: tokenNetworkId,
     priceChangeBasePrice,
+    metricsTimeRange: timeRange ?? '24h',
+    priceChange24hPercent: parseMarketStockNumber(item.priceChange24hPercent),
+    price24hAgo: safePositiveNumber(item.price24hAgo),
+    volume24h: parseMarketStockNumber(
+      getStockVolume24hValue(item) ?? item.volume24h,
+    ),
     chainId: tokenNetworkId,
     firstTradeTime: item.firstTradeTime
       ? Number(item.firstTradeTime)

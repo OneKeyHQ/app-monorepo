@@ -198,6 +198,8 @@ export type IAccountHistoryTx = {
   // by older app versions) have an unknown fiat currency and are shown as
   // stored.
   fiatCurrency?: string;
+  // A local fee can have a different source currency from the transfer quote.
+  feeFiatCurrency?: string;
 
   displayStatus?: EDecodedTxStatus;
   displayStatusSource?: 'privateSendOrder';
@@ -265,6 +267,9 @@ export type IFetchMergeDeriveAccountHistoryParams = {
   indexedAccountId: string;
   networkId: string;
   tokenIdOnNetwork?: string;
+  // Passed to every derive type's request, as for a single account.
+  minTimestampMs?: number;
+  maxTimestampMs?: number;
   isManualRefresh?: boolean;
   filterScam?: boolean;
   filterLowValue?: boolean;

@@ -8,7 +8,6 @@ import {
   Button,
   DashText,
   Icon,
-  Input,
   SizableText,
   XStack,
   YStack,
@@ -16,9 +15,15 @@ import {
 } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
+import { KeypadInput } from '@onekeyhq/kit/src/components/AmountInput/KeypadInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+
+import {
+  type ITradingKeypadShortcut,
+  useTradingKeypadField,
+} from './tradingKeypad';
 
 export const InputAccessoryDoneButton = ({
   leftContent,
@@ -67,16 +72,10 @@ interface IInputHelper {
   align?: 'left' | 'right';
 }
 
-interface IInputAccessoryAction {
-  label: string;
-  onPress: () => void;
-  testID?: string;
-}
-
 interface ITradingFormInputProps {
   testID?: string;
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string) => boolean | void;
   label: string;
   placeholder?: string;
   labelTooltip?: string;
@@ -94,7 +93,9 @@ interface ITradingFormInputProps {
   ifOnDialog?: boolean;
   isMobile?: boolean;
   showAddOnsWhenDisabled?: boolean;
-  inputAccessoryAction?: IInputAccessoryAction;
+  inputAccessoryAction?: ITradingKeypadShortcut;
+  keypadShortcuts?: ITradingKeypadShortcut[];
+  replaceOnKeyPress?: boolean;
   inputRef?: Ref<IInputRef>;
 }
 
@@ -120,22 +121,13 @@ export const TradingFormInput = memo(
     isMobile = false,
     showAddOnsWhenDisabled = false,
     inputAccessoryAction,
+    keypadShortcuts,
+    replaceOnKeyPress,
     inputRef,
   }: ITradingFormInputProps) => {
     const [isFocused, setIsFocused] = useState(false);
-    const handleFocus = useCallback(() => {
-      if (ifOnDialog) setIsFocused(true);
-      onFocus?.();
-    }, [ifOnDialog, onFocus]);
-    const handleBlur = useCallback(() => setIsFocused(false), []);
     const accessoryId = useMemo(() => `trading-input-${generateUUID()}`, []);
 
-    const shouldShowAccessory = useMemo(
-      () =>
-        platformEnv.isNativeIOS &&
-        (keyboardType === 'decimal-pad' || keyboardType === 'numeric'),
-      [keyboardType],
-    );
     const handleInputChange = useCallback(
       (text: string) => {
         if (validator && !validator(text)) return;
@@ -143,6 +135,28 @@ export const TradingFormInput = memo(
       },
       [validator, onChange],
     );
+    const numeric =
+      keyboardType === 'decimal-pad' || keyboardType === 'numeric';
+    const keypad = useTradingKeypadField({
+      id: accessoryId,
+      enabled: numeric && !disabled,
+      value,
+      onChange,
+      validator,
+      showDecimal: keyboardType === 'decimal-pad',
+      shortcuts:
+        keypadShortcuts ??
+        (inputAccessoryAction ? [inputAccessoryAction] : undefined),
+      replaceOnKeyPress,
+    });
+    const shouldShowAccessory = !keypad && platformEnv.isNativeIOS && numeric;
+    const handleFocus = () => {
+      if (ifOnDialog) setIsFocused(true);
+      onFocus?.();
+    };
+    const handleBlur = () => {
+      setIsFocused(false);
+    };
     const inputAccessoryLeftContent = inputAccessoryAction ? (
       <SizableText
         size="$bodyMdMedium"
@@ -243,7 +257,7 @@ export const TradingFormInput = memo(
                 }
           }
         >
-          <Input
+          <KeypadInput
             ref={inputRef}
             testID={testID ?? 'perp-input'}
             flex={1}
@@ -251,6 +265,7 @@ export const TradingFormInput = memo(
             size="small"
             value={value}
             onChangeText={handleInputChange}
+            keypad={keypad}
             onFocus={handleFocus}
             onBlur={handleBlur}
             placeholder={placeholder}
@@ -337,7 +352,7 @@ export const TradingFormInput = memo(
         }
       >
         <YStack>
-          <Input
+          <KeypadInput
             ref={inputRef}
             testID={testID ?? 'perp-input'}
             h={32}
@@ -357,6 +372,7 @@ export const TradingFormInput = memo(
             }}
             value={value}
             onChangeText={handleInputChange}
+            keypad={keypad}
             onFocus={handleFocus}
             onBlur={handleBlur}
             disabled={disabled}

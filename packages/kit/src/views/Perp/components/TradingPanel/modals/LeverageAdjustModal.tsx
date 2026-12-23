@@ -1,14 +1,12 @@
 import { memo, useCallback, useState } from 'react';
 
 import { useIntl } from 'react-intl';
-import { InputAccessoryView } from 'react-native';
 
 import {
   Badge,
   Button,
   Dialog,
   Icon,
-  Input,
   SizableText,
   XStack,
   YStack,
@@ -41,18 +39,19 @@ import {
   openGuideUrl,
 } from '../../Guide/perpGuideData';
 import {
-  PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+  PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
   usePerpDialogButtonSize,
 } from '../../PerpDialogLayout';
+import { PerpKeyboardAwareDialogContent } from '../../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../../PerpsSlider';
 import { TradingGuardWrapper } from '../../TradingGuardWrapper';
-import { InputAccessoryDoneButton } from '../inputs/TradingFormInput';
+import { TradingIntegerInput } from '../inputs/TradingIntegerInput';
 
 interface ILeverageContentProps {
   initialValue: number;
   maxLeverage: number;
   tokenInfo: IPerpsActiveAssetAtom;
-  activeAssetData: { leverage?: { type: string } };
+  activeAssetData: { accountAddress: string; leverage?: { type: string } };
   isMobile?: boolean;
 }
 
@@ -103,6 +102,7 @@ const LeverageContent = memo(
       try {
         await actions.current.updateLeverage({
           asset: tokenInfo.assetId ?? -1,
+          expectedAccountAddress: activeAssetData.accountAddress,
           isCross: activeAssetData?.leverage?.type === 'cross',
           leverage: value,
         });
@@ -118,20 +118,18 @@ const LeverageContent = memo(
       actions,
       value,
       tokenInfo.assetId,
+      activeAssetData.accountAddress,
       activeAssetData?.leverage?.type,
       dialogInstance,
     ]);
     const isDisabled = value <= 0 || loading;
     const intl = useIntl();
-    const nativeInputProps = platformEnv.isNativeIOS
-      ? { inputAccessoryViewID: 'leverage-adjust-input-accessory-view' }
-      : {};
     return (
-      <>
+      <PerpKeyboardAwareDialogContent>
         <YStack gap="$5" flex={1}>
           <YStack p="$1" gap="$4" flex={1}>
             <XStack justifyContent="center" alignItems="center">
-              <Input
+              <TradingIntegerInput
                 testID={PerpTestIDs.LeverageInput}
                 containerProps={{
                   borderRadius: '$3',
@@ -151,7 +149,7 @@ const LeverageContent = memo(
                 alignItems="center"
                 justifyContent="center"
                 value={value ? value.toString() : ''}
-                onChangeText={handleInputChange}
+                onChange={handleInputChange}
                 keyboardType="numeric"
                 textAlign="center"
                 disabled={loading}
@@ -168,7 +166,6 @@ const LeverageContent = memo(
                     ),
                   },
                 ]}
-                {...nativeInputProps}
               />
             </XStack>
             <XStack
@@ -269,12 +266,7 @@ const LeverageContent = memo(
             </TradingGuardWrapper>
           </YStack>
         </YStack>
-        {platformEnv.isNativeIOS ? (
-          <InputAccessoryView nativeID="leverage-adjust-input-accessory-view">
-            <InputAccessoryDoneButton />
-          </InputAccessoryView>
-        ) : null}
-      </>
+      </PerpKeyboardAwareDialogContent>
     );
   },
 );
@@ -330,7 +322,8 @@ export const LeverageAdjustModal = memo(
             />
           </PerpsProviderMirror>
         ),
-        contentContainerProps: PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+        contentContainerProps:
+          PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
         showFooter: false,
       });
     }, [

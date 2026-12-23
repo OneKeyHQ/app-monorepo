@@ -9,8 +9,10 @@ import {
   queryAddressWithFallback,
 } from '@onekeyhq/kit/src/components/AddressInput/utils';
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { useSwapToAnotherAccountAddressAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import { useSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useSwapToAnotherAccountAddressAtom,
+  useSwapToAnotherAccountSwitch,
+} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
@@ -149,8 +151,8 @@ export function useSwapIncognitoRecipientInput({
   address,
   swapToAnotherAccountSwitchOn,
 }: IUseSwapIncognitoRecipientInputParams) {
-  const [, setSettings] = useSettingsAtom();
-  const [, setSwapToAddress] = useSwapToAnotherAccountAddressAtom();
+  const [, setRecipientEnabled] = useSwapToAnotherAccountSwitch();
+  const [recipient, setSwapToAddress] = useSwapToAnotherAccountAddressAtom();
   const [inputText, setInputText] = useState('');
   const [queryResult, setQueryResult] = useState<IAddressQueryResult>({});
   const [loading, setLoading] = useState(false);
@@ -197,10 +199,7 @@ export function useSwapIncognitoRecipientInput({
     (nextAddress?: string) => {
       skipExternalSyncRef.current = nextAddress ?? '';
 
-      setSettings((settings) => ({
-        ...settings,
-        swapToAnotherAccountSwitchOn: Boolean(nextAddress),
-      }));
+      setRecipientEnabled(Boolean(nextAddress));
 
       setSwapToAddress((value) => {
         let nextAccountInfo: IAccountSelectorActiveAccountInfo | undefined;
@@ -223,7 +222,7 @@ export function useSwapIncognitoRecipientInput({
         };
       });
     },
-    [accountInfo, networkId, setSettings, setSwapToAddress],
+    [accountInfo, networkId, setRecipientEnabled, setSwapToAddress],
   );
 
   const queryAddress = useDebouncedCallback(async (currentText: string) => {
@@ -286,7 +285,15 @@ export function useSwapIncognitoRecipientInput({
             networkId: requestContext.networkId,
             queryText: requestContext.queryText,
           };
-          syncRecipientAddress(resolvedAddress);
+          // Validating a restored address must not create a new selection or
+          // take ownership of another window's switch.
+          if (
+            !swapToAnotherAccountSwitchOn ||
+            recipient.address !== resolvedAddress ||
+            recipient.networkId !== requestContext.networkId
+          ) {
+            syncRecipientAddress(resolvedAddress);
+          }
           return;
         }
       }

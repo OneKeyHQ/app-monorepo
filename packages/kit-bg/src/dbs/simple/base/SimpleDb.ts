@@ -239,6 +239,19 @@ export class SimpleDb {
     return value;
   }
 
+  get swapTwapOrders() {
+    const value = createLazyServiceProxy({
+      serviceName: 'simpleDb@swapTwapOrders',
+      loader: () =>
+        import('../entity/SimpleDbEntitySwapTwapOrders').then(
+          ({ SimpleDbEntitySwapTwapOrders }) =>
+            new SimpleDbEntitySwapTwapOrders(),
+        ),
+    });
+    Object.defineProperty(this, 'swapTwapOrders', { value });
+    return value;
+  }
+
   get localTokens() {
     const value = createLazyServiceProxy({
       serviceName: 'simpleDb@localTokens',
@@ -735,6 +748,19 @@ export class SimpleDb {
         ),
     });
     Object.defineProperty(this, 'firmwareArtifactCache', { value });
+    return value;
+  }
+
+  get deviceWarranty() {
+    const value = createLazyServiceProxy({
+      serviceName: 'simpleDb@deviceWarranty',
+      loader: () =>
+        import('../entity/SimpleDbEntityDeviceWarranty').then(
+          ({ SimpleDbEntityDeviceWarranty }) =>
+            new SimpleDbEntityDeviceWarranty(),
+        ),
+    });
+    Object.defineProperty(this, 'deviceWarranty', { value });
     return value;
   }
 
