@@ -23395,6 +23395,7 @@
     "packages/kit/src/components/AmountKeypad/AmountRejectShake.tsx": 12965,
     "packages/kit/src/components/AmountKeypad/amountKeypadRules.ts": 5886,
     "packages/kit/src/components/AmountKeypad/index.ts": 20444,
+    "packages/kit/src/components/AmountKeypad/useKeyboardOverKeypad.ts": 9338,
     "packages/kit/src/components/AppPager/AppPagerContent.native.tsx": 1628,
     "packages/kit/src/components/AppPager/context.ts": 20060,
     "packages/kit/src/components/AppPager/index.native.tsx": 5988,
