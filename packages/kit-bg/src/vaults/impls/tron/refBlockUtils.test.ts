@@ -349,6 +349,20 @@ describe('getTronTxRefBlockState', () => {
     expect(mainnet).not.toHaveBeenCalled();
   });
 
+  it('needs no irreversible block to know its own, only to rule a chain out', async () => {
+    const mainnet = node('mainnet');
+    const getBlock = jest.fn(async (at?: number | 'finalized') => {
+      if (at === 'finalized') throw nodeDown;
+      return mainnet(at);
+    });
+    await expect(
+      stateOn(getBlock, builtOn('mainnet', HEAD - 19)),
+    ).resolves.toBe('own');
+    await expect(
+      stateOn(getBlock, builtOn('nile', HEAD - 40_000)),
+    ).resolves.toBe('unseen');
+  });
+
   it('leaves a failing node to the caller', async () => {
     await expect(
       getTronTxRefBlockState({

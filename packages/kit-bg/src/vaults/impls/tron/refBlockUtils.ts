@@ -66,8 +66,12 @@ export async function getTronTxRefBlockState({
   }
 
   // The irreversible block is asked for ahead of the referenced one: a block read
-  // after it, at or below its height, is one the chain keeps.
-  const [head, solid] = await Promise.all([getBlock(), getBlock('finalized')]);
+  // after it, at or below its height, is one the chain keeps. It is only needed to
+  // rule the chain out: without it the chain can still know the block as its own.
+  const [head, solid] = await Promise.all([
+    getBlock(),
+    getBlock('finalized').catch(() => undefined),
+  ]);
   if (!head || !isBlockAt(head, head.number)) {
     return 'unseen';
   }
