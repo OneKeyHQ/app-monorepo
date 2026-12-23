@@ -10,6 +10,7 @@ import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/co
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
 import { getTokenIdentityKey } from '@onekeyhq/kit/src/views/Swap/hooks/swapStockChannelUtils';
 import type { useSwapAddressInfo } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount';
+import { buildSwapMaxAmountSnapshot } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import {
   buildSwapBalanceOwner,
   resolveVerifiedSwapBalance,
@@ -2243,6 +2244,94 @@ describe('useSwapActions', () => {
       });
       expect(mockFetchQuotesEvents).not.toHaveBeenCalled();
       expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+    },
+  );
+
+  it.each(['sol--101', 'ton--mainnet'])(
+    "keeps a %s Max filled from Wallet's answer unchanged through the next check",
+    async (networkId) => {
+      const addressInfo = { ...fromAddressInfo, networkId, address: 'owner' };
+      // The token list sent this balance already scaled and without a
+      // multiplier, so neither the raw amount nor the scale is known yet.
+      const token = {
+        ...ethToken,
+        networkId,
+        contractAddress: 'scaled-mint',
+        isNative: false,
+        balanceMultiplier: undefined,
+        decimals: 6,
+        balanceParsed: '15',
+        accountAddress: addressInfo.address,
+      };
+      const { store, Wrapper } = createWrapperWithStore((s) => {
+        s.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+        s.set(swapSelectFromTokenAtom(), token);
+        s.set(swapSelectToTokenAtom(), usdcToken);
+      });
+      const { result } = renderHook(() => useSwapActions().current, {
+        wrapper: Wrapper,
+      });
+      const load = () =>
+        result.current.loadSwapSelectTokenDetail(
+          ESwapDirectionType.FROM,
+          addressInfo,
+          true,
+        );
+      expect(
+        store.get(swapSelectFromTokenAtom())?.balanceMultiplier,
+      ).toBeUndefined();
+
+      const walletAnswer = {
+        ...token,
+        balanceParsed: '10',
+        balanceMultiplier: '1.5',
+      };
+      mockFetchSwapTokenDetails.mockResolvedValueOnce([walletAnswer]);
+      await act(load);
+      const confirmedToken = store.get(swapSelectFromTokenAtom());
+      expect(confirmedToken?.balanceMultiplier).toBe('1.5');
+      expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('10');
+
+      const maxAmountSnapshot = buildSwapMaxAmountSnapshot({
+        rawAmount: store.get(swapSelectedFromTokenBalanceAtom()),
+        token: confirmedToken,
+        accountId: evmAccount.id,
+        accountAddress: addressInfo.address,
+      });
+      expect(maxAmountSnapshot?.displayAmount).toBe('15');
+      const filled = { value: '15', isInput: true, maxAmountSnapshot };
+      act(() => store.set(swapFromTokenAmountAtom(), filled));
+
+      const pending = createDeferred<ISwapToken[]>();
+      mockFetchSwapTokenDetails.mockReturnValueOnce(pending.promise);
+      let refresh: Promise<void> | undefined;
+      await act(async () => {
+        refresh = load();
+      });
+      expect(store.get(swapSelectedTokenMultiplierStatusAtom())).toBe(
+        'checking',
+      );
+      expect(store.get(swapFromTokenAmountAtom())).toBe(filled);
+      await act(async () => {
+        pending.resolve([walletAnswer]);
+        await refresh;
+      });
+      expect(store.get(swapSelectedTokenMultiplierStatusAtom())).toBe('ready');
+      expect(store.get(swapFromTokenAmountAtom())).toBe(filled);
+
+      await act(async () => {
+        await result.current.quoteAction(
+          { key: ESwapSlippageSegmentKey.AUTO, value: 0.5 },
+          addressInfo.address,
+          evmAccount.id,
+          undefined,
+          undefined,
+          ESwapQuoteKind.SELL,
+        );
+      });
+      expect(mockFetchQuotesEvents).toHaveBeenCalledWith(
+        expect.objectContaining({ fromTokenAmount: '10' }),
+      );
     },
   );
 
