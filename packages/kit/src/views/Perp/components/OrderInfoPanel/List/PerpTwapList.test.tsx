@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, render } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import type {
   ITwapHistoryRecord,
   ITwapSliceFill,
@@ -40,6 +41,10 @@ const mockHistory: ITwapHistoryRecord = {
   },
 };
 let mockHistoryRows = [mockHistory];
+let mockTwapOrders: { twapId: number; state: ITwapHistoryRecord['state'] }[] =
+  [];
+let mockFrontTab = ETabRoutes.Perp;
+const mockNavigationListeners = new Set<() => void>();
 const mockFill: ITwapSliceFill = {
   twapId: 1,
   fill: {
@@ -94,6 +99,22 @@ jest.mock('@onekeyhq/components', () => {
     Tooltip: Stack,
     Popover: Stack,
     useMedia: () => ({ gtMd: false }),
+    rootNavigationRef: {
+      current: {
+        getRootState: () => ({
+          routes: [
+            {
+              name: ERootRoutes.Main,
+              state: { index: 0, routes: [{ name: mockFrontTab }] },
+            },
+          ],
+        }),
+        addListener: (_event: string, listener: () => void) => {
+          mockNavigationListeners.add(listener);
+          return () => mockNavigationListeners.delete(listener);
+        },
+      },
+    },
   };
 });
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
@@ -128,7 +149,7 @@ jest.mock('../../../hooks/usePerpOrderInfoPanel', () => ({
 }));
 jest.mock('../../../hooks/usePerpsAccountScopedActiveTwapOrders', () => ({
   usePerpsAccountScopedActiveTwapOrders: () => ({
-    twapOrders: [],
+    twapOrders: mockTwapOrders,
     historyRows: mockHistoryRows,
     activeRuntimeInfoById: new Map(),
   }),
@@ -161,6 +182,47 @@ jest.mock('./CommonTableListView', () => ({
 beforeEach(() => {
   mockSwitchInstrument.mockClear();
   mockHistoryRows = [mockHistory];
+  mockTwapOrders = [];
+  mockFrontTab = ETabRoutes.Perp;
+});
+
+it('stops the TWAP clocks behind another tab and catches up on return', async () => {
+  jest.useFakeTimers({ now: mockHistory.state.timestamp + 10_000 });
+  const order = { twapId: 1, state: mockHistory.state };
+  mockTwapOrders = [order];
+  const showTab = (tab: ETabRoutes) =>
+    act(() => {
+      mockFrontTab = tab;
+      mockNavigationListeners.forEach((listener) => listener());
+    });
+  const screen = render(
+    <>
+      <MobileTwapOpenOrdersRow
+        order={order}
+        status="activated"
+        onCancelOrder={jest.fn()}
+      />
+      <PerpTwapList />
+    </>,
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  const getRunningTimes = () =>
+    screen
+      .getAllByText(/^\d\d:\d\d:\d\d \//)
+      .map((node) => node.textContent?.split(' / ')[0]);
+  expect(getRunningTimes()).toEqual(['00:00:10', '00:00:10']);
+
+  showTab(ETabRoutes.Home);
+  act(() => jest.advanceTimersByTime(5000));
+  expect(getRunningTimes()).toEqual(['00:00:10', '00:00:10']);
+  showTab(ETabRoutes.Perp);
+  expect(getRunningTimes()).toEqual(['00:00:15', '00:00:15']);
+  act(() => jest.advanceTimersByTime(1000));
+  expect(getRunningTimes()).toEqual(['00:00:16', '00:00:16']);
+  screen.unmount();
+  jest.useRealTimers();
 });
 
 it.each([

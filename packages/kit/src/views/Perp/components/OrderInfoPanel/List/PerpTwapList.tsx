@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
 
 import BigNumber from 'bignumber.js';
 import { type IntlShape, useIntl } from 'react-intl';
@@ -58,6 +64,7 @@ import type {
 import { useEnsureTradingEnabled } from '../../../hooks/useEnableTradingWithDepositFallback';
 import { usePerpTwapHistoryViewAllUrl } from '../../../hooks/usePerpOrderInfoPanel';
 import { usePerpsAccountScopedActiveTwapOrders } from '../../../hooks/usePerpsAccountScopedActiveTwapOrders';
+import { useIsPerpTabInFront } from '../../../PerpTabLayout/perpTabLayoutState';
 import { PERP_TEXT_ACTION_HOVER_STYLE } from '../../../utils/styleUtils';
 import { OrderInfoSubTabs } from '../Components/OrderInfoSubTabs';
 import { PerpDesktopEmptyState } from '../Components/PerpDesktopEmptyState';
@@ -1312,6 +1319,7 @@ function PerpTwapList({
   const [spotPairDisplayNameMap] = useSpotPairDisplayNameMapAtom();
   const [activeTab, setActiveTab] = useState<ITwapPanelTab>(initialTab);
   const [currentListPage, setCurrentListPage] = useState(1);
+  const isTabInFront = useIsPerpTabInFront();
   const [now, setNow] = useState(Date.now());
   const [builderFeeRate, setBuilderFeeRate] = useState<number | undefined>();
   const { onViewAllUrl } = usePerpTwapHistoryViewAllUrl();
@@ -1352,13 +1360,15 @@ function PerpTwapList({
   const { twapOrders, historyRows, activeRuntimeInfoById } =
     usePerpsAccountScopedActiveTwapOrders(currentAccountAddress);
 
-  useEffect(() => {
-    if (activeTab !== 'active' || twapOrders.length === 0) {
+  // A layout effect: the render that resumes the clock never paints its old value.
+  useLayoutEffect(() => {
+    if (activeTab !== 'active' || twapOrders.length === 0 || !isTabInFront) {
       return undefined;
     }
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [activeTab, twapOrders.length]);
+  }, [activeTab, isTabInFront, twapOrders.length]);
 
   const sliceFills = useMemo(() => {
     if (

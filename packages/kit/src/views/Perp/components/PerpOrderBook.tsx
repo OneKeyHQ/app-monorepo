@@ -84,6 +84,7 @@ import { usePerpsActiveAssetCtxDisplay } from '../hooks/usePerpsActiveAssetCtxDi
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
 import { ORDER_BOOK_SUMMARY_HEIGHT } from '../layouts/perpLayoutUtils';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
+import { useIsPerpTabInFront } from '../PerpTabLayout/perpTabLayoutState';
 import { shouldShowPerpsFirstDepositPrompt } from '../utils/enableTradingDialogConfirm';
 import {
   getFreshL2BookSnapshotFromColdCache,
@@ -378,8 +379,9 @@ function MobileHeader() {
   const intl = useIntl();
   const layoutRef = useRef<IPerpsMobileLayoutTraceRect | undefined>(undefined);
   const isForeground = usePerpNativeMarketForeground();
+  const isTabInFront = useIsPerpTabInFront();
   const countdown = useFundingCountdown(undefined, {
-    enabled: isForeground,
+    enabled: isForeground && isTabInFront,
   });
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [connectionState] = useConnectionStateAtom();
