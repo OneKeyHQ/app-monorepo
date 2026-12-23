@@ -92,6 +92,8 @@ const assetCtx = {
 };
 let positionOwner: string | undefined = 'account-a';
 let accountAddress = 'account-a';
+let hdLookup: 'pending' | 'unavailable' | undefined;
+const positionStore = createStore();
 const sdkOrder = perpsTestSdk.order;
 const ordersClose = jest.fn();
 const getMarketOrderReferencePrice = jest.fn().mockResolvedValue('50000');
@@ -372,18 +374,25 @@ const mocks = {
     useActiveTradeInstrumentAtom: () => [instrument],
     useTradingLoadingAtom: () => [false],
   },
+  '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore': {
+    jotaiContextStore: { getStore: () => positionStore },
+  },
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms': {
     useActiveAccount: () => ({
       activeAccount: {
         ready: true,
         account: {
-          id: externalId,
+          id: hdLookup ? 'hd-account' : externalId,
           address: accountAddress,
         },
       },
     }),
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    EJotaiContextStoreNames: { perps: 'perps' },
+    getPerpsAccountDisplaySnapshotEntry: () => ({
+      account: { accountAddress },
+    }),
     useSettingsValuePersistAtom: () => [{ hideValue }],
     usePerpTokenFavoritesPersistAtom: () => [{ favorites: persistedFavorites }],
     useSpotTokenFavoritesPersistAtom: () => [{ favorites: [] }],
@@ -402,7 +411,13 @@ const mocks = {
       }),
     },
     usePerpsActiveAccountAtom: () => [
-      { accountId: externalId, accountAddress },
+      hdLookup
+        ? {
+            accountAddress: null,
+            unavailableForAccountId:
+              hdLookup === 'unavailable' ? 'hd-account' : undefined,
+          }
+        : { accountId: externalId, accountAddress },
     ],
     useSpotActiveOpenOrdersAtom: () => [{ accountAddress, openOrders: [] }],
     usePerpsCustomSettingsAtom: () => [marketSettings],
@@ -545,6 +560,21 @@ const mocks = {
   },
 };
 Object.entries(mocks).forEach(([path, mock]) => jest.doMock(path, () => mock));
+const { perpsActivePositionAtom } = jest.requireActual<
+  typeof import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms')
+>('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms');
+
+function publishPositions(items?: IPerpsAssetPosition[]) {
+  positions = items ?? [];
+  positionOwner = items ? accountAddress : undefined;
+  act(() => {
+    positionStore.set(perpsActivePositionAtom(), {
+      activePositions: positions,
+      accountAddress: positionOwner,
+    });
+  });
+}
+
 const { PerpSimplePairContext } = jest.requireActual<
   typeof import('../PerpTabLayout/perpTabLayoutState')
 >('../PerpTabLayout/perpTabLayoutState');
@@ -759,6 +789,57 @@ it('opens live liquidation distance without opening the market and hides it for 
   }
 });
 
+it('keeps the risk badge read-only during resume and uses fresh data on recovery', () => {
+  const onPress = jest.fn();
+  const item = {
+    ...positionItem,
+    position: {
+      ...positionItem.position,
+      szi: '2',
+      positionValue: '200',
+      liquidationPx: '80',
+    },
+  };
+  const row = () => (
+    <SimplePositionSummary
+      item={item}
+      assetId={0}
+      accountAddress={positionOwner}
+      onPress={onPress}
+    />
+  );
+  hideValue = false;
+  assetCtx.markPrice = '81';
+  pageDialog.show.mockClear();
+  try {
+    const view = render(row());
+    const badge = () => view.getByTestId('perps-simple-liquidation-BTC');
+    expect(badge().textContent).toBe('1.23%');
+    expect(within(badge()).getByTestId('icon-ErrorOutline')).toBeTruthy();
+    positionOwner = undefined;
+    assetCtx.markPrice = '125';
+    view.rerender(row());
+    fireEvent.click(badge());
+    expect(pageDialog.show).not.toHaveBeenCalled();
+    expect(onPress).not.toHaveBeenCalled();
+    expect(badge().textContent).toBe('1.23%');
+    expect(within(badge()).getByTestId('icon-ErrorOutline')).toBeTruthy();
+    hideValue = true;
+    view.rerender(row());
+    hideValue = false;
+    view.rerender(row());
+    expect(view.queryByTestId('perps-simple-liquidation-BTC')).toBeNull();
+    positionOwner = accountAddress;
+    view.rerender(row());
+    expect(badge().textContent).toBe('36.00%');
+    expect(within(badge()).queryByTestId('icon-ErrorOutline')).toBeNull();
+  } finally {
+    hideValue = true;
+    assetCtx.markPrice = '119';
+    positionOwner = accountAddress;
+  }
+});
+
 it('centers the visible token group only on iPad without reserving hidden quote width', () => {
   const platform = mocks['@onekeyhq/shared/src/platformEnv'].default;
   platform.isNativeIOSPad = true;
@@ -858,7 +939,7 @@ it('shows a read-only liquidation distance in the market position only when avai
       liquidationPx: '78.09',
     },
   };
-  positions = [item];
+  publishPositions([item]);
   assetCtx.markPrice = '100';
   try {
     const view = render(<PerpSimpleMarket />);
@@ -880,11 +961,18 @@ it('shows a read-only liquidation distance in the market position only when avai
     expect(view.getByText('N/A')).toBeTruthy();
     expect(within(row).getByText('100%')).toBeTruthy();
     expect(row.closest('button')).toBeNull();
-    positions = [item];
+    publishPositions([item]);
     view.rerender(<PerpSimpleMarket />);
     expect(within(row).getByText('21.91%')).toBeTruthy();
+    publishPositions();
+    view.rerender(<PerpSimpleMarket />);
+    expect(
+      within(view.getByTestId('perps-simple-liquidation-BTC')).getByText(
+        '21.91%',
+      ),
+    ).toBeTruthy();
   } finally {
-    positions = [];
+    publishPositions([]);
     assetCtx.markPrice = '119';
   }
 });
@@ -1384,54 +1472,166 @@ it('honors repeated entries for the same coin without resetting manual tabs on q
 it('does not mount market orders instead of a position during a resume', () => {
   try {
     marketOrders = [marketOrder];
-    positions = [positionItem];
+    publishPositions([positionItem]);
     const view = render(<PerpSimpleMarket />);
     expect(view.getByTestId('perps-simple-market-orders-tab')).toBeTruthy();
-    positionOwner = undefined;
-    positions = [];
+    publishPositions();
     view.rerender(<PerpSimpleMarket />);
     expect(view.queryByTestId('perps-simple-close-order-1')).toBeNull();
     expect(
       view.getByTestId('perps-simple-market-positions-tab').textContent,
-    ).toContain('--');
-    expect(view.queryByTestId('perps-simple-position-share-BTC')).toBeNull();
-    positionOwner = accountAddress;
+    ).toContain('1');
+    expect(
+      view
+        .getByTestId('perps-simple-position-share-BTC')
+        .hasAttribute('disabled'),
+    ).toBe(true);
+    publishPositions([]);
     view.rerender(<PerpSimpleMarket />);
     expect(view.getByTestId('perps-simple-close-order-1')).toBeTruthy();
   } finally {
     marketOrders = [];
-    positionOwner = accountAddress;
-    positions = [];
+    publishPositions([]);
   }
 });
 
 it('waits for the current account snapshot before showing flat-market actions on resume', () => {
   try {
-    positions = [positionItem];
+    marketOrders = [
+      {
+        ...marketOrder,
+        isTrigger: true,
+        isPositionTpsl: true,
+        reduceOnly: true,
+        orderType: 'Trigger',
+        triggerPx: '70000',
+      },
+    ];
+    publishPositions([positionItem]);
     const view = render(<PerpSimpleMarket />);
     expect(view.getByTestId('perps-simple-close-position')).toBeTruthy();
+    const protection = view.getByTestId('perps-simple-edit-tp').textContent;
 
-    positionOwner = undefined;
-    positions = [];
+    publishPositions();
     view.rerender(<PerpSimpleMarket />);
-    expect(view.queryByTestId('perps-simple-close-position')).toBeNull();
+    expect(
+      view.getByTestId('perps-simple-position-footer').textContent,
+    ).toContain('67.55');
+    expect(view.getByTestId('perps-simple-liquidation-BTC')).toBeTruthy();
+    expect(view.getByTestId('perps-simple-edit-tp').textContent).toBe(
+      protection,
+    );
+    navigation.push.mockClear();
+    editPositionTpsl.mockClear();
+    closeContent = undefined;
+    for (const id of ['close-position', 'add-position', 'edit-tp', 'add-sl']) {
+      const button = view.getByTestId(`perps-simple-${id}`);
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+    }
+    expect(closeContent).toBeUndefined();
+    expect(editPositionTpsl).not.toHaveBeenCalled();
+    expect(navigation.push).not.toHaveBeenCalled();
     expect(view.queryByTestId('PerpSimpleMarket-3')).toBeNull();
     expect(view.queryByTestId('PerpSimpleMarket-4')).toBeNull();
 
-    positionOwner = accountAddress;
-    positions = [positionItem];
+    publishPositions([positionItem]);
     view.rerender(<PerpSimpleMarket />);
-    expect(view.getByTestId('perps-simple-add-position')).toBeTruthy();
+    expect(
+      view.getByTestId('perps-simple-add-position').hasAttribute('disabled'),
+    ).toBe(false);
 
-    positions = [];
+    publishPositions([]);
     view.rerender(<PerpSimpleMarket />);
     expect(view.getByTestId('PerpSimpleMarket-3')).toBeTruthy();
     expect(view.getByTestId('PerpSimpleMarket-4')).toBeTruthy();
   } finally {
-    positionOwner = accountAddress;
-    positions = [];
+    marketOrders = [];
+    publishPositions([]);
   }
 });
+
+it('never carries a position across accounts or past a confirmed empty snapshot', () => {
+  publishPositions([positionItem]);
+  try {
+    const view = render(<PerpSimpleMarket />);
+    publishPositions();
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-position-footer')).toBeTruthy();
+    accountAddress = 'account-b';
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.queryByTestId('perps-simple-position-footer')).toBeNull();
+    expect(view.queryByTestId('PerpSimpleMarket-3')).toBeNull();
+    accountAddress = 'account-a';
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.queryByTestId('perps-simple-position-footer')).toBeNull();
+    publishPositions([positionItem]);
+    view.rerender(<PerpSimpleMarket />);
+    publishPositions([]);
+    view.rerender(<PerpSimpleMarket />);
+    publishPositions();
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.queryByTestId('perps-simple-position-footer')).toBeNull();
+    expect(view.queryByTestId('PerpSimpleMarket-3')).toBeNull();
+  } finally {
+    accountAddress = 'account-a';
+    publishPositions([]);
+  }
+});
+
+it('drops a retained HD position when the address lookup becomes unavailable', () => {
+  publishPositions([positionItem]);
+  try {
+    const view = render(<PerpSimpleMarket />);
+    const footer = () => view.queryByTestId('perps-simple-position-footer');
+    publishPositions();
+    hdLookup = 'pending';
+    view.rerender(<PerpSimpleMarket />);
+    expect(footer()).toBeTruthy();
+    hdLookup = 'unavailable';
+    view.rerender(<PerpSimpleMarket />);
+    expect(footer()).toBeNull();
+    hdLookup = 'pending';
+    view.rerender(<PerpSimpleMarket />);
+    expect(footer()).toBeNull();
+  } finally {
+    hdLookup = undefined;
+    publishPositions([]);
+  }
+});
+
+it.each(['close', 'reverse'])(
+  'honors a confirmed %s immediately before invalidation',
+  (action) => {
+    publishPositions([positionItem]);
+    try {
+      const view = render(<PerpSimpleMarket />);
+      const footer = () => view.queryByTestId('perps-simple-position-footer');
+      expect(footer()?.textContent).toContain(ETranslations.perp_position_b);
+      act(() => {
+        publishPositions(
+          action === 'close'
+            ? []
+            : [
+                {
+                  ...positionItem,
+                  position: { ...positionItem.position, szi: '-4' },
+                },
+              ],
+        );
+        publishPositions();
+      });
+      view.rerender(<PerpSimpleMarket />);
+      if (action === 'close') expect(footer()).toBeNull();
+      else
+        expect(footer()?.textContent).toContain(ETranslations.perp_position_s);
+      // The distance last shown belonged to the long.
+      expect(view.queryByTestId('perps-simple-liquidation-BTC')).toBeNull();
+    } finally {
+      publishPositions([]);
+    }
+  },
+);
 
 it('opens the long and short order forms in footer order without a position', () => {
   const view = render(<PerpSimpleMarket />);

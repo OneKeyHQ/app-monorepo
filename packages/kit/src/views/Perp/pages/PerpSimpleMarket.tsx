@@ -43,12 +43,15 @@ import {
   useActiveTradeInstrumentAtom,
   useTradingLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { perpsActivePositionAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { isTradeInstrumentLoaded } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/instrumentSwitch';
 import {
   getPerpsTradingUiMode,
   isPerpsSimpleModeAvailable,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
+import { jotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore';
 import {
+  EJotaiContextStoreNames,
   perpsCustomSettingsAtom,
   usePerpsActiveAccountAtom,
   usePerpsCustomSettingsAtom,
@@ -59,6 +62,7 @@ import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
   formatPerpsCompactUsd,
+  normalizePerpsAccountAddress,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
@@ -77,12 +81,17 @@ import { SimpleTradeHistory } from '../components/Simple/SimpleTradeHistory';
 import { SimpleValue } from '../components/Simple/SimpleValue';
 import { FavoriteButton } from '../components/TokenSelector/PerpTokenSelectorRow';
 import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
+import {
+  usePerpsAccountScopedCacheAddress,
+  usePerpsAccountSelectionState,
+} from '../hooks/usePerpsAccountScopedCacheAddress';
 import { usePerpsAssetCtx } from '../hooks/usePerpsAssetCtx';
 import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import { PerpSimplePairContext } from '../PerpTabLayout/perpTabLayoutState';
+import { isPerpsAccountAddressMatched } from '../utils/accountScopedData';
 import { getSimpleChartDisplayPerformance } from '../utils/simpleChart';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 import { getFundingRateTextColor } from '../utils/styleUtils';
@@ -761,6 +770,51 @@ type ISimpleMarketRoute = RouteProp<
   EModalPerpRoutes.MobilePerpSimpleMarket
 >;
 
+// Keep the display snapshot local to this market and account. Observe each
+// confirmed write, even if React batches a close or reversal with invalidation.
+function useRetainedPosition(coin: string) {
+  const scopedAddress = usePerpsAccountScopedCacheAddress();
+  const [account] = usePerpsActiveAccountAtom();
+  const { isAccountSelectionResolved, isAccountSelectionPending } =
+    usePerpsAccountSelectionState();
+  const address =
+    platformEnv.isNative &&
+    (isAccountSelectionPending ||
+      (isAccountSelectionResolved && account.accountAddress))
+      ? normalizePerpsAccountAddress(scopedAddress)
+      : null;
+  const snapshot = useMemo(() => {
+    let item: IPerpsAssetPosition | undefined;
+    const subscribe = (notify: () => void) => {
+      if (!address) return () => {};
+      const store = jotaiContextStore.getStore({
+        storeName: EJotaiContextStoreNames.perps,
+      });
+      if (!store) return () => {};
+      const atom = perpsActivePositionAtom();
+      const update = () => {
+        const { accountAddress, activePositions } = store.get(atom);
+        if (!accountAddress) return;
+        item = isPerpsAccountAddressMatched({
+          activeAccountAddress: address,
+          dataAccountAddress: accountAddress,
+        })
+          ? activePositions.find((entry) => entry.position.coin === coin)
+          : undefined;
+        notify();
+      };
+      update();
+      return store.sub(atom, update);
+    };
+    return { subscribe, getSnapshot: () => item };
+  }, [address, coin]);
+  return useSyncExternalStore(
+    snapshot.subscribe,
+    snapshot.getSnapshot,
+    snapshot.getSnapshot,
+  );
+}
+
 function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   const theme = useTheme();
   const isModal = useIsModalPage();
@@ -795,9 +849,12 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   );
   const { activePositions: positions, accountAddress: positionAccountAddress } =
     usePerpsAccountScopedPositionsState();
-  const currentPosition = positions.find(
+  const livePosition = positions.find(
     (item) => item.position.coin === route.params.coin,
   );
+  const retained = useRetainedPosition(route.params.coin);
+  const currentPosition =
+    livePosition ?? (positionAccountAddress ? undefined : retained);
   const reducedMotion = useReducedMotion();
   const visibility = useMemo(
     () => ({
