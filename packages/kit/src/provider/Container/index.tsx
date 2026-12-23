@@ -40,6 +40,7 @@ import { PrevCheckBeforeSendingContainer } from './PrevCheckBeforeSendingContain
 import { PrimeGlobalEffectLazy } from './PrimeGlobalEffectLazy';
 import { PrimeLoginContainerLazy } from './PrimeLoginContainer';
 import { RookieShareContainerLazy } from './RookieShareContainer/Lazy';
+import { SupportPanelContainer } from './SupportPanelContainer';
 import { ThirdPartyHardwareUiStateContainerLazy } from './ThirdPartyHardwareUiStateContainer/Lazy';
 import { VerifyTxContainer } from './VerifyTxContainer';
 import { WalletBackupPreCheckContainerLazy } from './WalletBackupPreCheckContainerLazy';
@@ -81,6 +82,7 @@ function DetailRouter() {
       <GlobalRootAppNavigationUpdate />
       <JotaiContextRootProvidersAutoMount />
       <IntercomNotificationContainer />
+      <SupportPanelContainer />
       <Bootstrap />
       <MarketWidgetSync />
       <FullWindowOverlayContainer />
