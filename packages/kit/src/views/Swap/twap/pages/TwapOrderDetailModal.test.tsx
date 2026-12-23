@@ -463,6 +463,23 @@ describe('TWAP order details', () => {
     jest.useRealTimers();
   });
 
+  it('keeps querying the opened order owner when the remote row disappears', async () => {
+    mockAddress = `4${'a'.repeat(94)}`;
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockResolvedValue([]);
+    const refresh = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockResolvedValue([]);
+    render(<TwapOrderDetailModal />);
+    await act(async () => {});
+    await poll();
+    expect(refresh.mock.calls).toEqual([
+      [{ userAddress: mockOrder.userAddress }],
+      [{ userAddress: mockOrder.userAddress }],
+    ]);
+  });
+
   async function openCancel() {
     mockAllowance.mockResolvedValue({
       approveAmounted: '2.5',

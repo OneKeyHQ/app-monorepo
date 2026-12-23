@@ -148,8 +148,11 @@ function TwapOrderDetailContent({
     [setListOrders],
   );
 
+  // A missing row must not switch subsequent polls to the Swap form payer.
+  const orderOwner = order ?? initialOrder;
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM, {
-    twapOrder: order,
+    networkScope: 'twapOrders',
+    twapOrder: orderOwner,
   });
   const [allOrders, setAllOrders] = useState<ISwapTwapLocalOrder[]>();
   const [funding, setFunding] = useState<{
@@ -182,12 +185,12 @@ function TwapOrderDetailContent({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const resolvedAccountId =
-    order?.accountId ?? fromAddressInfo.accountInfo?.account?.id ?? '';
+    orderOwner?.accountId ?? fromAddressInfo.accountInfo?.account?.id ?? '';
 
   const requestIdRef = useRef(0);
 
   const loadOrderData = useCallback(async (): Promise<boolean> => {
-    const targetAddress = order?.userAddress ?? fromAddressInfo.address;
+    const targetAddress = orderOwner?.userAddress ?? fromAddressInfo.address;
     if (!targetAddress) {
       setLoadPhase((prev) => (prev === 'ready' ? prev : 'failed'));
       return false;
@@ -260,7 +263,7 @@ function TwapOrderDetailContent({
   }, [
     applyOrder,
     fromAddressInfo.address,
-    order?.userAddress,
+    orderOwner?.userAddress,
     orderId,
     resolvedAccountId,
   ]);
