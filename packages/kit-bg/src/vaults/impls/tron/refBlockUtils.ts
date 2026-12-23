@@ -17,9 +17,6 @@ export type ITronRefBlockState = 'own' | 'foreign' | 'unseen' | 'unreadable';
 // A chain remembers one block per value of the two referenced height bytes.
 const REF_BLOCK_WINDOW = 65_536;
 const BLOCK_INTERVAL_MS = 3000;
-// How far behind a node's head another block than its own may still win the
-// height: ten minutes of blocks. Irreversible ones trail the head by about twenty.
-const REVERSIBLE_BLOCKS = 200;
 
 const REF_BLOCK_BYTES_PATTERN = /^[0-9a-f]{4}$/i;
 const REF_BLOCK_HASH_PATTERN = /^[0-9a-f]{16}$/i;
@@ -51,8 +48,8 @@ export async function getTronTxRefBlockState({
       expiration?: unknown;
     } | null;
   };
-  // The block at `height`, or the head when no height is given.
-  getBlock: (height?: number) => Promise<ITronBlockRef | undefined>;
+  // The block at a height, the latest irreversible one, or the head by default.
+  getBlock: (at?: number | 'finalized') => Promise<ITronBlockRef | undefined>;
 }): Promise<ITronRefBlockState> {
   const {
     ref_block_bytes: refBlockBytes,
@@ -95,19 +92,22 @@ export async function getTronTxRefBlockState({
     return 'own';
   }
 
-  // Another block sits where the referenced one would be. Near the head that
-  // tells nothing: the node may be on a fork that its chain drops.
-  if (behind < REVERSIBLE_BLOCKS) {
+  // Another block sits where the referenced one would be. That tells nothing
+  // while it can still be replaced: the node may be on a fork that its chain
+  // drops, however long. A block is irreversible once 70% of the producers have
+  // built past it, so on a minority's fork the irreversible height stands still.
+  const solid = await getBlock('finalized');
+  if (!solid || !isBlockAt(solid, solid.number) || height > solid.number) {
     return 'unseen';
   }
-  // Further back it rules the chain out, unless the referenced block is the
-  // next one with those height bytes and the node has yet to see it. How far
-  // the node lags is not known, nor on which fork its head is. But that block
-  // is made a window of intervals after this irreversible one at the earliest,
-  // and a chain refuses a transaction whose expiration is not past the time of
-  // its head. One that expires by then is never valid there.
+  // It rules the chain out, unless the referenced block is the next one with
+  // those height bytes and the node has yet to see it. How far the node lags is
+  // not known. But each block is made an interval after the one before it at the
+  // earliest, and a chain refuses a transaction whose expiration is not past the
+  // time of its head. One that expires by then is never valid there.
   const nextMadeAt =
-    referenced.timestamp + REF_BLOCK_WINDOW * BLOCK_INTERVAL_MS;
+    solid.timestamp +
+    (height + REF_BLOCK_WINDOW - solid.number) * BLOCK_INTERVAL_MS;
   const isExpiredByThen =
     typeof expiration === 'number' &&
     Number.isSafeInteger(expiration) &&

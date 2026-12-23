@@ -332,7 +332,7 @@ class ProviderApiTron extends ProviderApiBase {
     transaction: Types.Transaction;
   }): Promise<ITronRefBlockState> {
     const getBlock = async (
-      height?: number,
+      at: number | 'finalized' | 'latest' = 'latest',
     ): Promise<ITronBlockRef | undefined> => {
       const [block] =
         await this.backgroundApi.serviceAccountProfile.sendProxyRequest<{
@@ -347,7 +347,7 @@ class ProviderApiTron extends ProviderApiBase {
               params: {
                 method: 'eth_getBlockByNumber',
                 params: [
-                  height === undefined ? 'latest' : `0x${height.toString(16)}`,
+                  typeof at === 'number' ? `0x${at.toString(16)}` : at,
                   false,
                 ],
               },

@@ -234,7 +234,11 @@ describe('Tron signTransaction', () => {
           ? (['mainnet', MAINNET_HEAD] as const)
           : (['nile', NILE_HEAD] as const);
       const [tag] = body[0].params.params;
-      const height = tag === 'latest' ? head : parseInt(tag, 16);
+      const heights: Record<string, number> = {
+        latest: head,
+        finalized: head - 18,
+      };
+      const height = heights[tag] ?? parseInt(tag, 16);
       if (height > head) return [null];
       if (tag !== 'latest' && headOnly.includes(networkId)) return [null];
       const madeAt =

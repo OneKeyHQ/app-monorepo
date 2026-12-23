@@ -10,6 +10,8 @@ import { createHash } from 'crypto';
 
 import { getTronTxRefBlockState } from './refBlockUtils';
 
+import type { ITronBlockRef } from './refBlockUtils';
+
 const HEAD = 89_078_673;
 const NOW = 1_797_912_654_000;
 const BLOCK_MS = 3000;
@@ -36,10 +38,14 @@ const builtOn = (
   };
 };
 
-// A node of `chain` at `head`, whose head block is `headAgeMs` old.
-function node(chain: string, { head = HEAD, headAgeMs = 1500 } = {}) {
-  return jest.fn(async (height?: number) => {
-    const number = height ?? head;
+// A node of `chain` at `head`, whose head block is `headAgeMs` old. Its
+// irreversible block trails the head by `solidLag`, 18 on a healthy chain.
+function node(
+  chain: string,
+  { head = HEAD, headAgeMs = 1500, solidLag = 18 } = {},
+) {
+  return jest.fn(async (at?: number | 'finalized') => {
+    const number = at === 'finalized' ? head - solidLag : (at ?? head);
     return number > head || number < 0
       ? undefined
       : {
@@ -81,7 +87,7 @@ describe('getTronTxRefBlockState', () => {
     await expect(stateOn(node('mainnet'), tx)).resolves.toBe('own');
   });
 
-  it.each([200, 40_000])(
+  it.each([18, 200, 40_000])(
     'tells a block %s behind the head on another chain from its own',
     async (behind) => {
       await expect(
@@ -90,13 +96,44 @@ describe('getTronTxRefBlockState', () => {
     },
   );
 
-  it.each([0, 1, 19, 199])(
+  it.each([0, 1, 17])(
     'cannot tell another chain’s block %s behind the head from one of a fork',
     async (behind) => {
-      // This near its head the node may hold a block its chain ends up
+      // Past its irreversible block the node may hold one its chain ends up
       // dropping for the referenced one.
       await expect(
         stateOn(node('mainnet'), builtOn('the winning fork', HEAD - behind)),
+      ).resolves.toBe('unseen');
+    },
+  );
+
+  it('cannot tell on a fork of any length, where the irreversible block stands still', async () => {
+    // The node has followed a minority of the producers for 300 blocks.
+    const onFork = node('mainnet', { solidLag: 320 });
+    await expect(
+      stateOn(onFork, builtOn('the winning fork', HEAD - 250)),
+    ).resolves.toBe('unseen');
+    await expect(stateOn(onFork, builtOn('nile', HEAD - 320))).resolves.toBe(
+      'foreign',
+    );
+  });
+
+  it.each([
+    ['does not show it', () => undefined],
+    [
+      'shows one whose id is that of another height',
+      (block) =>
+        block && { ...block, id: blockId('mainnet', block.number - 1) },
+    ],
+  ] as [string, (block?: ITronBlockRef) => ITronBlockRef | undefined][])(
+    'cannot tell which blocks are irreversible when the node %s',
+    async (_what, shown) => {
+      const mainnet = node('mainnet');
+      const getBlock = jest.fn(async (at?: number | 'finalized') =>
+        at === 'finalized' ? shown(await mainnet(at)) : mainnet(at),
+      );
+      await expect(
+        stateOn(getBlock, builtOn('nile', HEAD - 40_000)),
       ).resolves.toBe('unseen');
     },
   );
@@ -141,9 +178,9 @@ describe('getTronTxRefBlockState', () => {
     it('is not misled by a head on a fork that skipped more slots', async () => {
       // Two minutes of skipped slots: the fork's head is that much later than
       // the block its chain has at the same height.
-      const chain = node('mainnet', { headAgeMs: 0 });
-      const onFork = jest.fn(async (height?: number) => {
-        const block = await chain(height);
+      const chain = node('mainnet', { headAgeMs: 0, solidLag: 218 });
+      const onFork = jest.fn(async (at?: number | 'finalized') => {
+        const block = await chain(at);
         return block && block.number > HEAD - 200
           ? { ...block, timestamp: block.timestamp + 40 * BLOCK_MS }
           : block;
@@ -214,9 +251,9 @@ describe('getTronTxRefBlockState', () => {
         block: NonNullable<Awaited<ReturnType<typeof full>>>,
       ) => Awaited<ReturnType<typeof full>>,
     ) =>
-      jest.fn(async (height?: number) => {
-        const block = await full(height);
-        return height === undefined || !block ? block : shown(block);
+      jest.fn(async (at?: number | 'finalized') => {
+        const block = await full(at);
+        return at === undefined || !block ? block : shown(block);
       });
 
     it.each([
@@ -248,8 +285,8 @@ describe('getTronTxRefBlockState', () => {
     );
 
     it('cannot tell from a head without a whole id', async () => {
-      const head = jest.fn(async (height?: number) => {
-        const block = await full(height);
+      const head = jest.fn(async (at?: number | 'finalized') => {
+        const block = await full(at);
         return block && { ...block, id: block.id.slice(0, 20) };
       });
       await expect(stateOn(head, builtOn('mainnet', HEAD))).resolves.toBe(
@@ -258,8 +295,8 @@ describe('getTronTxRefBlockState', () => {
     });
 
     it('cannot tell from a head whose id is that of another height', async () => {
-      const head = jest.fn(async (height?: number) => {
-        const block = await full(height);
+      const head = jest.fn(async (at?: number | 'finalized') => {
+        const block = await full(at);
         return block && { ...block, id: blockId('mainnet', block.number - 1) };
       });
       await expect(stateOn(head, builtOn('mainnet', HEAD))).resolves.toBe(
