@@ -44,9 +44,10 @@ const EASE = Easing.bezier(0.32, 0.72, 0, 1);
 // takes it: the keypad waits for that, or it would dip in between
 const HANDOVER_MS = 50;
 // Going down, the keys leave Done's place at once, and Buy or Sell can be right
-// under it: that place goes on taking the taps for a double tap's length, which
-// outlasts the slide
-const GUARD_MS = 300;
+// under it: that place goes on taking the taps until the slide is over and a
+// double tap's length (300ms) has passed since the keypad closed. Counted from
+// the slide, which a busy thread can start late.
+const GUARD_MS = 250;
 // Android mounts the overlay outside the app's root view, where no gesture
 // handler root reaches: the keys' tap gestures (react-native-gesture-handler)
 // then never fire (OK-69771), so the panel brings its own root there, as the
@@ -104,14 +105,13 @@ function PageKeypadOverlay({
       slide();
       return;
     }
-    // Timers here, not a delay on the animation: however busy this thread is,
-    // the next field's focus is already in line ahead of them
-    const slideTimer = setTimeout(slide, HANDOVER_MS);
-    const guardTimer = setTimeout(onLowered, GUARD_MS);
-    return () => {
-      clearTimeout(slideTimer);
-      clearTimeout(guardTimer);
-    };
+    // A timer here, not a delay on the animation: however busy this thread is,
+    // the next field's focus is already in line ahead of it
+    let timer = setTimeout(() => {
+      slide();
+      timer = setTimeout(onLowered, GUARD_MS);
+    }, HANDOVER_MS);
+    return () => clearTimeout(timer);
   }, [measured, onLowered, progress, reduceMotion, visible]);
   const panelStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: (1 - progress.value) * (panelHeight || height) }],

@@ -988,6 +988,7 @@ describe('Perps professional order keypad', () => {
   });
 
   it('switches from shortcuts to Done on input, restores them on clear and dismisses without changing the size', async () => {
+    jest.useFakeTimers();
     mockSizeInputUnit = 'token';
     const keypad = createTradingKeypad({ current: null });
     const blur = jest.fn();
@@ -1039,9 +1040,8 @@ describe('Perps professional order keypad', () => {
     expect(input.props.value).toBe('100%');
     fireEvent.press(await view.findByText('global.done:'));
     expect(blur).toHaveBeenCalledTimes(1);
-    await waitFor(() =>
-      expect(view.queryByTestId('perp-trading-keypad')).toBeNull(),
-    );
+    act(() => jest.advanceTimersByTime(300));
+    expect(view.queryByTestId('perp-trading-keypad')).toBeNull();
     expect(input.props.value).toBe('100%');
   });
 
@@ -1197,6 +1197,41 @@ describe('Perps professional order keypad', () => {
       expect(view.queryByTestId('perp-trading-keypad-panel')).toBeNull();
     },
   );
+
+  it('stays until its slide is over, however late a busy thread starts it', () => {
+    jest.useFakeTimers();
+    const keypad = createTradingKeypad({ current: null });
+    const view = render(
+      <TradingKeypadContext.Provider value={keypad}>
+        <TradingFormKeypad keypad={keypad} />
+        <TradingFormInput
+          isMobile
+          testID="price"
+          label="Price"
+          value="42"
+          onChange={jest.fn()}
+        />
+      </TradingKeypadContext.Provider>,
+    );
+    fireEvent(view.getByTestId('price'), 'focus', {
+      currentTarget: { blur: jest.fn(), measureInWindow: jest.fn() },
+    });
+    fireEvent(view.getByTestId('perp-trading-keypad-panel'), 'layout', {
+      nativeEvent: { layout: { height: 364 } },
+    });
+    jest.mocked(withTiming).mockImplementationOnce((value) => {
+      jest.advanceTimersByTime(150);
+      return value;
+    });
+    fireEvent.press(view.getByTestId('perp-trading-keypad-done'));
+    act(() => jest.advanceTimersByTime(50));
+
+    // Its slide takes 200ms from here
+    act(() => jest.advanceTimersByTime(200));
+    expect(view.getByTestId('perp-trading-keypad-panel')).toBeTruthy();
+    act(() => jest.advanceTimersByTime(50));
+    expect(view.queryByTestId('perp-trading-keypad-panel')).toBeNull();
+  });
 
   it('keeps the page keypad up while the focus moves to another field', () => {
     jest.useFakeTimers();
