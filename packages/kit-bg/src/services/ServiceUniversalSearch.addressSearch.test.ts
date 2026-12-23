@@ -1,5 +1,8 @@
 import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
+import { BaseScene } from '@onekeyhq/shared/src/logger/base/baseScene';
 import type { IAddressValidation } from '@onekeyhq/shared/types/address';
+
+import { getVaultSettings } from '../vaults/settings';
 
 import ServiceUniversalSearch from './ServiceUniversalSearch';
 
@@ -30,6 +33,11 @@ const NEO = { id: 'neo--860833102', impl: 'neo', backendIndex: false };
 const ETH = { id: 'evm--1', impl: 'evm', backendIndex: true };
 const OTHER_EVM = { id: 'evm--204', impl: 'evm', backendIndex: false };
 const TRON_ADDRESS = 'TPJkcqRHFfuE2xfgVzs6AA6tbJowz9pmH1';
+// Public contracts: LayerZero USDC on Aptos and the ETH token on Starknet.
+const APTOS_USDC =
+  'f22bede237a07e121b56d91a491eb7bcdfd1f5907926a9e58338f964a01b17fa';
+const STARKNET_ETH =
+  '049d36570d4e46f48e99674bd3fcc84644ddd6b96f7c741b1562b82f9e004dc7';
 
 function makeService({
   networks,
@@ -177,5 +185,64 @@ describe('universal address search', () => {
       networkId: OTHER_EVM.id,
     });
     expect(result.items).toMatchObject([{ payload: { network: ETH } }]);
+  });
+
+  test('checks the bare 32-byte hex of a "Look up by address" press on the device', async () => {
+    const rows = ['aptos', 'near', 'sui', 'bfc', 'starknet'].map((impl) => ({
+      id: `${impl}--1`,
+      impl,
+    }));
+    const { service, validateAddressBatch } = makeService({
+      networks: [ETH, ...rows.toReversed(), TRON],
+    });
+    // A value that each of these chain types takes, typed in upper case.
+    const hex = STARKNET_ETH;
+    const lookup = {
+      input: ` 0X${hex.toUpperCase()} `,
+      isHex64AddressLookup: true,
+    };
+    const result = await service.searchUrlAccount(lookup);
+    // No request: the chain types that take this format, in a fixed order,
+    // each asked with the lower-case spelling.
+    expect(validateAddressBatch).not.toHaveBeenCalled();
+    expect(result.items).toMatchObject(
+      rows.map((network) => ({
+        payload: { network, addressInfo: { displayAddress: `0x${hex}` } },
+      })),
+    );
+    // Any other text keeps the request to the indexed networks, whatever the
+    // caller sets.
+    await service.searchUrlAccount({ ...lookup, input: TRON_ADDRESS });
+    expect(validateAddressBatch).toHaveBeenLastCalledWith({
+      networkIdList: [ETH.id, TRON.id],
+      accountAddress: TRON_ADDRESS,
+    });
+    // A check that cannot load reaches the caller, which offers the row again.
+    jest.mocked(getVaultSettings).mockRejectedValueOnce(new Error('chunk'));
+    await expect(service.searchUrlAccount(lookup)).rejects.toThrow('chunk');
+  });
+
+  test('writes nothing with the text of a "Look up by address" press to the console or the log', async () => {
+    const { service } = makeService({
+      networks: [{ id: 'aptos--1', impl: 'aptos' }],
+    });
+    const hex = APTOS_USDC;
+    const written: unknown[][] = [];
+    const keep = (...args: unknown[]) => {
+      written.push(args);
+    };
+    const spies = [
+      ...(['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
+        jest.spyOn(console, method).mockImplementation(keep),
+      ),
+      jest.spyOn(BaseScene.prototype, '_emitLog').mockImplementation(keep),
+    ];
+    const result = await service.searchUrlAccount({
+      input: `0x${hex}`,
+      isHex64AddressLookup: true,
+    });
+    spies.forEach((spy) => spy.mockRestore());
+    expect(result.items).toHaveLength(1);
+    expect(JSON.stringify(written)).not.toContain(hex);
   });
 });
