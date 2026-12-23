@@ -324,6 +324,10 @@ export function prefetchInstallInviteCode(): Promise<void> {
   return captureAppClipInviteCodeTask;
 }
 
+export function retryPendingInstallAttribution(): Promise<void> {
+  return Promise.resolve();
+}
+
 export function reportInstallAttribution(): Promise<void> {
   // Independent of the click-id report below, which needs the network and
   // clears its record once done; the invite code has no such dependency.
