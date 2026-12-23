@@ -123,7 +123,8 @@ export function isTwapOrderPair(
   toToken: ISwapToken,
   order?: Partial<Pick<ISwapTwapStaticInput, 'sellToken' | 'buyToken'>>,
 ) {
-  const flaggedNative = toToken.isNative ? EVM_NATIVE_TOKEN_ADDRESS : undefined;
+  const flaggedNative =
+    toToken.isNative === true ? EVM_NATIVE_TOKEN_ADDRESS : undefined;
   return (
     !isNativeTwapToken(fromToken) &&
     isSameAddress(

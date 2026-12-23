@@ -2023,7 +2023,146 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(refreshed.toToken).toMatchObject({ contractAddress: WETH });
   });
 
-  it('needs the native flag for a missing buy address without contract data', async () => {
+  const listedEth = {
+    networkId: 'evm--1',
+    contractAddress: '',
+    symbol: 'ETH',
+    decimals: 18,
+    name: 'Ethereum',
+  };
+
+  it('refreshes a broadcast USDC to ETH order with the first fill from the flat list', async () => {
+    const cached = verifiedOrder(
+      { buyToken: EVM_NATIVE_TOKEN_ADDRESS, partSellAmount: '2000000' },
+      {
+        toToken: { ...listedEth, isNative: true },
+        fromTokenAmount: '4',
+        createTxStatus: ESwapTxHistoryStatus.SUCCESS,
+        lastState: undefined,
+      },
+    );
+    const { service, post, ordersById } = createService([cached]);
+    const parts = buildServerState().parts.map((part, index) => ({
+      ...part,
+      sellAmount: '2000000',
+      status: index ? ESwapTwapPartStatus.PENDING : ESwapTwapPartStatus.FILLED,
+      executedSellAmount: index ? '0' : '2000000',
+      executedBuyAmount: index ? '0' : '1000000000000000',
+    }));
+    const row = {
+      ...flatOrder(cached.cowTwapHash),
+      toToken: listedEth,
+      fromAmount: '4000000',
+      partSellAmount: '2000000',
+      filledParts: 1,
+      executedSellAmount: '2000000',
+      executedBuyAmount: '1000000000000000',
+      parts,
+    };
+    post.mockResolvedValue({ data: { data: [row] } });
+    const [updated] = await service.refreshTwapOrders(scope);
+    expect(updated).toMatchObject({
+      id: cached.id,
+      twapStaticInput: cached.twapStaticInput,
+      toToken: { ...listedEth, isNative: true },
+      lastState: {
+        filledParts: 1,
+        numberOfParts: 2,
+        executedSellAmount: '2000000',
+        executedBuyAmount: '1000000000000000',
+        endTime: row.endTime,
+        parts,
+      },
+    });
+    expect(ordersById.get(cached.id)).toEqual(updated);
+    expect(await service.refreshTwapOrders(scope)).toMatchObject([
+      { id: cached.id, lastState: { filledParts: 1 } },
+    ]);
+  });
+
+  it('rejects a flat native buy whose size contradicts the verified schedule', async () => {
+    const cached = verifiedOrder(
+      { buyToken: EVM_NATIVE_TOKEN_ADDRESS },
+      { toToken: { ...listedEth, isNative: true } },
+    );
+    const { service, post } = createService([cached]);
+    post.mockResolvedValueOnce({
+      data: {
+        data: [{ ...flatOrder(cached.cowTwapHash), toToken: listedEth }],
+      },
+    });
+    expect(await service.refreshTwapOrders(scope)).toEqual([cached]);
+  });
+
+  it.each(['evm--1', 'evm--42161', 'evm--8453'])(
+    'imports a completed flat native buy without a local order on %s',
+    async (networkId) => {
+      const { service, post } = createService();
+      const row = flatOrder();
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...row,
+              networkId,
+              fromToken: { ...row.fromToken, networkId },
+              toToken: { ...listedEth, networkId },
+              filledParts: 2,
+              status: ESwapTwapOrderStatus.FILLED,
+              active: false,
+            },
+          ],
+        },
+      });
+      expect(await service.refreshTwapOrders(scope)).toMatchObject([
+        {
+          toToken: { networkId, contractAddress: '', isNative: true },
+          lastState: { status: ESwapTwapOrderStatus.FILLED, filledParts: 2 },
+        },
+      ]);
+    },
+  );
+
+  it('does not mistake missing or contradictory token data for a flat native buy', async () => {
+    const { service, post } = createService();
+    const row = flatOrder();
+    const invalid = [
+      { contractAddress: undefined },
+      { contractAddress: null },
+      { isNative: false },
+      { isNative: 'false' },
+      { symbol: 'WETH' },
+      { decimals: 6 },
+      { networkId: 'evm--8453' },
+    ];
+    post.mockResolvedValueOnce({
+      data: {
+        data: [
+          ...invalid.map((fields) => ({
+            ...row,
+            toToken: { ...listedEth, ...fields },
+          })),
+          { ...row, toToken: listedEth, buyToken: WETH },
+          { ...row, fromToken: listedEth },
+        ],
+      },
+    });
+    expect(await service.refreshTwapOrders(scope)).toEqual([]);
+  });
+
+  it('never replaces verified WETH terms with a flat native buy', async () => {
+    const cached = verifiedOrder();
+    const { service, post, ordersById } = createService([cached]);
+    post.mockResolvedValueOnce({
+      data: {
+        data: [{ ...flatOrder(cached.cowTwapHash), toToken: listedEth }],
+      },
+    });
+    expect(await service.refreshTwapOrders(scope)).toEqual([cached]);
+    expect(ordersById.get(cached.id)).toEqual(cached);
+  });
+
+  it('requires an explicit native flag when the empty buy address has a non-ETH symbol', async () => {
     const { service, post } = createService();
     const row = flatOrder();
     const other = flatOrder(`0x${'77'.repeat(32)}`);

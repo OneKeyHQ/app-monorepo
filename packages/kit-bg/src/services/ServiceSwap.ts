@@ -401,6 +401,53 @@ function shouldKeepTwapFills(
   );
 }
 
+function matchesListedTwapTerms(
+  previous: ISwapTwapLocalOrder,
+  listed: ISwapTwapLocalOrder,
+) {
+  const plan = readVerifiedTwapPlan(previous) ?? readVerifiedTwapPlan(listed);
+  const state = listed.lastState;
+  if (
+    plan &&
+    (!state ||
+      state.numberOfParts !== plan.n ||
+      state.timeBetweenParts !== plan.t ||
+      state.partSellAmount !== plan.partSellAmount ||
+      !new BigNumber(plan.partSellAmount)
+        .times(plan.n)
+        .eq(state.totalSellAmount))
+  ) {
+    return false;
+  }
+  return isTwapOrderPair(
+    listed.fromToken,
+    listed.toToken,
+    plan ?? {
+      sellToken: previous.fromToken.contractAddress,
+      buyToken: previous.toToken.contractAddress || EVM_NATIVE_TOKEN_ADDRESS,
+    },
+  );
+}
+
+// The flat /twap-orders DTO encodes the CoW native buy address as an
+// explicit empty string and omits isNative. Check the wire value before a
+// missing/null address can be confused with it. Never infer a native sell.
+function readListedTwapBuyToken(item: ITwapListItem) {
+  const token = parseTwapOrderToken(item?.toToken);
+  if (
+    item?.toToken?.contractAddress === '' &&
+    !item.twapState &&
+    !item.cowTwapStaticInput &&
+    item.buyToken === undefined &&
+    token?.isNative === undefined &&
+    token?.symbol === 'ETH' &&
+    token.decimals === getKnownTwapDecimals(token)
+  ) {
+    return { ...token, isNative: true };
+  }
+  return token;
+}
+
 type ITwapWalletScope = { networkId?: string; userAddress: string };
 type ITwapWrapAttempt = { uuid: string; networkId: string; accountId: string };
 
@@ -7385,7 +7432,7 @@ export default class ServiceSwap extends ServiceBase {
     const atoms = item?.twapState?.totalSellAmount ?? item?.fromAmount;
     const status = item?.twapState?.status ?? item?.status;
     const listedFrom = parseTwapOrderToken(item?.fromToken);
-    const listedTo = parseTwapOrderToken(item?.toToken);
+    const listedTo = readListedTwapBuyToken(item);
     if (
       !item ||
       !/^0x[0-9a-f]{64}$/i.test(item.cowTwapHash) ||
@@ -7655,19 +7702,7 @@ export default class ServiceSwap extends ServiceBase {
       // An order ID is a hash of its terms, so its tokens never change. The list
       // may only correct them with terms that reproduce the ID.
       const indexed =
-        listed &&
-        isTwapOrderPair(
-          listed.fromToken,
-          listed.toToken,
-          readVerifiedTwapPlan(previous) ??
-            readVerifiedTwapPlan(listed) ?? {
-              sellToken: previous.fromToken.contractAddress,
-              buyToken:
-                previous.toToken.contractAddress || EVM_NATIVE_TOKEN_ADDRESS,
-            },
-        )
-          ? listed
-          : undefined;
+        listed && matchesListedTwapTerms(previous, listed) ? listed : undefined;
       if (listed && !indexed) {
         this.logTwapDiagnostic('list-item');
         remote.delete(previous.id);
