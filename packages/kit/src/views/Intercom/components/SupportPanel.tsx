@@ -30,7 +30,6 @@ import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EIntercomRoutes } from '@onekeyhq/shared/src/routes/intercom';
 import type {
   IIntercomParamList,
@@ -41,28 +40,19 @@ import { closeSupportPanel, removeSupportPanel } from '../client/supportPanel';
 import { SupportPanelContext } from '../hooks/useSupportNavigation';
 import { IntercomRouter } from '../router';
 
+import {
+  BESIDE_PANEL_STYLES,
+  ENTER_STYLES,
+  EXIT_STYLES,
+  FRAME_WIDE_STYLE,
+} from './supportPanelLayout';
+
 import type { ISupportPanel } from '../client/supportPanel';
 import type { NavigationState } from '@react-navigation/native';
 
-const WIDTH = 400;
-const MARGIN = 20;
-// The web app has a footer below its pages, with an entry to support.
-const BOTTOM = platformEnv.isWebDappMode ? 55 : MARGIN;
-// Windows and Linux draw the window's buttons, 52 px high, over the corner.
-const TOP = platformEnv.isDesktopWin || platformEnv.isDesktopLinux ? 60 : 20;
 const FRAME_STYLE = {
   boxShadow: '0 8px 40px rgba(0, 0, 0, 0.16)',
   outlineStyle: 'solid',
-} as const;
-const FRAME_WIDE_STYLE = {
-  top: 'auto',
-  left: 'auto',
-  right: MARGIN,
-  bottom: BOTTOM,
-  width: WIDTH,
-  height: `calc(100% - ${TOP + BOTTOM}px)`,
-  maxHeight: 704,
-  borderRadius: '$6',
 } as const;
 const FRAME_DARK_STYLE = { outlineColor: '$neutral5' } as const;
 const PAGE_STYLE = {
@@ -75,31 +65,6 @@ const PAGE_TYPE = { pageType: EPageType.modal };
 const PANEL_ANIMATION = {
   enter: { type: 'slide', edge: 'bottom', distance: 16, fade: true },
 } as const;
-
-// An open page stays where it is when the panel leaves it free. Otherwise it
-// goes to the left, to end beside the panel, and gets narrower only when the
-// window has no more room. It moves as the panel comes and goes; a page that
-// opens later is in its place at once. Toasts, at the bottom right as well,
-// show beside the panel.
-const TAKEN = WIDTH + MARGIN + 16;
-// An id outweighs the classes that give the page its width.
-const PAGE = '.onekey-modal-screen:not(#any)';
-const PAGE_BESIDE_PANEL = `width: min(90%, calc(100vw - ${TAKEN + 16}px));
-translate: min(0px, calc(50vw - ${TAKEN}px - 50%)) 0;`;
-const BESIDE_PANEL_STYLES = `@media (min-width: 768px) {
-  ${PAGE} { ${PAGE_BESIDE_PANEL} }
-  [data-onekey-toast-toaster][data-x-position="right"] {
-    right: ${TAKEN}px;
-    max-width: calc(100vw - ${TAKEN + 16}px);
-  }
-}`;
-const getPageMotionStyles = (from: string) => `
-@keyframes support-panel-page { from { ${from} } }
-@media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
-  ${PAGE} { animation: support-panel-page 150ms ease; }
-}`;
-const ENTER_STYLES = `${BESIDE_PANEL_STYLES}${getPageMotionStyles('width: 90%; translate: 0;')}`;
-const EXIT_STYLES = getPageMotionStyles(PAGE_BESIDE_PANEL);
 
 const Stack = createStackNavigator<IIntercomParamList>();
 
