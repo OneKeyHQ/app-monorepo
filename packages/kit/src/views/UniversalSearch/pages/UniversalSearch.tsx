@@ -9,7 +9,7 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 
-import { noop, partition } from 'lodash';
+import { noop, sortBy } from 'lodash';
 import { useIntl } from 'react-intl';
 import { useSharedValue } from 'react-native-reanimated';
 import { useDebouncedCallback } from 'use-debounce';
@@ -472,10 +472,12 @@ export function UniversalSearch({
     [addressToken, cardToken],
   );
   const allTabTokens = useMemo(() => {
-    const entries = partition(
-      selectorTokens.entries.filter(({ raw }) => isListedInAll(raw)),
-      ({ raw }) => raw === addressToken,
-    ).flat();
+    const listed = selectorTokens.entries.filter(({ raw }) =>
+      isListedInAll(raw),
+    );
+    const entries = addressToken
+      ? sortBy(listed, ({ raw }) => raw !== addressToken)
+      : listed;
     return { entries, tokens: entries.map(({ token }) => token) };
   }, [addressToken, isListedInAll, selectorTokens]);
 
@@ -1142,11 +1144,10 @@ export function UniversalSearch({
       if (addressToken) {
         // Tokens arrive in the first search round, so with them on top the
         // later rounds only add below them.
-        const [tokenSections, otherSections] = partition(
+        resultSections = sortBy(
           resultSections,
-          (section) => isMarketSection(section.tabIndex),
+          (section) => !isMarketSection(section.tabIndex),
         );
-        resultSections = [...tokenSections, ...otherSections];
       }
       return showsCustomerSupport
         ? [customerSupportSection, ...resultSections]

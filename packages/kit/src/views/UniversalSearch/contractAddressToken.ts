@@ -1,4 +1,4 @@
-import { maxBy } from 'lodash';
+import { orderBy } from 'lodash';
 
 import {
   hasMarketContractAddress,
@@ -33,5 +33,10 @@ export function findContractAddressToken(
       ? [item]
       : [];
   });
-  return maxBy(matches, ({ payload }) => Number(payload.liquidity) || 0);
+  // A stable sort, so equal ones keep the order of the results.
+  return orderBy(
+    matches,
+    ({ payload }) => Number(payload.liquidity) || 0,
+    'desc',
+  ).at(0);
 }
