@@ -1254,6 +1254,22 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(recovered?.lastState?.status).toBe(ESwapTwapOrderStatus.OPEN);
   });
 
+  it('refreshes the provider links for the TWAP order and its parts', async () => {
+    const { service, post } = createService([buildOrder()]);
+    const twapSupportUrl = 'https://explorer.cow.fi/twap/12345678901234567890';
+    const parts = buildServerState().parts.map((part) => ({
+      ...part,
+      orderSupportUrl: `https://explorer.cow.fi/orders/${part.orderUid}`,
+    }));
+    const row = { ...flatOrder(), twapSupportUrl, parts };
+    post.mockResolvedValueOnce({ data: { code: 0, data: [row] } });
+    const [updated] = await service.refreshTwapOrders(scope);
+    expect(updated).toMatchObject({
+      twapSupportUrl,
+      lastState: { status: ESwapTwapOrderStatus.OPEN, parts },
+    });
+  });
+
   it('returns cancelled status from the list for every order', async () => {
     const firstState = buildServerState();
     const secondState = buildServerState({

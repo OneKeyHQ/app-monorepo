@@ -607,6 +607,35 @@ export function normalizeSwapTwapCowEventId(
     : undefined;
 }
 
+// Only open complete provider links. Never turn a transaction hash or a
+// supplied URL prefix into a destination on the device.
+export function getTwapExplorerUrl(
+  value: unknown,
+  part?: { orderUid: string },
+) {
+  if (
+    typeof value !== 'string' ||
+    value.length > 512 ||
+    hasUnsafeUrlChar(value)
+  )
+    return undefined;
+  if (!part)
+    return /^https:\/\/explorer\.cow\.fi\/(?:[a-z0-9-]+\/)?twap\/\d+$/u.test(
+      value,
+    )
+      ? value
+      : undefined;
+  const uid =
+    /^https:\/\/explorer\.cow\.fi\/(?:[a-z0-9-]+\/)?orders\/(0x[0-9a-fA-F]{112})$/u.exec(
+      value,
+    )?.[1];
+  return uid &&
+    typeof part.orderUid === 'string' &&
+    uid.toLowerCase() === part.orderUid.toLowerCase()
+    ? value
+    : undefined;
+}
+
 const TRUSTED_TWAP_LOGO_HOSTS = new Set([
   'onekey-asset.com',
   'uni.onekey-asset.com',

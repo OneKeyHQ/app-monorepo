@@ -108,6 +108,7 @@ import { buildSwapTokenSearchRequests } from '@onekeyhq/shared/src/utils/swapTok
 import {
   getSwapTwapRetainedAllowance,
   getSwapTwapTopUpAmount,
+  getTwapExplorerUrl,
   isSwapTwapOrderEnded,
   isValidTokenDecimals,
   normalizeSwapTwapCowEventId,
@@ -321,6 +322,7 @@ function withTwapSellDecimals(
 }
 
 type ITwapListItem = Partial<ISwapTwapOrderState> & {
+  twapSupportUrl?: unknown;
   cowTwapHash: string;
   cowTwapSalt?: string;
   cowTwapStaticInput?: string;
@@ -7287,6 +7289,7 @@ export default class ServiceSwap extends ServiceBase {
       twapSalt: item.cowTwapSalt || '',
       twapStaticInput: staticInput || '',
       cowTwapHash: item.cowTwapHash,
+      twapSupportUrl: getTwapExplorerUrl(item.twapSupportUrl),
       cowEventId,
       createTxId: item.txId || '',
       createdAt: Number.isFinite(createdAt) ? createdAt : 0,
@@ -7412,6 +7415,7 @@ export default class ServiceSwap extends ServiceBase {
                       indexed.cowEventId ??
                       normalizeSwapTwapCowEventId(latest.cowEventId) ??
                       normalizeSwapTwapCowEventId(latest.lastState?.cowEventId),
+                    twapSupportUrl: indexed.twapSupportUrl,
                     lastState: indexed.lastState,
                     everActiveOnChain: indexed.everActiveOnChain,
                     lastStateUpdatedAt: indexed.lastStateUpdatedAt,

@@ -143,6 +143,7 @@ export interface ISwapTwapOrderPart {
   validFrom: number;
   validTo: number;
   orderUid: string;
+  orderSupportUrl?: string;
   status: ESwapTwapPartStatus;
   reason?: ESwapTwapPartSkipReason;
   sellAmount: string;
@@ -212,6 +213,7 @@ export interface ISwapTwapLocalOrder {
   createTxConfirmedAt?: number;
   isBroadcasted?: boolean;
   everActiveOnChain?: boolean;
+  twapSupportUrl?: string;
   cancelTxId?: string;
   lastState?: ISwapTwapOrderState;
   lastStateUpdatedAt?: number;

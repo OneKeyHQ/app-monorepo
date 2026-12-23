@@ -494,7 +494,7 @@ describe('TWAP order details', () => {
         ...mockOrder,
         createTxId: cowEvent.txHash,
         cowTwapHash: cowEvent.hash,
-        cowEventId: cowEvent.eventId,
+        twapSupportUrl: `https://explorer.cow.fi/twap/${cowEvent.eventId}`,
         fromToken: { ...mockOrder.fromToken, symbol: 'WETH', decimals: 18 },
         fromTokenAmount: '0.004',
         numberOfParts: 2,
@@ -622,7 +622,9 @@ describe('TWAP order details', () => {
     mockSnapshot = {
       ...mockOrder,
       createTxId: cowEvent.txHash,
-      cowEventId,
+      twapSupportUrl: cowEventId
+        ? `https://explorer.cow.fi/twap/${cowEventId}`
+        : undefined,
       lastState: {
         ...confirmedSchedule(mockOrder),
         singleOrderHash: cowEvent.hash,
@@ -634,7 +636,32 @@ describe('TWAP order details', () => {
     });
   }
 
-  it('keeps the explorer link hidden without querying CoW until the order service supplies cowEventId', async () => {
+  it('opens the specific child link for a filled part', async () => {
+    const state = confirmedSchedule(mockOrder);
+    const orderUid = `0x${'ab'.repeat(56)}`;
+    const orderSupportUrl = `https://explorer.cow.fi/orders/${orderUid}`;
+    state.parts[0] = {
+      ...state.parts[0],
+      orderUid,
+      orderSupportUrl,
+      status: ESwapTwapPartStatus.FILLED,
+    };
+    mockSnapshot = {
+      ...mockOrder,
+      lastState: { ...state, filledParts: 1 },
+    };
+    mockInitialOrder = mockSnapshot;
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(
+      screen.getByText(ETranslations.Limit_order_status_filled),
+    ).toBeTruthy();
+    fireEvent.click(explorerButton());
+    expect(openUrlExternal).toHaveBeenCalledWith(orderSupportUrl);
+  });
+
+  it('keeps the explorer link hidden without querying CoW until the order service supplies a TWAP link', async () => {
     const lookup = jest.spyOn(axios, 'post');
     await renderExplorerOrder();
     expect(lookup).not.toHaveBeenCalled();
@@ -646,7 +673,7 @@ describe('TWAP order details', () => {
 
     mockSnapshot = {
       ...mockSnapshot,
-      cowEventId: cowEvent.eventId,
+      twapSupportUrl: `https://explorer.cow.fi/twap/${cowEvent.eventId}`,
       everActiveOnChain: true,
       lastStateUpdatedAt: Date.now(),
     };
@@ -657,7 +684,7 @@ describe('TWAP order details', () => {
     expect(openUrlExternal).not.toHaveBeenCalled();
   });
 
-  it('updates the explorer destination when the refreshed order supplies a new cowEventId', async () => {
+  it('updates the explorer destination when the refreshed order supplies a new URL', async () => {
     const lookup = jest.spyOn(axios, 'post');
     const event = jest.spyOn(
       defaultLogger.swap.swapTwap,
@@ -667,7 +694,10 @@ describe('TWAP order details', () => {
     expect(explorerButton()).toBeTruthy();
 
     const updatedEventId = '2'.repeat(75);
-    mockSnapshot = { ...mockSnapshot, cowEventId: updatedEventId };
+    mockSnapshot = {
+      ...mockSnapshot,
+      twapSupportUrl: `https://explorer.cow.fi/twap/${updatedEventId}`,
+    };
     await poll();
     expect(lookup).not.toHaveBeenCalled();
     expect(openUrlExternal).not.toHaveBeenCalled();
