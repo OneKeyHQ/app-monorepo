@@ -23,6 +23,12 @@ import {
 
 import type { IntlShape } from 'react-intl';
 
+const AMOUNT_MAX_WIDTH = {
+  open: '50%',
+  history: '36%',
+  detail: '46%',
+} as const;
+
 function TwapOrderAmount({
   atoms,
   token,
@@ -73,7 +79,7 @@ function TwapOrderAmount({
   );
 }
 
-function getOpenOrderAmounts(
+function getOpenOrderSale(
   intl: IntlShape,
   order: ISwapTwapLocalOrder,
   state: ISwapTwapOrderState,
@@ -89,35 +95,16 @@ function getOpenOrderAmounts(
   const planned = `${total ?? '–'} ${symbol}`;
   const hasFill = state.filledParts > 0 || (sold !== undefined && sold !== '0');
 
-  const received = hasFill ? (
-    <TwapOrderAmount
-      atoms={state.executedBuyAmount}
-      token={order.toToken}
-      size="$bodyMdMedium"
-      received
-      compact={compact}
-    />
-  ) : null;
-  const sale = (
-    <SizableText
-      size="$bodySm"
-      color="$textSubdued"
-      textAlign="right"
-      maxWidth={compact ? '75%' : '100%'}
-      numberOfLines={compact ? 1 : 2}
-    >
-      {hasFill
-        ? intl.formatMessage(
-            { id: ETranslations.swap_twap_history_sold_none__desc },
-            { sold: sold ?? '–', total: planned },
-          )
-        : intl.formatMessage(
-            { id: ETranslations.swap_twap_planned_sell__desc },
-            { amount: planned },
-          )}
-    </SizableText>
-  );
-  return { received, sale };
+  const text = hasFill
+    ? intl.formatMessage(
+        { id: ETranslations.swap_twap_history_sold_none__desc },
+        { sold: sold ?? '–', total: planned },
+      )
+    : intl.formatMessage(
+        { id: ETranslations.swap_twap_planned_sell__desc },
+        { amount: planned },
+      );
+  return { hasFill, text };
 }
 
 export function TwapOrderSummary({
@@ -214,24 +201,58 @@ export function TwapOrderSummary({
       {networkAction}
     </XStack>
   );
-  const openAmounts =
-    variant === 'open'
-      ? getOpenOrderAmounts(intl, order, state, compact)
+  const openSale =
+    variant === 'open' ||
+    (isDetail &&
+      !order.manualCancel &&
+      state.status === ESwapTwapOrderStatus.OPEN)
+      ? getOpenOrderSale(intl, order, state, compact)
       : undefined;
+  const received =
+    openSale && !openSale.hasFill ? null : (
+      <TwapOrderAmount
+        atoms={state.executedBuyAmount}
+        token={order.toToken}
+        size={titleSize}
+        received
+        compact={compact}
+      />
+    );
+  const sale = openSale ? (
+    <SizableText
+      size={subtitleSize}
+      color="$textSubdued"
+      textAlign="right"
+      maxWidth={compact ? '75%' : '100%'}
+      numberOfLines={compact ? 1 : 2}
+    >
+      {openSale.text}
+    </SizableText>
+  ) : (
+    <TwapOrderAmount
+      atoms={state.executedSellAmount}
+      token={order.fromToken}
+      size={subtitleSize}
+    />
+  );
 
   // Size the two lines independently so a long sale doesn't squeeze the pair.
-  if (compact && openAmounts) {
+  if (compact && openSale) {
     return (
-      <XStack alignItems="center" gap="$6" $platform-web={{ gap: '$7' }}>
+      <XStack
+        alignItems="center"
+        gap={isDetail ? '$8' : '$6'}
+        $platform-web={{ gap: isDetail ? '$8' : '$7' }}
+      >
         {avatar}
         <YStack gap="$0.5" flex={1} minWidth={0}>
           <XStack alignItems="center" justifyContent="space-between" gap="$1.5">
             {pair}
-            {openAmounts.received}
+            {received}
           </XStack>
           <XStack alignItems="center" justifyContent="space-between" gap="$1.5">
             {network}
-            {openAmounts.sale}
+            {sale}
           </XStack>
         </YStack>
       </XStack>
@@ -253,30 +274,14 @@ export function TwapOrderSummary({
           {network}
         </YStack>
       </XStack>
-      {openAmounts ? (
-        <YStack gap="$0.5" alignItems="flex-end" maxWidth="50%">
-          {openAmounts.received}
-          {openAmounts.sale}
-        </YStack>
-      ) : (
-        <YStack
-          gap="$0.5"
-          alignItems="flex-end"
-          maxWidth={isDetail ? '46%' : '36%'}
-        >
-          <TwapOrderAmount
-            atoms={state.executedBuyAmount}
-            token={order.toToken}
-            size={titleSize}
-            received
-          />
-          <TwapOrderAmount
-            atoms={state.executedSellAmount}
-            token={order.fromToken}
-            size={subtitleSize}
-          />
-        </YStack>
-      )}
+      <YStack
+        gap="$0.5"
+        alignItems="flex-end"
+        maxWidth={AMOUNT_MAX_WIDTH[variant]}
+      >
+        {received}
+        {sale}
+      </YStack>
     </XStack>
   );
 }

@@ -57,6 +57,7 @@ let mockAddress = mockOrder.userAddress;
 let mockAccountNetwork = mockOrder.networkId;
 let mockSelectedAccountId = 'account';
 let mockOffline = false;
+let mockSmallScreen = false;
 let mockSnapshot: ISwapTwapLocalOrder;
 let mockInitialOrder: ISwapTwapLocalOrder;
 let mockInitialFunding: ISwapTwapOrderFunding | undefined;
@@ -99,6 +100,7 @@ jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
+    useMedia: () => ({ sm: mockSmallScreen }),
     Page: Object.assign(Box, {
       Body: Box,
       Footer: ({
@@ -278,6 +280,8 @@ jest.mock('react-intl', () => ({
         time?: string;
         current?: number;
         count?: number;
+        sold?: string;
+        total?: string;
       },
     ) => {
       if (id === ETranslations.swap_twap_parts_left__desc) {
@@ -285,6 +289,12 @@ jest.mock('react-intl', () => ({
       }
       if (id === ETranslations.swap_twap_parts_left_stay__desc) {
         return `${values?.count} unsold parts`;
+      }
+      if (id === ETranslations.swap_twap_history_sold_none__desc) {
+        return `Sold ${values?.sold} of ${values?.total}`;
+      }
+      if (id === ETranslations.swap_twap_planned_sell__desc) {
+        return `Planned sale: ${values?.amount}`;
       }
       if (id === ETranslations.swap_twap_insufficient_balance__desc) {
         return `${values?.plannedAmount} planned, ${values?.amount} short`;
@@ -449,6 +459,7 @@ describe('TWAP order details', () => {
     mockAccountNetwork = mockOrder.networkId;
     mockSelectedAccountId = 'account';
     mockOffline = false;
+    mockSmallScreen = false;
     mockOtherOrders = [];
     mockNetworks = [];
     mockIncomingFunds = undefined;
@@ -543,11 +554,15 @@ describe('TWAP order details', () => {
       expect(network.nextElementSibling).toBe(explorerButton());
       expect(explorerButton().dataset.hotKey).toBe('true');
       const received = screen.getByText('+3.02');
-      const sold = screen.getByText('-0.002');
+      const sold = screen.getByText(
+        isOpen ? 'Sold 0.002 of 0.004 WETH' : '-0.002',
+      );
       expect(received.nextElementSibling?.textContent).toBe('USDC');
-      expect(sold.nextElementSibling?.textContent).toBe('WETH');
+      if (!isOpen) {
+        expect(sold.nextElementSibling?.textContent).toBe('WETH');
+      }
       expect(received.parentElement?.nextElementSibling).toBe(
-        sold.parentElement,
+        isOpen ? sold : sold.parentElement,
       );
       const count = screen.getByText(
         isOpen ? /^Part \d+$/ : ETranslations.swap_twap_parts_filled__desc,
@@ -621,9 +636,7 @@ describe('TWAP order details', () => {
       ).toBeNull();
       if (isOpen) {
         expect(screen.queryByText(ETranslations.global_support)).toBeNull();
-        expect(
-          screen.queryByText('0.002 / 0.004', { exact: false }),
-        ).toBeNull();
+        expect(screen.queryByText('-0.002')).toBeNull();
         expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
       } else {
         expect(screen.getByText(ETranslations.global_support)).toBeTruthy();
@@ -686,6 +699,8 @@ describe('TWAP order details', () => {
     expect(
       screen.getAllByText(ETranslations.swap_history_status_cancelling),
     ).toHaveLength(6);
+    expect(screen.queryByText(/^(Sold |Planned sale: )/)).toBeNull();
+    expect(screen.queryByText(/^\d+%$/)).toBeNull();
     expect(
       screen.getByText(ETranslations.Limit_order_status_filled),
     ).toBeTruthy();
@@ -1052,10 +1067,8 @@ describe('TWAP order details', () => {
     await act(async () => {
       render(<TwapOrderDetailModal />);
     });
-    const sold = screen.getByText('-0.5');
-    expect(sold.parentElement?.previousElementSibling?.textContent).toBe(
-      '–USDC',
-    );
+    const sold = screen.getByText('Sold 0.5 of 3 USDT');
+    expect(sold.previousElementSibling?.textContent).toBe('–USDC');
     const average = screen.getByText(ETranslations.swap_twap_avg_price__title);
     expect(average.nextElementSibling?.textContent).toBe('–');
     const surplus = screen.getByText(ETranslations.swap_twap_surplus__title);
@@ -1178,6 +1191,40 @@ describe('TWAP order details', () => {
     },
   );
 
+  it('switches from the compact plan to sold progress and then final amounts on refresh', async () => {
+    mockSmallScreen = true;
+    const order = { ...mockOrder, fromTokenAmount: '5000', numberOfParts: 2 };
+    const state = confirmedSchedule(order);
+    mockSnapshot = { ...order, lastState: state };
+    mockInitialOrder = mockSnapshot;
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(screen.getByText('Planned sale: 5K USDT')).toBeTruthy();
+    expect(screen.queryByText(/^\+/)).toBeNull();
+
+    const partial = {
+      ...state,
+      filledParts: 1,
+      executedSellAmount: state.partSellAmount,
+      executedBuyAmount: '2499000000',
+    };
+    mockSnapshot = { ...order, lastState: partial };
+    await poll();
+    expect(screen.queryByText(/Planned sale/)).toBeNull();
+    expect(screen.getByText('Sold 2.5K of 5K USDT')).toBeTruthy();
+    expect(screen.getByText('+2.5K')).toBeTruthy();
+
+    mockSnapshot = {
+      ...order,
+      lastState: { ...partial, status: ESwapTwapOrderStatus.PARTIALLY_FILLED },
+    };
+    await poll();
+    expect(screen.queryByText(/^Sold /)).toBeNull();
+    expect(screen.getByText('-2,500')).toBeTruthy();
+    expect(screen.getByText('+2,499')).toBeTruthy();
+  });
+
   it('shows a filled badge beside the order count and on each filled part', async () => {
     const state = confirmedSchedule(mockOrder);
     mockSnapshot = {
@@ -1201,6 +1248,7 @@ describe('TWAP order details', () => {
       render(<TwapOrderDetailModal />);
     });
     expect(screen.getByRole('progressbar').getAttribute('value')).toBe('100');
+    expect(screen.getByText('-3').nextElementSibling?.textContent).toBe('USDT');
     const count = screen.getByText(ETranslations.swap_twap_parts_filled__desc);
     expect(count.nextElementSibling?.textContent).toBe(
       ETranslations.Limit_order_status_filled,
