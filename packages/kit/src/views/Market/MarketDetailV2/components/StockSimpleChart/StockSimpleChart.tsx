@@ -48,6 +48,7 @@ import {
   isStockSimpleChartSessionRunning,
   isStockSimpleChartSessionSeriesCurrent,
   resolveStockSimpleChartBucketSeconds,
+  resolveStockSimpleChartCloseReference,
   resolveStockSimpleChartDisplayPoints,
   resolveStockSimpleChartHeadlinePreviousClose,
   resolveStockSimpleChartLivePrice,
@@ -506,17 +507,11 @@ export function StockSimpleChartContent({
   const marketSession = stockDetail?.marketStatus?.session;
   const titleQuote = requestPriceMode === 'share' ? shareTitleQuote : undefined;
   const latestTrade = titleQuote?.latest;
-  // A new trading day opens overnight, before the quote moves its previous
-  // close on, so the day is measured from the close the title shows.
-  const lastClosePrice =
-    titleQuote &&
-    (marketSession === 'OVERNIGHT' || marketSession === 'PRE_MARKET')
-      ? titleQuote.main.price
-      : undefined;
-  const closeReference =
-    lastClosePrice === undefined
-      ? stockDetail
-      : { previousClose: lastClosePrice };
+  const closeReference = resolveStockSimpleChartCloseReference({
+    marketSession,
+    stockDetail,
+    titleQuote,
+  });
   const nowSeconds = Math.floor(Date.now() / 1000);
   const rawActiveSessionWindow = getStockSimpleChartActiveSessionWindow({
     nowSeconds,

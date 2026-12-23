@@ -17,6 +17,7 @@ import {
   isStockSimpleChartSessionSeriesCurrent,
   mergeStockSimpleChartLivePrice,
   resolveStockSimpleChartBucketSeconds,
+  resolveStockSimpleChartCloseReference,
   resolveStockSimpleChartDisplayPoints,
   resolveStockSimpleChartHeadlinePreviousClose,
   resolveStockSimpleChartLivePrice,
@@ -733,6 +734,24 @@ describe('stock simple chart request identity', () => {
     });
 
     expect(secondVariant).not.toEqual(firstVariant);
+  });
+});
+
+describe('resolveStockSimpleChartCloseReference', () => {
+  const stockDetail = { previousClose: '141.22' };
+  it.each([
+    ['a confirmed close', 'OVERNIGHT', 1, '141.44'],
+    ['no unconfirmed close overnight', 'OVERNIGHT', undefined, undefined],
+    ['the quote’s close in pre-market', 'PRE_MARKET', undefined, '141.22'],
+    ['the quote’s close in regular trading', 'REGULAR', 1, '141.22'],
+  ])('uses %s', (_name, marketSession, time, previousClose) => {
+    expect(
+      resolveStockSimpleChartCloseReference({
+        marketSession,
+        stockDetail,
+        titleQuote: { main: { price: '141.44', time } },
+      })?.previousClose,
+    ).toBe(previousClose);
   });
 });
 

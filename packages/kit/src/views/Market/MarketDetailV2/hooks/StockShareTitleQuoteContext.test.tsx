@@ -41,7 +41,16 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
     loadRef.current = load;
     const [result, setResult] = useState<unknown>();
     useEffect(() => {
-      void loadRef.current().then(setResult, () => undefined);
+      let isSuperseded = false;
+      void loadRef.current().then(
+        (value) => {
+          if (!isSuperseded) setResult(value);
+        },
+        () => undefined,
+      );
+      return () => {
+        isSuperseded = true;
+      };
     }, [key]);
     return { result };
   },
@@ -64,11 +73,12 @@ jest.mock('./useTokenDetail', () => ({
   }),
 }));
 let mockVariantPaused = false;
+let mockStockId = 'NVDA';
 let mockPriceMode: 'share' | 'token' = 'token';
 let mockTags = ['US'];
 jest.mock('./StockDetailContext', () => ({
   useStockDetail: () => ({
-    stockId: 'NVDA',
+    stockId: mockStockId,
     selectedTokenVariant: { tradingHours: { isPaused: mockVariantPaused } },
     priceSource: { priceMode: mockPriceMode },
     stockDetail: {
@@ -87,6 +97,7 @@ beforeEach(() => {
   mockFetchChart.mockClear();
   mockPollingIntervals.length = 0;
   mockSession = 'overnight';
+  mockStockId = 'NVDA';
   mockPriceMode = 'token';
   mockTags = ['US'];
   mockTokenPaused = undefined;
@@ -143,6 +154,24 @@ it('stops loading when the first request fails', async () => {
     latest: undefined,
     isLatestPending: false,
   });
+});
+
+it('keeps a failure when an older request for another stock answers late', async () => {
+  mockPriceMode = 'share';
+  const answers: ((value: { points: never[] }) => void)[] = [];
+  const hold = () =>
+    new Promise<{ points: never[] }>((resolve) => {
+      answers.push(resolve);
+    });
+  mockFetchChart.mockImplementationOnce(hold).mockImplementationOnce(hold);
+  const { result, rerender } = await setup();
+  mockStockId = 'AAPL';
+  mockFetchChart.mockRejectedValueOnce(new Error('offline'));
+  rerender();
+  await act(async () => undefined);
+  expect(result.current?.isLatestPending).toBe(false);
+  await act(async () => answers.forEach((answer) => answer({ points: [] })));
+  expect(result.current?.isLatestPending).toBe(false);
 });
 
 it.each([

@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useMemo, useRef, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -40,8 +40,16 @@ function useStockChartPoints({
   pollingInterval?: number;
 }) {
   const [failedStockId, setFailedStockId] = useState<string>();
+  const latestRequestRef = useRef(0);
   const { result } = usePromiseResult(
     async () => {
+      latestRequestRef.current += 1;
+      const request = latestRequestRef.current;
+      // `usePromiseResult` drops a superseded answer, so its outcome must not
+      // stand for the stock on screen either.
+      const reportFailure = (failed?: string) => {
+        if (request === latestRequestRef.current) setFailedStockId(failed);
+      };
       if (!stockId) return undefined;
       try {
         const { points } =
@@ -49,10 +57,10 @@ function useStockChartPoints({
             stockId,
             period,
           });
-        setFailedStockId(undefined);
+        reportFailure(undefined);
         return { stockId, points };
       } catch (error) {
-        setFailedStockId(stockId);
+        reportFailure(stockId);
         throw error;
       }
     },
@@ -97,10 +105,6 @@ export function StockShareTitleQuoteProvider({ children }: PropsWithChildren) {
       tokenDetail?.stock?.isPaused ??
       selectedTokenVariant?.tradingHours?.isPaused,
     ) || tradingHours?.activeRow === 'halts';
-  const sessionStartInstant = tradingHours?.segments.find(
-    ({ startInstant, endInstant }) =>
-      startInstant <= now.getTime() && now.getTime() < endInstant,
-  )?.startInstant;
   // Also loaded, once, under the token price: switching to the share price then
   // shows both prices at once instead of adding the second one a moment later.
   const isExtended = isUSStock && isKnown && currentSession !== 'regular';
@@ -130,10 +134,7 @@ export function StockShareTitleQuoteProvider({ children }: PropsWithChildren) {
         ? resolveStockShareTitleQuote({
             stockDetail,
             currentSession,
-            sessionStartsAt:
-              sessionStartInstant === undefined
-                ? undefined
-                : sessionStartInstant / 1000,
+            sessionWindows: tradingHours?.segments,
             isHalted,
             // `now` ticks each minute; a fresher response must not look like
             // the future to it.
@@ -153,9 +154,9 @@ export function StockShareTitleQuoteProvider({ children }: PropsWithChildren) {
       isTradesFailed,
       isUSShare,
       now,
-      sessionStartInstant,
       stockDetail,
       tradePoints,
+      tradingHours?.segments,
     ],
   );
   return (

@@ -329,6 +329,21 @@ it('works out the amount of a move reported only as a percentage', () => {
   ).toContain('9.09');
 });
 
+it('shows a move reported only as an amount', () => {
+  mockPriceMode = 'share';
+  mockStockDetail = { price: '100', marketStatus: { isOpen: true } };
+  mockTitleQuote = {
+    ...SPLIT_QUOTE,
+    main: { price: '100', priceChangeValue: '-1.25' },
+    latest: undefined,
+    isRegular: true,
+  };
+  render(<StockMobilePriceHeader />);
+  const { textContent } = screen.getByTestId('stock-share-main-price-change');
+  expect(textContent).toContain('1.25');
+  expect(textContent).not.toContain('(');
+});
+
 it('keeps the token price title when a share quote is also available', () => {
   mockLoaded = true;
   mockTitleQuote = SPLIT_QUOTE;

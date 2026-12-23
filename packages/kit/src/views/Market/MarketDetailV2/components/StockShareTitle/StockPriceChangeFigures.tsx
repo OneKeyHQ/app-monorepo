@@ -20,15 +20,18 @@ export function StockPriceChangeFigures({
   priceChangePercent?: string;
   testID?: string;
 }) {
-  if (priceChangePercent === undefined) {
-    return null;
-  }
-  const { color } = formatPriceChangeDisplay(priceChangePercent);
   const value = resolveDisplayedPriceChange({
     price,
     priceChangePercent,
     reportedPriceChangeValue: priceChangeValue,
   })?.toFixed();
+  const hasPercent = Boolean(priceChangePercent);
+  if (!hasPercent && !value) {
+    return null;
+  }
+  const { color } = formatPriceChangeDisplay(
+    hasPercent ? priceChangePercent : value,
+  );
   return (
     <XStack testID={testID} alignItems="baseline" gap="$1" flexShrink={0}>
       {value ? (
@@ -41,21 +44,23 @@ export function StockPriceChangeFigures({
           {value}
         </NumberSizeableText>
       ) : null}
-      <XStack alignItems="baseline">
-        {value ? (
-          <SizableText size={size} color={color}>
-            (
-          </SizableText>
-        ) : null}
-        <PriceChangePercentage size={size}>
-          {priceChangePercent}
-        </PriceChangePercentage>
-        {value ? (
-          <SizableText size={size} color={color}>
-            )
-          </SizableText>
-        ) : null}
-      </XStack>
+      {hasPercent ? (
+        <XStack alignItems="baseline">
+          {value ? (
+            <SizableText size={size} color={color}>
+              (
+            </SizableText>
+          ) : null}
+          <PriceChangePercentage size={size}>
+            {priceChangePercent}
+          </PriceChangePercentage>
+          {value ? (
+            <SizableText size={size} color={color}>
+              )
+            </SizableText>
+          ) : null}
+        </XStack>
+      ) : null}
     </XStack>
   );
 }

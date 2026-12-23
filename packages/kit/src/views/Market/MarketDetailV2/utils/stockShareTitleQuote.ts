@@ -27,7 +27,10 @@ export type IStockShareTitleQuote = {
    * other time.
    */
   main: IStockShareTitlePrice & {
-    /** Unix seconds: the close, or the quote's own time in regular trading. */
+    /**
+     * Unix seconds: the close, or the quote's own time in regular trading.
+     * Missing outside regular hours while the close is not confirmed.
+     */
     time?: number;
   };
   /** The newest trade outside regular hours, measured from `main`. */
@@ -50,31 +53,112 @@ const TRADE_BUCKET_SECONDS = 60;
 // The closing print itself can be stamped a moment after the bell.
 const CLOSE_TIME_SLACK_SECONDS = 60;
 
-const PREVIOUS_SESSION: Record<
-  IStockShareTradeSession,
-  IStockShareTradeSession
-> = {
-  overnight: 'postMarket',
-  preMarket: 'overnight',
-  regular: 'preMarket',
-  postMarket: 'regular',
-};
+const DAY_SECONDS = 86_400;
+const REGULAR_CLOSE_HOUR = 16;
+const SHORT_DAY_CLOSE_HOUR = 13;
+
+/** The market's current and upcoming windows, without the past ones. */
+export type IStockShareSessionWindows = Pick<
+  IUSMarketTradingHours['segments'][number],
+  'key' | 'startInstant' | 'endInstant'
+>[];
 
 function parseSeconds(value?: string): number | undefined {
   const time = Date.parse(value ?? '');
   return Number.isNaN(time) ? undefined : Math.floor(time / 1000);
 }
 
+/** Unix seconds of a month's nth Sunday, at the given UTC hour. */
+function nthSunday(year: number, month: number, nth: number, hour: number) {
+  const firstWeekday = new Date(Date.UTC(year, month, 1)).getUTCDay();
+  const day = 1 + ((7 - firstWeekday) % 7) + 7 * (nth - 1);
+  return Date.UTC(year, month, day, hour) / 1000;
+}
+
+/** New York's calendar day and hour, daylight saving time included. */
+function getNewYorkClock(time: number): { day: number; hour: number } {
+  const year = new Date(time * 1000).getUTCFullYear();
+  const isDaylightSaving =
+    time >= nthSunday(year, 2, 2, 7) && time < nthSunday(year, 10, 1, 6);
+  const local = time - (isDaylightSaving ? 4 : 5) * 3600;
+  return {
+    day: Math.floor(local / DAY_SECONDS),
+    hour: (local % DAY_SECONDS) / 3600,
+  };
+}
+
 /**
- * Whether a quote is stamped on the closing bell: 16:00 in New York, or 13:00
- * on a short day, in either half of the year. Only read while the daily closes
- * are unavailable.
+ * The latest regular close the schedule still lists. It drops past windows, so
+ * this is often unknown once post-market is over.
  */
-function isClosingBell(time: number): boolean {
-  const secondsOfDay = time % 86_400;
+function getScheduledClose(
+  windows: IStockShareSessionWindows | undefined,
+  nowSeconds: number,
+): number | undefined {
+  const closes = (windows ?? [])
+    .map(({ key, startInstant, endInstant }) => {
+      if (key === 'regular') return endInstant / 1000;
+      return key === 'postMarket' ? startInstant / 1000 : undefined;
+    })
+    .filter((time): time is number => time !== undefined && time <= nowSeconds);
+  return closes.length ? Math.max(...closes) : undefined;
+}
+
+/** Whether a quote is stamped on the closing bell. */
+function isClosingBell(time: number, scheduledClose?: number): boolean {
+  if (scheduledClose !== undefined) {
+    return time === scheduledClose;
+  }
+  const { hour } = getNewYorkClock(time);
+  return hour === REGULAR_CLOSE_HOUR || hour === SHORT_DAY_CLOSE_HOUR;
+}
+
+/**
+ * Whether the daily feed still ends before the session that closed last. The
+ * feed can take a while to add it, and the schedule may no longer list it, but
+ * a quote from the bell or from post-market proves its day has closed too.
+ */
+function isDailyCloseStale({
+  closeTime,
+  quoteTime,
+  scheduledClose,
+}: {
+  closeTime: number;
+  quoteTime?: number;
+  scheduledClose?: number;
+}): boolean {
+  if (
+    scheduledClose !== undefined &&
+    closeTime < scheduledClose - CLOSE_TIME_SLACK_SECONDS
+  ) {
+    return true;
+  }
+  if (quoteTime === undefined) {
+    return false;
+  }
+  const { day, hour } = getNewYorkClock(quoteTime);
   return (
-    secondsOfDay % 3600 === 0 && [17, 18, 20, 21].includes(secondsOfDay / 3600)
+    (hour >= REGULAR_CLOSE_HOUR || isClosingBell(quoteTime, scheduledClose)) &&
+    hour <= 20 &&
+    day > getNewYorkClock(closeTime).day
   );
+}
+
+/** The session a quote from outside regular hours was made in. */
+function getQuoteSession(
+  time: number,
+  windows: IStockShareSessionWindows | undefined,
+): IStockShareTradeSession {
+  const listed = windows?.find(
+    ({ startInstant, endInstant }) =>
+      startInstant <= time * 1000 && time * 1000 < endInstant,
+  );
+  if (listed && listed.key !== 'regular') {
+    return listed.key;
+  }
+  const { hour } = getNewYorkClock(time);
+  if (hour < 4 || hour >= 21) return 'overnight';
+  return hour < 9.5 ? 'preMarket' : 'postMarket';
 }
 
 // Post-market buckets are the only ones the feed leaves untagged.
@@ -134,7 +218,7 @@ function lastValidPoint(
 export function resolveStockShareTitleQuote({
   stockDetail,
   currentSession,
-  sessionStartsAt,
+  sessionWindows,
   isHalted,
   nowSeconds,
   tradePoints,
@@ -155,8 +239,8 @@ export function resolveStockShareTitleQuote({
     | undefined;
   /** Undefined while the market is closed. */
   currentSession?: IStockShareTradeSession;
-  /** Unix seconds; undefined without a schedule. */
-  sessionStartsAt?: number;
+  /** Undefined without a schedule. */
+  sessionWindows?: IStockShareSessionWindows;
   isHalted: boolean;
   nowSeconds: number;
   /** The rolling day's buckets; undefined until they load. */
@@ -188,26 +272,31 @@ export function resolveStockShareTitleQuote({
 
   const isPastClose = (time: number) => time <= nowSeconds;
   const newestClose = lastValidPoint(dailyPoints, isPastClose);
-  // The daily feed can take a while to add the session that just closed. Until
-  // then its newest close is yesterday's.
+  const scheduledClose = getScheduledClose(sessionWindows, nowSeconds);
   const lastClose =
-    currentSession === 'postMarket' &&
-    newestClose !== undefined &&
-    sessionStartsAt !== undefined &&
-    newestClose.time < sessionStartsAt - CLOSE_TIME_SLACK_SECONDS
-      ? undefined
-      : newestClose;
-  const closeBefore = lastValidPoint(dailyPoints, isPastClose, 1);
+    newestClose &&
+    !isDailyCloseStale({
+      closeTime: newestClose.time,
+      quoteTime: quote.time,
+      scheduledClose,
+    })
+      ? newestClose
+      : undefined;
+  const closeBefore = lastClose
+    ? lastValidPoint(dailyPoints, isPastClose, 1)
+    : undefined;
   const isPreMarket = currentSession === 'preMarket';
-  let isQuoteLive = isPreMarket;
+  const isAtLastClose =
+    lastClose !== undefined &&
+    new BigNumber(quote.price).eq(String(lastClose.point.c));
+  // An undated quote is only the close when the daily feed says so.
+  let isQuoteLive = isPreMarket || !isAtLastClose;
   if (quote.time !== undefined) {
     const isClosingPrint =
-      lastClose !== undefined &&
-      quote.time <= lastClose.time + CLOSE_TIME_SLACK_SECONDS &&
-      new BigNumber(quote.price).eq(String(lastClose.point.c));
+      isAtLastClose && quote.time <= lastClose.time + CLOSE_TIME_SLACK_SECONDS;
     isQuoteLive = lastClose
       ? quote.time > lastClose.time && !isClosingPrint
-      : !isClosingBell(quote.time);
+      : !isClosingBell(quote.time, scheduledClose);
   }
   // A delayed quote can still carry a price from before the bell.
   const isQuoteOutdated =
@@ -271,17 +360,11 @@ export function resolveStockShareTitleQuote({
     });
   }
   if (isQuoteLive && quote.time !== undefined) {
-    const session = currentSession ?? 'postMarket';
     candidates.push({
       price: quote.price,
       time: quote.time,
-      // A new session can open on a quote from the one before it.
-      session:
-        currentSession &&
-        sessionStartsAt !== undefined &&
-        quote.time < sessionStartsAt
-          ? PREVIOUS_SESSION[session]
-          : session,
+      // A new session can open on a quote from any of the ones before it.
+      session: getQuoteSession(quote.time, sessionWindows),
     });
   }
   const newest = candidates.toSorted((a, b) => a.time - b.time).at(-1);

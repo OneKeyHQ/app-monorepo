@@ -395,6 +395,31 @@ export function resolveStockSimpleChartSessionEnd({
  * previous close is that very day's close, the end of the series rather than
  * its reference.
  */
+/**
+ * The quote whose previous close frames the chart. A new trading day opens
+ * overnight, before the quote moves its previous close on, so the day is
+ * measured from the close the title shows. An unconfirmed close draws no line:
+ * overnight the quote's own previous close is still the day before's.
+ */
+export function resolveStockSimpleChartCloseReference({
+  marketSession,
+  stockDetail,
+  titleQuote,
+}: {
+  marketSession?: string;
+  stockDetail: Parameters<typeof getMarketStockPreviousClose>[0];
+  titleQuote?: { main: { price: string; time?: number } };
+}): Parameters<typeof getMarketStockPreviousClose>[0] {
+  const isOvernight = marketSession === 'OVERNIGHT';
+  if (!titleQuote || (!isOvernight && marketSession !== 'PRE_MARKET')) {
+    return stockDetail;
+  }
+  if (titleQuote.main.time !== undefined) {
+    return { previousClose: titleQuote.main.price };
+  }
+  return isOvernight ? undefined : stockDetail;
+}
+
 export function resolveStockSimpleChartPreviousClose({
   isPreviousDaySession = false,
   marketSession,

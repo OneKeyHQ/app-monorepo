@@ -32,6 +32,16 @@ const RESTING = {
 };
 const POST = point('2026-12-22T00:59:00Z', 141);
 const NIGHT = point('2026-12-22T06:51:00Z', 136.64, 'overnight');
+const window = (key: EUSMarketSessionKey, start: string, end: string) => ({
+  key,
+  startInstant: Date.parse(start),
+  endInstant: Date.parse(end),
+});
+const POST_WINDOW = window(
+  EUSMarketSessionKey.PostMarket,
+  '2026-12-21T21:00:00Z',
+  '2026-12-22T01:00:00Z',
+);
 const base = { isHalted: false, dailyPoints: DAILY };
 
 describe('resolveStockShareTitleQuote', () => {
@@ -194,7 +204,7 @@ describe('resolveStockShareTitleQuote', () => {
     const post = {
       ...base,
       currentSession: 'postMarket' as const,
-      sessionStartsAt: bell,
+      sessionWindows: [POST_WINDOW],
       nowSeconds: bell + 90,
       tradePoints: [],
     };
@@ -283,7 +293,6 @@ describe('resolveStockShareTitleQuote', () => {
         ...base,
         stockDetail: quoteAt('141', seconds('2026-12-22T00:59:30Z')),
         currentSession: 'overnight',
-        sessionStartsAt: seconds('2026-12-22T02:00:00Z'),
         nowSeconds: seconds('2026-12-22T02:01:00Z'),
         tradePoints: [],
       });
@@ -315,7 +324,6 @@ describe('resolveStockShareTitleQuote', () => {
         ...base,
         stockDetail: quoteAt('137', open - 40),
         currentSession: 'preMarket',
-        sessionStartsAt: open,
         nowSeconds: open + 20,
         tradePoints: [],
       });
@@ -323,6 +331,117 @@ describe('resolveStockShareTitleQuote', () => {
         session: 'overnight',
         isCurrent: false,
       });
+    });
+
+    it('names a post-market quote kept until pre-market as post-market', () => {
+      const quote = resolveStockShareTitleQuote({
+        ...base,
+        stockDetail: quoteAt('141', seconds('2026-12-22T00:59:30Z')),
+        currentSession: 'preMarket',
+        sessionWindows: [
+          window(
+            EUSMarketSessionKey.PreMarket,
+            '2026-12-22T09:00:00Z',
+            '2026-12-22T14:30:00Z',
+          ),
+        ],
+        nowSeconds: seconds('2026-12-22T09:01:00Z'),
+        tradePoints: [],
+      });
+      expect(quote?.latest).toMatchObject({
+        session: 'postMarket',
+        isCurrent: false,
+      });
+    });
+
+    it.each([
+      ['in the gap after post-market', undefined, '2026-12-22T01:30:00Z'],
+      ['without a schedule', 'postMarket', '2026-12-21T21:01:00Z'],
+    ] as const)(
+      "keeps Monday's close over Friday's daily one %s",
+      (_name, currentSession, now) => {
+        const quote = resolveStockShareTitleQuote({
+          isHalted: false,
+          dailyPoints: [DAILY[0]],
+          stockDetail: RESTING,
+          currentSession,
+          nowSeconds: seconds(now),
+          tradePoints: [],
+        });
+        expect(quote?.main).toMatchObject({ price: '141.44', time: bell });
+        expect(quote?.latest).toBeUndefined();
+      },
+    );
+
+    it('keeps the last daily close on a holiday', () => {
+      // Monday 2027-01-18 is a holiday; overnight opens that evening.
+      const quote = resolveStockShareTitleQuote({
+        isHalted: false,
+        dailyPoints: [
+          point('2027-01-14T21:00:00Z', 140),
+          point('2027-01-15T21:00:00Z', 141),
+        ],
+        stockDetail: quoteAt('142', seconds('2027-01-19T02:05:00Z')),
+        currentSession: 'overnight',
+        nowSeconds: seconds('2027-01-19T02:06:00Z'),
+        tradePoints: [],
+      });
+      expect(quote?.main.price).toBe('141');
+      expect(quote?.latest).toMatchObject({
+        price: '142',
+        session: 'overnight',
+      });
+    });
+
+    it.each([
+      ['16:00 in summer', '2026-07-01T20:00:00Z', true],
+      ['17:00 in summer', '2026-07-01T21:00:00Z', false],
+      ['16:00 in winter', '2026-12-21T21:00:00Z', true],
+      ['13:00 on a short day', '2026-11-27T18:00:00Z', true],
+      ['the last summer-time Friday', '2026-10-30T20:00:00Z', true],
+      ['the first winter-time Monday', '2026-11-02T20:00:00Z', false],
+    ])('reads %s as the bell in New York time', (_name, time, isClose) => {
+      const quote = resolveStockShareTitleQuote({
+        isHalted: false,
+        isDailyFailed: true,
+        stockDetail: { price: '142', priceUpdatedAt: time },
+        currentSession: 'overnight',
+        nowSeconds: seconds(time) + 40_000,
+        tradePoints: [],
+      });
+      expect(quote?.main.time).toBe(isClose ? seconds(time) : undefined);
+    });
+
+    it('takes the bell from the schedule when it lists it', () => {
+      const quote = resolveStockShareTitleQuote({
+        ...post,
+        dailyPoints: undefined,
+        isDailyFailed: true,
+        nowSeconds: seconds('2026-12-21T21:00:30Z'),
+        sessionWindows: [
+          { ...POST_WINDOW, startInstant: Date.parse('2026-12-21T18:00:00Z') },
+        ],
+        stockDetail: RESTING,
+      });
+      expect(quote?.main.time).toBeUndefined();
+    });
+
+    it.each([
+      ['uses the daily close', DAILY, '141.44', bell],
+      ['leaves the close open', undefined, '142', undefined],
+    ])('%s for a quote without a time', (_name, dailyPoints, price, time) => {
+      const quote = resolveStockShareTitleQuote({
+        isHalted: false,
+        dailyPoints,
+        stockDetail: { price: '142' },
+        currentSession: 'overnight',
+        nowSeconds: seconds('2026-12-22T06:52:00Z'),
+        tradePoints: [NIGHT],
+      });
+      expect(quote?.main).toMatchObject({ price, time });
+      expect(quote?.latest?.priceChangeValue).toBe(
+        dailyPoints ? '-4.8' : undefined,
+      );
     });
 
     it('stops loading once the trades failed', () => {
