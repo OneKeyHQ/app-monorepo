@@ -36,6 +36,7 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
+    app: { error: { log: jest.fn() } },
     setting: {
       logUpload: {
         uploadStart: jest.fn(),
@@ -95,6 +96,9 @@ const { appEventBus } = jest.requireMock(
   '@onekeyhq/shared/src/eventBus/appEventBus',
 ) as { appEventBus: { emit: jest.Mock } };
 const mockedCreateUploadTask = createUploadTask as jest.Mock;
+const mockedAppError = defaultLogger.app.error as unknown as {
+  log: jest.Mock;
+};
 const mockedLogUpload = defaultLogger.setting.logUpload as unknown as {
   uploadStart: jest.Mock;
   uploadSucceeded: jest.Mock;
@@ -174,6 +178,24 @@ describe('native log export', () => {
     await exportLogs('OneKeyLogs');
 
     expect(utils.removeLogFilePath).toHaveBeenCalledWith(filePath);
+    expect(mockedAppError.log).toHaveBeenCalledWith(
+      '[Log Export] Native share handoff failed',
+    );
+  });
+
+  test('reports archive cleanup failure without logging the file path', async () => {
+    const filePath = 'file:///cache/logs_zip/OneKeyLogs.zip';
+    jest.mocked(utils.getLogFilePath).mockResolvedValueOnce(filePath);
+    jest
+      .mocked(utils.removeLogFilePath)
+      .mockRejectedValueOnce(new Error(`Unable to remove ${filePath}`));
+
+    await expect(exportLogs('OneKeyLogs')).resolves.toBeUndefined();
+
+    expect(mockedAppError.log).toHaveBeenCalledWith(
+      '[Log Export] Temporary archive cleanup failed',
+    );
+    expect(mockedAppError.log).toHaveBeenCalledTimes(1);
   });
 });
 

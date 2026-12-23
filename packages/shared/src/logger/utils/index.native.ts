@@ -164,7 +164,7 @@ const removeLogFilePath = async (filePath: string) => {
     return;
   }
   if (await RNFS.exists(normalizedPath)) {
-    await RNFS.unlink(normalizedPath).catch(() => {});
+    await RNFS.unlink(normalizedPath);
   }
 };
 

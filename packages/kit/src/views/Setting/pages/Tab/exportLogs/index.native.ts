@@ -86,7 +86,6 @@ const prepareNativeLogExport = async () => {
 export const exportLogs = async (filename: string) => {
   await prepareNativeLogExport();
   const logFilePath = await utils.getLogFilePath(filename);
-  console.log('logFilePath', logFilePath);
   const Share = await getShareModule();
   if (!Share) return;
   try {
@@ -96,11 +95,15 @@ export const exportLogs = async (filename: string) => {
       UTI: 'public.zip-archive',
     });
   } catch {
-    /** ignore */
+    defaultLogger.app.error.log('[Log Export] Native share handoff failed');
   } finally {
     // The native share module stages a separate copy. The cleanup helper
     // only removes generated ZIP archives, preserving the raw log fallback.
-    await utils.removeLogFilePath(logFilePath).catch(() => {});
+    await utils.removeLogFilePath(logFilePath).catch(() => {
+      defaultLogger.app.error.log(
+        '[Log Export] Temporary archive cleanup failed',
+      );
+    });
   }
 };
 
