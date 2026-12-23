@@ -198,6 +198,15 @@ export async function consumeAppRecoveryTestFault(
   });
 }
 
+// Desktop uses Main's non-resettable first-launch marker, so browser/desktop
+// targets do not need IndexedDB post-reset suppression. Native overrides these
+// via `appResetState.native.ts`.
+export async function markInstallAttributionSuppressedAfterReset(): Promise<void> {}
+
+export async function hasInstallAttributionResetSuppression(): Promise<boolean> {
+  return false;
+}
+
 export function listenForAppReset(onIsolate: () => void) {
   listenForBrowserAppReset(APP_RESET_CONTROL_NAME, onIsolate);
 }
