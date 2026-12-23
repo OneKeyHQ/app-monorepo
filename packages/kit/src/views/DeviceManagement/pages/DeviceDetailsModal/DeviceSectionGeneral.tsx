@@ -524,7 +524,13 @@ export function useDeviceGeneralOptions() {
   return { options, isCurrent: options?.builtFor === builtFor };
 }
 
-function DeviceSectionGeneral({ options }: { options: IDeviceGeneralOptions }) {
+function DeviceSectionGeneral({
+  options,
+  themeDemo,
+}: {
+  options: IDeviceGeneralOptions;
+  themeDemo?: { current: string; title: string; open: () => void };
+}) {
   const intl = useIntl();
   const actions = useDeviceDetailsActions();
   const navigation = useAppNavigation();
@@ -673,7 +679,10 @@ function DeviceSectionGeneral({ options }: { options: IDeviceGeneralOptions }) {
       })}
     >
       {showLanguage ? (
-        <LanguageListItem languageOptions={languageOptions} />
+        <LanguageListItem
+          languageOptions={languageOptions}
+          disabled={Boolean(themeDemo)}
+        />
       ) : null}
       {showWallpaper ? (
         <ListItem
@@ -683,18 +692,43 @@ function DeviceSectionGeneral({ options }: { options: IDeviceGeneralOptions }) {
           })}
           titleProps={{ size: LIST_ITEM_TITLE_SIZE, color: '$text' }}
           drillIn
+          disabled={Boolean(themeDemo)}
           onPress={onPressHomescreen}
           testID={DeviceManagementTestIDs.wallpaperItem}
         />
       ) : null}
-      {showBrightness ? brightnessItem : null}
+      {themeDemo ? (
+        <ListItem
+          title={themeDemo.title}
+          titleProps={{ size: LIST_ITEM_TITLE_SIZE, color: '$text' }}
+          onPress={themeDemo.open}
+          testID="device-theme-demo-entry"
+          drillIn
+        >
+          <ListItem.Text
+            primary={themeDemo.current}
+            align="right"
+            primaryTextProps={{
+              size: LIST_ITEM_VALUE_SIZE,
+              color: '$textSubdued',
+            }}
+          />
+        </ListItem>
+      ) : null}
+      {showBrightness && !themeDemo ? brightnessItem : null}
       {showAutoLock ? (
-        <AutoLockListItem autoLockOptions={autoLockOptions} />
+        <AutoLockListItem
+          autoLockOptions={autoLockOptions}
+          disabled={Boolean(themeDemo)}
+        />
       ) : null}
       {showAutoShutDown ? (
-        <AutoShutDownListItem autoShutDownOptions={autoShutDownOptions} />
+        <AutoShutDownListItem
+          autoShutDownOptions={autoShutDownOptions}
+          disabled={Boolean(themeDemo)}
+        />
       ) : null}
-      {showHapticFeedback ? <HapticFeedbackListItem /> : null}
+      {showHapticFeedback && !themeDemo ? <HapticFeedbackListItem /> : null}
     </ListItemGroup>
   );
 }

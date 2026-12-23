@@ -16,6 +16,8 @@ import {
   shouldEmitDeviceNotFoundDialogEvent,
 } from './deviceStageOwnership';
 
+import type { IDeviceStageKeyEventTargetLike } from './deviceStageOwnership';
+
 describe('isDeviceStageOwnedHardwareUiAction', () => {
   it('owns the device’s asks and waits, and the install confirm tip (OK-62087)', () => {
     expect(
@@ -356,6 +358,7 @@ describe('attachDeviceStageEscapeOwner', () => {
     type: string;
     key: string;
     isComposing?: boolean;
+    repeat?: boolean;
     preventDefault(): void;
     stopImmediatePropagation(): void;
   }) => void;
@@ -382,11 +385,13 @@ describe('attachDeviceStageEscapeOwner', () => {
       type: 'keydown' | 'keyup',
       key: string,
       isComposing = false,
+      repeat = false,
     ) => {
       const event = {
         type,
         key,
         isComposing,
+        repeat,
         preventDefault: jest.fn(),
         stopImmediatePropagation: jest.fn(),
       };
@@ -417,6 +422,57 @@ describe('attachDeviceStageEscapeOwner', () => {
     expect(up.preventDefault).toHaveBeenCalledTimes(1);
     expect(up.stopImmediatePropagation).toHaveBeenCalledTimes(1);
     expect(onEscape).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a consumed press through its repeats and release when keydown dismisses the stage', () => {
+    const { target, dispatch } = createTarget();
+    let stageOn = true;
+    const onEscape = jest.fn(() => {
+      stageOn = false;
+    });
+    attachDeviceStageEscapeOwner({
+      target,
+      isStageOn: () => stageOn,
+      onEscape,
+    });
+
+    dispatch('keydown', 'Escape');
+    expect(
+      dispatch('keydown', 'Escape', false, true).stopImmediatePropagation,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      dispatch('keyup', 'Escape').stopImmediatePropagation,
+    ).toHaveBeenCalledTimes(1);
+    expect(onEscape).toHaveBeenCalledTimes(1);
+    expect(dispatch('keydown', 'Escape').preventDefault).not.toHaveBeenCalled();
+    expect(dispatch('keyup', 'Escape').preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('does not close twice on auto-repeat while the stage remains on', () => {
+    const { target, dispatch } = createTarget();
+    const onEscape = jest.fn();
+    attachDeviceStageEscapeOwner({ target, isStageOn: () => true, onEscape });
+    dispatch('keydown', 'Escape');
+    dispatch('keydown', 'Escape', false, true);
+    expect(onEscape).toHaveBeenCalledTimes(1);
+    dispatch('keyup', 'Escape');
+    dispatch('keydown', 'Escape');
+    expect(onEscape).toHaveBeenCalledTimes(2);
+  });
+
+  it('consumes an independent Escape keyup only while the stage is on', () => {
+    const { target, dispatch } = createTarget();
+    let stageOn = false;
+    const onEscape = jest.fn();
+    attachDeviceStageEscapeOwner({
+      target,
+      isStageOn: () => stageOn,
+      onEscape,
+    });
+    expect(dispatch('keyup', 'Escape').preventDefault).not.toHaveBeenCalled();
+    stageOn = true;
+    expect(dispatch('keyup', 'Escape').preventDefault).toHaveBeenCalledTimes(1);
+    expect(onEscape).not.toHaveBeenCalled();
   });
 
   it('touches nothing while the stage is off, and ignores other keys', () => {
@@ -451,6 +507,53 @@ describe('attachDeviceStageEscapeOwner', () => {
     expect(composing.preventDefault).not.toHaveBeenCalled();
     expect(composing.stopImmediatePropagation).not.toHaveBeenCalled();
     expect(onEscape).not.toHaveBeenCalled();
+  });
+
+  it('registers capture on a native event target even when its instance wrapper drops options', () => {
+    const target = new EventTarget();
+    const add = jest
+      .spyOn(target, 'addEventListener')
+      .mockImplementation((name, handler) => {
+        EventTarget.prototype.addEventListener.call(target, name, handler);
+      });
+    const addNative = jest.spyOn(EventTarget.prototype, 'addEventListener');
+    const removeNative = jest.spyOn(
+      EventTarget.prototype,
+      'removeEventListener',
+    );
+    try {
+      const detach = attachDeviceStageEscapeOwner({
+        target: target as unknown as IDeviceStageKeyEventTargetLike,
+        isStageOn: () => true,
+        onEscape: jest.fn(),
+      });
+      expect(add).not.toHaveBeenCalled();
+      expect(addNative).toHaveBeenCalledWith(
+        'keydown',
+        expect.any(Function),
+        true,
+      );
+      expect(addNative).toHaveBeenCalledWith(
+        'keyup',
+        expect.any(Function),
+        true,
+      );
+      detach();
+      expect(removeNative).toHaveBeenCalledWith(
+        'keydown',
+        expect.any(Function),
+        true,
+      );
+      expect(removeNative).toHaveBeenCalledWith(
+        'keyup',
+        expect.any(Function),
+        true,
+      );
+    } finally {
+      addNative.mockRestore();
+      removeNative.mockRestore();
+      add.mockRestore();
+    }
   });
 
   it('detaches both listeners', () => {

@@ -142,6 +142,9 @@ export const buildAllowList = (
   // fill in the route name as the key according to the route stacks order
   // Page: /main/tab-Home/TabHomeStack1
   const rules = {
+    ...(platformEnv.isDev && platformEnv.isWeb
+      ? { '/pro2-theme-demo': { showUrl: true, showParams: false } }
+      : {}),
     // [pagePath`${ERootRoutes.Main}${ETabRoutes.Home}${ETabHomeRoutes.TabHome}`]:
     //   {
     //     showUrl: true,

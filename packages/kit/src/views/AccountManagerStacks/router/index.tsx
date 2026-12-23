@@ -1,5 +1,6 @@
 import type { IModalFlowNavigatorConfig } from '@onekeyhq/components';
 import { LazyLoadPage } from '@onekeyhq/kit/src/components/LazyLoadPage';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IAccountManagerStacksParamList } from '@onekeyhq/shared/src/routes';
 import { EAccountManagerStacksRoutes } from '@onekeyhq/shared/src/routes/accountManagerStacks';
 
@@ -24,6 +25,10 @@ const BatchCreateAccountPreview = LazyLoadPage(
 
 const HardwareHomeScreenModal = LazyLoadPage(
   () => import('../pages/HardwareHomeScreen/HardwareHomeScreenModal'),
+);
+
+const HardwareThemeDemoModal = LazyLoadPage(
+  () => import('../pages/HardwareHomeScreen/HardwareThemeDemoModal'),
 );
 
 const PageResolveSameWallets = LazyLoadPage(
@@ -77,6 +82,15 @@ export const AccountManagerStacks: IModalFlowNavigatorConfig<
     name: EAccountManagerStacksRoutes.HardwareHomeScreenModal,
     component: HardwareHomeScreenModal,
   },
+  ...(platformEnv.isDev && platformEnv.isWeb
+    ? [
+        {
+          name: EAccountManagerStacksRoutes.HardwareThemeDemoModal,
+          component: HardwareThemeDemoModal,
+          modalContentMaxHeight: 544,
+        },
+      ]
+    : []),
   {
     name: EAccountManagerStacksRoutes.PageResolveSameWallets,
     component: PageResolveSameWallets,

@@ -623,6 +623,8 @@ export function DeviceStage({
   vendorModelName,
   appName,
   transferProgress,
+  transferLabel,
+  processingLabel,
   installProgress,
   installQueue,
   installActiveIndex,
@@ -2376,10 +2378,12 @@ export function DeviceStage({
     () => ({ min: 0, max: 100, now: transferPercent }),
     [transferPercent],
   );
+  const processingTitle = step === 'processing' ? processingLabel : undefined;
   const transferTitle =
     transferPercent !== undefined
-      ? intl.formatMessage({ id: ETranslations.communication_communicating })
-      : capsuleText.title;
+      ? (transferLabel ??
+        intl.formatMessage({ id: ETranslations.communication_communicating }))
+      : (processingTitle ?? capsuleText.title);
   const transferCapsuleKeyRef = useRef<string | undefined>(undefined);
   if (transferPercent !== undefined) {
     transferCapsuleKeyRef.current = capsuleText.title;
@@ -2395,7 +2399,7 @@ export function DeviceStage({
         px={CAPSULE_ROW.paddingX}
         gap={CAPSULE_ROW.gap}
         alignItems="center"
-        {...getCapsuleAccessibilityProps(capsuleGlyph, capsuleText.title)}
+        {...getCapsuleAccessibilityProps(capsuleGlyph, transferTitle)}
       >
         {/* The device's capsule seat, held open: the one standing replica
           wears the thumbnail arrangement over this box — the

@@ -469,7 +469,9 @@ let mobileDetectInfo: IMobileDetectInfo | undefined;
       return null;
     },
   };
-  isWebDappMode = isWebInDappMode();
+  const isThemeDemo =
+    isDev && isWeb && globalThis.location?.pathname === '/pro2-theme-demo';
+  isWebDappMode = !isThemeDemo && isWebInDappMode();
 })();
 
 const isRuntimeChrome = checkIsRuntimeChrome();

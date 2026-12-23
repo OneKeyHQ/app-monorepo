@@ -20,9 +20,10 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ETabDeviceManagementRoutes } from '@onekeyhq/shared/src/routes';
 import type {
   EModalDeviceManagementRoutes,
-  ETabDeviceManagementRoutes,
   IModalDeviceManagementParamList,
   ITabDeviceManagementParamList,
 } from '@onekeyhq/shared/src/routes';
@@ -50,6 +51,7 @@ import DeviceSectionQrInfo from './DeviceSectionQrInfo';
 import DeviceSectionSecurity from './DeviceSectionSecurity';
 import DeviceSectionSupport from './DeviceSectionSupport';
 import DeviceSectionTrezorDebug from './DeviceSectionTrezorDebug';
+import { DeviceThemeDemoDetails } from './DeviceThemeDemoDetails';
 import {
   buildDeviceDetailsVisibility,
   shouldShowDeviceInteractiveSections,
@@ -290,6 +292,7 @@ function DeviceDetailsModal() {
     IModalDeviceManagementParamList | ITabDeviceManagementParamList,
     | EModalDeviceManagementRoutes.DeviceDetailModal
     | ETabDeviceManagementRoutes.DeviceDetail
+    | ETabDeviceManagementRoutes.DeviceThemeDemo
   >();
   const { walletId, initialDeviceVendor } = (route.params as {
     walletId: string;
@@ -305,10 +308,16 @@ function DeviceDetailsModal() {
       enabledNum={[0]}
     >
       <ProviderJotaiContextDeviceDetails>
-        <DeviceDetailsModalV2Cmp
-          walletId={walletId}
-          initialDeviceVendor={initialDeviceVendor}
-        />
+        {platformEnv.isDev &&
+        platformEnv.isWeb &&
+        route.name === ETabDeviceManagementRoutes.DeviceThemeDemo ? (
+          <DeviceThemeDemoDetails />
+        ) : (
+          <DeviceDetailsModalV2Cmp
+            walletId={walletId}
+            initialDeviceVendor={initialDeviceVendor}
+          />
+        )}
       </ProviderJotaiContextDeviceDetails>
     </AccountSelectorProviderMirror>
   );

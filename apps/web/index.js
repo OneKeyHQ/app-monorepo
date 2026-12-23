@@ -70,7 +70,21 @@ async function openKeylessRoute(root, kind) {
 }
 
 const keylessEntry = getKeylessEntry(new URL(globalThis.location.href));
-if (!keylessEntry) {
+if (
+  process.env.NODE_ENV === 'development' &&
+  globalThis.frameElement?.getAttribute('name') === 'onekey-theme-demo-app' &&
+  globalThis.location.pathname !== '/pro2-theme-demo'
+) {
+  globalThis.location.replace('/pro2-theme-demo?app-frame=1');
+} else if (
+  process.env.NODE_ENV === 'development' &&
+  globalThis.location.pathname === '/pro2-theme-demo' &&
+  globalThis.self === globalThis.top
+) {
+  void import('./src/themeWorkbench').then(({ mountThemeWorkbench }) =>
+    mountThemeWorkbench(globalThis.document.getElementById('root')),
+  );
+} else if (!keylessEntry) {
   void import(/* webpackMode: "eager" */ './startWalletApp');
 } else {
   const root = globalThis.document.getElementById('root');
