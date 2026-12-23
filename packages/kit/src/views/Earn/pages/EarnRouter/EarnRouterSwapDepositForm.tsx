@@ -22,12 +22,12 @@ import {
   Toast,
   YStack,
   useDeepCompareEffect,
-  useIsKeyboardShown,
 } from '@onekeyhq/components';
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
-import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
+import { useIsKeyboardOrKeypadShown } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
@@ -42,6 +42,7 @@ import {
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
@@ -759,7 +760,7 @@ export function EarnRouterSwapDepositForm({
   const isWide = useIsEarnDesktopDesign();
   const isPhoneSheet = useIsEarnPhoneSheet();
   // The phone panel's Details give way to the keyboard (P491)
-  const isKeyboardShown = useIsKeyboardShown();
+  const isKeyboardShown = useIsKeyboardOrKeypadShown();
   const [{ currencyInfo, useGasAccountByDefault }] = useSettingsPersistAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   // The paying side: Pay with's token's network and account, else the
@@ -894,9 +895,11 @@ export function EarnRouterSwapDepositForm({
   const onChangeAmount = useCallback(
     (text: string) => {
       const value = fillLeadingZero(text);
-      if (validateAmountInputForStaking(value, payToken.token.decimals)) {
-        setAmount(value);
+      if (!validateAmountInputForStaking(value, payToken.token.decimals)) {
+        return false;
       }
+      setAmount(value);
+      return true;
     },
     [payToken.token.decimals],
   );
@@ -2356,6 +2359,19 @@ export function EarnRouterSwapDepositForm({
     payToken.token.decimals,
     payToken.token.isNative,
   ]);
+  // Typed as the deposit form's amount (UniversalStake): Pay with changes the
+  // token, not the keypad
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad: platformEnv.isNative && !isActionInline,
+    testIDPrefix: 'earn-swap-deposit-amount',
+    value: typedAmount,
+    onChange: onChangeAmount,
+    maxDecimals: payToken.token.decimals,
+    balance: payToken.amount,
+    onSelectStage: handleSelectPercentage,
+    tokenSymbol: payToken.token.symbol,
+    disabled: isLocked,
+  });
 
   // One press runs the swap, as "Approve and Deposit" runs both of its
   // steps; the deposit form carries on from there. The guide's preview takes
@@ -2928,11 +2944,12 @@ export function EarnRouterSwapDepositForm({
 
   // What goes into the vault, under what pays for it; more than the
   // balance says so in its place, in red. Brought in by a pick in Pay with,
-  // it grows in under the box
+  // it grows in under the box (decided once, as the alert's is)
+  const [depositLineFromStart] = useState(!revealsDepositLine);
   const amountLines = (
     <HeightTransition
       duration={DEPOSIT_LINE_MS}
-      skipInitialAnimation={!revealsDepositLine}
+      skipInitialAnimation={depositLineFromStart}
     >
       <YStack pt="$2">
         {isInsufficient ? (
@@ -3064,7 +3081,7 @@ export function EarnRouterSwapDepositForm({
     (retainedFunding?.status === 'submitted' ||
       retainedFunding?.status === 'unknown');
   return (
-    <StakingFormWrapper>
+    <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
       <YStack>
         {showFundingNotice ? (
           <Notice
@@ -3074,45 +3091,48 @@ export function EarnRouterSwapDepositForm({
             title={intl.formatMessage({ id: ETranslations.global_pending })}
           />
         ) : null}
-        <StakingAmountInput
-          // What is paid: the deposit is the line under it (12-10)
-          title={payBoxTitle}
-          disabled={isLocked}
-          keepControlsVisible={isWide && isBusy}
-          hasError={isInsufficient}
-          value={typedAmount}
-          onChange={onChangeAmount}
-          onBlur={onBlurAmount}
-          tokenSelectorTriggerProps={{
-            selectedTokenImageUri: payToken.token.logoURI,
-            selectedTokenSymbol: payToken.token.symbol,
-            selectedNetworkImageUri: network?.logoURI,
-            disabled: isLocked,
-            showDisabledChevron: isWide && isBusy,
-            onPress: onOpenPayWith,
-            ...buildKeyboardPressProps(
-              isLocked
-                ? undefined
-                : (onOpenPayWithFromKeyboard ?? onOpenPayWith),
-            ),
-            ...payWithTrigger,
-          }}
-          balanceProps={{
-            value: payToken.amount,
-            onPress: isLocked || !canUseMax ? undefined : handleMax,
-          }}
-          inputProps={{ placeholder: '0', autoFocus: !isLocked }}
-          valueProps={{
-            value: payFiat,
-            // "$0.00" before an amount, as on the Swap page
-            currency: currencyInfo.symbol,
-          }}
-          enableMaxAmount={canUseMax}
-          onSelectPercentageStage={handleSelectPercentage}
-          bottomContent={amountBoxBottom}
-          boxTestID={amountBoxTestID}
-          onRefreshBalance={onRefreshBalance}
-        />
+        {amountKeypad.renderAmountBox(
+          <StakingAmountInput
+            // What is paid: the deposit is the line under it (12-10)
+            title={payBoxTitle}
+            disabled={isLocked}
+            keepControlsVisible={isWide && isBusy}
+            hasError={isInsufficient}
+            value={typedAmount}
+            onChange={onChangeAmount}
+            onBlur={onBlurAmount}
+            tokenSelectorTriggerProps={{
+              selectedTokenImageUri: payToken.token.logoURI,
+              selectedTokenSymbol: payToken.token.symbol,
+              selectedNetworkImageUri: network?.logoURI,
+              disabled: isLocked,
+              showDisabledChevron: isWide && isBusy,
+              onPress: onOpenPayWith,
+              ...buildKeyboardPressProps(
+                isLocked
+                  ? undefined
+                  : (onOpenPayWithFromKeyboard ?? onOpenPayWith),
+              ),
+              ...payWithTrigger,
+            }}
+            balanceProps={{
+              value: payToken.amount,
+              onPress: isLocked || !canUseMax ? undefined : handleMax,
+            }}
+            inputProps={{ placeholder: '0', autoFocus: !isLocked }}
+            valueProps={{
+              value: payFiat,
+              // "$0.00" before an amount, as on the Swap page
+              currency: currencyInfo.symbol,
+            }}
+            enableMaxAmount={canUseMax}
+            onSelectPercentageStage={handleSelectPercentage}
+            bottomContent={amountBoxBottom}
+            boxTestID={amountBoxTestID}
+            onRefreshBalance={onRefreshBalance}
+            {...amountKeypad.inputProps}
+          />,
+        )}
         {listsOffersInline ? null : amountLines}
       </YStack>
       {/* The protocol stays under the amount; what typing brings up goes
@@ -3185,14 +3205,8 @@ export function EarnRouterSwapDepositForm({
         }
         confirmText={confirmText}
         confirmButtonProps={confirmButtonProps}
-        keyboardStage={
-          <PercentageStageOnKeyboard
-            onSelectPercentageStage={
-              isLocked ? undefined : handleSelectPercentage
-            }
-            reserveSpaceUntilKeyboardShown={!isLocked}
-          />
-        }
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
       />
       {isCompact && summary && !(isPhoneSheet && isKeyboardShown) ? (
         <EarnFormSummaryPart part="details">{summary}</EarnFormSummaryPart>

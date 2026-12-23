@@ -13,6 +13,7 @@ export type {
   IAmountKeypadActivation,
   IAmountKeypadSize,
 } from './AmountKeypadKey.types';
+export { AmountKeypadCover } from './AmountKeypadCover';
 export {
   AMOUNT_KEYPAD_SLOT_ROOM,
   AmountKeypadPanel,

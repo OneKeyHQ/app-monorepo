@@ -14,12 +14,6 @@ import { Keyboard } from 'react-native';
 
 import { Stack, YStack } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
-import {
-  AmountKeypad,
-  AmountKeypadPanel,
-  AmountKeypadShortcut,
-} from '@onekeyhq/kit/src/components/AmountKeypad';
-import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import {
   EarnFeeShortReason,
@@ -57,7 +51,6 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { BorrowTestIDs } from '../../../testIDs';
@@ -77,7 +70,6 @@ const ACTION_LABEL_MAP: Record<IBorrowActionType, ETranslations> = {
 export function ActionFooter({
   isInModalContext: isInModalContextProp,
   beforeFooter,
-  isAmountFocused,
   ownerCapability,
   autoSubmitKey,
   autoSubmitAmount,
@@ -88,7 +80,8 @@ export function ActionFooter({
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
   const isCompact = useContext(EarnFormCompactContext);
-  const { state, actions, actionResult, approval } = useManagePositionContext();
+  const { state, actions, actionResult, approval, amountKeypad } =
+    useManagePositionContext();
   const {
     action,
     actionLabel: actionLabelProp,
@@ -99,10 +92,6 @@ export function ActionFooter({
     isAmountInvalid,
     isInModalContext: isInModalContextState,
     isEarnForm,
-    balance,
-    decimals,
-    tokenSelectorTriggerProps,
-    keypadRaised = false,
   } = state;
 
   const {
@@ -115,14 +104,7 @@ export function ActionFooter({
     transactionConfirmationLoading,
   } = actionResult;
 
-  const {
-    onSubmit,
-    onSelectPercentageStage,
-    setSubmitting,
-    onChangeAmountValue,
-    onMax,
-    onAmountReject,
-  } = actions;
+  const { onSubmit, setSubmitting } = actions;
   const {
     approving,
     isFormInteractionLocked,
@@ -359,11 +341,11 @@ export function ActionFooter({
     return showLiquidationRiskDialog(intl);
   }, [action, intl, riskOfLiquidationAlert]);
 
-  const blurAmount = state.amountInputEditor?.blur;
+  const { blurAmount } = amountKeypad;
   // Handle submit with liquidation risk check for borrow
   const handleSubmit = useCallback(async () => {
     try {
-      blurAmount?.();
+      blurAmount();
       Keyboard.dismiss();
 
       const confirmed = await confirmBorrowLiquidationRisk();
@@ -396,7 +378,7 @@ export function ActionFooter({
       return;
     }
     if (shouldApprove) {
-      blurAmount?.();
+      blurAmount();
       Keyboard.dismiss();
       const confirmed = await confirmBorrowLiquidationRisk();
       if (!confirmed) {
@@ -622,56 +604,6 @@ export function ActionFooter({
         disabled: isButtonDisabled || isFeeShort,
       };
 
-  // The in-app keypad in the modal's footer on native (the amount box drops
-  // its system keyboard to match, AmountInputSection), up only while the
-  // amount holds the focus, as Swap's: the rows under the amount stay in view
-  // until it's tapped (OK-69465). Down, the slot holds the button; up, the
-  // quick amounts until there's an amount, then the button in their place.
-  // 100% is Max, as the balance's tap. A way on the button doesn't act on
-  // the amount, so it takes the slot from the start
-  const isInAppKeypad = platformEnv.isNative && !isActionInline;
-  const amountInputDisabled = isDisabled || isFormInteractionLocked;
-  const keypadTokenSymbol = tokenSelectorTriggerProps?.selectedTokenSymbol;
-  const keypadZone = isInAppKeypad
-    ? (actionButton: ReactNode) => (
-        <AmountKeypadPanel
-          showAction={
-            !keypadRaised || Number(amountValue) > 0 || Boolean(waysButton)
-          }
-          keysLowered={!keypadRaised}
-          action={actionButton}
-          shortcuts={[25, 50, 100].map((stage) => (
-            <AmountKeypadShortcut
-              key={stage}
-              testID={`borrow-amount-shortcut-${stage}`}
-              disabled={
-                amountInputDisabled || submitting || !(Number(balance) > 0)
-              }
-              onPress={() =>
-                stage === 100 ? onMax() : onSelectPercentageStage(stage)
-              }
-            >
-              {`${stage}%`}
-            </AmountKeypadShortcut>
-          ))}
-        >
-          <AmountKeypad
-            editor={state.amountInputEditor}
-            testID="borrow-amount-keypad"
-            value={amountValue}
-            onChange={onChangeAmountValue}
-            maxDecimals={decimals ?? 6}
-            onReject={onAmountReject}
-            // The keys stay on screen while submitting, so they stop with it
-            disabled={amountInputDisabled || submitting}
-            accessibilityAnnouncement={`${amountValue || '0'} ${
-              keypadTokenSymbol ?? ''
-            }`}
-          />
-        </AmountKeypadPanel>
-      )
-    : undefined;
-
   return (
     <>
       {beforeFooter ?? state.beforeFooter}
@@ -697,21 +629,8 @@ export function ActionFooter({
         progress={waysProgress}
         confirmText={confirmText}
         confirmButtonProps={confirmButtonProps}
-        keypadZone={keypadZone}
-        keyboardStage={
-          isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
-            <PercentageStageOnKeyboard
-              isAmountFocused={
-                Boolean(isAmountFocused) &&
-                !isDisabled &&
-                !isFormInteractionLocked
-              }
-              onSelectPercentageStage={
-                isFormInteractionLocked ? undefined : onSelectPercentageStage
-              }
-            />
-          )
-        }
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
       />
     </>
   );
