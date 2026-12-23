@@ -532,8 +532,29 @@ it.each([
     expect(result.current).toMatchObject(rejected);
 
     act(() => {
+      store.set(swapSelectedFromTokenBalanceAtom(), '10000');
+      store.set(swapToTokenAmountAtom(), { value: '2', isInput: false });
       store.set(swapShouldRefreshQuoteAtom(), false);
-      store.set(swapQuoteListAtom(), [{ ...quote, fromAmount: '1000000' }]);
+      store.set(swapQuoteListAtom(), [
+        {
+          ...quote,
+          fromAmount: side === 'min' ? '1' : '31',
+          toAmount: '2',
+        },
+      ]);
+      store.set(swapQuoteEventCompletedAtom(), false);
+      store.set(swapQuoteEventTotalCountAtom(), {
+        eventId: 'round',
+        count: 2,
+      });
+    });
+    expect(result.current).toMatchObject({
+      disabled: true,
+      isQuoteActionLoading: true,
+    });
+
+    act(() => {
+      store.set(swapQuoteEventCompletedAtom(), true);
       store.set(swapQuoteEventTotalCountAtom(), {
         eventId: 'round',
         count: 2,

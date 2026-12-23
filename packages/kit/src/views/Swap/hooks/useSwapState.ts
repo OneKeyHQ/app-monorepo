@@ -654,13 +654,36 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     shouldRefreshQuote,
     quoteRequestMatchesCurrentInput,
   });
+  // A limit-only response can omit fromAmount. Use the settled request to
+  // identify the input instead of offering a refresh for the missing amount.
+  const provenQuoteLimitError =
+    isSwapOrBridgeQuote &&
+    hasValidQuoteInput &&
+    !quoteResultPairNoMatch &&
+    quoteCurrentSelect?.limit &&
+    isSwapQuoteProvenForCurrentRequest({
+      quote: quoteCurrentSelect,
+      quoteEventTotalCount,
+      quoteLoading,
+      quoteEventFetching,
+      quoteActionLocked: quoteActionLock.actionLock,
+      requestMatchesCurrentInput: quoteRequestMatchesCurrentInput,
+    })
+      ? getSwapQuoteLimitError({
+          limit: quoteCurrentSelect.limit,
+          fromTokenAmount: rawFromAmount,
+          fromTokenSymbol: fromToken?.symbol,
+          fromTokenBalanceMultiplier: fromToken?.balanceMultiplier,
+        })
+      : undefined;
+  const hasUsableActionableQuote = hasActionableQuote && !provenQuoteLimitError;
   const canRefreshQuoteFromAction = shouldOfferSwapQuoteRefresh({
     hasValidQuoteInput,
     isRefreshQuote,
     isQuoteEventInterrupted:
       Boolean(quoteEventTotalCount.interrupted) &&
       quoteEventCompleted &&
-      !hasActionableQuote &&
+      !hasUsableActionableQuote &&
       quoteRequestMatchesCurrentInput,
     quoteResultNoMatch,
     quoteResultNoMatchDebounced: quoteResultNoMatchDebounce,
@@ -668,7 +691,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     quoteEventFetching,
   });
   const isQuoteReadinessLoading = shouldShowSwapQuoteActionLoading({
-    hasActionableQuote,
+    hasActionableQuote: hasUsableActionableQuote,
     isWaitingActionableQuote,
     isQuoteEventSettlingForAction,
     isWaitingAutoSlippage,
@@ -707,7 +730,8 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
   const isQuoteRequestLoading = Boolean(
     shouldShowSwapQuoteRequestLoading({
       swapType: swapTypeSwitchValue,
-      hasCurrentActionableQuote: hasActionableQuote && !quoteResultNoMatch,
+      hasCurrentActionableQuote:
+        hasUsableActionableQuote && !quoteResultNoMatch,
       hasValidInput: hasValidQuoteInput,
       isQuoteRequestStarting,
       quoteEventCompleted,
@@ -718,32 +742,14 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       quoteResultNoMatch &&
       !quoteResultNoMatchDebounce),
   );
-  // A limit-only response can omit fromAmount. Use the settled request to
-  // identify the input instead of offering a refresh for the missing amount.
   const quoteLimitError =
-    isSwapOrBridgeQuote &&
-    hasValidQuoteInput &&
-    !quoteResultPairNoMatch &&
-    quoteCurrentSelect?.limit &&
+    provenQuoteLimitError &&
     shouldShowSwapQuoteLimitWarning({
       quoteEventInterrupted: quoteEventTotalCount.interrupted,
       quoteEventCompleted,
       quoteEventFetching,
-    }) &&
-    isSwapQuoteProvenForCurrentRequest({
-      quote: quoteCurrentSelect,
-      quoteEventTotalCount,
-      quoteLoading,
-      quoteEventFetching,
-      quoteActionLocked: quoteActionLock.actionLock,
-      requestMatchesCurrentInput: quoteRequestMatchesCurrentInput,
     })
-      ? getSwapQuoteLimitError({
-          limit: quoteCurrentSelect.limit,
-          fromTokenAmount: rawFromAmount,
-          fromTokenSymbol: fromToken?.symbol,
-          fromTokenBalanceMultiplier: fromToken?.balanceMultiplier,
-        })
+      ? provenQuoteLimitError
       : undefined;
   const isQuoteActionLoading = Boolean(
     hasXmrQuoteAddresses &&
