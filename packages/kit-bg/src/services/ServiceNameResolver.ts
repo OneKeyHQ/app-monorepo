@@ -8,6 +8,8 @@ import type {
   IResolveNameResp,
 } from '@onekeyhq/shared/types/name';
 
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
+
 import ServiceBase from './ServiceBase';
 
 @backgroundClass()
@@ -21,6 +23,10 @@ class ServiceNameResolver extends ServiceBase {
     name,
     networkId,
   }: IResolveNameParams): Promise<IResolveNameResp | undefined | null> {
+    // Not looked up either: text that the batch address check answers locally.
+    if (isWalletSecretSearchInput(name)) {
+      return undefined;
+    }
     const client = await this.getClient(EServiceEndpointEnum.Wallet);
     try {
       const resp = await client.get<{
