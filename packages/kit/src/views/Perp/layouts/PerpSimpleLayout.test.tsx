@@ -3,7 +3,9 @@
 import {
   Children,
   forwardRef,
+  isValidElement,
   startTransition,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -196,7 +198,7 @@ const TestMarketPager = forwardRef<
     testID: string;
     onPageSelected: (event: { nativeEvent: { position: number } }) => void;
     onPageScrollStateChanged: (event: {
-      nativeEvent: { pageScrollState: 'dragging' };
+      nativeEvent: { pageScrollState: 'dragging' | 'idle' };
     }) => void;
   }>
 >(
@@ -217,6 +219,29 @@ const TestMarketPager = forwardRef<
     ref,
   ) => {
     const [selected, setSelected] = useState(initialPage);
+    // iOS can receive a page command before rebuilding its native slots.
+    const mountedPages = useRef(Children.count(children));
+    const receivedCommand = useRef(false);
+    useLayoutEffect(() => {
+      if (platformEnv.isNativeIOS && !receivedCommand.current)
+        setSelected(initialPage);
+    }, [initialPage]);
+    useEffect(() => {
+      const count = Children.count(children);
+      if (!platformEnv.isNativeIOS || count <= mountedPages.current) {
+        mountedPages.current = count;
+        return;
+      }
+      // Native insertion can finish after the controller's next frame.
+      const frame = requestAnimationFrame(() => {
+        mountedPages.current = count;
+        Children.forEach(children, (child) => {
+          if (isValidElement<IMeasuredSlot>(child))
+            child.props.onLayout?.(layoutEvent());
+        });
+      });
+      return () => cancelAnimationFrame(frame);
+    }, [children]);
     useLayoutEffect(() => {
       if (!platformEnv.isNative) return;
       const slots = [
@@ -229,6 +254,8 @@ const TestMarketPager = forwardRef<
     }, [header, onLayout, stickyHeader]);
     useImperativeHandle(ref, () => ({
       setPageWithoutAnimation(index) {
+        if (platformEnv.isNativeIOS && index >= mountedPages.current) return;
+        receivedCommand.current = true;
         setSelected(index);
         onPageSelected({ nativeEvent: { position: index } });
       },
@@ -244,6 +271,14 @@ const TestMarketPager = forwardRef<
             nativeEvent: { pageScrollState: 'dragging' },
           })
         }
+        // A swipe settles on the first page, then the late slot rebuild keeps
+        // whatever initialPage has already put on screen.
+        onTouchEnd={() => {
+          onPageSelected({ nativeEvent: { position: 0 } });
+          onPageScrollStateChanged({
+            nativeEvent: { pageScrollState: 'idle' },
+          });
+        }}
       >
         {header}
         {stickyHeader}
@@ -1522,6 +1557,89 @@ it('previews the latest partial quote on the neighboring page when a swipe begin
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }
 });
+
+it.each(['never', 'before', 'before and after'])(
+  'keeps All visible when iOS inserts Hot and New (tapped All again: %s)',
+  (tapped) => {
+    jest.useFakeTimers();
+    const ios = jest.replaceProperty(platformEnv, 'isNativeIOS', true);
+    mockMarketList(['BTC', 'ETH']);
+    tabs = null;
+    try {
+      const view = render(<PerpSimpleLayout />);
+      const active = () => within(view.getByRole('tabpanel'));
+      expect(active().getByText('BTC')).toBeTruthy();
+      const pager = view.getByTestId('perps-simple-market-pager');
+      const tapAll = () => fireEvent.click(view.getByTestId('category-perps'));
+      if (tapped !== 'never') tapAll();
+      tabs = [
+        { tabId: 'hot', name: 'Hot', tokens: ['ETH'] },
+        { tabId: 'newList', name: 'New', tokens: ['ETH'] },
+      ];
+      view.rerender(<PerpSimpleLayout />);
+      if (tapped === 'before and after') tapAll();
+      // Only a pager that already took a command has to wait for the new slots.
+      if (tapped !== 'never') {
+        act(() => {
+          jest.advanceTimersByTime(16);
+        });
+      }
+      expect(
+        active().getByTestId('perps-simple-market-list-perps'),
+      ).toBeTruthy();
+      expect(view.getByTestId('perps-simple-market-pager')).toBe(pager);
+      fireEvent.click(view.getByText('Hot'));
+      act(() => {
+        jest.advanceTimersByTime(16);
+      });
+      expect(active().getByTestId('perps-simple-market-list-hot')).toBeTruthy();
+      tabs = [{ ...tabs[0], tokens: ['BTC'] }, tabs[1]];
+      view.rerender(<PerpSimpleLayout />);
+      expect(active().getByText('BTC')).toBeTruthy();
+      expect(view.getByTestId('perps-simple-market-pager')).toBe(pager);
+    } finally {
+      tabs = [];
+      ios.restore();
+      jest.useRealTimers();
+      usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+    }
+  },
+);
+
+it.each([
+  ['favorites', false],
+  ['hot', true],
+])(
+  'shows %s when iOS inserts categories during a swipe (tapped Hot: %s)',
+  (expected, tapHot) => {
+    jest.useFakeTimers();
+    const ios = jest.replaceProperty(platformEnv, 'isNativeIOS', true);
+    mockMarketList(['BTC', 'ETH']);
+    tabs = null;
+    try {
+      const view = render(<PerpSimpleLayout />);
+      const pager = view.getByTestId('perps-simple-market-pager');
+      tabs = [{ tabId: 'hot', name: 'Hot', tokens: ['ETH'] }];
+      view.rerender(<PerpSimpleLayout />);
+      fireEvent.touchStart(pager);
+      act(() => {
+        jest.advanceTimersByTime(16);
+      });
+      if (tapHot) fireEvent.click(view.getByText('Hot'));
+      fireEvent.touchEnd(pager);
+      expect(
+        within(view.getByRole('tabpanel')).getByTestId(
+          `perps-simple-market-list-${expected}`,
+        ),
+      ).toBeTruthy();
+    } finally {
+      tabs = [];
+      ios.restore();
+      jest.useRealTimers();
+      usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+    }
+  },
+);
 
 it('indicates pending categories on a new profile and allows selection when resolved', () => {
   mockMarketList(['BTC', 'xyz:NVDA']);

@@ -225,6 +225,20 @@ export function SimpleMarketList({
     () => categories.map(({ id }) => ({ key: id, name: id })),
     [categories],
   );
+  const pageOrder = platformEnv.isNativeIOS
+    ? JSON.stringify(pages.map((page) => page.key))
+    : undefined;
+  const pageCount = useRef(pages.length);
+  const isSwiping = useRef(false);
+  const pendingSync = useRef<
+    { key: string; order?: string; frame?: number } | undefined
+  >(undefined);
+  const cancelPageSync = useCallback(() => {
+    const frame = pendingSync.current?.frame;
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    pendingSync.current = undefined;
+  }, []);
+  useEffect(() => cancelPageSync, [cancelPageSync]);
   // Tap commands switch immediately; swipe progress still follows the native
   // pager. The controller preserves identity when server categories change.
   const controller = useAppPagerController({
@@ -234,13 +248,47 @@ export function SimpleMarketList({
     animationEnabled: false,
     removedPageFallback: { tabName: 'perps' },
     onSelectionChange: ({ tabName }) => onCategoryChange(tabName),
+    onBeforeCommand: (index, _, reason) => {
+      if (!platformEnv.isNativeIOS) return;
+      if (reason === 'command') {
+        // iOS may drop this tap too, so the pending resend must follow it
+        // instead of a swipe that is still settling.
+        isSwiping.current = false;
+        if (pendingSync.current) pendingSync.current.key = pages[index].key;
+        return;
+      }
+      cancelPageSync();
+      if (reason !== 'reconcile') return;
+      const addedPages = pages.length > pageCount.current;
+      pageCount.current = pages.length;
+      if (!pagerRef.current) return;
+      // iOS drops commands for unmounted slots, and a reorder may emit no layout.
+      pendingSync.current = {
+        key: pages[index].key,
+        order: pageOrder,
+        frame: addedPages ? undefined : requestAnimationFrame(syncAfterLayout),
+      };
+    },
   });
   const { jumpToTab, indexDecimal } = controller;
-  // Tabs may reorder before mount. iOS can reapply a changed initialPage
-  // after mount, so leave subsequent navigation to the controller.
-  const initialPage = useRef<number | undefined>(undefined);
-  if (hasShownHome && initialPage.current === undefined) {
-    initialPage.current = controller.selectedIndex;
+  // iOS keeps its numeric page when slots change, so update this with the slot
+  // order, but keep it stable across taps and swipes.
+  const initialPage = useRef<{ order?: string; index: number } | undefined>(
+    undefined,
+  );
+  if (
+    hasShownHome &&
+    (!initialPage.current || initialPage.current.order !== pageOrder)
+  ) {
+    initialPage.current = { order: pageOrder, index: controller.selectedIndex };
+  }
+  function syncAfterLayout() {
+    const pending = pendingSync.current;
+    if (!pending || pending.order !== pageOrder || isSwiping.current) return;
+    cancelPageSync();
+    controller.syncCurrentPage(
+      pages.findIndex((page) => page.key === pending.key),
+    );
   }
   // Native colors track the gesture on the UI thread, even while market data
   // is updating on the JS thread. Web supplies progress from its DOM pager.
@@ -275,7 +323,7 @@ export function SimpleMarketList({
       importantForAccessibility={
         isPagerVisible ? 'auto' : 'no-hide-descendants'
       }
-      initialPage={initialPage.current}
+      initialPage={initialPage.current?.index}
       scrollEnabled={!platformEnv.isNative || isLayoutReady}
       onLayout={({ nativeEvent }) => {
         if (nativeEvent.layout.width > 0 && nativeEvent.layout.height > 0) {
@@ -357,11 +405,18 @@ export function SimpleMarketList({
           : handlePageScroll
       }
       onPageSelected={({ nativeEvent }) => {
-        if (categories[nativeEvent.position]) {
+        const category = categories[nativeEvent.position];
+        if (category) {
+          if (pendingSync.current && isSwiping.current) {
+            pendingSync.current.key = category.id;
+          }
           controller.selectIndex(nativeEvent.position);
         }
       }}
       onPageScrollStateChanged={({ nativeEvent }) => {
+        isSwiping.current = nativeEvent.pageScrollState !== 'idle';
+        // iOS rebuilds slots only after a swipe, so resend its page then.
+        syncAfterLayout();
         if (nativeEvent.pageScrollState === 'dragging') {
           // Refresh the neighboring snapshots in case quotes arrived after mount.
           setSwipeRevision((revision) => revision + 1);
@@ -369,7 +424,12 @@ export function SimpleMarketList({
       }}
     >
       {categories.map((category, index) => (
-        <View key={category.id} collapsable={false} style={LIST_STYLE}>
+        <View
+          key={category.id}
+          collapsable={false}
+          style={LIST_STYLE}
+          onLayout={platformEnv.isNativeIOS ? syncAfterLayout : undefined}
+        >
           <SimpleMarketPage
             favorites={favorites}
             category={category}
