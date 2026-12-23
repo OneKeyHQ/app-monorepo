@@ -333,6 +333,22 @@ describe('TWAP open orders', () => {
     },
   );
 
+  it('treats a filled part as fill evidence before aggregate fill fields arrive', () => {
+    const state = resolveTwapEffectiveOrderState(order);
+    state.parts[0].status = ESwapTwapPartStatus.FILLED;
+    render(
+      <TwapOrderList
+        type="open"
+        orders={[{ ...order, lastState: state }]}
+        loading={false}
+        onOrderPress={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('Sold – of 0.004 WETH')).toBeTruthy();
+    expect(screen.getByText('–')).toBeTruthy();
+    expect(screen.getByText('0%')).toBeTruthy();
+  });
+
   it('drops untrusted external token logo URLs in order rows', () => {
     const item = {
       ...order,

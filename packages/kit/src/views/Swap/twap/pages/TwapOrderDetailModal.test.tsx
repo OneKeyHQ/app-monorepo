@@ -851,22 +851,47 @@ describe('TWAP order details', () => {
       filledParts: 2,
       executedSellAmount: '0',
       executedBuyAmount: '0',
+      firstPart: undefined,
     },
     {
       name: 'received amount arrived before filled parts and sold amount',
       filledParts: 0,
       executedSellAmount: '0',
       executedBuyAmount: '2160000000000000',
+      firstPart: undefined,
     },
     {
       name: 'sold amount is invalid after a fill',
       filledParts: 1,
       executedSellAmount: '2e15',
       executedBuyAmount: '2160000000000000',
+      firstPart: undefined,
+    },
+    {
+      name: 'a part is marked filled while aggregate fill fields are omitted',
+      filledParts: 0,
+      executedSellAmount: '0',
+      executedBuyAmount: '0',
+      firstPart: { status: ESwapTwapPartStatus.FILLED },
+    },
+    {
+      name: 'a part reports an executed amount while aggregate fill fields are omitted',
+      filledParts: 0,
+      executedSellAmount: '0',
+      executedBuyAmount: '0',
+      firstPart: {
+        status: ESwapTwapPartStatus.OPEN,
+        executedBuyAmount: '2160000000000000',
+      },
     },
   ])(
     'keeps the unsold amount unknown in the cancellation preview when $name, then updates once the sell amount arrives',
-    async ({ filledParts, executedSellAmount, executedBuyAmount }) => {
+    async ({
+      filledParts,
+      executedSellAmount,
+      executedBuyAmount,
+      firstPart,
+    }) => {
       const order = {
         ...mockOrder,
         fromToken: { ...mockOrder.fromToken, symbol: 'USDC' },
@@ -882,7 +907,11 @@ describe('TWAP order details', () => {
           filledParts,
           executedSellAmount,
           executedBuyAmount,
-          parts: [],
+          parts: firstPart
+            ? state.parts.map((part, index) =>
+                index === 0 ? { ...part, ...firstPart } : part,
+              )
+            : [],
         },
       };
       mockInitialOrder = mockSnapshot;

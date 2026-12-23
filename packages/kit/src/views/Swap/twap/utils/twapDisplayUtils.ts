@@ -505,6 +505,10 @@ export function isTwapOrderAtomAmount(atoms: unknown): atoms is string {
   return typeof atoms === 'string' && /^\d+$/.test(atoms);
 }
 
+function hasPositiveTwapAtomAmount(atoms: unknown) {
+  return isTwapOrderAtomAmount(atoms) && /[1-9]/.test(atoms);
+}
+
 export function formatTwapOrderAmount(
   atoms: string,
   decimals: number,
@@ -523,7 +527,12 @@ export function getTwapKnownFillAmounts(
   state: Pick<
     ISwapTwapOrderState,
     'filledParts' | 'executedSellAmount' | 'executedBuyAmount'
-  >,
+  > & {
+    parts?: Pick<
+      ISwapTwapOrderPart,
+      'status' | 'executedSellAmount' | 'executedBuyAmount'
+    >[];
+  },
   compact = false,
 ) {
   const sold = formatTwapOrderAmount(
@@ -538,12 +547,20 @@ export function getTwapKnownFillAmounts(
   );
   const knownSold = sold === '0' ? undefined : sold;
   const knownReceived = received === '0' ? undefined : received;
+  const hasFilledPart =
+    state.parts?.some(
+      (part) =>
+        part.status === ESwapTwapPartStatus.FILLED ||
+        hasPositiveTwapAtomAmount(part.executedSellAmount) ||
+        hasPositiveTwapAtomAmount(part.executedBuyAmount),
+    ) ?? false;
   return {
     sold,
     received,
     knownSold,
     knownReceived,
-    hasFill: state.filledParts > 0 || !!knownSold || !!knownReceived,
+    hasFill:
+      state.filledParts > 0 || !!knownSold || !!knownReceived || hasFilledPart,
   };
 }
 
