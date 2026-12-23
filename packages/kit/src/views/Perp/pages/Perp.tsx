@@ -147,6 +147,8 @@ function PerpAnalyticsTracker() {
     }
     return () => {
       firedRef.current = false;
+      // The next visit has a source of its own, which its events wait for.
+      setPageSession(undefined);
       resetPerpsRecallImpressions();
     };
   }, []);

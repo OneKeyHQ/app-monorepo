@@ -424,6 +424,15 @@ describe('a pair of the simple mode on a phone', () => {
     await settle();
     expect(getShown()).toEqual(PERPS_TAB);
   });
+
+  it('stays on the tab they tap while the simple mode is left', async () => {
+    tapBottomBar(ETabRoutes.Market);
+    await openPair('ETH');
+    act(() => exitPerpPairModal(pair.popStack));
+    tapBottomBar(ETabRoutes.Home);
+    await settle();
+    expect(getShown()).toEqual(HOME_TAB);
+  });
 });
 
 describe('the Perps tab comes up first, as before', () => {

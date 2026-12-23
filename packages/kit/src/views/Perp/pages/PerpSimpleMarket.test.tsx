@@ -968,8 +968,8 @@ it.each([
       expect(navigation.popToTop.mock.calls).toHaveLength(
         exit === 'popToTop' ? 1 : 0,
       );
-      expect(switchTabAsync.mock.calls).toEqual(
-        exit === 'switchTabAsync' ? [[ETabRoutes.Perp]] : [],
+      expect(switchTabAsync.mock.calls.map(([to]: ETabRoutes[]) => to)).toEqual(
+        exit === 'switchTabAsync' ? [ETabRoutes.Perp] : [],
       );
     } finally {
       marketSettings.mobileTradingMode = 'simple';

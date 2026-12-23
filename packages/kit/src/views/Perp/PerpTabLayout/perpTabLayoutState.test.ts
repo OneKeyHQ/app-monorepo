@@ -216,7 +216,11 @@ describe('a pair over the tab the user is on', () => {
     };
     exitPerpPairModal(popStack);
     expect(mockCalls).toEqual([
-      ['switchTabAsync', ETabRoutes.Perp],
+      [
+        'switchTabAsync',
+        ETabRoutes.Perp,
+        { shouldContinue: expect.any(Function) as unknown },
+      ],
       ['popStack'],
     ]);
   });

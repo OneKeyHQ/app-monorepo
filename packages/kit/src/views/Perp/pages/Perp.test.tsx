@@ -157,18 +157,23 @@ it.each([
   expect(perpPageView).not.toHaveBeenCalled();
   expect(refreshConfig).not.toHaveBeenCalled();
 
-  setPerpPageEnterSource(EPerpPageEnterSource.UniversalSearch);
+  const first = { source: EPerpPageEnterSource.UniversalSearch };
+  setPerpPageEnterSource(first.source);
   update(inUse);
-  const source = EPerpPageEnterSource.UniversalSearch;
-  expect(perpPageView.mock.calls).toEqual([[{ source, walletType: 'hd' }]]);
-  expect(perpAccountStatus.mock.calls).toEqual([[{ source }]]);
+  const { calls: pageViews } = perpPageView.mock;
+  expect(pageViews).toEqual([[{ ...first, walletType: 'hd' }]]);
+  expect(perpAccountStatus.mock.calls).toEqual([[first]]);
   // Whether the region allows Perps is asked again with every visit.
   expect(refreshConfig).toHaveBeenCalledTimes(1);
 
   update(AWAY);
   expect(perpPageView).toHaveBeenCalledTimes(1);
+  // The account is known by now, so its status is sent at once.
+  const second = { source: EPerpPageEnterSource.MarketBanner };
+  setPerpPageEnterSource(second.source);
   update(inUse);
-  expect(perpPageView).toHaveBeenCalledTimes(2);
+  expect(pageViews.slice(1)).toEqual([[{ ...second, walletType: 'hd' }]]);
+  expect(perpAccountStatus.mock.calls).toEqual([[first], [second]]);
   expect(refreshConfig).toHaveBeenCalledTimes(2);
 });
 

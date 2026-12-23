@@ -124,10 +124,14 @@ export function mountPerpTab() {
   });
 }
 
-// Whoever leaves the simple mode in a pair goes on in the Perps tab.
+// Whoever leaves the simple mode in a pair goes on in the Perps tab, unless they
+// tap another tab while the pair closes.
 export function exitPerpPairModal(popStack: () => void) {
   if (getIsPerpPairOverOtherTab()) {
-    void switchTabAsync(ETabRoutes.Perp);
+    const tabIndex = getTabs()?.index;
+    void switchTabAsync(ETabRoutes.Perp, {
+      shouldContinue: () => getTabs()?.index === tabIndex,
+    });
   } else {
     popStack();
   }
