@@ -1134,6 +1134,10 @@ class ServiceReferralCode extends ServiceBase {
       inviteCode,
     });
     const message = response.data.data.message;
+    // No wallet can sign anything but a string as the bind text.
+    if (typeof message !== 'string') {
+      throw new OneKeyLocalError('Invalid referral bind message');
+    }
     return message;
   }
 

@@ -31,7 +31,7 @@ export function getReferralBindMessageMismatch({
   address: string;
   referralCode: string;
 }): IReferralBindMessageMismatch | undefined {
-  // The type comes from the service unchecked. Only a string is signed as text.
+  // Only a string is signed as the text it reads as.
   if (typeof message !== 'string') {
     return 'format';
   }

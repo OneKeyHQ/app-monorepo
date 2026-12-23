@@ -1449,6 +1449,36 @@ describe('ServiceReferralCode.getBoundEvmReferralCodeWalletInfo', () => {
   });
 });
 
+describe('ServiceReferralCode.getBoundReferralCodeUnsignedMessage', () => {
+  async function fetchMessage(message: unknown) {
+    const { service } = createService();
+    const post = jest.fn(async () => ({ data: { data: { message } } }));
+    jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
+    return service.getBoundReferralCodeUnsignedMessage({
+      address: '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf',
+      networkId: 'evm--1',
+      inviteCode: 'VIP999',
+    });
+  }
+
+  it('returns the message of the service', async () => {
+    await expect(fetchMessage('0a4f6e65')).resolves.toBe('0a4f6e65');
+  });
+
+  it.each([
+    ['a list', ['0a4f6e65']],
+    ['an object', { text: '0a4f6e65' }],
+    ['a number', 5],
+    ['a boolean', true],
+    ['null', null],
+    ['nothing', undefined],
+  ])('rejects %s instead of a message', async (_name, message) => {
+    await expect(fetchMessage(message)).rejects.toThrow(
+      'Invalid referral bind message',
+    );
+  });
+});
+
 describe('ServiceReferralCode.autoSignBoundReferralCodeMessageByHDWallet', () => {
   const accountId = "hd-1--m/44'/60'/0'/0/0";
   const code = 'R7EKUT';
