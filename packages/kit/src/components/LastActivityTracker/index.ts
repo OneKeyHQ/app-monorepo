@@ -1,8 +1,9 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { AppState } from 'react-native';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useHandleAppStateActive } from '@onekeyhq/kit/src/hooks/useHandleAppStateActive';
 import { useInterval } from '@onekeyhq/kit/src/hooks/useInterval';
 import {
   usePasswordAtom,
@@ -19,6 +20,7 @@ import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import {
   prefetchInstallInviteCode,
   reportInstallAttribution,
+  retryPendingInstallAttribution,
 } from './installAttribution';
 
 const LAST_ACTIVITY_TRACKER_START_DELAY_MS = platformEnv.isWeb ? 3000 : 0;
@@ -30,6 +32,7 @@ const LastActivityTracker = () => {
   const [{ enableSystemIdleLock, appLockDuration }] = usePasswordPersistAtom();
   const [{ unLock }] = usePasswordAtom();
   const [supportSystemIdle] = useSystemIdleLockSupport();
+  const analyticsReadyRef = useRef(false);
 
   useEffect(() => {
     // Not behind the analytics bootstrap below: a fresh install's invite code
@@ -53,6 +56,7 @@ const LastActivityTracker = () => {
         enableAnalyticsInDev:
           devSettings.enabled && devSettings.settings?.enableAnalyticsRequest,
       });
+      analyticsReadyRef.current = true;
       void reportInstallAttribution().catch((error) => {
         console.warn(
           '[InstallAttribution] Attribution report failed',
@@ -94,6 +98,29 @@ const LastActivityTracker = () => {
     });
     return () => clearTimeout(timer);
   }, []);
+
+  const handleAppActiveForInstallAttribution = useCallback(() => {
+    if (!analyticsReadyRef.current) {
+      return;
+    }
+    void retryPendingInstallAttribution().catch((error) => {
+      defaultLogger.app.install.warnInstallAttribution(
+        '[InstallAttribution] Pending attribution retry failed',
+        error instanceof Error ? error.message : 'unknown_error',
+      );
+    });
+  }, []);
+  const desktopActiveHandlers = useMemo(
+    () =>
+      platformEnv.isDesktop
+        ? { onActiveFromBlur: handleAppActiveForInstallAttribution }
+        : undefined,
+    [handleAppActiveForInstallAttribution],
+  );
+  useHandleAppStateActive(
+    handleAppActiveForInstallAttribution,
+    desktopActiveHandlers,
+  );
 
   const refresh = useCallback(() => {
     if (AppState.currentState === 'active') {
