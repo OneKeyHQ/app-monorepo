@@ -29,7 +29,7 @@ const SLOT_HEIGHT = 90;
 // The keys reach 16pt into the slot's empty bottom padding: with their 4pt
 // inset that leaves 8pt between the slot's 50pt row and the first key, the
 // same 8pt that separates the keys
-const KEYS_PULL_UP = -16;
+export const KEYS_PULL_UP = -16;
 // Compact quick amounts are 40pt, as tall as the system keyboard's
 // percentage bar they replace on Swap, and the slot shrinks with them,
 // keeping 20pt above the row and the 8pt to the first key; the page's button
