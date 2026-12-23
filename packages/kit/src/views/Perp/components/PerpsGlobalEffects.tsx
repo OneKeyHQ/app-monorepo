@@ -104,6 +104,10 @@ import { markPerpsL2BookReceived } from '../../../states/jotai/contexts/hyperliq
 import { upsertPerpsActiveAssetCtxColdCacheEntry } from '../hooks/usePerpsActiveAssetCtxDisplay';
 import { usePrewarmPerpsTokenSelectorImages } from '../hooks/usePrewarmPerpsTokenSelectorImages';
 import {
+  getIsPerpPairOverOtherTab,
+  useIsPerpPairOverOtherTab,
+} from '../PerpTabLayout/perpTabLayoutState';
+import {
   isTradeInstrumentBackedBySubscriptionState,
   planTradeSubscriptions,
 } from '../utils/subscriptionPlanner';
@@ -135,7 +139,16 @@ function nextRouteSubscriptionStateVersion() {
 }
 
 function resolvePerpRouteFocused(isFocus: boolean) {
-  return shouldTreatPerpAsFocusedOnMount || isFocus;
+  return (
+    shouldTreatPerpAsFocusedOnMount || isFocus || getIsPerpPairOverOtherTab()
+  );
+}
+
+function usePerpRouteFocused() {
+  const [isLocked] = useAppIsLockedAtom();
+  const isPairOverOtherTab = useIsPerpPairOverOtherTab();
+  const isRouteFocused = useRouteIsFocused();
+  return isRouteFocused || (isPairOverOtherTab && !isLocked);
 }
 
 function hasTradingUniverseCache(data: { universesByDex?: unknown[][] }) {
@@ -720,7 +733,7 @@ function useHyperliquidAccountSelect() {
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
   const actions = useHyperliquidActions();
   const [accountIsAutoCreating] = useAccountIsAutoCreatingAtom();
-  const isFocused = useRouteIsFocused();
+  const isFocused = usePerpRouteFocused();
   const [indexedAccountAddressCreationState] =
     useIndexedAccountAddressCreationStateAtom();
   const perpsAccountAddressRef = useRef(activePerpsAccount?.accountAddress);
@@ -1416,7 +1429,8 @@ function useHyperliquidLocaleChangeRecovery() {
     ETabRoutes.Perp,
     (isFocus: boolean, isHiddenByModal: boolean) => {
       isFocusedRef.current =
-        resolvePerpRouteFocused(isFocus) && !isHiddenByModal;
+        getIsPerpPairOverOtherTab() ||
+        (resolvePerpRouteFocused(isFocus) && !isHiddenByModal);
       if (isFocusedRef.current && pendingRecoveryRef.current) {
         pendingRecoveryRef.current = false;
         void recoverSubscriptions();
@@ -1598,8 +1612,8 @@ function AutoPauseSubscriptions() {
 function useHyperliquidNetworkReachabilityRecovery() {
   const { isInternetReachable } = useNetworkRestore();
   const actions = useHyperliquidActions();
-  const isRouteFocused = useRouteIsFocused();
-  const isFocused = resolvePerpRouteFocused(isRouteFocused);
+  const isRouteFocused = usePerpRouteFocused();
+  const isFocused = shouldTreatPerpAsFocusedOnMount || isRouteFocused;
   const isFocusedRef = useRef(isFocused);
   const wasOfflineRef = useRef(isInternetReachable === false);
   const recoveryPromiseRef = useRef<Promise<void> | null>(null);
