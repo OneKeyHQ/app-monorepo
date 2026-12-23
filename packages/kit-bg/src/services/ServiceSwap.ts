@@ -1853,6 +1853,40 @@ export default class ServiceSwap extends ServiceBase {
           );
         params.withCheckInscription = withCheckInscription;
       }
+      if (fetchSignal?.aborted) {
+        throw new axios.CanceledError('Token detail canceled');
+      }
+      const fetchWalletTokens = (
+        walletAccountId: string,
+        expectedAccountAddress: string,
+      ) =>
+        this.backgroundApi.serviceToken.fetchTokensDetails({
+          accountId: walletAccountId,
+          networkId,
+          contractList: [contractAddress],
+          expectedAccountAddress,
+          withFrozenBalance: true,
+          withCheckInscription: params.withCheckInscription,
+        });
+      // Wallet's account-bound answer is what makes a SOL/TON or scaled token
+      // balance usable, so start it together with the Swap request rather than
+      // chaining it after `/swap/v1/token/detail` returns.
+      const walletTokensRequest =
+        !skipWalletEnrichment &&
+        requestAccountId &&
+        requestAccountAddress &&
+        contractAddress &&
+        protocol !== EProtocolOfExchange.PRIVATE_SEND &&
+        (requireFreshBalanceMultiplier ||
+          tokenRebaseUtils.supportsBalanceMultiplierLookup({
+            networkId,
+            contractAddress,
+          }) ||
+          tokenRebaseUtils.isScalingBalanceMultiplier(balanceMultiplier))
+          ? fetchWalletTokens(requestAccountId, requestAccountAddress)
+          : undefined;
+      // The Swap request can fail or abort first and leave this one unread.
+      walletTokensRequest?.catch(() => undefined);
       const { data } = await client.get<IFetchResponse<ISwapToken[]>>(
         '/swap/v1/token/detail',
         {
@@ -1929,15 +1963,8 @@ export default class ServiceSwap extends ServiceBase {
       ) {
         // Older Swap deployments may already scale balanceParsed. Use the
         // same account-bound Wallet response for the multiplier and raw balance.
-        const walletTokens =
-          await this.backgroundApi.serviceToken.fetchTokensDetails({
-            accountId: requestAccountId,
-            networkId,
-            contractList: [contractAddress],
-            expectedAccountAddress: requestAccountAddress,
-            withFrozenBalance: true,
-            withCheckInscription: params.withCheckInscription,
-          });
+        const walletTokens = await (walletTokensRequest ??
+          fetchWalletTokens(requestAccountId, requestAccountAddress));
         walletToken = walletTokens.find(matchesWalletToken);
         const balance = new BigNumber(walletToken?.balanceParsed ?? '');
         if (
