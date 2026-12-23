@@ -34,6 +34,7 @@ import { getPerpsPositionSession } from '@onekeyhq/kit/src/states/jotai/contexts
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
   createPerpsTestExchange,
@@ -206,6 +207,8 @@ const showOrderType = jest.fn(
   },
 );
 let modalPage = true;
+let tabInFront = ETabRoutes.Perp;
+const switchTabAsync = jest.fn();
 const navigation = {
   setOptions: jest.fn(),
   addListener: () => () => {},
@@ -390,6 +393,23 @@ const mocks = {
   '@onekeyhq/components': {
     useTabSceneWindow: () => ({ width: 390, height: 844 }),
     useIsModalPage: () => modalPage,
+    switchTabAsync,
+    rootNavigationRef: {
+      current: {
+        getRootState: () => ({
+          routes: [
+            {
+              name: ERootRoutes.Main,
+              state: { routes: [{ name: tabInFront }] },
+            },
+            {
+              name: ERootRoutes.Modal,
+              state: { routes: [{ state: { routes: [route] } }] },
+            },
+          ],
+        }),
+      },
+    },
     LinearGradient: Empty,
     ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' },
     ButtonPressHapticProvider: Mirror,
@@ -757,21 +777,34 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   view.rerender(<PerpSimpleOrder />);
 }
 
-it.each([false, true])(
-  'exits Easy order on a Pro switch (modal=%s)',
-  async (modal) => {
+it.each([
+  ['a page of the Perps tab', false, ETabRoutes.Perp, 'popToTop'],
+  ['a modal over the Perps tab', true, ETabRoutes.Perp, 'popStack'],
+  ['a modal over another tab', true, ETabRoutes.Home, 'switchTabAsync'],
+] as const)(
+  'goes on in the Perps tab after a Pro switch in %s',
+  async (_page, modal, tab, exit) => {
     modalPage = modal;
+    tabInFront = tab;
     const view = render(<PerpSimpleOrder />);
     try {
       mobileMode = 'pro';
       await act(async () => {
         view.rerender(<PerpSimpleOrder />);
       });
-      expect(navigation.popStack).toHaveBeenCalledTimes(modal ? 1 : 0);
-      expect(navigation.popToTop).toHaveBeenCalledTimes(modal ? 0 : 1);
+      expect(navigation.popStack.mock.calls).toHaveLength(
+        exit === 'popStack' ? 1 : 0,
+      );
+      expect(navigation.popToTop.mock.calls).toHaveLength(
+        exit === 'popToTop' ? 1 : 0,
+      );
+      expect(switchTabAsync.mock.calls).toEqual(
+        exit === 'switchTabAsync' ? [[ETabRoutes.Perp]] : [],
+      );
     } finally {
       mobileMode = 'simple';
       modalPage = true;
+      tabInFront = ETabRoutes.Perp;
       view.unmount();
       jest.clearAllMocks();
     }
@@ -881,6 +914,27 @@ it('waits for the routed market before showing the order form', async () => {
     false,
   );
   expect(sdkOrder).not.toHaveBeenCalled();
+});
+
+it('holds an order until Perps has the account that the wallet shows', async () => {
+  // Opened from the wallet right after its account was switched.
+  testStore.set(selectedWalletIdAtom, 'wallet-b');
+  const view = render(<PerpSimpleOrder />);
+  await act(async () => {});
+  const submit = () => view.getByTestId('perps-simple-submit');
+  expect(submit().hasAttribute('disabled')).toBe(true);
+  fireEvent.click(submit());
+  await act(async () => {});
+  expect(showOrderConfirmDialog).not.toHaveBeenCalled();
+  expect(sdkOrder).not.toHaveBeenCalled();
+
+  act(() =>
+    testStore.set(activeSignerAtom, {
+      accountId: 'wallet-b',
+      signingMode: 'main',
+    }),
+  );
+  expect(submit().hasAttribute('disabled')).toBe(false);
 });
 
 it.each([

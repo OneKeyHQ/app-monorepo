@@ -1,9 +1,12 @@
 import { createContext, useSyncExternalStore } from 'react';
 
+import { CommonActions } from '@react-navigation/routers';
+
 import {
   getIsInPageTwoColumn,
   resetAboveMainRoute,
   rootNavigationRef,
+  switchTabAsync,
 } from '@onekeyhq/components';
 import type { IStackNavigationOptions } from '@onekeyhq/components';
 import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
@@ -40,26 +43,32 @@ export function getPerpPairScreenOptions(): IStackNavigationOptions {
 type IRouteNode = {
   name: string;
   params?: object;
-  state?: { index?: number; routes: IRouteNode[] };
+  state?: { key?: string; index?: number; routes: IRouteNode[] };
 };
 
 function getRootRoutes(): IRouteNode[] {
   return rootNavigationRef.current?.getRootState()?.routes ?? [];
 }
 
+function getTabs() {
+  return getRootRoutes().find(({ name }) => name === ERootRoutes.Main)?.state;
+}
+
 function getIsPerpTabInFront() {
-  const tabs = getRootRoutes().find(
-    ({ name }) => name === ERootRoutes.Main,
-  )?.state;
+  const tabs = getTabs();
   return tabs?.routes[tabs.index ?? 0]?.name === ETabRoutes.Perp;
+}
+
+function getModalPages() {
+  return getRootRoutes()
+    .filter(({ name }) => name === ERootRoutes.Modal)
+    .flatMap(({ state }) => state?.routes ?? [])
+    .flatMap(({ state }) => state?.routes ?? []);
 }
 
 function getModalPair(): ISimpleMarketParams | undefined {
   if (!getIsPerpTabInFront()) return undefined;
-  const modalPages = getRootRoutes()
-    .filter(({ name }) => name === ERootRoutes.Modal)
-    .flatMap(({ state }) => state?.routes ?? [])
-    .flatMap(({ state }) => state?.routes ?? []);
+  const modalPages = getModalPages();
   const getParams = (route?: IRouteNode) =>
     route?.params as ISimpleMarketParams | undefined;
   const pair = getParams(findPerpPairRoute(modalPages));
@@ -89,6 +98,39 @@ export function usePerpModalPair() {
 // around them, which useIsFocused does not tell.
 export function useIsPerpTabInFront() {
   return useSyncExternalStore(subscribeToRootState, getIsPerpTabInFront);
+}
+
+// On a phone a pair opens over the tab the user is on, so that closing it leaves
+// them there. Perps is in use then as with its own tab in front: whatever waits
+// for that tab has to count the pair as well.
+export function getIsPerpPairOverOtherTab() {
+  return !getIsPerpTabInFront() && !!findPerpPairRoute(getModalPages());
+}
+
+export function useIsPerpPairOverOtherTab() {
+  return useSyncExternalStore(subscribeToRootState, getIsPerpPairOverOtherTab);
+}
+
+// The live data of a pair runs in the home of the Perps tab, which opens lazily
+// and is not preloaded on every device.
+export function mountPerpTab() {
+  const tabs = getTabs();
+  const perpTab = tabs?.routes.find(({ name }) => name === ETabRoutes.Perp);
+  if (!tabs?.key || !perpTab || perpTab.state) return;
+  // Without params, and to the tabs only (see the preload in TabNavigator).
+  rootNavigationRef.current?.dispatch({
+    ...CommonActions.preload(ETabRoutes.Perp),
+    target: tabs.key,
+  });
+}
+
+// Whoever leaves the simple mode in a pair goes on in the Perps tab.
+export function exitPerpPairModal(popStack: () => void) {
+  if (getIsPerpPairOverOtherTab()) {
+    void switchTabAsync(ETabRoutes.Perp);
+  } else {
+    popStack();
+  }
 }
 
 // False in the professional mode of a tablet while another tab is in front: the
