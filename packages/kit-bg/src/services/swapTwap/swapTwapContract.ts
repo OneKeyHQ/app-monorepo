@@ -17,6 +17,7 @@ import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constant
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   COW_VAULT_RELAYER_ADDRESS,
+  SWAP_TWAP_MAX_PARTS,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapCowTwapQuoteCtx,
@@ -122,7 +123,8 @@ export function isTwapOrderPair(
   toToken: ISwapToken,
   order?: Partial<Pick<ISwapTwapStaticInput, 'sellToken' | 'buyToken'>>,
 ) {
-  const flaggedNative = toToken.isNative ? EVM_NATIVE_TOKEN_ADDRESS : undefined;
+  const flaggedNative =
+    toToken.isNative === true ? EVM_NATIVE_TOKEN_ADDRESS : undefined;
   return (
     !isNativeTwapToken(fromToken) &&
     isSameAddress(
@@ -704,7 +706,27 @@ export function assertTwapCreateTxMatchesQuote({
   return plan;
 }
 
+export const SETTLEMENT_ADDRESS = '0x9008D19f58AAbD9eD0D60971565AA8510560ab41';
+const settlement = new Interface(['function invalidateOrder(bytes orderUid)']);
+
+function readInvalidationUid(callData: string) {
+  try {
+    const [uid] = settlement.decodeFunctionData('invalidateOrder', callData);
+    if (
+      typeof uid === 'string' &&
+      /^0x[0-9a-f]{112}$/i.test(uid) &&
+      settlement.encodeFunctionData('invalidateOrder', [uid]) ===
+        callData.toLowerCase()
+    )
+      return uid.toLowerCase();
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 type IExpectedPollerRevoke = {
+  isPartUid?: (uid: string) => boolean;
   funder: string;
   salt?: string;
   owner?: string;
@@ -731,11 +753,12 @@ function decodeBundledRemoveHash(
   } catch {
     fail('unexpected contract');
   }
-  if (calls.length < 1 || calls.length > 2) {
+  if (calls.length < 1 || calls.length > SWAP_TWAP_MAX_PARTS + 2) {
     fail('unexpected call');
   }
   let removeHash = '';
   let sawRevoke = false;
+  const invalidated = new Set<string>();
   for (const call of calls) {
     const value = call.value?.toString?.() ?? String(call.value);
     if (!isZeroValue(value) || call.allowFailure || call.isDelegateCall) {
@@ -751,7 +774,7 @@ function decodeBundledRemoveHash(
       }
       removeHash = hash;
     } else if (isSameAddress(call.target, COMPOSABLE_COW_POLLER_ADDRESS)) {
-      if (sawRevoke) {
+      if (sawRevoke || removeHash) {
         fail('unexpected call');
       }
       sawRevoke = true;
@@ -777,6 +800,15 @@ function decodeBundledRemoveHash(
       ) {
         fail('unexpected call');
       }
+    } else if (removeHash && isSameAddress(call.target, SETTLEMENT_ADDRESS)) {
+      const uid = readInvalidationUid(call.callData);
+      if (
+        !uid ||
+        invalidated.has(uid) ||
+        !expectedPollerRevoke.isPartUid?.(uid)
+      )
+        fail('unexpected call');
+      invalidated.add(uid);
     } else {
       fail('unexpected call');
     }

@@ -1,6 +1,6 @@
 import type { IPrizeClaimField } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
-import { cleanPhoneInput, parsePrizePhone } from './phone';
+import { cleanPhoneInput, isValidPrizePhone, parsePrizePhone } from './phone';
 import { toSubmitAnswers } from './submit';
 
 const PHONE_FIELD: IPrizeClaimField = {
@@ -113,5 +113,46 @@ describe('prize claim phone numbers', () => {
   it('keeps a leading + only at the start', () => {
     expect(cleanPhoneInput(' +44 (0) 7911-123456')).toBe('+4407911123456');
     expect(cleanPhoneInput('138 0000+1111')).toBe('13800001111');
+  });
+});
+
+describe('isValidPrizePhone', () => {
+  const isValid = (country: string, dialCode: string, typed: string) => {
+    const parsed = parsePrizePhone({ country, dialCode, number: typed });
+    return Boolean(parsed && isValidPrizePhone(parsed));
+  };
+
+  it.each([
+    ['US area code starting with 0', 'US', '+1', '0000000001'],
+    ['US area code starting with 1', 'US', '+1', '1111111111'],
+    ['US exchange starting with 1', 'US', '+1', '2021550147'],
+    ['US reserved area code 211', 'US', '+1', '2115550147'],
+    ['US reserved area code 911', 'US', '+1', '9115550147'],
+    ['HK number of the right length only', 'HK', '+852', '00000001'],
+    ['GB number of the right length only', 'GB', '+44', '1111111111'],
+  ])('rejects %s', (_name, country, dialCode, typed) => {
+    expect(isValid(country, dialCode, typed)).toBe(false);
+  });
+
+  it.each([
+    ['US', 'US', '+1', '2025550147'],
+    ['US with the country code typed in front', 'US', '+1', '12025550147'],
+    ['CA', 'CA', '+1', '4165550147'],
+    ['CN', 'CN', '+86', '13800001111'],
+    ['CN newer 19x range', 'CN', '+86', '19200001111'],
+    ['HK newer 7x range', 'HK', '+852', '70123456'],
+    ['JP mobile', 'JP', '+81', '090-1234-5678'],
+    ['JP landline', 'JP', '+81', '03-1234-5678'],
+    // CDC's public line: N11 exchanges are in use on toll-free numbers.
+    ['US toll-free with an N11 exchange', 'US', '+1', '8003113435'],
+  ])('accepts %s', (_name, country, dialCode, typed) => {
+    expect(isValid(country, dialCode, typed)).toBe(true);
+  });
+
+  it('accepts a +1 area code the library does not know', () => {
+    const phone = { country: 'US', dialCode: '+1', number: '2215550147' };
+    // If this fails, the library learned 221: pick another unknown code.
+    expect(parsePrizePhone(phone)?.isValid()).toBe(false);
+    expect(isValid('US', '+1', phone.number)).toBe(true);
   });
 });

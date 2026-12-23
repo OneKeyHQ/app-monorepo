@@ -14,6 +14,7 @@ import {
   getSwapTwapOrderProgress,
   getSwapTwapProgressPercent,
   getSwapTwapTopUpAmount,
+  isSwapTwapCancelling,
   isSwapTwapProtectionPercentInRange,
   isValidTokenDecimals,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -717,7 +718,13 @@ type ITwapStatusBadgeConfig = {
 
 export function getTwapOrderStatusBadgeConfig(
   status: ESwapTwapOrderStatus,
+  order?: ISwapTwapLocalOrder,
 ): ITwapStatusBadgeConfig | undefined {
+  if (order && isSwapTwapCancelling(order))
+    return {
+      badgeType: 'default',
+      labelKey: ETranslations.swap_history_status_cancelling,
+    };
   switch (status) {
     case ESwapTwapOrderStatus.FILLED:
       return undefined;
@@ -823,7 +830,17 @@ export function getNextTwapWindowTime(
 export function getTwapPartStatusBadgeConfig(
   status: ESwapTwapPartStatus,
   hasWarning = false,
+  cancelling = false,
 ): ITwapStatusBadgeConfig {
+  if (
+    cancelling &&
+    (status === ESwapTwapPartStatus.PENDING ||
+      status === ESwapTwapPartStatus.OPEN)
+  )
+    return {
+      badgeType: 'default',
+      labelKey: ETranslations.swap_history_status_cancelling,
+    };
   switch (status) {
     case ESwapTwapPartStatus.FILLED:
       return {

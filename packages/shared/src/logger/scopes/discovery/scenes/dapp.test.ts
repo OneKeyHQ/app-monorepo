@@ -52,14 +52,55 @@ describe('DappScene WebLN diagnostic sanitization', () => {
       },
     ]);
   });
+});
 
-  it('preserves non-WebLN dApp events unchanged', () => {
-    const scene = new DappScene();
-    const request = {
-      origin: 'https://app.example',
-      scope: IInjectedProviderNames.ethereum,
-      data: { id: 2, method: 'eth_chainId' },
-    };
-    expect(scene.dappRequest({ request })).toEqual([{ request }]);
+// Users export this log. What a site asks to have signed names accounts, payees
+// and amounts, and on nostr it is the text of a private message.
+describe('DappScene leaves the payload of a request out of the log', () => {
+  const PLAINTEXT = 'meet me at noon';
+  const ADDRESS = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb';
+  const request = {
+    origin: 'https://app.example',
+    scope: IInjectedProviderNames.nostr,
+    data: {
+      id: 2,
+      method: 'encrypt',
+      params: { pubkey: ADDRESS, plaintext: PLAINTEXT },
+    },
+  };
+  const described = {
+    origin: 'https://app.example',
+    scope: IInjectedProviderNames.nostr,
+    method: 'encrypt',
+  };
+
+  it.each(['dappRequest', 'dappRequestNotSupport'] as const)(
+    'says which site called which method, %s',
+    (event) => {
+      expect(new DappScene()[event]({ request })).toEqual([described]);
+    },
+  );
+
+  it('says which screen was opened on which network', () => {
+    const screens = [
+      EModalRoutes.SignatureConfirmModal,
+      EModalSignatureConfirmRoutes.TxConfirmFromDApp,
+    ];
+    const event = new DappScene().dappOpenModal({
+      request,
+      screens,
+      params: {
+        networkId: 'tron--0xcd8690dc',
+        accountId: "hd-1--m/44'/195'/0'/0/0",
+        encodedTx: { to: ADDRESS, amount: 1_500_000 },
+      },
+    });
+    expect(event).toEqual([
+      { ...described, screens, networkId: 'tron--0xcd8690dc' },
+    ]);
+  });
+
+  it('takes a request without data', () => {
+    expect(new DappScene().dappRequest({ request: {} })).toEqual([{}]);
   });
 });

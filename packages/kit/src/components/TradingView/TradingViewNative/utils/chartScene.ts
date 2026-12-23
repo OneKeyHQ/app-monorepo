@@ -108,8 +108,8 @@ import {
   type ITradingViewNativePriceRange,
   type ITradingViewNativeVisiblePointRange,
   clampTradingViewNativePanOffset,
-  clampTradingViewNativeZoomScale,
   getTradingViewNativeCandleX,
+  getTradingViewNativeDrawnZoomScale,
   getTradingViewNativePointIndexAtX,
   getTradingViewNativePriceExtrema,
   getTradingViewNativeVisiblePointRange,
@@ -371,8 +371,8 @@ export interface IBuildTradingViewNativeChartSceneOptions {
    * in the plot. Without it they follow the crosshair.
    */
   liquidationMapPointer?: { x: number; y: number } | null;
-  /** A control over the chart's bottom left corner, which map totals clear. */
-  cornerControl?: { top: number; bottom: number };
+  /** A control over the chart's bottom left corner, which the map clears. */
+  cornerControl?: { top: number; bottom: number; right: number };
   /** A control over the chart's right edge, which the map clears. */
   edgeControl?: { left: number; top: number; bottom: number };
   /** The main series' name on its price label while symbols are compared. */
@@ -445,6 +445,8 @@ export interface ITradingViewNativeChartScene {
    * canvas of its own right of the main axis.
    */
   compareAxisCommands?: ITradingViewNativeChartSceneCommand[];
+  /** A liquidation map rail left of the plot, for a canvas that ends at x 0. */
+  stripCommands?: ITradingViewNativeChartSceneCommand[];
   crosshairPointIndex: number | null;
   /** Where this chart's own crosshair points; null while it only follows. */
   crosshairPosition: ITradingViewNativeCrosshairPosition | null;
@@ -1017,7 +1019,7 @@ export function buildTradingViewNativeChartScene({
     width,
     resolvedPriceAxisWidth,
   );
-  const zoomScale = clampTradingViewNativeZoomScale(viewport.zoomScale);
+  const zoomScale = getTradingViewNativeDrawnZoomScale(viewport.zoomScale);
   const offset = clampTradingViewNativePanOffset({
     chartWidth,
     initialRightOffset: viewport.initialRightOffset,
@@ -1613,10 +1615,6 @@ export function buildTradingViewNativeChartScene({
       ? [visiblePriceExtrema.high, visiblePriceExtrema.low]
       : [visiblePriceExtrema.high];
     const pointRadius = candleBodyWidth / 2;
-    // A rail on the left covers the start of the plot, and candles with it.
-    const coveredStart = liquidationMap.coveredRects.find(
-      (rect) => rect.x <= CHART_HORIZONTAL_PADDING,
-    );
     for (const extremum of extrema) {
       const anchorX = getPointX(extremum.index);
       const y = getTradingViewNativePriceY(extremum.price, layout);
@@ -1638,7 +1636,6 @@ export function buildTradingViewNativeChartScene({
             canvasWidth: marketDetailLayout
               ? priceAxisX + axisOverlayWidth
               : width,
-            clearFromX: coveredStart && coveredStart.x + coveredStart.width,
             textWidth,
           });
         const labelY = marketDetailLayout
@@ -2270,7 +2267,14 @@ export function buildTradingViewNativeChartScene({
       return rects;
     },
     lines: chartComponentCommandLayers.lineRects,
-    marks: [...liquidationMapTotalMarks, ...tradeMarkRects],
+    marks: [
+      ...liquidationMapTotalMarks,
+      ...tradeMarkRects,
+      // The labels of lines. A line itself leaves a total readable.
+      ...chartComponentCommandLayers.hitRegions.flatMap(({ isLine, rect }) =>
+        isLine ? [] : [rect],
+      ),
+    ],
     totals: liquidationMap.plotTotals,
   });
 
@@ -2489,6 +2493,7 @@ export function buildTradingViewNativeChartScene({
     commands,
     compareLegendHitRegions,
     compareAxisCommands,
+    stripCommands: liquidationMap.stripCommands,
     crosshairPointIndex,
     crosshairPosition:
       isOwnCrosshairVisible &&
