@@ -988,34 +988,6 @@ const neox: IServerNetwork = {
   'backendIndex': false,
 };
 
-const dtc: IServerNetwork = {
-  'impl': 'evm',
-  'chainId': '9798',
-  'id': 'evm--9798',
-  'name': 'DataTradeChain',
-  'symbol': 'DTT',
-  'code': 'dtc',
-  'shortcode': 'dtc',
-  'shortname': 'DTC',
-  'decimals': 18,
-  'feeMeta': {
-    'decimals': 9,
-    'symbol': 'Gwei',
-    'isEIP1559FeeEnabled': false,
-    'isWithL1BaseFee': false,
-  },
-  'status': ENetworkStatus.LISTED,
-  'isTestnet': false,
-  'extensions': {
-    'position': 9999,
-    'isTokenSupported': true,
-    'isNFTEnabled': false,
-  },
-  'logoURI': 'https://uni.onekey-asset.com/static/chain/dtc.png',
-  'defaultEnabled': true,
-  'backendIndex': false,
-};
-
 const sonic: IServerNetwork = {
   'impl': 'evm',
   'chainId': '146',
@@ -2402,7 +2374,6 @@ export const presetNetworksMap = {
   bob,
   aurora,
   neox,
-  dtc,
   sonic,
   hsk,
   unichain,
@@ -2562,7 +2533,6 @@ export const getPresetNetworks = memoFn((): IServerNetwork[] => {
     katana,
     aurora,
     neox,
-    dtc,
     sonic,
     hsk,
     sei,
