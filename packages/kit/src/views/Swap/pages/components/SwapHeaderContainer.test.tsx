@@ -177,6 +177,12 @@ jest.mock('../../hooks/useSwapAccount', () => ({
 jest.mock('../../hooks/useSwapProTokenCarry', () => ({
   useSwapProTokenCarryOptions: () => mockSwapProTokenCarryOptions,
 }));
+const mockMarkTwapEntry = jest.fn();
+jest.mock('./SwapHistoryTradeAgainContext', () => ({
+  useSwapHistoryTradeAgainHandler: () => ({
+    twapEntry: { mark: mockMarkTwapEntry },
+  }),
+}));
 jest.mock('./SwapHeaderRightActionContainer', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
   return ({
@@ -194,6 +200,13 @@ jest.mock('./SwapHeaderRightActionContainer', () => {
 });
 
 describe('SwapHeaderContainer', () => {
+  it('attributes a manual TWAP switch only after the tab is pressed', () => {
+    const { getByTestId } = render(<SwapHeaderContainer hideRightActions />);
+    expect(mockMarkTwapEntry).not.toHaveBeenCalled();
+    fireEvent.click(getByTestId(`swap-type-tab-${ESwapTabSwitchType.TWAP}`));
+    expect(mockMarkTwapEntry).toHaveBeenCalledWith('tab');
+  });
+
   it.each([ESwapSource.WALLET_HOME_TOKEN_LIST, ESwapSource.TOKEN_DETAIL])(
     'leaves imported asset defaults to the init owner for %s',
     async (enterFrom) => {

@@ -214,6 +214,7 @@ const SwapOldSwapBridgeLimitContainer = ({
   const swapForm = (
     <>
       <SwapQuoteInput
+        fromAmount={fromTokenAmountValue}
         autoFocusFromInput={autoFocusFromInput}
         onSelectToken={onSelectToken}
         selectLoading={fetchLoading}

@@ -555,6 +555,15 @@ async function resolveOrderStatusErrors(
   return translated ? messages.join(', ') : undefined;
 }
 
+// External wallets can reject with a JSON-RPC object instead of an Error.
+export function isPlainWalletError(
+  value: unknown,
+): value is { message: string } {
+  if (!isPlainObject(value)) return false;
+  const { message } = value as { message?: unknown };
+  return typeof message === 'string' && message.trim().length > 0;
+}
+
 /**
  * Wrap HyperLiquid API responses and resolve i18n messages on errors.
  */
@@ -569,10 +578,11 @@ export async function convertHyperLiquidResponse<T>(
     // original error preserved in `cause`. Rethrowing `cause` restores
     // OneKey's own error types (hardware errors, user cancel, etc.)
     // so that existing i18n and toast handling works correctly.
-    const walletError = error as { name?: string; cause?: Error };
+    const walletError = error as IHyperLiquidApiRequestError | undefined;
     if (
-      walletError.name === 'AbstractWalletError' &&
-      walletError.cause instanceof Error
+      walletError?.name === 'AbstractWalletError' &&
+      (walletError.cause instanceof Error ||
+        isPlainWalletError(walletError.cause))
     ) {
       throw walletError.cause;
     }

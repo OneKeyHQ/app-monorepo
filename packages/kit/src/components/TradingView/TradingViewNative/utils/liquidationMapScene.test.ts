@@ -2,6 +2,7 @@ import { TRADING_VIEW_NATIVE_CHART_TOP_PADDING } from '../chartConstants';
 
 import {
   TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH,
+  clearTradingViewNativeLiquidationMapTotals,
   formatTradingViewNativeLiquidationMapUsd,
   getTradingViewNativeLiquidationMapAxisInset,
   getTradingViewNativeLiquidationMapScene,
@@ -23,11 +24,15 @@ const PLOT_WIDTH = 400;
 const PLOT_RIGHT = PLOT_LEFT + PLOT_WIDTH;
 const CANVAS_WIDTH = 480;
 const PRICE_AXIS_X = PLOT_RIGHT;
+// OK-70096: the price button takes the end of the plot, at any height.
+const LABEL_RIGHT = PLOT_RIGHT - 26;
 const PRICE_CHART_HEIGHT = 200;
 const PANE_TOP = TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
 const PANE_BOTTOM = PANE_TOP + PRICE_CHART_HEIGHT;
 // Every character is 6px wide.
 const CHAR_WIDTH = 6;
+// The button of the collapsed drawing tools, in the corner of the plot.
+const CORNER = { bottom: PANE_BOTTOM + 40, right: PLOT_LEFT + 26 };
 
 type IMapProps = ITradingViewNativeLiquidationMapComponent['props'];
 
@@ -63,8 +68,15 @@ function buildScene(
   pointer?: { x: number; y: number },
   {
     canvasWidth = CANVAS_WIDTH,
+    cornerControl,
+    edgeControl,
     referencePrice = 150,
-  }: { canvasWidth?: number; referencePrice?: number } = {},
+  }: {
+    canvasWidth?: number;
+    cornerControl?: { top: number; bottom: number; right: number };
+    edgeControl?: { left: number; top: number; bottom: number };
+    referencePrice?: number;
+  } = {},
 ) {
   const customPaintStyles: Record<
     string,
@@ -73,7 +85,9 @@ function buildScene(
   const scene = getTradingViewNativeLiquidationMapScene({
     canvasWidth,
     components,
+    cornerControl,
     customPaintStyles,
+    edgeControl,
     maxPrice: 200,
     measureTextWidth: (text) => text.length * CHAR_WIDTH,
     minPrice: 100,
@@ -437,7 +451,7 @@ describe('TradingViewNative liquidation map scene', () => {
       ]);
     });
 
-    it('puts each side total at its end of the pane, on the docked edge', () => {
+    it('puts each side total at its end of the pane, beside the price button', () => {
       const { scene } = buildScene([
         createMap(buckets, {
           backgroundColor: '#ffffff',
@@ -454,8 +468,8 @@ describe('TradingViewNative liquidation map scene', () => {
         'Shorts $4K',
       ]);
       // A 9-character label is 54px, with 4px of padding each side and a 2px
-      // marker on the edge.
-      expect(texts[0]).toMatchObject({ x: PLOT_RIGHT - 64 + 4 });
+      // marker at its end.
+      expect(texts[0]).toMatchObject({ x: LABEL_RIGHT - 64 + 4 });
       const markers = scene.plotCommands.filter(
         (command) =>
           command.kind === 'rect' &&
@@ -463,10 +477,125 @@ describe('TradingViewNative liquidation map scene', () => {
           command.height === 15,
       );
       expect(markers).toEqual([
-        expect.objectContaining({ x: PLOT_RIGHT - 2, y: PANE_BOTTOM - 18 }),
-        expect.objectContaining({ x: PLOT_RIGHT - 2, y: PANE_TOP + 3 }),
+        expect.objectContaining({ x: LABEL_RIGHT - 2, y: PANE_BOTTOM - 18 }),
+        expect.objectContaining({ x: LABEL_RIGHT - 2, y: PANE_TOP + 3 }),
       ]);
     });
+
+    it('keeps the start of a total in a plot too narrow for it and the button', () => {
+      for (const [chars, x, end] of [
+        [60, PLOT_LEFT, 394],
+        // Too long without the button too.
+        [70, PLOT_RIGHT - 454, PLOT_RIGHT],
+      ]) {
+        const labels = { longLabel: 'L'.repeat(chars), shortLabel: 'S' };
+        const { scene } = buildScene([
+          createMap(buckets, { cumulative: { ...labels, style: 'line' } }),
+        ]);
+        const [{ commands, rect }] = scene.plotTotals ?? [];
+        expect(rect).toMatchObject({ x, width: end - x });
+        expect(commands[0]).toMatchObject({ x: end - 2, width: 2 });
+      }
+    });
+
+    it.each([
+      { layout: 'rail', side: 'left', controlTop: -10, total: -28 },
+      { layout: 'dock', side: 'left', controlTop: -10, total: -28 },
+      { layout: 'dock', side: 'right', controlTop: -10, total: -18 },
+      { layout: 'rail', side: 'left', controlTop: 8, total: -18 },
+      // Above this one, it would cover the shorts total.
+      {
+        layout: 'rail',
+        side: 'left',
+        controlTop: 35 - PRICE_CHART_HEIGHT,
+        total: -18,
+      },
+    ] as const)(
+      'puts the longs total $total px from the end of the pane with a control $controlTop px from it ($layout, $side)',
+      ({ layout, side, controlTop, total }) => {
+        const top = PANE_BOTTOM + controlTop;
+        const { scene } = buildScene(
+          [createMap(buckets, { cumulative, layout, side })],
+          undefined,
+          { cornerControl: { ...CORNER, top } },
+        );
+        const markers = [
+          ...scene.plotCommands,
+          ...(scene.stripCommands ?? []),
+        ].flatMap((command) =>
+          command.kind === 'rect' && command.width === 2 ? [command.y] : [],
+        );
+        expect(markers).toEqual([PANE_BOTTOM + total, PANE_TOP + 3]);
+      },
+    );
+
+    it('puts the longs total over a control in a low pane without shorts', () => {
+      const top = PANE_TOP + 35;
+      const { scene } = buildScene(
+        [
+          createMap(
+            buckets.filter(({ side }) => side === 'long'),
+            { cumulative, layout: 'rail', side: 'left' },
+          ),
+        ],
+        undefined,
+        { cornerControl: { ...CORNER, top } },
+      );
+      const markers = scene.stripCommands?.flatMap((command) =>
+        command.kind === 'rect' && command.width === 2 ? [command.y] : [],
+      );
+      expect(markers).toEqual([top - 18]);
+    });
+
+    it('keeps totals as wide as the plot off a control on its left edge', () => {
+      const label = 'N'.repeat(60);
+      const wide = { ...cumulative, longLabel: label, shortLabel: label };
+      const top = PANE_BOTTOM - 10;
+      // Docked on the right, where they usually end far from it.
+      const { scene } = buildScene(
+        [createMap(buckets, { cumulative: wide })],
+        undefined,
+        { cornerControl: { ...CORNER, top } },
+      );
+      // The longs over it, and the shorts can move down to there.
+      expect(
+        scene.plotTotals?.map(({ limitY, rect }) => [rect.y, limitY]),
+      ).toEqual([
+        [top - 18, PANE_TOP + 3],
+        [PANE_TOP + 3, top - 18],
+      ]);
+    });
+
+    it.each([
+      // On the longs total, which goes above it.
+      { layout: 'rail', top: PANE_BOTTOM - 20, height: 30, tops: [-38, 3] },
+      // On the shorts total, which goes below it.
+      { layout: 'rail', top: PANE_TOP - 10, height: 30, tops: [-18, 23] },
+      // On a part of either total: it clears the control just the same.
+      { layout: 'rail', top: PANE_BOTTOM - 10, height: 30, tops: [-28, 3] },
+      { layout: 'rail', top: PANE_TOP - 20, height: 30, tops: [-18, 13] },
+      // No room past either end of it: they stay.
+      { layout: 'rail', top: PANE_TOP + 10, height: 180, tops: [-18, 3] },
+      // Docked bars have their totals beside the plot, clear of it.
+      { layout: 'dock', top: PANE_BOTTOM - 20, height: 30, tops: [-18, 3] },
+    ] as const)(
+      'keeps the totals off a control on the right edge ($layout, $top)',
+      ({ layout, top, height, tops }) => {
+        const control = { left: CANVAS_WIDTH - 15, top, bottom: top + height };
+        const { rectsOf, scene } = buildScene(
+          [createMap(buckets, { cumulative, layout })],
+          undefined,
+          { edgeControl: control },
+        );
+        const markers = rectsOf([
+          ...scene.plotCommands,
+          ...scene.overlayCommands,
+        ])
+          .filter((rect) => rect.width === 2)
+          .map((rect) => rect.y);
+        expect(markers).toEqual([PANE_BOTTOM + tops[0], PANE_TOP + tops[1]]);
+      },
+    );
 
     it('fills under the line in the area style', () => {
       const { paintOf, scene } = buildScene([
@@ -522,6 +651,40 @@ describe('TradingViewNative liquidation map scene', () => {
         ]);
       },
     );
+
+    it('moves a total off marks, towards the price', () => {
+      const box = { width: 20, x: 0 };
+      const rect = (y: number, end: number) => ({ ...box, height: end - y, y });
+      // Both totals are 15 high, 3 from their end of the pane (24 to 224).
+      const clear = (
+        marks = [rect(24, 35), rect(210, 221)],
+        candles: typeof marks = [],
+        shown = buckets,
+      ) => {
+        const style = { guideColor: '#111111', side: 'left' as const };
+        const map = createMap(shown, { ...style, cumulative });
+        const cornerControl = { ...CORNER, top: 260 };
+        const { scene } = buildScene([map], undefined, { cornerControl });
+        clearTradingViewNativeLiquidationMapTotals({
+          getCandles: () => candles,
+          marks,
+          totals: scene.plotTotals,
+        });
+        return scene.plotTotals?.map((total) => total.rect.y);
+      };
+      expect(clear([], [rect(20, 90)])).toEqual([206, 27]);
+      expect(clear()).toEqual([192, 38]);
+      // Past the candles too, each of which starts where the last one ends.
+      const candles = [rect(20, 60), rect(58, 90), rect(180, 220)];
+      expect(clear(undefined, candles)).toEqual([162, 93]);
+      // Under the candles without room, in the pane, not past the other total.
+      const marks = [rect(24, 35)];
+      expect(clear(marks, [rect(20, 200)])).toEqual([206, 38]);
+      expect(clear(marks, [rect(20, 230)], buckets.slice(0, 2))).toEqual([38]);
+      expect(clear([rect(24, 200)])).toEqual([206, 27]);
+      // The other corner is not free either while that side has no total.
+      expect(clear([rect(24, 200)], [], buckets.slice(0, 2))).toEqual([27]);
+    });
 
     it('leaves out ranges already traded through', () => {
       const { scene } = buildScene([
@@ -618,7 +781,7 @@ describe('TradingViewNative liquidation map scene', () => {
       ).toEqual(['$250', '$1K']);
     });
 
-    it('draws a rail over the start of the plot on the left', () => {
+    it('draws a rail before the plot on the left', () => {
       const { rectsOf, scene } = buildScene([
         createMap(buckets, {
           backgroundColor: '#ffffff',
@@ -628,14 +791,12 @@ describe('TradingViewNative liquidation map scene', () => {
         }),
       ]);
 
-      const rects = rectsOf(scene.overlayCommands);
-      expect(rects[0]).toMatchObject({ x: PLOT_LEFT, width: 64 });
+      const rects = rectsOf(scene.stripCommands ?? []);
+      expect(rects[0]).toMatchObject({ x: PLOT_LEFT - 64, width: 64 });
       // The separator on its inner edge, bars from the outer one.
-      expect(rects[1]).toMatchObject({ x: PLOT_LEFT + 63, width: 1 });
-      expect(rects[2]).toMatchObject({ x: PLOT_LEFT, width: 64 });
-      expect(scene.coveredRects).toEqual([
-        { height: PRICE_CHART_HEIGHT, width: 64, x: PLOT_LEFT, y: PANE_TOP },
-      ]);
+      expect(rects[1]).toMatchObject({ x: PLOT_LEFT - 1, width: 1 });
+      expect(rects[2]).toMatchObject({ x: PLOT_LEFT - 64, width: 64 });
+      expect([...scene.overlayCommands, ...scene.coveredRects]).toEqual([]);
     });
 
     it('covers the end of the plot with a rail on the right of a chart without a price axis', () => {
@@ -722,6 +883,89 @@ describe('TradingViewNative liquidation map scene', () => {
       ).toBeUndefined();
     });
 
+    it('starts a bar under a control on the right edge beside it', () => {
+      const rail = createMap(buckets, {
+        guideColor: '#111111',
+        layout: 'rail',
+      });
+      // 20 px wide, on the rows of the longs: their bar would be 16 px.
+      const edgeControl = {
+        left: CANVAS_WIDTH - 20,
+        top: yOf(118),
+        bottom: yOf(112),
+      };
+      const build = (x: number, price = 115) =>
+        buildScene([rail], { x, y: yOf(price) }, { edgeControl });
+      const { rectsOf, scene } = build(CANVAS_WIDTH - 25);
+      // A quarter of the 44 px left of the control, and the shorts as before.
+      expect(rectsOf(scene.overlayCommands)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ x: CANVAS_WIDTH - 31, width: 11 }),
+          expect.objectContaining({ x: CANVAS_WIDTH - 64, width: 64 }),
+        ]),
+      );
+      expect(scene.hover).toMatchObject({ priceLow: 110, priceHigh: 120 });
+      expect(
+        rectsOf(scene.overlayCommands).find(
+          (rect) => rect.y === yOf(120) - 0.5,
+        ),
+      ).toMatchObject({ x: CANVAS_WIDTH - 31.5, width: 12 });
+      // Past its end, and on the control: no bar there.
+      expect(build(CANVAS_WIDTH - 35).scene.hover).toBeUndefined();
+      expect(build(CANVAS_WIDTH - 10).scene.hover).toBeUndefined();
+      expect(build(CANVAS_WIDTH - 10, 185).scene.hover).toBeDefined();
+      // A ribbon has no width to give way with: it stays whole.
+      const ribbons = [createMap(buckets, { layout: 'ribbons' })];
+      const pointer = { x: PLOT_RIGHT - 2, y: yOf(115) };
+      const beside = { edgeControl: { ...edgeControl, left: PLOT_RIGHT - 8 } };
+      expect(buildScene(ribbons, pointer, beside).scene.hover).toBeDefined();
+    });
+
+    // OK-70095: the button of the drawing tools, open and collapsed. A bar of
+    // 5% ends under it in every one of these columns.
+    it.each([
+      { layout: 'dock', columnWidth: 112, reach: 7, length: 5.25 },
+      { layout: 'dock', columnWidth: 112, reach: 26, length: 4.3 },
+      { layout: 'rail', columnWidth: 64, reach: 7, length: 2.85 },
+      { layout: 'rail', columnWidth: 64, reach: 26, length: 1.9 },
+      // Past a narrow column, for which half of its width counts.
+      { layout: 'dock', columnWidth: 40, reach: 26, length: 1 },
+    ] as const)(
+      'starts a bar beside a control $reach px over the left edge ($layout, $columnWidth px)',
+      ({ layout, columnWidth, reach, length }) => {
+        const [short] = buckets;
+        const long = { ...buckets[1], notionalUsd: 50 };
+        const maxWidthRatio = columnWidth / PLOT_WIDTH;
+        const props = { layout, maxWidthRatio, side: 'left' } as const;
+        const edge = layout === 'rail' ? PLOT_LEFT - 64 : PLOT_LEFT;
+        const cornerControl = {
+          top: yOf(118),
+          bottom: yOf(112),
+          right: edge + reach,
+        };
+        const build = (x: number, price = 115) =>
+          buildScene(
+            [createMap([short, long], props)],
+            { x: edge + x, y: yOf(price) },
+            { cornerControl },
+          );
+        const { rectsOf, scene } = build(reach);
+        expect(scene.hover).toMatchObject({ bucket: long });
+        expect(
+          rectsOf([...scene.plotCommands, ...(scene.stripCommands ?? [])]),
+        ).toEqual([
+          expect.objectContaining({ x: edge, width: near(columnWidth) }),
+          expect.objectContaining({ x: edge + reach, width: near(length) }),
+        ]);
+        expect(build(reach + length - 0.1).scene.hover).toBeDefined();
+        // Past its end, and on the control: no bar there.
+        expect(build(reach + length + 0.1).scene.hover).toBeUndefined();
+        expect(build(reach - 0.1).scene.hover).toBeUndefined();
+        // Beside other rows the control is not in the way.
+        expect(build(0, 185).scene.hover).toMatchObject({ bucket: short });
+      },
+    );
+
     it('reports nothing outside the column', () => {
       const { scene } = buildScene([createMap(buckets)], {
         x: PLOT_RIGHT - 200,
@@ -729,6 +973,68 @@ describe('TradingViewNative liquidation map scene', () => {
       });
 
       expect(scene.hover).toBeUndefined();
+    });
+  });
+
+  describe('without liquidations', () => {
+    const buildNote = (
+      text: string,
+      props: Pick<IMapProps, 'layout' | 'side'>,
+      control = {},
+    ) => {
+      const colors = { backgroundColor: '#ffffff', color: '#999999' };
+      return buildScene(
+        [createMap([], { ...props, emptyNote: { ...colors, text } })],
+        { x: PLOT_RIGHT - 5, y: PANE_BOTTOM - 10 },
+        { cornerControl: { ...CORNER, top: PANE_BOTTOM - 10, ...control } },
+      );
+    };
+
+    it.each([
+      { layout: 'dock', side: 'right', x: LABEL_RIGHT - 50, y: -18 },
+      { layout: 'axis', side: 'left', x: LABEL_RIGHT - 50, y: -18 },
+      // Over the control in the corner.
+      { layout: 'ribbons', side: 'left', x: PLOT_LEFT, y: -28 },
+      { layout: 'rail', side: 'left', x: PLOT_LEFT, y: -28 },
+    ] as const)(
+      'says so under the candles, on the edge of the plot ($layout, $side)',
+      ({ layout, side, x, y }) => {
+        const { paintOf, scene } = buildNote('No data', { layout, side });
+        const top = PANE_BOTTOM + y;
+        expect(scene).toEqual({
+          axisCommands: [],
+          coveredRects: [],
+          hidesHorizontalGrid: false,
+          overlayCommands: [],
+          plotBackgroundCommands: [],
+          plotCommands: [
+            expect.objectContaining({ height: 15, width: 50, x, y: top }),
+            expect.objectContaining({ text: 'No data', x: x + 4, y: top + 11 }),
+          ],
+          stripCommands: layout === 'rail' ? [] : undefined,
+        });
+        const [, text] = scene.plotCommands;
+        expect(paintOf(text)).toEqual({ color: '#999999', opacity: 1 });
+      },
+    );
+
+    it('keeps its start in a narrow plot and its place in a low one or beside a strip', () => {
+      // Too long, and under the control without being at the edge.
+      for (const [chars, x] of [
+        [160, PLOT_LEFT],
+        [59, 12],
+      ]) {
+        const { scene } = buildNote('N'.repeat(chars), { side: 'right' });
+        expect(scene.plotCommands[0]).toMatchObject({ x, y: PANE_BOTTOM - 28 });
+      }
+      for (const control of [
+        { top: PANE_TOP + 9 },
+        // Over the strip of a rail, before the plot.
+        { right: PLOT_LEFT - 38 },
+      ]) {
+        const { scene } = buildNote('No data', { side: 'left' }, control);
+        expect(scene.plotCommands[0]).toMatchObject({ y: PANE_BOTTOM - 18 });
+      }
     });
   });
 

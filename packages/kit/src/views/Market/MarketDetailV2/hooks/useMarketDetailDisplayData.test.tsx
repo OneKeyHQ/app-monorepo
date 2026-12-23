@@ -449,18 +449,160 @@ describe('preserveMarketDetailPreviewImage', () => {
     ).toBe(tokenDetail);
   });
 
-  it('uses a corrected full-detail image when it no longer confirms the preview', () => {
-    const correctedTokenDetail = {
+  it('keeps the preview image first and appends differing full-detail images as fallbacks', () => {
+    const differentHostTokenDetail = {
       ...tokenDetail,
-      logoUrl: 'https://example.com/corrected.png',
-      logoUrls: ['https://example.com/corrected.png'],
+      logoUrl: 'https://static.oklink.com/shared-logo.png?v=123',
+      logoUrls: ['https://static.oklink.com/shared-logo.png?v=123'],
     };
 
     expect(
       preserveMarketDetailPreviewImage({
         previewTokenDetail,
-        tokenDetail: correctedTokenDetail,
+        tokenDetail: differentHostTokenDetail,
       }),
-    ).toBe(correctedTokenDetail);
+    ).toEqual({
+      ...differentHostTokenDetail,
+      logoUrl: previewTokenDetail.logoUrl,
+      logoUrls: [
+        previewTokenDetail.logoUrl,
+        'https://static.oklink.com/shared-logo.png?v=123',
+      ],
+    });
+  });
+
+  it('deduplicates preview and full-detail image sources while preserving order', () => {
+    const multiSourceDetail = {
+      ...tokenDetail,
+      logoUrl: 'https://static.oklink.com/shared-logo.png?v=123',
+      logoUrls: [
+        'https://static.oklink.com/shared-logo.png?v=123',
+        previewTokenDetail.logoUrl,
+        'https://example.com/fallback.png',
+      ],
+    };
+
+    expect(
+      preserveMarketDetailPreviewImage({
+        previewTokenDetail: {
+          ...previewTokenDetail,
+          logoUrls: [previewTokenDetail.logoUrl],
+        },
+        tokenDetail: multiSourceDetail,
+      }),
+    ).toEqual({
+      ...multiSourceDetail,
+      logoUrl: previewTokenDetail.logoUrl,
+      logoUrls: [
+        previewTokenDetail.logoUrl,
+        'https://static.oklink.com/shared-logo.png?v=123',
+        'https://example.com/fallback.png',
+      ],
+    });
+  });
+
+  it('retains tokenDetail.logoUrl as a fallback when non-empty logoUrls omits it', () => {
+    const primaryNotInArrayDetail = {
+      ...tokenDetail,
+      logoUrl: 'https://static.oklink.com/primary-logo.png',
+      logoUrls: ['https://example.com/alternate-logo.png'],
+    };
+
+    expect(
+      preserveMarketDetailPreviewImage({
+        previewTokenDetail,
+        tokenDetail: primaryNotInArrayDetail,
+      }),
+    ).toEqual({
+      ...primaryNotInArrayDetail,
+      logoUrl: previewTokenDetail.logoUrl,
+      logoUrls: [
+        previewTokenDetail.logoUrl,
+        'https://static.oklink.com/primary-logo.png',
+        'https://example.com/alternate-logo.png',
+      ],
+    });
+  });
+
+  it('appends a matching detail URL when preview.logoUrls renders a different source than preview.logoUrl', () => {
+    const renderedPreviewUrl = 'https://example.com/rendered-preview.png';
+    const detailUrl = 'https://example.com/detail-primary.png';
+
+    expect(
+      preserveMarketDetailPreviewImage({
+        previewTokenDetail: {
+          ...previewTokenDetail,
+          logoUrl: detailUrl,
+          logoUrls: [renderedPreviewUrl],
+        },
+        tokenDetail: {
+          ...tokenDetail,
+          logoUrl: detailUrl,
+          logoUrls: [detailUrl],
+        },
+      }),
+    ).toEqual({
+      ...tokenDetail,
+      logoUrl: renderedPreviewUrl,
+      logoUrls: [renderedPreviewUrl, detailUrl],
+    });
+  });
+
+  it('retains preview icon sources when full detail returns empty logos (OK-61878)', () => {
+    const emptyLogoDetail: IMarketTokenDetail = {
+      ...tokenDetail,
+      logoUrl: '',
+      logoUrls: [],
+    };
+
+    expect(
+      preserveMarketDetailPreviewImage({
+        previewTokenDetail,
+        tokenDetail: emptyLogoDetail,
+      }),
+    ).toEqual({
+      ...emptyLogoDetail,
+      logoUrl: previewTokenDetail.logoUrl,
+      logoUrls: undefined,
+    });
+  });
+
+  it('keeps the list preview icon via useMarketDetailDisplayData when detail arrives without a logo', () => {
+    const address = '0x06e64ed98daf37bf1c552baa77cecbcfe6c90d41';
+    const previewLogoUrl = 'https://example.com/butthole-list.png';
+    mockTokenDetailData.tokenAddress = address;
+    mockTokenDetailData.networkId = 'evm--4663';
+    mockTokenDetailData.tokenDetailPreview = {
+      address,
+      networkId: 'evm--4663',
+      name: 'butthole',
+      symbol: 'butthole',
+      decimals: 18,
+      tokenImageUri: previewLogoUrl,
+      price: 0.001_029,
+      selectedAt: 1,
+    };
+
+    const { result, rerender } = renderHook(useMarketDetailDisplayData);
+    expect(result.current.tokenDetail?.logoUrl).toBe(previewLogoUrl);
+    expect(result.current.tokenDetail?.logoUrls).toEqual([previewLogoUrl]);
+
+    // Full detail clears the preview atom and omits logoUrl/logoUrls.
+    mockTokenDetailData.tokenDetail = {
+      address,
+      networkId: 'evm--4663',
+      name: 'butthole',
+      symbol: 'butthole',
+      decimals: 18,
+      logoUrl: '',
+      logoUrls: [],
+      price: '0.0008604',
+    };
+    mockTokenDetailData.tokenDetailPreview = undefined;
+    rerender();
+
+    expect(result.current.isPreviewTokenDetail).toBe(false);
+    expect(result.current.tokenDetail?.logoUrl).toBe(previewLogoUrl);
+    expect(result.current.tokenDetail?.logoUrls).toEqual([previewLogoUrl]);
   });
 });

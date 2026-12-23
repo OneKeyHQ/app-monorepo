@@ -96,11 +96,8 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Container,
     SizableText: Container,
     View: Container,
-    Accordion: Object.assign(
-      ({ value, children }: PropsWithChildren<{ value: string }>) =>
-        value ? children : null,
-      { Item: Container, Content: Container, HeightAnimator: Container },
-    ),
+    // A group's fold: what it draws is the fold's own (EarnFormFold)
+    HeightTransition: Container,
     Badge: Object.assign(Container, { Text: Container }),
     Empty: ({ title }: { title: string }) => <div>empty: {title}</div>,
     Icon: () => null,

@@ -414,6 +414,80 @@ describe('useMarketTokenList initial data', () => {
     }
   });
 
+  it('takes the refreshed 24h quote of a row whose list columns stay the same', async () => {
+    const actualHelpers = jest.requireActual<
+      typeof import('../utils/tokenListHelpers')
+    >('../utils/tokenListHelpers');
+    const previousImplementation =
+      mockTransformApiItemToToken.getMockImplementation();
+    mockTransformApiItemToToken.mockImplementation(
+      actualHelpers.transformApiItemToToken,
+    );
+    // The list shows the 1h figures, and the refresh leaves them as they are.
+    const listed = {
+      address: '0xtoken',
+      name: 'Token',
+      symbol: 'TOKEN',
+      decimals: 18,
+      price: '10',
+      priceChange1hPercent: '-4',
+      price1hAgo: '12.5',
+      volume1h: '100',
+    };
+    mockFetchMarketTokenList
+      .mockResolvedValueOnce({
+        list: [
+          {
+            ...listed,
+            priceChange24hPercent: '100',
+            price24hAgo: '5',
+            volume24h: '9000',
+          },
+        ],
+        total: 1,
+      })
+      .mockResolvedValue({
+        list: [
+          {
+            ...listed,
+            priceChange24hPercent: '25',
+            price24hAgo: '8',
+            volume24h: '9500',
+          },
+        ],
+        total: 1,
+      });
+
+    try {
+      const { result } = renderHook(() =>
+        useMarketTokenList({
+          networkId: 'evm--1',
+          pollingInterval: 0,
+          timeRange: '1h',
+          type: 'trending',
+        }),
+      );
+      await waitFor(() => expect(result.current.data).toHaveLength(1));
+      expect(
+        actualHelpers.getMarketToken24hQuote(result.current.data[0]),
+      ).toEqual({ change24h: 100, turnover: 9000 });
+      await act(async () => result.current.refetch());
+
+      // What Market detail opens with when the row is pressed now.
+      expect(result.current.data[0]).toMatchObject({
+        change24h: -4,
+        turnover: 100,
+      });
+      expect(
+        actualHelpers.getMarketToken24hQuote(result.current.data[0]),
+      ).toEqual({ change24h: 25, turnover: 9500 });
+    } finally {
+      if (previousImplementation) {
+        mockTransformApiItemToToken.mockImplementation(previousImplementation);
+      }
+    }
+  });
+
   it('paints the default Trending seed before the remote response arrives', async () => {
     const seed = {
       ...createResponse('0xseed', 'Seed Token', 'SEED'),
@@ -1407,5 +1481,104 @@ describe('useMarketTokenList initial data', () => {
       'current',
     ]);
     expect(latestResult?.isLoadingMore).toBe(false);
+  });
+
+  it('keeps isLoading true on the transition render when sort or query changes without cache (OK-61779)', async () => {
+    const snapshots: Array<{
+      sortBy?: string;
+      sortType?: 'asc' | 'desc';
+      count: number;
+      isLoading: boolean;
+    }> = [];
+    const sortedDeferred = createDeferred<IMarketTokenListResponse>();
+    mockFetchMarketTokenList.mockImplementation(async ({ sortBy }) => {
+      if (sortBy === 'liquidity') {
+        return sortedDeferred.promise;
+      }
+      return createResponse('initial', 'Initial', 'INIT');
+    });
+
+    let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+    function Probe() {
+      const result = useMarketTokenList({
+        networkId: 'evm--1',
+        pollingInterval: 0,
+        pageSize: 20,
+        type: 'trending',
+      });
+      latestResult = result;
+      snapshots.push({
+        sortBy: result.sortBy,
+        sortType: result.sortType,
+        count: result.data.length,
+        isLoading: result.isLoading,
+      });
+      return null;
+    }
+
+    render(<Probe />);
+    await waitFor(() =>
+      expect(latestResult?.data.map((item) => item.id)).toEqual(['initial']),
+    );
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+
+    snapshots.length = 0;
+    act(() => {
+      latestResult?.setSortBy('liquidity');
+      latestResult?.setSortType('asc');
+    });
+
+    // No render during the sort transition may expose empty data with isLoading=false.
+    expect(snapshots.some((snap) => snap.count === 0 && !snap.isLoading)).toBe(
+      false,
+    );
+    expect(latestResult?.isLoading).toBe(true);
+
+    await act(async () => {
+      sortedDeferred.resolve({ list: [], total: 0 });
+      await sortedDeferred.promise;
+    });
+
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+    expect(latestResult?.data).toEqual([]);
+  });
+
+  it('clears pending loading state when a newly sorted query fails (OK-61779)', async () => {
+    const failedDeferred = createDeferred<IMarketTokenListResponse>();
+    mockFetchMarketTokenList.mockImplementation(async ({ sortBy }) => {
+      if (sortBy === 'mc') {
+        return failedDeferred.promise;
+      }
+      return createResponse('initial', 'Initial', 'INIT');
+    });
+
+    let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+    function Probe() {
+      latestResult = useMarketTokenList({
+        networkId: 'evm--1',
+        pollingInterval: 0,
+        pageSize: 20,
+        type: 'trending',
+      });
+      return null;
+    }
+
+    render(<Probe />);
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+
+    act(() => {
+      latestResult?.setSortBy('mc');
+      latestResult?.setSortType('desc');
+    });
+    expect(latestResult?.isLoading).toBe(true);
+
+    await act(async () => {
+      failedDeferred.reject(new Error('network error'));
+      await failedDeferred.promise.catch(() => undefined);
+    });
+
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+    expect(latestResult?.isError).toBe(true);
+    expect(latestResult?.data).toEqual([]);
   });
 });

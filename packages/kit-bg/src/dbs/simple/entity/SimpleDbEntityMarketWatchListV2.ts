@@ -29,12 +29,15 @@ export class SimpleDbEntityMarketWatchListV2 extends SimpleDbEntityBase<IMarketW
 
   private watchListMutex = new Semaphore(1);
 
-  private async migrateListings(): Promise<void> {
-    const raw = await this.getRawData();
+  private async migrateListings(
+    existingRaw?: IMarketWatchListDataV2 | null,
+  ): Promise<boolean> {
+    const raw =
+      existingRaw === undefined ? await this.getRawData() : existingRaw;
     const listings = (raw?.data ?? []).filter(
       (item) => isListing(item) && isValidMarketWatchlistItem(item),
     );
-    if (!listings.length) return;
+    if (!listings.length) return false;
 
     // Save first so an interrupted migration can retry without losing favorites.
     const saved = await this.listingDb.setRawData((data) => ({
@@ -55,12 +58,19 @@ export class SimpleDbEntityMarketWatchListV2 extends SimpleDbEntityBase<IMarketW
         'Market listing migration cleanup was not persisted',
       );
     }
+    return true;
   }
 
   async getMarketWatchListV2(): Promise<IMarketWatchListDataV2> {
     return this.watchListMutex.runExclusive(async () => {
-      await this.migrateListings();
-      const legacy = await this.getRawData();
+      const [rawLegacy, initialListings] = await Promise.all([
+        this.getRawData(),
+        this.listingDb.getRawData(),
+      ]);
+      const migrated = await this.migrateListings(rawLegacy ?? null);
+      const [legacy, listings] = migrated
+        ? await Promise.all([this.getRawData(), this.listingDb.getRawData()])
+        : [rawLegacy, initialListings];
       const cleanLegacy = (legacy?.data ?? []).filter(
         isValidMarketWatchlistItem,
       );
@@ -69,7 +79,6 @@ export class SimpleDbEntityMarketWatchListV2 extends SimpleDbEntityBase<IMarketW
           data: (data?.data ?? []).filter(isValidMarketWatchlistItem),
         }));
       }
-      const listings = await this.listingDb.getRawData();
       return {
         data: [...cleanLegacy, ...(listings?.data ?? [])]
           .filter(isValidMarketWatchlistItem)

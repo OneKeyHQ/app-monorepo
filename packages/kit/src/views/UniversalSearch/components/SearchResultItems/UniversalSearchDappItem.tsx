@@ -28,7 +28,7 @@ export function UniversalSearchDappItem({
   getSearchInput,
   source,
 }: IUniversalSearchDappItemProps) {
-  const { name, dappId, logo } = item.payload;
+  const { name, dappId, logo, isExactUrl } = item.payload;
   const isGoogle = isGoogleSearchItem(dappId);
   const handleWebSite = useWebSiteHandler();
   const universalSearchActions = useUniversalSearchActions();
@@ -105,7 +105,8 @@ export function UniversalSearchDappItem({
       source,
       searchText: searchInput,
       type: item.type,
-      itemId: dappId ?? '',
+      // The row of a typed address is not a listed dApp, whatever ID it has.
+      itemId: isExactUrl ? '' : (dappId ?? ''),
       itemTitle: name,
     });
 
@@ -178,6 +179,7 @@ export function UniversalSearchDappItem({
     item,
     name,
     dappId,
+    isExactUrl,
     universalSearchActions,
     processSearchInput,
     source,

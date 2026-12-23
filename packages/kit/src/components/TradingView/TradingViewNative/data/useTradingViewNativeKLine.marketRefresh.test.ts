@@ -12,6 +12,7 @@ import { getTradingViewNativeSource } from './getTradingViewNativeSource';
 import { clearTradingViewNativeDataProviderCache } from './providers/createTradingViewNativeDataProvider';
 import {
   clearTradingViewNativeHistoryBoundaryPrefetchCache,
+  clearTradingViewNativeRecentCharts,
   useTradingViewNativeKLine,
 } from './useTradingViewNativeKLine';
 
@@ -213,6 +214,7 @@ describe('TradingViewNative K-line of a Market chart without a realtime feed', (
     jest.setSystemTime(NOW);
     clearTradingViewNativeDataProviderCache();
     clearTradingViewNativeHistoryBoundaryPrefetchCache();
+    clearTradingViewNativeRecentCharts();
     mockCurrentVisibility = true;
     mockVisibilityListeners.clear();
     const mocks = getMocks();

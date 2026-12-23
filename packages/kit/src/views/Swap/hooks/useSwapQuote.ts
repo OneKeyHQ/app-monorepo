@@ -152,10 +152,6 @@ export function useSwapQuote({
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
   const [swapToToken] = useSwapSelectToTokenAtom();
   const [currentSelectNetwork] = useSwapSelectTokenNetworkAtom();
-  const shouldPauseQuote = Boolean(
-    currentSelectNetwork?.networkId ||
-    swapAddressInfo.isImportedSourceAccountUnresolved,
-  );
   const [multiplierStatus] = useSwapSelectedTokenMultiplierStatusAtom();
   const swapProInputToken = useSwapProInputToken();
   const swapProToToken = useSwapProToToken();
@@ -185,6 +181,15 @@ export function useSwapQuote({
   const [swapApproveAllowanceSelectOpen] =
     useSwapApproveAllowanceSelectOpenAtom();
   const [fromTokenAmount, setFromTokenAmount] = useSwapFromTokenAmountAtom();
+  const shouldPauseQuote = Boolean(
+    currentSelectNetwork?.networkId ||
+    swapAddressInfo.isImportedSourceAccountUnresolved ||
+    // A restored Limit pair can change networks. Validate Max only after
+    // the account resolves, otherwise a missing address discards the draft.
+    (swapTabSwitchType === ESwapTabSwitchType.LIMIT &&
+      fromTokenAmount.maxAmountSnapshot &&
+      !swapAddressInfo.isAddressInfoReady),
+  );
   const [toTokenAmount, setToTokenAmount] = useSwapToTokenAmountAtom();
   const [limitPriceUseRate] = useSwapLimitPriceUseRateAtom();
   const scaledLimitPriceKey =

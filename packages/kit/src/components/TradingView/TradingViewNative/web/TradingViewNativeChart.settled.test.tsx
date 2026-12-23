@@ -5,12 +5,28 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { TradingViewNativeLayoutsContext } from '../layouts/TradingViewNativeLayoutsContext';
+import { TradingViewNativeMultiChartControlsContext } from '../multiChart/TradingViewNativeMultiChartPanelContext';
+import { getTradingViewNativeChartLayout } from '../utils/chartLayout';
 import { createTradingViewNativeSubIndicatorRenderSnapshots } from '../utils/subIndicatorRender';
 
 import { TradingViewNativeChart } from './TradingViewNativeChart';
 
 import type { ITradingViewNativeLayoutsController } from '../layouts/TradingViewNativeLayoutsContext';
+import type { ITradingViewNativeDividerPointerListener } from '../multiChart/TradingViewNativeMultiChartPanelContext';
 import type { ITradingViewNativeChartProps } from '../TradingViewNativeChart.types';
+
+const SPLIT_VIEW_SLOT = {
+  dividerPointerListeners: new Set<ITradingViewNativeDividerPointerListener>(),
+  drawingTools: {
+    container: null,
+    getCollapseGain: () => 0,
+    isCollapsed: true,
+    isToggleOver: false,
+    onCollapsedChange: () => undefined,
+  },
+  renderControls: () => null,
+  renderIntervalControl: () => null,
+};
 
 type IPanes = NonNullable<ITradingViewNativeChartProps['subIndicatorPanes']>;
 
@@ -20,6 +36,10 @@ const mockReads = new Map<string, (saved: string) => void>();
 let mockCanvas:
   | { candles: number; drawings?: string[]; panes: string[] }
   | undefined;
+let mockViewport = { offset: 0, zoomScale: 1 };
+let mockCornerControl: { right: number } | undefined;
+// What else a draw returns, for the test that needs it.
+let mockScene: object | undefined;
 
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
@@ -42,21 +62,28 @@ jest.mock('@onekeyhq/components', () => ({
 jest.mock('./drawTradingViewNativeCanvasChart', () => ({
   drawTradingViewNativeCanvasChart: ({
     chartDrawings,
+    cornerControl,
     liquidationMapPointer,
     points,
+    runtimeState,
     subIndicatorPanes,
   }: {
     chartDrawings?: { id: string }[];
+    cornerControl: typeof mockCornerControl;
     liquidationMapPointer: { x: number; y: number } | null;
     points: unknown[];
+    runtimeState: { viewport: typeof mockViewport };
     subIndicatorPanes: IPanes;
   }) => {
+    mockViewport = runtimeState.viewport;
+    mockCornerControl = cornerControl;
     mockCanvas = {
       candles: points.length,
       drawings: chartDrawings?.map(({ id }) => id),
       panes: subIndicatorPanes.map(({ instanceId }) => instanceId),
     };
     return {
+      ...mockScene,
       liquidationMapHover: liquidationMapPointer
         ? { anchor: liquidationMapPointer, componentId: 'map' }
         : undefined,
@@ -186,6 +213,7 @@ describe('when the web chart is settled', () => {
     storageKey += 1;
     mockReads.clear();
     mockCanvas = undefined;
+    mockScene = undefined;
     report.mockClear();
     globalThis.ResizeObserver = jest.fn(() => ({
       disconnect: jest.fn(),
@@ -269,6 +297,252 @@ describe('when the web chart is settled', () => {
       expect(onHover).toHaveBeenLastCalledWith(
         expect.objectContaining({ componentId: 'map' }),
       );
+    },
+  );
+
+  // OK-70081: a bar shorter than the divider reaches had no spot to hover.
+  it('follows the pointer over a divider of a split view on its edge', async () => {
+    jest
+      .spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({
+        x: 564,
+        y: 100,
+        left: 564,
+        top: 100,
+        width: 400,
+        right: 964,
+        height: 300,
+        bottom: 400,
+        toJSON: () => ({}),
+      });
+    const onHover = jest.fn();
+    const map = { groups: [], longColor: 'red', shortColor: 'green' };
+    const renderPanel = (hasMap: boolean) => (
+      <TradingViewNativeMultiChartControlsContext.Provider
+        value={SPLIT_VIEW_SLOT}
+      >
+        <Chart
+          chartComponents={
+            hasMap ? [{ id: 'map', type: 'liquidationMap', props: map }] : []
+          }
+          onLiquidationMapHover={onHover}
+        />
+      </TradingViewNativeMultiChartControlsContext.Provider>
+    );
+    const view = render(renderPanel(true));
+    await act(async () => undefined);
+    const hoverAt = (pointer: { clientX: number; clientY: number } | null) => {
+      act(() => {
+        SPLIT_VIEW_SLOT.dividerPointerListeners.forEach((listener) =>
+          listener(pointer),
+        );
+        jest.advanceTimersByTime(32);
+      });
+      return (
+        onHover.mock.calls.at(-1)?.[0] as { anchor: { x: number } } | null
+      )?.anchor.x;
+    };
+    // The chart starts in the middle of the divider, at 564.
+    expect(hoverAt({ clientX: 566, clientY: 200 })).toBe(564 + 2);
+    expect(hoverAt({ clientX: 563, clientY: 200 })).toBeUndefined();
+    expect(hoverAt({ clientX: 564, clientY: 200 })).toBe(564);
+    expect(hoverAt(null)).toBeUndefined();
+    // The pointer leaves while the map has no data: no card comes back with it.
+    hoverAt({ clientX: 566, clientY: 200 });
+    view.rerender(renderPanel(false));
+    hoverAt(null);
+    view.rerender(renderPanel(true));
+    act(() => jest.advanceTimersByTime(32));
+    expect(onHover).toHaveBeenLastCalledWith(null);
+    view.unmount();
+    expect(SPLIT_VIEW_SLOT.dividerPointerListeners.size).toBe(0);
+  });
+
+  it('takes the pointer on the strip of a rail on the left', async () => {
+    const setPointerCapture = jest.fn();
+    HTMLCanvasElement.prototype.setPointerCapture = setPointerCapture;
+    const map = { groups: [], longColor: '', shortColor: '' };
+    const props = { ...map, layout: 'rail', side: 'left' } as const;
+    const onHover = jest.fn();
+    const onPress = jest.fn();
+    const { container, getByTestId } = await renderChart({
+      testID: 'chart',
+      chartComponents: [{ id: 'map', type: 'liquidationMap', props }],
+      onLiquidationMapHover: onHover,
+    });
+    container.addEventListener('pointerdown', onPress);
+    // It can also come to rest there without a move, as a card over it closes.
+    for (const [type, x] of [
+      ['pointerover', -20],
+      ['pointermove', -30],
+      ['pointerdown', -30],
+    ] as const) {
+      const point = { bubbles: true, clientX: x, clientY: 100 };
+      fireEvent(getByTestId('chart-strip'), new MouseEvent(type, point));
+      act(() => jest.advanceTimersByTime(32));
+      expect(onHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({ anchor: { x, y: 100 } }),
+      );
+    }
+    // The plot pans, and a split view gets the press once.
+    expect(setPointerCapture.mock.contexts).toEqual([getByTestId('chart')]);
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the candles in view beside a rail on the left', async () => {
+    const rect = { x: 0, y: 0, top: 0, right: 800, height: 300, bottom: 300 };
+    jest
+      .spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => {
+        const strip = document.querySelector('[data-testid="chart-strip"]');
+        const left = strip ? 64 : 0;
+        return { ...rect, left, width: 800 - left, toJSON: () => ({}) };
+      });
+    const map = { groups: [], longColor: '', shortColor: '' };
+    const props = { ...map, layout: 'rail', side: 'left' } as const;
+    const rail = [{ id: 'map', type: 'liquidationMap', props }] as const;
+    const { getByTestId, rerender } = await renderChart({ testID: 'chart' });
+    const drawWith = (chartComponents: typeof rail | []) => {
+      rerender(<Chart testID="chart" chartComponents={[...chartComponents]} />);
+      act(() => jest.advanceTimersByTime(32));
+      return mockViewport;
+    };
+    const plain = drawWith([]);
+    const beside = drawWith(rail);
+    // Narrower candles, as many as before, and none of it is kept.
+    expect(beside.zoomScale).toBeLessThan(1);
+    expect(beside.zoomScale).toBeGreaterThan(0.9);
+    expect([drawWith([]), drawWith(rail)]).toEqual([plain, beside]);
+    // What is drawn follows the pointer.
+    HTMLCanvasElement.prototype.setPointerCapture = jest.fn();
+    for (const [type, clientX] of [
+      ['pointerdown', 300],
+      ['pointermove', 340],
+    ] as const) {
+      const init = { bubbles: true, clientX, clientY: 100 };
+      fireEvent(getByTestId('chart'), new MouseEvent(type, init));
+    }
+    act(() => jest.advanceTimersByTime(32));
+    expect(mockViewport.offset - beside.offset).toBeCloseTo(40);
+  });
+
+  it('tells a map on the left how far the button of the tools reaches', async () => {
+    const { rerender } = await renderChart();
+    const drawWith = (layout: 'dock' | 'rail', isCollapsed: boolean) => {
+      const map = { groups: [], longColor: '', shortColor: '' };
+      const props = { ...map, layout, side: 'left' } as const;
+      rerender(
+        <Chart
+          chartComponents={[{ id: 'map', type: 'liquidationMap', props }]}
+          drawingToolsCollapse={{
+            isCollapsed,
+            onCollapsedChange: () => undefined,
+          }}
+        />,
+      );
+      act(() => jest.advanceTimersByTime(32));
+      return mockCornerControl?.right;
+    };
+    expect([drawWith('dock', false), drawWith('dock', true)]).toEqual([7, 26]);
+    // From the plot, which starts 64 px past the strip of a rail.
+    expect([drawWith('rail', true), drawWith('rail', false)]).toEqual([
+      26 - 64,
+      7 - 64,
+    ]);
+  });
+
+  it('draws nothing for a shortcut on the strip of a rail', async () => {
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const prices = { minPrice: 99, maxPrice: 101, priceChartHeight: 300 };
+    const layout = { ...prices, mainChartBottom: 300, priceAxisX: 400 };
+    mockScene = { layout, viewport: { offset: 0, zoomScale: 1 } };
+    const map = { groups: [], longColor: '', shortColor: '' };
+    const props = { ...map, layout: 'rail', side: 'left' } as const;
+    const { getByTestId } = await renderChart({
+      testID: 'chart',
+      chartComponents: [{ id: 'map', type: 'liquidationMap', props }],
+    });
+    await answerRead(SAVED_DRAWINGS);
+    act(() => jest.advanceTimersByTime(32));
+    const drawAt = async (testID: string, clientX: number) => {
+      const point = { bubbles: true, clientX, clientY: 100 };
+      fireEvent(getByTestId(testID), new MouseEvent('pointermove', point));
+      fireEvent.keyDown(getByTestId('chart'), { altKey: true, code: 'KeyH' });
+      await act(async () => jest.advanceTimersByTime(32));
+      return mockCanvas?.drawings?.length;
+    };
+    expect(await drawAt('chart', 200)).toBe(2);
+    // The pointer has left the plot, where the line before was drawn.
+    expect(await drawAt('chart-strip', -30)).toBe(2);
+  });
+
+  it('does not follow the pointer for the text of a map without data', async () => {
+    const emptyNote = { text: '-', color: 'gray', backgroundColor: 'white' };
+    const props = { emptyNote, groups: [], longColor: '', shortColor: '' };
+    const onLiquidationMapHover = jest.fn();
+    const { getByTestId } = await renderChart({
+      testID: 'chart',
+      chartComponents: [{ id: 'map', type: 'liquidationMap', props }],
+      onLiquidationMapHover,
+    });
+    fireEvent.pointerMove(getByTestId('chart-price-axis-interaction'));
+    act(() => jest.advanceTimersByTime(32));
+    expect(onLiquidationMapHover).not.toHaveBeenCalled();
+  });
+
+  // OK-70096: over the map, the button covers its bars and its total.
+  it.each([
+    { layout: 'dock', yAxis: false, right: 400 },
+    { layout: 'ribbons', yAxis: true, right: 400 - 11 },
+    { layout: 'rail', yAxis: true, right: 400 },
+    { layout: 'rail', yAxis: false, right: 400 - 64 },
+  ] as const)(
+    'puts the price button beside a map over the end of the plot ($layout, price axis $yAxis)',
+    async ({ layout, yAxis, right }) => {
+      jest
+        .spyOn(HTMLCanvasElement.prototype, 'getContext')
+        .mockReturnValue(null);
+      mockScene = {
+        layout: getTradingViewNativeChartLayout({
+          candleIntervalSeconds: 3600,
+          hasVolume: false,
+          height: 300,
+          minimumTimeTickIndexSpacing: 1,
+          points,
+          priceAxisWidth: 60,
+          priceRangeScale: 1,
+          priceScaleMode: 'linear',
+          visiblePointRange: { startIndex: 0, endIndex: 50 },
+          width: 460,
+        }),
+        viewport: { offset: 0, zoomScale: 1 },
+      };
+      const bucket = { priceLow: 99, priceHigh: 100, notionalUsd: 1 };
+      const buckets = [{ ...bucket, side: 'long' as const }];
+      const props = { groups: [{ buckets }], longColor: '', shortColor: '' };
+      const chartSettings = createTradingViewNativeChartSettings();
+      const { getByTestId } = await renderChart({
+        testID: 'chart',
+        chartComponents: [
+          { id: 'map', type: 'liquidationMap', props: { ...props, layout } },
+        ],
+        chartSettings: {
+          ...chartSettings,
+          options: { ...chartSettings.options, yAxis },
+        },
+        onPriceSelect: jest.fn(),
+      });
+      act(() => jest.advanceTimersByTime(32));
+      const move = new MouseEvent('pointermove', {
+        bubbles: true,
+        clientY: 99,
+      });
+      fireEvent(
+        getByTestId('chart'),
+        Object.assign(move, { pointerType: 'mouse' }),
+      );
+      const { style } = getByTestId('trading-view-native-price-action');
+      expect(style.left).toBe(`${right - 24}px`);
     },
   );
 

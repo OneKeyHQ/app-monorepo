@@ -10,15 +10,17 @@ import {
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
+import { Platform } from 'react-native';
 
 import {
   Button,
+  ButtonFrame,
   Checkbox,
+  DashText,
   Icon,
   Image,
   Input,
   Notice,
-  Popover,
   Select,
   SizableText,
   Stack,
@@ -35,6 +37,7 @@ import {
   useSwapTwapRateInvertedAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { ITwapFormState } from '@onekeyhq/shared/src/logger/scopes/swap/scenes/swapTwap';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalRoutes,
@@ -46,17 +49,22 @@ import {
 import {
   ESwapTwapFormError,
   SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
-  clampSwapTwapProtectionPercent,
+  isTwapPartTooSmallMessage,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapProtectionTier } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   SWAP_TWAP_MAX_PARTS,
+  SWAP_TWAP_MAX_PROTECTION_PERCENT,
   SWAP_TWAP_MIN_PARTS,
+  SWAP_TWAP_MIN_PROTECTION_PERCENT,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import LimitRateInput, {
+  CompactRateNumberInput,
+} from '../../components/LimitRateInput';
 import { SwapRefreshButtonBase } from '../../components/SwapRefreshButton';
 import {
   useSwapAddressInfo,
@@ -66,41 +74,51 @@ import {
   SwapRecipientRow,
   useSwapRecipientLabels,
 } from '../../pages/components/SwapRecipientRow';
+import { type ITwapVisit, logTwapInteraction } from '../utils/twapAnalytics';
 import {
   COW_SWAP_DEFAULT_LOGO_URI,
   COW_SWAP_PROVIDER_NAME,
   formatTwapCurrentRate,
   formatTwapDuration,
   getTwapDurationLabelParts,
+  getTwapMinSellPerPart,
 } from '../utils/twapDisplayUtils';
 
-// Number field that is exactly as wide as its text. iOS text fields do not
+import type { useTwapProtectionInput } from '../hooks/useTwapProtectionInput';
+
+// Number fields default to the width of their text. iOS text fields do not
 // grow when their text gets longer, and a field that only gets the space left
 // over can be narrower than the number, so both clipped "10" to "1". A hidden
 // copy of the text sets the width and the field fills it.
 const TwapNumberInput = forwardRef<
   IInputRef,
-  Omit<IInputProps, 'value' | 'testID'> & { value: string; testID: string }
->(function TwapNumberInput({ value, testID, ...props }, ref) {
+  Omit<IInputProps, 'value' | 'testID'> & {
+    value: string;
+    testID: string;
+  }
+>(function TwapNumberInput({ value, testID, placeholder, ...props }, ref) {
   return (
     <Stack position="relative" flexShrink={0}>
       <SizableText
         fontSize={20}
         fontWeight="600"
         lineHeight={28}
+        maxFontSizeMultiplier={1.2}
         // Room for the caret so the text does not scroll while editing.
         pr="$0.5"
         opacity={0}
         numberOfLines={1}
         aria-hidden
       >
-        {value || '0'}
+        {value || placeholder || '0'}
       </SizableText>
       <Input
         ref={ref}
         testID={testID}
         size="small"
         value={value}
+        placeholder={placeholder}
+        maxFontSizeMultiplier={1.2}
         containerProps={{
           position: 'absolute',
           top: 0,
@@ -125,6 +143,7 @@ const TwapNumberInput = forwardRef<
 });
 
 export const TwapScheduleControls = memo(function TwapScheduleControls({
+  visitId,
   intervalSeconds,
   onIntervalChange,
   numberOfParts,
@@ -134,9 +153,11 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
   onIntervalChange: (seconds: number) => void;
   numberOfParts: number;
   onPartsChange: (parts: number) => void;
+  visitId?: string;
 }) {
   const intl = useIntl();
   const partsInputRef = useRef<IInputRef>(null);
+  const initialParts = useRef<number | undefined>(undefined);
   const [partsDraft, setPartsDraft] = useState(() => String(numberOfParts));
 
   useEffect(() => {
@@ -157,22 +178,27 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
 
   const commitPartsDraft = useCallback(
     (rawText: string) => {
-      const digitsOnly = rawText.replace(/[^\d]/g, '');
-      const parsed = Number.parseInt(digitsOnly, 10);
-      if (!digitsOnly || !Number.isFinite(parsed)) {
-        setPartsDraft(String(numberOfParts));
-        return;
+      const parsed = Number.parseInt(rawText.replace(/[^\d]/g, ''), 10);
+      // Clearing a draft restores the last valid count applied while editing.
+      const clamped = Number.isFinite(parsed)
+        ? Math.max(SWAP_TWAP_MIN_PARTS, Math.min(SWAP_TWAP_MAX_PARTS, parsed))
+        : numberOfParts;
+      if (
+        initialParts.current !== undefined &&
+        initialParts.current !== clamped
+      ) {
+        logTwapInteraction(visitId, {
+          action: 'partsChange',
+          numberOfParts: clamped,
+        });
       }
-      const clamped = Math.max(
-        SWAP_TWAP_MIN_PARTS,
-        Math.min(SWAP_TWAP_MAX_PARTS, parsed),
-      );
+      initialParts.current = undefined;
       setPartsDraft(String(clamped));
       if (clamped !== numberOfParts) {
         onPartsChange(clamped);
       }
     },
-    [numberOfParts, onPartsChange],
+    [numberOfParts, onPartsChange, visitId],
   );
 
   const handlePartsChangeText = useCallback(
@@ -229,6 +255,12 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
           onChange={(val) => {
             const next = Number.parseInt(String(val), 10);
             if (Number.isFinite(next) && next > 0) {
+              if (next !== intervalSeconds) {
+                logTwapInteraction(visitId, {
+                  action: 'intervalChange',
+                  intervalSeconds: next,
+                });
+              }
               onIntervalChange(next);
             }
           }}
@@ -248,13 +280,13 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
                 {/* Separate texts: in one text run the smaller unit sits on the
                     number's baseline, and CJK units then look too low. */}
                 <XStack alignItems="center">
-                  <SizableText size="$bodyLgMedium" color="$textSubdued">
+                  <SizableText size="$bodyMd" color="$text">
                     {intervalDisplayParts.prefix}
                   </SizableText>
                   <SizableText size="$headingXl" color="$text">
                     {intervalDisplayParts.count}
                   </SizableText>
-                  <SizableText size="$bodyLgMedium" color="$textSubdued">
+                  <SizableText size="$bodyMd" color="$text">
                     {intervalDisplayParts.suffix}
                   </SizableText>
                 </XStack>
@@ -299,10 +331,13 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
             testID="swap-twap-parts-input"
             value={partsDraft}
             keyboardType="number-pad"
+            onFocus={() => {
+              initialParts.current = numberOfParts;
+            }}
             onChangeText={handlePartsChangeText}
             onBlur={() => commitPartsDraft(partsDraft)}
           />
-          <SizableText size="$bodyLgMedium" color="$textSubdued">
+          <SizableText size="$bodyMd" color="$text">
             {intl.formatMessage({
               id: ETranslations.swap_twap_parts_unit__title,
             })}
@@ -313,140 +348,216 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
   );
 });
 
+const NARROW_PERCENT_FIELD_WIDTH = Platform.select({ ios: 84, default: 96 });
+
 export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
+  fromToken,
+  toToken,
+  input,
+  visit,
   priceProtectionPercent,
   protectionTier,
-  onPriceProtectionChange,
   priceProtectionConfirmed,
   onPriceProtectionConfirmedChange,
+  onOpenRateChart,
 }: {
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  input: ReturnType<typeof useTwapProtectionInput>;
+  visit?: ITwapVisit;
   priceProtectionPercent: number;
   protectionTier: ISwapTwapProtectionTier;
-  onPriceProtectionChange: (percent: number) => void;
   priceProtectionConfirmed: boolean;
   onPriceProtectionConfirmedChange: (confirmed: boolean) => void;
+  onOpenRateChart?: () => void;
 }) {
   const intl = useIntl();
   const percentInputRef = useRef<IInputRef>(null);
-  const [percentDraft, setPercentDraft] = useState(() =>
-    String(priceProtectionPercent),
-  );
-
-  useEffect(() => {
-    setPercentDraft((prev) => {
-      const parsed = Number.parseFloat(prev);
-      if (
-        Number.isFinite(parsed) &&
-        parsed === priceProtectionPercent &&
-        !prev.endsWith('.')
-      ) {
-        return prev;
-      }
-      if (prev.endsWith('.') && parsed === priceProtectionPercent) {
-        return prev;
-      }
-      return String(priceProtectionPercent);
-    });
-  }, [priceProtectionPercent]);
-
-  const handlePercentChangeText = useCallback(
-    (rawText: string) => {
-      const cleaned = rawText.replace(/[^0-9.]/g, '');
-      const dotIndex = cleaned.indexOf('.');
-      const normalized =
-        dotIndex >= 0
-          ? `${cleaned.slice(0, dotIndex + 1)}${cleaned
-              .slice(dotIndex + 1)
-              .replace(/\./g, '')}`
-          : cleaned;
-      setPercentDraft(normalized);
-      const parsed = Number.parseFloat(normalized);
-      if (Number.isFinite(parsed) && parsed >= 0.1 && parsed <= 50) {
-        onPriceProtectionChange(parsed);
-      }
-    },
-    [onPriceProtectionChange],
-  );
-
-  const commitPercentDraft = useCallback(
-    (rawText: string) => {
-      const cleaned = rawText.replace(/[^0-9.]/g, '');
-      const parsed = Number.parseFloat(cleaned);
-      if (!Number.isFinite(parsed) || parsed <= 0) {
-        setPercentDraft(String(priceProtectionPercent));
-        return;
-      }
-      const clamped = clampSwapTwapProtectionPercent(parsed);
-      setPercentDraft(String(clamped));
-      if (clamped !== priceProtectionPercent) {
-        onPriceProtectionChange(clamped);
-      }
-    },
-    [onPriceProtectionChange, priceProtectionPercent],
-  );
-
+  // The divider depends on the available space, never on the number of digits.
+  const [cardWidth, setCardWidth] = useState(0);
+  const narrow = cardWidth > 0 && cardWidth < 440;
+  // Give long symbols their own line without moving either input while typing.
+  const wrapPrefix =
+    narrow &&
+    (cardWidth < 320 ||
+      Math.max(fromToken?.symbol?.length ?? 0, toToken?.symbol?.length ?? 0) >
+        5);
   const needsHighProtectionConfirm =
+    !input.invalid &&
+    !!input.percent &&
     priceProtectionPercent > protectionTier.confirmAbovePercent;
+  useEffect(() => {
+    if (needsHighProtectionConfirm)
+      visit?.form('highProtection', fromToken?.networkId);
+  }, [fromToken?.networkId, needsHighProtectionConfirm, visit]);
   const protectionTitle = intl.formatMessage({
     id: ETranslations.swap_twap_price_protection__title,
   });
 
-  return (
-    <YStack bg="$bgSubdued" borderRadius="$3">
-      <XStack
-        p="$4"
-        minHeight={60}
-        alignItems="center"
-        justifyContent="space-between"
-        gap="$2"
-        // As on the parts card, the whole row focuses the field.
-        onPress={() => percentInputRef.current?.focus()}
-      >
-        <XStack alignItems="center" gap="$1.5" flexShrink={1}>
-          <Icon
-            name="ShieldCheckDoneOutline"
-            size="$4.5"
-            color="$iconSubdued"
-          />
-          <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
-            {protectionTitle}
-          </SizableText>
-          {/* Presses on the icon or in its popover must not focus the field. */}
-          <Stack onPress={(event) => event.stopPropagation()}>
-            <Popover.Tooltip
-              title={protectionTitle}
-              placement="top-start"
-              renderContent={
-                <SizableText p="$5" $gtMd={{ size: '$bodyMd' }}>
-                  {intl.formatMessage(
-                    { id: ETranslations.swap_twap_price_protection__desc },
-                    { percent: priceProtectionPercent },
-                  )}
-                </SizableText>
-              }
-              triggerProps={{
-                testID: 'swap-twap-protection-info',
-                'aria-label': protectionTitle,
-                hotKey: true,
-              }}
-            />
-          </Stack>
-        </XStack>
+  let errorMessage: string | undefined;
+  switch (input.visibleError) {
+    case 'minProtection':
+      errorMessage = intl.formatMessage(
+        {
+          id: input.toIsBase
+            ? ETranslations.swap_twap_raise_rate__msg
+            : ETranslations.swap_twap_lower_rate__msg,
+        },
+        { percent: intl.formatNumber(SWAP_TWAP_MIN_PROTECTION_PERCENT) },
+      );
+      break;
+    case 'maxProtection':
+      errorMessage = intl.formatMessage(
+        {
+          id: input.toIsBase
+            ? ETranslations.swap_twap_lower_rate_max_protection__msg
+            : ETranslations.swap_twap_raise_rate_max_protection__msg,
+        },
+        { percent: intl.formatNumber(SWAP_TWAP_MAX_PROTECTION_PERCENT) },
+      );
+      break;
+    case 'nonPositive':
+      errorMessage = intl.formatMessage(
+        { id: ETranslations.form_must_greater_then_value },
+        { value: 0 },
+      );
+      break;
+    case 'tooLow':
+      errorMessage = intl.formatMessage(
+        { id: ETranslations.swap_twap_min_rate_protection__msg },
+        { percent: intl.formatNumber(SWAP_TWAP_MIN_PROTECTION_PERCENT) },
+      );
+      break;
+    case 'tooHigh':
+      errorMessage = intl.formatMessage(
+        { id: ETranslations.swap_twap_max_rate_protection__msg },
+        { percent: intl.formatNumber(SWAP_TWAP_MAX_PROTECTION_PERCENT) },
+      );
+      break;
+    default:
+      break;
+  }
 
-        <XStack alignItems="center" gap="$0.5" flexShrink={0}>
-          <TwapNumberInput
-            ref={percentInputRef}
-            testID="swap-twap-protection-input"
-            value={percentDraft}
-            keyboardType="decimal-pad"
-            onChangeText={handlePercentChangeText}
-            onBlur={() => commitPercentDraft(percentDraft)}
-          />
-          <SizableText size="$bodyLgMedium" color="$textSubdued">
-            %
-          </SizableText>
+  const percentField = (
+    <XStack
+      testID="swap-twap-protection-percent-field"
+      width={narrow ? NARROW_PERCENT_FIELD_WIDTH : 100}
+      alignItems="center"
+      gap="$0.5"
+      flexShrink={0}
+      borderLeftWidth={1}
+      borderLeftColor="$borderSubdued"
+      pl={narrow ? '$2' : '$3'}
+      minHeight={36}
+      hitSlop={
+        narrow
+          ? { top: 6, bottom: 6, left: 4, right: 4 }
+          : { top: 6, bottom: 6, left: 6, right: 6 }
+      }
+      onPress={() => percentInputRef.current?.focus()}
+    >
+      <CompactRateNumberInput
+        ref={percentInputRef}
+        testID="swap-twap-protection-input"
+        accessibilityLabel={`${protectionTitle} (%)`}
+        loadingTestID="swap-twap-percent-loading"
+        value={input.percent}
+        loading={input.loadingPercent}
+        fontSize={narrow ? 18 : 20}
+        onChangeText={(text) => input.change('percent', text)}
+        onBlur={() => input.blur('percent')}
+      />
+      <SizableText size="$bodyMd" color="$text" maxFontSizeMultiplier={1.2}>
+        %
+      </SizableText>
+    </XStack>
+  );
+
+  return (
+    <YStack
+      onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)}
+      bg="$bgSubdued"
+      borderRadius="$3"
+      testID="swap-twap-protection-card"
+    >
+      <YStack p="$4" gap="$2">
+        <XStack alignItems="center" gap="$2">
+          <DashText
+            testID="swap-twap-protection-info"
+            size="$bodyMd"
+            color="$textSubdued"
+            tabIndex={0}
+            dashOverlay
+            dashColor="$neutral8"
+            tooltipPlacement="top-start"
+            tooltip={intl.formatMessage(
+              { id: ETranslations.swap_twap_price_protection__desc },
+              { percent: priceProtectionPercent },
+            )}
+          >
+            {protectionTitle}
+          </DashText>
+          {onOpenRateChart ? (
+            <ButtonFrame
+              testID="swap-twap-protection-chart-btn"
+              accessibilityLabel={`${protectionTitle} ${intl.formatMessage({ id: ETranslations.market_chart })}`}
+              focusable
+              borderWidth={0}
+              bg="$transparent"
+              focusVisibleStyle={{
+                outlineColor: '$focusRing',
+                outlineWidth: 2,
+                outlineStyle: 'solid',
+              }}
+              borderRadius="$2"
+              height={24}
+              px="$1"
+              cursor="pointer"
+              hitSlop={{ top: 10, bottom: 10, left: 4, right: 10 }}
+              hoverStyle={{ bg: '$bgHover' }}
+              pressStyle={{ bg: '$bgActive' }}
+              onPress={onOpenRateChart}
+            >
+              <Icon
+                name="TradingViewLineOutline"
+                size="$4"
+                color="$iconSubdued"
+              />
+            </ButtonFrame>
+          ) : null}
         </XStack>
-      </XStack>
+        <XStack alignItems="flex-end" gap={narrow ? '$2' : '$3'}>
+          <LimitRateInput
+            testID="swap-twap-protection-rate"
+            accessibilityLabel={protectionTitle}
+            compact
+            narrow={narrow}
+            wrapPrefix={wrapPrefix}
+            fromTokenInfo={fromToken}
+            toTokenInfo={toToken}
+            reverse={input.toIsBase}
+            onReverseChange={input.reverse}
+            inputRate={input.rate}
+            editable={input.rateEditable}
+            loading={input.loadingRate}
+            onChangeText={(text, keyEdit) =>
+              input.change('rate', text, keyEdit)
+            }
+            onBlur={() => input.blur('rate')}
+          />
+          {percentField}
+        </XStack>
+        {errorMessage ? (
+          <SizableText
+            size="$bodySm"
+            color="$textCritical"
+            testID="swap-twap-protection-rate-hint"
+            accessibilityLiveRegion="polite"
+          >
+            {errorMessage}
+          </SizableText>
+        ) : null}
+      </YStack>
 
       {needsHighProtectionConfirm ? (
         <YStack gap="$2.5" px="$4" pb="$4">
@@ -463,9 +574,13 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
           <Checkbox
             testID="swap-twap-protection-confirm-checkbox"
             value={priceProtectionConfirmed}
-            onChange={(checked) =>
-              onPriceProtectionConfirmedChange(Boolean(checked))
-            }
+            onChange={(checked) => {
+              logTwapInteraction(visit?.visitId, {
+                action: 'protectionConfirm',
+                checked: Boolean(checked),
+              });
+              onPriceProtectionConfirmedChange(Boolean(checked));
+            }}
             label={intl.formatMessage({
               id: ETranslations.swap_twap_price_protection_confirm__action,
             })}
@@ -479,10 +594,13 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
 });
 
 export const TwapActionSection = memo(function TwapActionSection({
+  visit,
+  awaitingQuote,
   fromToken,
   toToken,
   fromAmount,
   quote,
+  quoteExpired,
   quoteLoading,
   quoteError,
   formError,
@@ -493,11 +611,14 @@ export const TwapActionSection = memo(function TwapActionSection({
   toToken?: ISwapToken;
   fromAmount: string;
   quote?: ISwapTwapQuoteResult;
+  quoteExpired?: boolean;
   quoteLoading: boolean;
   quoteError?: string;
   formError: ESwapTwapFormError;
   onOpenRecipientAddress?: () => void;
   onReviewPress: () => void;
+  visit?: ITwapVisit;
+  awaitingQuote?: boolean;
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -567,6 +688,17 @@ export const TwapActionSection = memo(function TwapActionSection({
   ]);
 
   const ctaConfig = useMemo(() => {
+    const blocked = (
+      id: ETranslations,
+      state?: ITwapFormState,
+      loading = false,
+    ) => ({
+      label: intl.formatMessage({ id }),
+      disabled: true,
+      loading,
+      onPress: undefined,
+      state,
+    });
     if (!hasWallet) {
       return {
         label: intl.formatMessage({
@@ -577,17 +709,11 @@ export const TwapActionSection = memo(function TwapActionSection({
         disabled: false,
         loading: false,
         onPress: handleConnectWallet,
+        state: 'noWallet' as const,
       };
     }
     if (!fromToken || !toToken) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_page_button_select_token,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      return blocked(ETranslations.swap_page_button_select_token);
     }
     if (!hasAddress) {
       return {
@@ -599,82 +725,56 @@ export const TwapActionSection = memo(function TwapActionSection({
         onPress: () => {
           void handleCreateAddress();
         },
+        state: 'noAddress' as const,
       };
     }
     if (fromToken.networkId !== toToken.networkId) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_page_alert_no_provider_supports_trade,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      return blocked(
+        ETranslations.swap_page_alert_no_provider_supports_trade,
+        'unsupportedPair',
+      );
     }
     if (formError === ESwapTwapFormError.ENTER_AMOUNT) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_page_button_enter_amount,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      return blocked(ETranslations.swap_page_button_enter_amount);
     }
     if (formError === ESwapTwapFormError.INSUFFICIENT_BALANCE) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_page_button_insufficient_balance,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      return blocked(
+        ETranslations.swap_page_button_insufficient_balance,
+        formError,
+      );
     }
     if (quoteLoading && !quote?.toAmount) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_page_button_fetching_quotes,
-        }),
-        disabled: true,
-        loading: true,
-        onPress: undefined,
-      };
+      return blocked(
+        ETranslations.swap_page_button_fetching_quotes,
+        undefined,
+        true,
+      );
     }
     if (formError === ESwapTwapFormError.PART_TOO_SMALL) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_twap_part_too_small__action,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      return blocked(ETranslations.swap_twap_part_too_small__action, formError);
+    }
+    const reviewLabel = ETranslations.swap_twap_review_order__action;
+    if (formError !== ESwapTwapFormError.NONE) {
+      return blocked(reviewLabel, formError);
     }
     if (
-      formError !== ESwapTwapFormError.NONE ||
       !quote?.toAmount ||
       !quote.quoteResultCtx?.cowTwap ||
-      Boolean(quote.errorMessage)
+      quote.errorMessage
     ) {
-      return {
-        label: intl.formatMessage({
-          id: ETranslations.swap_twap_review_order__action,
-        }),
-        disabled: true,
-        loading: false,
-        onPress: undefined,
-      };
+      if (quoteError || quote?.errorMessage)
+        return blocked(reviewLabel, 'quoteError');
+      return blocked(reviewLabel, awaitingQuote ? undefined : 'noQuote');
     }
     return {
-      label: intl.formatMessage({
-        id: ETranslations.swap_twap_review_order__action,
-      }),
+      label: intl.formatMessage({ id: reviewLabel }),
       disabled: false,
       loading: false,
       onPress: onReviewPress,
+      state: 'ready' as const,
     };
   }, [
+    awaitingQuote,
     creatingAddress,
     formError,
     fromToken,
@@ -684,10 +784,26 @@ export const TwapActionSection = memo(function TwapActionSection({
     intl,
     onReviewPress,
     quote,
+    quoteError,
     quoteLoading,
     handleConnectWallet,
     toToken,
   ]);
+
+  const { state, loading } = ctaConfig;
+  const payNetwork = fromToken?.networkId;
+  useEffect(() => {
+    if (!visit || !hasPositiveAmount) return undefined;
+    visit.form('start', payNetwork);
+    if (!state || loading) return undefined;
+    if (state === 'ready') {
+      if (!quoteExpired) visit.form(state, payNetwork);
+      return undefined;
+    }
+    // Only count a blocker once it remains visible for 500 ms.
+    const timer = setTimeout(() => visit.form(state, payNetwork), 500);
+    return () => clearTimeout(timer);
+  }, [hasPositiveAmount, loading, payNetwork, quoteExpired, state, visit]);
 
   const rawServerError = (quote?.errorMessage ?? quoteError ?? '').trim();
   // Hide raw untranslated server i18n keys (e.g. `twap__part_amount_too_small`).
@@ -696,15 +812,12 @@ export const TwapActionSection = memo(function TwapActionSection({
       ? rawServerError
       : undefined;
 
-  const showMinSellSizeAlert =
-    hasPositiveAmount &&
-    !quoteLoading &&
-    formError === ESwapTwapFormError.PART_TOO_SMALL;
+  // The button prioritizes balance, but the notice explains the quote error.
   const showQuoteErrorAlert =
-    hasPositiveAmount &&
-    !showMinSellSizeAlert &&
-    Boolean(rawServerError) &&
-    !quoteLoading;
+    hasPositiveAmount && !quoteLoading && Boolean(rawServerError);
+  const minimum = getTwapMinSellPerPart(intl, quote);
+  const isMinSellSizeError =
+    Boolean(minimum) || isTwapPartTooSmallMessage(rawServerError);
 
   return (
     <YStack gap="$3">
@@ -717,23 +830,22 @@ export const TwapActionSection = memo(function TwapActionSection({
         </XStack>
       ) : null}
 
-      {showMinSellSizeAlert ? (
-        <Notice
-          type="warning"
-          title={intl.formatMessage({
-            id: ETranslations.swap_twap_min_sell_size__title,
-          })}
-          description={humanReadableServerError}
-        />
-      ) : null}
-
       {showQuoteErrorAlert ? (
         <Notice
-          type="critical"
+          type={isMinSellSizeError ? 'warning' : 'critical'}
           title={intl.formatMessage({
-            id: ETranslations.swap_page_provider_rate_unavailable,
+            id: isMinSellSizeError
+              ? ETranslations.swap_twap_min_sell_size__title
+              : ETranslations.swap_page_provider_rate_unavailable,
           })}
-          description={humanReadableServerError}
+          description={
+            minimum
+              ? intl.formatMessage(
+                  { id: ETranslations.swap_twap_min_sell_per_part__desc },
+                  minimum,
+                )
+              : humanReadableServerError
+          }
         />
       ) : null}
 
@@ -755,6 +867,7 @@ export const TwapActionSection = memo(function TwapActionSection({
 // The quoted rate and who quoted it, under the main button as on the Swap &
 // Bridge tab. There is one provider, so it is named here and nothing expands.
 export const TwapRateProviderRow = memo(function TwapRateProviderRow({
+  visitId,
   fromToken,
   toToken,
   quote,
@@ -768,6 +881,7 @@ export const TwapRateProviderRow = memo(function TwapRateProviderRow({
   quoteLoading: boolean;
   autoRefreshActive: boolean;
   refreshAction: () => void;
+  visitId?: string;
 }) {
   const [rateInverted, setRateInverted] = useSwapTwapRateInvertedAtom();
   // Without a quoted amount the formatter falls back to token prices, which is
@@ -801,7 +915,13 @@ export const TwapRateProviderRow = memo(function TwapRateProviderRow({
           userSelect="none"
           cursor="pointer"
           hoverStyle={{ opacity: 0.5 }}
-          onPress={() => setRateInverted((prev) => !prev)}
+          onPress={() => {
+            logTwapInteraction(visitId, {
+              action: 'rateReverse',
+              layout: 'inline',
+            });
+            setRateInverted((prev) => !prev);
+          }}
         >
           <SizableText size="$bodyMd" flexShrink={1}>
             {rateText}

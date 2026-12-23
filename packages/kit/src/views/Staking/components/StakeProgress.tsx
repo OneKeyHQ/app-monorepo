@@ -92,10 +92,14 @@ function StepLine({ isTraveled }: { isTraveled: boolean }) {
   }, []);
   return (
     <Stack
+      testID="earn-step-line"
       flex={1}
+      flexBasis={0}
       minWidth="$4"
       h={MARK_SIZE}
+      position="relative"
       jc="center"
+      overflow="hidden"
       onLayout={handleLayout}
     >
       {isTraveled ? (
@@ -110,18 +114,27 @@ function StepLine({ isTraveled }: { isTraveled: boolean }) {
         />
       ) : null}
       {!isTraveled && width > 0 ? (
-        <Svg width={width} height={LINE_HEIGHT}>
-          <Line
-            x1={1}
-            y1={LINE_HEIGHT / 2}
-            x2={width - 1}
-            y2={LINE_HEIGHT / 2}
-            stroke={theme.borderStrong.val}
-            strokeWidth={LINE_HEIGHT}
-            strokeDasharray={DASH}
-            strokeLinecap="round"
-          />
-        </Svg>
+        <Stack
+          testID="earn-step-line-dashed-track"
+          position="absolute"
+          left={0}
+          right={0}
+          h={LINE_HEIGHT}
+          overflow="hidden"
+        >
+          <Svg width={width} height={LINE_HEIGHT}>
+            <Line
+              x1={1}
+              y1={LINE_HEIGHT / 2}
+              x2={Math.max(1, width - 1)}
+              y2={LINE_HEIGHT / 2}
+              stroke={theme.borderStrong.val}
+              strokeWidth={LINE_HEIGHT}
+              strokeDasharray={DASH}
+              strokeLinecap="round"
+            />
+          </Svg>
+        </Stack>
       ) : null}
     </Stack>
   );

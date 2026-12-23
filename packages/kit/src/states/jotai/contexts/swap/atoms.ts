@@ -25,10 +25,14 @@ import {
 } from '@onekeyhq/kit/src/views/Swap/utils/swapProPositionsCacheUtils';
 import { isStockQuoteInputAmountMatched } from '@onekeyhq/kit/src/views/Swap/utils/swapStockTradeControl';
 import { useSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { dangerAllNetworkRepresent } from '@onekeyhq/shared/src/config/presetNetworks';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ICustomPriorityFeeOverride } from '@onekeyhq/shared/src/utils/marketPresetFeeUtils';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { clampLimitRateDecimals } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
@@ -257,6 +261,9 @@ export const {
 } = contextAtom<{
   // Funding owns both recipient controls; other Swap surfaces use global settings.
   enabled?: boolean;
+  // An explicit Reset opts this extension window out of the shared switch
+  // until it selects another recipient. An untouched window still inherits it.
+  selectionId?: string | null;
   showCustomRecipient?: boolean;
   networkId: string | undefined;
   address: string | undefined;
@@ -266,12 +273,30 @@ export const {
 export function useSwapToAnotherAccountSwitch() {
   const [recipient, setRecipient] = useSwapToAnotherAccountAddressAtom();
   const [settings, setSettings] = useSettingsAtom();
-  const enabled = recipient.enabled ?? settings.swapToAnotherAccountSwitchOn;
+  const enabled =
+    recipient.enabled ??
+    (recipient.selectionId !== null && settings.swapToAnotherAccountSwitchOn);
   const isScoped = recipient.enabled !== undefined;
   const setEnabled = useCallback(
     (value: boolean) => {
       if (isScoped) {
         setRecipient((prev) => ({ ...prev, enabled: value }));
+      } else if (platformEnv.isExtensionUi) {
+        // The address stays local. Selecting it again starts a new selection.
+        // Automatic resets (including account sync on refocus) must only clear
+        // the selection from their own window.
+        const selectionId = value ? generateUUID() : recipient.selectionId;
+        if (!selectionId) return;
+        if (value) setRecipient((prev) => ({ ...prev, selectionId }));
+        // Resolve the UI proxy on interaction. Importing it here would
+        // initialize the background API for every consumer of the Swap atoms.
+        const service = appGlobals.$backgroundApiProxy.serviceSwap;
+        const update = value
+          ? service.selectSwapRecipient(selectionId)
+          : service.clearSwapRecipientSelection(selectionId);
+        void update.catch(() =>
+          defaultLogger.app.error.log('Failed to update Swap recipient'),
+        );
       } else {
         setSettings((prev) => ({
           ...prev,
@@ -279,9 +304,19 @@ export function useSwapToAnotherAccountSwitch() {
         }));
       }
     },
-    [isScoped, setRecipient, setSettings],
+    [isScoped, recipient.selectionId, setRecipient, setSettings],
   );
-  return [enabled, setEnabled] as const;
+  const resetRecipient = useCallback(() => {
+    setEnabled(false);
+    setRecipient((prev) => ({
+      ...prev,
+      ...(platformEnv.isExtensionUi && !isScoped ? { selectionId: null } : {}),
+      address: undefined,
+      networkId: undefined,
+      accountInfo: undefined,
+    }));
+  }, [isScoped, setEnabled, setRecipient]);
+  return [enabled, setEnabled, resetRecipient] as const;
 }
 
 export function useSwapRecipientAddressSetting() {
@@ -1380,6 +1415,28 @@ export const {
 } = contextAtom<number>(5);
 
 export const {
+  atom: swapTwapProtectionRateAtom,
+  use: useSwapTwapProtectionRateAtom,
+} = contextAtom<
+  { pairKey: string; rate: string; toIsBase: boolean } | undefined
+>(undefined);
+
+export const {
+  atom: swapTwapProtectionDraftAtom,
+  use: useSwapTwapProtectionDraftAtom,
+} = contextAtom<
+  | {
+      pairKey: string;
+      field: 'rate' | 'percent';
+      text: string;
+      toIsBase: boolean;
+      displayOnly?: boolean;
+      blurred?: boolean;
+    }
+  | undefined
+>(undefined);
+
+export const {
   atom: swapTwapPriceProtectionEditedAtom,
   use: useSwapTwapPriceProtectionEditedAtom,
 } = contextAtom<boolean>(false);
@@ -1387,7 +1444,9 @@ export const {
 export const {
   atom: swapTwapPriceProtectionConfirmedAtom,
   use: useSwapTwapPriceProtectionConfirmedAtom,
-} = contextAtom<boolean>(false);
+} = contextAtom<{ orderKey: string; maxPercent: number } | undefined>(
+  undefined,
+);
 
 export const {
   atom: swapTwapRateInvertedAtom,

@@ -8,6 +8,10 @@ import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPag
 
 import type { FlatListProps, ScrollViewProps } from 'react-native';
 
+// FlatList defaults scrollEventThrottle to 0.0001ms, which disables throttling
+// in NativeScrollerView on Android. Cap at ~30fps unless the caller overrides it.
+const DEFAULT_LIST_SCROLL_EVENT_THROTTLE_MS = 32;
+
 export function MarketDetailList<T>(props: FlatListProps<T>) {
   const { key } = useAppPagerPage();
   const renderScrollComponent = useCallback(
@@ -21,6 +25,7 @@ export function MarketDetailList<T>(props: FlatListProps<T>) {
   }
   return (
     <FlatList<T>
+      scrollEventThrottle={DEFAULT_LIST_SCROLL_EVENT_THROTTLE_MS}
       {...props}
       testID={props.testID ?? `market-detail-list-${key}`}
       style={[{ flex: 1 }, props.style]}

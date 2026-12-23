@@ -14,7 +14,10 @@ import { useEffect, useState } from 'react';
 import { act, render } from '@testing-library/react';
 
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
-import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
+import {
+  ESwapDirectionType,
+  ESwapTabSwitchType,
+} from '@onekeyhq/shared/types/swap/types';
 
 import {
   SwapAmountKeypadContext,
@@ -24,6 +27,15 @@ import SwapInputContainer from './SwapInputContainer';
 
 import type { IResolveVerifiedSwapBalanceParams } from '../../utils/swapBalanceOwnerUtils';
 
+let mockKeypadEditor:
+  | import('@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor').IAmountEditor
+  | undefined;
+jest.mock('./SwapAmountKeypad', () => ({
+  SwapAmountKeypad: ({ editor }: { editor?: typeof mockKeypadEditor }) => {
+    mockKeypadEditor = editor;
+    return null;
+  },
+}));
 const mockFocus = jest.fn();
 let mockRouteFocused = true;
 type IMockTokenState =
@@ -53,6 +65,7 @@ const mockDefaultAddressInfo: IMockAddressInfo = {
 let mockAddressInfo = mockDefaultAddressInfo;
 let mockVerifiedBalance: string | undefined;
 let mockFromToken: ISwapToken | undefined;
+let mockSwapType = ESwapTabSwitchType.SWAP;
 let mockFromAmount = '';
 let mockSourceLoading = false;
 let mockFromBalance = '';
@@ -65,6 +78,9 @@ type IMockBalanceDetailsParams = {
   balance?: string;
 };
 type IMockInputProps = {
+  onSelectionChange?: (event: {
+    nativeEvent: { selection: { start: number; end: number } };
+  }) => void;
   loading?: boolean;
   ref?: { current: unknown };
   inputAccessoryViewID?: string;
@@ -74,6 +90,7 @@ type IMockInputProps = {
   onFocus?: () => void;
   onBlur?: () => void;
 };
+let mockFieldEditor: typeof mockKeypadEditor;
 let mockLastInputProps: IMockInputProps | undefined;
 type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
 const mockSetInAppNotification = jest.fn<
@@ -106,15 +123,19 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
   return {
     AmountInput: ({
       balanceHelperProps,
+      balanceLeading,
       balanceProps,
       hasError,
+      keypad,
       inputProps,
       tokenSelectorTriggerProps,
       value,
     }: {
+      balanceLeading?: ReactNode;
       balanceHelperProps?: { onPress?: () => void };
       balanceProps?: { onPress?: () => void; testID?: string; value?: string };
       hasError?: boolean;
+      keypad?: { editor: typeof mockKeypadEditor };
       inputProps?: IMockInputProps;
       tokenSelectorTriggerProps?: {
         'aria-label'?: string;
@@ -126,8 +147,14 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
     }) => {
       // Stand in for the real <Input ref>: expose focus() on the ref the
       // container passes through inputProps.
+      mockFieldEditor = keypad?.editor;
       mockLastInputProps = inputProps;
       React.useLayoutEffect(() => {
+        if (keypad?.editor)
+          keypad.editor.fieldRef.current = {
+            focus: mockFocus,
+            blur: jest.fn(),
+          };
         if (inputProps?.ref) {
           inputProps.ref.current = { focus: mockFocus };
         }
@@ -155,6 +182,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
           },
           value,
         ),
+        balanceLeading,
         balanceHelperProps
           ? React.createElement('button', {
               type: 'button',
@@ -208,7 +236,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapSelectedTokenMultiplierStatusAtom: () => ['ready'],
   useSwapSelectedTokensColdStartContextAtom: () => [undefined],
   useSwapStockFundingSourceLoadingAtom: () => [mockSourceLoading],
-  useSwapTypeSwitchAtom: () => ['swap'],
+  useSwapTypeSwitchAtom: () => [mockSwapType],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
@@ -329,9 +357,18 @@ jest.mock('./SwapInputActions', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
   return {
     __esModule: true,
-    default: ({ showActionBuy }: { showActionBuy: boolean }) =>
+    default: ({
+      showActionBuy,
+      isTwap,
+    }: {
+      showActionBuy: boolean;
+      isTwap?: boolean;
+    }) =>
       showActionBuy
-        ? createElement('button', { 'data-testid': 'top-up' })
+        ? createElement('button', {
+            'data-testid': 'top-up',
+            'data-twap': isTwap,
+          })
         : null,
   };
 });
@@ -372,6 +409,7 @@ beforeEach(() => {
   mockAddressInfo = mockDefaultAddressInfo;
   mockVerifiedBalance = undefined;
   mockFromToken = undefined;
+  mockSwapType = ESwapTabSwitchType.SWAP;
   mockFromAmount = '';
   mockSourceLoading = false;
   mockFromBalance = '';
@@ -647,6 +685,41 @@ it('XMR can use Max from the balance row and 100% from the keyboard', () => {
   expect(onBalanceMaxPress).toHaveBeenCalledTimes(1);
 });
 
+it.each([false, true])(
+  'identifies a TWAP form top up with keypad=%s',
+  (keypad) => {
+    mockSwapType = ESwapTabSwitchType.TWAP;
+    mockFromToken = {
+      networkId: 'evm--1',
+      contractAddress: '',
+      symbol: 'ETH',
+      decimals: 18,
+      isNative: true,
+    };
+    mockAddressInfo = {
+      ...mockDefaultAddressInfo,
+      networkId: 'evm--1',
+      accountInfo: { account: { id: 'account' } },
+    };
+    mockFromAmount = '2';
+    mockFromBalance = '1';
+    mockFromBalanceOwnerAddress = mockAddressInfo.address;
+    const keypadStore = keypad ? createSwapAmountKeypadStore() : undefined;
+    const view = render(
+      <SwapAmountKeypadContext.Provider value={keypadStore}>
+        <SwapInputContainer
+          direction={ESwapDirectionType.FROM}
+          token={mockFromToken}
+          amountValue={mockFromAmount}
+          balance={mockFromBalance}
+          onSelectToken={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>,
+    );
+    expect(view.getByTestId('top-up').getAttribute('data-twap')).toBe('true');
+  },
+);
+
 it('uses the selected BTC address for the balance, Top up and percentage controls', () => {
   mockFromToken = {
     networkId: 'btc--0',
@@ -759,13 +832,25 @@ it('a pay amount that unmounts unfocused leaves the percentage bar flag alone', 
   expect(mockSetInAppNotification).not.toHaveBeenCalled();
 });
 
-function renderWithKeypad(direction: ESwapDirectionType) {
+it('edits the pay amount at the selection reported by the native input', () => {
+  renderWithKeypad(ESwapDirectionType.FROM, '12345');
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(mockFieldEditor).toBe(mockKeypadEditor);
+  act(() => mockFieldEditor?.onSelection({ value: '12345', start: 2, end: 3 }));
+  let result;
+  act(() => {
+    result = mockKeypadEditor?.applyKey('12345', '9');
+  });
+  expect(result).toEqual({ status: 'accepted', value: '12945' });
+});
+
+function renderWithKeypad(direction: ESwapDirectionType, value = '') {
   const store = createSwapAmountKeypadStore();
   return render(
     <SwapAmountKeypadContext.Provider value={store}>
       <SwapInputContainer
         direction={direction}
-        amountValue=""
+        amountValue={value}
         balance=""
         onSelectToken={jest.fn()}
       />
@@ -776,10 +861,8 @@ function renderWithKeypad(direction: ESwapDirectionType) {
 it('with the in-app keypad the pay amount keeps the system keyboard and its bar down', () => {
   const view = renderWithKeypad(ESwapDirectionType.FROM);
 
-  expect(mockLastInputProps?.showSoftInputOnFocus).toBe(false);
-  // iPadOS would float its shortcut bar there and report it as a keyboard,
-  // which lifts the keys over the page's button
-  expect(mockLastInputProps?.disableKeyboardShortcuts).toBe(true);
+  expect(mockFieldEditor).toBeDefined();
+  expect(mockFieldEditor).toBe(mockKeypadEditor);
   expect(view.queryByTestId('keyboard-stages')).toBeNull();
   expect(
     view.getByTestId('amount').getAttribute('data-accessory-id'),

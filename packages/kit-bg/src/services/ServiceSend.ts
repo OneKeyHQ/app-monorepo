@@ -32,6 +32,7 @@ import {
   NotImplemented,
   OneKeyInternalError,
   OneKeyLocalError,
+  OneKeyServerApiError,
   PendingQueueTooLong,
   ReplaceTxNonceConsumedError,
 } from '@onekeyhq/shared/src/errors';
@@ -39,6 +40,7 @@ import {
   createSwapReviewQuoteExpiredError,
   createSwapReviewSigningFailure,
   isLocallyCreatedSwapReviewQuoteExpiredError,
+  isLocallyCreatedSwapReviewSigningFailure,
   sanitizeSwapReviewQuoteExpiredError,
 } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
@@ -133,6 +135,7 @@ import type {
   IBroadcastTransactionParams,
   IBuildDecodedTxParams,
   IBuildUnsignedTxParams,
+  IExternalSignGuard,
   INativeAmountInfo,
   IPreCheckFeeInfoParams,
   ISignTransactionParamsBase,
@@ -142,9 +145,38 @@ import type {
   IUpdateUnsignedTxParams,
 } from '../vaults/types';
 
+interface ISignMessageOptions {
+  unsignedMessage?: IUnsignedMessage;
+  networkId: string;
+  accountId: string;
+  useNonBlockingKdf?: boolean;
+}
+
 type IBatchSignedTx = ISignedTxPro & {
   primeInfiniPayment?: IPrimeInfiniBeforeBroadcastAction;
 };
+
+const TWAP_WRAP_ADMISSION_REFUSALS = new Set<number>([
+  SEND_TX_SERVER_ERROR_CODES.INSUFFICIENT_BALANCE,
+  SEND_TX_SERVER_ERROR_CODES.INTRINSIC_GAS_TOO_LOW,
+  SEND_TX_SERVER_ERROR_CODES.BAD_SIGNATURE,
+  SEND_TX_SERVER_ERROR_CODES.MAX_FEE_BELOW_BASE_FEE,
+  SEND_TX_SERVER_ERROR_CODES.INSUFFICIENT_FUNDS,
+]);
+
+function getSendServerErrorCode(error: unknown) {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'className' in error &&
+    error.className === EOneKeyErrorClassNames.OneKeyServerApiError &&
+    'code' in error &&
+    typeof error.code === 'number'
+  ) {
+    return error.code;
+  }
+  return undefined;
+}
 
 // A tx that batchSignAndSendTransaction broadcast under a sentTxsTrackingId.
 // 'broadcasted' keeps what was actually broadcast until the decode/history
@@ -280,8 +312,17 @@ type ISolanaSendDiagnosticState = {
   reason?: 'signOnly' | 'externalAccount' | 'alwaysSignOnlySendTx';
 };
 
+type ISendSubmission = {
+  diagnosticState: ISolanaSendDiagnosticState;
+  twapWrapDispatch?: IBroadcastTransactionParams['twapWrapDispatch'];
+};
+
 @backgroundClass()
 class ServiceSend extends ServiceBase {
+  // Only a local preflight error or the first Wallet refusal can allow a
+  // same-payload retry. Never trust this permission from a remote error.
+  private readonly wrapRelayErrors = new WeakSet<object>();
+
   constructor({ backgroundApi }: { backgroundApi: any }) {
     super({ backgroundApi });
   }
@@ -1440,11 +1481,19 @@ class ServiceSend extends ServiceBase {
       }
     };
 
-    // check if the network has custom rpc
-    const customRpcInfo =
-      await this.backgroundApi.serviceCustomRpc.getCustomRpcForNetwork(
-        params.networkId,
-      );
+    let disableBroadcast: boolean | undefined;
+    const failBeforeDispatch = (error: unknown): never => {
+      // Once a custom RPC has received the payload, Wallet only reports it.
+      if (!disableBroadcast && params.twapWrapDispatch) {
+        if (params.twapWrapDispatch === 'initial')
+          throw createSwapReviewSigningFailure(error);
+        if (error && typeof error === 'object') this.wrapRelayErrors.add(error);
+      }
+      throw error;
+    };
+    const customRpcInfo = await this.backgroundApi.serviceCustomRpc
+      .getCustomRpcForNetwork(networkId)
+      .catch(failBeforeDispatch);
     logSolanaTxDiagnostic(signedTx.solanaTxDiagnostic, {
       stage: 'rpcSelected',
       status: 'succeeded',
@@ -1457,13 +1506,14 @@ class ServiceSend extends ServiceBase {
           ? 'confirmed'
           : undefined,
     });
-    let disableBroadcast: boolean | undefined;
     let txid = '';
     // Use custom RPC only if it's enabled AND user hasn't chosen to use default RPC
     if (customRpcInfo?.rpc && customRpcInfo?.enabled && !useDefaultRpc) {
-      disableBroadcast = true;
-      const vault = await vaultFactory.getVault({ accountId, networkId });
+      const vault = await vaultFactory
+        .getVault({ accountId, networkId })
+        .catch(failBeforeDispatch);
       throwIfGasAccountSubmitCancelled();
+      disableBroadcast = true;
       const result = await vault.broadcastTransactionFromCustomRpc({
         ...params,
         customRpcInfo,
@@ -1488,14 +1538,15 @@ class ServiceSend extends ServiceBase {
       tronResourceRentalInfo?.isResourceRentalNeeded &&
       tronResourceRentalInfo?.isResourceRentalEnabled;
 
-    const client = await this.getClient(EServiceEndpointEnum.Wallet);
+    const client = await this.getClient(EServiceEndpointEnum.Wallet).catch(
+      failBeforeDispatch,
+    );
     // Wallet-type header plus the OneKey ID login token of the current
     // session: Prime checks the member identity of a Gas Account quote at
     // execute time, so the token must match the one estimate-fee carried.
-    const requestHeaders =
-      await this.backgroundApi.serviceGas.getGasAccountRequestHeaders({
-        accountId,
-      });
+    const requestHeaders = await this.backgroundApi.serviceGas
+      .getGasAccountRequestHeaders({ accountId })
+      .catch(failBeforeDispatch);
     const requestStartedAt = Date.now();
     const requestDiagnostic = {
       stage: 'broadcastRequest' as const,
@@ -1560,6 +1611,14 @@ class ServiceSend extends ServiceBase {
             durationMs: Date.now() - requestStartedAt,
             ...getSolanaDiagnosticError(error),
           });
+          if (
+            params.twapWrapDispatch &&
+            !disableBroadcast &&
+            error instanceof OneKeyServerApiError &&
+            TWAP_WRAP_ADMISSION_REFUSALS.has(error.code)
+          ) {
+            this.wrapRelayErrors.add(error);
+          }
           throw error;
         },
       );
@@ -2120,6 +2179,9 @@ class ServiceSend extends ServiceBase {
         stageFeeInfo?: ISendSelectedFeeInfo;
         preserveBatchTxIds?: boolean;
         preserveBroadcastTxIdOnError?: boolean;
+        isTwapWrap?: boolean;
+        // A retry after dispatch may only relay this exact signed payload.
+        twapWrapReplayTxId?: string;
         // Set by the batch loop, which has already consulted the record.
         skipBroadcastRecordCheck?: boolean;
         // Set by the batch loop: the stored payload of an earlier attempt
@@ -2145,18 +2207,32 @@ class ServiceSend extends ServiceBase {
       attempts: 0,
       status: 'failed',
     };
+    const submission: ISendSubmission = { diagnosticState };
     let errorDetails: ReturnType<typeof getSolanaDiagnosticError> | undefined;
     try {
       return await this.withGasAccountSubmitAborter(
         params.gasAccountSubmitId,
-        () =>
-          this.signAndSendTransactionWithDiagnostics(params, diagnosticState),
+        () => this.signAndSendTransactionWithDiagnostics(params, submission),
       );
     } catch (error) {
       errorDetails = getSolanaDiagnosticError(error);
       diagnosticState.status =
         errorDetails.errorCategory === 'cancelled' ? 'cancelled' : 'failed';
-      throw sanitizeSwapReviewQuoteExpiredError(error);
+      if (submission.twapWrapDispatch === 'initial') {
+        throw createSwapReviewSigningFailure(error);
+      }
+      const safeError = sanitizeSwapReviewQuoteExpiredError(error);
+      if (
+        submission.twapWrapDispatch === 'relay' &&
+        params.twapWrapReplayTxId
+      ) {
+        throw withBroadcastTxContext(safeError, {
+          networkId: params.networkId,
+          txId: params.twapWrapReplayTxId,
+          replayTwapWrap: true,
+        });
+      }
+      throw safeError;
     } finally {
       logSolanaTxDiagnostic(diagnosticState.context, {
         stage: 'finished',
@@ -2170,7 +2246,7 @@ class ServiceSend extends ServiceBase {
 
   private async signAndSendTransactionWithDiagnostics(
     params: Parameters<ServiceSend['signAndSendTransaction']>[0],
-    diagnosticState: ISolanaSendDiagnosticState,
+    submission: ISendSubmission,
   ): Promise<
     ISignedTxPro & { primeInfiniPayment?: IPrimeInfiniBeforeBroadcastAction }
   > {
@@ -2194,12 +2270,58 @@ class ServiceSend extends ServiceBase {
       stageFeeInfo,
       preserveBatchTxIds,
       preserveBroadcastTxIdOnError,
+      isTwapWrap,
+      twapWrapReplayTxId,
       skipBroadcastRecordCheck,
       rebroadcastSignedTx,
       devSignOnlyRequired,
     } = params;
     let hasEarlierAmbiguousAttempt = Boolean(params.hasEarlierAmbiguousAttempt);
+    const isExternalAccount = accountUtils.isExternalAccount({ accountId });
+    // Only a fresh internal wrap has a provable pre-dispatch interval.
+    // External wallets can submit while signing, and replays may already be live.
+    let wrapRecord: IBroadcastRecord | undefined;
+    if (
+      isTwapWrap &&
+      !isExternalAccount &&
+      !hasEarlierAmbiguousAttempt &&
+      !rebroadcastSignedTx &&
+      !skipBroadcastRecordCheck &&
+      unsignedTx.uuid
+    ) {
+      // A failed local read may be retried. A missing or mismatched record
+      // below must still block the relay without falling back to signing.
+      if (twapWrapReplayTxId) submission.twapWrapDispatch = 'relay';
+      wrapRecord = await this.broadcastRecords.getRecord(unsignedTx.uuid);
+      if (!wrapRecord && twapWrapReplayTxId === undefined) {
+        submission.twapWrapDispatch = 'initial';
+      }
+    }
+    // Never fall through to signing if the original was evicted, replaced
+    // or belongs to another account. The vault checks its bytes before send.
+    if (twapWrapReplayTxId !== undefined || wrapRecord) {
+      if (
+        !wrapRecord ||
+        wrapRecord.uuid !== unsignedTx.uuid ||
+        wrapRecord.networkId !== networkId ||
+        wrapRecord.accountId !== accountId ||
+        wrapRecord.supersededSignedTxs?.length ||
+        !wrapRecord.signedTx?.txid ||
+        (twapWrapReplayTxId !== undefined &&
+          wrapRecord.signedTx.txid !== twapWrapReplayTxId)
+      ) {
+        submission.twapWrapDispatch = undefined;
+        throw new OneKeyLocalError(
+          ETranslations.swap_review_transaction_failed,
+        );
+      }
+      if (wrapRecord.isBroadcast) {
+        return { ...wrapRecord.signedTx, isReplayedPayload: true };
+      }
+      hasEarlierAmbiguousAttempt = true;
+    }
 
+    const { diagnosticState } = submission;
     const diagnostic = diagnosticState.context;
     const replacementContext = await this.getPrimeInfiniReplacementContext({
       accountId,
@@ -2277,7 +2399,6 @@ class ServiceSend extends ServiceBase {
     };
     await checkReservedNonce(unsignedTx.encodedTx, unsignedTx.nonce);
 
-    const isExternalAccount = accountUtils.isExternalAccount({ accountId });
     let staticBroadcastSkipReason: string | undefined;
     if (signOnly) {
       staticBroadcastSkipReason = 'requestedSignOnly';
@@ -2289,8 +2410,9 @@ class ServiceSend extends ServiceBase {
     // here rather than the batch loop; a tx that already reached the network
     // is handed back instead of being signed again (OK-65147), and one whose
     // fate is unknown is sent again as it was signed (OK-67090).
-    let signedTxToRebroadcast = rebroadcastSignedTx;
+    let signedTxToRebroadcast = wrapRecord?.signedTx ?? rebroadcastSignedTx;
     if (
+      !isTwapWrap &&
       !staticBroadcastSkipReason &&
       !skipBroadcastRecordCheck &&
       unsignedTx.uuid
@@ -2536,6 +2658,18 @@ class ServiceSend extends ServiceBase {
         accountId,
       });
 
+      if (
+        isTwapWrap &&
+        !(await vault
+          .verifyTxId({ txid: signedTx.txid, signedTx })
+          .catch(() => false))
+      ) {
+        // A decoder error can contain the signed bytes. Never forward it.
+        throw new OneKeyLocalError(
+          ETranslations.swap_review_transaction_failed,
+        );
+      }
+
       let effectiveBroadcastDeadline = broadcastDeadline;
       let infiniPaymentExpiresAt: number | undefined;
       const ensureBroadcastDeadline = () => {
@@ -2689,6 +2823,8 @@ class ServiceSend extends ServiceBase {
             hasAttemptedBroadcast: true,
           });
         }
+        const { twapWrapDispatch } = submission;
+        submission.twapWrapDispatch = undefined;
         hasAttemptedBroadcast = true;
         diagnosticState.attempts += 1;
         const broadcastStartedAt = Date.now();
@@ -2699,6 +2835,7 @@ class ServiceSend extends ServiceBase {
         });
         try {
           const result = await vault.broadcastTransaction({
+            ...(twapWrapDispatch && { twapWrapDispatch }),
             accountId,
             networkId,
             accountAddress,
@@ -2723,6 +2860,9 @@ class ServiceSend extends ServiceBase {
           });
           return result;
         } catch (error) {
+          // A wrap uses the actual dispatch route above. The generic rejection
+          // check can observe changed RPC settings or a consumed nonce.
+          if (isTwapWrap) throw error;
           // Only the local transport throws this before dispatch. A network
           // error still needs a verdict even if the user cancelled in flight.
           if (
@@ -2737,18 +2877,12 @@ class ServiceSend extends ServiceBase {
             );
           }
           if (preserveBroadcastTxIdOnError) {
-            const serverError = error as
-              | {
-                  className?: string;
-                  code?: number;
-                }
-              | undefined;
             // Provider-side fallback attempts are not exposed; use the reported rejection.
+            const serverCode = getSendServerErrorCode(error);
             const isRejected =
-              (serverError?.className ===
-                EOneKeyErrorClassNames.OneKeyServerApiError &&
-                Object.values(SEND_TX_SERVER_ERROR_CODES).some(
-                  (code) => code === serverError.code,
+              (serverCode !== undefined &&
+                Object.values(SEND_TX_SERVER_ERROR_CODES).includes(
+                  serverCode,
                 )) ||
               (error instanceof JsonRPCResponseError &&
                 this.isReplaceTxNonceAlreadyUsedRpcError(error));
@@ -2870,7 +3004,8 @@ class ServiceSend extends ServiceBase {
           shouldRetry: async (error) => {
             if (
               error instanceof InvoiceExpiredError ||
-              isLocallyCreatedSwapReviewQuoteExpiredError(error)
+              isLocallyCreatedSwapReviewQuoteExpiredError(error) ||
+              isLocallyCreatedSwapReviewSigningFailure(error)
             ) {
               return false;
             }
@@ -2897,29 +3032,43 @@ class ServiceSend extends ServiceBase {
               accountId,
             })
           : undefined;
+      const withSignedHash = (error: unknown) =>
+        withBroadcastTxContext(error, {
+          networkId,
+          txId: signedTx.txid,
+          ...(isTwapWrap &&
+            error !== null &&
+            typeof error === 'object' &&
+            this.wrapRelayErrors.has(error) && {
+              replayTwapWrap: true as const,
+            }),
+        });
       const { txid } = await runBroadcast().catch(async (error) => {
-        // A node that evaluated and refused the payload never held it, so
-        // the retry may sign at once instead of waiting for a chain verdict.
-        // Only when every attempt was refused: an earlier ambiguous attempt
-        // may have been accepted even if the last one hit an expired
-        // blockhash.
-        if (
+        if (isTwapWrap && !isLocallyCreatedSwapReviewSigningFailure(error)) {
+          throw withSignedHash(error);
+        }
+        // Undo only a local failure or cancellation before dispatch.
+        // A generic rejection may clear a record only if no earlier send can land.
+        const cancelledBeforeSend =
           isGasAccountSubmit &&
           error instanceof GasAccountSubmitCancelledError &&
-          !hasAmbiguousAttemptThisSubmit
-        ) {
+          !hasAmbiguousAttemptThisSubmit;
+        const mayHaveLanded =
+          hasEarlierAmbiguousAttempt || hasAmbiguousAttemptThisSubmit;
+        if (isTwapWrap || cancelledBeforeSend) {
           await undoAttempt?.();
-        } else if (
-          unsignedTx.uuid &&
-          !hasEarlierAmbiguousAttempt &&
-          !hasAmbiguousAttemptThisSubmit &&
-          (((!hasAttemptedBroadcast || isSponsoredReview) &&
-            isLocallyCreatedSwapReviewQuoteExpiredError(error)) ||
+        } else if (unsignedTx.uuid && !mayHaveLanded) {
+          const expiredBeforeSend =
+            (!hasAttemptedBroadcast || isSponsoredReview) &&
+            isLocallyCreatedSwapReviewQuoteExpiredError(error);
+          if (
+            expiredBeforeSend ||
             (await vault.isSignedTxRejectedByBroadcast(error, {
               useDefaultRpc,
-            })))
-        ) {
-          await this.forgetBroadcastAttempt({ unsignedTx });
+            }))
+          ) {
+            await this.forgetBroadcastAttempt({ unsignedTx });
+          }
         }
         if (primeBroadcastDiagnosticContext) {
           defaultLogger.prime.subscription.primeCryptoPaymentFlow({
@@ -2946,13 +3095,21 @@ class ServiceSend extends ServiceBase {
           networkUtils.isEvmNetwork({ networkId }) &&
           /^0x[\da-f]{64}$/i.test(signedTx.txid)
         ) {
-          throw withBroadcastTxContext(error, {
-            networkId,
-            txId: signedTx.txid,
-          });
+          throw withSignedHash(error);
         }
         throw error;
       });
+      // A Wallet acknowledgement cannot replace the verified wrap hash in
+      // either the recovery record or the receipt used to permit a retry.
+      if (
+        isTwapWrap &&
+        (typeof txid !== 'string' ||
+          txid.toLowerCase() !== signedTx.txid.toLowerCase())
+      ) {
+        throw withSignedHash(
+          new OneKeyLocalError(ETranslations.swap_review_transaction_failed),
+        );
+      }
       const isBroadcastResultAccepted =
         Boolean(txid) || Boolean(vaultSettings.withoutBroadcastTxId);
       if (primeBroadcastDiagnosticContext) {
@@ -3897,10 +4054,9 @@ class ServiceSend extends ServiceBase {
   }
 
   isReplaceTxNonceAlreadyUsedServerError(error: unknown): boolean {
-    const e = error as { className?: string; code?: number } | undefined;
     return (
-      e?.className === EOneKeyErrorClassNames.OneKeyServerApiError &&
-      e?.code === SEND_TX_SERVER_ERROR_CODES.NONCE_ALREADY_USED
+      getSendServerErrorCode(error) ===
+      SEND_TX_SERVER_ERROR_CODES.NONCE_ALREADY_USED
     );
   }
 
@@ -4108,18 +4264,20 @@ class ServiceSend extends ServiceBase {
   }
 
   @backgroundMethod()
+  async signMessage(params: ISignMessageOptions) {
+    return this.signMessageInternal(params);
+  }
+
   @toastIfError()
-  async signMessage({
-    unsignedMessage,
-    networkId,
-    accountId,
-    useNonBlockingKdf,
-  }: {
-    unsignedMessage?: IUnsignedMessage;
-    networkId: string;
-    accountId: string;
-    useNonBlockingKdf?: boolean;
-  }) {
+  async signMessageInternal(
+    {
+      unsignedMessage,
+      networkId,
+      accountId,
+      useNonBlockingKdf,
+    }: ISignMessageOptions,
+    externalSignGuard?: IExternalSignGuard,
+  ) {
     assertAccountCanSign(accountId);
     if (
       networkUtils.isBTCNetwork(networkId) &&
@@ -4159,12 +4317,19 @@ class ServiceSend extends ServiceBase {
     const signedMessage =
       await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
         async () => {
-          const [_signedMessage] = await vault.keyring.signMessage({
+          // A queued request can expire while another operation owns the lock.
+          externalSignGuard?.assertActive();
+          const signing = vault.keyring.signMessage({
+            ...(externalSignGuard && { externalSignGuard }),
             messages: [validUnsignedMessage],
             password,
             deviceParams,
             ...kdfParams,
           });
+          // Release the lock even when the provider never settles.
+          const [_signedMessage] = await (externalSignGuard
+            ? Promise.race([signing, externalSignGuard.interrupted])
+            : signing);
           return _signedMessage;
         },
         {

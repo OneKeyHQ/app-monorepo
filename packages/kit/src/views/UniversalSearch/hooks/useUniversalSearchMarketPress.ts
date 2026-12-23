@@ -42,6 +42,7 @@ export function useUniversalSearchMarketPress({
 
   return useCallback(
     (item: IUniversalSearchMarketItem) => {
+      const tappedAt = Date.now();
       const { address, network, name, symbol, isNative, stock, stockId } =
         item.payload;
       const isStockListing = isMarketSearchStockListing({
@@ -85,17 +86,22 @@ export function useUniversalSearchMarketPress({
 
       rootNavigationRef.current?.goBack();
       setTimeout(async () => {
-        void toMarketDetailPage({
-          tokenAddress: address,
-          networkId: network,
-          name,
-          symbol,
-          isNative,
-          assetId,
-          stockId: listingStockId,
-          stock: isStockListing ? stock : undefined,
-          tokenDetailPreview: buildMarketSearchTokenDetailPreview(item.payload),
-        });
+        void toMarketDetailPage(
+          {
+            tokenAddress: address,
+            networkId: network,
+            name,
+            symbol,
+            isNative,
+            assetId,
+            stockId: listingStockId,
+            stock: isStockListing ? stock : undefined,
+            tokenDetailPreview: buildMarketSearchTokenDetailPreview(
+              item.payload,
+            ),
+          },
+          { tappedAt },
+        );
 
         defaultLogger.market.token.searchToken({
           tokenSymbol: symbol,

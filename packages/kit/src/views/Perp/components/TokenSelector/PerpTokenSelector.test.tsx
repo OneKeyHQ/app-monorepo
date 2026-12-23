@@ -307,13 +307,17 @@ jest.mock('./PerpTokenSelectorRow', () => ({
     marketCap: { flex: 1 },
   },
   PerpTokenSelectorRow: ({
+    active,
     mockedToken,
+    isOnModal,
     desktopLayout,
     isCurrentMarket,
     isKeyboardSelected,
     registerKeyboardRow,
   }: {
+    active?: boolean;
     mockedToken: ITokenSelectorListItem;
+    isOnModal?: boolean;
     desktopLayout: string;
     isCurrentMarket?: boolean;
     isKeyboardSelected: boolean;
@@ -322,7 +326,8 @@ jest.mock('./PerpTokenSelectorRow', () => ({
     <div
       ref={(node) => registerKeyboardRow?.(mockedToken.tokenName ?? '', node)}
       data-testid={`row-${mockedToken.tokenName ?? mockedToken.spotUniverse?.baseName ?? ''}`}
-      data-layout={desktopLayout}
+      data-active={active}
+      data-layout={isOnModal ? 'mobile' : desktopLayout}
       aria-current={isCurrentMarket}
       data-selected={isKeyboardSelected}
     >
@@ -710,7 +715,7 @@ it('retries a failed mobile spot preload on entry without replacing the list', a
   expect(spot.getByTestId('row-HYPE')).toBeTruthy();
 });
 
-it('replaces only the sorted Android adapter while retaining the other native lists', async () => {
+it('resets only the sorted Android list and keeps the native spot list mounted', async () => {
   const { default: env } = jest.requireMock<{
     default: { isNativeAndroid?: boolean; isNative: boolean };
   }>('@onekeyhq/shared/src/platformEnv');
@@ -722,10 +727,13 @@ it('replaces only the sorted Android adapter while retaining the other native li
     });
     const perps = within(screen.getByTestId('perps'));
     const spot = within(screen.getByTestId('spot'));
-    const list = perps.getByTestId('native-selector-list');
+    const list = perps.getByTestId('selector-list');
+    const favorites = within(screen.getByTestId('favorites'));
+    const favoriteList = favorites.getByTestId('selector-list');
     const other = spot.getByTestId('native-selector-list');
     fireEvent.click(perps.getByRole('button', { name: /volume/i }));
-    expect(perps.getByTestId('native-selector-list')).not.toBe(list);
+    expect(perps.getByTestId('selector-list')).not.toBe(list);
+    expect(favorites.getByTestId('selector-list')).toBe(favoriteList);
     expect(spot.getByTestId('native-selector-list')).toBe(other);
   } finally {
     delete env.isNativeAndroid;
@@ -733,33 +741,47 @@ it('replaces only the sorted Android adapter while retaining the other native li
   }
 });
 
-it('retains the iOS native list across modal opening and tab switches', async () => {
+it('uses mobile rows for iOS perps and favorites and retains scroll across tab switches', async () => {
   const { default: env } = jest.requireMock<{
     default: { isNativeIOS?: boolean; isNative: boolean };
   }>('@onekeyhq/shared/src/platformEnv');
   env.isNativeIOS = true;
   env.isNative = true;
+  mockAssets.push({ name: 'xyz:XYZ100', assetId: 3, maxLeverage: 30 });
   try {
     await act(async () => {
-      render(<TestSelector mobile />);
+      render(<TestSelector mobile favorites={['xyz:XYZ100']} />);
     });
     const perps = within(screen.getByTestId('perps'));
-    expect(perps.queryByTestId('selector-list')).toBeNull();
-    const list = perps.getByTestId('native-selector-list');
-    expect(perps.getByText('BTC')).toBeTruthy();
+    const list = perps.getByTestId('selector-list');
+    const spot = within(screen.getByTestId('spot'));
+    const spotList = spot.getByTestId('native-selector-list');
+    expect(perps.getByTestId('row-xyz:XYZ100').dataset.layout).toBe('mobile');
     await act(async () => {
       mockPageMounted.mock.calls.at(-1)?.[0]();
     });
-    expect(perps.getByTestId('native-selector-list')).toBe(list);
+    expect(perps.getByTestId('selector-list')).toBe(list);
     list.scrollTop = 600;
     fireEvent.click(screen.getByRole('button', { name: 'favorites' }));
-    expect(list.dataset.visible).toBe('false');
+    const favorites = within(screen.getByTestId('favorites'));
+    expect(favorites.getByTestId('row-xyz:XYZ100').dataset.layout).toBe(
+      'mobile',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'spot' }));
+    expect(spotList.dataset.visible).toBe('true');
+    expect(perps.getByTestId('row-xyz:XYZ100').dataset.active).toBe('false');
+    expect(favorites.getByTestId('row-xyz:XYZ100').dataset.active).toBe(
+      'false',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'perps' }));
-    expect(list.dataset.visible).toBe('true');
-    expect(perps.getByTestId('native-selector-list')).toBe(list);
+    expect(spotList.dataset.visible).toBe('false');
+    expect(perps.getByTestId('row-xyz:XYZ100').dataset.active).toBe('true');
+    expect(spot.getByTestId('native-selector-list')).toBe(spotList);
+    expect(perps.getByTestId('selector-list')).toBe(list);
     expect(list.scrollTop).toBe(600);
     expect(perps.getAllByText('BTC')).toHaveLength(1);
   } finally {
+    mockAssets.pop();
     delete env.isNativeIOS;
     env.isNative = false;
   }

@@ -20,6 +20,7 @@ import {
   finishMarketDetailTabBarTransition,
   getCurrentMarketStockDetailId,
   getCurrentMarketStockDetailRoute,
+  getMarketDetailIOSNavigationOptions,
   openOrReplaceMarketDetailRoute,
   prepareMarketDetailTabBarTransition,
   replaceFocusedMarketDetailRoute,
@@ -1849,5 +1850,78 @@ describe('runAfterNextFrame', () => {
     expect(callback).toHaveBeenCalledTimes(1);
     frames.forEach((frame) => frame(0));
     expect(callback).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('getMarketDetailIOSNavigationOptions', () => {
+  it('returns undefined outside native iOS', () => {
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: false,
+        isNativeIOS26Plus: false,
+        isNativeIOSPad: false,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('omits gestureResponseDistance on iOS 26+ so top-area swipe-back works across the full width', () => {
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: true,
+        isNativeIOSPad: false,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'portrait',
+      gestureEnabled: true,
+    });
+
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: true,
+        isNativeIOSPad: true,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'default',
+      gestureEnabled: true,
+    });
+  });
+
+  it('keeps the edge-bounded full-screen pan gesture on pre-iOS 26', () => {
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: false,
+        isNativeIOSPad: false,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'portrait',
+      gestureEnabled: true,
+      fullScreenGestureEnabled: true,
+      gestureResponseDistance: {
+        end: 64,
+      },
+    });
+
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: false,
+        isNativeIOSPad: true,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'default',
+      gestureEnabled: true,
+      fullScreenGestureEnabled: true,
+      gestureResponseDistance: {
+        end: 64,
+      },
+    });
   });
 });

@@ -36,6 +36,7 @@ import {
   useIsKeyboardShown,
 } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import {
   ANIMATE_ONLY_HEIGHT,
   ANIMATE_ONLY_OPACITY,
@@ -2205,7 +2206,7 @@ export function UniversalStake({
   );
   const onUserChangeAmountValue = useCallback(
     (value: string) => {
-      onChangeAmountValue(value, true);
+      return onChangeAmountValue(value, true);
     },
     [onChangeAmountValue],
   );
@@ -5486,8 +5487,9 @@ export function UniversalStake({
   const ways = useEarnWays({
     need: canUseWays && !vaultRefusesAmount ? wayPick.need : undefined,
     purpose: wayPick.purpose,
-    // The modal's footer draws Receive beside Buy; the page's has one button
-    pairOutsideWays: Boolean(isInModalContext),
+    // Both footers draw Receive beside Buy, the window's and the details
+    // page's (OK-68939)
+    pairOutsideWays: true,
     refresh:
       wayPick.purpose === 'balance' ? onRefreshBalance : feeShortfall.refresh,
     isCurrent: () =>
@@ -5522,6 +5524,7 @@ export function UniversalStake({
   // On native the modal's form types its amount on the in-app keypad
   // (Send's keypad zone) instead of the system keyboard; a form whose
   // button stands inline keeps the system keyboard
+  const editor = useAmountEditor(typedAmountValue ?? '');
   const isInAppKeypad = platformEnv.isNative && !isActionInline;
   const showsWaysRow = canUseWays && ways.visible;
   const confirmText = waysButton?.label ?? effectiveOnConfirmText;
@@ -5608,28 +5611,21 @@ export function UniversalStake({
     onAutoSubmit,
   ]);
 
-  const footerContent = (
-    <YStack bg="$bgApp" gap="$5">
-      {isShowStakeProgress && !waysButton ? (
-        <Stack>{stakeProgress}</Stack>
-      ) : null}
-      {showsWaysRow ? <EarnWaysRow ways={ways} /> : null}
-      <Page.FooterActions
-        p={0}
-        onConfirmText={confirmText}
-        buttonContainerProps={{
-          $gtMd: {
-            ml: '0',
-          },
-          w: '100%',
-        }}
-        confirmButtonProps={{
-          ...confirmButtonProps,
-          w: '100%',
-        }}
-      />
-    </YStack>
-  );
+  // The second button: Receive beside Buy while nothing held covers the need
+  const footSecondaryAction = waysButton
+    ? getEarnWaysSecondaryAction(ways)
+    : undefined;
+  // Over the details page's button, with the page's own spacing: the steps
+  // and the ways 20 px apart, and 20 px over the button. Each part keeps its
+  // own space, as the row draws nothing while Buy and Receive are buttons
+  const showsPageProgress = isShowStakeProgress && !waysButton;
+  const pageFootRows =
+    showsPageProgress || showsWaysRow ? (
+      <YStack>
+        {showsPageProgress ? <Stack pb="$5">{stakeProgress}</Stack> : null}
+        {showsWaysRow ? <EarnWaysRow ways={ways} pb="$5" /> : null}
+      </YStack>
+    ) : undefined;
 
   const summaryContent = useMemo(() => {
     if (!hasSummarySection) return null;
@@ -6245,6 +6241,9 @@ export function UniversalStake({
         bottomContent={amountBoxBottom}
         boxTestID={amountBoxTestID}
         onRefreshBalance={onRefreshBalance}
+        keypad={
+          isInAppKeypad ? { editor, maxDecimals: decimals ?? 6 } : undefined
+        }
         inAppKeypad={isInAppKeypad}
       />
       {amountInputDisabled ? (
@@ -6273,10 +6272,11 @@ export function UniversalStake({
           ))}
         >
           <AmountKeypad
+            editor={editor}
             testID="earn-amount-keypad"
             value={typedAmountValue ?? ''}
             onChange={onUserChangeAmountValue}
-            maxDecimals={decimals}
+            maxDecimals={decimals ?? 6}
             onReject={handleAmountReject}
             disabled={amountInputDisabled}
             accessibilityAnnouncement={`${typedAmountValue || '0'} ${
@@ -6669,9 +6669,7 @@ export function UniversalStake({
       {isInModalContext ? (
         <EarnFormFooter
           isInModalContext
-          secondaryAction={
-            waysButton ? getEarnWaysSecondaryAction(ways) : undefined
-          }
+          secondaryAction={footSecondaryAction}
           extraContent={
             footFeeRow || showsWaysRow ? (
               <YStack>
@@ -6714,7 +6712,13 @@ export function UniversalStake({
         />
       ) : (
         <>
-          <YStack>{footerContent}</YStack>
+          <EarnFormFooter
+            isInModalContext={false}
+            secondaryAction={footSecondaryAction}
+            extraContent={pageFootRows}
+            confirmText={confirmText}
+            confirmButtonProps={confirmButtonProps}
+          />
           {platformEnv.isNative &&
           !platformEnv.isNativeIOSPhone &&
           showStandaloneKeyboardFooter ? (

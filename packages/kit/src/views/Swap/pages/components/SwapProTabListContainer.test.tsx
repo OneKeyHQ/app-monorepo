@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ITradingTabsProps } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import type {
   ISwapNetwork,
@@ -30,9 +31,11 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true },
+  default: { isNative: true, isNativeIOS: true },
 }));
-jest.mock('@onekeyhq/shared/src/logger/logger', () => ({ defaultLogger: {} }));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: { swap: { swapTwap: { swapTwapOrderAction: jest.fn() } } },
+}));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTypeSwitchAtom: () => [mockTab],
   useSwapNetworksAtom: () => [mockNetworks],
@@ -74,7 +77,9 @@ jest.mock('@onekeyhq/kit/src/components/TradingTabs', () => ({
 }));
 jest.mock('./LimitOrderList', () => ({
   __esModule: true,
-  default: ({ type }: { type: string }) => <div>{`limit orders: ${type}`}</div>,
+  default: ({ type, inline }: { type: string; inline?: boolean }) => (
+    <div data-inline={inline}>{`limit orders: ${type}`}</div>
+  ),
 }));
 jest.mock('./SwapMarketHistoryList', () => ({
   __esModule: true,
@@ -132,7 +137,7 @@ describe('SwapProTabListContainer', () => {
       'SwapProOpenOrders',
       'SwapOrderHistory',
     ]);
-    expect(screen.queryByText('limit orders: open')).not.toBeNull();
+    expect(screen.getByText('limit orders: open').dataset.inline).toBe('true');
     expect(screen.queryByText('mixed history')).not.toBeNull();
     expect(screen.queryByText('clear: swap')).not.toBeNull();
 
@@ -157,6 +162,7 @@ describe('SwapProTabListContainer', () => {
       appEventBus.emit(EAppEventBusNames.SwapLimitOrderBuildSuccess, undefined);
     });
     expect(selectedTab()).toBe('SwapProOpenOrders');
+    expect(screen.getByText('limit orders: open').dataset.inline).toBe('true');
 
     mockTab = ESwapTabSwitchType.SWAP;
     view.rerender(list());
@@ -183,6 +189,28 @@ describe('SwapProTabListContainer', () => {
       expect(screen.queryByText('positions: ETH')).toBeNull();
     },
   );
+
+  it('reports only actual TWAP order tab changes', () => {
+    const log = jest.spyOn(defaultLogger.swap.swapTwap, 'swapTwapOrderAction');
+    mockTab = ESwapTabSwitchType.TWAP;
+    render(list(true));
+    act(() => jest.advanceTimersByTime(200));
+    for (const tab of [
+      'SwapProOpenOrders',
+      'SwapProOpenOrders',
+      'SwapOrderHistory',
+      'Positions',
+    ]) {
+      fireEvent.click(screen.getByText(tab));
+    }
+    expect(log.mock.calls.map(([event]) => event)).toEqual(
+      ['open', 'history', 'positions'].map((tab) => ({
+        action: 'switchTab',
+        source: 'native',
+        tab,
+      })),
+    );
+  });
 
   it('lists only positions TWAP can sell', () => {
     mockNetworks = [

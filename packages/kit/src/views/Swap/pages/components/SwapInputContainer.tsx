@@ -19,11 +19,11 @@ import {
 
 import { XStack, YStack, getFontSize } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { DESKTOP_MODE_UI_PAGE_BORDER_WIDTH } from '@onekeyhq/components/src/utils/sidebar';
 import moneroSymbol from '@onekeyhq/kit/assets/monero-symbol.png';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -80,6 +80,7 @@ import { useSwapXmrBalanceDetails } from '../../hooks/useSwapXmrBalanceDetails';
 import { SwapTestIDs } from '../../testIDs';
 import {
   getSwapDisplayAmount,
+  getSwapDisplayDecimals,
   getSwapRawInputAmount,
 } from '../../utils/swapAmountUtils';
 import { getSwapBalanceActionProps } from '../../utils/swapBalanceActionUtils';
@@ -545,6 +546,7 @@ const SwapInputContainer = ({
   const usesAmountKeypad = useSwapUsesAmountKeypad();
   const keypadApplies =
     usesAmountKeypad && direction === ESwapDirectionType.FROM;
+  const editor = useAmountEditor(amountValue ?? '');
   const [amountFocused, setAmountFocused] = useState(false);
   // Bumped when the keypad refuses a key, which shakes the amount
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
@@ -563,6 +565,7 @@ const SwapInputContainer = ({
   );
 
   const amountInputRef = useRef<IInputRef>(null);
+  const activeInputRef = keypadApplies ? editor.fieldRef : amountInputRef;
   // Set each render: true while the amount can't be typed, e.g. while a quote
   // works it out from the receive amount.
   const amountLockedRef = useRef(false);
@@ -570,8 +573,8 @@ const SwapInputContainer = ({
   // on mousedown, so the amount never blurs on the way to it.
   const handlePayCardPress = useCallback(() => {
     if (amountLockedRef.current) return;
-    amountInputRef.current?.focus();
-  }, []);
+    activeInputRef.current?.focus();
+  }, [activeInputRef]);
   const handlePayCardMouseDown = useCallback(
     (event: {
       button: number;
@@ -627,10 +630,15 @@ const SwapInputContainer = ({
       if (focusedInput && focusedInput !== focusedInputAtStart) {
         return;
       }
-      amountInputRef.current?.focus();
+      activeInputRef.current?.focus();
     }, SWAP_AMOUNT_AUTO_FOCUS_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [autoFocusOnPageFocus, isRouteFocused, isSourceLookupPending]);
+  }, [
+    activeInputRef,
+    autoFocusOnPageFocus,
+    isRouteFocused,
+    isSourceLookupPending,
+  ]);
 
   const { raisePercentageBar, lowerPercentageBar } = useSwapPercentageBarFlag();
 
@@ -646,6 +654,7 @@ const SwapInputContainer = ({
   };
 
   const onFromInputBlur = () => {
+    if (keypadApplies) editor.reset();
     setAmountFocused(false);
     // delay to avoid blur when select percentage stage
     if (direction === ESwapDirectionType.FROM) {
@@ -768,6 +777,7 @@ const SwapInputContainer = ({
       showActionBuy &&
       !isFromBalanceLoadedZero ? (
         <SwapInputActions
+          isTwap={swapTypeSwitch === ESwapTabSwitchType.TWAP}
           fromToken={fromToken}
           accountInfo={
             swapAddressInfo.isAddressInfoReady ? accountInfo : undefined
@@ -787,6 +797,20 @@ const SwapInputContainer = ({
   ) : undefined;
   const amountInput = (
     <AmountInput
+      keypad={
+        keypadApplies
+          ? {
+              editor,
+              maxDecimals:
+                getSwapDisplayDecimals(
+                  token?.decimals,
+                  token?.balanceMultiplier,
+                ) ?? 6,
+              onFocus: onFromInputFocus,
+              onBlur: onFromInputBlur,
+            }
+          : undefined
+      }
       borderRadius="$0"
       borderWidth="$0"
       // The value, balance and Max share the label's size.
@@ -838,7 +862,6 @@ const SwapInputContainer = ({
               } as unknown as StyleProp<TextStyle>)
             : undefined,
         inputAccessoryViewID: keyboardBarID,
-        ...(keypadApplies ? AMOUNT_KEYPAD_INPUT_PROPS : {}),
         // The card's label, without its From / To row
         ...(usesAmountKeypad
           ? {
@@ -900,6 +923,7 @@ const SwapInputContainer = ({
           <SwapAccountAddressContainer type={direction} />
           {direction === ESwapDirectionType.FROM ? (
             <SwapInputActions
+              isTwap={swapTypeSwitch === ESwapTabSwitchType.TWAP}
               fromToken={fromToken}
               // Withheld while the cross-network account lookup is pending so
               // the chip cannot open Receive for the previous network's account;
@@ -942,6 +966,7 @@ const SwapInputContainer = ({
       />
       {keypadApplies && isRouteFocused ? (
         <SwapAmountKeypad
+          editor={editor}
           visible={amountFocused}
           token={token}
           value={amountValue ?? ''}

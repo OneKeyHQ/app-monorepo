@@ -121,6 +121,11 @@ const MARKET_TOKEN_PRIMITIVE_REUSE_FIELDS = [
   'perpsCoin',
   'maxLeverage',
   'perpsSubtitle',
+  // The 24h quote Market detail opens with; the list columns do not show it.
+  'metricsTimeRange',
+  'priceChange24hPercent',
+  'price24hAgo',
+  'volume24h',
 ] satisfies readonly (keyof Omit<
   IMarketToken,
   'tokenImageUris' | 'walletInfo' | 'stock'
@@ -621,16 +626,19 @@ export function useMarketTokenList({
     }),
     queryKey: currentQueryKey,
   }));
-  const transformedData =
-    transformedDataState.queryKey === currentQueryKey
-      ? transformedDataState.data
-      : transformMarketTokenListResponse({
-          response: cachedMarketTokenListEntry?.data,
-          networkId,
-          networkLogoUriMap,
-          networkLogoUri,
-          timeRange: timeRangeRef.current,
-        });
+  const hasCurrentQueryState =
+    transformedDataState.queryKey === currentQueryKey;
+  const hasCurrentQueryData =
+    hasCurrentQueryState || Boolean(cachedMarketTokenListEntry?.data);
+  const transformedData = hasCurrentQueryState
+    ? transformedDataState.data
+    : transformMarketTokenListResponse({
+        response: cachedMarketTokenListEntry?.data,
+        networkId,
+        networkLogoUriMap,
+        networkLogoUri,
+        timeRange: timeRangeRef.current,
+      });
 
   const previousLoadingStateRef = useRef({
     isLoading,
@@ -666,8 +674,16 @@ export function useMarketTokenList({
     transformedData.length,
   ]);
 
+  const isCurrentQueryError = errorQueryKey === currentQueryKey;
+  // When query parameters (e.g. sort, time range, category, network) change
+  // without a cache hit, `transformedData` clears synchronously while
+  // `usePromiseResult`'s `isLoading` only flips in an effect. Treat that
+  // unsettled transition frame as loading so the list does not flash "No Data"
+  // (OK-61779).
+  const isPendingQueryTransition =
+    hasNetworkId && !hasCurrentQueryData && !isCurrentQueryError;
   const effectiveIsLoading = hasNetworkId
-    ? isLoading !== false
+    ? isLoading !== false || isPendingQueryTransition
     : isBasicConfigLoading !== false;
   const isSeedResult = Boolean(apiResult?.__fromSeed);
   const isColdCacheFallbackResult = Boolean(apiResult?.__fromColdCacheFallback);

@@ -126,6 +126,7 @@ import {
   getSignatureConfirmSiteHost,
   getSignatureConfirmSiteState,
 } from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
+import { WarnedAddressesProvider } from '../../components/SignatureConfirmPage/SignatureConfirmValues';
 import { useSignGuardFindingDetails } from '../../components/SignatureConfirmPage/SignGuardFindingDetails';
 import { SignGuardFindingsProvider } from '../../components/SignatureConfirmPage/signGuardFindings';
 import {
@@ -1235,59 +1236,61 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
           />
         ) : null}
         {isNewLayoutPage ? (
-          <SignatureConfirmPageBody
-            model={shownModel}
-            kind="transaction"
-            accountId={accountId}
-            networkId={networkId}
-            approveInfo={unsignedTxs?.[0]?.approveInfo}
-            isSendNativeTokenOnly={isSendNativeTokenOnly}
-            nativeTokenTransferAmountToUpdate={
-              nativeTokenTransferAmountToUpdate
-            }
-            onEditApproval={
-              sourceInfo || swapApprovalNeed ? editApproval : undefined
-            }
-            renderNetworkNote={() => <TxCustomRpcNote />}
-            renderFromNote={
-              backupBlock.isNotBackedUp
-                ? () => <WalletBackupNote wallet={backupBlock.wallet} />
-                : undefined
-            }
-            fromSpendAddress={zcashSpendAddress}
-            bridgeToNetworkId={bridgeToNetworkId}
-            renderDetails={() => (
-              <TxMoreRows
-                accountId={accountId}
-                networkId={networkId}
-                onOpenData={openData}
-              />
-            )}
-            renderFee={() => (
-              <>
-                {/* Tron: the energy and bandwidth the fee pays for, right above it. */}
-                <TxTronResourcesRow
+          <WarnedAddressesProvider result={transactionSecurityInfo}>
+            <SignatureConfirmPageBody
+              model={shownModel}
+              kind="transaction"
+              accountId={accountId}
+              networkId={networkId}
+              approveInfo={unsignedTxs?.[0]?.approveInfo}
+              isSendNativeTokenOnly={isSendNativeTokenOnly}
+              nativeTokenTransferAmountToUpdate={
+                nativeTokenTransferAmountToUpdate
+              }
+              onEditApproval={
+                sourceInfo || swapApprovalNeed ? editApproval : undefined
+              }
+              renderNetworkNote={() => <TxCustomRpcNote />}
+              renderFromNote={
+                backupBlock.isNotBackedUp
+                  ? () => <WalletBackupNote wallet={backupBlock.wallet} />
+                  : undefined
+              }
+              fromSpendAddress={zcashSpendAddress}
+              bridgeToNetworkId={bridgeToNetworkId}
+              renderDetails={() => (
+                <TxMoreRows
                   accountId={accountId}
                   networkId={networkId}
-                  unsignedTxs={unsignedTxs}
+                  onOpenData={openData}
                 />
-                <TxFeeInfo
-                  layout="row"
-                  isPageLoading={!shownModel}
-                  accountId={accountId}
-                  networkId={networkId}
-                  useFeeInTx={route.params.useFeeInTx}
-                  feeInfoEditable={route.params.feeInfoEditable}
-                  transferPayload={transferPayload}
-                  gasAccountScenario={gasAccountScenario}
-                  onOpenChoices={openFeeChoices}
-                />
-              </>
-            )}
-            renderMev={() => (
-              <TxMevProtectionRow provider={mevProtectionProvider} />
-            )}
-          />
+              )}
+              renderFee={() => (
+                <>
+                  {/* Tron: the energy and bandwidth the fee pays for, right above it. */}
+                  <TxTronResourcesRow
+                    accountId={accountId}
+                    networkId={networkId}
+                    unsignedTxs={unsignedTxs}
+                  />
+                  <TxFeeInfo
+                    layout="row"
+                    isPageLoading={!shownModel}
+                    accountId={accountId}
+                    networkId={networkId}
+                    useFeeInTx={route.params.useFeeInTx}
+                    feeInfoEditable={route.params.feeInfoEditable}
+                    transferPayload={transferPayload}
+                    gasAccountScenario={gasAccountScenario}
+                    onOpenChoices={openFeeChoices}
+                  />
+                </>
+              )}
+              renderMev={() => (
+                <TxMevProtectionRow provider={mevProtectionProvider} />
+              )}
+            />
+          </WarnedAddressesProvider>
         ) : (
           <>
             {visibleSimulationComponents.length ? (
@@ -1368,6 +1371,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     visibleSimulationComponents,
     securityCheckRequestKey,
     securityCheckModel,
+    transactionSecurityInfo,
     retryTransactionSecurityCheck,
     shouldHideSimulationInDetails,
     unsignedTxs,

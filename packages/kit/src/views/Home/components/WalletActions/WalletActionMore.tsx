@@ -1,9 +1,8 @@
-import type { MutableRefObject, ReactNode } from 'react';
+import type { MutableRefObject } from 'react';
 import { useCallback, useContext, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList, Divider } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
@@ -31,6 +30,7 @@ import {
 import type { IVaultSettings } from '@onekeyhq/kit-bg/src/vaults/types';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -41,6 +41,10 @@ import { HomeStickyHeaderContext } from '../HomeStickyHeaderContext';
 import { HomeTokenListProviderMirrorWrapper } from '../HomeTokenListProvider';
 
 import { LazyWalletActionBulkSend } from './LazyWalletActionBulkSend';
+import {
+  LazyWalletActionAddressRiskCheck,
+  LazyWalletActionBulkCopyAddresses,
+} from './LazyWalletActionPrimeTools';
 import { RawActions } from './RawActions';
 import { useWalletActionConfig } from './useWalletActionConfig';
 import { WalletActionAddressList } from './WalletActionAddressList';
@@ -55,7 +59,22 @@ import { WalletActionSignAndVerify } from './WalletActionSignAndVerify';
 import { WalletActionSwap } from './WalletActionSwap';
 import { WalletActionViewInExplorer } from './WalletActionViewInExplorer';
 import { WalletActionVote } from './WalletActionVote';
+import { WalletMoreItem } from './WalletMoreItem';
+import {
+  WalletMoreGridLayout,
+  WalletMoreListLayout,
+  indexEntriesByKey,
+} from './WalletMoreLayouts';
 import { WalletPortfolioSpotlight } from './WalletPortfolioSpotlight';
+
+const handleOpen = () => defaultLogger.wallet.walletMore.walletMoreOpened();
+
+// The grid fills a full-width sheet, like a Dialog. On tablets too: the panel
+// anchored to the button there is too narrow for three columns.
+const WALLET_MORE_GRID_SHEET_OPTIONS = {
+  nativeSheetVariant: 'edge',
+  nativePresentation: 'sheet',
+} as const;
 
 type IWalletActionDustSweepProps = {
   onClose: () => void;
@@ -74,7 +93,7 @@ function WalletActionDustSweepItem({
   });
   if (!canDustSweep) return null;
   return (
-    <ActionList.Item
+    <WalletMoreItem
       testID="wallet-action-dust-sweep"
       icon="BroomOutline"
       label={intl.formatMessage({ id: ETranslations.out_title_dust_sweep })}
@@ -180,7 +199,6 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
       resolvedIsBotWalletDeactivated = isBotWalletDeactivated,
     }: IRenderMoreItemsParams) => {
       const groups = getMoreActionGroups();
-      const elements: ReactNode[] = [];
       const resolvedIsCoinsEnabled =
         Boolean(account?.id) &&
         Boolean(network?.id) &&
@@ -371,33 +389,37 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
         });
       };
 
-      const tradingElements = renderTradingGroup();
-      if (tradingElements && tradingElements.length > 0) {
-        elements.push(...tradingElements);
-      }
-
+      const tradingElements = renderTradingGroup() ?? [];
       const toolsElements = renderToolsGroup();
-      if (toolsElements.length > 0) {
-        if (elements.length > 0) {
-          elements.push(<Divider key="divider-1" mx="$2" my="$1" />);
-        }
-        elements.push(...toolsElements);
-      }
-
       const devElements = renderDeveloperGroup();
-      if (devElements.length > 0) {
-        if (elements.length > 0) {
-          elements.push(<Divider key="divider-2" mx="$2" my="$1" />);
-        }
-        elements.push(...devElements);
-      }
-
-      elements.push(
+      const portfolioSyncElement = (
         <WalletActionPortfolioSync
-          key="portfolio-sync"
+          key="portfolioSync"
           onClose={handleActionListClose}
-        />,
+        />
       );
+
+      // Shown to everyone; the shared Prime gate handles users without access.
+      const primeToolElements = platformEnv.isWebDappMode
+        ? []
+        : [
+            <LazyWalletActionBulkCopyAddresses
+              key="bulkCopyAddresses"
+              onClose={handleActionListClose}
+            />,
+            <LazyWalletActionAddressRiskCheck
+              key="addressRiskCheck"
+              onClose={handleActionListClose}
+            />,
+          ];
+
+      const entries = indexEntriesByKey([
+        ...tradingElements,
+        ...toolsElements,
+        ...devElements,
+        ...primeToolElements,
+        portfolioSyncElement,
+      ]);
 
       return (
         <AccountSelectorProviderMirror
@@ -408,7 +430,11 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
           enabledNum={[0]}
         >
           <HomeTokenListProviderMirrorWrapper accountId={account?.id ?? ''}>
-            {elements}
+            {platformEnv.isNative ? (
+              <WalletMoreGridLayout entries={entries} />
+            ) : (
+              <WalletMoreListLayout entries={entries} />
+            )}
           </HomeTokenListProviderMirrorWrapper>
         </AccountSelectorProviderMirror>
       );
@@ -479,8 +505,12 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
           renderItems={platformEnv.isNative ? renderItems : undefined}
           renderItemsAsync={renderItemsAsync}
           testID={HomeTestIDs.moreButton}
+          onOpen={handleOpen}
           iconOnly={iconOnly}
           showDot={showRiskApprovalsDot && isApprovalEnabled}
+          sheetOptions={
+            platformEnv.isNative ? WALLET_MORE_GRID_SHEET_OPTIONS : undefined
+          }
         />
       </WalletPortfolioSpotlight>
     </HomeTokenListProviderMirrorWrapper>

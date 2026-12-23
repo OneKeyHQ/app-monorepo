@@ -8,6 +8,7 @@ import {
   Empty,
   Icon,
   IconButton,
+  Image,
   LinearGradient,
   Page,
   SizableText,
@@ -21,7 +22,9 @@ import {
 import type { IModalNavigationProp } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useIntercomUnreadCount } from '@onekeyhq/kit/src/hooks/useIntercomUnreadCount';
+import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { getIntercomResponseCache } from '@onekeyhq/kit/src/views/Intercom/client';
+import { ONEKEY_SIFU_URL } from '@onekeyhq/shared/src/config/appConfig';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
@@ -38,6 +41,7 @@ import type {
 } from '@onekeyhq/shared/src/routes/intercom';
 import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import { appendUtmSourceToUrl } from '@onekeyhq/shared/src/utils/uriUtils';
 
 import {
   ConversationRow,
@@ -58,9 +62,10 @@ const ARTICLE_PLACEHOLDER_WIDTHS = ['80%', '60%', '70%', '50%'] as const;
 // One surface for every home card: a hairline edge that carries dark mode and
 // a soft, wide shadow that lifts the card in light mode. The same box shadow
 // on every platform: Android's elevation draws a hard grey band under the card
-// instead.
+// instead. The raised surface ($bg) is the page's white in the light theme and
+// a step lighter than the page in the dark one, where shadows do not show.
 const CARD_STYLE = {
-  bg: '$bgApp',
+  bg: '$bg',
   borderWidth: 1,
   borderColor: '$borderSubdued',
   borderRadius: '$4',
@@ -89,6 +94,146 @@ function helpArticleLabel(url: string) {
   return articleId ? HELP_ARTICLE_LABELS[articleId] : undefined;
 }
 
+// Tagged with the wallet's support hub, where the banner was first shown.
+const SIFU_URL = appendUtmSourceToUrl({
+  url: ONEKEY_SIFU_URL,
+  utmSource: 'app_support_hub',
+});
+
+// sifu_bg.jpg is 1600 x 686.
+const SIFU_PHOTO_RATIO = 1600 / 686;
+// How much of the card's surface covers the photo, across the card's width:
+// all of it under most of the text, then less in ease-in-out steps up to the
+// coach. In the light theme the white card meets a wall that is nearly white.
+const SIFU_FADE_AT = [0, 0.5, 0.55, 0.6, 0.64, 0.68, 0.72, 0.76] as const;
+const SIFU_FADE_ALPHA = [1, 1, 0.94, 0.8, 0.62, 0.4, 0.18, 0] as const;
+// The dark card meets the bright wall, and a fade that is even in opacity
+// brightens almost linearly with sharp turns at both ends, which read as the
+// edges of a grey band. This one follows a smoothstep in perceived lightness
+// (CIE L*) between the card and the wall, so both ends ease in. It starts
+// after the text, which keeps at least 4.5:1 against what is behind it.
+const SIFU_DARK_FADE_AT = [
+  0, 0.55, 0.581, 0.613, 0.644, 0.675, 0.706, 0.738, 0.769, 0.8,
+] as const;
+const SIFU_DARK_FADE_ALPHA = [
+  1, 1, 0.965, 0.867, 0.719, 0.539, 0.348, 0.175, 0.049, 0,
+] as const;
+
+const openSifu = () => openUrlExternal(SIFU_URL);
+// On web a Stack with a press is left out of the tab order, and Enter and
+// Space don't press it.
+const openSifuByKey = (event: {
+  key: string;
+  repeat?: boolean;
+  preventDefault: () => void;
+}) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  // A held key repeats; one press opens one page.
+  if (!event.repeat) openSifu();
+};
+
+// A 6-digit hex color, such as the card's surface, at an opacity.
+function withAlpha(color: string, alpha: number) {
+  const rgb = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
+  if (!rgb) return color;
+  const [r, g, b] = rgb.slice(1).map((part) => parseInt(part, 16));
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+// The Sifu banner from the wallet's support hub, as a home card: the photo is
+// as tall as the card and sits on its right, so the coach and the desk stay
+// whole, and the card's own surface fades over it under the text, so the
+// text keeps the theme's colors. The photo hides the card's hover and press
+// backgrounds, so a layer over it draws them. It opens like the other links
+// on this screen and leaves support open.
+function SupportSifuBanner() {
+  const intl = useIntl();
+  const theme = useTheme();
+  const dark = useThemeVariant() === 'dark';
+  const [hovered, setHovered] = useState(false);
+  const [pressed, setPressed] = useState(false);
+  let tint: '$bgActive' | '$bgHover' | undefined;
+  if (pressed) tint = '$bgActive';
+  else if (hovered) tint = '$bgHover';
+  return (
+    <YStack
+      testID="support-sifu"
+      role="button"
+      onPress={openSifu}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
+      overflow="hidden"
+      // A press, not a selection: a double click or a drag across the card
+      // must not highlight its text.
+      userSelect="none"
+      {...CARD_STYLE}
+      focusable
+      focusVisibleStyle={CARD_PRESS_STYLE.focusVisibleStyle}
+      {...(platformEnv.isNative
+        ? null
+        : { tabIndex: 0, onKeyDown: openSifuByKey })}
+    >
+      <Image
+        pointerEvents="none"
+        position="absolute"
+        top={0}
+        bottom={0}
+        // Past the card's edge: the photo's right margin is empty wall.
+        right={-7}
+        aspectRatio={SIFU_PHOTO_RATIO}
+        source={require('@onekeyhq/kit/assets/sifu_bg.jpg')}
+        resizeMode="cover"
+        opacity={dark ? 0.85 : 1}
+        aria-hidden
+      />
+      <LinearGradient
+        pointerEvents="none"
+        position="absolute"
+        top={0}
+        left={0}
+        right={0}
+        bottom={0}
+        start={[0, 0]}
+        end={[1, 0]}
+        colors={(dark ? SIFU_DARK_FADE_ALPHA : SIFU_FADE_ALPHA).map((alpha) =>
+          withAlpha(theme.bg.val, alpha),
+        )}
+        locations={dark ? SIFU_DARK_FADE_AT : SIFU_FADE_AT}
+      />
+      <YStack
+        pointerEvents="none"
+        position="absolute"
+        top={0}
+        left={0}
+        right={0}
+        bottom={0}
+        bg={tint}
+      />
+      {/* The text sets the card's height, with the 16 px above and below
+          that "Send us a message" has; the photo follows that height. */}
+      <YStack width="62%" pl="$5" py="$4" gap="$1">
+        {/* The weight of the other cards' labels, so starting a conversation
+            stays the strongest line; the arrow marks a page that opens in
+            the browser, as on the other link card. */}
+        <XStack alignItems="center" gap="$1.5">
+          <SizableText size="$bodyLgMedium">
+            {intl.formatMessage({ id: ETranslations.wallet_onekey_sifu })}
+          </SizableText>
+          <Icon name="OpenOutline" size="$4" color="$iconSubdued" />
+        </XStack>
+        <SizableText size="$bodyMd" color="$textSubdued">
+          {intl.formatMessage({
+            id: ETranslations.wallet_get_one_on_one_hardware_wallet_setup_help,
+          })}
+        </SizableText>
+      </YStack>
+    </YStack>
+  );
+}
+
 export function SupportInbox({
   session,
   active,
@@ -107,6 +252,7 @@ export function SupportInbox({
   const intl = useIntl();
   const { top } = useSafeAreaInsets();
   const theme = useTheme();
+  const dark = useThemeVariant() === 'dark';
   const navigation =
     useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
   const unread = useIntercomUnreadCount();
@@ -455,6 +601,9 @@ export function SupportInbox({
             )}
           </XStack>
         ) : null}
+        {/* Local content, so it renders with the placeholders and the cards
+            below keep their place when the rest loads. */}
+        {home ? <SupportSifuBanner /> : null}
         {home ? (
           <YStack testID="support-help-card" {...CARD_STYLE} p="$2">
             <XStack
@@ -553,7 +702,9 @@ export function SupportInbox({
         <YStack flex={1} bg="$bgApp" pt={platformEnv.isNativeAndroid ? top : 0}>
           {/* Both tabs draw their own header. */}
           <Page.Header headerShown={false} />
-          {home ? (
+          {/* The dark theme's subdued background is lighter than its page,
+              so there the page stays flat and the cards stay above it. */}
+          {home && !dark ? (
             <LinearGradient
               pointerEvents="none"
               position="absolute"

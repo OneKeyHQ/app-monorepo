@@ -25,10 +25,13 @@ import {
   getLocalTimeOffsetSeconds,
 } from '../LightweightChart/utils/localTimeScale';
 import { getChartPriceFormatBase } from '../LightweightChart/utils/priceFormatBase';
+import { overlapsZoneLabel } from '../LightweightChart/utils/referenceLineLabel';
 
 import type {
+  IChartZoneLabel,
   ILightweightChartAreaRange,
   ILightweightChartNativeScrubOptions,
+  ILightweightChartPriceZone,
   ILightweightChartReferenceLine,
   ILightweightSecondaryLineChart,
 } from '../LightweightChart/types';
@@ -292,6 +295,7 @@ type IChartHoverData = {
   time: number;
   // The same point on the chart's own time scale.
   chartTime: number;
+  zoneLabels?: IChartZoneLabel[];
   price: number;
   x: number;
   y: number;
@@ -316,6 +320,14 @@ export function StockPriceLineChart({
   lineColorToken,
   pulseLastPoint,
   previousClose,
+  referenceLine: customReferenceLine,
+  priceZone,
+  priceFormatBase: customPriceFormatBase,
+  priceScaleMinimumWidth = 0,
+  compactPriceAxis,
+  onPlotWidthChange,
+  onChartDrawn,
+  valueFormatter,
   showCurrentPriceLabel,
   priceScaleFormat,
   testID,
@@ -347,6 +359,19 @@ export function StockPriceLineChart({
   // its own axis label, and kept inside the price scale even when the range
   // never trades through it.
   previousClose?: number;
+  // A supplied line takes precedence over the previous close overlay.
+  referenceLine?: ILightweightChartReferenceLine;
+  priceZone?: ILightweightChartPriceZone;
+  priceFormatBase?: number;
+  priceScaleMinimumWidth?: number;
+  compactPriceAxis?: boolean;
+  onPlotWidthChange?: (width: number) => void;
+  // Native only: the first frame with a line is drawn, with its time. A
+  // handler set after that is told about the next frame, but not one that
+  // replaces another.
+  onChartDrawn?: (drawnAt: number) => void;
+  // A pair is denominated in its quote asset on both the axis and the tooltip.
+  valueFormatter?: (value: number) => string;
   // Pins the latest price to the price axis on the line's full-strength color,
   // without the dashed price line lightweight-charts pairs it with.
   showCurrentPriceLabel?: boolean;
@@ -457,21 +482,25 @@ export function StockPriceLineChart({
   toUtcTimestampRef.current = localTimeScale?.toUtcTimestamp;
   const priceFormatter = useCallback(
     (price: number) => {
+      if (valueFormatter) return valueFormatter(price);
       if (priceScaleFormat === 'full') return formatChartPriceFull(price);
       if (priceScaleFormat === 'stock') return formatStockChartPrice(price);
       return formatChartPrice(price, PRICE_SCALE_MAX_CHARACTERS);
     },
-    [priceScaleFormat],
+    [priceScaleFormat, valueFormatter],
   );
   const priceTickFormatter =
-    priceScaleFormat === 'full' ? formatChartPriceFullTicks : undefined;
+    !valueFormatter && priceScaleFormat === 'full'
+      ? formatChartPriceFullTicks
+      : undefined;
   const priceFormatBase = useMemo(
     () =>
+      customPriceFormatBase ??
       getChartPriceFormatBase([
         ...data.map(([, price]) => price),
         ...(previousClose !== undefined ? [previousClose] : []),
       ]),
-    [data, previousClose],
+    [customPriceFormatBase, data, previousClose],
   );
   const handleHover = useCallback(
     ({
@@ -479,11 +508,13 @@ export function StockPriceLineChart({
       price,
       x,
       y,
+      zoneLabels,
     }: {
       time?: number;
       price?: number;
       x?: number;
       y?: number;
+      zoneLabels?: IChartZoneLabel[];
     }) => {
       if (
         clearHoverOnTouchEnd &&
@@ -502,6 +533,7 @@ export function StockPriceLineChart({
         setHoverData({
           time: toUtcTimestampRef.current?.(time) ?? time,
           chartTime: time,
+          zoneLabels,
           price,
           x,
           y,
@@ -628,8 +660,18 @@ export function StockPriceLineChart({
     pageBackgroundColor,
   );
   const previousCloseLabelTextColor = theme.textInverse.val;
+  const latestPrice = data.at(-1)?.[1];
+  const inZone =
+    priceZone &&
+    latestPrice !== undefined &&
+    (priceZone.side === 'above'
+      ? latestPrice > priceZone.price
+      : latestPrice < priceZone.price);
+  const trendLabelColor = isDown
+    ? theme.bgCriticalStrong.val
+    : theme.bgSuccessStrong.val;
   const currentPriceLabelColor = flattenColor(
-    isDown ? theme.bgCriticalStrong.val : theme.bgSuccessStrong.val,
+    inZone ? (priceZone.axisLabelColor ?? priceZone.color) : trendLabelColor,
     pageBackgroundColor,
   );
   const previousCloseLabel = intl.formatMessage({
@@ -676,22 +718,27 @@ export function StockPriceLineChart({
       labels: Object.fromEntries(
         data.map(([time, price]) => {
           if (!showHoverLabel) return [time, { time: '' }];
-          const parts = numberFormatAsRaw(String(price), {
-            formatter: 'price',
-            formatterOptions: HOVER_PRICE_FORMATTER_OPTIONS,
-          });
-          const priceLabel =
-            typeof parts === 'string'
-              ? parts
-              : parts
-                  .map((part) =>
-                    typeof part === 'string'
-                      ? part
-                      : String(part.value).replace(/[0-9]/g, (digit) =>
-                          '₀₁₂₃₄₅₆₇₈₉'.charAt(Number(digit)),
-                        ),
-                  )
-                  .join('');
+          let priceLabel: string;
+          if (valueFormatter) {
+            priceLabel = valueFormatter(price);
+          } else {
+            const parts = numberFormatAsRaw(String(price), {
+              formatter: 'price',
+              formatterOptions: HOVER_PRICE_FORMATTER_OPTIONS,
+            });
+            priceLabel =
+              typeof parts === 'string'
+                ? parts
+                : parts
+                    .map((part) =>
+                      typeof part === 'string'
+                        ? part
+                        : String(part.value).replace(/[0-9]/g, (digit) =>
+                            '₀₁₂₃₄₅₆₇₈₉'.charAt(Number(digit)),
+                          ),
+                    )
+                    .join('');
+          }
           const segment = findStockPriceLineChartAreaSegment(
             areaSegments,
             time,
@@ -733,6 +780,7 @@ export function StockPriceLineChart({
     theme.borderSubdued.val,
     theme.text.val,
     theme.textDisabled.val,
+    valueFormatter,
   ]);
 
   // Held in a ref so an inline parent callback cannot make the reporting effect
@@ -757,6 +805,21 @@ export function StockPriceLineChart({
     ? findStockPriceLineChartAreaSegment(areaSegments, hoverData.time)
     : undefined;
   const hoverSessionText = hoverSegment?.label;
+  const hoverFormattedPrice =
+    hoverData && hoverLabelShowsPrice && valueFormatter
+      ? valueFormatter(hoverData.price)
+      : undefined;
+  const tooltipWidth = useMemo(() => {
+    if (!hoverFormattedPrice) return HOVER_TOOLTIP_WIDTH;
+    const estimated =
+      Math.ceil(
+        hoverFormattedPrice.length * (hoverLabelLargePrice ? 9.5 : 8.5),
+      ) + 20;
+    const maxAllowed = chartWidth
+      ? Math.max(HOVER_TOOLTIP_WIDTH, chartWidth - 2 * HOVER_TOOLTIP_EDGE_INSET)
+      : estimated;
+    return Math.min(maxAllowed, Math.max(HOVER_TOOLTIP_WIDTH, estimated));
+  }, [chartWidth, hoverFormattedPrice, hoverLabelLargePrice]);
   const tooltipPosition = useMemo(() => {
     if (!hoverData || !chartWidth) {
       return null;
@@ -765,20 +828,43 @@ export function StockPriceLineChart({
       HOVER_TOOLTIP_CURSOR_RISE +
       (hoverSessionText ? HOVER_TOOLTIP_SESSION_ROW_RISE : 0);
     const isLeftHalf = hoverData.x < chartWidth / 2;
-    const translateX = isLeftHalf ? 0 : -HOVER_TOOLTIP_WIDTH;
+    const translateX = isLeftHalf ? 0 : -tooltipWidth;
     const desiredLeft = isLeftHalf
       ? hoverData.x + HOVER_TOOLTIP_CURSOR_OFFSET
       : hoverData.x - HOVER_TOOLTIP_CURSOR_OFFSET;
     const clampedLeft = Math.min(
       Math.max(desiredLeft + translateX, HOVER_TOOLTIP_EDGE_INSET),
-      chartWidth - HOVER_TOOLTIP_WIDTH - HOVER_TOOLTIP_EDGE_INSET,
+      chartWidth - tooltipWidth - HOVER_TOOLTIP_EDGE_INSET,
     );
+    let top = Math.max(HOVER_TOOLTIP_EDGE_INSET, hoverData.y - rise);
+    // Only labels in the card's final column can obstruct the quote.
+    let firstTop = Infinity;
+    let lastBottom = -Infinity;
+    for (const label of hoverData.zoneLabels ?? []) {
+      if (overlapsZoneLabel(clampedLeft, tooltipWidth, label)) {
+        firstTop = Math.min(firstTop, label.top);
+        lastBottom = Math.max(lastBottom, label.bottom);
+      }
+    }
+    const above = firstTop - rise - HOVER_TOOLTIP_EDGE_INSET;
+    const below = lastBottom + HOVER_TOOLTIP_EDGE_INSET;
+    if (top > above && top < below) {
+      const underCursor =
+        clampedLeft <= hoverData.x && hoverData.x <= clampedLeft + tooltipWidth;
+      top =
+        above >= HOVER_TOOLTIP_EDGE_INSET
+          ? above
+          : Math.max(
+              below,
+              underCursor ? hoverData.y + HOVER_TOOLTIP_EDGE_INSET : 0,
+            );
+    }
     return {
       left: clampedLeft - translateX,
-      top: Math.max(HOVER_TOOLTIP_EDGE_INSET, hoverData.y - rise),
+      top,
       translateX,
     };
-  }, [chartWidth, hoverData, hoverSessionText]);
+  }, [chartWidth, hoverData, hoverSessionText, tooltipWidth]);
   const hoverTimeText = useMemo(
     () =>
       hoverData
@@ -814,7 +900,7 @@ export function StockPriceLineChart({
         bottomColor={gradientBottomColor}
         gradientAreaRanges={gradientAreaRanges}
         dottedAreaGradientTopColor={dottedGradientTopColor}
-        pulseLastPointColor={solidLineColor}
+        pulseLastPointColor={inZone ? priceZone.color : solidLineColor}
         secondaryLineData={overlayData}
         secondaryLineBlankSlots
         secondaryLineEndTime={solidLineEndTime}
@@ -825,7 +911,8 @@ export function StockPriceLineChart({
         seriesType="dotted-area"
         lineType="curved"
         showPriceScale={showPriceScale}
-        referenceLine={referenceLine}
+        referenceLine={customReferenceLine ?? referenceLine}
+        priceZone={priceZone}
         showLastValue={showCurrentPriceLabel}
         {...(!showPriceScale && {
           showPriceScale: false,
@@ -840,9 +927,13 @@ export function StockPriceLineChart({
         showTimeScale
         priceScaleMargins={PRICE_SCALE_MARGINS}
         priceScaleEntireTextOnly
-        // The right axis draws its labels left-aligned, so any reserved width
-        // shows up as a gap after short prices. Let it fit its widest label.
-        priceScaleMinimumWidth={0}
+        priceScaleMinimumWidth={priceScaleMinimumWidth}
+        compactPriceAxis={compactPriceAxis}
+        hideCrosshairPriceLabel={
+          compactPriceAxis && useNativeScrub && hoverLabelShowsPrice
+        }
+        onPlotWidthChange={onPlotWidthChange}
+        onChartDrawn={onChartDrawn}
         timeScaleRightOffsetPixels={timeScaleRightOffsetPixels}
         priceFormatter={priceFormatter}
         priceTickFormatter={priceTickFormatter}
@@ -869,7 +960,7 @@ export function StockPriceLineChart({
           left={tooltipPosition.left}
           top={tooltipPosition.top}
           transform={[{ translateX: tooltipPosition.translateX }]}
-          width={HOVER_TOOLTIP_WIDTH}
+          width={tooltipWidth}
           bg="$bg"
           borderRadius="$2"
           borderWidth={1}
@@ -893,7 +984,16 @@ export function StockPriceLineChart({
               {hoverSessionText}
             </SizableText>
           ) : null}
-          {hoverLabelShowsPrice ? (
+          {hoverFormattedPrice ? (
+            <SizableText
+              testID="stock-price-line-chart-hover-label-price"
+              size={hoverLabelLargePrice ? '$bodyMdMedium' : '$bodySmMedium'}
+              numberOfLines={1}
+            >
+              {hoverFormattedPrice}
+            </SizableText>
+          ) : null}
+          {hoverLabelShowsPrice && !valueFormatter ? (
             <NumberSizeableText
               testID="stock-price-line-chart-hover-label-price"
               size={hoverLabelLargePrice ? '$bodyMdMedium' : '$bodySmMedium'}

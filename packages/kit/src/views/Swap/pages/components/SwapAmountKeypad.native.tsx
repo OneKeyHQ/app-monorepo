@@ -49,6 +49,7 @@ import {
 import type { ISwapAmountKeypadProps } from './SwapAmountKeypad';
 import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 
+const dismissKeyboard = () => Keyboard.dismiss();
 const NO_ANIMATION = { enter: { type: 'none' } } as const;
 // As the system keyboard: a quick ease-out up, a little quicker down
 const RISE_MS = 250;
@@ -97,6 +98,7 @@ type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
 function SwapAmountKeypadPanel({
   visible,
   value,
+  editor,
   onChange,
   maxDecimals,
   onReject,
@@ -202,6 +204,7 @@ function SwapAmountKeypadPanel({
                   testID={SwapTestIDs.amountKeypad}
                   size={rowHeight}
                   value={value}
+                  editor={editor}
                   onChange={onChange}
                   maxDecimals={maxDecimals}
                   onReject={onReject}
@@ -232,6 +235,7 @@ export function SwapAmountKeypad({
   visible,
   token,
   value,
+  editor,
   onChange,
   onReject,
   disabled,
@@ -287,11 +291,12 @@ export function SwapAmountKeypad({
     if (visible) store?.measureAction();
   }, [store, visible]);
 
+  const dismiss = editor?.blur ?? dismissKeyboard;
   // Touches on the page put the keypad away only while it's up
   useEffect(() => {
-    store?.setRaised(visible);
+    store?.setRaised(visible, dismiss);
     return () => store?.setRaised(false);
-  }, [store, visible]);
+  }, [dismiss, store, visible]);
 
   // Android back puts the keys away before it leaves the page, as it does
   // the system keyboard (which isn't up to take it)
@@ -300,17 +305,15 @@ export function SwapAmountKeypad({
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
-        Keyboard.dismiss();
+        dismiss();
         return true;
       },
     );
     return () => subscription.remove();
-  }, [visible]);
+  }, [dismiss, visible]);
 
-  const maxDecimals = getSwapDisplayDecimals(
-    token?.decimals,
-    token?.balanceMultiplier,
-  );
+  const maxDecimals =
+    getSwapDisplayDecimals(token?.decimals, token?.balanceMultiplier) ?? 6;
   const tokenSymbol = token?.symbol;
   const slotAction = giveWay ? fit.slotAction : null;
   const { paneX, paneWidth, slotPane } = fit;
@@ -325,6 +328,7 @@ export function SwapAmountKeypad({
       <SwapAmountKeypadPanel
         visible={visible}
         value={value}
+        editor={editor}
         onChange={onChange}
         maxDecimals={maxDecimals}
         onReject={onReject}
@@ -340,6 +344,7 @@ export function SwapAmountKeypad({
     );
   }, [
     disabled,
+    editor,
     maxDecimals,
     onChange,
     onReject,

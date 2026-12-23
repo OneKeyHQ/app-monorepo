@@ -4,7 +4,6 @@ import { StyleSheet } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
-  Accordion,
   Badge,
   Icon,
   SizableText,
@@ -13,18 +12,15 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IYStackProps } from '@onekeyhq/components';
-import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
+import { EarnFormFold } from '@onekeyhq/kit/src/components/EarnFormFold';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { PendingIndicator } from '@onekeyhq/kit/src/views/Staking/components/StakingActivityIndicator';
 
 import { ANIMATE_ONLY_BG_COLOR } from '../../../components/desktopHome/earnDesktopColorEase';
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
 import { useIsEarnDesktopDesign } from '../../../hooks/useEarnLayout';
-import {
-  LIST_HIDDEN_STYLE,
-  getListHeightTransition,
-  getListRowMotion,
-} from '../../../utils/earnListMotion';
+import { getListFoldTiming } from '../../../utils/earnListFoldTiming';
+import { getListRowMotion } from '../../../utils/earnListMotion';
 
 import { usePortfolioPhoneDesign } from './portfolioPhoneDesign';
 import { usePortfolioTableLayout } from './portfolioTableLayout';
@@ -79,8 +75,6 @@ type IGroupRowProps = {
   children: React.ReactNode;
 };
 
-const FOLD_VALUE = 'open';
-
 /**
  * One card in a fold. Whether it fades in is settled when it mounts: a view
  * on screen can't take on motion props later (Tamagui changes its hooks)
@@ -105,7 +99,10 @@ function FoldRow({
  * A group's cards folding in place, as the DeFi home's lists do: open over
  * 250 ms and shut over 200 ms on the smooth curve. Once the user has folded
  * the group, the cards that come back fade in, each a moment after the one
- * above; the ones on screen when the page opens don't.
+ * above; the ones on screen when the page opens don't. The height and the
+ * fade follow `expanded` itself (the forms' fold), so a group opened again
+ * while it shuts shows its cards: an exit animation cut short left them
+ * drawn but invisible (OK-69811).
  */
 function GroupFold({
   expanded,
@@ -119,32 +116,22 @@ function GroupFold({
 } & IYStackProps) {
   const reduceMotion = useReducedMotion();
   return (
-    <Accordion type="single" collapsible value={expanded ? FOLD_VALUE : ''}>
-      <Accordion.Item value={FOLD_VALUE}>
-        <Accordion.HeightAnimator
-          transition={getListHeightTransition(expanded, reduceMotion)}
-        >
-          <Accordion.Content
-            unstyled
-            transition="quick"
-            animateOnly={ANIMATE_ONLY_OPACITY}
-            exitStyle={LIST_HIDDEN_STYLE}
+    <EarnFormFold
+      shows={expanded}
+      {...getListFoldTiming(expanded, reduceMotion)}
+    >
+      <YStack {...frameProps}>
+        {Children.toArray(children).map((child, index) => (
+          <FoldRow
+            key={isValidElement(child) && child.key ? child.key : index}
+            index={index}
+            isAnimated={hasToggled}
           >
-            <YStack {...frameProps}>
-              {Children.toArray(children).map((child, index) => (
-                <FoldRow
-                  key={isValidElement(child) && child.key ? child.key : index}
-                  index={index}
-                  isAnimated={hasToggled}
-                >
-                  {child}
-                </FoldRow>
-              ))}
-            </YStack>
-          </Accordion.Content>
-        </Accordion.HeightAnimator>
-      </Accordion.Item>
-    </Accordion>
+            {child}
+          </FoldRow>
+        ))}
+      </YStack>
+    </EarnFormFold>
   );
 }
 

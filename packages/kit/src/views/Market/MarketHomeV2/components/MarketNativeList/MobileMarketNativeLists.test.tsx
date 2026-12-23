@@ -856,6 +856,11 @@ describe.each([false, true])(
     });
 
     it('waits for saved favorites to load and shows skeletons when favorites exist', () => {
+      const { serviceMarketV2 } = jest.requireMock<{
+        serviceMarketV2: { reconcilePerpsFavorites: jest.Mock };
+      }>('@onekeyhq/kit/src/background/instance/backgroundApiProxy');
+      serviceMarketV2.reconcilePerpsFavorites.mockClear();
+
       mockWatchlistMounted = false;
       const view = render(
         <MobileMarketNativeWatchlist
@@ -865,6 +870,7 @@ describe.each([false, true])(
       expect(view.queryByText('Recommended tokens')).toBeNull();
       expect(view.queryByTestId('market-favorites-empty-scroll')).toBeNull();
       expect(mockNativeListMounts).toBe(0);
+      expect(serviceMarketV2.reconcilePerpsFavorites).not.toHaveBeenCalled();
 
       mockWatchlistMounted = true;
       mockStoredWatchlistEmpty = false;
@@ -873,6 +879,7 @@ describe.each([false, true])(
           listContainerProps={{ paddingBottom: 20 }}
         />,
       );
+      expect(serviceMarketV2.reconcilePerpsFavorites).toHaveBeenCalledTimes(1);
       expect(view.queryByText('Recommended tokens')).toBeNull();
       expect(mockNativeSnapshot?.rows.length).toBeGreaterThan(0);
       expect(

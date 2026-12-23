@@ -339,11 +339,23 @@ export function findMarketTabStack(state?: INavigationStateNode) {
   );
 }
 
-export function getCurrentMarketStockDetailRoute() {
+function getCurrentMarketTabRoute() {
   const navigation = rootNavigationRef.current as INavigationLike | undefined;
   const stack = findMarketTabStack(navigation?.getRootState?.());
   const routes = stack?.routes ?? [];
-  const current = routes[stack?.index ?? routes.length - 1];
+  return routes[stack?.index ?? routes.length - 1];
+}
+
+/**
+ * Whether navigating the Market tab to this route updates the page it already
+ * shows. That page keeps its state, such as the picked chart range.
+ */
+export function isCurrentMarketTabRoute(routeName: string) {
+  return getCurrentMarketTabRoute()?.name === routeName;
+}
+
+export function getCurrentMarketStockDetailRoute() {
+  const current = getCurrentMarketTabRoute();
   if (
     !canReuseMarketDetailRoute(
       current?.name,
@@ -894,4 +906,45 @@ export function resolveMarketDetailBackAction({
     return { type: 'popToTop' };
   }
   return { type: 'pop' };
+}
+
+export function getMarketDetailIOSNavigationOptions({
+  isNativeIOS,
+  isNativeIOS26Plus,
+  isNativeIOSPad,
+  backSwipeEdgeWidth,
+}: {
+  isNativeIOS: boolean;
+  isNativeIOS26Plus: boolean;
+  isNativeIOSPad: boolean;
+  backSwipeEdgeWidth: number;
+}) {
+  if (!isNativeIOS) {
+    return undefined;
+  }
+
+  const baseOptions = {
+    orientation: isNativeIOSPad ? ('default' as const) : ('portrait' as const),
+    gestureEnabled: true,
+  };
+
+  // iOS 26+ enables UIKit's native interactiveContentPopGestureRecognizer when
+  // fullScreenGestureEnabled is unset. Leaving gestureResponseDistance unset
+  // allows swiping back across the full top region (header and price panel),
+  // while the chart reserves the start edge and claims drags beyond it.
+  if (isNativeIOS26Plus) {
+    return baseOptions;
+  }
+
+  // Pre-iOS 26 uses RNSPanGestureRecognizer, which has no direction check and
+  // would claim chart pans and vertical scrolls if left unrestricted. Native
+  // stack checks the touch position after activation, so leave room beyond the
+  // start edge reserved by children.
+  return {
+    ...baseOptions,
+    fullScreenGestureEnabled: true,
+    gestureResponseDistance: {
+      end: backSwipeEdgeWidth * 2,
+    },
+  };
 }

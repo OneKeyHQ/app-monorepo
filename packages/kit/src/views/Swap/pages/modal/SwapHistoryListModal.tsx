@@ -22,9 +22,6 @@ import {
   useSwapActions,
   useSwapTwapIntervalSecondsAtom,
   useSwapTwapNumberOfPartsAtom,
-  useSwapTwapPriceProtectionConfirmedAtom,
-  useSwapTwapPriceProtectionEditedAtom,
-  useSwapTwapPriceProtectionPercentAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useInAppNotificationAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -81,6 +78,7 @@ const SwapHistoryListModal = ({
   const navigation =
     useAppNavigation<IPageNavigationProp<IModalSwapParamList>>();
   const {
+    applyTwapProtectionPrefill,
     selectFromToken,
     selectToToken,
     setSwapUserInputAmount,
@@ -88,10 +86,6 @@ const SwapHistoryListModal = ({
   } = useSwapActions().current;
   const [, setTwapIntervalSeconds] = useSwapTwapIntervalSecondsAtom();
   const [, setTwapNumberOfParts] = useSwapTwapNumberOfPartsAtom();
-  const [, setTwapProtectionPercent] = useSwapTwapPriceProtectionPercentAtom();
-  const [, setTwapProtectionEdited] = useSwapTwapPriceProtectionEditedAtom();
-  const [, setTwapProtectionConfirmed] =
-    useSwapTwapPriceProtectionConfirmedAtom();
   const { type, onTradeAgain } = route.params;
   const initialHistoryType =
     type === EProtocolOfExchange.LIMIT ||
@@ -114,7 +108,6 @@ const SwapHistoryListModal = ({
     openOrders: twapOpenOrders,
     historyOrders: twapHistoryOrders,
     loading: twapOrdersLoading,
-    nowMs: twapNowMs,
     warningsByOrderId: twapWarningsByOrderId,
     getOrderFunding: getTwapOrderFunding,
   } = useSwapTwapOrders({
@@ -545,6 +538,7 @@ const SwapHistoryListModal = ({
         token1: prefill.fromToken,
         token2: prefill.toToken,
       });
+      onTradeAgain?.twapEntry?.mark('tradeAgain');
       void swapTypeSwitchAction(
         ESwapTabSwitchType.TWAP,
         prefill.fromToken.networkId,
@@ -553,9 +547,7 @@ const SwapHistoryListModal = ({
       void selectToToken(prefill.toToken, true, skipEqualCheck);
       setTwapNumberOfParts(prefill.numberOfParts);
       setTwapIntervalSeconds(prefill.timeBetweenParts);
-      setTwapProtectionEdited(prefill.priceProtectionEdited);
-      setTwapProtectionConfirmed(false);
-      setTwapProtectionPercent(prefill.priceProtectionPercent);
+      applyTwapProtectionPrefill(prefill);
       setSwapUserInputAmount(ESwapDirectionType.FROM, {
         value: prefill.fromTokenAmount,
         isInput: true,
@@ -563,14 +555,13 @@ const SwapHistoryListModal = ({
     },
     [
       isTwapTradeAgainAllowed,
+      onTradeAgain,
       selectFromToken,
       selectToToken,
       setSwapUserInputAmount,
       setTwapIntervalSeconds,
       setTwapNumberOfParts,
-      setTwapProtectionConfirmed,
-      setTwapProtectionEdited,
-      setTwapProtectionPercent,
+      applyTwapProtectionPrefill,
       swapTypeSwitchAction,
     ],
   );
@@ -583,6 +574,7 @@ const SwapHistoryListModal = ({
         orderId: order.id,
         orderItem: order,
         initialFunding: getTwapOrderFunding(order),
+        analyticsSource: 'historyDialog',
         storeName,
         onTradeAgain: handleTwapTradeAgain,
         canTradeAgain: isTwapTradeAgainAllowed(order),
@@ -631,7 +623,6 @@ const SwapHistoryListModal = ({
         loading={twapOrdersLoading}
         openOrders={twapOpenOrders}
         historyOrders={twapHistoryOrders}
-        nowMs={twapNowMs}
         warningsByOrderId={twapWarningsByOrderId}
         onOrderPress={handleOpenTwapOrderDetail}
       />
