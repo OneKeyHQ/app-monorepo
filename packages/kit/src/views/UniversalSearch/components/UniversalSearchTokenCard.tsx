@@ -29,9 +29,6 @@ import { UniversalSearchTestIDs } from '../testIDs';
 
 import { formatContractAddress } from './SearchResultItems/utils/contractAddress';
 
-// Long labels give way to the token's name, as in the table below the card.
-const FIGURE_LABEL_MAX_WIDTH = 96;
-
 // The symbol's line height. Figures are centred in it, whatever their own (a
 // price with a subscript is shorter), so the second lines align.
 const TITLE_LINE_HEIGHT = 24;
@@ -39,17 +36,14 @@ const TITLE_LINE_HEIGHT = 24;
 /**
  * The token a searched contract address belongs to, with its key figures and
  * a button into its Market detail page, where it is traded.
- * Mobile only: the desktop table lists it as a row with a trade button.
+ * For narrow lists: wide ones show it as a table row with a trade button.
  */
 export function UniversalSearchTokenCard({
   item,
   onPress,
-  tableLayout,
 }: {
   item: IUniversalSearchV2MarketToken;
   onPress: (item: IUniversalSearchV2MarketToken) => void;
-  // One line, on a tablet wide enough for the table columns.
-  tableLayout?: boolean;
 }) {
   const intl = useIntl();
   const { payload } = item;
@@ -91,7 +85,7 @@ export function UniversalSearchTokenCard({
     <Button
       testID={UniversalSearchTestIDs.tokenCardBtn}
       variant={liquidity ? 'primary' : 'secondary'}
-      size={tableLayout ? 'small' : 'medium'}
+      size="medium"
       onPress={handlePress}
     >
       {intl.formatMessage({
@@ -106,7 +100,6 @@ export function UniversalSearchTokenCard({
       // Lands the content on the page gutter, with the logo and the text on
       // the same lines as the wallet and dApp rows below.
       mx={TOKEN_SELECTOR_TABLE_PADDING}
-      mb={tableLayout ? '$2' : undefined}
       px={TOKEN_SELECTOR_COLUMN_PADDING}
       py="$2"
       gap="$4"
@@ -153,25 +146,6 @@ export function UniversalSearchTokenCard({
             </SizableText>
           </XStack>
         </YStack>
-        {tableLayout ? (
-          <XStack gap="$6" mr="$3">
-            {figures.map(({ key, label, value }) => (
-              <YStack key={key} alignItems="flex-end">
-                <Stack height={TITLE_LINE_HEIGHT} justifyContent="center">
-                  <SelectorAmountCell value={value} />
-                </Stack>
-                <SizableText
-                  size="$bodySm"
-                  color="$textSubdued"
-                  numberOfLines={1}
-                  maxWidth={FIGURE_LABEL_MAX_WIDTH}
-                >
-                  {label}
-                </SizableText>
-              </YStack>
-            ))}
-          </XStack>
-        ) : null}
         <YStack alignItems="flex-end" flexShrink={0}>
           <Stack height={TITLE_LINE_HEIGHT} justifyContent="center">
             {price === undefined ? (
@@ -203,23 +177,18 @@ export function UniversalSearchTokenCard({
             </NumberSizeableText>
           )}
         </YStack>
-        {tableLayout ? <Stack ml="$3">{button}</Stack> : null}
       </XStack>
-      {tableLayout ? null : (
-        <>
-          <YStack gap="$2">
-            {figures.map(({ key, label, value }) => (
-              <XStack key={key} justifyContent="space-between" gap="$4">
-                <SizableText size="$bodyMd" color="$textSubdued">
-                  {label}
-                </SizableText>
-                <SelectorAmountCell value={value} />
-              </XStack>
-            ))}
-          </YStack>
-          {button}
-        </>
-      )}
+      <YStack gap="$2">
+        {figures.map(({ key, label, value }) => (
+          <XStack key={key} justifyContent="space-between" gap="$4">
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {label}
+            </SizableText>
+            <SelectorAmountCell value={value} />
+          </XStack>
+        ))}
+      </YStack>
+      {button}
     </YStack>
   );
 }

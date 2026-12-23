@@ -379,16 +379,19 @@ jest.mock(
       entries,
       showMore,
       tableLayout,
+      showTradeButton,
     }: {
       entries: { token: { id: string } }[];
       showMore: boolean;
       tableLayout?: boolean;
+      showTradeButton?: boolean;
     }) => (
       <>
         <div
           data-testid="mobile-token-rows"
           data-token-ids={entries.map(({ token }) => token.id).join()}
           data-table-layout={String(tableLayout)}
+          data-trade={String(showTradeButton)}
         />
         {showMore ? <span>show more tokens</span> : null}
       </>
@@ -1075,6 +1078,27 @@ describe.each([
     );
     if (gtMd) {
       expect(screen.getByTestId('token-section').dataset.trade).toBe('false');
+    }
+  });
+
+  it('turns the card into the first table row on a wide native list', async () => {
+    setIsNative(true);
+    await searchFor(address);
+    const layout = screen.getByTestId('search-body-layout');
+    for (const width of [767, 768, 767]) {
+      mockBodyWidth = width;
+      fireEvent.click(layout);
+      const isWide = width >= 768;
+      expect(screen.queryByTestId('token-card') !== null).toBe(!isWide);
+      const rows = screen.getByTestId('mobile-token-rows').dataset;
+      expect(rows.tableLayout).toBe(String(isWide));
+      expect(rows.trade).toBe('true');
+      expect(rows.tokenIds).toBe(
+        [
+          ...(isWide ? [`evm--8453_${address}`] : []),
+          `evm--1_${address}`,
+        ].join(),
+      );
     }
   });
 

@@ -458,13 +458,13 @@ export function UniversalSearch({
     [displaySections],
   );
   const selectorTokens = useUniversalSearchSelectorTokens(tokenSectionItems);
-  // A searched contract address: All leads with its token, as a card on mobile
-  // and as the first row of the desktop table.
+  // A searched contract address: All leads with its token, as the first row of
+  // a table or, where the list is too narrow for one, as a card.
   const addressToken = useMemo(
     () => findContractAddressToken(tokenSectionItems, searchValue),
     [searchValue, tokenSectionItems],
   );
-  const cardToken = useMobileListOwner ? addressToken : undefined;
+  const cardToken = tableLayout ? undefined : addressToken;
   // Holds without a token to lead with too, when every match is a blank record.
   const isAddressMatched = useMemo(
     () => matchContractAddress(tokenSectionItems, searchValue).length > 0,
@@ -1443,11 +1443,7 @@ export function UniversalSearch({
     : MarketSearchShowMoreButton;
   const renderMarketAll = useCallback(() => {
     const tokenCard = cardToken ? (
-      <UniversalSearchTokenCard
-        item={cardToken}
-        onPress={pressMarketItem}
-        tableLayout={tableLayout}
-      />
+      <UniversalSearchTokenCard item={cardToken} onPress={pressMarketItem} />
     ) : null;
     const stockLoadMore = isLoneStockSection
       ? {
@@ -1502,6 +1498,7 @@ export function UniversalSearch({
                   onShowMore={() => handleTabPress(section.title)}
                   onPress={pressMarketItem}
                   tableLayout={tableLayout}
+                  showTradeButton={Boolean(addressToken)}
                 />
               );
             } else {
@@ -1515,9 +1512,7 @@ export function UniversalSearch({
                   {isMarketSection(section.tabIndex) ? tokenCard : null}
                   {tableLayout &&
                   (isStockSection(section.tabIndex) ||
-                    // The card can be the only token.
-                    (isMarketSection(section.tabIndex) &&
-                      section.data.length > 0)) ? (
+                    isMarketSection(section.tabIndex)) ? (
                     <MarketTableHeader
                       tableLayout
                       showRank={false}
@@ -1528,6 +1523,10 @@ export function UniversalSearch({
                       }
                       changeTitle={
                         isStockSection(section.tabIndex) ? 'change' : '24h'
+                      }
+                      showTradeButton={
+                        isMarketSection(section.tabIndex) &&
+                        Boolean(addressToken)
                       }
                     />
                   ) : null}
