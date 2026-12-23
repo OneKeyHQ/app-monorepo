@@ -41,7 +41,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
     loadRef.current = load;
     const [result, setResult] = useState<unknown>();
     useEffect(() => {
-      void loadRef.current().then(setResult);
+      void loadRef.current().then(setResult, () => undefined);
     }, [key]);
     return { result };
   },
@@ -49,7 +49,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
 let mockSession = 'overnight';
 jest.mock('@onekeyhq/kit/src/hooks/useUSMarketTradingHours', () => ({
   useUSMarketTradingHours: () => ({
-    tradingHours: { currentSessionKey: mockSession },
+    tradingHours: { currentSessionKey: mockSession, segments: [] },
     now: mockNow,
   }),
 }));
@@ -57,11 +57,19 @@ jest.mock('../components/StockSimpleChart/stockSimpleChartData', () => ({
   hasStockSimpleChartSessions: (detail?: { tags?: string[] }) =>
     Boolean(detail?.tags?.includes('US')),
 }));
+let mockTokenPaused: boolean | undefined;
+jest.mock('./useTokenDetail', () => ({
+  useTokenDetail: () => ({
+    tokenDetail: { stock: { isPaused: mockTokenPaused } },
+  }),
+}));
+let mockVariantPaused = false;
 let mockPriceMode: 'share' | 'token' = 'token';
 let mockTags = ['US'];
 jest.mock('./StockDetailContext', () => ({
   useStockDetail: () => ({
     stockId: 'NVDA',
+    selectedTokenVariant: { tradingHours: { isPaused: mockVariantPaused } },
     priceSource: { priceMode: mockPriceMode },
     stockDetail: {
       tags: mockTags,
@@ -81,6 +89,8 @@ beforeEach(() => {
   mockSession = 'overnight';
   mockPriceMode = 'token';
   mockTags = ['US'];
+  mockTokenPaused = undefined;
+  mockVariantPaused = false;
 });
 afterEach(() => jest.useRealTimers());
 
@@ -124,3 +134,28 @@ it.each([
   await setup();
   expect(mockFetchChart).not.toHaveBeenCalled();
 });
+
+it('stops loading when the first request fails', async () => {
+  mockPriceMode = 'share';
+  mockFetchChart.mockRejectedValueOnce(new Error('offline'));
+  const { result } = await setup();
+  expect(result.current).toMatchObject({
+    latest: undefined,
+    isLatestPending: false,
+  });
+});
+
+it.each([
+  [true, false, true],
+  [false, true, false],
+  [undefined, true, true],
+])(
+  'reads a halt like the status chip (token %s, variant %s)',
+  async (tokenPaused, variantPaused, isHalted) => {
+    mockPriceMode = 'share';
+    mockTokenPaused = tokenPaused;
+    mockVariantPaused = variantPaused;
+    const { result } = await setup();
+    expect(result.current?.isHalted).toBe(isHalted);
+  },
+);

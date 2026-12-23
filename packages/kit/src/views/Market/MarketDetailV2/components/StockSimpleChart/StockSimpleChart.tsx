@@ -617,6 +617,7 @@ export function StockSimpleChartContent({
   const pulseLastPoint =
     active &&
     !isListingPaused &&
+    !titleQuote?.isHalted &&
     latestTrade?.isCurrent !== false &&
     (endsOnLatestTrade ||
       shouldMergeLivePrice ||
@@ -833,7 +834,11 @@ export function StockSimpleChartContent({
   }
 
   const hasChartPlaceholder = Boolean(chartPlaceholder);
-  const sharePrice = latestTrade?.price ?? stockDetail?.price;
+  // The range's move is read beside its line, so it ends where the line does.
+  const sharePrice =
+    titleQuote && !displayedSession
+      ? chartData.at(-1)?.[1]?.toString()
+      : (latestTrade?.price ?? stockDetail?.price);
   const rangeChange = useMemo(
     () =>
       hasChartPlaceholder

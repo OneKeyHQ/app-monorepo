@@ -47,12 +47,34 @@ export type IStockShareTitleQuote = {
 
 // The trade feed's buckets are one minute wide and stamped with their start.
 const TRADE_BUCKET_SECONDS = 60;
-// A quote resting at the close can carry a stray fraction of a second.
+// The closing print itself can be stamped a moment after the bell.
 const CLOSE_TIME_SLACK_SECONDS = 60;
+
+const PREVIOUS_SESSION: Record<
+  IStockShareTradeSession,
+  IStockShareTradeSession
+> = {
+  overnight: 'postMarket',
+  preMarket: 'overnight',
+  regular: 'preMarket',
+  postMarket: 'regular',
+};
 
 function parseSeconds(value?: string): number | undefined {
   const time = Date.parse(value ?? '');
   return Number.isNaN(time) ? undefined : Math.floor(time / 1000);
+}
+
+/**
+ * Whether a quote is stamped on the closing bell: 16:00 in New York, or 13:00
+ * on a short day, in either half of the year. Only read while the daily closes
+ * are unavailable.
+ */
+function isClosingBell(time: number): boolean {
+  const secondsOfDay = time % 86_400;
+  return (
+    secondsOfDay % 3600 === 0 && [17, 18, 20, 21].includes(secondsOfDay / 3600)
+  );
 }
 
 // Post-market buckets are the only ones the feed leaves untagged.
@@ -112,10 +134,13 @@ function lastValidPoint(
 export function resolveStockShareTitleQuote({
   stockDetail,
   currentSession,
+  sessionStartsAt,
   isHalted,
   nowSeconds,
   tradePoints,
   dailyPoints,
+  isTradesFailed = false,
+  isDailyFailed = false,
 }: {
   stockDetail:
     | Pick<
@@ -130,12 +155,17 @@ export function resolveStockShareTitleQuote({
     | undefined;
   /** Undefined while the market is closed. */
   currentSession?: IStockShareTradeSession;
+  /** Unix seconds; undefined without a schedule. */
+  sessionStartsAt?: number;
   isHalted: boolean;
   nowSeconds: number;
   /** The rolling day's buckets; undefined until they load. */
   tradePoints?: IMarketStockPublicChartPoint[];
   /** Daily buckets, stamped with each session's close. */
   dailyPoints?: IMarketStockPublicChartPoint[];
+  /** The request failed and has no earlier points to fall back on. */
+  isTradesFailed?: boolean;
+  isDailyFailed?: boolean;
 }): IStockShareTitleQuote | undefined {
   if (!stockDetail?.price || !isPositive(stockDetail.price)) {
     return undefined;
@@ -157,27 +187,50 @@ export function resolveStockShareTitleQuote({
   }
 
   const isPastClose = (time: number) => time <= nowSeconds;
-  const lastClose = lastValidPoint(dailyPoints, isPastClose);
+  const newestClose = lastValidPoint(dailyPoints, isPastClose);
+  // The daily feed can take a while to add the session that just closed. Until
+  // then its newest close is yesterday's.
+  const lastClose =
+    currentSession === 'postMarket' &&
+    newestClose !== undefined &&
+    sessionStartsAt !== undefined &&
+    newestClose.time < sessionStartsAt - CLOSE_TIME_SLACK_SECONDS
+      ? undefined
+      : newestClose;
   const closeBefore = lastValidPoint(dailyPoints, isPastClose, 1);
-  // Without the daily closes only pre-market is known to move the quote.
-  const isQuoteLive =
-    lastClose && quote.time !== undefined
-      ? quote.time > lastClose.time + CLOSE_TIME_SLACK_SECONDS
-      : currentSession === 'preMarket';
+  const isPreMarket = currentSession === 'preMarket';
+  let isQuoteLive = isPreMarket;
+  if (quote.time !== undefined) {
+    const isClosingPrint =
+      lastClose !== undefined &&
+      quote.time <= lastClose.time + CLOSE_TIME_SLACK_SECONDS &&
+      new BigNumber(quote.price).eq(String(lastClose.point.c));
+    isQuoteLive = lastClose
+      ? quote.time > lastClose.time && !isClosingPrint
+      : !isClosingBell(quote.time);
+  }
+  // A delayed quote can still carry a price from before the bell.
+  const isQuoteOutdated =
+    lastClose !== undefined &&
+    quote.time !== undefined &&
+    quote.time < lastClose.time;
 
   let main: IStockShareTitleQuote['main'] = {
     ...quote,
     time: lastClose?.time ?? quote.time,
   };
-  if (isQuoteLive) {
-    // The previous close is the last one until a new session closes, so it
-    // cannot stand for today's close once post-market has begun.
-    const previousClose =
-      currentSession === 'preMarket' || currentSession === 'overnight'
-        ? getMarketStockPreviousClose(stockDetail)
-        : undefined;
-    const price = previousClose ?? lastClose?.point.c;
-    if (price !== undefined) {
+  let isCloseKnown = true;
+  if (isQuoteLive || isQuoteOutdated) {
+    // Only pre-market is sure to report the last close as its previous one:
+    // earlier it can still be the close of the day before.
+    const price =
+      lastClose?.point.c ??
+      (isPreMarket ? getMarketStockPreviousClose(stockDetail) : undefined);
+    isCloseKnown = price !== undefined;
+    if (price === undefined) {
+      // Not known to be the close, so it is not dated as one.
+      main = { ...quote, time: undefined };
+    } else {
       const closePrice = String(price);
       main = {
         price: closePrice,
@@ -185,6 +238,15 @@ export function resolveStockShareTitleQuote({
         ...measureFrom(closePrice, closeBefore?.point.c),
       };
     }
+  }
+  if (!isCloseKnown) {
+    // Without the close no trade can be told from it or measured against it.
+    return {
+      main,
+      isRegular: false,
+      ...state,
+      isLatestPending: dailyPoints === undefined && !isDailyFailed,
+    };
   }
 
   const closeTime = main.time;
@@ -208,11 +270,18 @@ export function resolveStockShareTitleQuote({
       session: tradeSession,
     });
   }
-  if (isQuoteLive && quote.time !== undefined && main.price !== quote.price) {
+  if (isQuoteLive && quote.time !== undefined) {
+    const session = currentSession ?? 'postMarket';
     candidates.push({
       price: quote.price,
       time: quote.time,
-      session: currentSession ?? 'postMarket',
+      // A new session can open on a quote from the one before it.
+      session:
+        currentSession &&
+        sessionStartsAt !== undefined &&
+        quote.time < sessionStartsAt
+          ? PREVIOUS_SESSION[session]
+          : session,
     });
   }
   const newest = candidates.toSorted((a, b) => a.time - b.time).at(-1);
@@ -227,7 +296,7 @@ export function resolveStockShareTitleQuote({
       : undefined,
     isRegular: false,
     ...state,
-    isLatestPending: !newest && tradePoints === undefined,
+    isLatestPending: !newest && tradePoints === undefined && !isTradesFailed,
   };
 }
 

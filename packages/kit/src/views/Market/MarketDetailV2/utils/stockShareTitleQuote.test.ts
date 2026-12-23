@@ -189,6 +189,154 @@ describe('resolveStockShareTitleQuote', () => {
     expect(resolveStockShareTitleQuote(args)?.isLatestPending).toBe(true);
   });
 
+  describe('telling the close from a live quote', () => {
+    const bell = seconds('2026-12-21T21:00:00Z');
+    const post = {
+      ...base,
+      currentSession: 'postMarket' as const,
+      sessionStartsAt: bell,
+      nowSeconds: bell + 90,
+      tradePoints: [],
+    };
+    const quoteAt = (price: string, time: number) => ({
+      ...RESTING,
+      price,
+      priceUpdatedAt: new Date(time * 1000).toISOString(),
+    });
+
+    it('keeps a trade from the first minute after the close apart from it', () => {
+      const quote = resolveStockShareTitleQuote({
+        ...post,
+        stockDetail: quoteAt('142', bell + 30),
+      });
+      expect(quote?.main).toMatchObject({ price: '141.44', time: bell });
+      expect(quote?.latest).toMatchObject({
+        price: '142',
+        session: 'postMarket',
+      });
+    });
+
+    it('takes a closing print stamped late as the close', () => {
+      const quote = resolveStockShareTitleQuote({
+        ...post,
+        stockDetail: quoteAt('141.44', bell + 5),
+      });
+      expect(quote?.main).toMatchObject({ price: '141.44', time: bell });
+      expect(quote?.latest).toBeUndefined();
+    });
+
+    it('prefers the completed close over a quote from before the bell', () => {
+      const quote = resolveStockShareTitleQuote({
+        ...post,
+        stockDetail: quoteAt('140', bell - 300),
+        tradePoints: [POST],
+        nowSeconds: seconds('2026-12-22T00:59:30Z'),
+      });
+      expect(quote?.main).toMatchObject({
+        price: '141.44',
+        priceChangeValue: '0.22',
+        time: bell,
+      });
+      expect(quote?.latest).toMatchObject({
+        price: '141',
+        priceChangeValue: '-0.44',
+      });
+    });
+
+    it.each([
+      ['the daily closes are loading', undefined, false, true],
+      ['the daily closes failed', undefined, true, false],
+      ['the daily feed still ends on yesterday', [DAILY[0]], false, false],
+    ])(
+      'does not call a live quote the close while %s',
+      (_name, dailyPoints, isDailyFailed, isLatestPending) => {
+        const quote = resolveStockShareTitleQuote({
+          ...post,
+          dailyPoints,
+          isDailyFailed,
+          stockDetail: quoteAt('142', bell + 80),
+          tradePoints: [POST],
+        });
+        expect(quote).toMatchObject({
+          main: { price: '142', time: undefined },
+          isLatestPending,
+        });
+        expect(quote?.latest).toBeUndefined();
+      },
+    );
+
+    it('knows a quote stamped on the bell without the daily closes', () => {
+      const quote = resolveStockShareTitleQuote({
+        ...base,
+        dailyPoints: undefined,
+        stockDetail: RESTING,
+        currentSession: 'overnight',
+        nowSeconds: seconds('2026-12-22T06:52:00Z'),
+        tradePoints: [NIGHT],
+      });
+      expect(quote?.main).toMatchObject({ price: '141.44', time: bell });
+      expect(quote?.latest?.price).toBe('136.64');
+    });
+
+    it('uses the daily close overnight, not the previous close of the quote', () => {
+      const quote = resolveStockShareTitleQuote({
+        ...base,
+        stockDetail: quoteAt('141', seconds('2026-12-22T00:59:30Z')),
+        currentSession: 'overnight',
+        sessionStartsAt: seconds('2026-12-22T02:00:00Z'),
+        nowSeconds: seconds('2026-12-22T02:01:00Z'),
+        tradePoints: [],
+      });
+      expect(quote?.main.price).toBe('141.44');
+      expect(quote?.latest).toMatchObject({
+        price: '141',
+        session: 'postMarket',
+        isCurrent: false,
+      });
+    });
+
+    it('keeps the newest quote when it is back at the close', () => {
+      const quote = resolveStockShareTitleQuote({
+        ...base,
+        stockDetail: quoteAt('141.44', seconds('2026-12-22T12:53:00Z')),
+        currentSession: 'preMarket',
+        nowSeconds: seconds('2026-12-22T12:53:30Z'),
+        tradePoints: [point('2026-12-22T12:50:00Z', 141.4, 'preMarket')],
+      });
+      expect(quote?.latest).toMatchObject({
+        price: '141.44',
+        priceChangeValue: '0',
+      });
+    });
+
+    it('names an overnight quote as overnight when pre-market opens', () => {
+      const open = seconds('2026-12-22T09:00:00Z');
+      const quote = resolveStockShareTitleQuote({
+        ...base,
+        stockDetail: quoteAt('137', open - 40),
+        currentSession: 'preMarket',
+        sessionStartsAt: open,
+        nowSeconds: open + 20,
+        tradePoints: [],
+      });
+      expect(quote?.latest).toMatchObject({
+        session: 'overnight',
+        isCurrent: false,
+      });
+    });
+
+    it('stops loading once the trades failed', () => {
+      expect(
+        resolveStockShareTitleQuote({
+          ...post,
+          stockDetail: RESTING,
+          tradePoints: undefined,
+          isTradesFailed: true,
+        })?.isLatestPending,
+      ).toBe(false);
+    });
+  });
+
   it('returns nothing without a usable price', () => {
     expect(
       resolveStockShareTitleQuote({

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { ReactElement } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -706,6 +707,7 @@ const StockMarketStatusBadge = memo(
     inlineSize,
     showLastUpdate,
     timeText,
+    label,
     tokenTrading,
   }: {
     stock?: IMarketStockInfo;
@@ -714,6 +716,8 @@ const StockMarketStatusBadge = memo(
     showLastUpdate?: boolean;
     /** The price's own time, part of the same trigger as the status. */
     timeText?: string;
+    /** Shown in place of the live status, opening the same trading hours. */
+    label?: ReactElement;
     /** Pass while the token price is shown: the chip follows that token. */
     tokenTrading?: IStockTokenTradingStatus;
   }) => {
@@ -744,7 +748,7 @@ const StockMarketStatusBadge = memo(
     const isTokenTradable =
       tokenStatus?.variant === EUSMarketStatusVariant.TokenTradable;
     const useSheetDialog = platformEnv.isNative || media.md;
-    const trigger = (
+    const trigger = label ?? (
       <StockIsOpenBadge
         stock={stock}
         tokenStatus={tokenStatus}
@@ -847,7 +851,7 @@ const STOCK_SESSION_VARIANTS = {
 
 /**
  * Names a session that is over, for a price that last moved in it. Laid out
- * like the inline status chip, without its session color or press target.
+ * like the inline status chip, without its session color.
  */
 export function StockSessionLabel({
   session,

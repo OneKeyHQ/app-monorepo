@@ -1997,6 +1997,16 @@ describe('shouldEndStockSimpleChartOnLatestTrade', () => {
     ).toBe(false);
   });
 
+  it('keeps a bucket newer than the trade', () => {
+    const args = { marketSession: 'OVERNIGHT', points, range: '1D' as const };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, tradedAt: 1940 }),
+    ).toBe(false);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, tradedAt: 2060 }),
+    ).toBe(true);
+  });
+
   it('drops a trade the line has clearly outrun, but not for a daily bucket stamped ahead', () => {
     const args = { marketSession: 'PRE_MARKET', points, tradedAt: 1600 };
     expect(

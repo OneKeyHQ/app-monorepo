@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useContext, useMemo, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -13,6 +13,7 @@ import {
 } from '../utils/stockShareTitleQuote';
 
 import { useStockDetail } from './StockDetailContext';
+import { useTokenDetail } from './useTokenDetail';
 
 import type { IStockShareTitleQuote } from '../utils/stockShareTitleQuote';
 
@@ -38,15 +39,22 @@ function useStockChartPoints({
   // Undefined loads the points once.
   pollingInterval?: number;
 }) {
+  const [failedStockId, setFailedStockId] = useState<string>();
   const { result } = usePromiseResult(
     async () => {
       if (!stockId) return undefined;
-      const { points } =
-        await backgroundApiProxy.serviceMarketV2.fetchMarketStockChart({
-          stockId,
-          period,
-        });
-      return { stockId, points };
+      try {
+        const { points } =
+          await backgroundApiProxy.serviceMarketV2.fetchMarketStockChart({
+            stockId,
+            period,
+          });
+        setFailedStockId(undefined);
+        return { stockId, points };
+      } catch (error) {
+        setFailedStockId(stockId);
+        throw error;
+      }
     },
     // `session` only triggers a reload.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -58,7 +66,13 @@ function useStockChartPoints({
       keepResultIfError: true,
     },
   );
-  return stockId && result?.stockId === stockId ? result.points : undefined;
+  const points =
+    stockId && result?.stockId === stockId ? result.points : undefined;
+  return {
+    points,
+    // Stays set while a retry runs, so the title does not flash its skeleton.
+    isFailed: Boolean(stockId) && !points && failedStockId === stockId,
+  };
 }
 
 /**
@@ -68,6 +82,7 @@ function useStockChartPoints({
 export function StockShareTitleQuoteProvider({ children }: PropsWithChildren) {
   const { stockDetail, stockId, priceSource, selectedTokenVariant } =
     useStockDetail();
+  const { tokenDetail } = useTokenDetail();
   const isUSStock =
     Boolean(stockId) && hasStockSimpleChartSessions(stockDetail);
   const isUSShare = isUSStock && priceSource.priceMode === 'share';
@@ -76,26 +91,38 @@ export function StockShareTitleQuoteProvider({ children }: PropsWithChildren) {
     marketStatus: stockDetail?.marketStatus,
     tradingHours,
   });
+  // The status chip's own sources, in its order.
   const isHalted =
-    Boolean(selectedTokenVariant?.tradingHours?.isPaused) ||
-    tradingHours?.activeRow === 'halts';
+    Boolean(
+      tokenDetail?.stock?.isPaused ??
+      selectedTokenVariant?.tradingHours?.isPaused,
+    ) || tradingHours?.activeRow === 'halts';
+  const sessionStartInstant = tradingHours?.segments.find(
+    ({ startInstant, endInstant }) =>
+      startInstant <= now.getTime() && now.getTime() < endInstant,
+  )?.startInstant;
   // Also loaded, once, under the token price: switching to the share price then
   // shows both prices at once instead of adding the second one a moment later.
   const isExtended = isUSStock && isKnown && currentSession !== 'regular';
   const requestStockId = isExtended ? stockId : undefined;
   const session = currentSession ?? 'closed';
-  const tradePoints = useStockChartPoints({
-    stockId: requestStockId,
-    // The only window that always ends on the latest trade, overnight included.
-    period: '24h',
-    session,
-    pollingInterval: isUSShare ? TRADE_POLLING_MS : undefined,
-  });
-  const dailyPoints = useStockChartPoints({
+  // The day's own close is added to the daily points soon after the bell.
+  const dailyPollingInterval =
+    session === 'postMarket' ? TRADE_POLLING_MS : DAILY_POLLING_MS;
+  const { points: tradePoints, isFailed: isTradesFailed } = useStockChartPoints(
+    {
+      stockId: requestStockId,
+      // The only window that always ends on the latest trade, overnight included.
+      period: '24h',
+      session,
+      pollingInterval: isUSShare ? TRADE_POLLING_MS : undefined,
+    },
+  );
+  const { points: dailyPoints, isFailed: isDailyFailed } = useStockChartPoints({
     stockId: requestStockId,
     period: '1y',
     session,
-    pollingInterval: isUSShare ? DAILY_POLLING_MS : undefined,
+    pollingInterval: isUSShare ? dailyPollingInterval : undefined,
   });
   const quote = useMemo(
     () =>
@@ -103,21 +130,30 @@ export function StockShareTitleQuoteProvider({ children }: PropsWithChildren) {
         ? resolveStockShareTitleQuote({
             stockDetail,
             currentSession,
+            sessionStartsAt:
+              sessionStartInstant === undefined
+                ? undefined
+                : sessionStartInstant / 1000,
             isHalted,
             // `now` ticks each minute; a fresher response must not look like
             // the future to it.
             nowSeconds: Math.floor(Math.max(now.getTime(), Date.now()) / 1000),
             tradePoints,
             dailyPoints,
+            isTradesFailed,
+            isDailyFailed,
           })
         : undefined,
     [
       currentSession,
       dailyPoints,
+      isDailyFailed,
       isHalted,
       isKnown,
+      isTradesFailed,
       isUSShare,
       now,
+      sessionStartInstant,
       stockDetail,
       tradePoints,
     ],

@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 
 import { render, screen } from '@testing-library/react';
 
@@ -48,8 +48,14 @@ jest.mock(
   }),
 );
 jest.mock('../../../components/PerpsBadges', () => ({
-  StockMarketStatusBadge: ({ stock }: { stock?: IMarketStockInfo }) =>
-    stock ? <span>Market closed</span> : null,
+  StockMarketStatusBadge: ({
+    stock,
+    label,
+  }: {
+    stock?: IMarketStockInfo;
+    label?: ReactNode;
+  }) =>
+    stock ? <button type="button">{label ?? 'Market closed'}</button> : null,
   StockSessionLabel: ({ session }: { session: string }) => (
     <span>{session}</span>
   ),
@@ -259,6 +265,8 @@ it('shows the last close and the newest trade of a share outside regular hours',
   expect(screen.getByTestId('stock-share-latest-row').textContent).toContain(
     'postMarket',
   );
+  // It still opens the trading hours.
+  expect(screen.getByText('postMarket').closest('button')).toBeTruthy();
   expect(
     screen.getByTestId('stock-share-latest-time').textContent?.length,
   ).toBeGreaterThan(5);
@@ -295,6 +303,30 @@ it('holds the line of the newest trade while it loads', () => {
   render(<StockMobilePriceHeader />);
   expect(screen.getByTestId('stock-share-latest-row-pending')).toBeTruthy();
   expect(screen.queryByText('Market closed')).toBeNull();
+});
+
+it('names the session while nothing has traded in it', () => {
+  mockPriceMode = 'share';
+  mockStockDetail = { price: '141.44', marketStatus: { isOpen: true } };
+  mockTitleQuote = { ...SPLIT_QUOTE, latest: undefined };
+  render(<StockMobilePriceHeader />);
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  expect(screen.queryByTestId('stock-share-latest-row-pending')).toBeNull();
+});
+
+it('works out the amount of a move reported only as a percentage', () => {
+  mockPriceMode = 'share';
+  mockStockDetail = { price: '100', marketStatus: { isOpen: true } };
+  mockTitleQuote = {
+    ...SPLIT_QUOTE,
+    main: { price: '100', priceChangePercent: '10' },
+    latest: undefined,
+    isRegular: true,
+  };
+  render(<StockMobilePriceHeader />);
+  expect(
+    screen.getByTestId('stock-share-main-price-change').textContent,
+  ).toContain('9.09');
 });
 
 it('keeps the token price title when a share quote is also available', () => {

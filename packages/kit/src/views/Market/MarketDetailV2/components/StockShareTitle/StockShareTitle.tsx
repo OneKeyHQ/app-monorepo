@@ -49,13 +49,13 @@ function isLatestLoading(quote: IStockShareTitleQuote) {
 }
 
 /**
- * A halt is named beside the price it stopped, and only takes a line of its
- * own when there is no such price.
+ * The session, or a halt, is named beside the price it belongs to. It only
+ * takes a row of its own while there is no such price.
  */
 function needsStatusRow(quote: IStockShareTitleQuote) {
   return (
     quote.isClosed ||
-    (quote.isHalted && !quote.latest && !isLatestLoading(quote))
+    (!quote.isRegular && !quote.latest && !isLatestLoading(quote))
   );
 }
 
@@ -99,9 +99,8 @@ function StockSharePriceText({
 }
 
 /**
- * Names the session of the newest trade. While that session trades, or is
- * halted, it is the market status chip, which opens the trading hours;
- * afterwards it is a muted record of when the price last moved.
+ * Names the session of the newest trade and opens the trading hours. Once that
+ * session is over it reads as a muted record of when the price last moved.
  */
 function StockLatestTradeSession({
   latest,
@@ -127,8 +126,8 @@ function StockLatestTradeSession({
       />
     );
   }
-  return (
-    <XStack alignItems="center" gap="$1.5">
+  const pastSession = (
+    <XStack alignItems="center" gap="$1.5" cursor="default">
       <StockSessionLabel session={latest.session} inlineSize={inlineSize} />
       {timeText ? (
         <SizableText
@@ -139,6 +138,13 @@ function StockLatestTradeSession({
         </SizableText>
       ) : null}
     </XStack>
+  );
+  return (
+    <StockMarketStatusBadge
+      stock={stock}
+      variant="inline"
+      label={pastSession}
+    />
   );
 }
 
@@ -232,6 +238,7 @@ function StockLatestTradeRow({
       <StockPriceChangeFigures
         testID="stock-share-latest-price-change"
         size="$bodySmMedium"
+        price={latest.price}
         priceChangeValue={latest.priceChangeValue}
         priceChangePercent={latest.priceChangePercent}
       />
@@ -317,6 +324,7 @@ function DesktopPriceColumn({
           <StockPriceChangeFigures
             testID={`${priceTestID}-change`}
             size={isCompact ? '$bodyMdMedium' : '$bodyLgMedium'}
+            price={value.price}
             priceChangeValue={value.priceChangeValue}
             priceChangePercent={value.priceChangePercent}
           />
@@ -365,6 +373,7 @@ export function StockShareTitleDesktop({
   // One price always has room for the full size.
   const size = second ? twoPriceSize : 'full';
   const isCompact = size === 'compact';
+  const hasStatusRow = needsStatusRow(quote);
   return (
     <YStack
       gap="$2"
@@ -418,7 +427,7 @@ export function StockShareTitleDesktop({
                   inlineSize="md"
                 />
               ) : null}
-              {closedAt && !quote.isClosed ? (
+              {closedAt && !hasStatusRow ? (
                 <SizableText
                   testID="stock-share-closed-at"
                   size="$bodyMd"
@@ -460,9 +469,9 @@ export function StockShareTitleDesktop({
               </DesktopPriceColumn>
             ) : null}
           </XStack>
-          {needsStatusRow(quote) ? (
+          {hasStatusRow ? (
             <XStack alignItems="center" gap="$2">
-              {closedAt && quote.isClosed ? (
+              {closedAt ? (
                 <>
                   <SizableText
                     testID="stock-share-closed-at"
@@ -503,6 +512,7 @@ export function StockShareTitleMobileChange({
       <StockPriceChangeFigures
         testID="stock-share-main-price-change"
         size="$bodyMdMedium"
+        price={quote.main.price}
         priceChangeValue={quote.main.priceChangeValue}
         priceChangePercent={quote.main.priceChangePercent}
       />

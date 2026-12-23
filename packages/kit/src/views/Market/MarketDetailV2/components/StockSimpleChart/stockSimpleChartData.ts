@@ -969,14 +969,11 @@ function isStockSimpleChartSessionSettled({
   );
 }
 
-// How far the line may run past the title's newest trade before that trade
-// reads as outdated. The two load a minute apart at most.
-const STOCK_SHARE_LATEST_TRADE_MAX_LAG_SECONDS = 5 * 60;
-
 /**
  * Whether the line ends on the title's newest extended-hours trade. The week
  * and month have no overnight buckets, and the daily ranges end at the regular
- * close, so without it their line stops at an older price than the title.
+ * close, so without it their line stops at an older price than the title. The
+ * two load on their own clocks: a line already holding a newer bucket keeps it.
  */
 export function shouldEndStockSimpleChartOnLatestTrade({
   isSessionSeriesCurrent = true,
@@ -1008,8 +1005,7 @@ export function shouldEndStockSimpleChartOnLatestTrade({
   }
   return (
     // Today's daily bucket is stamped with a close that is still ahead.
-    STOCK_SHARE_CHART_DAILY_RANGES.has(range) ||
-    lastTimestamp - tradedAt <= STOCK_SHARE_LATEST_TRADE_MAX_LAG_SECONDS
+    STOCK_SHARE_CHART_DAILY_RANGES.has(range) || tradedAt > lastTimestamp
   );
 }
 
