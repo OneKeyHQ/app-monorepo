@@ -137,16 +137,16 @@ const BorrowManagePosition = () => {
     isDone: Boolean(borrowDone),
     isEarnDesktopDesign,
   });
-  const { pageTouchTarget, handlePageTouchStart } = useEarnFormPageTouch();
+  const { pageTouchTarget, pageTouchProps } = useEarnFormPageTouch();
   const scrollProps = useMemo(
     () => ({
       ...(isDoneFrame ? DONE_FRAME_SCROLL_PROPS : FORM_SCROLL_PROPS),
-      // The percentages over the iPhone keyboard belong to the page: without
-      // this, a press on one closed the keyboard and entered nothing
+      ...pageTouchProps,
+      // As on Stake's page: a press on one of the form's own controls is
+      // theirs, not only the end of the typing
       keyboardShouldPersistTaps: 'handled' as const,
-      onTouchStart: handlePageTouchStart,
     }),
-    [handlePageTouchStart, isDoneFrame],
+    [isDoneFrame, pageTouchProps],
   );
   const { result: network } = usePromiseResult(
     () => backgroundApiProxy.serviceNetwork.getNetworkSafe({ networkId }),

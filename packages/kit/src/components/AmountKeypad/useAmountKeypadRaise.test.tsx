@@ -10,6 +10,7 @@ import {
   EarnFormPageTouchContext,
   type IEarnFormPageTouchTarget,
   useAmountKeypadRaise,
+  useEarnFormPageTouch,
 } from './useAmountKeypadRaise';
 
 import type { GestureResponderEvent } from 'react-native';
@@ -103,6 +104,21 @@ describe('a touch', () => {
     expect(blurAmount).toHaveBeenCalledTimes(1);
     focusAmount(hook, false);
     expect(pageTouchTarget.current).toBeUndefined();
+  });
+
+  it("comes through the page's scroll view, whose drag puts the keypad away from the amount too", () => {
+    const page = renderHook(() => useEarnFormPageTouch()).result.current;
+    const { onTouchStart, onScrollBeginDrag } = page.pageTouchProps;
+    const hook = renderRaise({ pageTouchTarget: page.pageTouchTarget });
+    // Down, there is nothing to put away
+    onScrollBeginDrag();
+    expect(blurAmount).not.toHaveBeenCalled();
+    focusAmount(hook);
+    hook.result.current.markAmountTouch(touch(1));
+    onTouchStart(touch(1));
+    expect(blurAmount).not.toHaveBeenCalled();
+    onScrollBeginDrag();
+    expect(blurAmount).toHaveBeenCalledTimes(1);
   });
 
   it("leaves the page's other form its touches", () => {

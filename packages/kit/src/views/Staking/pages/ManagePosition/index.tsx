@@ -697,30 +697,27 @@ const ManagePositionPage = () => {
     isDone: Boolean(depositDone || withdrawn),
     isEarnDesktopDesign,
   });
-  const { pageTouchTarget, handlePageTouchStart } = useEarnFormPageTouch();
+  const { pageTouchTarget, pageTouchProps } = useEarnFormPageTouch();
   // The page keeps its scroll at every width, switched off beside the columns
   // (each scrolls by itself, filling the window): one structure, so a window
   // resized past 1024 px keeps the card, Pay with and the amount
   const pageScrollProps = useMemo(() => {
-    const keyboardShouldPersistTaps = 'handled' as const;
-    const onTouchStart = handlePageTouchStart;
+    const formScrollProps = {
+      ...pageTouchProps,
+      keyboardShouldPersistTaps: 'handled' as const,
+    };
     if (isColumns) {
       return {
-        keyboardShouldPersistTaps,
-        onTouchStart,
+        ...formScrollProps,
         scrollEnabled: false,
         contentContainerStyle: { flex: 1 },
       };
     }
     if (isDoneFrame) {
-      return {
-        keyboardShouldPersistTaps,
-        onTouchStart,
-        contentContainerStyle: { flexGrow: 1 },
-      };
+      return { ...formScrollProps, contentContainerStyle: { flexGrow: 1 } };
     }
-    return { keyboardShouldPersistTaps, onTouchStart };
-  }, [isDoneFrame, isColumns, handlePageTouchStart]);
+    return formScrollProps;
+  }, [isDoneFrame, isColumns, pageTouchProps]);
   // A modal opened wide for the offers beside the form goes back to the usual
   // width with its done view, which is one centered column
   // The guide's window comes back as it was after Done (D170)

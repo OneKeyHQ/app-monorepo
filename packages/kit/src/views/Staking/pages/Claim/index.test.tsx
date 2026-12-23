@@ -11,6 +11,7 @@ type IPageProps = {
   scrollProps?: {
     keyboardShouldPersistTaps?: string;
     onTouchStart?: (event: unknown) => void;
+    onScrollBeginDrag?: () => void;
   };
 };
 
@@ -86,8 +87,8 @@ jest.mock('../../hooks/useUniversalHooks', () => ({
 
 // OK-70031: the keypad covers the Claim button. Only a page that scrolls shows
 // what it covers, and only one that hands its touches to the form puts it away
-// on a tap beside it
-it('scrolls, and hands the form the touches that land beside it', () => {
+// on a tap beside it or a drag
+it('scrolls, and hands the form the touches that land beside it and the drags', () => {
   render(<ClaimPage />);
   expect(screen.getByText('claim form')).toBeTruthy();
   expect(mockPageProps?.scrollEnabled).toBe(true);
@@ -95,4 +96,6 @@ it('scrolls, and hands the form the touches that land beside it', () => {
   const touch = { nativeEvent: { timestamp: 1 } };
   mockPageProps?.scrollProps?.onTouchStart?.(touch);
   expect(mockFormTouch).toHaveBeenCalledWith(touch);
+  mockPageProps?.scrollProps?.onScrollBeginDrag?.();
+  expect(mockFormTouch).toHaveBeenLastCalledWith();
 });

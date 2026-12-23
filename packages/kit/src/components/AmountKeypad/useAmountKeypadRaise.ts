@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -15,9 +16,10 @@ import type { GestureResponderEvent } from 'react-native';
 
 // The page hands its form the touches that land anywhere on its body, the
 // empty room under the form included, so a form whose in-app keypad is up puts
-// it away on a touch off the amount (OK-69465)
+// it away on a touch off the amount (OK-69465). A drag of the page comes with
+// no touch: it puts the keypad away wherever it started, the amount included
 export type IEarnFormPageTouchTarget = {
-  current: ((event: GestureResponderEvent) => void) | undefined;
+  current: ((touch?: GestureResponderEvent) => void) | undefined;
 };
 export const EarnFormPageTouchContext = createContext<
   IEarnFormPageTouchTarget | undefined
@@ -25,17 +27,21 @@ export const EarnFormPageTouchContext = createContext<
 
 /**
  * The page's side: the target to provide through EarnFormPageTouchContext and
- * the handler for the page's scroll view
+ * the handlers for the page's scroll view
  */
 export function useEarnFormPageTouch() {
   const [pageTouchTarget] = useState<IEarnFormPageTouchTarget>(() => ({
     current: undefined,
   }));
-  const handlePageTouchStart = useCallback(
-    (event: GestureResponderEvent) => pageTouchTarget.current?.(event),
+  const pageTouchProps = useMemo(
+    () => ({
+      onTouchStart: (event: GestureResponderEvent) =>
+        pageTouchTarget.current?.(event),
+      onScrollBeginDrag: () => pageTouchTarget.current?.(),
+    }),
     [pageTouchTarget],
   );
-  return { pageTouchTarget, handlePageTouchStart };
+  return { pageTouchTarget, pageTouchProps };
 }
 
 /**
@@ -64,8 +70,9 @@ export function useAmountKeypadRaise({
     amountTouchStampRef.current = event.nativeEvent.timestamp;
   }, []);
   const handleTouchStart = useCallback(
-    (event: GestureResponderEvent) => {
+    (event?: GestureResponderEvent) => {
       const onAmount =
+        event !== undefined &&
         event.nativeEvent.timestamp === amountTouchStampRef.current;
       amountTouchStampRef.current = undefined;
       if (keypadRaised && !onAmount) blurAmount();

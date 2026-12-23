@@ -454,14 +454,14 @@ const WithdrawPage = () => {
     return shareInput.initialAmount;
   }, [allowPartialWithdraw, shareInput.initialAmount, withdrawType]);
 
-  const { pageTouchTarget, handlePageTouchStart } = useEarnFormPageTouch();
+  const { pageTouchTarget, pageTouchProps } = useEarnFormPageTouch();
   const formScrollProps = useMemo(
     () => ({
-      // The page's own default, kept beside the touch handler
+      // The page's own default, kept beside the touch handlers
       showsVerticalScrollIndicator: false,
-      onTouchStart: handlePageTouchStart,
+      ...pageTouchProps,
     }),
-    [handlePageTouchStart],
+    [pageTouchProps],
   );
 
   if (done) {

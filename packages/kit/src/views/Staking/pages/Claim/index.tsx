@@ -127,17 +127,16 @@ const ClaimPage = () => {
   }, [accountId, networkId, provider, symbol, vault, identity]);
 
   // The keypad covers the button (OK-70031): a touch anywhere off the amount
-  // puts it away, and what it covers of the form can be scrolled into view, as
-  // on Stake's page
-  const { pageTouchTarget, handlePageTouchStart } = useEarnFormPageTouch();
+  // or a drag of the page puts it away, as on Stake's page
+  const { pageTouchTarget, pageTouchProps } = useEarnFormPageTouch();
   const scrollProps = useMemo(
     () => ({
-      // The page's own default, kept beside the touch handler
+      // The page's own default, kept beside the touch handlers
       showsVerticalScrollIndicator: false,
       keyboardShouldPersistTaps: 'handled' as const,
-      onTouchStart: handlePageTouchStart,
+      ...pageTouchProps,
     }),
-    [handlePageTouchStart],
+    [pageTouchProps],
   );
 
   return (
