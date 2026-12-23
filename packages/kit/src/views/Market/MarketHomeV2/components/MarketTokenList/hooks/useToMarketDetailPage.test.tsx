@@ -101,6 +101,7 @@ jest.mock(
 
 jest.mock('@onekeyhq/components', () => ({
   getIsInPageTwoColumn: () => false,
+  isNativeTablet: () => false,
   Toast: { error: jest.fn() },
   s: (value: number) => value,
   rootNavigationRef: {

@@ -189,12 +189,15 @@ jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({
   TradingFormInput: ({
     value,
     onChange,
+    keypadShortcuts,
   }: {
     value: string;
     onChange: (text: string) => void;
+    keypadShortcuts?: unknown[];
   }) => (
     <input
       aria-label="Partial amount"
+      data-shortcut-count={keypadShortcuts?.length ?? 0}
       value={value}
       onChange={(event) => onChange(event.target.value)}
     />
@@ -304,6 +307,7 @@ describe('position TP/SL confirmation', () => {
       fireEvent.click(screen.getByRole('button', { name: '+10%' }));
       fireEvent.click(screen.getByRole('checkbox'));
       const amount = screen.getByLabelText<HTMLInputElement>('Partial amount');
+      expect(amount.dataset.shortcutCount).toBe('0');
       fireEvent.change(amount, { target: { value: '21' } });
       expect(amount.value).toBe('20');
       fireEvent.change(amount, { target: { value: '' } });
@@ -320,6 +324,15 @@ describe('position TP/SL confirmation', () => {
     } finally {
       native.restore();
     }
+  });
+
+  it('keeps the partial amount shortcuts in simple mode', () => {
+    mockRoute.tradingUiMode = 'simple';
+    render(modalAtMid('1830'));
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByLabelText('Partial amount').dataset.shortcutCount).toBe(
+      '3',
+    );
   });
 
   it('drops a TP/SL confirmation started before the native app backgrounded', async () => {

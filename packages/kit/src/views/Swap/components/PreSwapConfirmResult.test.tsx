@@ -10,6 +10,7 @@ import {
 } from '@testing-library/react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { opensSupportInPanel } from '@onekeyhq/kit/src/views/Intercom/client';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { ISwapStep } from '@onekeyhq/shared/types/swap/types';
@@ -85,6 +86,7 @@ jest.mock('@onekeyhq/shared/src/config/appConfig', () => ({
   SUPPORT_URL: 'https://help.onekey.so',
 }));
 jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
+  opensSupportInPanel: jest.fn(() => false),
   showIntercom: jest.fn(async () => {
     mockCallOrder.push('support');
   }),
@@ -114,6 +116,20 @@ describe('PreSwapConfirmResult', () => {
 
     fireEvent.click(screen.getByText(ETranslations.swap_review_tx_failed_2));
     await waitFor(() => expect(mockCallOrder).toEqual(['close', 'support']));
+  });
+
+  it('keeps the review dialog beside the support panel', () => {
+    mockCallOrder.length = 0;
+    jest.mocked(opensSupportInPanel).mockReturnValueOnce(true);
+    render(
+      <PreSwapConfirmResult
+        lastStep={failedStep}
+        supportUrl="https://help.onekey.so/articles/1"
+      />,
+    );
+
+    fireEvent.click(screen.getByText(ETranslations.swap_review_tx_failed_2));
+    expect(mockCallOrder).toEqual(['support']);
   });
 
   it('offers Retry for an ordinary failed step', () => {

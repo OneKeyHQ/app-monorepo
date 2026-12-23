@@ -161,7 +161,11 @@ jest.mock('../utils/pickSupportImage', () => ({
 }));
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => mockRoute,
-  useNavigation: () => ({ getState: () => ({ routes: mockStackRoutes }) }),
+  useNavigation: () => mockNavigation,
+  useNavigationState: <T,>(
+    select: (state: { routes: typeof mockStackRoutes }) => T,
+  ) => select({ routes: mockStackRoutes }),
+  useIsFocused: () => mockFocused,
 }));
 jest.mock('@react-navigation/elements', () => ({
   HeaderTitle: ({ children }: PropsWithChildren) => (
@@ -442,6 +446,7 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     accessibilityLabel,
     title,
+    style,
   }: PropsWithChildren<{
     onPress?: () => void;
     disabled?: boolean;
@@ -449,10 +454,13 @@ jest.mock('@onekeyhq/components', () => {
     accessibilityLabel?: string;
     // On an icon button this is the tooltip.
     title?: string;
+    style?: CSSProperties;
   }>) => (
     <button
       type="button"
       data-testid={testID}
+      data-scroll-margin-top={style?.scrollMarginTop}
+      data-scroll-margin-bottom={style?.scrollMarginBottom}
       aria-label={accessibilityLabel}
       title={title}
       disabled={disabled}
@@ -1640,6 +1648,16 @@ describe('the top of the support home', () => {
       );
     });
 
+    it('does not scroll the page when its close button takes the focus', async () => {
+      const { bar, list } = await openHome();
+      // A browser scrolls a focused element out of the scroll padding. The bar
+      // is always in it, so its button is counted as far below as that is high.
+      const padding = Number(list.dataset.scrollPadding);
+      const { dataset } = within(bar).getByTestId('support-close');
+      expect(Number(dataset.scrollMarginTop)).toBe(-padding);
+      expect(Number(dataset.scrollMarginBottom)).toBe(padding);
+    });
+
     it('always covers what scrolls under it and fades only the drawing', async () => {
       const { scrollTo } = await openHome();
       const background = screen.getByTestId('support-home-bar-background');
@@ -1701,6 +1719,8 @@ describe('the top of the support home', () => {
         display: 'flex',
       });
       expect(list.dataset.scrollPadding).toBeUndefined();
+      const close = within(bar).getByTestId('support-close');
+      expect(close.dataset.scrollMarginTop).toBeUndefined();
     });
 
     it('has a background only once the page is scrolled down', async () => {
