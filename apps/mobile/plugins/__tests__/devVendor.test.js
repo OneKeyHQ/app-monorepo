@@ -1111,6 +1111,7 @@ describe('devVendor', () => {
       '@onramper/onramper-react-native',
       '@phantom/react-native-juicebox-sdk',
       '@shopify/react-native-skia',
+      '@tiktok-for-business/react-native-sdk',
       '@walletconnect/react-native-compat',
       'jpush-react-native',
     ];
@@ -1186,6 +1187,12 @@ describe('devVendor', () => {
       }
       fs.rmSync(fixture.repoRoot, { force: true, recursive: true });
     }
+  });
+
+  it('includes the TikTok privacy patch in iOS shell inputs only', () => {
+    const patch = 'apps/mobile/ios/patches/tiktok-business-sdk-1.7.2.patch';
+    expect(getShellInputPaths('ios', repoRoot)).toContain(patch);
+    expect(getShellInputPaths('android', repoRoot)).not.toContain(patch);
   });
 
   it('requires every autolinked native dependency in each ABI descriptor', () => {
