@@ -1,6 +1,7 @@
 /**
  * @jest-environment jsdom
  */
+// cspell:ignore macd
 
 import {
   Suspense,
@@ -21,6 +22,7 @@ import type {
 
 import { shouldReplaceTradingViewNativeChartPoints } from '../native/chartRuntimeData';
 import { calculateTradingViewNativeSimpleMovingAverage } from '../utils/chartIndicators/ma';
+import { calculateTradingViewNativeMacd } from '../utils/chartIndicators/macd';
 import {
   createTradingViewNativeChartRuntimeState,
   getTradingViewNativeChartRuntimeVisiblePointRange,
@@ -6246,6 +6248,72 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(result.current.points.at(-1)?.c).toBe(250);
   });
 
+  it.each([
+    { loadsMore: true, olderCount: 32, visibleCount: 53 },
+    { loadsMore: false, olderCount: 33, visibleCount: 53 },
+    { loadsMore: true, olderCount: 32, visibleCount: 20 },
+    { loadsMore: false, olderCount: 33, visibleCount: 20 },
+  ])(
+    'loads older stock candles until MACD can start with the view: $olderCount before $visibleCount visible ones',
+    async ({ loadsMore, olderCount, visibleCount }) => {
+      const count = olderCount + visibleCount;
+      mockFetchHistory
+        .mockResolvedValueOnce(
+          buildSequentialResponse({ count, firstTimestamp: 1_000_000 }),
+        )
+        .mockResolvedValueOnce(buildResponse(1, 996_400));
+      const { result } = renderHook(() =>
+        useTradingViewNativeKLine({
+          source: { kind: 'stock', stockId: 'AAPL' },
+        }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(count));
+      const macd = calculateTradingViewNativeMacd(
+        result.current.points.map((point) => point.c),
+      );
+      expect(macd.signal[olderCount] === null).toBe(loadsMore);
+      expect(macd.histogram[olderCount] === null).toBe(loadsMore);
+
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: count,
+          startIndex: olderCount,
+        }),
+      );
+
+      await waitFor(() =>
+        expect(result.current.points).toHaveLength(count + Number(loadsMore)),
+      );
+      expect(mockFetchHistory).toHaveBeenCalledTimes(loadsMore ? 2 : 1);
+    },
+  );
+
+  it.each<[string, ITradingViewNativeSource]>([
+    ['token', buildMarketSource()],
+    ['Perps', buildPerpsSource('BTC')],
+    ['asset', { kind: 'asset', assetId: 'btc' }],
+  ])(
+    'loads no older %s candles while half a view of them is loaded',
+    async (_name, source) => {
+      mockFetchHistory.mockResolvedValueOnce(
+        buildSequentialResponse({ count: 81, firstTimestamp: 1_000_000 }),
+      );
+      const { result } = renderHook(() =>
+        useTradingViewNativeKLine({ source }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(81));
+
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: 81,
+          startIndex: 28,
+        }),
+      );
+
+      expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('retries a transient older-history failure automatically', async () => {
     jest.useFakeTimers();
     mockFetchHistory
@@ -6455,50 +6523,6 @@ describe('TradingViewNative K-line data state machine', () => {
     ).toBe(true);
   });
 
-  it('keeps loading older pages after a gap in view turns out to hold no candle', async () => {
-    mockFetchHistory
-      .mockResolvedValueOnce(
-        buildMultiPointResponse([
-          { close: 100, timestamp: 1_000_000 },
-          { close: 101, timestamp: 1_003_600 },
-        ]),
-      )
-      // An older page that leaves a gap before the first page.
-      .mockResolvedValueOnce(buildResponse(99, 900_000))
-      // The gap itself holds no candle.
-      .mockResolvedValueOnce({ points: [], total: 0 })
-      .mockResolvedValueOnce(buildResponse(98, 800_000));
-    const { result } = renderHook(() =>
-      useTradingViewNativeKLine({ source: buildMarketSource() }),
-    );
-    await waitFor(() => expect(result.current.points).toHaveLength(2));
-    act(() =>
-      result.current.handleVisiblePointRangeChange({
-        endIndex: 2,
-        startIndex: 0,
-      }),
-    );
-    await waitFor(() => expect(result.current.points).toHaveLength(3));
-    // The chart reports a range once per new candle count. The empty gap adds
-    // no candle, so nothing reports again after this call.
-    act(() =>
-      result.current.handleVisiblePointRangeChange({
-        endIndex: 3,
-        startIndex: 0,
-      }),
-    );
-
-    await waitFor(() => expect(result.current.points).toHaveLength(4));
-    expect(result.current.points.map((point) => point.c)).toEqual([
-      98, 99, 100, 101,
-    ]);
-    expect(mockFetchHistory).toHaveBeenCalledTimes(4);
-    expect(mockFetchHistory.mock.calls[2][0]).toEqual(
-      expect.objectContaining({ timeFrom: 900_001, timeTo: 999_999 }),
-    );
-    expect(mockFetchHistory.mock.calls[3][0].timeTo).toBe(899_999);
-  });
-
   it('does not request a market closure again that an earlier stock page already covered', async () => {
     // One page spans 100 hourly candles, as a stock page does.
     mockHistoryRequestCandleCount = 100;
@@ -6585,6 +6609,108 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(mockFetchHistory).toHaveBeenCalledTimes(3);
     expect(mockFetchHistory.mock.calls[2][0].timeTo).toBe(friday - 1);
   });
+
+  it('fills the first view of a stock whose pages end in closed hours', async () => {
+    jest.useFakeTimers({ now: Date.UTC(2026, 11, 21, 16) });
+    const hour = 3600;
+    // Seven candles a day, Monday to Friday, from 14:00 UTC.
+    const hasCandle = (timestamp: number) => {
+      const date = new Date(timestamp * 1000);
+      const weekday = date.getUTCDay();
+      const time = date.getUTCHours();
+      return weekday > 0 && weekday < 6 && time >= 14 && time < 21;
+    };
+    const fetchStock = jest.mocked(fetchMarketStockKLineData);
+    fetchStock.mockReset();
+    fetchStock.mockImplementation(async ({ timeFrom, timeTo }) => {
+      const candles: { close: number; timestamp: number }[] = [];
+      for (
+        let timestamp = Math.ceil(timeFrom / hour) * hour;
+        timestamp <= timeTo;
+        timestamp += hour
+      ) {
+        if (hasCandle(timestamp)) {
+          candles.push({ close: 100, timestamp });
+        }
+      }
+      return { ...buildMultiPointResponse(candles), pointType: 'ohlc' };
+    });
+    mockCreateTradingViewNativeDataProvider.mockReturnValue(
+      createTradingViewNativeStockDataProvider({
+        kind: 'stock',
+        stockId: 'AAPL',
+      }),
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: { kind: 'stock', stockId: 'AAPL' } }),
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    // Like the chart: shows the newest 53 candles and reports its range again
+    // only when the number of candles has changed.
+    let reportedCount = 0;
+    while (result.current.points.length !== reportedCount) {
+      const endIndex = result.current.points.length;
+      await act(async () => {
+        result.current.handleVisiblePointRangeChange({
+          endIndex,
+          followsLive: true,
+          startIndex: Math.max(endIndex - 53, 0),
+        });
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      reportedCount = endIndex;
+    }
+
+    // Enough for the first DEA value at the first candle in view.
+    expect(reportedCount).toBeGreaterThanOrEqual(53 + 33);
+    // Every request reaches further back, so no closed hours are asked twice.
+    const requestEnds = fetchStock.mock.calls.map(([{ timeTo }]) => timeTo);
+    expect(requestEnds).toEqual(
+      [...new Set(requestEnds)].toSorted((first, second) => second - first),
+    );
+  });
+
+  it.each<[string, ITradingViewNativeSource]>([
+    ['token', buildMarketSource()],
+    ['Perps', buildPerpsSource('BTC')],
+    ['asset', { kind: 'asset', assetId: 'btc' }],
+  ])(
+    'still loads the candles that an older %s page left out before its end',
+    async (_name, source) => {
+      mockHistoryRequestCandleCount = 100;
+      mockFetchHistory
+        .mockResolvedValueOnce(
+          buildMultiPointResponse([
+            { close: 100, timestamp: 1_000_000 },
+            { close: 101, timestamp: 1_003_600 },
+          ]),
+        )
+        .mockResolvedValueOnce(buildResponse(98, 900_000))
+        .mockResolvedValueOnce(buildResponse(99, 950_000));
+      const { result } = renderHook(() =>
+        useTradingViewNativeKLine({ source }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(2));
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: 2,
+          startIndex: 0,
+        }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(3));
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: 3,
+          startIndex: 0,
+        }),
+      );
+
+      await waitFor(() => expect(result.current.points).toHaveLength(4));
+      expect(mockFetchHistory.mock.calls[2][0].timeTo).toBe(999_999);
+    },
+  );
 
   it('loads older history through the Hyperliquid provider path', async () => {
     mockHistoryBatchSize = 2;

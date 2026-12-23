@@ -1,3 +1,4 @@
+// cspell:ignore MACD
 import {
   useCallback,
   useEffect,
@@ -93,6 +94,10 @@ const HISTORY_OLDER_LOAD_MORE_FALLBACK_THRESHOLD = 20;
 const HISTORY_OLDER_LOAD_MORE_FALLBACK_TARGET_POINT_COUNT = Math.ceil(
   TRADING_VIEW_NATIVE_TIME_RANGE_MAX_CANDLE_COUNT / 2,
 );
+// MACD with its default settings (12, 26, 9) has its first DIF value at the
+// 26th candle and its first DEA and histogram value 8 candles later, the 34th.
+// To start with the first visible candle they need 33 candles before it.
+const HISTORY_STOCK_WARMUP_POINT_COUNT = 33;
 const HISTORY_GAP_REQUEST_CANDLE_COUNT = 100;
 const HISTORY_GAP_EMPTY_SCAN_PAGE_COUNT = 4;
 const HISTORY_BOUNDARY_PREFETCH_CACHE_MAX_SIZE = 100;
@@ -442,9 +447,12 @@ function getHistoryPageTimeSpan({
 function getOlderHistoryPreloadPointCount({
   endIndex,
   startIndex,
+  warmupPointCount,
 }: {
   endIndex?: number;
   startIndex: number;
+  /** Candles to have before the view, however few candles are in view. */
+  warmupPointCount: number;
 }) {
   if (!Number.isFinite(startIndex)) {
     return 0;
@@ -465,11 +473,18 @@ function getOlderHistoryPreloadPointCount({
     1,
   );
   const preloadTriggerPointCount = Math.ceil(visiblePointCount / 2);
-  if (loadedPointCountBeforeViewport > preloadTriggerPointCount) {
+  if (
+    loadedPointCountBeforeViewport > preloadTriggerPointCount &&
+    loadedPointCountBeforeViewport >= warmupPointCount
+  ) {
     return 0;
   }
 
-  return Math.max(visiblePointCount - loadedPointCountBeforeViewport, 0);
+  return Math.max(
+    Math.max(visiblePointCount, warmupPointCount) -
+      loadedPointCountBeforeViewport,
+    0,
+  );
 }
 
 function getHistoryBoundaryPrefetchCacheKey(seriesKey: string) {
@@ -3280,11 +3295,8 @@ export function useTradingViewNativeKLine({
         followsLive?: boolean;
         startIndex: number;
       },
-      // 'gap' only looks for a gap in view. 'paging' skips that look and only
-      // loads the next newer or older page.
-      scope: 'all' | 'gap' | 'paging' = 'all',
+      gapOnly = false,
     ) {
-      const gapOnly = scope === 'gap';
       const pagination = historyPaginationRef.current;
       const currentChartData = chartDataRef.current;
       if (
@@ -3332,7 +3344,6 @@ export function useTradingViewNativeKLine({
         return;
       }
       const visibleGap =
-        scope !== 'paging' &&
         endIndex !== undefined &&
         coverageState.seriesKey === seriesKey &&
         coverageState.interval === activeInterval
@@ -3383,7 +3394,7 @@ export function useTradingViewNativeKLine({
                     endIndex: range.lastIndex + 1,
                     followedTimeRange,
                   },
-                  'gap',
+                  true,
                 );
               }
             }
@@ -3445,7 +3456,6 @@ export function useTradingViewNativeKLine({
         const loadHistoryGap = async () => {
           let nextTimeFrom = timeFrom;
           let nextTimeTo = timeTo;
-          let gapHasNoNewCandle = false;
           try {
             for (
               let pageIndex = 0;
@@ -3546,14 +3556,12 @@ export function useTradingViewNativeKLine({
 
               if (loadGapFrom === 'left') {
                 if (nextTimeTo >= gapTimeTo) {
-                  gapHasNoNewCandle = true;
                   return;
                 }
                 nextTimeFrom = nextTimeTo + 1;
                 nextTimeTo = Math.min(gapTimeTo, nextTimeTo + requestTimeSpan);
               } else {
                 if (nextTimeFrom <= gapTimeFrom) {
-                  gapHasNoNewCandle = true;
                   return;
                 }
                 nextTimeTo = nextTimeFrom - 1;
@@ -3563,7 +3571,6 @@ export function useTradingViewNativeKLine({
                 );
               }
               if (nextTimeFrom >= nextTimeTo) {
-                gapHasNoNewCandle = true;
                 return;
               }
             }
@@ -3577,29 +3584,6 @@ export function useTradingViewNativeKLine({
             );
           } finally {
             finishHistoryPage(pagination, abortController);
-            const latestVisibleRange = visiblePointRangeRef.current;
-            if (
-              gapHasNoNewCandle &&
-              !abortController.signal.aborted &&
-              historyPaginationRef.current === pagination &&
-              !pagination.isLoading &&
-              isVisibleRef.current &&
-              latestVisibleRange?.seriesKey === seriesKey &&
-              latestVisibleRange.interval === activeInterval
-            ) {
-              // A gap without candles, such as a market closure, adds nothing
-              // to the chart, so the chart reports no new range. Page on from
-              // here, or older candles wait for the next pan.
-              checkVisibleRange(
-                {
-                  endIndex: latestVisibleRange.endIndex,
-                  followedTimeRange,
-                  followsLive: latestVisibleRange.followsLive,
-                  startIndex: latestVisibleRange.startIndex,
-                },
-                'paging',
-              );
-            }
           }
         };
         void loadHistoryGap();
@@ -3830,6 +3814,8 @@ export function useTradingViewNativeKLine({
       const olderHistoryPreloadPointCount = getOlderHistoryPreloadPointCount({
         endIndex,
         startIndex,
+        warmupPointCount:
+          sourceKind === 'stock' ? HISTORY_STOCK_WARMUP_POINT_COUNT : 0,
       });
       if (!olderHistoryPreloadPointCount) {
         return;
