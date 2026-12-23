@@ -36,6 +36,37 @@ function fixture(t) {
   return { root, write, check: () => checkReleaseSupplyChain(root) };
 }
 
+test('checks the selected EAS patch even when the registry source is valid', (t) => {
+  const f = fixture(t);
+  const patch = 'patch:eas-cli@npm%3A27.2.0#~/.yarn/patches/eas.patch';
+  f.write(
+    '.github/tools/eas-cli/package.json',
+    JSON.stringify({
+      dependencies: { 'eas-cli': '27.2.0' },
+      resolutions: { 'eas-cli@27.2.0': patch },
+    }),
+  );
+  const checkPatch = (selected) => {
+    f.write(
+      '.github/tools/eas-cli/yarn.lock',
+      JSON.stringify({
+        'eas-cli@npm:27.2.0': { version: '27.2.0', checksum: 'source' },
+        [`eas-cli@${patch}`]: selected,
+      }),
+    );
+    return f.check().errors;
+  };
+  assert.deepEqual(checkPatch({ version: '27.2.0', checksum: 'patch' }), []);
+  for (const entry of [
+    undefined,
+    { version: '27.2.0' },
+    { version: '27.2.0', checksum: ' ' },
+    { version: '27.1.0', checksum: 'patch' },
+  ]) {
+    assert.match(checkPatch(entry).join('\n'), /checksummed/u);
+  }
+});
+
 test('accepts immutable references and ignores action-looking run content', (t) => {
   const f = fixture(t);
   f.write(
