@@ -48,7 +48,9 @@ export function useKeyboardOverKeypad(size: IAmountKeypadSize) {
       onStart: (event) => {
         'worklet';
 
-        if (event.height <= 0) return;
+        // On its way out it keeps the height it had. One that shows with none
+        // floats (Android), and covers nothing down here.
+        if (event.progress <= 0) return;
         // One that's up can change height at once (emoji, or iOS showing the
         // amount's number pad on its way out): the footer doesn't jump with it
         fullHeight.value =
@@ -86,10 +88,13 @@ export function useKeyboardOverKeypad(size: IAmountKeypadSize) {
     ],
   }));
   // Shorter than the keys, iPadOS's bar for a hardware keyboard leaves them as
-  // they are. Fully faded, they take no touches and screen readers skip them.
+  // they are. Android's is only a strip, and a whole keyboard there can be
+  // shorter than the keys, as its height is a setting.
+  const minHeight = platformEnv.isNativeAndroid ? keysHeight / 2 : keysHeight;
+  // Fully faded, they take no touches and screen readers skip them
   const keysStyle = useAnimatedStyle(() => ({
     opacity:
-      fullHeight.value > keysHeight
+      fullHeight.value > minHeight
         ? interpolate(progress.value, [0.4, 0.7], [1, 0], Extrapolation.CLAMP)
         : 1,
   }));

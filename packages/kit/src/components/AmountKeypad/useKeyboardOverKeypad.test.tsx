@@ -9,6 +9,7 @@ import {
   useKeyboardHandler,
   usePageFooterSafeAreaBottom,
 } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useKeyboardOverKeypad } from './useKeyboardOverKeypad';
 
@@ -180,6 +181,43 @@ describe('useKeyboardOverKeypad', () => {
     raise(139.5);
     expect(lift()).toBeCloseTo(0);
     expect(opacity()).toBe(1);
+  });
+
+  describe('on Android', () => {
+    beforeEach(() => {
+      Object.assign(platformEnv, { isNativeAndroid: true, isNativeIOS: false });
+    });
+    afterEach(() => {
+      Object.assign(platformEnv, { isNativeAndroid: false, isNativeIOS: true });
+    });
+
+    it('puts a keyboard shorter than the keys in their place too', () => {
+      const { lift, opacity, raise } = setup();
+      raise(210);
+      expect(lift()).toBeCloseTo(0);
+      expect(opacity()).toBe(0);
+    });
+
+    it('brings the keys back once the keyboard floats', () => {
+      const { lift, opacity, raise, send } = setup();
+      raise(335);
+      expect(opacity()).toBe(0);
+      raise(0);
+      expect(lift()).toBeCloseTo(0);
+      expect(opacity()).toBe(1);
+      // Opened again, it still floats
+      send('onStart', { height: 0, progress: 0 });
+      send('onEnd', { height: 0, progress: 0 });
+      raise(0);
+      expect(opacity()).toBe(1);
+    });
+
+    it('keeps the keys with the strip of a hardware keyboard', () => {
+      const { lift, opacity, raise } = setup();
+      raise(56);
+      expect(lift()).toBeCloseTo(0);
+      expect(opacity()).toBe(1);
+    });
   });
 
   it('brings the keys back when iOS shows the keyboard below the screen', () => {
