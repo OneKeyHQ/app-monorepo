@@ -5,9 +5,29 @@ import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
-// Shown in place of the results for bare 32-byte hex, which was not searched
-// because it may be a private key. Only a press on the row checks the text as
-// an address.
+// Says why bare 32-byte hex was not searched. It shows with the lookup row and
+// stays above the accounts that the lookup lists, because opening one of them
+// is the press that sends the text, as an address.
+export function UniversalSearchNotSearchedLine() {
+  const intl = useIntl();
+  return (
+    <SizableText
+      testID="universal-search-not-searched"
+      size="$bodyMd"
+      color="$textSubdued"
+      px="$5"
+      pt="$3"
+      pb="$1"
+    >
+      {intl.formatMessage({
+        id: ETranslations.universal_search_not_searched__desc,
+      })}
+    </SizableText>
+  );
+}
+
+// Shown in place of the results for bare 32-byte hex. Only a press on the row
+// checks the text as an address.
 export function UniversalSearchAddressLookup({
   address,
   isLookingUp,
@@ -20,11 +40,7 @@ export function UniversalSearchAddressLookup({
   const intl = useIntl();
   return (
     <YStack testID="universal-search-address-lookup">
-      <SizableText size="$bodyMd" color="$textSubdued" px="$5" pt="$3" pb="$1">
-        {intl.formatMessage({
-          id: ETranslations.universal_search_not_searched__desc,
-        })}
-      </SizableText>
+      <UniversalSearchNotSearchedLine />
       <ListItem
         testID="universal-search-address-lookup-row"
         renderAvatar={

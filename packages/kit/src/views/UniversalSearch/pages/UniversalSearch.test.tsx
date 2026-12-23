@@ -317,6 +317,7 @@ jest.mock('../components/UniversalSearchAddressLookup', () => ({
       {`look up ${props.address}`}
     </button>
   ),
+  UniversalSearchNotSearchedLine: () => <p>may be a private key</p>,
 }));
 jest.mock('../components/UniversalSearchMarketResults', () => ({
   useUniversalSearchSelectorTokens: () => mockEmptyTokens,
@@ -999,6 +1000,27 @@ describe('look up by address', () => {
       [{ input: HEX, networkId: undefined, isHex64AddressLookup: true }],
     ]);
     expect(mockUniversalSearchQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the line about a private key above the accounts of a press, and only there', async () => {
+    const line = () => screen.queryByText('may be a private key');
+    mockLookUp.mockResolvedValue({ items: [found] });
+    await press();
+    await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
+    expect(
+      line()?.compareDocumentPosition(screen.getByTestId('result-row')),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // The rows of a search for other text come without the line.
+    mockResults = { [EUniversalSearchType.Address]: { items: [found] } };
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), {
+      target: { value: `${HEX.slice(0, -1)}2` },
+    });
+    await waitFor(() =>
+      expect(mockUniversalSearchQuery).toHaveBeenCalledTimes(2),
+    );
+    expect(getResultOrder()).toEqual(['Found']);
+    expect(line()).toBeNull();
   });
 
   it('prints nothing with the text while it is typed and after a press', async () => {

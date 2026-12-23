@@ -116,7 +116,10 @@ import {
   UniversalSearchSettingsItem,
   UniversalSearchV2MarketTokenItem,
 } from '../components/SearchResultItems';
-import { UniversalSearchAddressLookup } from '../components/UniversalSearchAddressLookup';
+import {
+  UniversalSearchAddressLookup,
+  UniversalSearchNotSearchedLine,
+} from '../components/UniversalSearchAddressLookup';
 import {
   UniversalSearchStockTab,
   UniversalSearchTokenTab,
@@ -1097,10 +1100,10 @@ export function UniversalSearch({
   );
 
   // The run whose "Look up by address" row was pressed, and whether its
-  // address check found nothing.
+  // address check has answered, with or without accounts.
   const [addressLookup, setAddressLookup] = useState<{
     run: number;
-    isEmpty?: boolean;
+    isAnswered?: boolean;
   }>();
   const isMountedRef = useIsMounted();
   // Only a press on the row runs this. The text was withheld as a possible
@@ -1129,7 +1132,7 @@ export function UniversalSearch({
           input,
         }),
       );
-      setAddressLookup({ run, isEmpty: true });
+      setAddressLookup({ run, isAnswered: true });
     } catch (error) {
       // The failure is shown here, once, and not for a stale answer. The check
       // runs on the device, so the toast names no network request.
@@ -1700,14 +1703,17 @@ export function UniversalSearch({
 
       case ESearchStatus.done: {
         // Bare 32-byte hex that matched nothing on the device offers a lookup
-        // by address in place of the empty state, until that finds nothing.
+        // by address in place of the empty state, until that has answered.
         const lookupAddress = searchValue.trim();
         const isAddressLookupRun = addressLookup?.run === searchRun;
+        const isLookupAnswered = Boolean(
+          isAddressLookupRun && addressLookup?.isAnswered,
+        );
         const emptyComponent =
           !isTravelMode &&
           effectiveDeferredTypes.includes(EUniversalSearchType.Address) &&
           isHex64KeyFormat(lookupAddress) &&
-          !(isAddressLookupRun && addressLookup?.isEmpty) ? (
+          !isLookupAnswered ? (
             <UniversalSearchAddressLookup
               address={lookupAddress}
               isLookingUp={isAddressLookupRun}
@@ -1795,6 +1801,14 @@ export function UniversalSearch({
               ListFooterComponent={<Stack h="$16" />}
               keyboardShouldPersistTaps="handled"
             />
+          );
+        }
+        if (isLookupAnswered && filterSections.length > 0) {
+          content = (
+            <>
+              <UniversalSearchNotSearchedLine />
+              {content}
+            </>
           );
         }
         return (
