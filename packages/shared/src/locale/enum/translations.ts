@@ -6949,6 +6949,7 @@ export enum ETranslations {
   swap_twap_wrap_token__action = 'swap_twap_wrap_token__action',
   swap_twap_you_receive_est__title = 'swap_twap_you_receive_est__title',
   swap_twap_your_open_orders__title = 'swap_twap_your_open_orders__title',
+  swap_xmr_funds_locked__msg = 'swap_xmr_funds_locked__msg',
   sweep_add_anyway = 'sweep_add_anyway',
   sweep_dust_sweep_conversion_progress = 'sweep_dust_sweep_conversion_progress',
   sweep_dust_sweep_paused = 'sweep_dust_sweep_paused',

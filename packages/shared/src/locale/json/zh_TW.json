@@ -6944,6 +6944,7 @@
   "swap_twap_wrap_token__action": "包裝 {token}",
   "swap_twap_you_receive_est__title": "預計收到",
   "swap_twap_your_open_orders__title": "您的未結 TWAP 訂單",
+  "swap_xmr_funds_locked__msg": "{amount} {symbol} 暫時無法使用。收到的資金和找零約需 20 分鐘解鎖。",
   "sweep_add_anyway": "仍要加入",
   "sweep_dust_sweep_conversion_progress": "正在兌換第 {current}/{total} 筆...",
   "sweep_dust_sweep_paused": "已暫停",

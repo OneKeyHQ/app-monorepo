@@ -6944,6 +6944,7 @@
   "swap_twap_wrap_token__action": "{token} wrappen",
   "swap_twap_you_receive_est__title": "Sie erhalten (geschätzt)",
   "swap_twap_your_open_orders__title": "Ihre offenen TWAP-Aufträge",
+  "swap_xmr_funds_locked__msg": "{amount} {symbol} sind noch nicht verfügbar. Empfangene Beträge und Wechselgeld werden nach etwa 20 Minuten freigegeben.",
   "sweep_add_anyway": "Trotzdem",
   "sweep_dust_sweep_conversion_progress": "{current} von {total} werden konvertiert...",
   "sweep_dust_sweep_paused": "Pausiert",

@@ -6944,6 +6944,7 @@
   "swap_twap_wrap_token__action": "{token} র‍্যাপ করুন",
   "swap_twap_you_receive_est__title": "আপনি পাবেন (আনুমানিক)",
   "swap_twap_your_open_orders__title": "আপনার খোলা TWAP অর্ডার",
+  "swap_xmr_funds_locked__msg": "{amount} {symbol} এখনও খরচ করা যাবে না। প্রাপ্ত অর্থ এবং ফেরত আসা খুচরা অর্থ প্রায় ২০ মিনিট পরে ব্যবহার করা যাবে।",
   "sweep_add_anyway": "তবু যোগ করুন",
   "sweep_dust_sweep_conversion_progress": "{total}-এর মধ্যে {current} রূপান্তর হচ্ছে...",
   "sweep_dust_sweep_paused": "বিরত",

@@ -6944,6 +6944,7 @@
   "swap_twap_wrap_token__action": "Обгорнути {token}",
   "swap_twap_you_receive_est__title": "Ви отримуєте (орієнтовно)",
   "swap_twap_your_open_orders__title": "Ваші відкриті TWAP-ордери",
+  "swap_xmr_funds_locked__msg": "Поки що ви не можете витратити {amount} {symbol}. Отримані кошти та решта стають доступними приблизно через 20 хвилин.",
   "sweep_add_anyway": "Усе одно додати",
   "sweep_dust_sweep_conversion_progress": "Конвертуємо {current} з {total}...",
   "sweep_dust_sweep_paused": "Призупинено",

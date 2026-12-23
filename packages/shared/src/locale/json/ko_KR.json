@@ -6944,6 +6944,7 @@
   "swap_twap_wrap_token__action": "{token} 래핑",
   "swap_twap_you_receive_est__title": "예상 수령",
   "swap_twap_your_open_orders__title": "미체결 TWAP 주문",
+  "swap_xmr_funds_locked__msg": "아직 {amount} {symbol}을(를) 사용할 수 없습니다. 받은 자금과 거스름돈은 약 20분 후에 사용할 수 있습니다.",
   "sweep_add_anyway": "그래도 추가",
   "sweep_dust_sweep_conversion_progress": "{total}개 중 {current}개 전환 중...",
   "sweep_dust_sweep_paused": "일시 중지",

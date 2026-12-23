@@ -6944,6 +6944,7 @@
   "swap_twap_wrap_token__action": "{token} をラップ",
   "swap_twap_you_receive_est__title": "受取額（概算）",
   "swap_twap_your_open_orders__title": "オープン中のTWAP注文",
+  "swap_xmr_funds_locked__msg": "{amount} {symbol} はまだ使用できません。受け取った資金とお釣りは約20分後に使用できます。",
   "sweep_add_anyway": "そのまま追加",
   "sweep_dust_sweep_conversion_progress": "{total}件中{current}件を変換中...",
   "sweep_dust_sweep_paused": "一時停止中",

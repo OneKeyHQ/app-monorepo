@@ -6944,6 +6944,7 @@
   "swap_twap_wrap_token__action": "Gói {token}",
   "swap_twap_you_receive_est__title": "Bạn nhận được (ước tính)",
   "swap_twap_your_open_orders__title": "Lệnh TWAP đang mở của bạn",
+  "swap_xmr_funds_locked__msg": "Bạn chưa thể sử dụng {amount} {symbol}. Số tiền nhận được và tiền thừa sẽ được mở khóa sau khoảng 20 phút.",
   "sweep_add_anyway": "Vẫn thêm",
   "sweep_dust_sweep_conversion_progress": "Đang chuyển đổi {current}/{total}...",
   "sweep_dust_sweep_paused": "Đã tạm dừng",

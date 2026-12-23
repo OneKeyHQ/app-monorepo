@@ -6944,6 +6944,7 @@
   "swap_twap_wrap_token__action": "Avvolgi {token}",
   "swap_twap_you_receive_est__title": "Ricevi (stima)",
   "swap_twap_your_open_orders__title": "I tuoi ordini TWAP aperti",
+  "swap_xmr_funds_locked__msg": "Non puoi ancora spendere {amount} {symbol}. I fondi ricevuti e il resto si sbloccano dopo circa 20 minuti.",
   "sweep_add_anyway": "Aggiungi comunque",
   "sweep_dust_sweep_conversion_progress": "Conversione di {current} su {total}...",
   "sweep_dust_sweep_paused": "In pausa",

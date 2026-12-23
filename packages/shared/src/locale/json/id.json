@@ -6944,6 +6944,7 @@
   "swap_twap_wrap_token__action": "Wrap {token}",
   "swap_twap_you_receive_est__title": "Anda menerima (est.)",
   "swap_twap_your_open_orders__title": "Pesanan TWAP terbuka Anda",
+  "swap_xmr_funds_locked__msg": "{amount} {symbol} belum bisa digunakan. Dana yang diterima dan uang kembalian akan tersedia dalam sekitar 20 menit.",
   "sweep_add_anyway": "Tetap tambah",
   "sweep_dust_sweep_conversion_progress": "Mengonversi {current} dari {total}...",
   "sweep_dust_sweep_paused": "Dijeda",
