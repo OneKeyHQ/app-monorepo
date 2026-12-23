@@ -38,9 +38,12 @@ import {
   useRouteIsFocused,
 } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
+  createTokenDetailStore,
+  tokenDetailPreviewAtom,
   useTokenDetailActions,
   useTokenDetailPreviewAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { jotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore';
 import {
   EJotaiContextStoreNames,
   useMarketDetailChartDisplayModePersistAtom,
@@ -136,6 +139,20 @@ function normalizeRouteBooleanParam(
   return value ?? defaultValue;
 }
 
+// Lists and the token selector leave a preview here for the page they open.
+function getOpenerStore() {
+  return jotaiContextStore.getStore({
+    storeName: EJotaiContextStoreNames.marketWatchListV2,
+  });
+}
+
+function getOpenerPreview(tokenAddress?: string, networkId?: string) {
+  const preview = getOpenerStore()?.get(tokenDetailPreviewAtom());
+  return preview?.address === tokenAddress && preview?.networkId === networkId
+    ? preview
+    : undefined;
+}
+
 function LegacyTokenPreviewInitializer({
   active,
   preview,
@@ -167,10 +184,20 @@ function LegacyTokenPreviewInitializer({
       // for the same variant. The action clears only when the identity changes.
       tokenDetailActions.current.prepareStockTokenDetail(stockTarget);
     } else if (retainedTokenTarget || preview) {
+      const openerPreview = platformEnv.isNative
+        ? getOpenerPreview(
+            retainedTokenTarget?.tokenAddress,
+            retainedTokenTarget?.networkId,
+          )
+        : undefined;
       tokenDetailActions.current.prepareTokenDetailPreview(
-        preview,
+        preview ?? openerPreview,
         retainedTokenTarget,
       );
+      if (openerPreview) {
+        // Taken once, so a later visit never starts from these old figures.
+        getOpenerStore()?.set(tokenDetailPreviewAtom(), undefined);
+      }
     } else if (!platformEnv.isNative) {
       tokenDetailActions.current.clearTokenDetail();
     }
@@ -179,8 +206,12 @@ function LegacyTokenPreviewInitializer({
   return null;
 }
 
-function MarketCurrentTokenLiveDataSync(target: IMarketWidgetQuoteTarget) {
-  useSyncMarketCurrentTokenLiveData();
+function MarketCurrentTokenLiveDataSync({
+  isPageInFront,
+  ...target
+}: IMarketWidgetQuoteTarget & { isPageInFront: boolean }) {
+  // One slot for all pages: only the page in front of the others writes it.
+  useSyncMarketCurrentTokenLiveData(!platformEnv.isNative || isPageInFront);
   useSyncMarketWidgetQuote(target);
   return null;
 }
@@ -574,6 +605,7 @@ function MarketDetail({
       {isMarketAssetResolving ? null : (
         <MarketCurrentTokenLiveDataSync
           active={shouldOwnSharedMarketDetailState}
+          isPageInFront={isRouteFocused || shouldKeepEmbeddedSwapMounted}
           marketWidgetToken={
             'marketWidgetToken' in params ? params.marketWidgetToken : undefined
           }
@@ -745,6 +777,15 @@ function MarketDetailV2Content({
     ? networkUtils.getNetworkIdFromShortCode({ shortCode: initialNetwork }) ||
       initialNetwork
     : undefined;
+  // Native keeps every token page of a stack mounted and refreshing. Each has
+  // its own detail and request, so none can drop or replace another's.
+  const [detailStore] = useState(() =>
+    platformEnv.isNative
+      ? createTokenDetailStore(
+          getOpenerPreview(initialTokenAddress, initialNetworkId),
+        )
+      : undefined,
+  );
   const media = useMedia();
   const { setChartFullscreen: setTwoColumnChartFullscreen } =
     useMarketTwoColumn();
@@ -871,6 +912,7 @@ function MarketDetailV2Content({
       >
         <MarketWatchListProviderMirrorV2
           storeName={EJotaiContextStoreNames.marketWatchListV2}
+          detailStore={detailStore}
         >
           <StockDetailProvider
             stockId={stockId}

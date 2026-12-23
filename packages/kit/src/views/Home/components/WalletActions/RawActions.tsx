@@ -266,7 +266,7 @@ function ActionMore({
   // Lets the menu use an edge sheet in the mobile app.
   sheetOptions?: Pick<
     IActionListProps,
-    'nativeSheetVariant' | 'nativePresentation'
+    'nativeSheetVariant' | 'nativePresentation' | 'showHeader'
   >;
   // Called once each time the menu opens.
   onOpen?: () => void;

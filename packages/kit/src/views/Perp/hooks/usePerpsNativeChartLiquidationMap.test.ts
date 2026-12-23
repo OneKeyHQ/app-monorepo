@@ -323,10 +323,15 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     { status: 'noMarket', coin: 'BTC', snapshot: SNAPSHOT },
     { ...READY, map: { ...MAP, groups: {} } },
   ])('says a read without a map has no data ($status)', (live) => {
-    mockSettings = { layout: 'rail', side: 'left', whatIf: true };
+    mockSettings = { whatIf: true };
     mockLive = { status: 'loading', coin: 'BTC' };
     const { result, rerender } = renderMap(BTC);
     expect(result.current.chartComponents).toEqual([]);
+    // The strip of a rail is there before the map, so the candles do not move.
+    mockSettings = { layout: 'rail', side: 'left', whatIf: true };
+    rerender(BTC);
+    const strip = { emptyNote: undefined, groups: [], layout: 'rail' };
+    expect(result.current.chartComponents).toMatchObject([{ props: strip }]);
 
     mockLive = live;
     rerender(BTC);
@@ -334,13 +339,13 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(findMap(result.current.chartComponents)?.props).toMatchObject({
       emptyNote: { color: '#777', text: 'No liquidation data available' },
       groups: [],
-      layout: 'rail',
+      layout: live.status === 'noMarket' ? undefined : 'rail',
       side: 'left',
     });
 
     // Another market waits for an answer of its own.
     rerender(ETH);
-    expect(result.current.chartComponents).toEqual([]);
+    expect(result.current.chartComponents).toMatchObject([{ props: strip }]);
     mockShowLiquidationMap = false;
     rerender(BTC);
     expect(result.current.chartComponents).toEqual([]);
@@ -539,20 +544,17 @@ describe('usePerpsNativeChartLiquidationMap', () => {
 
   it('keeps the what-if label off a rail on the plot', () => {
     mockLive = READY;
-    const getInsets = (settings: typeof mockSettings) => {
+    const getEndInset = (settings: typeof mockSettings) => {
       mockSettings = { ...settings, whatIf: true };
       const { result } = renderMap(BTC);
       reportPrice(result, 60_000);
       const label = findWhatIfLine(result.current.chartComponents)?.props.label;
-      return [label?.inset, label?.withoutPriceAxis?.endInset];
+      return label?.withoutPriceAxis?.endInset;
     };
-    expect(getInsets({ layout: 'rail', side: 'left' })).toEqual([64, 0]);
+    expect(getEndInset({ layout: 'rail', side: 'left' })).toBe(0);
     // Beside the price axis, and on the plot where the axis is hidden.
-    expect(getInsets({ layout: 'rail', side: 'right' })).toEqual([
-      undefined,
-      64,
-    ]);
-    expect(getInsets({ layout: 'dock', side: 'left' })).toEqual([undefined, 0]);
+    expect(getEndInset({ layout: 'rail', side: 'right' })).toBe(64);
+    expect(getEndInset({ layout: 'dock', side: 'left' })).toBe(0);
   });
 
   const whatIfTitle = (result: IRenderedMap) =>

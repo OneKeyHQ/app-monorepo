@@ -436,8 +436,9 @@ function MobileMarketNativeWatchlistImpl({
   useRefreshWatchListV2OnEvents(actions);
 
   useEffect(() => {
+    if (!watchlistState.isMounted) return;
     void backgroundApiProxy.serviceMarketV2.reconcilePerpsFavorites();
-  }, []);
+  }, [watchlistState.isMounted]);
 
   const watchlist = useMemo(
     () => watchlistState.data || [],

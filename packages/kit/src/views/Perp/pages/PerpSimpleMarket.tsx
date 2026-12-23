@@ -170,16 +170,16 @@ function SimpleMarketPositionStatus({
 
   return (
     <XStack testID="perps-simple-position-status" alignItems="center" gap="$2">
-      <SizableText
-        size="$bodyMd"
-        color="$textSubdued"
-        numberOfLines={1}
-        flexShrink={0}
-      >
-        {intl.formatMessage({ id: ETranslations.label_position })}
-      </SizableText>
-      <XStack alignItems="center" gap="$1" flexShrink={1} minWidth={0}>
-        <SimpleSideLabel positionSize={position.szi} />
+      <XStack alignItems="center" gap="$1.5" flexShrink={1} minWidth={0}>
+        <SizableText
+          size="$bodyMd"
+          color="$textSubdued"
+          numberOfLines={1}
+          flexShrink={0}
+        >
+          {intl.formatMessage({ id: ETranslations.label_position })}
+        </SizableText>
+        <SimpleSideLabel positionSize={position.szi} badge />
         <SizableText
           size="$bodyMdMedium"
           fontVariant={['tabular-nums']}

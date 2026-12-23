@@ -35,6 +35,7 @@ export const desktopApiPublicMethods: Readonly<
     'getPerfMemoryUsage',
     'getSystemInfo',
     'installOneKeyUdevRules',
+    'isFirstLaunch',
     'openAppStoreSubscriptions',
     'openLoggerFile',
     'openPreferences',

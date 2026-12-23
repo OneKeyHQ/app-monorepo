@@ -1,6 +1,11 @@
 import type { ISwapSelectedTokenBalanceMeta } from '@onekeyhq/kit/src/states/jotai/contexts/swap/atoms';
+import { isSwapOrBridgeQuoteType } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
 import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
+import type {
+  ESwapTabSwitchType,
+  ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
 
 import { getTokenIdentityKey } from '../hooks/swapStockChannelUtils';
 
@@ -135,4 +140,27 @@ export function resolveVerifiedSwapBalance({
     return undefined;
   }
   return balance;
+}
+
+// A balance is a raw amount times the token's multiplier. Only Wallet knows a
+// SOL/TON contract token's multiplier, and the Swap token list may send that
+// token's balance already scaled, so until the token carries a multiplier its
+// display balance is unknown: the balance row shows no number and Max/stages
+// have nothing to fill. Wallet's answer sets the multiplier and raw balance
+// together, which is why a number on screen never has to be replaced later.
+export function isSwapBalanceScaleUnknown(
+  token:
+    | Pick<
+        ISwapToken,
+        'networkId' | 'contractAddress' | 'isNative' | 'balanceMultiplier'
+      >
+    | undefined,
+  swapType: ESwapTabSwitchType,
+): boolean {
+  return Boolean(
+    token &&
+    !token.isNative &&
+    isSwapOrBridgeQuoteType(swapType) &&
+    tokenRebaseUtils.needsBalanceMultiplierLookup(token),
+  );
 }

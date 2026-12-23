@@ -128,6 +128,7 @@ export type IModalSwapParamList = {
     orderId: string;
     orderItem?: ISwapTwapLocalOrder;
     initialFunding?: ISwapTwapOrderFunding;
+    onViewHistory?: () => void;
     analyticsSource?: 'desktop' | 'native' | 'historyDialog';
     storeName: EJotaiContextStoreNames;
     onTradeAgain?: (order: ISwapTwapLocalOrder) => void;

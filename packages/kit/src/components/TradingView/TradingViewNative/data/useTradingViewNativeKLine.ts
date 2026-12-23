@@ -1,3 +1,4 @@
+// cspell:ignore MACD
 import {
   useCallback,
   useEffect,
@@ -93,6 +94,10 @@ const HISTORY_OLDER_LOAD_MORE_FALLBACK_THRESHOLD = 20;
 const HISTORY_OLDER_LOAD_MORE_FALLBACK_TARGET_POINT_COUNT = Math.ceil(
   TRADING_VIEW_NATIVE_TIME_RANGE_MAX_CANDLE_COUNT / 2,
 );
+// MACD with its default settings (12, 26, 9) has its first DIF value at the
+// 26th candle and its first DEA and histogram value 8 candles later, the 34th.
+// To start with the first visible candle they need 33 candles before it.
+const HISTORY_STOCK_WARMUP_POINT_COUNT = 33;
 const HISTORY_GAP_REQUEST_CANDLE_COUNT = 100;
 const HISTORY_GAP_EMPTY_SCAN_PAGE_COUNT = 4;
 const HISTORY_BOUNDARY_PREFETCH_CACHE_MAX_SIZE = 100;
@@ -442,9 +447,12 @@ function getHistoryPageTimeSpan({
 function getOlderHistoryPreloadPointCount({
   endIndex,
   startIndex,
+  warmupPointCount,
 }: {
   endIndex?: number;
   startIndex: number;
+  /** Candles to have before the view, however few candles are in view. */
+  warmupPointCount: number;
 }) {
   if (!Number.isFinite(startIndex)) {
     return 0;
@@ -465,11 +473,18 @@ function getOlderHistoryPreloadPointCount({
     1,
   );
   const preloadTriggerPointCount = Math.ceil(visiblePointCount / 2);
-  if (loadedPointCountBeforeViewport > preloadTriggerPointCount) {
+  if (
+    loadedPointCountBeforeViewport > preloadTriggerPointCount &&
+    loadedPointCountBeforeViewport >= warmupPointCount
+  ) {
     return 0;
   }
 
-  return Math.max(visiblePointCount - loadedPointCountBeforeViewport, 0);
+  return Math.max(
+    Math.max(visiblePointCount, warmupPointCount) -
+      loadedPointCountBeforeViewport,
+    0,
+  );
 }
 
 function getHistoryBoundaryPrefetchCacheKey(seriesKey: string) {
@@ -3799,6 +3814,8 @@ export function useTradingViewNativeKLine({
       const olderHistoryPreloadPointCount = getOlderHistoryPreloadPointCount({
         endIndex,
         startIndex,
+        warmupPointCount:
+          sourceKind === 'stock' ? HISTORY_STOCK_WARMUP_POINT_COUNT : 0,
       });
       if (!olderHistoryPreloadPointCount) {
         return;
@@ -3983,7 +4000,14 @@ export function useTradingViewNativeKLine({
             interval: activeInterval,
             intervalSeconds: interval.seconds,
             seriesKey,
-            to: olderPoints[olderPoints.length - 1]?.t,
+            // The stock provider only moves to an earlier window after an
+            // empty one, so every window from this page up to the end of the
+            // request was asked. The closed market after the page's last
+            // candle is no gap to request again.
+            to:
+              sourceKind === 'stock'
+                ? timeTo
+                : olderPoints[olderPoints.length - 1]?.t,
           });
           pagination.earliestTimestamp =
             paginationCursorTimestamp ?? olderPoints[0].t;

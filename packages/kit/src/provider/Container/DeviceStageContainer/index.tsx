@@ -119,12 +119,34 @@ function DeviceStageContainerCmp() {
   const step: IDeviceStageStep = (stage?.step as IDeviceStageStep) ?? 'off';
   const deviceProgress = stage?.payload?.deviceProgress;
   // File writes carry byte counts; address scans only report a percentage.
-  const transferProgress =
+  let transferProgress =
     !stage?.vendor &&
     typeof deviceProgress?.totalBytes === 'number' &&
     deviceProgress.totalBytes > 0
       ? deviceProgress.progress
       : undefined;
+  // BLE retries restart the file at zero. Keep the bar still until they catch up.
+  const burstId =
+    platformEnv.isNative && stage?.deviceType === 'pro2'
+      ? stage.burstId
+      : undefined;
+  const lastTransfer = useRef({ burstId, progress: 0 });
+  if (
+    burstId !== undefined &&
+    lastTransfer.current.burstId === burstId &&
+    deviceProgress?.retryCount &&
+    transferProgress !== undefined
+  ) {
+    transferProgress = Math.max(
+      transferProgress,
+      lastTransfer.current.progress,
+    );
+  }
+  useLayoutEffect(() => {
+    if (burstId !== undefined && transferProgress !== undefined) {
+      lastTransfer.current = { burstId, progress: transferProgress };
+    }
+  }, [burstId, transferProgress]);
   const isPro2NeoPassphraseCreation =
     stage?.passphraseMode === 'create' &&
     isProtocolV2ProductType(stage?.deviceType);
