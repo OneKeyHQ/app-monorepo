@@ -138,6 +138,30 @@ describe('resolveStockShareTitleQuote', () => {
     expect(Number(quote?.latest?.priceChangePercent)).toBeCloseTo(-4.55, 2);
   });
 
+  it('keeps a daily close newer than a pre-market quote left from the day before', () => {
+    // The quote stopped in Monday's pre-market, so its previous close is
+    // Friday's. Monday's close in the daily feed is newer than the quote.
+    const quote = resolveStockShareTitleQuote({
+      ...base,
+      stockDetail: {
+        price: '140',
+        previousClose: '141.22',
+        priceChange24hValue: '-1.22',
+        priceChange24hPercent: '-0.8639',
+        priceUpdatedAt: '2026-12-21T12:53:01.000Z',
+      },
+      currentSession: 'preMarket',
+      nowSeconds: seconds('2026-12-22T12:53:30Z'),
+      tradePoints: [],
+    });
+    expect(quote?.main).toMatchObject({
+      price: '141.44',
+      priceChangeValue: '0.22',
+      time: seconds('2026-12-21T21:00:00Z'),
+    });
+    expect(quote?.latest).toBeUndefined();
+  });
+
   it('keeps the daily close when a resting quote still reports the close before', () => {
     // No pre-market trade yet: the quote rests at the last close and its
     // previous close is the day before, which is no sign of a late feed.

@@ -323,9 +323,13 @@ export function resolveStockShareTitleQuote({
   const newestClose = lastValidPoint(dailyPoints, isPastClose);
   const scheduledClose = getScheduledClose(sessionWindows, nowSeconds);
   const isPreMarket = currentSession === 'preMarket';
+  // Traded in pre-market after the feed's newest close. An older quote says
+  // nothing about that close: its previous close is from the day before it.
   const isPreMarketQuote =
     isPreMarket &&
     quote.time !== undefined &&
+    newestClose !== undefined &&
+    quote.time > newestClose.time &&
     getQuoteSession(quote.time, sessionWindows) === 'preMarket';
   const lastClose =
     newestClose &&
