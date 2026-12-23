@@ -28,6 +28,7 @@ import {
   resolveStockSimpleChartRequestScope,
   resolveStockSimpleChartSessionEnd,
   resolveStockSimpleChartTrend,
+  shouldEndStockSimpleChartOnLatestTrade,
   shouldMergeStockSimpleChartLivePrice,
   shouldStoreStockSimpleChartSeries,
 } from './stockSimpleChartData';
@@ -1957,5 +1958,59 @@ describe('buildStockSimpleChartScopeKey', () => {
     expect(
       buildStockSimpleChartScopeKey({ ...baseScope, coinGeckoId: 'bitcoin' }),
     ).not.toBe(key);
+  });
+});
+
+describe('shouldEndStockSimpleChartOnLatestTrade', () => {
+  const points: [number, number][] = [
+    [1000, 141],
+    [2000, 141.44],
+  ];
+
+  it('carries a range on to a newer overnight trade', () => {
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        marketSession: 'OVERNIGHT',
+        points,
+        range: '1W',
+        tradedAt: 30_000,
+      }),
+    ).toBe(true);
+    expect(
+      resolveStockSimpleChartDisplayPoints({
+        livePrice: '136.64',
+        nowSeconds: 30_000,
+        points,
+      }).at(-1),
+    ).toEqual([30_000, 136.64]);
+  });
+
+  it('keeps a session that is over on its own last bucket', () => {
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        marketSession: 'OVERNIGHT',
+        points,
+        range: '1D',
+        session: 'postMarket',
+        tradedAt: 30_000,
+      }),
+    ).toBe(false);
+  });
+
+  it('drops a trade the line has clearly outrun, but not for a daily bucket stamped ahead', () => {
+    const args = { marketSession: 'PRE_MARKET', points, tradedAt: 1600 };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, range: '1D' }),
+    ).toBe(false);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, range: '1Y' }),
+    ).toBe(true);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        range: '1Y',
+        tradedAt: undefined,
+      }),
+    ).toBe(false);
   });
 });

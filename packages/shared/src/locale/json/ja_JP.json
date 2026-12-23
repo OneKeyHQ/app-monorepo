@@ -3638,6 +3638,7 @@
   "market_status.overnight": "オーバーナイト",
   "market_status.post_market": "ポストマーケット",
   "market_status.pre_market": "プレマーケット",
+  "market_stock_closed_at__desc": "終値 {time}",
   "market_swap_it__action": "スワップする",
   "market_trading_hours_all_hours__title": "すべての取引時間",
   "market_trading_hours_closed__desc": "週末および米国市場の祝日は休場",

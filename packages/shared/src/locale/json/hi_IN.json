@@ -3638,6 +3638,7 @@
   "market_status.overnight": "रात भर",
   "market_status.post_market": "पोस्ट-मार्केट",
   "market_status.pre_market": "प्री-मार्केट",
+  "market_stock_closed_at__desc": "क्लोज़ {time}",
   "market_swap_it__action": "स्वैप करें",
   "market_trading_hours_all_hours__title": "सभी ट्रेडिंग घंटे",
   "market_trading_hours_closed__desc": "सप्ताहांत और अमेरिकी बाजार की छुट्टियों पर बंद।",

@@ -3643,6 +3643,7 @@ export enum ETranslations {
   market_status_overnight = 'market_status.overnight',
   market_status_post_market = 'market_status.post_market',
   market_status_pre_market = 'market_status.pre_market',
+  market_stock_closed_at__desc = 'market_stock_closed_at__desc',
   market_swap_it__action = 'market_swap_it__action',
   market_trading_hours_all_hours__title = 'market_trading_hours_all_hours__title',
   market_trading_hours_closed__desc = 'market_trading_hours_closed__desc',

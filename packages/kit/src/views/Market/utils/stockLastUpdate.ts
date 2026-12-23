@@ -36,3 +36,20 @@ export function formatStockLastUpdateTime(value?: string): string | undefined {
   const dateTime = formatDate(date, { hideYear: true, hideSeconds: true });
   return `${dateTime} ${formatUtcOffsetLabel(date)}`;
 }
+
+/**
+ * A share trade's or close's time on the viewer's clock. A price that is still
+ * moving is from today, so it leaves the date out.
+ */
+export function formatStockTradeTime(
+  seconds: number,
+  { hideDate, hideTimeZone }: { hideDate?: boolean; hideTimeZone?: boolean },
+): string {
+  const date = new Date(seconds * 1000);
+  const dateTime = formatDate(date, {
+    hideYear: true,
+    hideSeconds: true,
+    onlyTime: hideDate,
+  });
+  return hideTimeZone ? dateTime : `${dateTime} ${formatUtcOffsetLabel(date)}`;
+}

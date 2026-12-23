@@ -3638,6 +3638,7 @@
   "market_status.overnight": "오버나이트",
   "market_status.post_market": "포스트마켓",
   "market_status.pre_market": "프리마켓",
+  "market_stock_closed_at__desc": "종가 {time}",
   "market_swap_it__action": "스왑하기",
   "market_trading_hours_all_hours__title": "전체 거래 시간",
   "market_trading_hours_closed__desc": "주말 및 미국 시장 휴일에는 휴장",

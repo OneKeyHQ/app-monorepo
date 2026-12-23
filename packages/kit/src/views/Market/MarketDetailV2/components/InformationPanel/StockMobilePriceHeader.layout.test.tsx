@@ -11,8 +11,13 @@ import type {
 
 import { StockMobilePriceHeader } from './StockMobilePriceHeader';
 
+import type { IStockShareTitleQuote } from '../../utils/stockShareTitleQuote';
+
 jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+  useIntl: () => ({
+    formatMessage: ({ id }: { id: string }, values?: { time?: string }) =>
+      values?.time ? `${id} ${values.time}` : id,
+  }),
 }));
 jest.mock('@onekeyhq/components', () => {
   const Frame = ({
@@ -45,6 +50,9 @@ jest.mock(
 jest.mock('../../../components/PerpsBadges', () => ({
   StockMarketStatusBadge: ({ stock }: { stock?: IMarketStockInfo }) =>
     stock ? <span>Market closed</span> : null,
+  StockSessionLabel: ({ session }: { session: string }) => (
+    <span>{session}</span>
+  ),
 }));
 let mockStockDetail: Partial<IMarketStockPublicDetail> | undefined;
 let mockStockId = 'AAPL';
@@ -56,6 +64,10 @@ jest.mock('../../hooks/StockDetailContext', () => ({
     stockPreview: mockPreview,
     stockDetail: mockStockDetail,
   }),
+}));
+let mockTitleQuote: IStockShareTitleQuote | undefined;
+jest.mock('../../hooks/StockShareTitleQuoteContext', () => ({
+  useStockShareTitleQuote: () => mockTitleQuote,
 }));
 let mockPriceSourceReady = true;
 jest.mock('../../hooks/useStockPriceSource', () => ({
@@ -81,6 +93,7 @@ jest.mock('../../hooks/useTokenDetail', () => ({
 
 beforeEach(() => {
   mockPreview = undefined;
+  mockTitleQuote = undefined;
   mockPriceMode = 'token';
   mockStockDetail = undefined;
   mockStockId = 'AAPL';
@@ -193,3 +206,101 @@ it.each([undefined, '2030-01-01T00:00:00Z'])(
     expect(screen.getByText('200')).toBeTruthy();
   },
 );
+
+const SPLIT_QUOTE: IStockShareTitleQuote = {
+  main: {
+    price: '141.44',
+    priceChangeValue: '0.22',
+    priceChangePercent: '0.16',
+    time: Date.parse('2026-12-21T21:00:00Z') / 1000,
+  },
+  latest: {
+    price: '136.64',
+    priceChangeValue: '-4.8',
+    priceChangePercent: '-3.39',
+    session: 'overnight',
+    time: Date.parse('2026-12-22T06:52:00Z') / 1000,
+    isCurrent: true,
+  },
+  isRegular: false,
+  isClosed: false,
+  isHalted: false,
+  isLatestPending: false,
+};
+
+it('shows the last close and the newest trade of a share outside regular hours', () => {
+  mockPriceMode = 'share';
+  mockStockDetail = { price: '141.44', marketStatus: { isOpen: true } };
+  mockTitleQuote = SPLIT_QUOTE;
+  const { rerender } = render(<StockMobilePriceHeader />);
+  expect(screen.getByTestId('stock-share-main-price').textContent).toBe(
+    '141.44',
+  );
+  const row = screen.getByTestId('stock-share-latest-row');
+  expect(row.textContent).toContain('136.64');
+  expect(row.textContent).toContain('-4.8');
+  // Both times are the viewer's own, so neither spells out the offset.
+  expect(screen.getByTestId('stock-share-closed-at').textContent).toMatch(
+    /\d{2}\/\d{2} \d{2}:\d{2}$/,
+  );
+  expect(screen.getByTestId('stock-share-latest-time').textContent).toMatch(
+    /^\d{2}:\d{2}$/,
+  );
+  expect(screen.queryByTestId('stock-mobile-price-change-label')).toBeNull();
+
+  // A settled trade is named by its own session and dated.
+  const settled = {
+    ...SPLIT_QUOTE.latest!,
+    session: 'postMarket' as const,
+    isCurrent: false,
+  };
+  mockTitleQuote = { ...SPLIT_QUOTE, latest: settled };
+  rerender(<StockMobilePriceHeader />);
+  expect(screen.getByTestId('stock-share-latest-row').textContent).toContain(
+    'postMarket',
+  );
+  expect(
+    screen.getByTestId('stock-share-latest-time').textContent?.length,
+  ).toBeGreaterThan(5);
+
+  // A halt takes the session's place on the same line.
+  mockTitleQuote = { ...SPLIT_QUOTE, latest: settled, isHalted: true };
+  rerender(<StockMobilePriceHeader />);
+  const haltedRow = screen.getByTestId('stock-share-latest-row').textContent;
+  expect(haltedRow).toContain('Market closed');
+  expect(haltedRow).not.toContain('postMarket');
+  expect(screen.getAllByText('Market closed')).toHaveLength(1);
+});
+
+it('shows only the last close of a share while the market is closed', () => {
+  mockPriceMode = 'share';
+  mockStockDetail = { price: '141.44', marketStatus: { isOpen: false } };
+  mockTitleQuote = { ...SPLIT_QUOTE, isClosed: true };
+  render(<StockMobilePriceHeader />);
+  expect(screen.getByTestId('stock-share-main-price').textContent).toBe(
+    '141.44',
+  );
+  expect(screen.queryByTestId('stock-share-latest-row')).toBeNull();
+  expect(screen.getByText('Market closed')).toBeTruthy();
+});
+
+it('holds the line of the newest trade while it loads', () => {
+  mockPriceMode = 'share';
+  mockStockDetail = { price: '141.44', marketStatus: { isOpen: true } };
+  mockTitleQuote = {
+    ...SPLIT_QUOTE,
+    latest: undefined,
+    isLatestPending: true,
+  };
+  render(<StockMobilePriceHeader />);
+  expect(screen.getByTestId('stock-share-latest-row-pending')).toBeTruthy();
+  expect(screen.queryByText('Market closed')).toBeNull();
+});
+
+it('keeps the token price title when a share quote is also available', () => {
+  mockLoaded = true;
+  mockTitleQuote = SPLIT_QUOTE;
+  render(<StockMobilePriceHeader />);
+  expect(screen.getByText('100')).toBeTruthy();
+  expect(screen.queryByTestId('stock-share-latest-row')).toBeNull();
+});

@@ -3638,6 +3638,7 @@
   "market_status.overnight": "Durante a noite",
   "market_status.post_market": "Pós-mercado",
   "market_status.pre_market": "Pré-mercado",
+  "market_stock_closed_at__desc": "No fecho {time}",
   "market_swap_it__action": "Trocar",
   "market_trading_hours_all_hours__title": "Todos os horários",
   "market_trading_hours_closed__desc": "Fechado aos fins de semana e feriados do mercado dos EUA.",

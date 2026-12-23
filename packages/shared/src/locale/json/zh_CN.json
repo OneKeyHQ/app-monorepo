@@ -3638,6 +3638,7 @@
   "market_status.overnight": "隔夜",
   "market_status.post_market": "盘后",
   "market_status.pre_market": "盘前",
+  "market_stock_closed_at__desc": "于 {time} 收盘",
   "market_swap_it__action": "去兑换",
   "market_trading_hours_all_hours__title": "全部交易时段",
   "market_trading_hours_closed__desc": "周末及美国市场假期休市",

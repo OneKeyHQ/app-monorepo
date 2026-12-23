@@ -58,6 +58,7 @@ import {
   parseStockAnalystRatingCounts,
 } from '../components/StockAnalystGauge';
 import { StockFinancials } from '../components/StockFinancials/StockFinancials';
+import { StockShareTitleDesktop } from '../components/StockShareTitle/StockShareTitle';
 import {
   StockSimpleChart,
   StockSimpleChartTimeRangeSelect,
@@ -72,6 +73,7 @@ import {
   useMarketSimpleChartRangePriceChange,
 } from '../hooks/MarketSimpleChartRangeChangeContext';
 import { useStockDetail } from '../hooks/StockDetailContext';
+import { useStockShareTitleQuote } from '../hooks/StockShareTitleQuoteContext';
 import { useMarketDetailPositionTab } from '../hooks/useMarketDetailPositionTab';
 import { useMarketDetailTabMinHeight } from '../hooks/useMarketDetailTabMinHeight';
 import { useSelectedStockTokenTrading } from '../hooks/useSelectedStockTokenTrading';
@@ -383,6 +385,25 @@ function StockPriceHeader({
   const tokenTrading = useSelectedStockTokenTrading(!isSharePrice);
 
   const changeValueText = priceChangeValue?.toFixed();
+  const shareTitleQuote = useStockShareTitleQuote();
+  const titleQuote = isSharePrice ? shareTitleQuote : undefined;
+  const renderPriceTooltip = (priceNode: ReactNode) => (
+    <MarketTooltipLabel
+      testID="stock-price-tooltip-trigger"
+      hovering
+      // Opening upward covers the price source toggle above the quote.
+      placement="bottom"
+      // The row baseline-aligns this figure with the change beside it.
+      alignSelf="baseline"
+      tooltip={intl.formatMessage({
+        id: isSharePrice
+          ? ETranslations.market_stock_price_underlying_tooltip
+          : ETranslations.market_token_price_onchain_tooltip,
+      })}
+    >
+      {priceNode}
+    </MarketTooltipLabel>
+  );
 
   return (
     <XStack
@@ -405,78 +426,81 @@ function StockPriceHeader({
         minWidth="min-content"
         gap="$2"
       >
-        <XStack
-          alignItems="baseline"
-          flexWrap="wrap"
-          columnGap="$3.5"
-          rowGap="$1.5"
-        >
-          <MarketTooltipLabel
-            testID="stock-price-tooltip-trigger"
-            hovering
-            // Opening upward covers the price source toggle above the quote.
-            placement="bottom"
-            // The row baseline-aligns this figure with the change beside it.
-            alignSelf="baseline"
-            tooltip={intl.formatMessage({
-              id: isSharePrice
-                ? ETranslations.market_stock_price_underlying_tooltip
-                : ETranslations.market_token_price_onchain_tooltip,
-            })}
-          >
-            <StockLivePrice
-              price={price}
-              priceMode={priceMode}
-              isSharePrice={isSharePrice}
-            />
-          </MarketTooltipLabel>
-          <XStack alignItems="baseline" flexShrink={0} gap="$1.5">
-            {changeValueText ? (
-              <NumberSizeableText
-                testID="stock-price-change-value"
-                size="$bodyLgMedium"
-                color={priceChangeColor}
-                formatter="price"
-                formatterOptions={{ currency: '$', showPlusMinusSigns: true }}
-              >
-                {changeValueText}
-              </NumberSizeableText>
-            ) : null}
-            <XStack alignItems="baseline">
-              {changeValueText ? (
-                <SizableText size="$bodyLgMedium" color={priceChangeColor}>
-                  (
-                </SizableText>
-              ) : null}
-              <PriceChangePercentage size="$bodyLgMedium">
-                {priceChangePercent ?? '--'}
-              </PriceChangePercentage>
-              {changeValueText ? (
-                <SizableText size="$bodyLgMedium" color={priceChangeColor}>
-                  )
-                </SizableText>
-              ) : null}
-            </XStack>
-            <SizableText
-              testID="stock-price-change-label"
-              // Figma 25227:67442: 10px from the change, past the row's 6px gap.
-              ml="$1"
-              size="$bodyLg"
-              color="$textSubdued"
+        {titleQuote ? (
+          <StockShareTitleDesktop
+            quote={titleQuote}
+            stock={stockStatus}
+            renderMainPrice={renderPriceTooltip}
+            tokenName={stockDetail?.name ?? ''}
+            tokenSymbol={stockDetail?.symbol ?? ''}
+          />
+        ) : (
+          <>
+            <XStack
+              alignItems="baseline"
+              flexWrap="wrap"
+              columnGap="$3.5"
+              rowGap="$1.5"
             >
-              {intl.formatMessage({ id: priceChangeLabelId })}
-            </SizableText>
-          </XStack>
-        </XStack>
-        {/* With the token price shown, the chip reports the selected token's
-            own status. Token prices keep moving even while a 24/5 token is
-            closed, so only the share price reports when it last moved. */}
-        <StockMarketStatusBadge
-          stock={stockStatus}
-          variant="inline"
-          showLastUpdate={isSharePrice}
-          tokenTrading={tokenTrading}
-        />
+              {renderPriceTooltip(
+                <StockLivePrice
+                  price={price}
+                  priceMode={priceMode}
+                  isSharePrice={isSharePrice}
+                />,
+              )}
+              <XStack alignItems="baseline" flexShrink={0} gap="$1.5">
+                {changeValueText ? (
+                  <NumberSizeableText
+                    testID="stock-price-change-value"
+                    size="$bodyLgMedium"
+                    color={priceChangeColor}
+                    formatter="price"
+                    formatterOptions={{
+                      currency: '$',
+                      showPlusMinusSigns: true,
+                    }}
+                  >
+                    {changeValueText}
+                  </NumberSizeableText>
+                ) : null}
+                <XStack alignItems="baseline">
+                  {changeValueText ? (
+                    <SizableText size="$bodyLgMedium" color={priceChangeColor}>
+                      (
+                    </SizableText>
+                  ) : null}
+                  <PriceChangePercentage size="$bodyLgMedium">
+                    {priceChangePercent ?? '--'}
+                  </PriceChangePercentage>
+                  {changeValueText ? (
+                    <SizableText size="$bodyLgMedium" color={priceChangeColor}>
+                      )
+                    </SizableText>
+                  ) : null}
+                </XStack>
+                <SizableText
+                  testID="stock-price-change-label"
+                  // Figma 25227:67442: 10px from the change, past the row's 6px gap.
+                  ml="$1"
+                  size="$bodyLg"
+                  color="$textSubdued"
+                >
+                  {intl.formatMessage({ id: priceChangeLabelId })}
+                </SizableText>
+              </XStack>
+            </XStack>
+            {/* With the token price shown, the chip reports the selected token's
+                own status. Token prices keep moving even while a 24/5 token is
+                closed, so only the share price reports when it last moved. */}
+            <StockMarketStatusBadge
+              stock={stockStatus}
+              variant="inline"
+              showLastUpdate={isSharePrice}
+              tokenTrading={tokenTrading}
+            />
+          </>
+        )}
       </YStack>
 
       {/* Both options hug their label, per Figma 25476:89067: the widths this

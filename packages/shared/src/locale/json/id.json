@@ -3638,6 +3638,7 @@
   "market_status.overnight": "Semalam",
   "market_status.post_market": "Pasca-pasar",
   "market_status.pre_market": "Pra-pasar",
+  "market_stock_closed_at__desc": "Penutupan {time}",
   "market_swap_it__action": "Tukar",
   "market_trading_hours_all_hours__title": "Semua jam perdagangan",
   "market_trading_hours_closed__desc": "Tutup pada akhir pekan dan hari libur pasar AS.",

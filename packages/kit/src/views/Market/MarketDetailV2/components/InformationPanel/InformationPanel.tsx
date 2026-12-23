@@ -302,7 +302,11 @@ export function InformationPanel({
               {priceConverted ?? '--'}
             </NumberSizeableText>
           ) : null}
-          <XStack pt="$1" ai="center" gap="$1.5">
+          <XStack
+            pt="$1"
+            ai={isMobileLayout ? 'baseline' : 'center'}
+            gap={isMobileLayout ? '$1' : '$1.5'}
+          >
             {priceChangeValue !== undefined ? (
               <NumberSizeableText
                 testID="market-mobile-price-change-value"
@@ -341,9 +345,9 @@ export function InformationPanel({
             {isMobileLayout ? (
               <SizableText
                 testID="market-mobile-price-change-label"
-                // Figma 25227:67442: 10px from the change, past the row's 6px gap.
+                // Same place and style as the share title's close time.
                 ml="$1"
-                size="$bodyMd"
+                size="$bodySm"
                 color="$textSubdued"
               >
                 {intl.formatMessage({ id: priceChangeLabelId })}

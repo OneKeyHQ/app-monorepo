@@ -3638,6 +3638,7 @@
   "market_status.overnight": "Overnight",
   "market_status.post_market": "Post-market",
   "market_status.pre_market": "Pre-market",
+  "market_stock_closed_at__desc": "At close {time}",
   "market_swap_it__action": "Swap it",
   "market_trading_hours_all_hours__title": "All trading hours",
   "market_trading_hours_closed__desc": "Closed on weekends and US market holidays.",

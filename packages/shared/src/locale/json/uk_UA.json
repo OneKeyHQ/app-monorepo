@@ -3638,6 +3638,7 @@
   "market_status.overnight": "Нічний",
   "market_status.post_market": "Післяринковий",
   "market_status.pre_market": "Передринковий",
+  "market_stock_closed_at__desc": "Закриття {time}",
   "market_swap_it__action": "Обміняти",
   "market_trading_hours_all_hours__title": "Усі торгові години",
   "market_trading_hours_closed__desc": "Закритий у вихідні та святкові дні ринку США.",

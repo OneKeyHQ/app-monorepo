@@ -3638,6 +3638,7 @@
   "market_status.overnight": "রাতারাতি",
   "market_status.post_market": "পরবর্তী বাজার",
   "market_status.pre_market": "পূর্ব বাজার",
+  "market_stock_closed_at__desc": "ক্লোজ {time}",
   "market_swap_it__action": "স্বপ করুন",
   "market_trading_hours_all_hours__title": "সব লেনদেনের সময়",
   "market_trading_hours_closed__desc": "সপ্তাহান্তে এবং মার্কিন বাজারের ছুটির দিনে বন্ধ।",

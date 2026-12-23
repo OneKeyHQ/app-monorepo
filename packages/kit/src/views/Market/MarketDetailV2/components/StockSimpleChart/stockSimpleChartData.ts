@@ -947,6 +947,73 @@ export function resolveStockSimpleChartBucketSeconds({
 }
 
 /**
+ * A single session is a closed slice unless the market is in it right now:
+ * pinning a price to it otherwise drags the line from that session's last
+ * bucket to the present.
+ */
+function isStockSimpleChartSessionSettled({
+  isSessionSeriesCurrent,
+  marketSession,
+  session,
+}: {
+  isSessionSeriesCurrent: boolean;
+  marketSession?: string;
+  session?: IStockSimpleChartSession;
+}): boolean {
+  const liveMarketSession = session
+    ? STOCK_SIMPLE_CHART_LIVE_MARKET_SESSIONS[session]
+    : undefined;
+  return Boolean(
+    liveMarketSession &&
+    (marketSession !== liveMarketSession || !isSessionSeriesCurrent),
+  );
+}
+
+// How far the line may run past the title's newest trade before that trade
+// reads as outdated. The two load a minute apart at most.
+const STOCK_SHARE_LATEST_TRADE_MAX_LAG_SECONDS = 5 * 60;
+
+/**
+ * Whether the line ends on the title's newest extended-hours trade. The week
+ * and month have no overnight buckets, and the daily ranges end at the regular
+ * close, so without it their line stops at an older price than the title.
+ */
+export function shouldEndStockSimpleChartOnLatestTrade({
+  isSessionSeriesCurrent = true,
+  marketSession,
+  points,
+  range,
+  session,
+  tradedAt,
+}: {
+  isSessionSeriesCurrent?: boolean;
+  marketSession?: string;
+  points: IMarketTokenChart;
+  range: IStockSimpleChartRange;
+  session?: IStockSimpleChartSession;
+  // Unix seconds.
+  tradedAt?: number;
+}): boolean {
+  const lastTimestamp = points.at(-1)?.[0];
+  if (
+    tradedAt === undefined ||
+    lastTimestamp === undefined ||
+    isStockSimpleChartSessionSettled({
+      isSessionSeriesCurrent,
+      marketSession,
+      session,
+    })
+  ) {
+    return false;
+  }
+  return (
+    // Today's daily bucket is stamped with a close that is still ahead.
+    STOCK_SHARE_CHART_DAILY_RANGES.has(range) ||
+    lastTimestamp - tradedAt <= STOCK_SHARE_LATEST_TRADE_MAX_LAG_SECONDS
+  );
+}
+
+/**
  * A regular-session quote may be older than extended-hours candles. Compare
  * against the raw last bucket's start before any live-tail clipping.
  */
@@ -973,15 +1040,12 @@ export function shouldMergeStockSimpleChartLivePrice({
   if (priceMode === 'token') {
     return true;
   }
-  // A single session is a closed slice unless the market is in it right now:
-  // pinning the quote to it otherwise drags the line from that session's last
-  // bucket to the present.
-  const liveMarketSession = session
-    ? STOCK_SIMPLE_CHART_LIVE_MARKET_SESSIONS[session]
-    : undefined;
   if (
-    liveMarketSession &&
-    (marketSession !== liveMarketSession || !isSessionSeriesCurrent)
+    isStockSimpleChartSessionSettled({
+      isSessionSeriesCurrent,
+      marketSession,
+      session,
+    })
   ) {
     return false;
   }
