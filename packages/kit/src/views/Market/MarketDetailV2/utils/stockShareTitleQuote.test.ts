@@ -106,6 +106,55 @@ describe('resolveStockShareTitleQuote', () => {
     });
   });
 
+  it('measures a pre-market trade from the quote when the daily buckets are a day behind', () => {
+    // Friday closed at 100 and Monday at 110, but the daily feed still ends on
+    // Friday. Tuesday's pre-market trade at 105 is down from 110, not up.
+    const quote = resolveStockShareTitleQuote({
+      isHalted: false,
+      dailyPoints: [
+        point('2026-12-17T21:00:00Z', 98),
+        point('2026-12-18T21:00:00Z', 100),
+      ],
+      stockDetail: {
+        price: '105',
+        previousClose: '110',
+        priceChange24hValue: '-5',
+        priceChange24hPercent: '-4.5455',
+        priceUpdatedAt: '2026-12-22T12:53:01.000Z',
+      },
+      currentSession: 'preMarket',
+      nowSeconds: seconds('2026-12-22T12:53:30Z'),
+      tradePoints: [point('2026-12-22T12:50:00Z', 105.2, 'preMarket')],
+    });
+    expect(quote?.main.price).toBe('110');
+    // Its close time and its own move belong to a day the feed has not sent.
+    expect(quote?.main.time).toBeUndefined();
+    expect(quote?.main.priceChangePercent).toBeUndefined();
+    expect(quote?.latest).toMatchObject({
+      price: '105',
+      session: 'preMarket',
+      priceChangeValue: '-5',
+    });
+    expect(Number(quote?.latest?.priceChangePercent)).toBeCloseTo(-4.55, 2);
+  });
+
+  it('keeps the daily close when a resting quote still reports the close before', () => {
+    // No pre-market trade yet: the quote rests at the last close and its
+    // previous close is the day before, which is no sign of a late feed.
+    const quote = resolveStockShareTitleQuote({
+      ...base,
+      stockDetail: RESTING,
+      currentSession: 'preMarket',
+      nowSeconds: seconds('2026-12-22T09:05:00Z'),
+      tradePoints: [],
+    });
+    expect(quote?.main).toMatchObject({
+      price: '141.44',
+      priceChangeValue: '0.22',
+      time: seconds('2026-12-21T21:00:00Z'),
+    });
+  });
+
   it('shows no close move in pre-market until the daily buckets load', () => {
     const quote = resolveStockShareTitleQuote({
       isHalted: false,
@@ -307,7 +356,11 @@ describe('resolveStockShareTitleQuote', () => {
     it('keeps the newest quote when it is back at the close', () => {
       const quote = resolveStockShareTitleQuote({
         ...base,
-        stockDetail: quoteAt('141.44', seconds('2026-12-22T12:53:00Z')),
+        // A quote that traded in pre-market reports the last close.
+        stockDetail: {
+          ...quoteAt('141.44', seconds('2026-12-22T12:53:00Z')),
+          previousClose: '141.44',
+        },
         currentSession: 'preMarket',
         nowSeconds: seconds('2026-12-22T12:53:30Z'),
         tradePoints: [point('2026-12-22T12:50:00Z', 141.4, 'preMarket')],

@@ -146,6 +146,28 @@ function isDailyCloseStale({
   );
 }
 
+// Room for the feeds to round or settle the same close a little differently.
+const SAME_CLOSE_TOLERANCE = 0.001;
+
+/**
+ * Whether a quote traded in pre-market reports a later close than the daily
+ * feed. From then on its previous close is the session that closed last, so a
+ * feed that still ends a day earlier disagrees with it. The schedule no longer
+ * lists that close by pre-market, which leaves the price as the only evidence.
+ */
+function isDailyCloseBehindQuote({
+  closePrice,
+  previousClose,
+}: {
+  closePrice: number;
+  previousClose?: number;
+}): boolean {
+  return (
+    previousClose !== undefined &&
+    Math.abs(closePrice - previousClose) > previousClose * SAME_CLOSE_TOLERANCE
+  );
+}
+
 /** Whether a quote from outside regular hours is a trade made since the close. */
 function isQuoteSinceClose({
   closeTime,
@@ -300,19 +322,30 @@ export function resolveStockShareTitleQuote({
   const isPastClose = (time: number) => time <= nowSeconds;
   const newestClose = lastValidPoint(dailyPoints, isPastClose);
   const scheduledClose = getScheduledClose(sessionWindows, nowSeconds);
+  const isPreMarket = currentSession === 'preMarket';
+  const isPreMarketQuote =
+    isPreMarket &&
+    quote.time !== undefined &&
+    getQuoteSession(quote.time, sessionWindows) === 'preMarket';
   const lastClose =
     newestClose &&
     !isDailyCloseStale({
       closeTime: newestClose.time,
       quoteTime: quote.time,
       scheduledClose,
-    })
+    }) &&
+    !(
+      isPreMarketQuote &&
+      isDailyCloseBehindQuote({
+        closePrice: Number(newestClose.point.c),
+        previousClose: getMarketStockPreviousClose(stockDetail),
+      })
+    )
       ? newestClose
       : undefined;
   const closeBefore = lastClose
     ? lastValidPoint(dailyPoints, isPastClose, 1)
     : undefined;
-  const isPreMarket = currentSession === 'preMarket';
   const isAtLastClose =
     lastClose !== undefined &&
     new BigNumber(quote.price).eq(String(lastClose.point.c));
