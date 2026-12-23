@@ -1,9 +1,15 @@
 /** @jest-environment jsdom */
-import type { PropsWithChildren } from 'react';
+import type { JSX, PropsWithChildren } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render as renderComponent,
+  screen,
+} from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 
-import { ETranslations } from '@onekeyhq/shared/src/locale';
+import enUS from '@onekeyhq/shared/src/locale/json/en_US.json';
 import {
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
@@ -14,30 +20,8 @@ import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
 
 import { TwapOrderList, TwapOrderListDialogBody } from './TwapOrderListPanel';
 
-jest.mock('react-intl', () => ({
-  useIntl: () => ({
-    formatMessage: (
-      { id }: { id: string },
-      values?: {
-        sold?: string;
-        total?: string;
-        count?: number;
-        amount?: string;
-      },
-    ) => {
-      if (id === ETranslations.swap_twap_history_sold_none__desc) {
-        return `Sold ${values?.sold} of ${values?.total}`;
-      }
-      if (id === ETranslations.swap_twap_planned_sell__desc) {
-        return `Planned sale: ${values?.amount}`;
-      }
-      if (id === ETranslations.swap_twap_skipped_count__desc) {
-        return `${values?.count} skipped`;
-      }
-      return id;
-    },
-  }),
-}));
+let mockSmallScreen = false;
+
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
     children,
@@ -53,17 +37,20 @@ jest.mock('@onekeyhq/components', () => {
   const Text = ({
     children,
     color,
+    flexShrink,
     numberOfLines,
     adjustsFontSizeToFit,
     ellipsizeMode,
   }: PropsWithChildren<{
     color?: string;
+    flexShrink?: number;
     numberOfLines?: number;
     adjustsFontSizeToFit?: boolean;
     ellipsizeMode?: string;
   }>) => (
     <span
       data-color={color}
+      data-shrink={flexShrink}
       data-lines={numberOfLines}
       data-auto-size={adjustsFontSizeToFit}
       data-ellipsis={ellipsizeMode}
@@ -79,13 +66,13 @@ jest.mock('@onekeyhq/components', () => {
       <span data-testid="selected-tab">{value}</span>
     ),
     Notice: ({ title }: { title: string }) => <div>{title}</div>,
-    Progress: ({ value }: { value: number }) => (
-      <progress max={100} value={value} />
+    Progress: ({ value, minWidth }: { value: number; minWidth?: number }) => (
+      <progress max={100} value={value} data-min-width={minWidth} />
     ),
     SizableText: Text,
     XStack: Box,
     YStack: Box,
-    useMedia: () => ({ gtMd: false }),
+    useMedia: () => ({ gtMd: false, sm: mockSmallScreen }),
   };
 });
 jest.mock('../../components/SwapOrdersEmpty', () => ({
@@ -101,6 +88,16 @@ jest.mock('../../components/SwapTxHistoryAvatar', () => ({
     toUri: string;
   }) => <span>{`${fromUri} / ${toUri}`}</span>,
 }));
+
+function render(ui: JSX.Element) {
+  return renderComponent(ui, {
+    wrapper: ({ children }) => (
+      <IntlProvider locale="en" messages={enUS}>
+        <>{children}</>
+      </IntlProvider>
+    ),
+  });
+}
 
 const LOCAL_WETH_LOGO = 'https://uni.onekey-asset.com/static/token/weth.png';
 const LOCAL_USDC_LOGO = 'https://uni.onekey-asset.com/static/token/usdc.png';
@@ -135,6 +132,10 @@ const order: ISwapTwapLocalOrder = {
 };
 
 describe('TWAP open orders', () => {
+  afterEach(() => {
+    mockSmallScreen = false;
+  });
+
   it('selects the original dialog history and renders a single cancelling row after Done', () => {
     const onOrderPress = jest.fn<void, [ISwapTwapLocalOrder, () => void]>();
     const { rerender } = render(
@@ -160,9 +161,66 @@ describe('TWAP open orders', () => {
       />,
     );
     expect(screen.getByTestId('selected-tab').textContent).toBe('history');
-    expect(screen.getByRole('button').textContent).toContain(
-      ETranslations.swap_history_status_cancelling,
+    expect(screen.getByRole('button').textContent).toContain('Cancelling');
+  });
+
+  it.each([
+    [true, '+987.65M', 'Sold 3.33K of 5K USDC'],
+    [false, '+987,654,321.1234', 'Sold 3,333.3333 of 5,000 USDC'],
+  ] as const)(
+    'keeps the original order when compact display is %s',
+    (smallScreen, receipt, sold) => {
+      mockSmallScreen = smallScreen;
+      const base = {
+        ...order,
+        fromToken: order.toToken,
+        toToken: { ...order.fromToken, symbol: 'WrappedBitcoin', decimals: 6 },
+        fromTokenAmount: '5000',
+        numberOfParts: 3,
+      };
+      const state = resolveTwapEffectiveOrderState(base);
+      state.filledParts = 2;
+      state.executedSellAmount = '3333333300';
+      state.executedBuyAmount = '987654321123400';
+      const item = { ...base, lastState: state };
+      const onPress = jest.fn();
+      render(
+        <TwapOrderList
+          type="open"
+          orders={[item]}
+          loading={false}
+          onOrderPress={onPress}
+        />,
+      );
+      for (const symbol of screen.getAllByText('WrappedBitcoin')) {
+        expect(symbol.getAttribute('data-lines')).toBe('1');
+        expect(symbol.getAttribute('data-ellipsis')).toBe(
+          smallScreen ? 'middle' : 'tail',
+        );
+        expect(symbol.getAttribute('data-auto-size')).not.toBe('true');
+      }
+      expect(screen.getByText(receipt).getAttribute('data-lines')).toBe('1');
+      expect(screen.getByText(sold).getAttribute('data-lines')).toBe(
+        smallScreen ? '1' : '2',
+      );
+      expect(screen.getByText('67%')).toBeTruthy();
+      fireEvent.click(screen.getByText(receipt));
+      expect(onPress).toHaveBeenCalledWith(item);
+    },
+  );
+
+  it('keeps only the compact plan for an unfilled mobile order', () => {
+    mockSmallScreen = true;
+    render(
+      <TwapOrderList
+        type="open"
+        orders={[{ ...order, fromTokenAmount: '1234567' }]}
+        loading={false}
+        onOrderPress={jest.fn()}
+      />,
     );
+    expect(screen.getByText('Planned sale: 1.23M WETH')).toBeTruthy();
+    expect(screen.queryByText(/^\+/)).toBeNull();
   });
 
   it('shows actual amounts, counts skipped parts in progress and keeps the warning', () => {
@@ -198,11 +256,11 @@ describe('TWAP open orders', () => {
       [
         `${LOCAL_WETH_LOGO} / ${LOCAL_USDC_LOGO}`,
         'WETH→USDC',
-        'Ethereum · 1 skipped',
+        'Ethereum',
         '+2.02USDC',
         'Sold 0.001333 of 0.004 WETH',
         '67%',
-        ETranslations.swap_page_toast_insufficient_balance_title,
+        'Insufficient WETH balance',
       ].join(''),
     );
     expect(screen.getByRole('progressbar').getAttribute('value')).toBe('67');
@@ -212,11 +270,12 @@ describe('TWAP open orders', () => {
     expect(screen.getByText('+2.02').getAttribute('data-color')).toBe(
       '$textSuccess',
     );
-    fireEvent.click(screen.getByText('Ethereum · 1 skipped'));
+    fireEvent.click(screen.getByText('Ethereum'));
     expect(onPress).toHaveBeenCalledWith(item);
   });
 
-  it('shows only the planned amount until the first sale, even after a skip', () => {
+  it('counts skipped parts in mobile progress without adding a label to the planned sale', () => {
+    mockSmallScreen = true;
     const state = resolveTwapEffectiveOrderState(order);
     state.parts[0].status = ESwapTwapPartStatus.SKIPPED;
     render(
@@ -232,12 +291,35 @@ describe('TWAP open orders', () => {
       [
         `${LOCAL_WETH_LOGO} / ${LOCAL_USDC_LOGO}`,
         'WETH→USDC',
-        'Ethereum · 1 skipped',
+        'Ethereum',
         'Planned sale: 0.004 WETH',
         '50%',
       ].join(''),
     );
     expect(card.querySelector('[data-color="$textSuccess"]')).toBeNull();
+    expect(screen.getByRole('progressbar').getAttribute('data-min-width')).toBe(
+      '0',
+    );
+    const percentage = screen.getByText('50%');
+    expect(percentage.getAttribute('data-shrink')).toBe('0');
+    expect(percentage.getAttribute('data-lines')).toBe('1');
+  });
+
+  it('keeps the receipt when a filled order has an invalid sold amount', () => {
+    const state = resolveTwapEffectiveOrderState(order);
+    state.filledParts = 1;
+    state.executedSellAmount = '2e15';
+    state.executedBuyAmount = '3020014';
+    render(
+      <TwapOrderList
+        type="open"
+        orders={[{ ...order, lastState: state }]}
+        loading={false}
+        onOrderPress={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('+3.02')).toBeTruthy();
+    expect(screen.getByText('Sold – of 0.004 WETH')).toBeTruthy();
   });
 
   it('drops untrusted external token logo URLs in order rows', () => {
@@ -299,7 +381,7 @@ describe('TWAP order history', () => {
     for (const value of [
       'WrappedStETH',
       'WrappedBitcoin',
-      ETranslations.Limit_order_history_status_partially_filled,
+      'Partially filled',
       '+987,654,321',
       '-12,345,678',
     ]) {
@@ -314,7 +396,7 @@ describe('TWAP order history', () => {
   it.each([
     [
       ESwapTwapOrderStatus.PARTIALLY_FILLED,
-      ETranslations.Limit_order_history_status_partially_filled,
+      'Partially filled',
       '2000000000000000',
       '3020014',
       '-0.002',
@@ -322,7 +404,7 @@ describe('TWAP order history', () => {
     ],
     [
       ESwapTwapOrderStatus.PARTIALLY_FILLED,
-      ETranslations.Limit_order_history_status_partially_filled,
+      'Partially filled',
       '-1000000000000000000',
       '-1000000',
       '–',
@@ -336,22 +418,8 @@ describe('TWAP order history', () => {
       '-0.004',
       '+6.04',
     ],
-    [
-      ESwapTwapOrderStatus.EXPIRED,
-      ETranslations.Limit_order_status_expired,
-      '0',
-      '0',
-      '0',
-      '0',
-    ],
-    [
-      ESwapTwapOrderStatus.CANCELLED,
-      ETranslations.Limit_order_status_cancelled,
-      '0',
-      '0',
-      '0',
-      '0',
-    ],
+    [ESwapTwapOrderStatus.EXPIRED, 'Expired', '0', '0', '0', '0'],
+    [ESwapTwapOrderStatus.CANCELLED, 'Cancelled', '0', '0', '0', '0'],
   ] as const)(
     'shows the pair, network and executed amounts for a %s order',
     (status, label, executedSellAmount, executedBuyAmount, sold, received) => {

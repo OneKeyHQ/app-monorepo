@@ -6894,6 +6894,7 @@
   "swap_twap_part_waiting_for_match__desc": "{amount} · 等待撮合",
   "swap_twap_parts__title": "各份明細",
   "swap_twap_parts_filled__desc": "已成交 {filled}/{total} 份",
+  "swap_twap_parts_left__desc": "剩餘 {count} 份",
   "swap_twap_parts_left_stay__desc": "剩餘 {count} 份 · 留在您的錢包中",
   "swap_twap_parts_skipped__title": "有 {count} 份被略過",
   "swap_twap_parts_unit__title": "份",

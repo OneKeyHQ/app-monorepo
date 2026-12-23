@@ -6894,6 +6894,7 @@
   "swap_twap_part_waiting_for_match__desc": "{amount} · マッチング待ち",
   "swap_twap_parts__title": "各回の内訳",
   "swap_twap_parts_filled__desc": "{total}回中{filled}回約定",
+  "swap_twap_parts_left__desc": "残り{count}回",
   "swap_twap_parts_left_stay__desc": "残り{count}回 · ウォレットに残ります",
   "swap_twap_parts_skipped__title": "{count}回がスキップされました",
   "swap_twap_parts_unit__title": "回",

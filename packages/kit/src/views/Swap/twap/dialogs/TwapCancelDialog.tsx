@@ -50,8 +50,7 @@ import {
   sendTwapDirectTransaction,
 } from '../utils/twapDirectSendTx';
 import {
-  formatTwapAtomAmount,
-  formatTwapRemainingParts,
+  formatTwapOrderAmount,
   getTwapOrderStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
@@ -189,8 +188,9 @@ export function TwapCancelDialog({
     settings.currencyInfo.symbol,
   ]);
 
-  const steps = useMemo<ISwapStep[]>(
-    () => [
+  const steps = useMemo<ISwapStep[] | undefined>(() => {
+    if (stepStatus === ESwapStepStatus.READY) return undefined;
+    return [
       {
         type: ESwapStepType.SEND_TX,
         status: stepStatus,
@@ -205,9 +205,8 @@ export function TwapCancelDialog({
             : '',
         canRetry: stepStatus === ESwapStepStatus.FAILED,
       },
-    ],
-    [intl, stepStatus],
-  );
+    ];
+  }, [intl, stepStatus]);
 
   // Orders selling the same token share one allowance, so canceling an order
   // must leave that allowance untouched.
@@ -296,23 +295,20 @@ export function TwapCancelDialog({
         total: effectiveState.numberOfParts,
       },
     );
-    const bought = new BigNumber(effectiveState.executedBuyAmount);
-    if (!bought.isFinite() || bought.lte(0)) {
-      return partsText;
-    }
-    const receivedFormatted = formatTwapAtomAmount(
-      effectiveState.executedBuyAmount,
-      order.toToken.decimals,
-      6,
+    const sold = formatTwapOrderAmount(
+      effectiveState.executedSellAmount,
+      order.fromToken.decimals,
     );
-    return `${partsText} · ${receivedFormatted} ${order.toToken.symbol}`;
+    return sold && sold !== '0'
+      ? `${partsText} · ${sold} ${order.fromToken.symbol}`
+      : partsText;
   }, [
-    effectiveState.executedBuyAmount,
+    effectiveState.executedSellAmount,
     effectiveState.filledParts,
     effectiveState.numberOfParts,
     intl,
-    order.toToken.decimals,
-    order.toToken.symbol,
+    order.fromToken.decimals,
+    order.fromToken.symbol,
   ]);
 
   const networkImageUri = useMemo(
@@ -347,9 +343,8 @@ export function TwapCancelDialog({
             <SizableText flexShrink={1} size="$bodySm" color="$textSubdued">
               {ended
                 ? intl.formatMessage({
-                    id:
-                      getTwapOrderStatusBadgeConfig(effectiveState.status)
-                        ?.labelKey ?? ETranslations.Limit_order_status_filled,
+                    id: getTwapOrderStatusBadgeConfig(effectiveState.status)
+                      .labelKey,
                   })
                 : message}
             </SizableText>
@@ -379,12 +374,14 @@ export function TwapCancelDialog({
       );
     return (
       <>
-        <PreSwapStep
-          steps={steps}
-          onRetry={() => {
-            void executeCancel();
-          }}
-        />
+        {steps ? (
+          <PreSwapStep
+            steps={steps}
+            onRetry={() => {
+              void executeCancel();
+            }}
+          />
+        ) : null}
         <Button
           testID="swap-twap-cancel-confirm-btn"
           variant="primary"
@@ -418,14 +415,16 @@ export function TwapCancelDialog({
             {unsoldDecimal}
           </NumberSizeableText>
           <SizableText size="$bodyMd" color="$textSubdued">
-            {formatTwapRemainingParts(
-              intl,
-              ended
-                ? Math.max(
-                    0,
-                    effectiveState.numberOfParts - effectiveState.filledParts,
-                  )
-                : progress.remainingParts,
+            {intl.formatMessage(
+              { id: ETranslations.swap_twap_parts_left__desc },
+              {
+                count: ended
+                  ? Math.max(
+                      0,
+                      effectiveState.numberOfParts - effectiveState.filledParts,
+                    )
+                  : progress.remainingParts,
+              },
             )}
           </SizableText>
         </YStack>
@@ -463,8 +462,7 @@ export function TwapCancelDialog({
         />
       </YStack>
 
-      <Divider />
-
+      {done || pending || steps ? <Divider /> : null}
       {renderAction()}
     </YStack>
   );

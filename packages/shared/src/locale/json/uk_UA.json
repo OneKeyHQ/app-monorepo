@@ -6894,6 +6894,7 @@
   "swap_twap_part_waiting_for_match__desc": "{amount} · очікує виконання",
   "swap_twap_parts__title": "Частини",
   "swap_twap_parts_filled__desc": "Виконано частин: {filled} з {total}",
+  "swap_twap_parts_left__desc": "{count, plural, one {Залишилася # частина} few {Залишилося # частини} many {Залишилося # частин} other {Залишилося # частини}}",
   "swap_twap_parts_left_stay__desc": "{count, plural, one {Залишилася # частина} few {Залишилося # частини} many {Залишилося # частин} other {Залишилося # частини}} · залишається у вашому гаманці",
   "swap_twap_parts_skipped__title": "{count, plural, one {# частину пропущено} few {# частини пропущено} many {# частин пропущено} other {# частини пропущено}}",
   "swap_twap_parts_unit__title": "шт.",

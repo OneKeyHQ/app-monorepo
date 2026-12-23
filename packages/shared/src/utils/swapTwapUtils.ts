@@ -368,7 +368,7 @@ export function getSwapTwapProgressPercent(
   const completed =
     filledParts + (isSwapTwapOrderEnded(status) ? 0 : skippedParts);
   return numberOfParts > 0
-    ? Math.min(100, Math.round((completed / numberOfParts) * 100))
+    ? Math.min(100, Math.round((completed * 100) / numberOfParts))
     : 0;
 }
 

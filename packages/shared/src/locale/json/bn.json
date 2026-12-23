@@ -6894,6 +6894,7 @@
   "swap_twap_part_waiting_for_match__desc": "{amount} · মিলের অপেক্ষায়",
   "swap_twap_parts__title": "অংশ",
   "swap_twap_parts_filled__desc": "{total}টির মধ্যে {filled}টি অংশ পূরণ হয়েছে",
+  "swap_twap_parts_left__desc": "{count}টি অংশ বাকি",
   "swap_twap_parts_left_stay__desc": "{count}টি অংশ বাকি · আপনার ওয়ালেটেই থাকবে",
   "swap_twap_parts_skipped__title": "{count}টি অংশ বাদ পড়েছে",
   "swap_twap_parts_unit__title": "অংশ",

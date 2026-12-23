@@ -6,8 +6,10 @@ import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
+  ENumberUnitValue,
   countLeadingZeroDecimals,
   formatLocalizedNumberString,
+  numberFormatUncached,
 } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   getSwapTwapDuration,
@@ -150,13 +152,20 @@ function getTwapRatioText(
   rounding: ITwapRounding = 'nearest',
   minDecimals = 4,
 ): string {
+  const decimals = Math.max(
+    minDecimals,
+    getTwapRatioDecimals(numerator, denominator),
+  );
+  return roundTwapRatio(numerator, denominator, decimals, rounding).toFixed();
+}
+
+function getTwapRatioDecimals(numerator: BigNumber, denominator: BigNumber) {
   // Keep four digits past leading zeros without first dividing. At equal
   // exponents the numerator may already reach the denominator (1/100 vs 1/101).
   const gap = Math.max(0, (denominator.e ?? 0) - (numerator.e ?? 0));
   const leadingZeros =
     gap > 0 && numerator.shiftedBy(gap).gte(denominator) ? gap - 1 : gap;
-  const decimals = Math.max(minDecimals, leadingZeros + 4);
-  return roundTwapRatio(numerator, denominator, decimals, rounding);
+  return leadingZeros + 4;
 }
 
 function roundTwapRatio(
@@ -164,7 +173,7 @@ function roundTwapRatio(
   denominator: BigNumber,
   decimals: number,
   rounding: ITwapRounding,
-): string {
+) {
   const scaled = numerator.shiftedBy(decimals);
   const units = scaled.dividedToIntegerBy(denominator);
   const remainder = scaled.minus(units.times(denominator));
@@ -174,7 +183,7 @@ function roundTwapRatio(
       ? remainder.gt(0)
       : rounding === 'nearest' && remainder.times(2).gte(denominator);
   const rounded = roundUp ? units.plus(1) : units;
-  return rounded.shiftedBy(-decimals).toFixed();
+  return rounded.shiftedBy(-decimals);
 }
 
 function formatTwapRatio(...args: Parameters<typeof getTwapRatioText>) {
@@ -492,8 +501,21 @@ function getTwapPriceAmount(atoms: string, decimals: number) {
     : undefined;
 }
 
-export function isTwapOrderAtomAmount(atoms: unknown): atoms is string {
+function isTwapOrderAtomAmount(atoms: unknown): atoms is string {
   return typeof atoms === 'string' && /^\d+$/.test(atoms);
+}
+
+export function formatTwapOrderAmount(
+  atoms: string,
+  decimals: number,
+  compact = false,
+) {
+  if (!isTwapOrderAtomAmount(atoms)) return undefined;
+  const amount = new BigNumber(atoms).shiftedBy(-decimals);
+  if (compact && amount.gte(ENumberUnitValue.K)) {
+    return numberFormatUncached(amount.toFixed(), { formatter: 'marketCap' });
+  }
+  return formatTwapNumber(amount);
 }
 
 // Only derive prices from amounts the order summary can display.
@@ -528,6 +550,29 @@ function getTwapPricePair(
   };
 }
 
+function formatTwapDetailRate(
+  numerator: BigNumber,
+  denominator: BigNumber,
+  decimals = getTwapRatioDecimals(numerator, denominator),
+  rounding: ITwapRounding = 'nearest',
+) {
+  const value = roundTwapRatio(numerator, denominator, decimals, rounding);
+  return formatLocalizedNumberString(value.toFixed(decimals));
+}
+
+function formatTwapBound(
+  pair: NonNullable<ReturnType<typeof getTwapPricePair>>,
+  decimals?: number,
+) {
+  const { numerator, denominator, flipped, base, quote } = pair;
+  const rounding = flipped ? 'floor' : 'cap';
+  const price =
+    decimals === undefined
+      ? formatTwapRatio(numerator, denominator, rounding, 6)
+      : formatTwapDetailRate(numerator, denominator, decimals, rounding);
+  return `1 ${base} ${flipped ? '≥' : '≤'} ${price} ${quote}`;
+}
+
 export function formatTwapPriceBound({
   part,
   fromToken,
@@ -545,25 +590,20 @@ export function formatTwapPriceBound({
     part.minPartLimit,
   );
   if (!pair) return undefined;
-  const { numerator, denominator, flipped, base, quote } = pair;
-  const price = formatTwapRatio(
-    numerator,
-    denominator,
-    flipped ? 'floor' : 'cap',
-    6,
-  );
-  return `1 ${base} ${flipped ? '≥' : '≤'} ${price} ${quote}`;
+  return formatTwapBound(pair);
 }
+
+type ITwapOrderPriceState = Pick<
+  ISwapTwapOrderState,
+  'executedSellAmount' | 'executedBuyAmount' | 'partSellAmount' | 'minPartLimit'
+>;
 
 export function formatTwapSurplusPercent({
   executedSellAmount,
   executedBuyAmount,
   partSellAmount,
   minPartLimit,
-}: Pick<
-  ISwapTwapOrderState,
-  'executedSellAmount' | 'executedBuyAmount' | 'partSellAmount' | 'minPartLimit'
->): string | undefined {
+}: ITwapOrderPriceState): string | undefined {
   const sold = getOrderPriceAmount(executedSellAmount);
   const received = getOrderPriceAmount(executedBuyAmount);
   const partSell = getOrderPriceAmount(partSellAmount);
@@ -578,32 +618,51 @@ export function formatTwapSurplusPercent({
   if (extra.shiftedBy(4).lt(actual)) {
     return `<${formatLocalizedNumberString('0.01')}%`;
   }
-  const percent = roundTwapRatio(extra.shiftedBy(2), actual, 2, 'nearest');
+  const percent = roundTwapRatio(
+    extra.shiftedBy(2),
+    actual,
+    2,
+    'nearest',
+  ).toFixed();
   return `+${formatLocalizedNumberString(percent)}%`;
 }
 
-export function formatTwapAveragePrice({
+export function formatTwapOrderPrices({
   state,
   fromToken,
   toToken,
   inverted = false,
 }: {
   inverted?: boolean;
-  state: Pick<ISwapTwapOrderState, 'executedSellAmount' | 'executedBuyAmount'>;
+  state: ITwapOrderPriceState;
   fromToken: ITwapPriceToken;
   toToken: ITwapPriceToken;
-}): string | undefined {
-  const pair = getTwapPricePair(
+}) {
+  const fill = getTwapPricePair(
     fromToken,
     toToken,
     state.executedSellAmount,
     state.executedBuyAmount,
   );
-  if (!pair) return undefined;
-  const { base, quote, numerator, denominator } = pair;
-  return inverted
-    ? `1 ${quote} = ${formatTwapRatio(denominator, numerator)} ${base}`
-    : `1 ${base} = ${formatTwapRatio(numerator, denominator)} ${quote}`;
+  const limit = getTwapPricePair(
+    fromToken,
+    toToken,
+    state.partSellAmount,
+    state.minPartLimit,
+  );
+  // Compare like units at one precision, keeping four digits after leading zeros.
+  // Inverting only the average must leave the protection price unchanged.
+  const decimals = Math.max(
+    fill ? getTwapRatioDecimals(fill.numerator, fill.denominator) : 0,
+    limit ? getTwapRatioDecimals(limit.numerator, limit.denominator) : 0,
+  );
+  const bound = limit ? formatTwapBound(limit, decimals) : undefined;
+  if (!fill) return { average: undefined, bound };
+  const { base, quote, numerator, denominator } = fill;
+  const average = inverted
+    ? `1 ${quote} = ${formatTwapDetailRate(denominator, numerator)} ${base}`
+    : `1 ${base} = ${formatTwapDetailRate(numerator, denominator, decimals)} ${quote}`;
+  return { average, bound };
 }
 
 const TWAP_DURATION_UNIT_MESSAGE_IDS: Record<
@@ -647,20 +706,6 @@ export function getTwapDurationLabelParts(
 export function formatTwapDuration(intl: IntlShape, seconds: number): string {
   const { prefix, count, suffix } = getTwapDurationLabelParts(intl, seconds);
   return `${prefix}${count}${suffix}`;
-}
-
-export function formatTwapRemainingParts(
-  intl: IntlShape,
-  count: number,
-): string {
-  // All locales put the count before the wallet notice used by cancelled orders.
-  const [remaining] = intl
-    .formatMessage(
-      { id: ETranslations.swap_twap_parts_left_stay__desc },
-      { count },
-    )
-    .split(' · ');
-  return remaining;
 }
 
 export function formatTwapScheduleSummary(
@@ -733,7 +778,7 @@ type ITwapStatusBadgeConfig = {
 export function getTwapOrderStatusBadgeConfig(
   status: ESwapTwapOrderStatus,
   order?: ISwapTwapLocalOrder,
-): ITwapStatusBadgeConfig | undefined {
+): ITwapStatusBadgeConfig {
   if (order && isSwapTwapCancelling(order))
     return {
       badgeType: 'default',
@@ -741,7 +786,10 @@ export function getTwapOrderStatusBadgeConfig(
     };
   switch (status) {
     case ESwapTwapOrderStatus.FILLED:
-      return undefined;
+      return {
+        badgeType: 'success',
+        labelKey: ETranslations.Limit_order_status_filled,
+      };
     case ESwapTwapOrderStatus.PARTIALLY_FILLED:
       return {
         badgeType: 'warning',

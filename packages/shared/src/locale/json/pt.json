@@ -6894,6 +6894,7 @@
   "swap_twap_part_waiting_for_match__desc": "{amount} · a aguardar correspondência",
   "swap_twap_parts__title": "Partes",
   "swap_twap_parts_filled__desc": "{filled} de {total} partes executadas",
+  "swap_twap_parts_left__desc": "{count, plural, one {# parte restante} other {# partes restantes}}",
   "swap_twap_parts_left_stay__desc": "{count, plural, one {# parte restante} other {# partes restantes}} · permanece na sua carteira",
   "swap_twap_parts_skipped__title": "{count, plural, one {# parte foi ignorada} other {# partes foram ignoradas}}",
   "swap_twap_parts_unit__title": "partes",

@@ -6894,6 +6894,7 @@
   "swap_twap_part_waiting_for_match__desc": "{amount} · đang chờ khớp",
   "swap_twap_parts__title": "Các phần",
   "swap_twap_parts_filled__desc": "Đã khớp {filled}/{total} phần",
+  "swap_twap_parts_left__desc": "Còn {count} phần",
   "swap_twap_parts_left_stay__desc": "Còn {count} phần · vẫn nằm trong ví của bạn",
   "swap_twap_parts_skipped__title": "{count} phần đã bị bỏ qua",
   "swap_twap_parts_unit__title": "phần",

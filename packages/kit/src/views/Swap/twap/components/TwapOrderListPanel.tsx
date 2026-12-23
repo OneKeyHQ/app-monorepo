@@ -12,6 +12,7 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { getSwapTwapProgressPercent } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
@@ -19,7 +20,6 @@ import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
 import { logTwapOrderAction } from '../utils/twapAnalytics';
 import {
   formatTwapNextPartWarning,
-  getTwapDisplayProgress,
   groupTwapOrdersByDay,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
@@ -42,16 +42,14 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
   onPress: (order: ISwapTwapLocalOrder) => void;
 }) {
   const intl = useIntl();
+  const { sm } = useMedia();
   const state = useMemo(() => resolveTwapEffectiveOrderState(order), [order]);
-  const { progressPercent, skippedParts } = useMemo(
-    () => getTwapDisplayProgress(state),
-    [state],
-  );
+  const progressPercent = getSwapTwapProgressPercent(state);
 
   return (
     <YStack
       testID="swap-twap-open-order-card"
-      px="$4"
+      px={sm ? '$3' : '$4'}
       py="$3.5"
       gap="$2.5"
       borderRadius="$3"
@@ -66,7 +64,7 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
         order={order}
         state={state}
         variant="open"
-        skippedParts={skippedParts}
+        compact={sm}
       />
 
       <TwapOpenOrderProgress value={progressPercent} />

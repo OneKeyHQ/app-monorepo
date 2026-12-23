@@ -6894,6 +6894,7 @@
   "swap_twap_part_waiting_for_match__desc": "{amount} · menunggu kecocokan",
   "swap_twap_parts__title": "Bagian",
   "swap_twap_parts_filled__desc": "{filled} dari {total} bagian terisi",
+  "swap_twap_parts_left__desc": "Sisa {count} bagian",
   "swap_twap_parts_left_stay__desc": "Sisa {count} bagian · tetap di dompet Anda",
   "swap_twap_parts_skipped__title": "{count} bagian dilewati",
   "swap_twap_parts_unit__title": "bagian",

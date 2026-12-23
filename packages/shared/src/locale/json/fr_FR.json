@@ -6894,6 +6894,7 @@
   "swap_twap_part_waiting_for_match__desc": "{amount} · en attente d'appariement",
   "swap_twap_parts__title": "Tranches",
   "swap_twap_parts_filled__desc": "{filled} tranches sur {total} exécutées",
+  "swap_twap_parts_left__desc": "{count, plural, one {# tranche restante} other {# tranches restantes}}",
   "swap_twap_parts_left_stay__desc": "{count, plural, one {# tranche restante} other {# tranches restantes}} · reste dans votre portefeuille",
   "swap_twap_parts_skipped__title": "{count, plural, one {# tranche a été ignorée} other {# tranches ont été ignorées}}",
   "swap_twap_parts_unit__title": "tranches",

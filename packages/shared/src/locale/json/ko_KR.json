@@ -6894,6 +6894,7 @@
   "swap_twap_part_waiting_for_match__desc": "{amount} · 체결 대기 중",
   "swap_twap_parts__title": "회차별 내역",
   "swap_twap_parts_filled__desc": "{total}회 중 {filled}회 체결",
+  "swap_twap_parts_left__desc": "남은 {count}회",
   "swap_twap_parts_left_stay__desc": "남은 {count}회 · 지갑에 남습니다",
   "swap_twap_parts_skipped__title": "{count}회가 건너뛰어졌습니다",
   "swap_twap_parts_unit__title": "회",

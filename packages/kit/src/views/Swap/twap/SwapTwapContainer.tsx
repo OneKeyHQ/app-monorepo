@@ -19,7 +19,6 @@ import {
   Keyboard,
   ScrollView,
   SizableText,
-  Stack,
   XStack,
   YStack,
   useMedia,
@@ -625,21 +624,16 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             <SwapTwoPaneSide pane={pane} pt={pane.topInset ? '$1' : '$0'}>
               {isBesidePane ? (
                 <YStack gap="$3" flex={1}>
-                  <XStack alignItems="center">
-                    <Stack
-                      testID="swap-twap-ipad-rate-title"
-                      px="$2.5"
-                      py="$1"
-                      borderRadius="$3"
-                      bg="$bgStrong"
-                    >
-                      <SizableText size="$bodyLgMedium" color="$text">
-                        {intl.formatMessage({
-                          id: ETranslations.swap_twap_price_protection__title,
-                        })}
-                      </SizableText>
-                    </Stack>
-                  </XStack>
+                  <SizableText
+                    testID="swap-twap-ipad-rate-title"
+                    size="$bodyLgMedium"
+                    color="$text"
+                    py="$1"
+                  >
+                    {intl.formatMessage({
+                      id: ETranslations.swap_twap_price_protection__title,
+                    })}
+                  </SizableText>
                   {rateChart}
                 </YStack>
               ) : null}

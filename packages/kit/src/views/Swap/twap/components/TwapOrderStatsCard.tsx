@@ -20,8 +20,7 @@ import type {
 } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import {
-  formatTwapAveragePrice,
-  formatTwapPriceBound,
+  formatTwapOrderPrices,
   formatTwapSurplusPercent,
   getTwapOrderStatusBadgeConfig,
 } from '../utils/twapDisplayUtils';
@@ -31,22 +30,15 @@ import { TwapOpenOrderProgress } from './TwapOpenOrderProgress';
 import type { getTwapDisplayProgress } from '../utils/twapDisplayUtils';
 
 function TwapAveragePriceCell({
-  order,
-  state,
+  value,
+  onReverse,
 }: {
-  order: ISwapTwapLocalOrder;
-  state: ISwapTwapOrderState;
+  value?: string;
+  onReverse: () => void;
 }) {
   const intl = useIntl();
-  const [inverted, setInverted] = useState(false);
   const label = intl.formatMessage({
     id: ETranslations.swap_twap_avg_price__title,
-  });
-  const value = formatTwapAveragePrice({
-    state,
-    fromToken: order.fromToken,
-    toToken: order.toToken,
-    inverted,
   });
 
   return (
@@ -68,7 +60,7 @@ function TwapAveragePriceCell({
           cursor="pointer"
           userSelect="none"
           accessibilityLabel={`${value}. ${intl.formatMessage({ id: ETranslations.global_switch })} ${label}`}
-          onPress={() => setInverted((prev) => !prev)}
+          onPress={onReverse}
         >
           <SizableText
             size="$bodyMdMedium"
@@ -103,7 +95,15 @@ export function TwapOrderStatsCard({
   isEnded: boolean;
 }) {
   const intl = useIntl();
+  const [inverted, setInverted] = useState(false);
+  const { average, bound } = formatTwapOrderPrices({
+    state,
+    fromToken: order.fromToken,
+    toToken: order.toToken,
+    inverted,
+  });
   const orderBadge = getTwapOrderStatusBadgeConfig(state.status, order);
+  const isHistory = isEnded || order.manualCancel;
   const surplus = formatTwapSurplusPercent(state);
   const surplusTitle = intl.formatMessage({
     id: ETranslations.swap_twap_surplus__title,
@@ -113,7 +113,7 @@ export function TwapOrderStatsCard({
     <YStack px="$4" py="$3.5" gap="$3" bg="$bgSubdued" borderRadius="$3">
       <XStack alignItems="center" justifyContent="space-between" gap="$2">
         <SizableText flex={1} size="$bodyMdMedium" color="$text">
-          {isEnded || order.manualCancel
+          {isHistory
             ? intl.formatMessage(
                 { id: ETranslations.swap_twap_parts_filled__desc },
                 {
@@ -129,14 +129,12 @@ export function TwapOrderStatsCard({
                 },
               )}
         </SizableText>
-        {orderBadge ? (
-          <Badge badgeSize="sm" badgeType={orderBadge.badgeType}>
-            {intl.formatMessage({ id: orderBadge.labelKey })}
-          </Badge>
-        ) : null}
+        <Badge badgeSize="sm" badgeType={orderBadge.badgeType}>
+          {intl.formatMessage({ id: orderBadge.labelKey })}
+        </Badge>
       </XStack>
 
-      {isEnded ? (
+      {isHistory ? (
         <Progress
           value={progress.progressPercent}
           size="small"
@@ -148,7 +146,10 @@ export function TwapOrderStatsCard({
 
       <XStack flexWrap="wrap" columnGap="$5" rowGap="$3">
         <YStack flexBasis={244} flexGrow={1} minWidth={0} gap="$3">
-          <TwapAveragePriceCell order={order} state={state} />
+          <TwapAveragePriceCell
+            value={average}
+            onReverse={() => setInverted((prev) => !prev)}
+          />
           <YStack gap="$0.5">
             <SizableText size="$bodySm" color="$textSubdued">
               {intl.formatMessage({
@@ -156,11 +157,7 @@ export function TwapOrderStatsCard({
               })}
             </SizableText>
             <SizableText size="$bodyMdMedium" color="$text">
-              {formatTwapPriceBound({
-                part: state,
-                fromToken: order.fromToken,
-                toToken: order.toToken,
-              }) ?? '–'}
+              {bound ?? '–'}
             </SizableText>
           </YStack>
         </YStack>

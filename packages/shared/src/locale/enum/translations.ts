@@ -6899,6 +6899,7 @@ export enum ETranslations {
   swap_twap_part_waiting_for_match__desc = 'swap_twap_part_waiting_for_match__desc',
   swap_twap_parts__title = 'swap_twap_parts__title',
   swap_twap_parts_filled__desc = 'swap_twap_parts_filled__desc',
+  swap_twap_parts_left__desc = 'swap_twap_parts_left__desc',
   swap_twap_parts_left_stay__desc = 'swap_twap_parts_left_stay__desc',
   swap_twap_parts_skipped__title = 'swap_twap_parts_skipped__title',
   swap_twap_parts_unit__title = 'swap_twap_parts_unit__title',

@@ -6894,6 +6894,7 @@
   "swap_twap_part_waiting_for_match__desc": "{amount} · मिलान की प्रतीक्षा में",
   "swap_twap_parts__title": "भाग",
   "swap_twap_parts_filled__desc": "{total} में से {filled} भाग पूरे हुए",
+  "swap_twap_parts_left__desc": "{count} भाग शेष",
   "swap_twap_parts_left_stay__desc": "{count} भाग शेष · आपके वॉलेट में रहेगा",
   "swap_twap_parts_skipped__title": "{count, plural, one {# भाग छोड़ा गया} other {# भाग छोड़े गए}}",
   "swap_twap_parts_unit__title": "भाग",
