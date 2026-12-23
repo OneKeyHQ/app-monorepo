@@ -1144,8 +1144,12 @@ function HistoryDetails() {
 
   const renderTxStatus = useCallback(() => {
     let status = txDetails?.status ?? historyTx?.decodedTx.status;
+    // The detail API answers Pending for a hash it does not know. A drop the
+    // wallet verified outranks that placeholder: a local wallet's own record,
+    // or one the vault checked against the chain (isFinal). A replaced tx is
+    // dropped without that check and keeps the answer of the API.
     if (
-      isLocalWalletHistory &&
+      (isLocalWalletHistory || historyTx?.decodedTx.isFinal) &&
       status === EOnChainHistoryTxStatus.Pending &&
       historyTx?.decodedTx.status === EDecodedTxStatus.Dropped
     )
@@ -1198,6 +1202,7 @@ function HistoryDetails() {
     );
   }, [
     isLocalWalletHistory,
+    historyTx?.decodedTx.isFinal,
     historyTx?.decodedTx.status,
     historyTx?.decodedTx.updatedAt,
     historyTx?.decodedTx.createdAt,
