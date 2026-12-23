@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 import {
   Heading,
   Notice,
-  Progress,
   ScrollView,
   SegmentControl,
   Spinner,
@@ -25,6 +24,7 @@ import {
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
 
+import { TwapOpenOrderProgress } from './TwapOpenOrderProgress';
 import { TwapOrderSummary } from './TwapOrderSummary';
 
 import type { ISwapRateTab } from '../../components/SwapOrderTabsPanel';
@@ -42,16 +42,14 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
   onPress: (order: ISwapTwapLocalOrder) => void;
 }) {
   const intl = useIntl();
+  const { sm } = useMedia();
   const state = useMemo(() => resolveTwapEffectiveOrderState(order), [order]);
-  const progressPercent = useMemo(
-    () => getSwapTwapProgressPercent(state),
-    [state],
-  );
+  const progressPercent = getSwapTwapProgressPercent(state);
 
   return (
     <YStack
       testID="swap-twap-open-order-card"
-      px="$4"
+      px={sm ? '$3' : '$4'}
       py="$3.5"
       gap="$2.5"
       borderRadius="$3"
@@ -62,9 +60,14 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
       pressStyle={{ bg: '$bgStrongActive' }}
       onPress={() => onPress(order)}
     >
-      <TwapOrderSummary order={order} state={state} variant="open" />
+      <TwapOrderSummary
+        order={order}
+        state={state}
+        variant="open"
+        compact={sm}
+      />
 
-      <Progress value={progressPercent} size="small" animated={false} />
+      <TwapOpenOrderProgress value={progressPercent} />
 
       {warning ? (
         <Notice
