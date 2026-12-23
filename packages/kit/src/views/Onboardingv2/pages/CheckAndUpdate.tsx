@@ -648,6 +648,24 @@ function CheckAndUpdatePage({
           setDeviceNotFoundErrorMessageStep();
           return;
         }
+        const pqDemoSettings =
+          await backgroundApiProxy.serviceHardware.getPqDemoSettings?.();
+        if (pqDemoSettings?.enabled && latestDevice.deviceType === 'pro2') {
+          hasUpgradeForceRef.current = false;
+          setSteps((prev) => {
+            if (isStale()) {
+              return prev;
+            }
+            const newSteps = [...prev];
+            newSteps[1] = {
+              ...newSteps[1],
+              state: ECheckAndUpdateStepState.Skipped,
+              errorMessage: undefined,
+            };
+            return newSteps;
+          });
+          return;
+        }
         const resolvedTransport =
           await backgroundApiProxy.serviceHardware.resolveHardwareTransport({
             connectId: latestDevice.connectId,

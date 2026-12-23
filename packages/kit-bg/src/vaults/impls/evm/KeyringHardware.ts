@@ -1,11 +1,16 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
 import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
+import { EDeviceType } from '@onekeyfe/hd-shared';
 
 import {
   buildHardwareEvmTransaction,
   buildSignedTxFromSignatureEvm,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm';
+import {
+  isPQDemoChainId,
+  isPQDemoEligiblePath,
+} from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type {
@@ -28,6 +33,8 @@ import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import type { IDeviceSharedCallParams } from '@onekeyhq/shared/types/device';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
+import { getPersistedPqDemoSettings } from '../../../services/ServiceHardware/pqDemoSettingsStore';
+import { executeEvmPQDualSignTransaction } from '../../../services/ServiceHardware/pqDevnetManager';
 import { buildOneKeyEip712Hashes } from '../../../utils/onekeyEip712';
 import { KeyringHardwareBase } from '../../base/KeyringHardwareBase';
 
@@ -89,6 +96,32 @@ export class KeyringHardware extends KeyringHardwareBase {
     const path = await this.vault.getAccountPath();
     const chainId = await this.getNetworkChainId();
     const { unsignedTx } = params;
+    const pqDemoSettings = await getPersistedPqDemoSettings();
+    if (
+      pqDemoSettings?.enabled &&
+      isPQDemoChainId(chainId) &&
+      isPQDemoEligiblePath(path)
+    ) {
+      const { dbDevice, deviceCommonParams } = checkIsDefined(
+        params.deviceParams,
+      );
+      if (dbDevice.deviceType && dbDevice.deviceType !== EDeviceType.Pro2) {
+        throw new OneKeyLocalError(
+          'PQ dual-sign demo is only supported on OneKey Pro 2 (Protocol V2 USB)',
+        );
+      }
+      const { connectId = '', deviceId } = dbDevice;
+      const expectedOwnerAddress = await this.vault.getAccountAddress();
+      return executeEvmPQDualSignTransaction({
+        sdk,
+        connectId,
+        deviceId,
+        expectedOwnerAddress,
+        encodedTx: unsignedTx.encodedTx as IEncodedTxEvm,
+        settings: pqDemoSettings,
+        deviceCommonParams,
+      });
+    }
     if (unsignedTx.revokeDelegation) {
       const { dbDevice, deviceCommonParams } = checkIsDefined(
         params.deviceParams,

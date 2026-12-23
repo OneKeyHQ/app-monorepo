@@ -13,7 +13,11 @@ import {
   useSendFeeStatusAtom,
   useSendTxStatusAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/sendConfirm';
-import { useInscriptionProtectionStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useInscriptionProtectionStateAtom,
+  usePqDemoSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { PQ_DEMO_NETWORK_ID } from '@onekeyhq/shared/src/config/pqDemo';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -52,6 +56,7 @@ function SendConfirmContainer() {
     updatePreCheckTxStatus,
   } = useSendConfirmActions().current;
   const [inscriptionProtectionState] = useInscriptionProtectionStateAtom();
+  const [pqDemoSettings] = usePqDemoSettingsPersistAtom();
   const [sendFeeStatus] = useSendFeeStatusAtom();
   const [sendAlertStatus] = useSendTxStatusAtom();
   const [preCheckTxStatus] = usePreCheckTxStatusAtom();
@@ -74,6 +79,10 @@ function SendConfirmContainer() {
     id: sourceInfo?.id ?? '',
     closeWindowAfterResolved: true,
   });
+
+  useEffect(() => {
+    void backgroundApiProxy.serviceHardware.getPqDemoSettings?.();
+  }, []);
 
   useEffect(() => {
     appEventBus.emit(
@@ -155,6 +164,14 @@ function SendConfirmContainer() {
     () => (
       <>
         <Page.Body testID={SendTestIDs.confirmPage}>
+          {pqDemoSettings?.enabled && networkId === PQ_DEMO_NETWORK_ID ? (
+            <Notice
+              mb="$2.5"
+              fullBleed
+              type="info"
+              title="Pro 2 PQ Dual-Sign Demo Active: Confirming executes CreateSession (20130) → Deploy LeanAccount & MockUSDC → Dual-Sign 1 mUSDC transfer to Owner (20131)."
+            />
+          ) : null}
           <Stack>
             {sendFeeStatus.errMessage ? (
               <Notice
@@ -233,6 +250,7 @@ function SendConfirmContainer() {
       </>
     ),
     [
+      pqDemoSettings?.enabled,
       sendFeeStatus.errMessage,
       sendFeeStatus.status,
       intl,

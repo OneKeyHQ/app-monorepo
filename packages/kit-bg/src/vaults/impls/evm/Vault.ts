@@ -11,11 +11,16 @@ import {
   EthersJsonRpcProvider,
   ethers,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/ethers';
+import {
+  PQ_DEMO_GAS_LIMIT,
+  PQ_DEMO_NETWORK_ID,
+} from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
 import { verifyPersonalSignMessage } from '@onekeyhq/core/src/chains/evm/sdkEvm/signMessage';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import { ON_CHAIN_SERVICE_BUSY_ERROR_CODE } from '@onekeyhq/core/src/chains/sol/constants';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import { getPersistedPqDemoSettings } from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqDemoSettingsStore';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { getBulkSendContractAddress } from '@onekeyhq/shared/src/consts/bulkSendContractAddress';
 import { SEND_TX_SERVER_ERROR_CODES } from '@onekeyhq/shared/src/engine/engineConsts';
@@ -2060,6 +2065,49 @@ export default class Vault extends VaultBase {
   override async estimateFee(
     params: IEstimateGasParams,
   ): Promise<IServerEstimateFeeResponse> {
+    if (this.networkId === PQ_DEMO_NETWORK_ID) {
+      const pqDemoSettings = await getPersistedPqDemoSettings();
+      if (pqDemoSettings?.enabled) {
+        let nativeSymbol = 'ETH';
+        let nativeDecimals = 18;
+        let feeSymbol = 'Gwei';
+        let feeDecimals = 9;
+        try {
+          const network = await this.getNetwork();
+          nativeSymbol = network.symbol || nativeSymbol;
+          nativeDecimals = network.decimals ?? nativeDecimals;
+          feeSymbol = network.feeMeta?.symbol || feeSymbol;
+          feeDecimals = network.feeMeta?.decimals ?? feeDecimals;
+        } catch {
+          // Fall back to standard Devnet 31337 ETH defaults when offline.
+        }
+        return {
+          data: {
+            data: {
+              nativeSymbol,
+              nativeDecimals,
+              nativeTokenPrice: {
+                price: 0,
+                price24h: 0,
+              },
+              feeSymbol,
+              feeDecimals,
+              baseFee: '1.9',
+              isEIP1559: true,
+              gasEIP1559: [
+                {
+                  baseFeePerGas: '1.9',
+                  maxFeePerGas: '2',
+                  maxPriorityFeePerGas: '0.1',
+                  gasLimit: String(PQ_DEMO_GAS_LIMIT),
+                  gasLimitForDisplay: String(PQ_DEMO_GAS_LIMIT),
+                },
+              ],
+            },
+          },
+        } as unknown as IServerEstimateFeeResponse;
+      }
+    }
     const tx = params.encodedTx as IEncodedTxEvm | undefined;
     if (tx?.txType !== 4) return super.estimateFee(params);
     const result = await super.estimateFee({

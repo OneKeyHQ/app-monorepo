@@ -19,8 +19,16 @@ import {
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { makeTimeoutPromise } from '@onekeyhq/shared/src/background/backgroundUtils';
 import { HARDWARE_SDK_VERSION } from '@onekeyhq/shared/src/config/appConfig';
+import {
+  type IPQDemoSettingsAtom,
+  PQ_DEMO_CHAIN_ID,
+  PQ_DEMO_DEFAULT_RPC_URL,
+  PQ_DEMO_NETWORK_ID,
+  PQ_DEMO_NETWORK_NAME,
+} from '@onekeyhq/shared/src/config/pqDemo';
 import { BTC_FIRST_TAPROOT_PATH } from '@onekeyhq/shared/src/consts/chainConsts';
 import { WALLET_TYPE_HW } from '@onekeyhq/shared/src/consts/dbConsts';
+import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   OneKeyLocalError,
   UserCancelFromOutside,
@@ -79,7 +87,8 @@ import { NEO_DEVICE_TYPE } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes'
 import numberUtils from '@onekeyhq/shared/src/utils/numberUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import { EHardwareTransportType } from '@onekeyhq/shared/types';
+import { EHardwareTransportType, ENetworkStatus } from '@onekeyhq/shared/types';
+import type { IServerNetwork } from '@onekeyhq/shared/types';
 import type {
   IBleFirmwareReleasePayload,
   IDeviceHomeScreen,
@@ -123,6 +132,11 @@ import {
 } from './hardwareUiEventStateMachine';
 import { copyWalletSessionUiMetadata } from './hardwareUiPayloadUtils';
 import { HardwareVerifyManager } from './HardwareVerifyManager';
+import {
+  getPersistedPqDemoSettings,
+  setPersistedPqDemoSettings,
+} from './pqDemoSettingsStore';
+import { prepareDevnetEnvironment } from './pqDevnetManager';
 import serviceHardwareUtils from './serviceHardwareUtils';
 import { mapThirdPartySearchTargetToSearchDevice } from './thirdPartyDeviceMapping';
 
@@ -5771,6 +5785,74 @@ class ServiceHardware extends ServiceBase {
       console.error('Failed to clear bleConnectId fields:', error);
       throw error;
     }
+  }
+
+  @backgroundMethod()
+  async getPqDemoSettings(): Promise<IPQDemoSettingsAtom> {
+    return getPersistedPqDemoSettings();
+  }
+
+  @backgroundMethod()
+  async ensurePqDevnetNetwork({
+    rpcUrl,
+  }: { rpcUrl?: string } = {}): Promise<string> {
+    const current = await getPersistedPqDemoSettings();
+    const effectiveRpcUrl =
+      (rpcUrl ?? current?.rpcUrl)?.trim() || PQ_DEMO_DEFAULT_RPC_URL;
+
+    const networkInfo: IServerNetwork = {
+      impl: IMPL_EVM,
+      chainId: String(PQ_DEMO_CHAIN_ID),
+      id: PQ_DEMO_NETWORK_ID,
+      name: PQ_DEMO_NETWORK_NAME,
+      symbol: 'ETH',
+      code: 'pq-devnet',
+      shortcode: 'pq-devnet',
+      shortname: 'PQ Devnet',
+      decimals: 18,
+      feeMeta: {
+        decimals: 9,
+        symbol: 'Gwei',
+        isEIP1559FeeEnabled: true,
+        isWithL1BaseFee: false,
+      },
+      status: ENetworkStatus.LISTED,
+      isTestnet: false,
+      logoURI: '',
+      defaultEnabled: true,
+      backendIndex: false,
+      explorerURL: '',
+      isCustomNetwork: true,
+    };
+
+    await this.backgroundApi.serviceCustomRpc.upsertCustomNetworkInfo({
+      networkInfo,
+      rpcUrl: effectiveRpcUrl,
+    });
+    return PQ_DEMO_NETWORK_ID;
+  }
+
+  @backgroundMethod()
+  async updatePqDemoSettings(
+    patch: Partial<IPQDemoSettingsAtom>,
+  ): Promise<IPQDemoSettingsAtom> {
+    const next = await setPersistedPqDemoSettings(patch);
+    if (next.enabled) {
+      await this.ensurePqDevnetNetwork({ rpcUrl: next.rpcUrl });
+    }
+    return next;
+  }
+
+  @backgroundMethod()
+  async preparePqDevnetEnvironment({
+    ownerAddress,
+  }: { ownerAddress?: string } = {}) {
+    const settings = await getPersistedPqDemoSettings();
+    await this.ensurePqDevnetNetwork({ rpcUrl: settings.rpcUrl });
+    return prepareDevnetEnvironment({
+      settings,
+      ownerAddress,
+    });
   }
 }
 

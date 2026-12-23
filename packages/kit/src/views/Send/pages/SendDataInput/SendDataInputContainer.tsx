@@ -58,8 +58,12 @@ import type {
   IChainValue,
   IQRCodeHandlerParseResult,
 } from '@onekeyhq/kit-bg/src/services/ServiceScanQRCode/utils/parseQRCode/type';
-import { useInscriptionProtectionStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useInscriptionProtectionStateAtom,
+  usePqDemoSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
+import { PQ_DEMO_NETWORK_ID } from '@onekeyhq/shared/src/config/pqDemo';
 import { IMPL_ZCASH } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   OneKeyInternalError,
@@ -337,6 +341,14 @@ function SendDataInputContainer() {
     accountId: currentAccount.accountId,
     networkId: currentAccount.networkId,
   });
+  const [pqDemoSettings] = usePqDemoSettingsPersistAtom();
+  const isPQDemoActiveOnNetwork = Boolean(
+    pqDemoSettings?.enabled && currentAccount.networkId === PQ_DEMO_NETWORK_ID,
+  );
+
+  useEffect(() => {
+    void backgroundApiProxy.serviceHardware.getPqDemoSettings?.();
+  }, []);
 
   // Prefetch the private-send support flag while the user is still picking a
   // recipient, so the Regular/Private switch on the amount page can render
@@ -1889,6 +1901,61 @@ function SendDataInputContainer() {
             id: ETranslations.wallet_address_poisoning_alert,
           })}
         />
+      ) : null}
+      {isPQDemoActiveOnNetwork && account?.address ? (
+        <YStack gap="$2">
+          <Notice
+            type="info"
+            title="Pro 2 PQ Dual-Sign Demo (Devnet 31337): Confirm on EVM Account #0 runs CreateSession (20130) → Deploy/Verify → Dual-Sign 1 mUSDC transfer to Owner (20131)."
+          />
+          <XStack gap="$2" flexWrap="wrap">
+            <Button
+              testID="pq-demo-fill-owner-btn"
+              size="small"
+              variant="secondary"
+              onPress={() => {
+                form.setValue(
+                  'to',
+                  {
+                    raw: account.address,
+                    pending: true,
+                    resolved: undefined,
+                    isContract: undefined,
+                    validateError: undefined,
+                    similarAddress: undefined,
+                  },
+                  { shouldDirty: true },
+                );
+              }}
+            >
+              Fill Owner Address
+            </Button>
+            <Button
+              testID="pq-demo-prepare-fund-btn"
+              size="small"
+              variant="secondary"
+              onPress={() => {
+                void backgroundApiProxy.serviceHardware
+                  .preparePqDevnetEnvironment({
+                    ownerAddress: account.address,
+                  })
+                  .then(() => {
+                    Toast.success({
+                      title: 'Devnet 31337 funded & contracts ready',
+                    });
+                  })
+                  .catch((error: unknown) => {
+                    Toast.error({
+                      title:
+                        error instanceof Error ? error.message : String(error),
+                    });
+                  });
+              }}
+            >
+              Prepare Devnet &amp; Fund ETH
+            </Button>
+          </XStack>
+        </YStack>
       ) : null}
       {renderDataInput(requestFocusVisibility)}
     </>
