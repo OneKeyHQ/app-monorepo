@@ -926,7 +926,6 @@ function TwapOrderDetailContent({
                           {renderPartSubtitle(part, effectivePartStatus)}
                         </SizableText>
                       </YStack>
-                      <TwapOrderExplorerButton order={order} part={part} />
                       <Badge badgeSize="sm" badgeType={partBadge.badgeType}>
                         {intl.formatMessage({ id: partBadge.labelKey })}
                       </Badge>

@@ -502,6 +502,11 @@ describe('TWAP order details', () => {
     hash: `0x${'b'.repeat(64)}`,
     txHash: `0x${'a'.repeat(64)}`,
   };
+  const orderUid = `0x${'ab'.repeat(56)}`;
+  const childLink = {
+    orderUid,
+    orderSupportUrl: `https://explorer.cow.fi/orders/${orderUid}`,
+  };
   const explorerButton = () =>
     screen.getByRole('button', {
       name: ETranslations.global_view_in_blockchain_explorer,
@@ -535,6 +540,7 @@ describe('TWAP order details', () => {
           parts: [
             {
               ...state.parts[0],
+              ...childLink,
               status: ESwapTwapPartStatus.FILLED,
               executedSellAmount: state.partSellAmount,
               executedBuyAmount: '3020014',
@@ -676,14 +682,11 @@ describe('TWAP order details', () => {
     });
   }
 
-  it('uses the specific child link, preserves fills and does not offer a second cancellation', async () => {
+  it('hides child links without a TWAP link, preserves fills and prevents a second cancellation', async () => {
     const state = confirmedSchedule(mockOrder);
-    const orderUid = `0x${'ab'.repeat(56)}`;
-    const orderSupportUrl = `https://explorer.cow.fi/orders/${orderUid}`;
     state.parts[0] = {
       ...state.parts[0],
-      orderUid,
-      orderSupportUrl,
+      ...childLink,
       status: ESwapTwapPartStatus.FILLED,
     };
     mockSnapshot = {
@@ -704,8 +707,11 @@ describe('TWAP order details', () => {
     expect(
       screen.getByText(ETranslations.Limit_order_status_filled),
     ).toBeTruthy();
-    fireEvent.click(explorerButton());
-    expect(openUrlExternal).toHaveBeenCalledWith(orderSupportUrl);
+    expect(
+      screen.queryByRole('button', {
+        name: ETranslations.global_view_in_blockchain_explorer,
+      }),
+    ).toBeNull();
   });
 
   it('keeps the explorer link hidden without querying CoW until the order service supplies a TWAP link', async () => {
