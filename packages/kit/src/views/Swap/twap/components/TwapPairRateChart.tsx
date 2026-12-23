@@ -310,6 +310,7 @@ export function TwapPairRateChart({
     theme.textInverse.val,
   ]);
 
+  const compactRate = platformEnv.isNative || platformEnv.isWebMobile;
   const rateText =
     base && unit ? `1 ${base.symbol} = ${marketLabel} ${unit.symbol}` : '';
   return (
@@ -337,14 +338,12 @@ export function TwapPairRateChart({
             }}
             flexShrink={1}
             minWidth={0}
+            minHeight={compactRate ? undefined : 28}
             testID="twap-rate-direction"
           >
             <SizableText
-              size={
-                platformEnv.isNative || platformEnv.isWebMobile
-                  ? '$headingMd'
-                  : '$headingXl'
-              }
+              size={compactRate ? '$headingMd' : '$headingLg'}
+              fontWeight="500"
               numberOfLines={1}
               flexShrink={1}
             >

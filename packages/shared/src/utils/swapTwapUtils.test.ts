@@ -222,6 +222,14 @@ describe('swapTwapUtils', () => {
       }),
     ).toMatchObject({ remainingParts: 0 });
     expect(getSwapTwapProgressPercent(state)).toBe(50);
+    // 22 fills plus one skipped part out of 40 is exactly 57.5%.
+    expect(
+      getSwapTwapProgressPercent({
+        ...state,
+        numberOfParts: 40,
+        filledParts: 22,
+      }),
+    ).toBe(58);
     expect(
       getSwapTwapProgressPercent({
         ...state,
