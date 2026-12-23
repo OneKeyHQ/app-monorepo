@@ -62,24 +62,32 @@ Refresh == {Input(s, [Refresh |-> <<s,"ReadRevision">>, Withdraw |-> Stop]) : s 
 
 \* Bundle download and verification are composite host operations.
 \* Only PACKAGE_MISSING with diff evidence permits JS to mark a full-only retry.
+\* Every transfer action reports an explicit failure. No host exception is
+\* evidence of a successful effect. Retry only at the appropriate boundary.
+TransferRow(s, producers, retry, results) ==
+  Row(s, producers, [ActionFailed |-> Stop, Rejected |-> Stop,
+                     Cancelled |-> Wait("Paused"), Transient |-> Wait(retry)] @@ results)
 Delivery == {
-  Row("Artifact", {"ReadArtifact"}, [FullOnly |-> Download, DiffEligible |-> Download, Rejected |-> Stop]),
-  Row("Downloading", {"DownloadPackage","InspectDownload"}, [
-    FullDownloaded |-> Fetch, DiffDownloaded |-> Fetch, Transient |-> Wait("RetryDownload"),
-    UrlExpired |-> Wait("RefreshUrl"), Cancelled |-> Wait("Paused"),
-    Missing |-> Recover, Rejected |-> Stop]),
-  Row("SignatureFile", {"FetchSignature"}, [
-    Fetched |-> Verify, Transient |-> Wait("RetryFetch"), Rejected |-> Stop]),
-  Row("SignatureCheck", {"VerifySignature"}, [
-    SignatureValid |-> CheckArchive, Transient |-> Wait("RetryVerify"),
-    DiffMissing |-> MissingDiff, Missing |-> Recover, Rejected |-> Stop]),
-  Row("Package", {"CheckPackage"}, [
-    PackageValid |-> <<"Prepare","PrepareTarget">>, Transient |-> Wait("RetryPackage"),
-    DiffMissing |-> MissingDiff, Missing |-> Recover, Rejected |-> Stop]),
-  Row("FullOnly", {"DisableDiff"}, [Marked |-> Recover, Superseded |-> Stop]),
-  Row("Prepare", {"PrepareTarget"}, [
-    Prepared |-> <<"Ready","ReadReadyMode">>, Transient |-> Wait("RetryPrepare"),
-    LocationDenied |-> <<"Incomplete","ShowIncomplete">>, Rejected |-> Stop]),
+  Input(Start, [Transfer |-> <<"Transfer","ReadTransfer">>]),
+  TransferRow("Transfer", {"ReadTransfer"}, "CheckLater", [
+    BeginDownload |-> Select, ResumeFetch |-> Fetch, ResumeVerify |-> Verify,
+    ResumePackage |-> CheckArchive]),
+  TransferRow("Artifact", {"ReadArtifact"}, "CheckLater", [
+    FullOnly |-> Download, DiffEligible |-> Download]),
+  TransferRow("Downloading", {"DownloadPackage","InspectDownload"}, "RetryDownload", [
+    FullDownloaded |-> Fetch, DiffDownloaded |-> Fetch, UrlExpired |-> Wait("RefreshUrl"),
+    Missing |-> Recover, Superseded |-> Stop]),
+  TransferRow("SignatureFile", {"FetchSignature"}, "RetryFetch", [
+    Fetched |-> Verify, Missing |-> Recover, Superseded |-> Stop]),
+  TransferRow("SignatureCheck", {"VerifySignature"}, "RetryVerify", [
+    SignatureValid |-> CheckArchive, DiffMissing |-> MissingDiff, Missing |-> Recover, Superseded |-> Stop]),
+  TransferRow("Package", {"CheckPackage"}, "RetryPackage", [
+    PackageValid |-> <<"Prepare","PrepareTarget">>, DiffMissing |-> MissingDiff, Missing |-> Recover, Superseded |-> Stop]),
+  TransferRow("FullOnly", {"DisableDiff"}, "CheckLater", [
+    Marked |-> Recover, Superseded |-> Stop]),
+  TransferRow("Prepare", {"PrepareTarget"}, "RetryPrepare", [
+    Published |-> Wait("Ready"), Prepared |-> <<"Ready","ReadReadyMode">>,
+    LocationDenied |-> <<"Incomplete","ShowIncomplete">>, Superseded |-> Stop]),
   Input("Paused", [Accept |-> Select, Withdraw |-> Stop]),
   Input("Incomplete", [Accept |-> Select, Cancel |-> Stop]),
   Input("RefreshUrl", [RetryDue |-> <<"RefreshUrl","RefreshSignedUrl">>, Withdraw |-> Stop]),
@@ -161,7 +169,7 @@ Completion == {
   Input("AwaitUnlock", [Unlocked |-> Finish])
 }
 Rules == Completion \cup Assessment \cup Refresh \cup Delivery \cup RetryRules \cup Installation \cup Confirmation
-Reads == {"Finalize","ReadRelease","AssessTarget","ReadChannel","ReadMode","ReadPreference","ReadRevision",
+Reads == {"ReadTransfer","Finalize","ReadRelease","AssessTarget","ReadChannel","ReadMode","ReadPreference","ReadRevision",
           "ReadArtifact","DisableDiff","ClearOldDownload","FetchSignature","VerifySignature",
           "CheckPackage","PrepareTarget","ReadRollback","ReadBudget","ReadRecoveryBudget",
           "RefreshSignedUrl","ReadReadyMode","CheckGate","ReadStartup","InspectActivation","InspectStore"}
@@ -179,12 +187,13 @@ INSTANCE DecisionGraph
 Terminal(s) == s \in {"Completed","Stopped"}
 ValidDecision(s,e,r) ==
   /\ (r[2] = "RevalidateAndApply" => s = "Gate" /\ e = "Allowed")
+  /\ (r[2] = "DisableDiff" => s \in {"SignatureCheck","Package"} /\ e = "DiffMissing")
   /\ (r[2] = "PrepareTarget" => (s = "Package" /\ e = "PackageValid") \/ (s = "RetryPrepare" /\ e = "Available"))
   /\ (r[2] = "Finalize" => (s \in {"Confirm","Store","ForcedStore"} /\ e = "Active") \/ (s = "StartupCheck" /\ e = "Aligned") \/ (s = "AwaitUnlock" /\ e = "Unlocked"))
   /\ (r[2] = "ShowChangelog" => s = "Completion" /\ e \in {"Manual","Force"})
   /\ (r[2] = "NotifyDesktop" => s = "Completion" /\ e = "DesktopPackage")
   /\ (r[2] = "Quarantine" => e \in {"RolledBack","BootFailed"})
-  /\ (e \in {"Rejected","Exhausted","Superseded"} => r[1] = "Stopped" \/ r = Wait(s))
+  /\ (e \in {"Rejected","ActionFailed","Exhausted","Superseded"} => r[1] = "Stopped" \/ r = Wait(s))
   /\ (s \in {"Forced","ForcedStore"} /\ e = "Cancel" => r = Wait(s))
   /\ (s = "Cold" /\ e = "InstallNow" => r = Wait(s))
   /\ (s = "Pending" /\ e = "Startup" => r = StartupCheck)
@@ -195,14 +204,14 @@ ValidDecision(s,e,r) ==
 InitialFacts == [mode |-> "", proof |-> "", fullOnly |-> FALSE]
 Possible(f,a,o) ==
   /\ (a = "ReadMode" /\ o = "ManualDesktop" => f.fullOnly)
-  /\ (a = "ReadArtifact" /\ f.fullOnly => o \in {"FullOnly","Rejected"})
+  /\ (a = "ReadArtifact" /\ f.fullOnly => o # "DiffEligible")
   /\ (o \in {"DiffDownloaded","DiffChanged","DiffWithdrawn","DiffMissing"} => ~f.fullOnly)
   /\ (a = "ReadReadyMode" /\ f.mode # "" => o \in {f.mode,"Replaced"})
   /\ (a = "ReadRollback" /\ o \in {"OlderCustom","AlreadyBuiltin"} => f.mode \in {"Rollback",""})
 AdvanceFacts(f,s,e,a,o) ==
   LET op == Decide(s,e)[2]
       safe ==
-        /\ Assert(e # "Rejected" \/ Decide(s,e) = Stop, "Security rejection must stop")
+        /\ Assert(e \notin {"Rejected","ActionFailed"} \/ Decide(s,e) = Stop, "Rejected or failed effect must stop")
         /\ Assert(op # "DownloadPackage" \/ f.proof = "selected", "Download without target")
         /\ Assert(op # "DisableDiff" \/ e = "DiffMissing", "Invalid full-only retry")
         /\ Assert(op # "FetchSignature" \/ f.proof = "downloaded", "Missing download receipt")
@@ -216,7 +225,11 @@ AdvanceFacts(f,s,e,a,o) ==
         /\ Assert(op # "Finalize" \/ f.proof = "active", "Missing activation evidence")
         /\ Assert(op \notin {"RevalidateAndApply","RestoreBuiltin","RestartOnly"} \/ Resume(op) = "InspectActivation", "Blind handoff replay")
         /\ Assert(op = "None" \/ Resume(op) # "None", "Blocked recovery")
-      reset == Terminal(Decide(s,e)[1]) \/ op \in {"QueueTarget","QueueRollback","ReadStartup","RevalidateAndApply","RestoreBuiltin"}
+      \* A new release lookup cannot inherit the previous artifact's proof.
+      \* After a final rejection no action can consume the old evidence.
+      reset == Terminal(Decide(s,e)[1]) \/ Decide(s,e)[1] = "CheckLater"
+               \/ o \in {"ActionFailed","Rejected","Superseded"}
+               \/ op \in {"ReadRelease","QueueTarget","QueueRollback","ReadStartup","RevalidateAndApply","RestoreBuiltin"}
   IN IF safe THEN [f EXCEPT
         !.fullOnly = ~reset /\ (f.fullOnly \/ o \in {"ShellNewer","FullOnly","Marked","DiffWithdrawn"}),
         !.mode = CASE o = "BundleOlder" -> "Rollback"
@@ -224,13 +237,13 @@ AdvanceFacts(f,s,e,a,o) ==
                       [] reset -> ""
                       [] OTHER -> f.mode,
         !.proof = CASE o \in {"Active","Aligned"} -> "active"
-                       [] reset \/ op \in {"ReadRollback","ReadRecoveryBudget"} -> ""
+                       [] reset \/ op \in {"ReadRollback","ReadRecoveryBudget"} \/ o \in {"Cancelled","Missing","DiffMissing","Marked","UrlExpired"} -> ""
                        [] o \in {"FullOnly","DiffEligible"} -> "selected"
-                       [] o \in {"FullDownloaded","DiffDownloaded"} -> "downloaded"
-                       [] o = "Fetched" -> "fetched"
-                       [] o = "SignatureValid" -> "signed"
+                       [] o \in {"FullDownloaded","DiffDownloaded","ResumeFetch"} -> "downloaded"
+                       [] o \in {"Fetched","ResumeVerify"} -> "fetched"
+                       [] o \in {"SignatureValid","ResumePackage"} -> "signed"
                        [] o = "PackageValid" -> "checked"
-                       [] o = "Prepared" -> "ready"
+                       [] o \in {"Prepared","Published"} -> "ready"
                        [] o = "Allowed" -> "gate"
                        [] OTHER -> f.proof]
      ELSE f
@@ -387,6 +400,7 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @event Prepared 安装文件准备完成
 \* @event Rechecked 已核实当前下载身份
 \* @event Refresh 刷新发布信息
+\* @event ActionFailed 执行报错或返回无效结果，停止本次操作
 \* @event Rejected 请求或校验被拒绝
 \* @event Replaced 更新目标已替换
 \* @event RestartError 收到重启失败通知
@@ -422,3 +436,11 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @event AlreadySeen 已看过更新说明
 \* @event Locked 当前不能显示提示
 \* @event Unlocked 可恢复显示
+\* @state Transfer 核对传输入口
+\* @action ReadTransfer 读取已获准的传输阶段
+\* @event Transfer 启动或恢复传输
+\* @event BeginDownload 开始下载
+\* @event ResumeFetch 已有下载记录，继续获取签名
+\* @event ResumeVerify 继续验签
+\* @event ResumePackage 继续校验包
+\* @event Published 已交由后台发布就绪状态

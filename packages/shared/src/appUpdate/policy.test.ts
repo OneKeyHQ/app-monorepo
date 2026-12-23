@@ -6,7 +6,6 @@ import {
   reconcileStartup,
   releaseAction,
   resumeDownloadStage,
-  shouldDisableDiff,
   shouldDownloadRelease,
   shouldQueuePreparedUpdate,
   transferAction,
@@ -56,16 +55,6 @@ describe('App-owned update policy', () => {
       }),
     ).toBe('NotifyDesktop');
   });
-
-  test.each(['verifyASC', 'verifyPackage'] as const)(
-    'only %s missing with diff evidence disables the patch',
-    (stage) => {
-      expect(shouldDisableDiff(stage, true, true)).toBe(true);
-      expect(shouldDisableDiff(stage, false, true)).toBe(false);
-      expect(shouldDisableDiff(stage, true, false)).toBe(false);
-      expect(shouldDisableDiff('install', true, true)).toBe(false);
-    },
-  );
 
   test.each([EUpdateStrategy.silent, EUpdateStrategy.seamless])(
     'preference pauses only the download for strategy %s',

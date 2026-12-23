@@ -47,10 +47,12 @@
     "SignatureFile",
     "StartupCheck",
     "Stopped",
-    "Store"
+    "Store",
+    "Transfer"
   ],
   "events": [
     "Accept",
+    "ActionFailed",
     "Active",
     "Aligned",
     "Allowed",
@@ -61,6 +63,7 @@
     "AutoOff",
     "AutoRetry",
     "Available",
+    "BeginDownload",
     "BootFailed",
     "BuildChanged",
     "BundleNewer",
@@ -114,12 +117,16 @@
     "PolicyChanged",
     "PreApplied",
     "Prepared",
+    "Published",
     "Rechecked",
     "Refresh",
     "Rejected",
     "Replaced",
     "RestartError",
     "RestartFailed",
+    "ResumeFetch",
+    "ResumePackage",
+    "ResumeVerify",
     "RetryDue",
     "Rollback",
     "RolledBack",
@@ -136,6 +143,7 @@
     "Stored",
     "Superseded",
     "TargetChanged",
+    "Transfer",
     "Transient",
     "Unchanged",
     "Unlocked",
@@ -181,6 +189,7 @@
     "ReadRevision",
     "ReadRollback",
     "ReadStartup",
+    "ReadTransfer",
     "RefreshSignedUrl",
     "RestartOnly",
     "RestoreBuiltin",
@@ -233,6 +242,7 @@
     "ReadRevision": "ReadRevision",
     "ReadRollback": "ReadRollback",
     "ReadStartup": "ReadStartup",
+    "ReadTransfer": "ReadTransfer",
     "RefreshSignedUrl": "RefreshSignedUrl",
     "RestartOnly": "InspectActivation",
     "RestoreBuiltin": "InspectActivation",
@@ -271,10 +281,13 @@
       "Withdrawn"
     ],
     "CheckPackage": [
+      "ActionFailed",
+      "Cancelled",
       "DiffMissing",
       "Missing",
       "PackageValid",
       "Rejected",
+      "Superseded",
       "Transient"
     ],
     "ClearBuiltin": [],
@@ -283,21 +296,31 @@
       "Superseded"
     ],
     "DisableDiff": [
+      "ActionFailed",
+      "Cancelled",
       "Marked",
-      "Superseded"
+      "Rejected",
+      "Superseded",
+      "Transient"
     ],
     "DownloadPackage": [
+      "ActionFailed",
       "Cancelled",
       "DiffDownloaded",
       "FullDownloaded",
       "Missing",
       "Rejected",
+      "Superseded",
       "Transient",
       "UrlExpired"
     ],
     "FetchSignature": [
+      "ActionFailed",
+      "Cancelled",
       "Fetched",
+      "Missing",
       "Rejected",
+      "Superseded",
       "Transient"
     ],
     "Finalize": [
@@ -327,11 +350,13 @@
       "Stored"
     ],
     "InspectDownload": [
+      "ActionFailed",
       "Cancelled",
       "DiffDownloaded",
       "FullDownloaded",
       "Missing",
       "Rejected",
+      "Superseded",
       "Transient",
       "UrlExpired"
     ],
@@ -357,9 +382,13 @@
       "Rejected"
     ],
     "PrepareTarget": [
+      "ActionFailed",
+      "Cancelled",
       "LocationDenied",
       "Prepared",
+      "Published",
       "Rejected",
+      "Superseded",
       "Transient"
     ],
     "Quarantine": [],
@@ -376,9 +405,12 @@
       "Stored"
     ],
     "ReadArtifact": [
+      "ActionFailed",
+      "Cancelled",
       "DiffEligible",
       "FullOnly",
-      "Rejected"
+      "Rejected",
+      "Transient"
     ],
     "ReadBudget": [
       "Available",
@@ -458,6 +490,16 @@
       "Running",
       "StaleRunning"
     ],
+    "ReadTransfer": [
+      "ActionFailed",
+      "BeginDownload",
+      "Cancelled",
+      "Rejected",
+      "ResumeFetch",
+      "ResumePackage",
+      "ResumeVerify",
+      "Transient"
+    ],
     "RefreshSignedUrl": [
       "DiffChanged",
       "DiffWithdrawn",
@@ -506,15 +548,26 @@
     "ShowReady": [],
     "ShowStore": [],
     "VerifySignature": [
+      "ActionFailed",
+      "Cancelled",
       "DiffMissing",
       "Missing",
       "Rejected",
       "SignatureValid",
+      "Superseded",
       "Transient"
     ]
   },
   "table": {
     "Artifact": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Cancelled": {
+        "nextState": "Paused",
+        "effect": "None"
+      },
       "DiffEligible": {
         "nextState": "Downloading",
         "effect": "DownloadPackage"
@@ -525,6 +578,10 @@
       },
       "Rejected": {
         "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Transient": {
+        "nextState": "CheckLater",
         "effect": "None"
       }
     },
@@ -564,6 +621,10 @@
       "Startup": {
         "nextState": "StartupCheck",
         "effect": "ReadStartup"
+      },
+      "Transfer": {
+        "nextState": "Transfer",
+        "effect": "ReadTransfer"
       }
     },
     "AwaitUnlock": {
@@ -794,6 +855,10 @@
       }
     },
     "Downloading": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Cancelled": {
         "nextState": "Paused",
         "effect": "None"
@@ -811,6 +876,10 @@
         "effect": "None"
       },
       "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Superseded": {
         "nextState": "Stopped",
         "effect": "None"
       },
@@ -900,12 +969,28 @@
       }
     },
     "FullOnly": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Cancelled": {
+        "nextState": "Paused",
+        "effect": "None"
+      },
       "Marked": {
         "nextState": "Recovery",
         "effect": "None"
       },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Superseded": {
         "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Transient": {
+        "nextState": "CheckLater",
         "effect": "None"
       }
     },
@@ -1106,6 +1191,14 @@
       }
     },
     "Package": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Cancelled": {
+        "nextState": "Paused",
+        "effect": "None"
+      },
       "DiffMissing": {
         "nextState": "FullOnly",
         "effect": "DisableDiff"
@@ -1119,6 +1212,10 @@
         "effect": "PrepareTarget"
       },
       "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Superseded": {
         "nextState": "Stopped",
         "effect": "None"
       },
@@ -1182,6 +1279,14 @@
       }
     },
     "Prepare": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Cancelled": {
+        "nextState": "Paused",
+        "effect": "None"
+      },
       "LocationDenied": {
         "nextState": "Incomplete",
         "effect": "ShowIncomplete"
@@ -1190,7 +1295,15 @@
         "nextState": "Ready",
         "effect": "ReadReadyMode"
       },
+      "Published": {
+        "nextState": "Ready",
+        "effect": "None"
+      },
       "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Superseded": {
         "nextState": "Stopped",
         "effect": "None"
       },
@@ -1500,6 +1613,14 @@
       }
     },
     "SignatureCheck": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Cancelled": {
+        "nextState": "Paused",
+        "effect": "None"
+      },
       "DiffMissing": {
         "nextState": "FullOnly",
         "effect": "DisableDiff"
@@ -1516,17 +1637,37 @@
         "nextState": "Package",
         "effect": "CheckPackage"
       },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Transient": {
         "nextState": "RetryVerify",
         "effect": "None"
       }
     },
     "SignatureFile": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Cancelled": {
+        "nextState": "Paused",
+        "effect": "None"
+      },
       "Fetched": {
         "nextState": "SignatureCheck",
         "effect": "VerifySignature"
       },
+      "Missing": {
+        "nextState": "Recovery",
+        "effect": "None"
+      },
       "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Superseded": {
         "nextState": "Stopped",
         "effect": "None"
       },
@@ -1638,6 +1779,40 @@
       "Withdrawn": {
         "nextState": "Stopped",
         "effect": "Retire"
+      }
+    },
+    "Transfer": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "BeginDownload": {
+        "nextState": "Artifact",
+        "effect": "ReadArtifact"
+      },
+      "Cancelled": {
+        "nextState": "Paused",
+        "effect": "None"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "ResumeFetch": {
+        "nextState": "SignatureFile",
+        "effect": "FetchSignature"
+      },
+      "ResumePackage": {
+        "nextState": "Package",
+        "effect": "CheckPackage"
+      },
+      "ResumeVerify": {
+        "nextState": "SignatureCheck",
+        "effect": "VerifySignature"
+      },
+      "Transient": {
+        "nextState": "CheckLater",
+        "effect": "None"
       }
     }
   }

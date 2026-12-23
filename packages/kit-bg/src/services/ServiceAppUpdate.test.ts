@@ -469,8 +469,45 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(atomValue.downloadedEvent).toBeUndefined();
     });
 
+    test('late receipts cannot overwrite a cancelled or replaced transfer', async () => {
+      const event = { latestVersion: '2.0.0', bundleVersion: '55' };
+      for (const target of [
+        {
+          status: EAppUpdateStatus.notify,
+          latestVersion: '2.0.0',
+          jsBundleVersion: '55',
+        },
+        {
+          status: EAppUpdateStatus.downloadPackage,
+          latestVersion: '2.0.1',
+          jsBundleVersion: '55',
+        },
+        {
+          status: EAppUpdateStatus.downloadPackage,
+          latestVersion: '2.0.0',
+          jsBundleVersion: '56',
+        },
+      ]) {
+        resetAtom(target);
+        expect(await service.updateDownloadedEvent(event)).toBe(false);
+        expect(atomValue.downloadedEvent).toBeUndefined();
+      }
+    });
+
+    test('a resume command cannot skip an unconfirmed verification stage', async () => {
+      resetAtom({ status: EAppUpdateStatus.downloadASC });
+      expect(await service.verifyASC(true)).toBe(false);
+      expect(await service.verifyASC()).toBe(true);
+      expect(await service.verifyPackage(true)).toBe(false);
+      expect(atomValue.status).toBe(EAppUpdateStatus.verifyASC);
+      expect(await service.verifyASC(true)).toBe(true);
+    });
+
     test('updateDownloadedEvent stores downloaded event in atom', async () => {
-      resetAtom({ status: EAppUpdateStatus.downloadPackage });
+      resetAtom({
+        status: EAppUpdateStatus.downloadPackage,
+        latestVersion: '2.0.0',
+      });
 
       const event = {
         latestVersion: '2.0.0',
@@ -650,6 +687,10 @@ describe('ServiceAppUpdate state transitions', () => {
       await service.downloadPackage();
       expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackage);
 
+      await service.updateDownloadedEvent({
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app.zip',
+      });
       await service.downloadASC();
       expect(atomValue.status).toBe(EAppUpdateStatus.downloadASC);
 
@@ -659,10 +700,6 @@ describe('ServiceAppUpdate state transitions', () => {
       await service.verifyPackage();
       expect(atomValue.status).toBe(EAppUpdateStatus.verifyPackage);
 
-      await service.updateDownloadedEvent({
-        latestVersion: '2.0.0',
-        downloadUrl: 'https://cdn.onekey.so/app.zip',
-      });
       await service.readyToInstall();
       expect(atomValue.status).toBe(EAppUpdateStatus.ready);
     });
@@ -1795,13 +1832,13 @@ describe('ServiceAppUpdate state transitions', () => {
       });
 
       await service.downloadPackage();
-      await service.downloadASC();
-      await service.verifyASC();
-      await service.verifyPackage();
       await service.updateDownloadedEvent({
         latestVersion: '2.0.0',
         downloadUrl: 'https://cdn.onekey.so/app.zip',
       });
+      await service.downloadASC();
+      await service.verifyASC();
+      await service.verifyPackage();
       await service.readyToInstall();
 
       await jest.advanceTimersByTimeAsync(31 * 60 * 1000);
@@ -2166,32 +2203,55 @@ describe('ServiceAppUpdate state transitions', () => {
   });
 
   // =========================================================================
-  // setCurrentUpdateAttemptId — persist attemptId across install / relaunch so
-  // the post-restart success event can re-emit the same id as
-  // softwareUpdateStarted.
+  // Bind the analytics id and the transfer receipt in the same admission.
   // =========================================================================
-  describe('setCurrentUpdateAttemptId', () => {
-    test('persists the attemptId into the atom', async () => {
-      resetAtom({ currentUpdateAttemptId: undefined });
-
-      await service.setCurrentUpdateAttemptId('attempt-uuid-1');
-
-      expect(atomValue.currentUpdateAttemptId).toBe('attempt-uuid-1');
+  describe('download attempt identity', () => {
+    test('the next admission rotates the persisted id and rejects late callbacks for the same release', async () => {
+      resetAtom({ status: EAppUpdateStatus.notify, latestVersion: '2.0.0' });
+      const event = {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app.zip',
+      };
+      expect(await service.downloadPackage(undefined, 'first')).toBe(true);
+      expect(atomValue.currentUpdateAttemptId).toBe('first');
+      expect(await service.downloadPackage(undefined, 'second')).toBe(true);
+      expect(atomValue.currentUpdateAttemptId).toBe('second');
+      await service.cancelInFlightUpdate({
+        latestVersion: '2.0.0',
+        attemptId: 'first',
+      });
+      await service.downloadPackageFailed(
+        { code: EUpdateErrorCode.networkError, step: 'download' },
+        { attemptId: 'first' },
+      );
+      expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackage);
+      expect(await service.updateDownloadedEvent(event, 'first')).toBe(false);
+      expect(atomValue.downloadedEvent).toBeUndefined();
+      expect(await service.updateDownloadedEvent(event, 'second')).toBe(true);
+      expect(await service.downloadASC(false, 'first')).toBe(false);
+      expect(await service.downloadASC(false, 'second')).toBe(true);
+      expect(await service.verifyASC(false, 'second')).toBe(true);
+      expect(await service.verifyPackage(false, 'second')).toBe(true);
+      expect(await service.readyToInstall('first')).toBe(false);
+      expect(atomValue.status).toBe(EAppUpdateStatus.verifyPackage);
+      expect(await service.readyToInstall('second')).toBe(true);
     });
 
-    test('overwrites a previously persisted attemptId on next rotation', async () => {
-      resetAtom({ currentUpdateAttemptId: 'attempt-uuid-1' });
-
-      await service.setCurrentUpdateAttemptId('attempt-uuid-2');
-
-      expect(atomValue.currentUpdateAttemptId).toBe('attempt-uuid-2');
+    test('a rejected download leaves the current attempt intact', async () => {
+      resetAtom({
+        status: EAppUpdateStatus.verifyASC,
+        currentUpdateAttemptId: 'first',
+      });
+      expect(await service.downloadPackage(undefined, 'second')).toBe(false);
+      expect(atomValue.currentUpdateAttemptId).toBe('first');
     });
 
-    test('passing undefined clears the persisted id', async () => {
-      resetAtom({ currentUpdateAttemptId: 'attempt-uuid-1' });
-
-      await service.setCurrentUpdateAttemptId(undefined);
-
+    test('a download without an id clears the old attempt', async () => {
+      resetAtom({
+        status: EAppUpdateStatus.notify,
+        currentUpdateAttemptId: 'first',
+      });
+      expect(await service.downloadPackage()).toBe(true);
       expect(atomValue.currentUpdateAttemptId).toBeUndefined();
     });
 
@@ -4517,13 +4577,13 @@ describe('ServiceAppUpdate state transitions', () => {
 
       // User retries and succeeds — walk through full state chain
       await service.downloadPackage();
-      await service.downloadASC();
-      await service.verifyASC();
-      await service.verifyPackage();
       await service.updateDownloadedEvent({
         latestVersion: '2.0.0',
         downloadUrl: 'https://cdn.onekey.so/app.zip',
       });
+      await service.downloadASC();
+      await service.verifyASC();
+      await service.verifyPackage();
       await service.readyToInstall();
       expect(atomValue.status).toBe(EAppUpdateStatus.ready);
 
@@ -5262,13 +5322,13 @@ describe('ServiceAppUpdate failedRecoveryTimer', () => {
     // Start new download (from failed state, which is allowed)
     // Walk through the full state chain so the 30-min download timeout is also cleared
     await service.downloadPackage();
-    await service.downloadASC();
-    await service.verifyASC();
-    await service.verifyPackage();
     await service.updateDownloadedEvent({
       latestVersion: '2.0.0',
       downloadUrl: 'https://cdn.onekey.so/app.zip',
     });
+    await service.downloadASC();
+    await service.verifyASC();
+    await service.verifyPackage();
     await service.readyToInstall();
     expect(atomValue.status).toBe(EAppUpdateStatus.ready);
 

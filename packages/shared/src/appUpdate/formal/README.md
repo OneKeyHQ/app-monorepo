@@ -50,12 +50,34 @@ pure generated decisions. The background service owns the persisted update
 snapshot and pending install task. Foreground and background can inhabit
 different JS heaps. Neither caches a second mutable machine. Keep the existing
 mutex, budgets, cancellation and native admission checks around each effect.
+
+[useDownloadPackage](../../../../kit/src/components/AppUpdate/useDownloadPackage.tsx)
+sends a single `Transfer` command to a new generated Machine inside the foreground
+download mutex. It runs through publication, pause, recovery or failure. The
+background status and receipt remain the checkpoint for the next launch.
+Transport retries and signed URL renewal stay inside the action. JS fallback
+marks the next eligible attempt as full-only and yields to existing recovery.
+The host owns scheduling, UI and installation. Outside this transaction the
+app continues to use projections. An unexpected action fails closed.
 A numeric generated ordinal must never enter storage or an IPC payload.
+
+### Transfer action results
+
+Every transfer action has its own success results and four shared failure
+results defined by `TransferRow`. `Rejected` covers denied admission or
+validation. `ActionFailed` covers host failures without a retry path.
+`Cancelled` pauses. `Transient` waits at the corresponding retry boundary.
+A changed owner returns `Superseded` where applicable. Only package absence
+during verification with an incremental receipt can emit `DiffMissing`.
+`DisableDiff` reports `Marked` only after successful cleanup. The SDK adapter
+maps exceptions to results. The generated runtime rejects an out-of-contract
+return even if the host reports success.
 
 | Decision | Execution and evidence |
 | --- | --- |
 | Assess → Compare → Channel | ServiceAppUpdate checks freshness, an explicit empty release set with an active custom bundle, shell-first comparison, frozen targets and boot quarantine. An absent or malformed version alone cannot trigger rollback. |
 | Mode → Preference → Offer / Forced / Store / OptIn | Both discovery and initial UI use the same release policy. AppUpdateForeground presents a view after unlock. A displayed prompt is not consent. Accept, Cancel and AutoEnabled are later commands. Forced prompts ignore Cancel. Direct downloads exclude stores. |
+| Transfer → Artifact / SignatureFile / SignatureCheck / Package | A fresh command reads artifact eligibility. A resume must match the recorded stage or its failure under the background mutex. |
 | Artifact → Downloading | The foreground hook calls BundleUpdate.downloadBundle or AppUpdate.downloadPackage. The returned artifact may differ from the requested one. A download receipt is not a verification result. |
 | SignatureFile → SignatureCheck → Package | Bundle downloadBundleASC validates inline signature parameters. verifyBundleASC handles verification, reconstruction and host fallback. verifyBundle checks the package. Shell adapters use downloadASC, verifyASC and verifyPackage. The hook keeps its mutex across the chain and waits for native settlement after timeouts. |
 | FullOnly / RefreshUrl / Recovery | Only PACKAGE_MISSING at a bundle verification stage with diff evidence sets the JS session marker keyed by target and digests. Clear obsolete bytes and consult the retry budget. Remove withdrawn diff fields on URL refresh. Never retry a rejected signature as a missing package. |
@@ -76,9 +98,6 @@ A numeric generated ordinal must never enter storage or an IPC payload.
   are for Android direct distribution only. Desktop package availability
   has more states than mobile. A false installer result cannot distinguish
   busy, cancelled and disallowed.
-- The generated Machine is exercised by replay. Production uses projections
-  at the boundaries above. The existing services and hooks still execute
-  transfers, refresh URLs and manage persistence. TLC models abstract
-  outcomes and finite evidence. It cannot prove host I/O, process-wide
-  atomicity, platform-specific retry classification or a successful restart.
-  Validate those separately on packaged apps and devices.
+- TLC models abstract outcomes and finite evidence. It cannot prove host I/O,
+  process-wide atomicity, platform-specific retry classification or a successful
+  restart. Validate those separately on packaged apps and devices.

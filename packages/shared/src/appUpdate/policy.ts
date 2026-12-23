@@ -8,7 +8,6 @@ import { EAppUpdateStatus, EUpdateStrategy } from './type';
 
 import type { Actions } from './formal/generated/UpdatePolicyDecisions';
 import type { IAppUpdateInfo, IUpdateDecision } from './type';
-import type { TUpdateErrorStep } from '../modules3rdParty/auto-update/error';
 
 // Keep the wire enums and persisted statuses independent of generated ordinals.
 type IResult<K extends keyof Actions> = Awaited<ReturnType<Actions[K]>>;
@@ -94,23 +93,6 @@ export function transferAction(status: EAppUpdateStatus) {
     default:
       return null;
   }
-}
-
-// The current host exposes one composite verification operation. An ordinary
-// missing full archive and a rejected signature must not disable the diff.
-export function shouldDisableDiff(
-  stage: TUpdateErrorStep,
-  missing: boolean,
-  hasDiff: boolean,
-) {
-  if (!missing || !hasDiff) return false;
-  if (stage !== 'verifyASC' && stage !== 'verifyPackage') return false;
-  return (
-    actionFor(
-      stage === 'verifyASC' ? PolicyState.SignatureCheck : PolicyState.Package,
-      PolicyEvent.DiffMissing,
-    ) === 'DisableDiff'
-  );
 }
 
 export function completionAction({
