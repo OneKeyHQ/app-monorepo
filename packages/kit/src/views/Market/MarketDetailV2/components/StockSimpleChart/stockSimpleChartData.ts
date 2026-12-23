@@ -250,18 +250,6 @@ const STOCK_SIMPLE_CHART_MARKET_SESSION_ORDER = [
   'POST_MARKET',
 ] as const;
 
-const STOCK_SIMPLE_CHART_SESSION_ORDER: Record<
-  IStockSimpleChartSession,
-  number | undefined
-> = {
-  overnight: 0,
-  preMarket: 1,
-  regular: 2,
-  postMarket: 3,
-  // Starts with the trading day itself, so it never waits on a later session.
-  fullHours: undefined,
-};
-
 /**
  * Whether a session's series is the previous trading day's. The chart endpoint
  * answers a session that has not begun yet with its last completed run, so
@@ -277,15 +265,14 @@ export function isStockSimpleChartSessionFromPreviousDay({
   marketSession?: string;
   session?: IStockSimpleChartSession;
 }): boolean {
-  const sessionOrder = session
-    ? STOCK_SIMPLE_CHART_SESSION_ORDER[session]
-    : undefined;
-  const marketOrder = (
-    STOCK_SIMPLE_CHART_MARKET_SESSION_ORDER as readonly string[]
-  ).indexOf(marketSession ?? '');
-  return (
-    sessionOrder !== undefined && marketOrder >= 0 && sessionOrder > marketOrder
+  const order: readonly string[] = STOCK_SIMPLE_CHART_MARKET_SESSION_ORDER;
+  // Full hours starts with the trading day itself, so it never waits on a
+  // later session.
+  const sessionOrder = order.indexOf(
+    (session && STOCK_SIMPLE_CHART_LIVE_MARKET_SESSIONS[session]) ?? '',
   );
+  const marketOrder = order.indexOf(marketSession ?? '');
+  return sessionOrder >= 0 && marketOrder >= 0 && sessionOrder > marketOrder;
 }
 
 // How long each session runs on a regular trading day.

@@ -194,8 +194,9 @@ export function BaseMarketTokenPrice({
   ...props
 }: {
   price: string;
-  tokenSymbol: string;
-  tokenName: string;
+  // Unused; kept so existing callers need no change.
+  tokenSymbol?: string;
+  tokenName?: string;
   lastUpdated?: string;
   currency?: string;
 } & ISizableTextProps) {

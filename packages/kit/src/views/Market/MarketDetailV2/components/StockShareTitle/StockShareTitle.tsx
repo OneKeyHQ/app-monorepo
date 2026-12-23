@@ -32,8 +32,6 @@ import type { LayoutChangeEvent } from 'react-native';
 type IStockShareTitleProps = {
   quote: IStockShareTitleQuote;
   stock?: IMarketStockInfo;
-  tokenName: string;
-  tokenSymbol: string;
 };
 
 /**
@@ -72,30 +70,6 @@ function useClosedAtText(
         { id: ETranslations.market_stock_closed_at__desc },
         { time: formatStockTradeTime(time, options) },
       );
-}
-
-function StockSharePriceText({
-  price,
-  size,
-  testID,
-  tokenName,
-  tokenSymbol,
-}: {
-  price: string;
-  size: ISizableTextProps['size'];
-  testID: string;
-  tokenName: string;
-  tokenSymbol: string;
-}) {
-  return (
-    <BaseMarketTokenPrice
-      testID={testID}
-      size={size}
-      price={price}
-      tokenName={tokenName}
-      tokenSymbol={tokenSymbol}
-    />
-  );
 }
 
 /**
@@ -207,13 +181,10 @@ function StockLatestTradeRow({
   latest,
   isHalted,
   stock,
-  ...token
 }: {
   latest: NonNullable<IStockShareTitleQuote['latest']>;
   isHalted: boolean;
   stock?: IMarketStockInfo;
-  tokenName: string;
-  tokenSymbol: string;
 }) {
   return (
     <XStack
@@ -229,11 +200,10 @@ function StockLatestTradeRow({
         stock={stock}
         inlineSize="sm"
       />
-      <StockSharePriceText
+      <BaseMarketTokenPrice
         testID="stock-share-latest-price"
         size="$bodySmMedium"
         price={latest.price}
-        {...token}
       />
       <StockPriceChangeFigures
         testID="stock-share-latest-price-change"
@@ -275,8 +245,6 @@ function DesktopPriceColumn({
   onElement,
   renderPrice,
   children,
-  tokenName,
-  tokenSymbol,
 }: {
   value: IStockShareTitlePrice;
   priceTestID: string;
@@ -289,8 +257,6 @@ function DesktopPriceColumn({
   onElement: (element: unknown) => void;
   renderPrice?: (price: ReactNode) => ReactNode;
   children?: ReactNode;
-  tokenName: string;
-  tokenSymbol: string;
 }) {
   let priceSize: ISizableTextProps['size'] = '$heading3xl';
   if (isSolePrice) {
@@ -299,12 +265,10 @@ function DesktopPriceColumn({
     priceSize = '$heading2xl';
   }
   const price = (
-    <StockSharePriceText
+    <BaseMarketTokenPrice
       testID={priceTestID}
       size={priceSize}
       price={value.price}
-      tokenName={tokenName}
-      tokenSymbol={tokenSymbol}
     />
   );
   return (
@@ -351,7 +315,6 @@ export function StockShareTitleDesktop({
   quote,
   stock,
   renderMainPrice,
-  ...token
 }: IStockShareTitleProps & {
   renderMainPrice: (price: ReactNode) => ReactNode;
 }) {
@@ -391,17 +354,16 @@ export function StockShareTitleDesktop({
           <YStack gap="$0.5">
             <XStack>
               {renderMainPrice(
-                <StockSharePriceText
+                <BaseMarketTokenPrice
                   testID="stock-share-main-price"
                   size="$heading3xl"
                   price={main.price}
-                  {...token}
                 />,
               )}
             </XStack>
             <StockShareTitleMobileChange quote={quote} />
           </YStack>
-          <StockShareTitleMobileStatus quote={quote} stock={stock} {...token} />
+          <StockShareTitleMobileStatus quote={quote} stock={stock} />
         </YStack>
       ) : (
         <>
@@ -418,7 +380,6 @@ export function StockShareTitleDesktop({
               onLayout={(event) => handleLayout('main', event)}
               onElement={(element) => setElement('main', element)}
               renderPrice={renderMainPrice}
-              {...token}
             >
               {quote.isRegular ? (
                 <StockRegularStatus
@@ -449,7 +410,6 @@ export function StockShareTitleDesktop({
                 isPending={isPending}
                 onLayout={(event) => handleLayout('latest', event)}
                 onElement={(element) => setElement('latest', element)}
-                {...token}
               >
                 {latest ? (
                   <StockLatestTradeSession
@@ -537,7 +497,6 @@ export function StockShareTitleMobileChange({
 export function StockShareTitleMobileStatus({
   quote,
   stock,
-  ...token
 }: IStockShareTitleProps) {
   const latest = getVisibleLatest(quote);
   if (quote.isRegular) {
@@ -550,7 +509,6 @@ export function StockShareTitleMobileStatus({
           latest={latest}
           isHalted={quote.isHalted}
           stock={stock}
-          {...token}
         />
       ) : null}
       {isLatestLoading(quote) ? (

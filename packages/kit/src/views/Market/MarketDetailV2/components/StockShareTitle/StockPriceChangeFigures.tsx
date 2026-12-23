@@ -2,8 +2,8 @@ import { NumberSizeableText, SizableText, XStack } from '@onekeyhq/components';
 import type { ISizableTextProps } from '@onekeyhq/components';
 
 import { PriceChangePercentage } from '../../../components/PriceChangePercentage';
+import { resolveDisplayedPriceChange } from '../../utils/displayedPriceChange';
 import { formatPriceChangeDisplay } from '../../utils/statValue';
-import { resolveDisplayedPriceChange } from '../InformationPanel/stockMobilePriceChange';
 
 /** "+$0.22 (+0.16%)", or nothing when the move is unknown. */
 export function StockPriceChangeFigures({

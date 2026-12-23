@@ -1,5 +1,3 @@
-import { useMemo } from 'react';
-
 import { useIntl } from 'react-intl';
 
 import {
@@ -17,7 +15,6 @@ import {
 } from '@onekeyhq/kit/src/views/Market/components/MarketTokenPrice';
 import { PriceChangePercentage } from '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
 
 import { StockMarketStatusBadge } from '../../../components/PerpsBadges';
 import {
@@ -27,19 +24,18 @@ import {
 import { useStockDetail } from '../../hooks/StockDetailContext';
 import { useStockShareTitleQuote } from '../../hooks/StockShareTitleQuoteContext';
 import { useSelectedStockTokenTrading } from '../../hooks/useSelectedStockTokenTrading';
+import { useStockHeaderStatus } from '../../hooks/useStockHeaderStatus';
 import { useStockPriceSource } from '../../hooks/useStockPriceSource';
 import { useTokenDetail } from '../../hooks/useTokenDetail';
+import { resolveDisplayedPriceChange } from '../../utils/displayedPriceChange';
 import {
   STAT_FALLBACK_VALUE,
   formatPriceChangeDisplay,
 } from '../../utils/statValue';
-import { buildStockInfoFromPublicDetail } from '../../utils/stockPublicDataUtils';
 import {
   StockShareTitleMobileChange,
   StockShareTitleMobileStatus,
 } from '../StockShareTitle/StockShareTitle';
-
-import { resolveDisplayedPriceChange } from './stockMobilePriceChange';
 
 function PriceModeButton({
   selected,
@@ -145,8 +141,7 @@ export function StockMobilePriceHeader() {
     isPriceSourceReady,
   } = useStockPriceSource();
   const { tokenDetail } = useTokenDetail();
-  const { stockDetail, stockPreview, selectedTokenVariant, stockId } =
-    useStockDetail();
+  const { stockDetail, stockPreview, stockId } = useStockDetail();
   const sharePreview =
     stockPreview?.quote?.source === 'share' ? stockPreview.quote : undefined;
   // The list quote is explicitly labeled until the default source is known.
@@ -185,15 +180,7 @@ export function StockMobilePriceHeader() {
   });
   const { color: priceChangeColor } =
     formatPriceChangeDisplay(priceChangePercent);
-  const stockStatus = useMemo<IMarketStockInfo | undefined>(() => {
-    if (!stockDetail) return tokenDetail?.stock;
-    return buildStockInfoFromPublicDetail(stockDetail, {
-      source: tokenDetail?.stock?.source ?? selectedTokenVariant?.issuer,
-      isPaused:
-        tokenDetail?.stock?.isPaused ??
-        selectedTokenVariant?.tradingHours?.isPaused,
-    });
-  }, [stockDetail, tokenDetail?.stock, selectedTokenVariant]);
+  const stockStatus = useStockHeaderStatus();
   const tokenTrading = useSelectedStockTokenTrading(!isSharePrice);
   const changeValueText = priceChangeValue?.toFixed();
   const tokenName = stockDetail?.name ?? tokenDetail?.name ?? '';
@@ -215,8 +202,6 @@ export function StockMobilePriceHeader() {
         testID="stock-share-main-price"
         size="$heading3xl"
         price={titleQuote.main.price}
-        tokenName={tokenName}
-        tokenSymbol={tokenSymbol}
       />
     );
   } else if (price) {
@@ -319,12 +304,7 @@ export function StockMobilePriceHeader() {
           </SizableText>
         ) : null}
         {titleQuote ? (
-          <StockShareTitleMobileStatus
-            quote={titleQuote}
-            stock={stockStatus}
-            tokenName={tokenName}
-            tokenSymbol={tokenSymbol}
-          />
+          <StockShareTitleMobileStatus quote={titleQuote} stock={stockStatus} />
         ) : null}
         {isPriceSourceReady && !titleQuote ? (
           <StockMarketStatusBadge

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
-import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
@@ -33,10 +32,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EWatchlistFrom } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketStockDetailInitialSection } from '@onekeyhq/shared/src/routes';
-import type {
-  IMarketAccountPortfolioDisplayItem,
-  IMarketStockInfo,
-} from '@onekeyhq/shared/types/marketV2';
+import type { IMarketAccountPortfolioDisplayItem } from '@onekeyhq/shared/types/marketV2';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { MarketStarV2 } from '../../components/MarketStarV2';
@@ -77,8 +73,10 @@ import { useStockShareTitleQuote } from '../hooks/StockShareTitleQuoteContext';
 import { useMarketDetailPositionTab } from '../hooks/useMarketDetailPositionTab';
 import { useMarketDetailTabMinHeight } from '../hooks/useMarketDetailTabMinHeight';
 import { useSelectedStockTokenTrading } from '../hooks/useSelectedStockTokenTrading';
+import { useStockHeaderStatus } from '../hooks/useStockHeaderStatus';
 import { useStockPriceSource } from '../hooks/useStockPriceSource';
 import { useTokenDetail } from '../hooks/useTokenDetail';
+import { resolveDisplayedPriceChange } from '../utils/displayedPriceChange';
 import {
   STAT_FALLBACK_VALUE,
   formatCurrencyStatValue,
@@ -88,7 +86,6 @@ import {
   formatRatioValue,
 } from '../utils/statValue';
 import {
-  buildStockInfoFromPublicDetail,
   formatDirectPercentValue,
   formatStockAnalystConsensus,
 } from '../utils/stockPublicDataUtils';
@@ -267,13 +264,6 @@ function StockPageHeader({
   );
 }
 
-// The design shows the move with two decimals ("+$9.46") while the derived
-// figure carries full precision, so clamp for display — but only above one
-// cent, sub-cent moves keep the price formatter's adaptive precision.
-function roundPriceChangeForDisplay(value: BigNumber) {
-  return value.abs().gte(0.01) ? value.decimalPlaces(2) : value;
-}
-
 // Live headline price.
 function StockLivePrice({
   price,
@@ -327,7 +317,7 @@ function StockPriceHeader({
 }) {
   const intl = useIntl();
   const { tokenDetail } = useTokenDetail();
-  const { stockDetail, selectedTokenVariant } = useStockDetail();
+  const { stockDetail } = useStockDetail();
   const isSharePrice = priceMode === 'share';
   const price = isSharePrice ? stockDetail?.price : tokenDetail?.price;
   // The simple chart's selected range replaces the 24h move while it is drawn.
@@ -344,42 +334,14 @@ function StockPriceHeader({
   } else if (isSharePrice) {
     reportedPriceChangeValue = stockDetail?.priceChange24hValue;
   }
-  // Only the share feed reports the absolute move. Everywhere else it is
-  // derived from the percentage and the price shown next to it, so the two
-  // figures on the line can never disagree.
-  const priceChangeValue = useMemo(() => {
-    if (reportedPriceChangeValue) {
-      const reported = new BigNumber(reportedPriceChangeValue);
-      if (reported.isFinite()) {
-        return roundPriceChangeForDisplay(reported);
-      }
-    }
-    if (price === undefined || priceChangePercent === undefined) {
-      return undefined;
-    }
-    const priceBN = new BigNumber(price);
-    const percentBN = new BigNumber(priceChangePercent);
-    if (!priceBN.isFinite() || !percentBN.isFinite()) {
-      return undefined;
-    }
-    const ratio = percentBN.dividedBy(100).plus(1);
-    if (ratio.isZero() || !ratio.isFinite()) {
-      return undefined;
-    }
-    return roundPriceChangeForDisplay(priceBN.minus(priceBN.dividedBy(ratio)));
-  }, [price, priceChangePercent, reportedPriceChangeValue]);
+  const priceChangeValue = resolveDisplayedPriceChange({
+    price,
+    priceChangePercent,
+    reportedPriceChangeValue,
+  });
   const { color: priceChangeColor } =
     formatPriceChangeDisplay(priceChangePercent);
-  const stockStatus = useMemo<IMarketStockInfo | undefined>(() => {
-    if (!stockDetail) return tokenDetail?.stock;
-    // Combine the listing's market status with the selected token's metadata.
-    return buildStockInfoFromPublicDetail(stockDetail, {
-      source: tokenDetail?.stock?.source ?? selectedTokenVariant?.issuer,
-      isPaused:
-        tokenDetail?.stock?.isPaused ??
-        selectedTokenVariant?.tradingHours?.isPaused,
-    });
-  }, [stockDetail, tokenDetail?.stock, selectedTokenVariant]);
+  const stockStatus = useStockHeaderStatus();
   // The token price follows the token selected in the trade panel, so its
   // status does too: switching to a 24/5 token outside its hours reads closed.
   const tokenTrading = useSelectedStockTokenTrading(!isSharePrice);
@@ -431,8 +393,6 @@ function StockPriceHeader({
             quote={titleQuote}
             stock={stockStatus}
             renderMainPrice={renderPriceTooltip}
-            tokenName={stockDetail?.name ?? ''}
-            tokenSymbol={stockDetail?.symbol ?? ''}
           />
         ) : (
           <>

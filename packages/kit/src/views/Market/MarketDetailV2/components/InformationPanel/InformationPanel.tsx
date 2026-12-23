@@ -25,6 +25,7 @@ import {
   useMarketSimpleChartRangePriceChange,
 } from '../../hooks/MarketSimpleChartRangeChangeContext';
 import { useMarketDetailDisplayData } from '../../hooks/useMarketDetailDisplayData';
+import { resolveDisplayedPriceChange } from '../../utils/displayedPriceChange';
 import {
   MARKET_CAP_FORMATTER,
   USD_CURRENCY_FORMATTER,
@@ -36,7 +37,6 @@ import { TokenSecurityAlert } from '../TokenSecurityAlert';
 import { useTokenSecurity } from '../TokenSecurityAlert/hooks';
 
 import { InformationPanelSkeleton } from './InformationPanelSkeleton';
-import { resolveDisplayedPriceChange } from './stockMobilePriceChange';
 import { StockMobilePriceHeader } from './StockMobilePriceHeader';
 
 import type { IMarketMobileDetailKind } from '../../utils/marketMobileDetailKind';

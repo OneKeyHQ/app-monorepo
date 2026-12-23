@@ -287,9 +287,6 @@ export function StockSimpleChartContent({
   // fallback that belongs to the current one.
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
-  // Two refreshes of the same scope can overlap, and the later one can answer
-  // first. Ordering the writes keeps an older series from being restored by the
-  // paced polls that read this fallback.
   const minRefreshMs = resolveStockSimpleChartMinRefreshMs({
     range: requestRange,
   });

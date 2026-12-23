@@ -383,14 +383,6 @@ function getStockTokenTradableDescriptionId(
     : ETranslations.market_token_trading_24_5__desc;
 }
 
-/**
- * Market status chip for tokenized stocks of every issuer (see OK-58043).
- * The chip describes the underlying market only; it does not determine
- * whether the token can trade (OK-58986).
- * Pass `disableTooltip` when the chip is used as a popover trigger (e.g. the
- * trading-hours panel) — the wrapping trigger owns the press, so the hover
- * tooltip must not compete with it.
- */
 // Matches the inline row's `gap="$1"`.
 const INLINE_STATUS_ROW_GAP = 4;
 
@@ -400,6 +392,14 @@ const STOCK_FROZEN_QUOTE_VARIANTS = new Set([
   EUSMarketStatusVariant.Halted,
 ]);
 
+/**
+ * Market status chip for tokenized stocks of every issuer (see OK-58043).
+ * The chip describes the underlying market only; it does not determine
+ * whether the token can trade (OK-58986).
+ * Pass `disableTooltip` when the chip is used as a popover trigger (e.g. the
+ * trading-hours panel) — the wrapping trigger owns the press, so the hover
+ * tooltip must not compete with it.
+ */
 const StockIsOpenBadge = memo(
   ({
     stock,
