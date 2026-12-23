@@ -1278,6 +1278,21 @@ export default function TokenDetailsModal() {
     [],
   );
 
+  const [balanceRefreshSeq, setBalanceRefreshSeq] = useState<
+    ITokenDetailsContextValue['balanceRefreshSeq']
+  >({});
+
+  const requestBalanceRefresh = useCallback(
+    ({ accountId, networkId }: { accountId: string; networkId: string }) => {
+      const key = `${accountId}_${networkId}`;
+      setBalanceRefreshSeq((prev) => ({
+        ...prev,
+        [key]: (prev[key] ?? 0) + 1,
+      }));
+    },
+    [],
+  );
+
   // Context value
   const contextValue = useMemo(
     () => ({
@@ -1290,6 +1305,8 @@ export default function TokenDetailsModal() {
       batchUpdateTokenDetails,
       tokenAccountMap,
       setTokenAccountMap,
+      balanceRefreshSeq,
+      requestBalanceRefresh,
     }),
     [
       tokenMetadata,
@@ -1301,6 +1318,8 @@ export default function TokenDetailsModal() {
       batchUpdateTokenDetails,
       tokenAccountMap,
       setTokenAccountMap,
+      balanceRefreshSeq,
+      requestBalanceRefresh,
     ],
   );
   return (

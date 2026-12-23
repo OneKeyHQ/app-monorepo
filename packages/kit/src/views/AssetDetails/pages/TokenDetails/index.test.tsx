@@ -37,6 +37,7 @@ const mockParams = {
   tokenMap: { Ethereum: fiat('9'), Base: fiat('0') },
 };
 let mockPager: IAppPagerProps;
+let mockContext: ReturnType<typeof useTokenDetailsContext>;
 let mockUpdateDetails: ReturnType<
   typeof useTokenDetailsContext
 >['updateTokenDetails'];
@@ -107,7 +108,8 @@ jest.mock(
 jest.mock('./TokenDetailsPager', () => ({
   TokenDetailsPager: (props: IAppPagerProps) => {
     mockPager = props;
-    mockUpdateDetails = useTokenDetailsContext().updateTokenDetails;
+    mockContext = useTokenDetailsContext();
+    mockUpdateDetails = mockContext.updateTokenDetails;
     return null;
   },
 }));
@@ -156,4 +158,22 @@ it('orders aggregate tabs by descending fiat as details arrive and keeps the sel
     'Scroll',
   ]);
   expect(mockFooterNetwork).toBe('Unichain');
+});
+
+it('counts balance refresh requests per account and network', () => {
+  render(<TokenDetailsModal />);
+  expect(mockContext.balanceRefreshSeq).toEqual({});
+
+  const request = (networkId: string) =>
+    act(() =>
+      mockContext.requestBalanceRefresh({ accountId: 'account', networkId }),
+    );
+  request('Base');
+  request('Base');
+  request('Arbitrum');
+
+  expect(mockContext.balanceRefreshSeq).toEqual({
+    account_Base: 2,
+    account_Arbitrum: 1,
+  });
 });

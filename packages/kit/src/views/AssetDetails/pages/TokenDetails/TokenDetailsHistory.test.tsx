@@ -25,10 +25,19 @@ let mockPromiseOptions: {
   overrideIsFocused: (isPageFocused: boolean) => boolean;
 };
 let mockRequestHistory: () => Promise<unknown>;
+type IMockChangedAccount = { accountId: string; networkId: string };
+type IMockHistoryResponse = {
+  txs: IAccountHistoryTx[];
+  accountsWithChangedTxs: IMockChangedAccount[];
+};
+const mockHistoryResponse = (
+  accountsWithChangedTxs: IMockChangedAccount[] = [],
+): IMockHistoryResponse => ({ txs: [], accountsWithChangedTxs });
 const mockFetchAccountHistory = jest.fn<
-  Promise<{ txs: IAccountHistoryTx[] }>,
+  Promise<IMockHistoryResponse>,
   [{ accountId: string }]
 >();
+const mockRequestBalanceRefresh = jest.fn();
 const mockOwner = {} as HTMLElement;
 const mockLoadMore = jest.fn();
 const mockResetLoadMore = jest.fn();
@@ -97,6 +106,11 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/historyList', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => mockRouteFocused,
+}));
+jest.mock('./TokenDetailsContext', () => ({
+  useTokenDetailsContext: () => ({
+    requestBalanceRefresh: mockRequestBalanceRefresh,
+  }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: (
@@ -189,6 +203,7 @@ beforeEach(() => {
   mockPushModal.mockClear();
   mockPush.mockClear();
   mockFetchAccountHistory.mockReset();
+  mockRequestBalanceRefresh.mockClear();
   mockMaybeOpenPrivateSendHistoryDetail.mockReset();
 });
 
@@ -240,9 +255,9 @@ it('keeps a new cold history scope loading until its own request completes', asy
   jest.useFakeTimers();
   const firstAccountId = 'first-cold-history-account';
   const secondAccountId = 'second-cold-history-account';
-  const secondResponse = Promise.withResolvers<{ txs: IAccountHistoryTx[] }>();
+  const secondResponse = Promise.withResolvers<IMockHistoryResponse>();
   mockFetchAccountHistory
-    .mockResolvedValueOnce({ txs: [] })
+    .mockResolvedValueOnce(mockHistoryResponse())
     .mockReturnValueOnce(secondResponse.promise);
 
   const { rerender } = render(
@@ -263,7 +278,7 @@ it('keeps a new cold history scope loading until its own request completes', asy
   );
   expect(mockHistoryListProps.initialized).toBe(false);
   await act(async () => {
-    secondResponse.resolve({ txs: [] });
+    secondResponse.resolve(mockHistoryResponse());
     await pendingRequest;
   });
   expect(mockHistoryListProps.initialized).toBe(true);
@@ -326,4 +341,59 @@ it('uses the independent private history stream for the private tab', () => {
   expect(mockPrivateHistory).toHaveBeenCalledWith(
     expect.objectContaining({ starknetPrivacyMode: 'private' }),
   );
+});
+
+const changedAccount = { accountId: 'account', networkId: 'eth--1' };
+
+it('asks for a balance refresh when the history reports changed transactions', async () => {
+  mockFetchAccountHistory
+    .mockResolvedValueOnce(mockHistoryResponse())
+    .mockResolvedValueOnce(mockHistoryResponse([changedAccount]));
+  render(<TokenDetailsHistory {...props} />);
+
+  await act(async () => {
+    await mockRequestHistory();
+  });
+  expect(mockRequestBalanceRefresh).not.toHaveBeenCalled();
+
+  await act(async () => {
+    await mockRequestHistory();
+  });
+  expect(mockRequestBalanceRefresh).toHaveBeenCalledTimes(1);
+  expect(mockRequestBalanceRefresh).toHaveBeenCalledWith(changedAccount);
+});
+
+it('asks for a balance refresh even when a newer request overtook the one that saw the change', async () => {
+  const overtaken = Promise.withResolvers<IMockHistoryResponse>();
+  mockFetchAccountHistory
+    .mockReturnValueOnce(overtaken.promise)
+    .mockResolvedValueOnce(mockHistoryResponse());
+  render(<TokenDetailsHistory {...props} />);
+
+  const overtakenRequest = mockRequestHistory();
+  await act(async () => {
+    await mockRequestHistory();
+  });
+  expect(mockRequestBalanceRefresh).not.toHaveBeenCalled();
+
+  await act(async () => {
+    overtaken.resolve(mockHistoryResponse([changedAccount]));
+    await overtakenRequest;
+  });
+  expect(mockRequestBalanceRefresh).toHaveBeenCalledTimes(1);
+  expect(mockRequestBalanceRefresh).toHaveBeenCalledWith(changedAccount);
+});
+
+it('does not ask for a balance refresh once the history is unmounted', async () => {
+  const late = Promise.withResolvers<IMockHistoryResponse>();
+  mockFetchAccountHistory.mockReturnValueOnce(late.promise);
+  const { unmount } = render(<TokenDetailsHistory {...props} />);
+
+  const lateRequest = mockRequestHistory();
+  unmount();
+  await act(async () => {
+    late.resolve(mockHistoryResponse([changedAccount]));
+    await lateRequest;
+  });
+  expect(mockRequestBalanceRefresh).not.toHaveBeenCalled();
 });

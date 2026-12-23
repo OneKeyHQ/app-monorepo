@@ -263,6 +263,7 @@ function TokenDetailsHeaderContent({
     updateTokenMetadata,
     tokenDetails: tokenDetailsContext,
     updateTokenDetails,
+    balanceRefreshSeq,
   } = useTokenDetailsContext();
 
   const [settings] = useSettingsPersistAtom();
@@ -332,6 +333,8 @@ function TokenDetailsHeaderContent({
       : undefined;
 
   const tokenDetailsKey = `${accountId}_${networkId}`;
+  // Moves when this account's history reports new or settled transactions.
+  const balanceRefreshCount = balanceRefreshSeq[tokenDetailsKey] ?? 0;
   const tokenDetailsCacheKey = `${accountId}_${networkId}_${
     tokenInfo.address ?? ''
   }_${settings.currencyInfo.id}`;
@@ -438,12 +441,17 @@ function TokenDetailsHeaderContent({
         });
         return data;
       },
+      // `balanceRefreshCount` is not read by the request; it is what makes the
+      // hook read the balance again. As a dependency, a change that falls on a
+      // covered page is kept until the page returns.
+      // oxlint-disable-next-line react-hooks/exhaustive-deps
       [
         accountId,
         networkId,
         tokenInfo.address,
         updateTokenDetails,
         tokenDetailsCacheKey,
+        balanceRefreshCount,
       ],
       tokenDetailsPromiseOptions,
     );

@@ -55,6 +55,14 @@ export interface ITokenDetailsContextValue {
   setTokenAccountMap: React.Dispatch<
     React.SetStateAction<Record<string, string>>
   >;
+  // How many times a fresh balance was asked for, per `${accountId}_${networkId}`
+  // (the `tokenDetails` key). A header reads its balance again when its own
+  // count moves.
+  balanceRefreshSeq: Record<string, number>;
+  requestBalanceRefresh: (params: {
+    accountId: string;
+    networkId: string;
+  }) => void;
 }
 
 export const TokenDetailsContext = createContext<ITokenDetailsContextValue>({
@@ -67,6 +75,8 @@ export const TokenDetailsContext = createContext<ITokenDetailsContextValue>({
   batchUpdateTokenDetails: () => {},
   tokenAccountMap: {},
   setTokenAccountMap: () => {},
+  balanceRefreshSeq: {},
+  requestBalanceRefresh: () => {},
 });
 
 export const useTokenDetailsContext = () => useContext(TokenDetailsContext);

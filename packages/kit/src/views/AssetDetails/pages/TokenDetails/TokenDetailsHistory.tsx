@@ -43,6 +43,7 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
+import { useTokenDetailsContext } from './TokenDetailsContext';
 import { TokenDetailsPaginationObserver } from './TokenDetailsPager';
 
 import type { IProps } from '.';
@@ -81,6 +82,7 @@ function TokenDetailsHistoryContent({
   const [settings] = useSettingsPersistAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const { updateAddressesInfo } = useHistoryListActions().current;
+  const { requestBalanceRefresh } = useTokenDetailsContext();
   const historyCacheKey = useMemo(
     () =>
       [
@@ -169,6 +171,13 @@ function TokenDetailsHistoryContent({
           sourceCurrency: settings.currencyInfo.id,
           currencyMap,
         });
+        // New or settled transactions move the balance in the header, which
+        // reads it once. The background has folded them into local history by
+        // now and no later response repeats them, so pass them on even when a
+        // newer fetch superseded this one.
+        if (activeRef.current && r.accountsWithChangedTxs.length > 0) {
+          requestBalanceRefresh({ accountId, networkId });
+        }
         // Skip side effects if a newer fetch superseded this one.
         if (!isCurrentRequest()) {
           return r.txs ?? [];
@@ -203,6 +212,7 @@ function TokenDetailsHistoryContent({
       updateAddressesInfo,
       historyCacheKey,
       onFirstPageResponse,
+      requestBalanceRefresh,
     ],
     historyPromiseOptions,
   );
