@@ -28867,6 +28867,7 @@
     "packages/kit/src/views/UniversalSearch/components/SearchResultItems/utils/contractAddress.ts": 10462,
     "packages/kit/src/views/UniversalSearch/components/UniversalSearchAddressLookup.tsx": 4862,
     "packages/kit/src/views/UniversalSearch/components/UniversalSearchMarketResults.tsx": 19794,
+    "packages/kit/src/views/UniversalSearch/components/confirmHex64WebSearch.tsx": 24398,
     "packages/kit/src/views/UniversalSearch/components/marketSearchMetric.ts": 23019,
     "packages/kit/src/views/UniversalSearch/customerSupportSearch.ts": 10721,
     "packages/kit/src/views/UniversalSearch/hooks/useSettingsSearch.ts": 16712,

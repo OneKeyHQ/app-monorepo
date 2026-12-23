@@ -1744,7 +1744,7 @@ export function UniversalSearch({
                   }}
                   getSearchInput={getSearchInput}
                   source={source}
-                  allowHex64WebSearch
+                  hex64WebSearchText={lookupAddress}
                 />
               ) : null}
             </UniversalSearchAddressLookup>

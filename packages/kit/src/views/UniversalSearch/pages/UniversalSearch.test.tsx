@@ -313,9 +313,9 @@ jest.mock('../components/UniversalSearchAddressLookup', () => ({
     address: string;
     isLookingUp: boolean;
     onLookUp: () => void;
-    // The web search row, shown here by its title and its option.
+    // The web search row, shown here by its title and the text it searches.
     children?: {
-      props: { item: IUniversalSearchDapp; allowHex64WebSearch?: boolean };
+      props: { item: IUniversalSearchDapp; hex64WebSearchText?: string };
     } | null;
   }) => (
     <>
@@ -329,7 +329,7 @@ jest.mock('../components/UniversalSearchAddressLookup', () => ({
       {props.children ? (
         <i
           data-testid="web-search-row"
-          data-allow={String(props.children.props.allowHex64WebSearch)}
+          data-text={props.children.props.hex64WebSearchText}
         >
           {props.children.props.item.payload.name}
         </i>
@@ -1005,14 +1005,14 @@ describe('look up by address', () => {
   );
 
   it.each([HEX, HEX.slice(2)])(
-    'offers the web search of %s below the lookup row, with its option',
+    'offers the web search of %s below the lookup row, with that text',
     async (text) => {
       await searchFor(text);
       const webSearch = screen.getByTestId('web-search-row');
       expect(webSearch.textContent).toBe(
         `${ETranslations.explore_search_placeholder} "${text}"`,
       );
-      expect(webSearch.dataset.allow).toBe('true');
+      expect(webSearch.dataset.text).toBe(text);
       expect(row()?.compareDocumentPosition(webSearch)).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
@@ -1075,7 +1075,10 @@ describe('look up by address', () => {
     await press();
     await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
     spies.forEach((spy) => spy.mockRestore());
-    expect(JSON.stringify(written)).not.toContain(HEX.slice(2));
+    // Objects are read in full, and errors by their message.
+    expect(
+      [JSON.stringify(written), ...written.flat().map(String)].join('\n'),
+    ).not.toContain(HEX.slice(2));
   });
 
   it('shows the empty state when a press finds nothing', async () => {

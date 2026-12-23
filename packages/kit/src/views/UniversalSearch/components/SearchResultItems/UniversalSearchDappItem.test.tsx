@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
 
-import { act, fireEvent, render } from '@testing-library/react';
+import type { ReactElement } from 'react';
+
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 
 import { SEARCH_ITEM_ID } from '@onekeyhq/shared/src/consts/discovery';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -24,11 +26,17 @@ yarn jest packages/kit/src/views/UniversalSearch/components/SearchResultItems/Un
 const TEST_MNEMONIC =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
+type IShownDialog = {
+  renderContent: ReactElement;
+  onClose: (extra?: { flag?: string }) => void;
+};
+
 const mockHandleWebSite = jest.fn();
 const mockAddIntoRecentSearchList = jest.fn();
 const mockUniversalSearchClick = jest.fn();
 const mockOpenUrlExternal = jest.fn();
 const mockOpenUrlInSystemBrowser = jest.fn(async (_url: string) => true);
+const mockShowDialog = jest.fn<void, [IShownDialog]>();
 const mockIsWalletSecretSearchInput = jest.fn(
   async (input: string) => input === TEST_MNEMONIC,
 );
@@ -37,9 +45,16 @@ jest.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 1 },
 }));
 
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+
 jest.mock('@onekeyhq/components', () => ({
+  Dialog: { show: (props: IShownDialog) => mockShowDialog(props) },
   Icon: () => null,
   Image: Object.assign(() => null, { Fallback: () => null }),
+  SizableText: ({ children }: { children: string }) => children,
+  YStack: ({ children }: { children: ReactElement }) => children,
 }));
 
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => {
@@ -342,22 +357,36 @@ describe('UniversalSearchDappItem', () => {
 describe('UniversalSearchDappItem web search of 32-byte hex', () => {
   // secp256k1 private key 1: public, and the shape of a transaction hash.
   const HEX = `0x${'0'.repeat(63)}1`;
-  const press = async (input: string, allowHex64WebSearch?: boolean) => {
-    const { getByTestId, unmount } = render(
-      <UniversalSearchDappItem
-        item={buildGoogleSearchItem(input)}
-        getSearchInput={() => input}
-        source={EUniversalSearchSource.Unknown}
-        allowHex64WebSearch={allowHex64WebSearch}
-      />,
-    );
-    await act(async () => {
-      fireEvent.click(getByTestId('dapp-result'));
+  // Runs the press and both delayed steps, as far as they go by now.
+  const settle = () =>
+    act(async () => {
       await Promise.resolve();
       await Promise.resolve();
       jest.runAllTimers();
     });
-    unmount();
+  // Presses the row of `text`. The field holds another key by then.
+  const press = async (text: string) => {
+    const { getByTestId } = render(
+      <UniversalSearchDappItem
+        item={buildGoogleSearchItem(text)}
+        getSearchInput={() => `0x${'0'.repeat(63)}2`}
+        source={EUniversalSearchSource.Unknown}
+        hex64WebSearchText={text}
+      />,
+    );
+    fireEvent.click(getByTestId('dapp-result'));
+    await settle();
+  };
+  const answer = async (flag?: string) => {
+    mockShowDialog.mock.lastCall?.[0].onClose({ flag });
+    await settle();
+  };
+  const expectNothingDone = () => {
+    expect(mockUniversalSearchClick).not.toHaveBeenCalled();
+    expect(mockHandleWebSite).not.toHaveBeenCalled();
+    expect(mockOpenUrlExternal).not.toHaveBeenCalled();
+    expect(mockOpenUrlInSystemBrowser).not.toHaveBeenCalled();
+    expect(mockAddIntoRecentSearchList).not.toHaveBeenCalled();
   };
 
   beforeEach(() => {
@@ -368,6 +397,7 @@ describe('UniversalSearchDappItem web search of 32-byte hex', () => {
   });
 
   afterEach(() => {
+    cleanup();
     jest.useRealTimers();
     mockIsWalletSecretSearchInput.mockImplementation(
       async (input: string) => input === TEST_MNEMONIC,
@@ -375,10 +405,17 @@ describe('UniversalSearchDappItem web search of 32-byte hex', () => {
   });
 
   it.each([HEX, HEX.slice(2), `0X${'A'.repeat(64)}`])(
-    'opens the web search of %s with the option and keeps nothing',
+    'shows the text of the row, asks, searches for %s and keeps nothing',
     async (text) => {
-      await press(text, true);
+      await press(text);
+      expect(mockShowDialog).toHaveBeenCalledTimes(1);
+      expect(
+        render(mockShowDialog.mock.calls[0][0].renderContent).container
+          .textContent,
+      ).toBe(text);
+      expectNothingDone();
 
+      await answer('confirm');
       expect(mockHandleWebSite.mock.calls).toEqual([
         [
           {
@@ -403,6 +440,15 @@ describe('UniversalSearchDappItem web search of 32-byte hex', () => {
     },
   );
 
+  it.each(['cancel', undefined])(
+    'does nothing when the dialog closes with %s',
+    async (flag) => {
+      await press(HEX);
+      await answer(flag);
+      expectNothingDone();
+    },
+  );
+
   it.each([
     ['desktop', 'isDesktop', mockOpenUrlExternal],
     ['mobile', 'isNative', mockOpenUrlInSystemBrowser],
@@ -410,7 +456,8 @@ describe('UniversalSearchDappItem web search of 32-byte hex', () => {
     'opens it in the system browser on %s, not in the in-app browser',
     async (_, platform, open) => {
       const replaced = jest.replaceProperty(platformEnv, platform, true);
-      await press(HEX, true);
+      await press(HEX);
+      await answer('confirm');
       replaced.restore();
 
       expect(open.mock.calls).toEqual([[uriUtils.buildGoogleSearchUrl(HEX)]]);
@@ -421,25 +468,32 @@ describe('UniversalSearchDappItem web search of 32-byte hex', () => {
 
   it('ends the error of a failed open on mobile, which holds the address', async () => {
     const replaced = jest.replaceProperty(platformEnv, 'isNative', true);
-    const opened = Promise.reject(new OneKeyLocalError(`no app for ${HEX}`));
-    const handled = jest.spyOn(opened, 'catch');
-    mockOpenUrlInSystemBrowser.mockReturnValueOnce(opened);
-    await press(HEX, true);
+    let handled: jest.SpyInstance | undefined;
+    mockOpenUrlInSystemBrowser.mockImplementationOnce((url) => {
+      const opened = Promise.reject(new OneKeyLocalError(`no app for ${url}`));
+      handled = jest.spyOn(opened, 'catch');
+      return opened;
+    });
+    await press(HEX);
+    await answer('confirm');
     replaced.restore();
 
     expect(handled).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    [HEX, undefined],
-    [`${HEX} note`, true],
-    [`key=${HEX}`, true],
-    [TEST_MNEMONIC, true],
-  ])('does nothing for %s with the option %s', async (text, option) => {
-    await press(text, option);
+  it.each([`${HEX} note`, `key=${HEX}`, TEST_MNEMONIC])(
+    'never asks for %s, and does nothing',
+    async (text) => {
+      await press(text);
+      expect(mockShowDialog).not.toHaveBeenCalled();
+      expectNothingDone();
+    },
+  );
 
-    expect(mockUniversalSearchClick).not.toHaveBeenCalled();
-    expect(mockHandleWebSite).not.toHaveBeenCalled();
-    expect(mockAddIntoRecentSearchList).not.toHaveBeenCalled();
+  it('never asks for the web search row of other text', async () => {
+    mockIsWalletSecretSearchInput.mockImplementation(async () => false);
+    await pressItem(buildGoogleSearchItem('btc price'), () => 'btc price');
+    expect(mockShowDialog).not.toHaveBeenCalled();
+    expect(mockHandleWebSite).toHaveBeenCalledTimes(1);
   });
 });
