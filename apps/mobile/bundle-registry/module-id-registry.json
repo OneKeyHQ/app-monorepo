@@ -24843,6 +24843,7 @@
     "packages/kit/src/views/AssetDetails/pages/TokenDetails/index.tsx": 24046,
     "packages/kit/src/views/AssetDetails/pages/TokenDetails/tokenDetailsMarketNavigation.ts": 13541,
     "packages/kit/src/views/AssetDetails/pages/TokenDetails/tokenDetailsNetworkAutoEnable.ts": 12837,
+    "packages/kit/src/views/AssetDetails/pages/TokenDetails/useAggregateBalanceRefresh.ts": 9509,
     "packages/kit/src/views/AssetDetails/pages/TokenDetails/useAggregateTokenDetails.ts": 3554,
     "packages/kit/src/views/AssetDetails/pages/TokenDetails/useLocalWalletPool.ts": 1169,
     "packages/kit/src/views/AssetDetails/pages/TokenDetails/useTokenDetailsSwapEntry.ts": 16063,

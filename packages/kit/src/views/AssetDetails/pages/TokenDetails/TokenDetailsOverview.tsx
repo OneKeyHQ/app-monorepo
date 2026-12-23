@@ -62,6 +62,7 @@ import TokenDetailsBalanceHero from './TokenDetailsBalanceHero';
 import { useTokenDetailsContext } from './TokenDetailsContext';
 import { TokenDetailsDeFiBlock } from './TokenDetailsDeFiBlock';
 import { pushSwapFromTokenDetails } from './TokenDetailsHeader';
+import { useAggregateBalanceRefresh } from './useAggregateBalanceRefresh';
 import { useAggregateTokenDetails } from './useAggregateTokenDetails';
 import { useTokenDetailsSwapEntry } from './useTokenDetailsSwapEntry';
 
@@ -244,6 +245,13 @@ function TokenDetailsOverview(props: IProps) {
   );
 
   const showLoadingState = !hasBalanceData && (isBackfillingDetails ?? true);
+
+  useAggregateBalanceRefresh({
+    accountId,
+    tokens,
+    isAllNetworks,
+    isActive: pagerPage.isFocused,
+  });
 
   const earnMembers = useMemo(
     () =>
