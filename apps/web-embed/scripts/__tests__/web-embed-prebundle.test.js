@@ -736,8 +736,8 @@ describe('web-embed-prebundle', () => {
     ).toThrow('Archive exceeds extraction limits');
   });
 
-  it('writes a verified receipt on a cold restore', async () => {
-    const sourceDirectory = path.join(temporaryDirectory, 'source');
+  async function prepareRestore({ unsafe = false } = {}) {
+    const sourceDirectory = path.join(temporaryDirectory, 'source/web-embed');
     const releaseDirectory = path.join(temporaryDirectory, 'release');
     const outputDirectory = path.join(temporaryDirectory, 'cold/web-build');
     const receiptPath = path.join(
@@ -749,14 +749,17 @@ describe('web-embed-prebundle', () => {
     const sourceFile = path.join(sourceDirectory, 'index.html');
     fs.writeFileSync(sourceFile, '<html>restored</html>');
     const archivePath = path.join(releaseDirectory, ARCHIVE_NAME);
+    const entries = ['web-embed/index.html'];
+    if (unsafe) {
+      fs.writeFileSync(
+        path.join(sourceDirectory, '../unexpected.txt'),
+        'outside web-embed',
+      );
+      entries.push('unexpected.txt');
+    }
     await tar.create(
-      {
-        cwd: sourceDirectory,
-        file: archivePath,
-        gzip: true,
-        prefix: 'web-embed',
-      },
-      ['index.html'],
+      { cwd: path.dirname(sourceDirectory), file: archivePath, gzip: true },
+      entries,
     );
 
     const archive = fs.readFileSync(archivePath);
@@ -864,14 +867,14 @@ describe('web-embed-prebundle', () => {
       const digest = url.pathname.split('/').at(-1);
       const attempt = (blobAttempts.get(digest) || 0) + 1;
       blobAttempts.set(digest, attempt);
-      if (digest === archiveDigest && attempt === 1) {
+      if (!unsafe && digest === archiveDigest && attempt === 1) {
         throw Object.assign(new TypeError('terminated'), {
           cause: Object.assign(new Error('connection reset'), {
             code: 'ECONNRESET',
           }),
         });
       }
-      if (digest === attestationDigest && attempt === 1) {
+      if (!unsafe && digest === attestationDigest && attempt === 1) {
         return new Response('service unavailable', { status: 503 });
       }
       const bytes = blobs.get(digest);
@@ -886,6 +889,42 @@ describe('web-embed-prebundle', () => {
       }
       callback(new Error(`Unexpected command: ${command}`));
     });
+
+    return {
+      fetchImpl,
+      outputDirectory,
+      receiptPath,
+      manifest,
+      ociDigest,
+      immutableReference,
+    };
+  }
+
+  it('rejects an unexpected archive entry and cleans up the partial restore', async () => {
+    const { fetchImpl, outputDirectory, receiptPath } = await prepareRestore({
+      unsafe: true,
+    });
+    const parent = path.dirname(outputDirectory);
+    fs.mkdirSync(outputDirectory, { recursive: true });
+    const existing = path.join(outputDirectory, 'index.html');
+    fs.writeFileSync(existing, 'previous build');
+    await expect(
+      restoreRelease({ fetchImpl, outputDirectory, receiptPath }),
+    ).rejects.toThrow('Unsafe archive entry: unexpected.txt');
+    expect(fs.readFileSync(existing, 'utf8')).toBe('previous build');
+    expect(fs.existsSync(receiptPath)).toBe(false);
+    expect(fs.readdirSync(parent)).toEqual([path.basename(outputDirectory)]);
+  }, 15_000);
+
+  it('writes a verified receipt on a cold restore', async () => {
+    const {
+      fetchImpl,
+      outputDirectory,
+      receiptPath,
+      manifest,
+      ociDigest,
+      immutableReference,
+    } = await prepareRestore();
 
     expect(fs.existsSync(outputDirectory)).toBe(false);
     expect(fs.existsSync(receiptPath)).toBe(false);

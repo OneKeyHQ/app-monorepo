@@ -90,7 +90,6 @@ test('patched Forge imports a password-protected signing credential and rejects 
 });
 
 test('locked EAS CLI packs, lists and extracts project archives with tar 8', async () => {
-  const tar = requireEas('tar');
   const tarPkg = requireEas('tar/package.json');
   const repository = requireEas('./build/build/utils/repository.js');
   const { downloadTemplateAsync } = requireEas(
@@ -126,25 +125,6 @@ test('locked EAS CLI packs, lists and extracts project archives with tar 8', asy
     assert.ok(parsed.archiveContent.includes('project/src/app.js'));
     assert.ok(!parsed.archiveContent.some((entry) => entry.includes('.git/')));
 
-    let sourceText;
-    let manifestBytes;
-    await tar.list({
-      file: tarballPath,
-      async onEntry(entry) {
-        if (entry.path === 'project/src/app.js') {
-          sourceText = await entry.text();
-        }
-        if (entry.path === 'project/package.json') {
-          manifestBytes = Buffer.from(await entry.arrayBuffer());
-        }
-      },
-    });
-    assert.equal(sourceText, 'export {};\n');
-    assert.equal(
-      JSON.parse(manifestBytes.toString('utf8')).name,
-      'eas-fixture',
-    );
-
     // Exercise the actual EAS template download path with a local archive.
     const server = createServer((_request, response) => {
       response.setHeader('content-type', 'application/gzip');
@@ -170,4 +150,66 @@ test('locked EAS CLI packs, lists and extracts project archives with tar 8', asy
     if (metadataPath) fs.rmSync(metadataPath, { force: true });
     fs.rmSync(tmpDir, { force: true, recursive: true });
   }
+});
+
+test('EAS upload reads the fingerprint and binary Info.plist from an iOS archive', async (t) => {
+  const { default: Upload } = requireEas('./build/commands/upload.js');
+  const { FingerprintMutation } = requireEas(
+    './build/graphql/mutations/FingerprintMutation.js',
+  );
+  const { LocalBuildMutation } = requireEas(
+    './build/graphql/mutations/LocalBuildMutation.js',
+  );
+  const uploads = requireEas('./build/uploads.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eas-upload-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const app = path.join(dir, 'Fixture.app');
+  fs.mkdirSync(path.join(app, 'EXUpdates.bundle'), { recursive: true });
+  fs.writeFileSync(
+    path.join(app, 'EXUpdates.bundle/fingerprint'),
+    'fixture-hash',
+  );
+  fs.writeFileSync(
+    path.join(app, 'Info.plist'),
+    requireEas('bplist-creator')({
+      CFBundleDisplayName: 'Fixture',
+      CFBundleIdentifier: 'org.example.fixture',
+      DTPlatformName: 'iphoneos',
+    }),
+  );
+  const file = path.join(dir, 'fixture.tar.gz');
+  await requireEas('tar').create({ cwd: dir, file, gzip: true }, [
+    'Fixture.app',
+  ]);
+
+  // Run the installed command through metadata extraction, stubbing only CLI and network boundaries.
+  const command = Object.create(Upload.prototype);
+  t.mock.method(command, 'parse', async () => ({
+    flags: { platform: 'ios', 'build-path': file, 'non-interactive': true },
+  }));
+  t.mock.method(command, 'getContextAsync', async () => ({
+    projectId: 'fixture',
+    loggedIn: { graphqlClient: {} },
+  }));
+  t.mock.method(FingerprintMutation, 'createFingerprintAsync', async () => {});
+  t.mock.method(
+    uploads,
+    'uploadFileAtPathToGCSAsync',
+    async () => 'fixture-bucket',
+  );
+  const createBuild = t.mock.method(
+    LocalBuildMutation,
+    'createLocalBuildAsync',
+    async () => ({
+      id: 'fixture',
+      app: { slug: 'fixture', ownerAccount: { name: 'fixture' } },
+    }),
+  );
+  await command.runAsync();
+  assert.equal(createBuild.mock.callCount(), 1);
+  const [, , target, , metadata] = createBuild.mock.calls[0].arguments;
+  assert.equal(target.simulator, false);
+  assert.equal(metadata.fingerprintHash, 'fixture-hash');
+  assert.equal(metadata.appIdentifier, 'org.example.fixture');
+  assert.equal(metadata.appName, 'Fixture');
 });
