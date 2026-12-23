@@ -308,7 +308,10 @@ async function fetchFallbackIfNeeded({
   if (!hasValidKLineResponse(data) && hasKLinePoints(fallbackData)) {
     onPrimaryKLineDataUnavailable?.();
   }
-  return fallbackData ?? (hasValidKLineResponse(data) ? data : null);
+  if (hasKLinePoints(fallbackData)) {
+    return fallbackData;
+  }
+  return hasValidKLineResponse(data) ? data : null;
 }
 
 export async function fetchMarketKLineData({

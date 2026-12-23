@@ -602,6 +602,7 @@ export function StockChart({
   const {
     range,
     session,
+    hasExplicitSelection,
     capsuleSession,
     selectedRange,
     selectRange,
@@ -747,7 +748,10 @@ export function StockChart({
             priceMode={priceMode}
             priceScaleFormat="full"
             {...(priceMode === 'token'
-              ? { onRangeFallback: selectRange }
+              ? {
+                  allowAutoFallback: !hasExplicitSelection,
+                  onRangeFallback: selectRange,
+                }
               : undefined)}
           />
         ) : (

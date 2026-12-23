@@ -9,6 +9,8 @@ import {
   buildStockSimpleChartScopeKey,
   canAutoFallbackStockSimpleChartRange,
   fetchStockSimpleChartPoints,
+  getStockSimpleChartFallbackBucketSeconds,
+  getTokenSimpleChartExcludedAllFallbackIntervals,
   getTokenSimpleChartFallbackRanges,
   hasStockSimpleChartSessions,
   isStockSimpleChartListingPaused,
@@ -704,6 +706,80 @@ describe('fetchStockSimpleChartPoints', () => {
       [nowSeconds - 14 * 24 * 60 * 60, 1],
       [nowSeconds - 7 * 24 * 60 * 60, 2],
     ]);
+    expect(getStockSimpleChartFallbackBucketSeconds(result)).toBe(
+      7 * 24 * 60 * 60,
+    );
+  });
+
+  it('falls back to DEX token k-line on All even when coinGeckoId is supplied alongside contract identity', async () => {
+    serviceMarket.fetchTokenChart.mockResolvedValueOnce([]);
+    serviceMarketV2.fetchMarketTokenKline.mockResolvedValueOnce({
+      total: 2,
+      points: [
+        { t: nowSeconds - 14 * 24 * 60 * 60, o: 10, h: 10, l: 10, c: 10, v: 1 },
+        { t: nowSeconds - 7 * 24 * 60 * 60, o: 12, h: 12, l: 12, c: 12, v: 2 },
+      ],
+    });
+
+    const result = await fetchStockSimpleChartPoints({
+      coinGeckoId: 'aapl-xstock',
+      isNative: false,
+      networkId: 'sol--101',
+      priceMode: 'token',
+      range: 'All',
+      tokenAddress: 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp',
+    });
+
+    expect(serviceMarket.fetchTokenChart.mock.calls).toEqual([
+      ['aapl-xstock', 'max', { requestCurrency: 'usd' }],
+    ]);
+    expect(result).toEqual([
+      [nowSeconds - 14 * 24 * 60 * 60, 10],
+      [nowSeconds - 7 * 24 * 60 * 60, 12],
+    ]);
+    expect(getStockSimpleChartFallbackBucketSeconds(result)).toBe(
+      7 * 24 * 60 * 60,
+    );
+  });
+
+  it('keeps unprobed fine intervals such as 1m available when excluding already-probed ranges on All fallback', async () => {
+    const excluded = getTokenSimpleChartExcludedAllFallbackIntervals([
+      '1D',
+      '1W',
+      '1M',
+      '1Y',
+    ]);
+    expect(excluded).toEqual(['5m', '1H', '4H', '1D']);
+
+    serviceToken.fetchTokenInfoOnly.mockResolvedValue({
+      info: {},
+    } as Awaited<ReturnType<typeof serviceToken.fetchTokenInfoOnly>>);
+    serviceMarket.fetchTokenChart.mockResolvedValue([]);
+    serviceMarketV2.fetchMarketTokenKline
+      .mockResolvedValueOnce({ total: 0, points: [] })
+      .mockResolvedValueOnce({
+        total: 2,
+        points: [
+          { t: nowSeconds - 120, o: 1, h: 1, l: 1, c: 1, v: 1 },
+          { t: nowSeconds - 60, o: 2, h: 2, l: 2, c: 2, v: 2 },
+        ],
+      });
+
+    const result = await fetchStockSimpleChartPoints({
+      excludeAllFallbackIntervals: excluded,
+      isNative: false,
+      networkId: 'sol--101',
+      priceMode: 'token',
+      range: 'All',
+      tokenAddress: 'brand-new-token',
+    });
+
+    expect(
+      serviceMarketV2.fetchMarketTokenKline.mock.calls.map(
+        ([call]) => call.interval,
+      ),
+    ).toEqual(['1W', '1m']);
+    expect(getStockSimpleChartFallbackBucketSeconds(result)).toBe(60);
   });
 
   it('steps down to finer k-line intervals on All for newly launched DEX tokens', async () => {

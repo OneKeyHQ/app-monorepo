@@ -244,6 +244,27 @@ const TOKEN_ALL_KLINE_FALLBACK_CANDIDATES: readonly {
   { interval: '1m', spanSeconds: 60 * 60 },
 ];
 
+const stockSimpleChartFallbackBucketSeconds = new WeakMap<
+  IMarketTokenChart,
+  number
+>();
+
+export function getStockSimpleChartFallbackBucketSeconds(
+  points: IMarketTokenChart,
+): number | undefined {
+  return stockSimpleChartFallbackBucketSeconds.get(points);
+}
+
+function attachStockSimpleChartFallbackBucketSeconds(
+  points: IMarketTokenChart,
+  interval: string,
+) {
+  const bucketSeconds = getMarketApiKLineIntervalSeconds(interval);
+  if (bucketSeconds !== undefined) {
+    stockSimpleChartFallbackBucketSeconds.set(points, bucketSeconds);
+  }
+}
+
 export function canAutoFallbackStockSimpleChartRange({
   coinGeckoId,
   marketAssetId,
@@ -958,6 +979,19 @@ const STOCK_TOKEN_CHART_INTERVALS: Record<IStockSimpleChartRange, string> = {
   All: '1W',
 };
 
+export function getTokenSimpleChartExcludedAllFallbackIntervals(
+  probedRanges: readonly IStockSimpleChartRange[],
+): string[] {
+  const intervals = new Set<string>();
+  for (const range of probedRanges) {
+    const interval = STOCK_TOKEN_CHART_INTERVALS[range];
+    if (interval) {
+      intervals.add(interval);
+    }
+  }
+  return Array.from(intervals);
+}
+
 // The Asset K-line endpoint derives its own granularity from the requested
 // window and only honours `interval` below a full day: measured against
 // `/utility/v1/market/asset/kline`, a 23h55m window answers `5m` with 300s
@@ -1302,22 +1336,28 @@ async function fetchDexTokenKLineSeries({
 }
 
 async function fetchDexTokenAllKLineFallback({
+  excludeIntervals,
   networkId,
   silentTokenErrors,
-  skipFineCandidates = false,
   timeTo,
   tokenAddress,
 }: {
+  excludeIntervals?: readonly string[];
   networkId: string;
   silentTokenErrors?: boolean;
-  skipFineCandidates?: boolean;
   timeTo: number;
   tokenAddress: string;
 }): Promise<IMarketTokenChart> {
-  const candidates = skipFineCandidates
-    ? TOKEN_ALL_KLINE_FALLBACK_CANDIDATES.slice(0, 1)
+  const excludedIntervalSet = excludeIntervals?.length
+    ? new Set(excludeIntervals)
+    : undefined;
+  const candidates = excludedIntervalSet
+    ? TOKEN_ALL_KLINE_FALLBACK_CANDIDATES.filter(
+        (candidate) => !excludedIntervalSet.has(candidate.interval),
+      )
     : TOKEN_ALL_KLINE_FALLBACK_CANDIDATES;
   let singlePointFallback: IMarketTokenChart = [];
+  let singlePointFallbackInterval: string | undefined;
   let lastError: unknown;
   let hasSucceeded = false;
 
@@ -1333,10 +1373,12 @@ async function fetchDexTokenAllKLineFallback({
       });
       hasSucceeded = true;
       if (points.length >= 2) {
+        attachStockSimpleChartFallbackBucketSeconds(points, candidate.interval);
         return points;
       }
       if (points.length === 1 && singlePointFallback.length === 0) {
         singlePointFallback = points;
+        singlePointFallbackInterval = candidate.interval;
       }
     } catch (error) {
       lastError = error;
@@ -1344,6 +1386,12 @@ async function fetchDexTokenAllKLineFallback({
   }
 
   if (singlePointFallback.length > 0) {
+    if (singlePointFallbackInterval) {
+      attachStockSimpleChartFallbackBucketSeconds(
+        singlePointFallback,
+        singlePointFallbackInterval,
+      );
+    }
     return singlePointFallback;
   }
   if (!hasSucceeded && lastError !== undefined) {
@@ -1354,8 +1402,8 @@ async function fetchDexTokenAllKLineFallback({
 
 export async function fetchStockSimpleChartPoints(
   params: IStockSimpleChartRequestParams & {
+    excludeAllFallbackIntervals?: readonly string[];
     silentTokenErrors?: boolean;
-    skipFineAllFallback?: boolean;
   },
 ): Promise<IMarketTokenChart> {
   const {
@@ -1437,9 +1485,7 @@ export async function fetchStockSimpleChartPoints(
 
   if (coinGeckoId || range === 'All') {
     const canFallbackToDexKLine =
-      range === 'All' &&
-      !coinGeckoId &&
-      Boolean(networkId && (tokenAddress || isNative));
+      range === 'All' && Boolean(networkId && (tokenAddress || isNative));
     const resolvedCoinGeckoId =
       range === 'All'
         ? await resolveTokenChartCoinGeckoId({
@@ -1492,9 +1538,9 @@ export async function fetchStockSimpleChartPoints(
 
     try {
       const kLinePoints = await fetchDexTokenAllKLineFallback({
+        excludeIntervals: params.excludeAllFallbackIntervals,
         networkId,
         silentTokenErrors: params.silentTokenErrors,
-        skipFineCandidates: params.skipFineAllFallback,
         timeTo,
         tokenAddress,
       });

@@ -178,4 +178,26 @@ describe('fetchMarketKLineData', () => {
     expect(result).toBeNull();
     consoleErrorSpy.mockRestore();
   });
+
+  it('returns null when primary request resolves undefined (server error with autoHandleError: false) and fallback is empty', async () => {
+    mockFetchMarketTokenKline.mockResolvedValueOnce(
+      undefined as unknown as IMarketTokenKLineResponse,
+    );
+    const fallback = jest.fn().mockResolvedValue({
+      points: [],
+      total: 0,
+    });
+
+    const result = await fetchMarketKLineData({
+      tokenAddress: '0xabc',
+      networkId: 'evm--1',
+      interval: '1H',
+      timeFrom: 0,
+      timeTo: 200,
+      autoHandleError: false,
+      kLineDataFallback: fallback,
+    });
+
+    expect(result).toBeNull();
+  });
 });

@@ -133,6 +133,7 @@ export function MobileSimpleChart({
   const {
     range,
     session,
+    hasExplicitSelection,
     capsuleSession,
     selectedRange,
     selectRange,
@@ -212,7 +213,10 @@ export function MobileSimpleChart({
           priceScaleFormat={stockId ? 'stock' : 'full'}
           onChartShown={onChartShown}
           {...(priceMode === 'token'
-            ? { onRangeFallback: selectRange }
+            ? {
+                allowAutoFallback: !hasExplicitSelection,
+                onRangeFallback: selectRange,
+              }
             : undefined)}
         />
       </Stack>

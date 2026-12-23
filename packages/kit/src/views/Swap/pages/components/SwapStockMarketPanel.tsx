@@ -570,6 +570,7 @@ export function SwapStockMarketPanel({
   const {
     range,
     session,
+    hasExplicitSelection,
     capsuleSession,
     selectedRange,
     selectRange,
@@ -857,7 +858,10 @@ export function SwapStockMarketPanel({
           onPriceUpdate={handleChartPriceUpdate}
           onRangeChange={handleChartRangeChange}
           {...(priceMode === 'token'
-            ? { onRangeFallback: selectRange }
+            ? {
+                allowAutoFallback: !hasExplicitSelection,
+                onRangeFallback: selectRange,
+              }
             : undefined)}
           range={range}
           session={session}

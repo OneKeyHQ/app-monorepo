@@ -503,3 +503,140 @@ it('cancels initial auto-fallback when the user switches range before the first 
   expect(onRangeFallback).not.toHaveBeenCalled();
   expect(mockFetchPoints).toHaveBeenCalledTimes(2);
 });
+
+it('does not let a stale initial empty response trigger fallback after switching 1D -> 1H -> 1D', async () => {
+  const staleInitialRequest = deferred<IMarketTokenChart>();
+  const manualOneHourRequest = deferred<IMarketTokenChart>();
+  const manualOneDayRequest = deferred<IMarketTokenChart>();
+  mockFetchPoints
+    .mockReturnValueOnce(staleInitialRequest.promise)
+    .mockReturnValueOnce(manualOneHourRequest.promise)
+    .mockReturnValueOnce(manualOneDayRequest.promise);
+  const onRangeFallback = jest.fn();
+  const dexBase = {
+    isNative: false,
+    networkId: 'sol--101',
+    tokenAddress: '5dvXTZ-ROUNDTRIP',
+    priceMode: 'token' as const,
+    retainOnRemount: false,
+    retainPreviousRange: false,
+    onRangeFallback,
+  };
+
+  const { rerender } = render(
+    <StockSimpleChartContent {...dexBase} range="1D" />,
+  );
+  await waitFor(() => expect(mockFetchPoints).toHaveBeenCalledTimes(1));
+
+  rerender(<StockSimpleChartContent {...dexBase} range="1H" />);
+  await waitFor(() => expect(mockFetchPoints).toHaveBeenCalledTimes(2));
+
+  rerender(<StockSimpleChartContent {...dexBase} range="1D" />);
+  await waitFor(() => expect(mockFetchPoints).toHaveBeenCalledTimes(3));
+
+  await act(async () => {
+    staleInitialRequest.resolve([]);
+    manualOneHourRequest.resolve([]);
+    manualOneDayRequest.resolve([]);
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId('stock-simple-chart-empty')).toBeTruthy(),
+  );
+  expect(onRangeFallback).not.toHaveBeenCalled();
+  expect(mockFetchPoints).toHaveBeenCalledTimes(3);
+});
+
+it('stops in-flight fallback probes when a retained chart becomes inactive', async () => {
+  const initialRequest = deferred<IMarketTokenChart>();
+  const firstFallbackRequest = deferred<IMarketTokenChart>();
+  mockFetchPoints
+    .mockReturnValueOnce(initialRequest.promise)
+    .mockReturnValueOnce(firstFallbackRequest.promise);
+  const onRangeFallback = jest.fn();
+  const dexBase = {
+    isNative: false,
+    networkId: 'sol--101',
+    tokenAddress: '5dvXTZ-INACTIVE',
+    priceMode: 'token' as const,
+    retainOnRemount: false,
+    retainPreviousRange: false,
+    onRangeFallback,
+  };
+
+  const { rerender } = render(
+    <StockSimpleChartContent {...dexBase} active range="1D" />,
+  );
+  await waitFor(() => expect(mockFetchPoints).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    initialRequest.resolve([]);
+  });
+  await waitFor(() => expect(mockFetchPoints).toHaveBeenCalledTimes(2));
+
+  rerender(<StockSimpleChartContent {...dexBase} active={false} range="1D" />);
+  await act(async () => {
+    firstFallbackRequest.resolve([
+      [1_700_000_000, 10],
+      [1_700_003_600, 12],
+    ]);
+  });
+
+  expect(onRangeFallback).not.toHaveBeenCalled();
+  expect(mockFetchPoints).toHaveBeenCalledTimes(2);
+});
+
+it('respects allowAutoFallback=false on remount so manual empty selections survive Simple -> Pro -> Simple', async () => {
+  mockFetchPoints.mockResolvedValue([]);
+  const onRangeFallback = jest.fn();
+  render(
+    <StockSimpleChartContent
+      allowAutoFallback={false}
+      isNative={false}
+      networkId="sol--101"
+      tokenAddress="5dvXTZ-REMOUNT-EMPTY"
+      priceMode="token"
+      range="1H"
+      retainOnRemount={false}
+      retainPreviousRange={false}
+      onRangeFallback={onRangeFallback}
+    />,
+  );
+
+  await waitFor(() =>
+    expect(screen.getByTestId('stock-simple-chart-empty')).toBeTruthy(),
+  );
+  expect(onRangeFallback).not.toHaveBeenCalled();
+  expect(mockFetchPoints.mock.calls.map(([arg]) => arg.range)).toEqual(['1H']);
+});
+
+it('caches empty All probes for the All refresh floor instead of re-probing every 30s', async () => {
+  jest.useFakeTimers();
+  try {
+    mockFetchPoints.mockResolvedValue([]);
+    render(
+      <StockSimpleChartContent
+        allowAutoFallback={false}
+        isNative={false}
+        networkId="sol--101"
+        tokenAddress="5dvXTZ-EMPTY-ALL"
+        priceMode="token"
+        range="All"
+        retainOnRemount={false}
+        retainPreviousRange={false}
+      />,
+    );
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1);
+      await Promise.resolve();
+    });
+    expect(mockFetchPoints).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(90_000);
+      await Promise.resolve();
+    });
+    expect(mockFetchPoints).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});

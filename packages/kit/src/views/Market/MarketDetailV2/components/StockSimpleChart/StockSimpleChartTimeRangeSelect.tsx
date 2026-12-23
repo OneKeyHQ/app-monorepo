@@ -195,6 +195,9 @@ export function useStockSimpleChartSelection(
   return {
     range,
     session,
+    // True once the user (or an auto-fallback) has chosen a selection for this
+    // visit, so switching Simple -> Pro -> Simple preserves empty manual picks.
+    hasExplicitSelection: Boolean(entry.selection),
     // The capsule and its sessions; ranges only otherwise.
     showsSessions,
     chartRanges,
