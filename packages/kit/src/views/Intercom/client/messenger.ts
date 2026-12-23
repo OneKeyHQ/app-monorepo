@@ -33,7 +33,7 @@ import {
 } from './lockState';
 import { createIntercomOpenGuard } from './openGuard';
 import { createSupportPollingTask } from './polling';
-import { presentIntercomSupportUi } from './supportUi';
+import { opensSupportInPanel, presentIntercomSupportUi } from './supportUi';
 
 import type { IShowIntercomParams } from './openGuard';
 
@@ -624,6 +624,9 @@ async function openIntercom(
   if (isMasked()) {
     return false;
   }
+  // A dialog that leads here has just closed for a page or stayed for the
+  // panel. That holds, whatever happens to the window until support is ready.
+  const inPanel = opensSupportInPanel();
   await initIntercom();
   const userId = await getCurrentIntercomUserId();
   return openGuard.run(
@@ -640,7 +643,7 @@ async function openIntercom(
             requestId: params?.requestId,
             conversationId: params?.conversationId,
           },
-          { hasUnread: unreadIds.size > 0 },
+          { hasUnread: unreadIds.size > 0, inPanel },
         )
       )
         throw new OneKeyLocalError('Support navigation is not ready');

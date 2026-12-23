@@ -26,6 +26,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { SupportAvatars } from './SupportAvatar';
 
+import type { ViewStyle } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 
 // Both support tabs draw their close button here, so switching tabs never
@@ -48,6 +49,11 @@ const GREETING_TOP = LOGO_ROW_TOP + LOGO_SIZE + 64;
 // header.
 export function getSupportHomeBarHeight() {
   return isLiquidGlassAvailable() ? 76 : 66;
+}
+// On web a card that takes the keyboard focus scrolls clear of the home bar,
+// with room for its focus ring.
+export function getSupportHomeScrollPadding() {
+  return getSupportHomeBarHeight() + 12;
 }
 // In the bar the illustration gives way to the page's color over the first dp
 // of a scroll: gradually, and well before the greeting gets there.
@@ -338,6 +344,17 @@ export function SupportCloseButton({
   const intl = useIntl();
   const label = intl.formatMessage({ id: ETranslations.global_close });
   const inset = getSupportCloseInset();
+  // The bar takes up the page's scroll padding, and a browser scrolls what gets
+  // the keyboard focus out of there. The page must not move for this button,
+  // which is always in view, so it counts as standing just below.
+  const padding = getSupportHomeScrollPadding();
+  const barStyle =
+    floating && !platformEnv.isNative
+      ? ({
+          scrollMarginTop: -padding,
+          scrollMarginBottom: padding,
+        } as ViewStyle)
+      : undefined;
   return (
     <YStack
       {...(floating && {
@@ -361,6 +378,7 @@ export function SupportCloseButton({
           accessibilityLabel={label}
           aria-label={label}
           onPress={onPress}
+          style={barStyle}
         />
       </GlassButtonCapsule>
     </YStack>
