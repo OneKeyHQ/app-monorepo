@@ -441,6 +441,30 @@ describe('TWAP order list reconciliation', () => {
     expect(result.current.historyOrders).toEqual([ended]);
   });
 
+  it('moves a confirmed cancellation into history but still polls for the actual fills', async () => {
+    jest.useFakeTimers();
+    try {
+      const acknowledged = { ...open, manualCancel: true };
+      mockRefresh
+        .mockResolvedValueOnce([acknowledged])
+        .mockResolvedValueOnce([cancelled]);
+      const { result } = renderHook(() =>
+        useSwapTwapOrders({ watchForNewOrders: false }),
+      );
+      await waitFor(() =>
+        expect(result.current.historyOrders).toEqual([acknowledged]),
+      );
+      expect(result.current.openOrders).toEqual([]);
+      expect(mockBalances).not.toHaveBeenCalled();
+      await act(async () => jest.advanceTimersByTimeAsync(15_000));
+      expect(result.current.historyOrders).toEqual([cancelled]);
+      await act(async () => jest.advanceTimersByTimeAsync(15_000));
+      expect(mockRefresh).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('falls back offline and polls the wallet until cancellation is indexed', async () => {
     jest.useFakeTimers();
     try {
