@@ -440,6 +440,147 @@ it('shows only the previous rate for pending manual A and keeps Review disabled 
   expect(result.current.action.disabled).toBe(false);
 });
 
+it.each([
+  {
+    type: ESwapTabSwitchType.SWAP,
+    token: payToken,
+    input: '1',
+    threshold: '30.034249',
+    side: 'min',
+  },
+  {
+    type: ESwapTabSwitchType.SWAP,
+    token: payToken,
+    input: '31',
+    threshold: '30.034249',
+    side: 'max',
+  },
+  {
+    type: ESwapTabSwitchType.BRIDGE,
+    token: { ...payToken, balanceMultiplier: '100' },
+    input: '100',
+    threshold: '3003.4249',
+    side: 'min',
+  },
+  {
+    type: ESwapTabSwitchType.BRIDGE,
+    token: { ...payToken, balanceMultiplier: '100' },
+    input: '3100',
+    threshold: '3003.4249',
+    side: 'max',
+  },
+] as const)(
+  'shows the settled $type $side limit, allows retries after interruption and accepts the boundary',
+  ({ type, token, input, threshold, side }) => {
+    const { store, Wrapper } = createWrapper();
+    const xmr: ISwapToken = {
+      networkId: 'xmr--0',
+      contractAddress: '',
+      isNative: true,
+      decimals: 12,
+      symbol: 'XMR',
+    };
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      address: `4${'aB'.repeat(47)}`,
+      networkId: xmr.networkId,
+    };
+    const request = {
+      actionLock: false,
+      type,
+      fromToken: token,
+      toToken: xmr,
+      fromTokenAmount: input,
+      accountId: fromAccountInfo.account?.id,
+      address: mockFromAddressInfo.address,
+      receivingAddress: mockToAddressInfo.address,
+    };
+    // A provider can return only the limit, with neither amount populated.
+    const quote = {
+      eventId: 'round',
+      protocol: EProtocolOfExchange.SWAP,
+      kind: ESwapQuoteKind.SELL,
+      info: { provider: 'A', providerName: 'A' },
+      fromTokenInfo: token,
+      toTokenInfo: xmr,
+      limit: { [side]: '30.034249' },
+    };
+    store.set(swapTypeSwitchAtom(), type);
+    store.set(swapSelectFromTokenAtom(), token);
+    store.set(swapSelectToTokenAtom(), xmr);
+    store.set(swapFromTokenAmountAtom(), { value: input, isInput: true });
+    store.set(swapQuoteActionLockAtom(), request);
+    store.set(swapQuoteEventTotalCountAtom(), { eventId: 'round', count: 2 });
+    store.set(swapQuoteListAtom(), [quote]);
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.isQuoteActionLoading).toBe(true);
+
+    act(() => store.set(swapQuoteEventCompletedAtom(), true));
+    const rejected = {
+      label:
+        side === 'min'
+          ? ETranslations.dust_swap_amount_too_small
+          : ETranslations.provider_max_amount_required,
+      disabled: true,
+      isRefreshQuote: false,
+      isQuoteActionLoading: false,
+    };
+    expect(result.current).toMatchObject(rejected);
+    act(() => store.set(swapShouldRefreshQuoteAtom(), true));
+    expect(result.current).toMatchObject(rejected);
+
+    act(() => {
+      store.set(swapQuoteEventTotalCountAtom(), {
+        eventId: 'round',
+        count: 2,
+        interrupted: true,
+      });
+    });
+    expect(result.current).toMatchObject({
+      label: ETranslations.swap_page_button_refresh_quotes,
+      disabled: false,
+      isRefreshQuote: true,
+    });
+
+    act(() => {
+      store.set(swapQuoteEventTotalCountAtom(), { eventId: 'round', count: 2 });
+      store.set(swapShouldRefreshQuoteAtom(), false);
+      store.set(swapFromTokenAmountAtom(), { value: '2', isInput: true });
+    });
+    expect(result.current.label).not.toBe(rejected.label);
+    expect(result.current.isQuoteActionLoading).toBe(true);
+
+    act(() => {
+      store.set(swapFromTokenAmountAtom(), { value: threshold, isInput: true });
+      store.set(swapQuoteActionLockAtom(), {
+        ...request,
+        fromTokenAmount: threshold,
+      });
+      store.set(swapQuoteListAtom(), [
+        { ...quote, fromAmount: quote.limit[side], toAmount: '0.1' },
+      ]);
+      store.set(swapToTokenAmountAtom(), { value: '0.1', isInput: false });
+    });
+    expect(result.current).toMatchObject({
+      label: ETranslations.global_review,
+      disabled: false,
+      isRefreshQuote: false,
+    });
+
+    act(() => {
+      store.set(swapQuoteListAtom(), []);
+      store.set(swapShouldRefreshQuoteAtom(), true);
+    });
+    expect(result.current).toMatchObject({
+      label: ETranslations.swap_page_button_refresh_quotes,
+      disabled: false,
+      isRefreshQuote: true,
+    });
+  },
+);
+
 describe('useSwapActionState zero-balance deposit gate', () => {
   const btcToken: ISwapToken = {
     networkId: 'btc--0',

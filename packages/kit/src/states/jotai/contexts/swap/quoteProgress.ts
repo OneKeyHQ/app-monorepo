@@ -56,6 +56,7 @@ export type ISwapQuoteEventTotalCount = {
   eventId?: string;
   totalQuoteCountReceived?: boolean;
   paused?: boolean;
+  interrupted?: boolean;
 };
 
 type ISwapQuoteEventStateInput = {
@@ -676,11 +677,13 @@ export function shouldShowSwapQuoteRequestLoading({
 export function shouldShowSwapQuoteLimitWarning({
   quoteEventCompleted,
   quoteEventFetching,
+  quoteEventInterrupted,
 }: {
   quoteEventCompleted: boolean;
   quoteEventFetching: boolean;
+  quoteEventInterrupted?: boolean;
 }) {
-  return quoteEventCompleted && !quoteEventFetching;
+  return quoteEventCompleted && !quoteEventFetching && !quoteEventInterrupted;
 }
 
 export function isSwapQuoteFromCurrentEvent({

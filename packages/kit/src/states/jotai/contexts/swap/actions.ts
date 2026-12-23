@@ -8,6 +8,7 @@ import { getTokenIdentityKey } from '@onekeyhq/kit/src/views/Swap/hooks/swapStoc
 import { buildSwapTokenFetchParams } from '@onekeyhq/kit/src/views/Swap/hooks/swapTokenFetchParamsUtils';
 import type { useSwapAddressInfo } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount';
 import { getSwapAccountNetworkWarningAccountId } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount.utils';
+import { getTwapTokenKey } from '@onekeyhq/kit/src/views/Swap/twap/utils/twapTokenKey';
 import {
   getScaledSwapLimitAmounts,
   getScaledSwapLimitPrice,
@@ -232,6 +233,7 @@ import {
   swapTwapPriceProtectionPercentAtom,
   swapTwapProtectionDraftAtom,
   swapTwapProtectionRateAtom,
+  swapTwapSettledTokenKeysAtom,
   swapTypeSwitchAtom,
   swapWarningRequestIdAtom,
 } from './atoms';
@@ -1652,6 +1654,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       from: balanceMeta.to,
       to: balanceMeta.from,
     });
+    if (get(swapTypeSwitchAtom()) === ESwapTabSwitchType.TWAP) {
+      // A side may still hold the previous token's key during the debounced reload.
+      set(swapTwapSettledTokenKeysAtom(), ({ visit, from, to }) => ({
+        visit,
+        from: to === getTwapTokenKey(toToken) ? to : undefined,
+        to: from === getTwapTokenKey(fromToken) ? from : undefined,
+      }));
+    }
     this.cleanManualSelectQuoteProviders.call(set);
   });
 
@@ -2596,6 +2606,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           return;
         }
         this.clearUnconfirmedQuotes.call(set);
+        // A timeout closes the stream but cannot confirm a partial provider limit.
+        set(swapQuoteEventTotalCountAtom(), (event) => ({
+          ...event,
+          interrupted: true,
+        }));
       }
       this.cleanQuoteInterval.call(set);
       this.closeQuoteEvent(quoteRequestId);
@@ -4117,6 +4132,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         swapTypeSwitch === ESwapTabSwitchType.STOCK ||
         quoteResult?.protocol === EProtocolOfExchange.STOCK;
       const shouldShowLimitWarning = shouldShowSwapQuoteLimitWarning({
+        quoteEventInterrupted: quoteEventTotalCount.interrupted,
         quoteEventCompleted,
         quoteEventFetching,
       });
@@ -4365,6 +4381,10 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         isSwapOrBridgeQuoteType(currentSwapType) &&
         tokenRebaseUtils.supportsBalanceMultiplierLookup(token),
       );
+      const twapVisit =
+        currentSwapType === ESwapTabSwitchType.TWAP
+          ? get(swapTwapSettledTokenKeysAtom()).visit
+          : undefined;
       const requestId = get(swapSelectTokenDetailRequestIdAtom())[type] + 1;
       const priceRevision = get(swapSelectTokenPriceRevisionAtom())[type];
       const multiplierRevision = get(swapSelectTokenMultiplierRevisionAtom())[
@@ -4697,6 +4717,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         }
       }
       if (isCurrentRequest()) {
+        if (twapVisit !== undefined) {
+          const key = getTwapTokenKey(token);
+          set(swapTwapSettledTokenKeysAtom(), (previous) =>
+            previous.visit !== twapVisit || previous[type] === key
+              ? previous
+              : { ...previous, [type]: key },
+          );
+        }
         if (
           isXmr &&
           !hasAuthoritativeBalance &&
@@ -5496,6 +5524,12 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       const normalizedType = getVisibleSwapTabSwitchType(type) ?? type;
       const oldVisibleType = getVisibleSwapTabSwitchType(oldType) ?? oldType;
       if (normalizedType !== oldVisibleType) {
+        if (normalizedType === ESwapTabSwitchType.TWAP) {
+          // The same pair may still have a detail request from the previous visit.
+          set(swapTwapSettledTokenKeysAtom(), ({ visit }) => ({
+            visit: visit + 1,
+          }));
+        }
         // A tab change restores or replaces the pair without a new chip tap.
         this.endRecentTokenPairAttribution.call(set);
         set(swapDeferredQuoteAtom(), undefined);

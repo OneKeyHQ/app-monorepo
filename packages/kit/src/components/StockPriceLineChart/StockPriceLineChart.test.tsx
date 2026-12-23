@@ -286,11 +286,13 @@ it('widens the web hover card for long reciprocal rates and passes valueFormatte
       ]}
       height={240}
       testID="simple-chart"
+      axisValueFormatter={() => '0.00071…'}
       valueFormatter={(value) => value.toFixed(11)}
       hoverLabelLargePrice
     />,
   );
   measure(480);
+  expect(mockChartProps.priceFormatter(0.000_712_427_92)).toBe('0.00071…');
   act(() =>
     mockChartProps.onHover({
       time: 100,
@@ -315,10 +317,12 @@ it('widens the web hover card for long reciprocal rates and passes valueFormatte
           [200, 0.000_642_097_96],
         ]}
         height={240}
+        axisValueFormatter={() => '0.00071…'}
         valueFormatter={(value) => value.toFixed(11)}
         hoverLabelLargePrice
       />,
     );
+    expect(mockChartProps.priceFormatter(0.000_712_427_92)).toBe('0.00071…');
     expect(mockChartProps.nativeScrubOptions?.labels?.[100]?.price).toBe(
       '0.00071242792',
     );

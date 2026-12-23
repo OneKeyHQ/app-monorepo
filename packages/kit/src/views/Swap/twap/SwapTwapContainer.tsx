@@ -26,7 +26,10 @@ import {
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useSwapActions } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import {
+  useSwapActions,
+  useSwapTwapSettledTokenKeysAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
@@ -96,6 +99,7 @@ import {
   logTwapInteraction,
   logTwapOrderAction,
 } from './utils/twapAnalytics';
+import { getTwapTokenKey } from './utils/twapTokenKey';
 
 import type { ISwapRatePanelTab } from '../components/SwapOrderTabsPanel';
 import type { ISwapFormPane } from '../utils/swapTradePaneLayout';
@@ -427,8 +431,13 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     <SwapThirdPartyNotice />
   ) : null;
 
+  const [settledTokenKeys] = useSwapTwapSettledTokenKeysAtom();
   const rateChartProps = {
     visitId: visit?.visitId,
+    initialProtectionPending: protectionQuotePending && !displayQuote,
+    tokenDetailsPending:
+      settledTokenKeys.from !== getTwapTokenKey(fromToken) ||
+      settledTokenKeys.to !== getTwapTokenKey(toToken),
     fromToken,
     toToken,
     protection: protectionInput.protection,

@@ -28,6 +28,8 @@ const mockLoadData = jest.fn<Promise<object>, [string]>();
 const mockLoadedFace = {};
 const mockFont = {
   getTypeface: () => ({}),
+  getGlyphIDs: () => [1],
+  getGlyphWidths: () => [6.6],
   measureText: (text: string) => ({ width: text.length * 6 }),
 };
 const mockSelectFont = jest.fn<
@@ -277,6 +279,8 @@ jest.mock('./hooks/useChartConfig', () => ({
     locale,
     seriesType,
     priceZone,
+    priceFormatter,
+    showLastValue,
     referenceLine,
     lineColor,
     secondaryLineColor,
@@ -287,6 +291,8 @@ jest.mock('./hooks/useChartConfig', () => ({
     | 'locale'
     | 'seriesType'
     | 'priceZone'
+    | 'priceFormatter'
+    | 'showLastValue'
     | 'referenceLine'
     | 'lineColor'
     | 'secondaryLineColor'
@@ -294,6 +300,8 @@ jest.mock('./hooks/useChartConfig', () => ({
     locale,
     seriesType,
     priceZone,
+    priceFormatter,
+    showLastValue,
     referenceLine,
     secondaryLineColor,
     theme: {
@@ -473,6 +481,61 @@ it('keeps the fallback on failure, shares the pending font and reuses it immedia
   const remounted = renderHook(useChartTypeface);
   expect(remounted.result.current).toBe(mockLoadedFace);
   expect(mockLoadData).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])(
+  'sizes both badges for the wider label including the ellipsis (mono loaded=%s)',
+  (loaded) => {
+    mockTypeface = loaded ? {} : null;
+    if (!loaded) {
+      mockSelectFont.mockImplementationOnce(() => ({
+        ...mockFont,
+        measureText: (text: string) => ({
+          x: 0,
+          width: text.length * 6 + (text.includes('…') ? 7 : 0),
+        }),
+      }));
+    }
+    render(
+      <LightweightChart
+        data={[
+          [100, 99],
+          [200, 100],
+        ]}
+        height={280}
+        compactPriceAxis
+        monospaceAxis
+        showLastValue
+        referenceLine={{ price: 99.5, color: '#666', axisLabelVisible: true }}
+        priceFormatter={(value) =>
+          value === 99.5 ? '99.52…' : value.toFixed(2)
+        }
+      />,
+    );
+    const badges = mockDraws.flatMap(({ commands }) =>
+      commands.flatMap((c) =>
+        c.kind === 'rect' &&
+        ['referenceLabel', 'lastLabel'].includes(c.customPaintId ?? '')
+          ? [c.width]
+          : [],
+      ),
+    );
+    expect(badges).toEqual(loaded ? [48, 48] : [51, 51]);
+  },
+);
+
+it('loads the monospace axis independently and reuses its face on remount', async () => {
+  const { useChartTypeface } = jest.requireActual<
+    typeof import('./native/useChartTypeface')
+  >('./native/useChartTypeface');
+  mockLoadData.mockResolvedValueOnce({});
+  const chart = renderHook(() => useChartTypeface(true));
+  await act(async () => Promise.resolve());
+  expect(chart.result.current).toBe(mockLoadedFace);
+  chart.unmount();
+  const next = renderHook(() => useChartTypeface(true));
+  expect(next.result.current).toBe(mockLoadedFace);
+  expect(mockLoadData).toHaveBeenCalledTimes(1);
 });
 
 it('reuses fonts, resources and gestures across quote updates with the same glyphs', () => {

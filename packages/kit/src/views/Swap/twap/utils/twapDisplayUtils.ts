@@ -38,6 +38,8 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { isSwapUsdStableSymbol } from '../../utils/swapStableSymbolUtils';
 
+import { getTwapTokenKey } from './twapTokenKey';
+
 import type { IntlShape } from 'react-intl';
 
 export { COW_SWAP_PROVIDER_NAME };
@@ -234,17 +236,6 @@ export function getTwapProtectionRateText(
     Math.max(0, (rate.e ?? 0) + Math.max(8, minPrecision)),
   );
   return rate.isNegative() ? `-${inverse}` : inverse;
-}
-
-export function getTwapTokenKey(
-  token?: Pick<ISwapToken, 'networkId' | 'contractAddress' | 'isNative'>,
-) {
-  if (!token) return '';
-  return [
-    token.networkId,
-    token.contractAddress?.toLowerCase() ?? '',
-    !!token.isNative,
-  ].join(':');
 }
 
 export function getTwapPairKey(fromToken?: ISwapToken, toToken?: ISwapToken) {

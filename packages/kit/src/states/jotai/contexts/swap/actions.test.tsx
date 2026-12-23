@@ -10,6 +10,7 @@ import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/co
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
 import { getTokenIdentityKey } from '@onekeyhq/kit/src/views/Swap/hooks/swapStockChannelUtils';
 import type { useSwapAddressInfo } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount';
+import { getTwapTokenKey } from '@onekeyhq/kit/src/views/Swap/twap/utils/twapTokenKey';
 import { buildSwapMaxAmountSnapshot } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import {
   buildSwapBalanceOwner,
@@ -155,6 +156,7 @@ import {
   swapTwapPriceProtectionPercentAtom,
   swapTwapProtectionDraftAtom,
   swapTwapProtectionRateAtom,
+  swapTwapSettledTokenKeysAtom,
   swapTypeSwitchAtom,
   useSwapAllNetworkTokenListMapAtom,
   useSwapBalanceDisplayCacheAtom,
@@ -711,8 +713,14 @@ describe('useSwapActions', () => {
             );
           }
           expect(emit).not.toHaveBeenCalled();
+          expect(
+            store.get(swapQuoteEventTotalCountAtom()).interrupted,
+          ).toBeFalsy();
           expire('active');
           expire('active');
+          expect(store.get(swapQuoteEventTotalCountAtom()).interrupted).toBe(
+            true,
+          );
           expect(store.get(swapShouldRefreshQuoteAtom())).toBe(true);
           expect(emit.mock.calls).toEqual([
             [
@@ -6653,6 +6661,94 @@ describe('useSwapActions', () => {
       expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('0.998');
     },
   );
+
+  it('settles a missing TWAP price only for the current token and tab visit', async () => {
+    const { store, Wrapper } = createWrapperWithStore((s) => {
+      s.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      s.set(swapSelectFromTokenAtom(), uniToken);
+      s.set(swapSelectToTokenAtom(), ethToken);
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+    const load = () =>
+      result.current.loadSwapSelectTokenDetail(
+        ESwapDirectionType.FROM,
+        fromAddressInfo,
+        true,
+      );
+    const enterTwap = () =>
+      result.current.swapTypeSwitchAction(
+        ESwapTabSwitchType.TWAP,
+        ethToken.networkId,
+      );
+    await act(async () => {
+      await enterTwap();
+    });
+    const requestDetails = async () => {
+      const details = createDeferred<{ balanceParsed: string }[]>();
+      mockFetchSwapTokenDetails.mockReturnValueOnce(details.promise);
+      let pending: Promise<void> | undefined;
+      await act(async () => {
+        pending = load();
+      });
+      return () =>
+        act(async () => {
+          details.resolve([]);
+          await pending;
+        });
+    };
+
+    const finishOtherToken = await requestDetails();
+    store.set(swapSelectFromTokenAtom(), usdcToken);
+    await finishOtherToken();
+    expect(store.get(swapTwapSettledTokenKeysAtom()).from).toBeUndefined();
+
+    store.set(swapSelectFromTokenAtom(), uniToken);
+    const finishOldVisit = await requestDetails();
+    await act(async () => {
+      await result.current.swapTypeSwitchAction(ESwapTabSwitchType.SWAP);
+      await enterTwap();
+    });
+    expect(store.get(swapSelectFromTokenAtom())?.symbol).toBe(uniToken.symbol);
+    await finishOldVisit();
+    expect(store.get(swapTwapSettledTokenKeysAtom()).from).toBeUndefined();
+
+    mockFetchSwapTokenDetails.mockRejectedValueOnce(new Error('offline'));
+    await act(load);
+    expect(store.get(swapTwapSettledTokenKeysAtom()).from).toBe(
+      getTwapTokenKey(uniToken),
+    );
+  });
+
+  it('carries only settled TWAP details across a token flip in the same visit', async () => {
+    const usd = { ...usdcToken, networkId: uniToken.networkId };
+    const { store, Wrapper } = createWrapperWithStore((s) => {
+      s.set(swapTypeSwitchAtom(), ESwapTabSwitchType.TWAP);
+      s.set(swapSelectFromTokenAtom(), uniToken);
+      s.set(swapSelectToTokenAtom(), usd);
+      s.set(swapTwapSettledTokenKeysAtom(), {
+        visit: 3,
+        from: getTwapTokenKey(uniToken),
+        to: getTwapTokenKey(usd),
+      });
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+    act(() => result.current.alternationToken());
+    expect(store.get(swapTwapSettledTokenKeysAtom())).toEqual({
+      visit: 3,
+      from: getTwapTokenKey(usd),
+      to: getTwapTokenKey(uniToken),
+    });
+    store.set(swapSelectFromTokenAtom(), ethToken);
+    act(() => result.current.alternationToken());
+    expect(store.get(swapTwapSettledTokenKeysAtom())).toEqual({
+      visit: 3,
+      from: getTwapTokenKey(uniToken),
+    });
+  });
 
   it('keeps the newer details of a token unchanged across TWAP and Swap', async () => {
     const { store, Wrapper } = createWrapperWithStore((s) => {
