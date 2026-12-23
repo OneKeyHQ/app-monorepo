@@ -30,19 +30,18 @@ const AMOUNT_MAX_WIDTH = {
 } as const;
 
 function TwapOrderAmount({
-  atoms,
-  token,
+  amount,
+  symbol,
   size,
   received = false,
   compact = false,
 }: {
-  atoms: string;
-  token: Pick<ISwapTwapLocalOrder['fromToken'], 'symbol' | 'decimals'>;
+  amount: string | undefined;
+  symbol: string;
   size: '$bodySm' | '$bodyMd' | '$bodyMdMedium' | '$bodyLgMedium';
   received?: boolean;
   compact?: boolean;
 }) {
-  const amount = formatTwapOrderAmount(atoms, token.decimals, compact);
   const showSign = amount !== undefined && amount !== '0';
   const sign = received ? '+' : '-';
   const textProps = {
@@ -73,17 +72,18 @@ function TwapOrderAmount({
         maxWidth="$16"
         $gtMd={{ maxWidth: '$24' }}
       >
-        {token.symbol}
+        {symbol}
       </SizableText>
     </XStack>
   );
 }
 
-function getOpenOrderSale(
+function getOrderAmounts(
   intl: IntlShape,
   order: ISwapTwapLocalOrder,
   state: ISwapTwapOrderState,
   compact: boolean,
+  isOpen: boolean,
 ) {
   const { decimals, symbol } = order.fromToken;
   const sold = formatTwapOrderAmount(
@@ -91,20 +91,31 @@ function getOpenOrderSale(
     decimals,
     compact,
   );
+  const received = formatTwapOrderAmount(
+    state.executedBuyAmount,
+    order.toToken.decimals,
+    compact,
+  );
+  if (!isOpen) return { sold, received };
+
+  // Flat list rows default missing amounts to zero. A fill can arrive on
+  // either side before the other amount or the number of fills is available.
+  const knownSold = sold === '0' ? undefined : sold;
+  const knownReceived = received === '0' ? undefined : received;
+  const hasFill = state.filledParts > 0 || !!knownSold || !!knownReceived;
   const total = formatTwapOrderAmount(state.totalSellAmount, decimals, compact);
   const planned = `${total ?? '–'} ${symbol}`;
-  const hasFill = state.filledParts > 0 || (sold !== undefined && sold !== '0');
 
   const text = hasFill
     ? intl.formatMessage(
         { id: ETranslations.swap_twap_history_sold_none__desc },
-        { sold: sold ?? '–', total: planned },
+        { sold: knownSold ?? '–', total: planned },
       )
     : intl.formatMessage(
         { id: ETranslations.swap_twap_planned_sell__desc },
         { amount: planned },
       );
-  return { hasFill, text };
+  return { received: knownReceived, openSale: { hasFill, text } };
 }
 
 export function TwapOrderSummary({
@@ -201,18 +212,18 @@ export function TwapOrderSummary({
       {networkAction}
     </XStack>
   );
-  const openSale =
+  const isOpen =
     variant === 'open' ||
     (isDetail &&
       !order.manualCancel &&
-      state.status === ESwapTwapOrderStatus.OPEN)
-      ? getOpenOrderSale(intl, order, state, compact)
-      : undefined;
+      state.status === ESwapTwapOrderStatus.OPEN);
+  const amounts = getOrderAmounts(intl, order, state, compact, isOpen);
+  const { openSale } = amounts;
   const received =
     openSale && !openSale.hasFill ? null : (
       <TwapOrderAmount
-        atoms={state.executedBuyAmount}
-        token={order.toToken}
+        amount={amounts.received}
+        symbol={order.toToken.symbol}
         size={titleSize}
         received
         compact={compact}
@@ -230,8 +241,8 @@ export function TwapOrderSummary({
     </SizableText>
   ) : (
     <TwapOrderAmount
-      atoms={state.executedSellAmount}
-      token={order.fromToken}
+      amount={amounts.sold}
+      symbol={order.fromToken.symbol}
       size={subtitleSize}
     />
   );

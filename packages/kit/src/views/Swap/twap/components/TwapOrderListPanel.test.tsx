@@ -305,22 +305,33 @@ describe('TWAP open orders', () => {
     expect(percentage.getAttribute('data-lines')).toBe('1');
   });
 
-  it('keeps the receipt when a filled order has an invalid sold amount', () => {
-    const state = resolveTwapEffectiveOrderState(order);
-    state.filledParts = 1;
-    state.executedSellAmount = '2e15';
-    state.executedBuyAmount = '3020014';
-    render(
-      <TwapOrderList
-        type="open"
-        orders={[{ ...order, lastState: state }]}
-        loading={false}
-        onOrderPress={jest.fn()}
-      />,
-    );
-    expect(screen.getByText('+3.02')).toBeTruthy();
-    expect(screen.getByText('Sold – of 0.004 WETH')).toBeTruthy();
-  });
+  it.each([
+    [1, '2e15', '3020014', '+3.02'],
+    [1, '0', '0', '–'],
+    [0, '0', '3020014', '+3.02'],
+  ] as const)(
+    'keeps known fills when amounts arrive separately (fills %s, sold %s, received %s)',
+    (filledParts, executedSellAmount, executedBuyAmount, receipt) => {
+      const state = {
+        ...resolveTwapEffectiveOrderState(order),
+        filledParts,
+        executedSellAmount,
+        executedBuyAmount,
+        parts: [],
+      };
+      render(
+        <TwapOrderList
+          type="open"
+          orders={[{ ...order, lastState: state }]}
+          loading={false}
+          onOrderPress={jest.fn()}
+        />,
+      );
+      expect(screen.getByText('Sold – of 0.004 WETH')).toBeTruthy();
+      expect(screen.getByText(receipt)).toBeTruthy();
+      expect(screen.getByText(filledParts ? '50%' : '0%')).toBeTruthy();
+    },
+  );
 
   it('drops untrusted external token logo URLs in order rows', () => {
     const item = {

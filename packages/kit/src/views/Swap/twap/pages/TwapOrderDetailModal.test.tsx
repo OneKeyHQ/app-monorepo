@@ -1215,6 +1215,14 @@ describe('TWAP order details', () => {
       executedSellAmount: state.partSellAmount,
       executedBuyAmount: '2499000000',
     };
+    mockSnapshot = {
+      ...order,
+      lastState: { ...partial, executedSellAmount: '0' },
+    };
+    await poll();
+    expect(screen.getByText('Sold – of 5K USDT')).toBeTruthy();
+    expect(screen.getByText('+2.5K')).toBeTruthy();
+
     mockSnapshot = { ...order, lastState: partial };
     await poll();
     expect(screen.queryByText(/Planned sale/)).toBeNull();
