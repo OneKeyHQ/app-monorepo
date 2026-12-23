@@ -105,6 +105,7 @@
     "Direct",
     "DispatchReady",
     "Elapsed",
+    "Eligible",
     "EmptyCustom",
     "Enabled",
     "Exhausted",
@@ -120,6 +121,7 @@
     "GraceExpired",
     "HandedOff",
     "InProgress",
+    "Ineligible",
     "InstallNow",
     "Invalid",
     "InvalidReceipt",
@@ -229,6 +231,7 @@
     "ReadReadyMode",
     "ReadReceipt",
     "ReadRecoveryBudget",
+    "ReadReentry",
     "ReadRelease",
     "ReadRevision",
     "ReadRollback",
@@ -299,6 +302,7 @@
     "ReadReadyMode": "ReadReadyMode",
     "ReadReceipt": "ReadReceipt",
     "ReadRecoveryBudget": "ReadRecoveryBudget",
+    "ReadReentry": "ReadReentry",
     "ReadRelease": "ReadRelease",
     "ReadRevision": "ReadRevision",
     "ReadRollback": "ReadRollback",
@@ -342,6 +346,7 @@
       "ActionFailed",
       "Cancelled",
       "Rejected",
+      "Superseded",
       "Transient"
     ],
     "CheckFullPackage": [
@@ -599,6 +604,12 @@
       "Exhausted",
       "NotDue",
       "Rejected"
+    ],
+    "ReadReentry": [
+      "ActionFailed",
+      "Eligible",
+      "Ineligible",
+      "Superseded"
     ],
     "ReadRelease": [
       "BootFailed",
@@ -1060,6 +1071,18 @@
         "Ignore"
       ]
     },
+    "CancelResult": {
+      "axes": {
+        "committed": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Cancelled"
+      ]
+    },
     "Capsule": {
       "axes": {
         "exhausted": [
@@ -1360,6 +1383,32 @@
         false,
         true,
         true
+      ]
+    },
+    "CheckSetting": {
+      "axes": {
+        "desktop": [
+          false,
+          true
+        ],
+        "enabled": [
+          false,
+          true
+        ],
+        "previous": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false
       ]
     },
     "Claim": {
@@ -1890,6 +1939,24 @@
         false
       ]
     },
+    "CloseMenu": {
+      "axes": {
+        "done": [
+          false,
+          true
+        ],
+        "forced": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        true,
+        true,
+        true
+      ]
+    },
     "ColdReady": {
       "axes": {
         "bundle": [
@@ -2357,6 +2424,24 @@
         "remote_app_version_older",
         "remote_app_version_older",
         "remote_app_version_older"
+      ]
+    },
+    "CompletionGate": {
+      "axes": {
+        "defer": [
+          false,
+          true
+        ],
+        "locked": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Finalize",
+        "Locked",
+        "Defer",
+        "Defer"
       ]
     },
     "ConfirmDialog": {
@@ -3109,6 +3194,32 @@
         "CheckArchive"
       ]
     },
+    "DropPending": {
+      "axes": {
+        "pending": [
+          false,
+          true
+        ],
+        "publish": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false
+      ]
+    },
     "Expired": {
       "axes": {
         "code": [
@@ -3739,6 +3850,166 @@
         true
       ]
     },
+    "HoldRevision": {
+      "axes": {
+        "active": [
+          false,
+          true
+        ],
+        "blocked": [
+          false,
+          true
+        ],
+        "desktop": [
+          false,
+          true
+        ],
+        "kind": [
+          "appShellUpdate",
+          "invalidLocal",
+          "invalidRemote",
+          "jsBundleRollback",
+          "jsBundleRollbackToBuiltin",
+          "jsBundleUpgrade",
+          "none",
+          "staleRemote"
+        ],
+        "update": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false
+      ]
+    },
     "InFlight": {
       "axes": {
         "status": [
@@ -3811,6 +4082,287 @@
         false,
         false,
         false
+      ]
+    },
+    "InstallError": {
+      "axes": {
+        "code": [
+          "CANCELLED",
+          "HTTP_ERROR",
+          "INCOMPATIBLE",
+          "INSTALL_FAILED",
+          "INSTALL_LOCATION",
+          "INTEGRITY_FAILED",
+          "INVALID_ARGUMENT",
+          "NETWORK_ERROR",
+          "PACKAGE_MISSING",
+          "SECURITY_REJECTED",
+          "STORAGE_ERROR",
+          "TIMEOUT",
+          "UNKNOWN"
+        ],
+        "manual": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Cancel",
+        "Cancel",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Location",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report",
+        "Report"
+      ]
+    },
+    "InstallRecovery": {
+      "axes": {
+        "incomplete": [
+          false,
+          true
+        ],
+        "missing": [
+          false,
+          true
+        ],
+        "recovered": [
+          false,
+          true
+        ],
+        "toast": [
+          false,
+          true
+        ],
+        "user": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Repair",
+        "Repair",
+        "RepairAndToast",
+        "RepairAndToast",
+        "Done",
+        "Done",
+        "Done",
+        "Toast",
+        "Fail",
+        "Fail",
+        "Fail",
+        "Fail",
+        "Done",
+        "Done",
+        "Done",
+        "Toast",
+        "Repair",
+        "Repair",
+        "RepairAndToast",
+        "RepairAndToast",
+        "Fail",
+        "Fail",
+        "Fail",
+        "Fail",
+        "Fail",
+        "Fail",
+        "Fail",
+        "Fail",
+        "Fail",
+        "Fail",
+        "Fail",
+        "Fail"
+      ]
+    },
+    "InstallRequest": {
+      "axes": {
+        "failed": [
+          false,
+          true
+        ],
+        "pending": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Install",
+        "Install",
+        "Conflict",
+        "Join",
+        "Install",
+        "Install",
+        "Replace",
+        "Restart"
+      ]
+    },
+    "Invalidate": {
+      "axes": {
+        "auto": [
+          false,
+          true
+        ],
+        "bundle": [
+          false,
+          true
+        ],
+        "receipt": [
+          false,
+          true
+        ],
+        "status": [
+          "done",
+          "downloadASC",
+          "downloadASCFailed",
+          "downloadPackage",
+          "downloadPackageFailed",
+          "failed",
+          "manualInstall",
+          "notify",
+          "ready",
+          "updateIncomplete",
+          "verifyASC",
+          "verifyASCFailed",
+          "verifyPackage",
+          "verifyPackageFailed"
+        ]
+      },
+      "results": [
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "updateIncomplete",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "updateIncomplete",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Duplicate",
+        "updateIncomplete",
+        "Duplicate",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "updateIncomplete",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "notify",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "notify",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Duplicate",
+        "notify",
+        "Duplicate",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "notify",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip"
       ]
     },
     "KeepReadyTime": {
@@ -3929,6 +4481,60 @@
         false
       ]
     },
+    "LossWake": {
+      "axes": {
+        "bundle": [
+          false,
+          true
+        ],
+        "status": [
+          "done",
+          "downloadASC",
+          "downloadASCFailed",
+          "downloadPackage",
+          "downloadPackageFailed",
+          "failed",
+          "manualInstall",
+          "notify",
+          "ready",
+          "updateIncomplete",
+          "verifyASC",
+          "verifyASCFailed",
+          "verifyPackage",
+          "verifyPackageFailed"
+        ]
+      },
+      "results": [
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "appShellPackageRecovery",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "jsBundlePackageRecovery",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore"
+      ]
+    },
     "Manual": {
       "axes": {
         "status": [
@@ -3963,6 +4569,70 @@
         "Retry",
         "Ignore",
         "Retry"
+      ]
+    },
+    "ManualFailure": {
+      "axes": {
+        "corrupted": [
+          false,
+          true
+        ],
+        "incomplete": [
+          false,
+          true
+        ],
+        "recovered": [
+          false,
+          true
+        ],
+        "retry": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Reset",
+        "Recovered",
+        "Recovered",
+        "Recovered",
+        "Reset",
+        "Recovered",
+        "Prompt",
+        "Prompt",
+        "Error",
+        "Recovered",
+        "Recovered",
+        "Recovered",
+        "Error",
+        "Recovered",
+        "Prompt",
+        "Prompt"
+      ]
+    },
+    "ManualLaunch": {
+      "axes": {
+        "desktop": [
+          false,
+          true
+        ],
+        "manual": [
+          false,
+          true
+        ],
+        "shell": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
       ]
     },
     "MayCommit": {
@@ -4196,6 +4866,278 @@
         false,
         false,
         true,
+        true
+      ]
+    },
+    "Menu": {
+      "axes": {
+        "auto": [
+          false,
+          true
+        ],
+        "details": [
+          false,
+          true
+        ],
+        "enabled": [
+          false,
+          true
+        ],
+        "notify": [
+          false,
+          true
+        ],
+        "store": [
+          false,
+          true
+        ],
+        "update": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Details",
+        "Latest",
+        "Details",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Details",
+        "Latest",
+        "Details",
+        "Latest",
+        "Details",
+        "Latest",
+        "Details",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Transfer",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Transfer",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Details",
+        "Latest",
+        "Details",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Preview",
+        "Latest",
+        "Details",
+        "Latest",
+        "Details",
+        "Latest",
+        "Details",
+        "Latest",
+        "Details"
+      ]
+    },
+    "MenuDetails": {
+      "axes": {
+        "forced": [
+          false,
+          true
+        ],
+        "manual": [
+          false,
+          true
+        ],
+        "seamless": [
+          false,
+          true
+        ],
+        "shell": [
+          false,
+          true
+        ],
+        "source": [
+          false,
+          true
+        ],
+        "store": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "MenuError": {
+      "axes": {
+        "details": [
+          false,
+          true
+        ],
+        "done": [
+          false,
+          true
+        ],
+        "offered": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false
+      ]
+    },
+    "MenuPreference": {
+      "axes": {
+        "auto": [
+          false,
+          true
+        ],
+        "details": [
+          false,
+          true
+        ],
+        "manual": [
+          false,
+          true
+        ],
+        "shell": [
+          false,
+          true
+        ],
+        "update": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
         true
       ]
     },
@@ -4447,6 +5389,100 @@
         "Skip"
       ]
     },
+    "PreserveTransfer": {
+      "axes": {
+        "active": [
+          false,
+          true
+        ],
+        "allowed": [
+          false,
+          true
+        ],
+        "changed": [
+          false,
+          true
+        ],
+        "diff": [
+          false,
+          true
+        ],
+        "revalidate": [
+          false,
+          true
+        ],
+        "update": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false
+      ]
+    },
     "PreviewAction": {
       "axes": {
         "shell": [
@@ -4471,6 +5507,50 @@
         "Store",
         "Transfer",
         "Store"
+      ]
+    },
+    "ProbeBuiltin": {
+      "axes": {
+        "empty": [
+          false,
+          true
+        ],
+        "revalidate": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        true,
+        false
+      ]
+    },
+    "ProcessAdmission": {
+      "axes": {
+        "attempted": [
+          false,
+          true
+        ],
+        "fresh": [
+          false,
+          true
+        ],
+        "valid": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
       ]
     },
     "PromptForce": {
@@ -4551,6 +5631,268 @@
         false,
         false,
         false
+      ]
+    },
+    "Publication": {
+      "axes": {
+        "changed": [
+          false,
+          true
+        ],
+        "repaired": [
+          false,
+          true
+        ],
+        "revalidate": [
+          false,
+          true
+        ],
+        "status": [
+          "done",
+          "downloadASC",
+          "downloadASCFailed",
+          "downloadPackage",
+          "downloadPackageFailed",
+          "failed",
+          "manualInstall",
+          "notify",
+          "ready",
+          "updateIncomplete",
+          "verifyASC",
+          "verifyASCFailed",
+          "verifyPackage",
+          "verifyPackageFailed"
+        ],
+        "update": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Keep",
+        "Publish",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Publish",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Reset",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Reset",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Publish",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Publish",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Reset",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Reset",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace",
+        "Keep",
+        "Replace"
       ]
     },
     "PublishLoss": {
@@ -5210,6 +6552,145 @@
         "Ignore"
       ]
     },
+    "RecordSource": {
+      "axes": {
+        "desktop": [
+          false,
+          true
+        ],
+        "forced": [
+          false,
+          true
+        ],
+        "shell": [
+          false,
+          true
+        ],
+        "url": [
+          false,
+          true
+        ],
+        "version": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "RecoverCorrupt": {
+      "axes": {
+        "applied": [
+          false,
+          true
+        ],
+        "bundle": [
+          false,
+          true
+        ],
+        "code": [
+          "CANCELLED",
+          "HTTP_ERROR",
+          "INCOMPATIBLE",
+          "INSTALL_FAILED",
+          "INSTALL_LOCATION",
+          "INTEGRITY_FAILED",
+          "INVALID_ARGUMENT",
+          "NETWORK_ERROR",
+          "PACKAGE_MISSING",
+          "SECURITY_REJECTED",
+          "STORAGE_ERROR",
+          "TIMEOUT",
+          "UNKNOWN"
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
     "RecoverInstall": {
       "axes": {
         "install": [
@@ -5456,6 +6937,300 @@
         "NotDue"
       ]
     },
+    "Reenter": {
+      "axes": {
+        "auto": [
+          false,
+          true
+        ],
+        "desktop": [
+          false,
+          true
+        ],
+        "enabled": [
+          false,
+          true
+        ],
+        "manual": [
+          false,
+          true
+        ],
+        "notified": [
+          false,
+          true
+        ],
+        "shell": [
+          false,
+          true
+        ],
+        "store": [
+          false,
+          true
+        ],
+        "target": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Eligible",
+        "Ineligible",
+        "Ineligible"
+      ]
+    },
     "Refetch": {
       "axes": {
         "code": [
@@ -5611,6 +7386,167 @@
         "Unchanged"
       ]
     },
+    "RefreshFailure": {
+      "axes": {
+        "code": [
+          "CANCELLED",
+          "HTTP_ERROR",
+          "INCOMPATIBLE",
+          "INSTALL_FAILED",
+          "INSTALL_LOCATION",
+          "INTEGRITY_FAILED",
+          "INVALID_ARGUMENT",
+          "NETWORK_ERROR",
+          "PACKAGE_MISSING",
+          "SECURITY_REJECTED",
+          "STORAGE_ERROR",
+          "TIMEOUT",
+          "UNKNOWN"
+        ],
+        "retryable": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Throw",
+        "Throw",
+        "Expired",
+        "Retry",
+        "Expired",
+        "Retry",
+        "Expired",
+        "Retry",
+        "Expired",
+        "Retry",
+        "Expired",
+        "Retry",
+        "Expired",
+        "Retry",
+        "Expired",
+        "Retry",
+        "Expired",
+        "Retry",
+        "Expired",
+        "Retry",
+        "Throw",
+        "Throw",
+        "Expired",
+        "Retry",
+        "Expired",
+        "Retry"
+      ]
+    },
+    "RefreshOwner": {
+      "axes": {
+        "applied": [
+          false,
+          true
+        ],
+        "running": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Refresh",
+        "Wait",
+        "Confirm",
+        "Confirm"
+      ]
+    },
+    "RelaxForce": {
+      "axes": {
+        "forced": [
+          false,
+          true
+        ],
+        "kind": [
+          "appShellUpdate",
+          "invalidLocal",
+          "invalidRemote",
+          "jsBundleRollback",
+          "jsBundleRollbackToBuiltin",
+          "jsBundleUpgrade",
+          "none",
+          "staleRemote"
+        ],
+        "known": [
+          false,
+          true
+        ],
+        "nextForce": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false
+      ]
+    },
     "ReleaseInput": {
       "axes": {
         "decision": [
@@ -5734,6 +7670,82 @@
         true,
         false,
         true,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "RequestBudget": {
+      "axes": {
+        "exhausted": [
+          false,
+          true
+        ],
+        "started": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Request",
+        "Request",
+        "Stop",
+        "Fail"
+      ]
+    },
+    "RestartAllowed": {
+      "axes": {
+        "dapp": [
+          false,
+          true
+        ],
+        "hardware": [
+          false,
+          true
+        ],
+        "migrating": [
+          false,
+          true
+        ],
+        "overview": [
+          false,
+          true
+        ],
+        "signing": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
         false,
         false,
         false,
@@ -5971,6 +7983,56 @@
         false,
         false,
         false
+      ]
+    },
+    "RetainTask": {
+      "axes": {
+        "empty": [
+          false,
+          true
+        ],
+        "forced": [
+          false,
+          true
+        ],
+        "rollback": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "RetryControl": {
+      "axes": {
+        "boot": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Clear",
+        "Preserve"
       ]
     },
     "RetryLink": {
@@ -6418,6 +8480,24 @@
         false
       ]
     },
+    "ShowPrompt": {
+      "axes": {
+        "recent": [
+          false,
+          true
+        ],
+        "shown": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        true,
+        true,
+        true,
+        false
+      ]
+    },
     "SignatureTarget": {
       "axes": {
         "status": [
@@ -6513,6 +8593,64 @@
         false,
         true,
         false,
+        true
+      ]
+    },
+    "Sync": {
+      "axes": {
+        "day": [
+          false,
+          true
+        ],
+        "extension": [
+          false,
+          true
+        ],
+        "forced": [
+          false,
+          true
+        ],
+        "hour": [
+          false,
+          true
+        ],
+        "launch": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
         true
       ]
     },
@@ -6776,6 +8914,467 @@
         "Force",
         "Force",
         "Force"
+      ]
+    },
+    "TaskBudget": {
+      "axes": {
+        "full": [
+          false,
+          true
+        ],
+        "task": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Retry",
+        "FreezeTask",
+        "FreezeFull",
+        "FreezeFull"
+      ]
+    },
+    "TaskClock": {
+      "axes": {
+        "aligned": [
+          false,
+          true
+        ],
+        "expired": [
+          false,
+          true
+        ],
+        "grace": [
+          false,
+          true
+        ],
+        "phase": [
+          "applied_waiting_verify",
+          "failed",
+          "pending",
+          "running"
+        ],
+        "shell": [
+          false,
+          true
+        ],
+        "stale": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Mismatch",
+        "Mismatch",
+        "Interrupted",
+        "Interrupted",
+        "Failed",
+        "Failed",
+        "Failed",
+        "Failed",
+        "Check",
+        "Check",
+        "Check",
+        "Check",
+        "Running",
+        "Recover",
+        "Running",
+        "Recover",
+        "Mismatch",
+        "Mismatch",
+        "Wait",
+        "Wait",
+        "Failed",
+        "Failed",
+        "Failed",
+        "Failed",
+        "Check",
+        "Check",
+        "Check",
+        "Check",
+        "Running",
+        "Recover",
+        "Running",
+        "Recover",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Complete",
+        "Complete",
+        "Complete",
+        "Complete",
+        "Failed",
+        "Failed",
+        "Failed",
+        "Failed",
+        "Check",
+        "Check",
+        "Check",
+        "Check",
+        "Complete",
+        "Complete",
+        "Complete",
+        "Complete",
+        "Complete",
+        "Complete",
+        "Complete",
+        "Complete",
+        "Failed",
+        "Failed",
+        "Failed",
+        "Failed",
+        "Check",
+        "Check",
+        "Check",
+        "Check",
+        "Complete",
+        "Complete",
+        "Complete",
+        "Complete",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired"
+      ]
+    },
+    "TaskFailure": {
+      "axes": {
+        "code": [
+          "CANCELLED",
+          "HTTP_ERROR",
+          "INCOMPATIBLE",
+          "INSTALL_FAILED",
+          "INSTALL_LOCATION",
+          "INTEGRITY_FAILED",
+          "INVALID_ARGUMENT",
+          "NETWORK_ERROR",
+          "PACKAGE_MISSING",
+          "SECURITY_REJECTED",
+          "STORAGE_ERROR",
+          "TIMEOUT",
+          "UNKNOWN"
+        ],
+        "interrupted": [
+          false,
+          true
+        ],
+        "retryable": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Terminal",
+        "Retry",
+        "Retry",
+        "Retry",
+        "Terminal",
+        "Retry",
+        "Retry",
+        "Retry",
+        "Drop",
+        "Retry",
+        "Retry",
+        "Retry",
+        "Terminal",
+        "Retry",
+        "Retry",
+        "Retry",
+        "Terminal",
+        "Retry",
+        "Retry",
+        "Retry",
+        "Drop",
+        "Retry",
+        "Retry",
+        "Retry",
+        "Terminal",
+        "Retry",
+        "Retry",
+        "Retry",
+        "Terminal",
+        "Retry",
+        "Retry",
+        "Retry",
+        "Missing",
+        "Missing",
+        "Missing",
+        "Missing",
+        "Drop",
+        "Retry",
+        "Retry",
+        "Retry",
+        "Terminal",
+        "Retry",
+        "Retry",
+        "Retry",
+        "Terminal",
+        "Retry",
+        "Retry",
+        "Retry",
+        "Terminal",
+        "Retry",
+        "Retry",
+        "Retry"
+      ]
+    },
+    "TaskTiming": {
+      "axes": {
+        "key": [
+          "BaseDelay",
+          "DialogDays",
+          "Grace",
+          "Jitter",
+          "MaxDelay",
+          "PromptSeconds",
+          "Retries",
+          "Running"
+        ]
+      },
+      "results": [
+        30000,
+        1,
+        10,
+        5000,
+        600000,
+        30,
+        3,
+        5
+      ]
+    },
+    "TaskWake": {
+      "axes": {
+        "auto": [
+          false,
+          true
+        ],
+        "receipt": [
+          false,
+          true
+        ],
+        "status": [
+          "done",
+          "downloadASC",
+          "downloadASCFailed",
+          "downloadPackage",
+          "downloadPackageFailed",
+          "failed",
+          "manualInstall",
+          "notify",
+          "ready",
+          "updateIncomplete",
+          "verifyASC",
+          "verifyASCFailed",
+          "verifyPackage",
+          "verifyPackageFailed"
+        ]
+      },
+      "results": [
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Incomplete",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Incomplete",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Start",
+        "Ignore",
+        "Incomplete",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Incomplete",
+        "Ignore",
+        "Ignore",
+        "Ignore",
+        "Ignore"
+      ]
+    },
+    "TaskWrite": {
+      "axes": {
+        "action": [
+          false,
+          true
+        ],
+        "equal": [
+          false,
+          true
+        ],
+        "older": [
+          false,
+          true
+        ],
+        "phase": [
+          "applied_waiting_verify",
+          "failed",
+          "pending",
+          "running"
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Busy",
+        "Busy",
+        "Replace",
+        "Retain",
+        "Replace",
+        "Retain",
+        "Busy",
+        "Busy",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Busy",
+        "Busy",
+        "Replace",
+        "Retain",
+        "Replace",
+        "Retain",
+        "Busy",
+        "Busy",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Busy",
+        "Busy",
+        "Replace",
+        "Retain",
+        "Replace",
+        "Retain",
+        "Busy",
+        "Busy",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Busy",
+        "Duplicate",
+        "Replace",
+        "Duplicate",
+        "Replace",
+        "Duplicate",
+        "Busy",
+        "Duplicate",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale"
       ]
     },
     "TerminalStatus": {
@@ -8228,6 +10827,10 @@
       }
     },
     "AwaitUnlock": {
+      "Startup": {
+        "nextState": "Completion",
+        "effect": "Finalize"
+      },
       "Unlocked": {
         "nextState": "Completion",
         "effect": "Finalize"
@@ -8262,9 +10865,21 @@
       }
     },
     "CheckLater": {
+      "Accept": {
+        "nextState": "CheckLater",
+        "effect": "ReadReentry"
+      },
       "ActionFailed": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "AutoEnabled": {
+        "nextState": "CheckLater",
+        "effect": "ReadReentry"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
       },
       "Cancel": {
         "nextState": "Stopped",
@@ -8274,17 +10889,45 @@
         "nextState": "Stopped",
         "effect": "None"
       },
+      "Eligible": {
+        "nextState": "Transfer",
+        "effect": "ReadTransfer"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "CheckLater",
+        "effect": "ReadRevision"
+      },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       },
       "RetryDue": {
         "nextState": "Assess",
         "effect": "ReadRelease"
       },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Transient": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Withdraw": {
+        "nextState": "CheckLater",
+        "effect": "ReadRevision"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       }
     },
     "Cold": {
@@ -8427,6 +11070,10 @@
         "nextState": "Deferred",
         "effect": "None"
       },
+      "Refresh": {
+        "nextState": "Confirm",
+        "effect": "InspectActivation"
+      },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
@@ -8475,6 +11122,26 @@
       }
     },
     "Deferred": {
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "InstallNow": {
+        "nextState": "Gate",
+        "effect": "CheckGate"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Deferred",
+        "effect": "ReadRevision"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
       "Startup": {
         "nextState": "StartupCheck",
         "effect": "ReadStartup"
@@ -8482,6 +11149,10 @@
       "Withdraw": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       }
     },
     "Downloading": {
@@ -8823,6 +11494,10 @@
         "nextState": "Stopped",
         "effect": "None"
       },
+      "InstallNow": {
+        "nextState": "Gate",
+        "effect": "CheckGate"
+      },
       "Missing": {
         "nextState": "Missing",
         "effect": "ReadRollback"
@@ -9055,9 +11730,45 @@
         "nextState": "Artifact",
         "effect": "ReadArtifact"
       },
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "AutoEnabled": {
+        "nextState": "Paused",
+        "effect": "ReadReentry"
+      },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "Eligible": {
+        "nextState": "Transfer",
+        "effect": "ReadTransfer"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Paused",
+        "effect": "ReadRevision"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Withdraw": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       }
     },
     "Pausing": {
@@ -9070,6 +11781,10 @@
         "effect": "None"
       },
       "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Superseded": {
         "nextState": "Stopped",
         "effect": "None"
       },
@@ -9247,6 +11962,10 @@
       }
     },
     "Recovery": {
+      "Accept": {
+        "nextState": "Recovery",
+        "effect": "ReadReentry"
+      },
       "ActionFailed": {
         "nextState": "Stopped",
         "effect": "None"
@@ -9259,6 +11978,10 @@
         "nextState": "RetryDownload",
         "effect": "None"
       },
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
       "Corrupt": {
         "nextState": "Damaged",
         "effect": "ReadMissingBudget"
@@ -9266,6 +11989,10 @@
       "DamagedShell": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Eligible": {
+        "nextState": "Transfer",
+        "effect": "ReadTransfer"
       },
       "Exhausted": {
         "nextState": "Freezing",
@@ -9283,9 +12010,21 @@
         "nextState": "Recovery",
         "effect": "ReadLossKind"
       },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Recovery",
+        "effect": "ReadRevision"
+      },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       },
       "RetryArchive": {
         "nextState": "RetryPackage",
@@ -9310,6 +12049,10 @@
       "Withdraw": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       }
     },
     "Refreshing": {
@@ -9679,6 +12422,26 @@
       }
     },
     "Restart": {
+      "BootFailed": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
+      "InstallNow": {
+        "nextState": "Confirm",
+        "effect": "RestartOnly"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "Restart",
+        "effect": "ReadRevision"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
       "RetryDue": {
         "nextState": "Confirm",
         "effect": "RestartOnly"
@@ -9686,6 +12449,14 @@
       "Startup": {
         "nextState": "Confirm",
         "effect": "InspectActivation"
+      },
+      "Withdraw": {
+        "nextState": "Restart",
+        "effect": "ReadRevision"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       }
     },
     "RetryDownload": {
@@ -9709,9 +12480,21 @@
         "nextState": "Freezing",
         "effect": "Freeze"
       },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "RetryDownload",
+        "effect": "ReadRevision"
+      },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       },
       "RetryDue": {
         "nextState": "RetryDownload",
@@ -9724,6 +12507,10 @@
       "Withdraw": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       }
     },
     "RetryFetch": {
@@ -9747,13 +12534,25 @@
         "nextState": "Freezing",
         "effect": "Freeze"
       },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
       "Rechecked": {
         "nextState": "SignatureFile",
         "effect": "FetchSignature"
       },
+      "Refresh": {
+        "nextState": "RetryFetch",
+        "effect": "ReadRevision"
+      },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       },
       "RetryDue": {
         "nextState": "RetryFetch",
@@ -9770,6 +12569,10 @@
       "Withdraw": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       }
     },
     "RetryPackage": {
@@ -9793,13 +12596,25 @@
         "nextState": "Freezing",
         "effect": "Freeze"
       },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
       "Rechecked": {
         "nextState": "Package",
         "effect": "CheckPackage"
       },
+      "Refresh": {
+        "nextState": "RetryPackage",
+        "effect": "ReadRevision"
+      },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       },
       "RetryDue": {
         "nextState": "RetryPackage",
@@ -9816,6 +12631,10 @@
       "Withdraw": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       }
     },
     "RetryTask": {
@@ -9831,17 +12650,41 @@
         "nextState": "Freezing",
         "effect": "Freeze"
       },
+      "InstallNow": {
+        "nextState": "Gate",
+        "effect": "CheckGate"
+      },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
+      "Refresh": {
+        "nextState": "RetryTask",
+        "effect": "ReadRevision"
+      },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       },
       "RetryDue": {
         "nextState": "RetryTask",
         "effect": "ReadBudget"
       },
+      "Startup": {
+        "nextState": "StartupCheck",
+        "effect": "ReadStartup"
+      },
       "Withdraw": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       }
     },
     "RetryVerify": {
@@ -9865,13 +12708,25 @@
         "nextState": "Freezing",
         "effect": "Freeze"
       },
+      "PolicyChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
       "Rechecked": {
         "nextState": "SignatureCheck",
         "effect": "VerifySignature"
       },
+      "Refresh": {
+        "nextState": "RetryVerify",
+        "effect": "ReadRevision"
+      },
       "Rejected": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Replaced": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       },
       "RetryDue": {
         "nextState": "RetryVerify",
@@ -9888,6 +12743,10 @@
       "Withdraw": {
         "nextState": "Stopped",
         "effect": "None"
+      },
+      "Withdrawn": {
+        "nextState": "Stopped",
+        "effect": "Retire"
       }
     },
     "SignatureCheck": {

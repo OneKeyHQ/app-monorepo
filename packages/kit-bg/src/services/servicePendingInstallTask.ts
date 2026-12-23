@@ -56,18 +56,20 @@ import { appUpdatePersistAtom } from '../states/jotai/atoms';
 
 export const PLACEHOLDER_SIGNATURE = 'dev-no-signature';
 
-const MAX_TASK_RETRY = 3;
+const MAX_TASK_RETRY = Machine.rules.TaskTiming({ key: 'Retries' });
 export const MAX_FULL_FLOW_RETRY = Machine.rules.Timing({
   kind: 'FullRetries',
 });
 export const APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX = 'recovery:';
-const MAX_RETRY_DELAY_MS = 10 * 60 * 1000;
-const RETRY_BASE_DELAY_MS = 30 * 1000;
-const RETRY_JITTER_MS = 5 * 1000;
+const MAX_RETRY_DELAY_MS = Machine.rules.TaskTiming({ key: 'MaxDelay' });
+const RETRY_BASE_DELAY_MS = Machine.rules.TaskTiming({ key: 'BaseDelay' });
+const RETRY_JITTER_MS = Machine.rules.TaskTiming({ key: 'Jitter' });
 const TASK_FUSE_DURATION_MS = 24 * 60 * 60 * 1000;
-const RUNNING_TASK_STALE_MS = timerUtils.getTimeDurationMs({ minute: 5 });
+const RUNNING_TASK_STALE_MS = timerUtils.getTimeDurationMs({
+  minute: Machine.rules.TaskTiming({ key: 'Running' }),
+});
 const APPLIED_APP_INSTALL_GRACE_MS = timerUtils.getTimeDurationMs({
-  minute: 10,
+  minute: Machine.rules.TaskTiming({ key: 'Grace' }),
 });
 const PROCESS_LOCK_TIMEOUT_MS = timerUtils.getTimeDurationMs({ seconds: 30 });
 const IGNORED_TARGET_TTL_MS = timerUtils.getTimeDurationMs({ day: 30 });
@@ -1022,7 +1024,14 @@ class ServicePendingInstallTask {
     }
 
     const existing = existingRaw;
-    if (existing.revision > requestSeq) {
+    const write = Machine.rules.TaskWrite({
+      phase: existing.status,
+      older: existing.revision > requestSeq,
+      equal: existing.revision === requestSeq,
+      same: existing.taskId === task.taskId,
+      action: existing.action === task.action,
+    });
+    if (write === 'Stale') {
       defaultLogger.app.appUpdate.pendingTaskUpsertDecision(
         {
           traceId,
@@ -1039,11 +1048,7 @@ class ServicePendingInstallTask {
       return;
     }
 
-    if (
-      existing.revision === requestSeq &&
-      existing.taskId === task.taskId &&
-      existing.action === task.action
-    ) {
+    if (write === 'Duplicate') {
       defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
         traceId,
         requestSeq,
@@ -1057,22 +1062,22 @@ class ServicePendingInstallTask {
       return;
     }
 
-    if (existing.taskId === task.taskId) {
-      if (
-        existing.status === EPendingInstallTaskStatus.running ||
-        existing.status === EPendingInstallTaskStatus.appliedWaitingVerify
-      ) {
-        defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
-          traceId,
-          requestSeq,
-          upsertAction: 'drop',
-          reason: 'same_target_in_progress',
-          existingStatus: existing.status,
-          ...this.buildTaskLogFields(existing),
-          stage,
-        });
-        return;
-      }
+    if (write === 'Busy') {
+      defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
+        traceId,
+        requestSeq,
+        upsertAction: 'drop',
+        reason:
+          existing.taskId === task.taskId
+            ? 'same_target_in_progress'
+            : 'existing_task_in_progress',
+        existingStatus: existing.status,
+        ...this.buildTaskLogFields(existing),
+        stage,
+      });
+      return;
+    }
+    if (write === 'Retain') {
       if (!(await isCurrentTarget())) return;
       await setPendingInstallTask({
         ...task,
@@ -1094,22 +1099,6 @@ class ServicePendingInstallTask {
         action: task.action,
         upsertAction: 'update',
         reason: 'same_target_keep_retry_state',
-        stage,
-      });
-      return;
-    }
-
-    if (
-      existing.status === EPendingInstallTaskStatus.running ||
-      existing.status === EPendingInstallTaskStatus.appliedWaitingVerify
-    ) {
-      defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
-        traceId,
-        requestSeq,
-        upsertAction: 'drop',
-        reason: 'existing_task_in_progress',
-        existingStatus: existing.status,
-        ...this.buildTaskLogFields(existing),
         stage,
       });
       return;
@@ -1183,78 +1172,54 @@ class ServicePendingInstallTask {
     )
       return false;
     const targetKey = this.getTargetKey(task);
-    const isAppPackageInvalid =
-      task.type === EPendingInstallTaskType.appInstall &&
-      error.code === EUpdateErrorCode.packageMissing;
-    const isJsBundleInvalid =
-      task.type === EPendingInstallTaskType.jsBundleSwitch &&
-      error.code === EUpdateErrorCode.packageMissing;
-    const isFullFlowRetryTrigger =
-      error.code === EUpdateErrorCode.packageMissing;
-
-    if (isFullFlowRetryTrigger) {
+    const failure = Machine.rules.TaskFailure({
+      code: error.code,
+      interrupted: !!interrupted,
+      retryable: isRetryableUpdateError(error),
+    });
+    if (failure === 'Missing') {
+      const isAppPackageInvalid =
+        task.type === EPendingInstallTaskType.appInstall;
+      const bundle = task.type === EPendingInstallTaskType.jsBundleSwitch;
       const fullFlowTrigger = isAppPackageInvalid
         ? 'app_package_missing'
         : 'bundle_missing';
-      let didInvalidateAppPackage = !isAppPackageInvalid;
       let didInvalidateJsBundle = false;
       let jsBundleAlreadyInvalidated = false;
-      if (isAppPackageInvalid) {
+      let invalidated = false;
+      if (isAppPackageInvalid || bundle) {
         await appUpdatePersistAtom.set((current) => {
           if (
             current.latestVersion !== task.targetAppVersion ||
-            current.status !== EAppUpdateStatus.ready
-          ) {
+            (bundle && current.jsBundleVersion !== task.targetBundleVersion)
+          )
             return current;
-          }
-          didInvalidateAppPackage = true;
-          return {
-            ...current,
-            status: isAutoUpdateStrategy(current.updateStrategy)
-              ? EAppUpdateStatus.notify
-              : EAppUpdateStatus.updateIncomplete,
-            errorText: undefined,
-            updateError: undefined,
-            downloadedEvent: undefined,
-            readyAt: undefined,
-          };
-        });
-      } else if (isJsBundleInvalid) {
-        await appUpdatePersistAtom.set((current) => {
-          const matchesTarget =
-            current.latestVersion === task.targetAppVersion &&
-            current.jsBundleVersion === task.targetBundleVersion;
-          if (!matchesTarget) {
-            return current;
-          }
-          if (
-            (current.status === EAppUpdateStatus.notify ||
-              current.status === EAppUpdateStatus.updateIncomplete) &&
-            !current.downloadedEvent
-          ) {
+          const next = Machine.rules.Invalidate({
+            status: current.status,
+            bundle,
+            receipt: !!current.downloadedEvent,
+            auto: isAutoUpdateStrategy(current.updateStrategy),
+          });
+          if (next === 'Duplicate') {
             jsBundleAlreadyInvalidated = true;
             return current;
           }
-          if (current.status !== EAppUpdateStatus.ready) {
-            return current;
-          }
-          didInvalidateJsBundle = true;
+          if (next === 'Skip') return current;
+          invalidated = true;
+          didInvalidateJsBundle = bundle;
           return {
             ...current,
-            status: isAutoUpdateStrategy(current.updateStrategy)
-              ? EAppUpdateStatus.notify
-              : EAppUpdateStatus.updateIncomplete,
+            status: EAppUpdateStatus[next],
             errorText: undefined,
             updateError: undefined,
             downloadedEvent: undefined,
             readyAt: undefined,
           };
         });
-        if (didInvalidateJsBundle) {
+        if (didInvalidateJsBundle)
           await BundleUpdate.clearDownload?.().catch(() => undefined);
-        }
       }
-      if (!didInvalidateAppPackage || jsBundleAlreadyInvalidated) {
+      if ((isAppPackageInvalid && !invalidated) || jsBundleAlreadyInvalidated) {
         await this.clearPendingTaskWithLog({
           traceId,
           requestSeq,
@@ -1280,7 +1245,12 @@ class ServicePendingInstallTask {
         },
         'warn',
       );
-      if (fullFlowRetryCount > MAX_FULL_FLOW_RETRY) {
+      if (
+        Machine.rules.TaskBudget({
+          full: fullFlowRetryCount > MAX_FULL_FLOW_RETRY,
+          task: false,
+        }) === 'FreezeFull'
+      ) {
         this.reportTaskTerminalFailure(task, error);
         await this.clearPendingTaskWithLog({
           traceId,
@@ -1294,7 +1264,7 @@ class ServicePendingInstallTask {
           TERMINAL_REASON_FULL_FLOW_RETRY_EXHAUSTED,
           traceId,
         );
-        if (isAppPackageInvalid || didInvalidateJsBundle) {
+        if (invalidated) {
           await appUpdatePersistAtom.set((current) => {
             if (
               current.latestVersion !== task.targetAppVersion ||
@@ -1310,7 +1280,7 @@ class ServicePendingInstallTask {
             };
           });
         }
-        return Boolean(isAppPackageInvalid || didInvalidateJsBundle);
+        return Boolean(invalidated);
       }
       await this.clearPendingTaskWithLog({
         traceId,
@@ -1319,15 +1289,18 @@ class ServicePendingInstallTask {
         clearReason: 'full_flow_retry_fallback_to_refetch',
         level: 'warn',
       });
-      if (isAppPackageInvalid || didInvalidateJsBundle) {
+      if (invalidated) {
         const current = await appUpdatePersistAtom.get();
+        const wake = Machine.rules.TaskWake({
+          status: current.status,
+          receipt: !!current.downloadedEvent,
+          auto: isAutoUpdateStrategy(current.updateStrategy),
+        });
         if (
           current.latestVersion === task.targetAppVersion &&
           (!didInvalidateJsBundle ||
             current.jsBundleVersion === task.targetBundleVersion) &&
-          current.status === EAppUpdateStatus.notify &&
-          !current.downloadedEvent &&
-          isAutoUpdateStrategy(current.updateStrategy)
+          wake === 'Start'
         ) {
           appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
             decision: didInvalidateJsBundle
@@ -1335,19 +1308,16 @@ class ServicePendingInstallTask {
               : 'appShellPackageRecovery',
           });
         }
-        if (current.status === EAppUpdateStatus.updateIncomplete) {
+        if (wake === 'Incomplete') {
           return true;
         }
       }
       return false;
     }
 
-    if (!interrupted && !isRetryableUpdateError(error)) {
+    if (failure !== 'Retry') {
       this.reportTaskTerminalFailure(task, error);
-      const shouldDropCorruptArtifact =
-        error.code === EUpdateErrorCode.integrityFailed ||
-        error.code === EUpdateErrorCode.securityRejected ||
-        error.code === EUpdateErrorCode.incompatible;
+      const shouldDropCorruptArtifact = failure === 'Drop';
       if (shouldDropCorruptArtifact) {
         const persisted = await appUpdatePersistAtom.get();
         if (persisted.status === EAppUpdateStatus.ready) {
@@ -1366,12 +1336,14 @@ class ServicePendingInstallTask {
           }
         }
       }
-      const canAutoRecoverCorruptJsBundle =
-        task.type === EPendingInstallTaskType.jsBundleSwitch &&
-        task.status !== EPendingInstallTaskStatus.appliedWaitingVerify &&
-        (error.code === EUpdateErrorCode.integrityFailed ||
-          error.code === EUpdateErrorCode.securityRejected);
-      if (canAutoRecoverCorruptJsBundle) {
+      if (
+        Machine.rules.RecoverCorrupt({
+          bundle: task.type === EPendingInstallTaskType.jsBundleSwitch,
+          applied:
+            task.status === EPendingInstallTaskStatus.appliedWaitingVerify,
+          code: error.code,
+        })
+      ) {
         const snapshot = await appUpdatePersistAtom.get();
         const matchesAutoReadyTarget =
           snapshot.latestVersion === task.targetAppVersion &&
@@ -1395,7 +1367,12 @@ class ServicePendingInstallTask {
             },
             'warn',
           );
-          if (fullFlowRetryCount <= MAX_FULL_FLOW_RETRY) {
+          if (
+            Machine.rules.TaskBudget({
+              full: fullFlowRetryCount > MAX_FULL_FLOW_RETRY,
+              task: false,
+            }) === 'Retry'
+          ) {
             await this.clearPendingTaskWithLog({
               traceId,
               requestSeq,
@@ -1470,7 +1447,12 @@ class ServicePendingInstallTask {
 
     const nextRetryCount = task.retryCount + 1;
     const now = Date.now();
-    if (nextRetryCount >= MAX_TASK_RETRY) {
+    if (
+      Machine.rules.TaskBudget({
+        task: nextRetryCount >= MAX_TASK_RETRY,
+        full: false,
+      }) === 'FreezeTask'
+    ) {
       this.reportTaskTerminalFailure(task, error);
       await this.clearPendingTaskWithLog({
         traceId,
@@ -2021,66 +2003,55 @@ class ServicePendingInstallTask {
         ...this.buildTaskLogFields(task),
       });
 
-      if (task.expiresAt <= now) {
-        await this.clearPendingTaskWithLog({
-          traceId,
-          task,
-          clearReason: 'task_expired',
-          level: 'warn',
-        });
-        return;
-      }
-
-      const targetKey = this.getTargetKey(task);
-      if (task.status === EPendingInstallTaskStatus.failed) {
-        await this.clearPendingTaskWithLog({
-          traceId,
-          task,
-          clearReason: 'task_already_failed_self_heal',
-          level: 'warn',
-        });
-        return;
-      }
-
-      if (task.status === EPendingInstallTaskStatus.appliedWaitingVerify) {
-        const aligned = this.isTaskTargetAligned(task);
-        // If target is already aligned, clear immediately — no grace period
-        // needed.  This avoids blocking subsequent tasks (e.g. rollback) while
-        // waiting for a grace period that serves no purpose when the switch has
-        // clearly succeeded.
-        if (aligned) {
-          defaultLogger.app.appUpdate.pendingVerifyAfterRestart({
-            traceId,
-            requestSeq,
-            aligned,
-            currentAppVersion: platformEnv.version || '',
-            currentBundleVersion: String(platformEnv.bundleVersion || ''),
-            ...this.buildTaskLogFields(task),
-          });
-          await this.resetTargetControlState(targetKey);
-          await this.clearPendingTaskWithLog({
-            traceId,
-            task,
-            clearReason: 'applied_task_verified_success',
-          });
-          return;
-        }
-        const isUnconfirmedAppInstall =
-          task.type === EPendingInstallTaskType.appInstall;
-        if (
-          isUnconfirmedAppInstall &&
+      const aligned = this.isTaskTargetAligned(task);
+      const runningDuration = now - (task.runningStartedAt || task.createdAt);
+      const clock = Machine.rules.TaskClock({
+        phase: task.status,
+        expired: task.expiresAt <= now,
+        aligned,
+        shell: task.type === EPendingInstallTaskType.appInstall,
+        grace:
           now - (task.runningStartedAt ?? task.createdAt) <
-            APPLIED_APP_INSTALL_GRACE_MS
-        ) {
-          defaultLogger.app.appUpdate.pendingTaskValidation({
-            traceId,
-            requestSeq,
-            isValid: true,
-            invalidReason: 'applied_verify_grace_period',
-            ...this.buildTaskLogFields(task),
-          });
-          return;
-        }
+          APPLIED_APP_INSTALL_GRACE_MS,
+        stale: runningDuration > RUNNING_TASK_STALE_MS,
+      });
+      if (clock === 'Expired' || clock === 'Failed') {
+        await this.clearPendingTaskWithLog({
+          traceId,
+          task,
+          clearReason:
+            clock === 'Expired'
+              ? 'task_expired'
+              : 'task_already_failed_self_heal',
+          level: 'warn',
+        });
+        return;
+      }
+      const targetKey = this.getTargetKey(task);
+      if (clock === 'Wait') {
+        defaultLogger.app.appUpdate.pendingTaskValidation({
+          traceId,
+          requestSeq,
+          isValid: true,
+          invalidReason: 'applied_verify_grace_period',
+          ...this.buildTaskLogFields(task),
+        });
+        return;
+      }
+      if (clock === 'Running') {
+        defaultLogger.app.appUpdate.pendingTaskLockState({
+          traceId,
+          requestSeq,
+          lockState: 'reentrant',
+          runningDuration,
+          runningStaleMs: RUNNING_TASK_STALE_MS,
+          ...this.buildTaskLogFields(task),
+        });
+        return;
+      }
+      const applied =
+        task.status === EPendingInstallTaskStatus.appliedWaitingVerify;
+      if (applied) {
         defaultLogger.app.appUpdate.pendingVerifyAfterRestart(
           {
             traceId,
@@ -2090,54 +2061,35 @@ class ServicePendingInstallTask {
             currentBundleVersion: String(platformEnv.bundleVersion || ''),
             ...this.buildTaskLogFields(task),
           },
-          'error',
+          aligned ? 'info' : 'error',
         );
+      }
+      if (clock === 'Complete') {
+        await this.resetTargetControlState(targetKey);
+        await this.clearPendingTaskWithLog({
+          traceId,
+          task,
+          clearReason: applied
+            ? 'applied_task_verified_success'
+            : 'running_task_target_aligned',
+        });
+        return;
+      }
+      if (clock !== 'Check') {
         await this.markTaskFailed(
           task,
           {
-            code: isUnconfirmedAppInstall
-              ? EUpdateErrorCode.unknown
-              : EUpdateErrorCode.incompatible,
+            code:
+              clock === 'Mismatch'
+                ? EUpdateErrorCode.incompatible
+                : EUpdateErrorCode.unknown,
             step: 'install',
           },
           traceId,
           undefined,
-          isUnconfirmedAppInstall,
+          clock !== 'Mismatch',
         );
-        return;
-      }
-
-      if (task.status === EPendingInstallTaskStatus.running) {
-        if (this.isTaskTargetAligned(task)) {
-          await this.resetTargetControlState(targetKey);
-          await this.clearPendingTaskWithLog({
-            traceId,
-            requestSeq: requestSeq ?? undefined,
-            task,
-            clearReason: 'running_task_target_aligned',
-          });
-          return;
-        }
-        const runningStartedAt = task.runningStartedAt || task.createdAt;
-        const runningDuration = now - runningStartedAt;
-        if (runningDuration <= RUNNING_TASK_STALE_MS) {
-          defaultLogger.app.appUpdate.pendingTaskLockState({
-            traceId,
-            requestSeq,
-            lockState: 'reentrant',
-            runningDuration,
-            runningStaleMs: RUNNING_TASK_STALE_MS,
-            ...this.buildTaskLogFields(task),
-          });
-          return;
-        }
-        await this.markTaskFailed(
-          task,
-          { code: EUpdateErrorCode.unknown, step: 'install' },
-          traceId,
-          undefined,
-          true,
-        );
+        if (clock !== 'Recover') return;
         const latestTask = await getPendingInstallTask();
         if (!latestTask || !this.isValidPendingInstallTask(latestTask)) {
           return;
@@ -2228,18 +2180,28 @@ class ServicePendingInstallTask {
 
       let startupProcessStartAt: number | undefined;
       if (
-        platformEnv.isDesktop &&
-        task.type === EPendingInstallTaskType.appInstall &&
-        task.payload.updateStrategy === EUpdateStrategy.manual
+        Machine.rules.ManualLaunch({
+          desktop: !!platformEnv.isDesktop,
+          shell: task.type === EPendingInstallTaskType.appInstall,
+          manual:
+            'updateStrategy' in task.payload &&
+            task.payload.updateStrategy === EUpdateStrategy.manual,
+        })
       ) {
         const processStartAt = globalThis.desktopApi?.processStartAt;
         const appInfo = await appUpdatePersistAtom.get();
         if (
-          !processStartAt ||
-          !Number.isFinite(processStartAt) ||
-          processStartAt <= 0 ||
-          (appInfo.readyAt && appInfo.readyAt >= processStartAt) ||
-          task.startupProcessStartAt === processStartAt
+          !Machine.rules.ProcessAdmission({
+            valid:
+              !!processStartAt &&
+              Number.isFinite(processStartAt) &&
+              processStartAt > 0,
+            fresh:
+              !!appInfo.readyAt &&
+              !!processStartAt &&
+              appInfo.readyAt >= processStartAt,
+            attempted: task.startupProcessStartAt === processStartAt,
+          })
         ) {
           // Renderer reloads must not retry a startup attempt that was already
           // cancelled or deferred in this native process. Explicit UI installs

@@ -23,6 +23,7 @@
 jest.mock('../../background/instance/backgroundApiProxy', () => {
   const svc = {
     getUpdateInfo: jest.fn(),
+    isAppLocked: jest.fn(async () => false),
     reconcileAppShellPackage: jest.fn(),
     recoverMissingDiff: jest.fn(),
     clearReplacedDiff: jest.fn(),
@@ -82,6 +83,7 @@ jest.mock('../../background/instance/backgroundApiProxy', () => {
     __esModule: true,
     default: {
       serviceAppUpdate: svc,
+      serviceApp: { isAppLocked: svc.isAppLocked },
       serviceDevSetting: dev,
       serviceSetting: {
         getEnableAutoDownloadAppUpdate: jest.fn().mockResolvedValue(true),
@@ -493,6 +495,7 @@ function resetAllMocks() {
   // the holder via setAtom() after resetAllMocks() don't have to repeat
   // the mock setup. (mockResolvedValue would capture the reference at
   // call time and would not see post-setAtom reassignments.)
+  svc.isAppLocked.mockResolvedValue(false);
   svc.getUpdateInfo.mockImplementation(() =>
     Promise.resolve(mockAtomHolder.value),
   );
@@ -2977,7 +2980,48 @@ describe('useAppUpdateInfo useEffect', () => {
 
   // ----- C1. First launch after update -----
   describe('first launch after update', () => {
+    test.each([true, false])(
+      'revalidates activation after unlock (replaced=%s)',
+      async (replaced) => {
+        await clearWhatsNewShown();
+        setAtom({
+          status: EAppUpdateStatus.notify,
+          latestVersion: '1.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        svc.isAppLocked.mockResolvedValueOnce(true).mockResolvedValue(false);
+        let unlock!: () => void;
+        mockWhenAppUnlocked.mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              unlock = resolve;
+            }),
+        );
+        const hooks = requireFreshHooks();
+        renderHook(() => hooks.useAppUpdateInfo(false, true));
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+        expect(mockWhenAppUnlocked).toHaveBeenCalled();
+        expect(svc.refreshUpdateStatus).not.toHaveBeenCalled();
+        expect(nav.pushModal).not.toHaveBeenCalled();
+        if (replaced)
+          setAtom({
+            status: EAppUpdateStatus.notify,
+            latestVersion: '2.0.0',
+            updateStrategy: EUpdateStrategy.manual,
+          });
+        await act(async () => {
+          unlock();
+          await jest.runAllTimersAsync();
+        });
+        expect(nav.pushModal).toHaveBeenCalledTimes(replaced ? 0 : 1);
+        expect(svc.refreshUpdateStatus).toHaveBeenCalledTimes(replaced ? 0 : 1);
+      },
+    );
+
     test('first manual launch waits for current-version featured refresh before showing WhatsNew', async () => {
+      await clearWhatsNewShown();
       // isFirstLaunchAfterUpdated returns true when status !== done
       // and APP_VERSION >= latestVersion
       setAtom({

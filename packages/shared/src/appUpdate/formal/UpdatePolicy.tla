@@ -55,11 +55,22 @@ Assessment == {
 
 \* Never overwrite a running handoff. A new target needs a fresh transaction.
 Refreshable == {"Offer","Forced","OptIn","Store","ForcedStore","Ready","Pending","Cold","Gate","Incomplete"}
-Refresh == {Input(s, [Refresh |-> <<s,"ReadRevision">>, Withdraw |-> Stop]) : s \in Refreshable}
+Reviewable == Refreshable \cup {"RetryDownload","RetryFetch","RetryVerify","RetryPackage",
+                               "Paused","Deferred","RetryTask","Restart","CheckLater","Recovery"}
+Reentry == {"Paused","CheckLater","Recovery"}
+Refresh == {Input(s, [Refresh |-> <<s,"ReadRevision">>]) : s \in Reviewable}
+  \cup {Input(s, [Withdraw |-> Stop]) : s \in Refreshable}
+  \* A withdrawal without current evidence must not remove an installed target.
+  \cup {Input(s, [Withdraw |-> <<s,"ReadRevision">>]) : s \in {"Restart","CheckLater"}}
+  \cup {Input("Confirm", [Refresh |-> Inspect])}
+  \cup {Input(s, [AutoEnabled |-> <<s,"ReadReentry">>]) : s \in {"Paused","CheckLater"}}
+  \cup {Input(s, [Accept |-> <<s,"ReadReentry">>]) : s \in {"CheckLater","Recovery"}}
+  \cup {Row(s, {"ReadReentry"}, [Eligible |-> <<"Transfer","ReadTransfer">>,
+           Ineligible |-> Wait(s), Superseded |-> Stop, ActionFailed |-> Stop]) : s \in Reentry}
   \cup {Row(s, {"ReadRevision"}, [
      Stale |-> Wait(s), Unchanged |-> Wait(s), InProgress |-> Wait(s),
      Replaced |-> <<"Stopped","Retire">>, Withdrawn |-> <<"Stopped","Retire">>,
-     PolicyChanged |-> <<"Stopped","Retire">>, BootFailed |-> Isolate]) : s \in Refreshable}
+     PolicyChanged |-> <<"Stopped","Retire">>, BootFailed |-> Isolate]) : s \in Reviewable}
 
 \* Bundle download and verification are composite host operations.
 \* Only PACKAGE_MISSING with diff evidence permits JS to mark a full-only retry.
@@ -110,7 +121,7 @@ Delivery == {
     Marked |-> Recover, Unresolved |-> Fail, Superseded |-> Stop]),
   TransferRow("Reconciling", {"ReconcileMissing"}, "CheckLater", [
     Reconciled |-> Recover, Unresolved |-> Fail, Superseded |-> Stop]),
-  Row("Pausing", {"CancelAttempt"}, [Cancelled |-> Wait("Paused"), Transient |-> Stop,
+  Row("Pausing", {"CancelAttempt"}, [Superseded |-> Stop, Cancelled |-> Wait("Paused"), Transient |-> Stop,
     Rejected |-> Stop, ActionFailed |-> Stop]),
   TransferRow("Prepare", {"PrepareTarget"}, "RetryPackage", [
     Published |-> Wait("Ready"), Superseded |-> Stop]),
@@ -171,8 +182,9 @@ Installation == {
     Expired |-> Stop, Allowed |-> <<"Confirm","RevalidateAndApply">>, Busy |-> Wait("Gate"),
     Missing |-> <<"Missing","ReadRollback">>, Corrupt |-> Wait("Recovery"),
     Withdrawn |-> <<"Stopped","Retire">>, Rejected |-> Stop, BootFailed |-> Isolate]),
-  Input("Gate", [Startup |-> StartupCheck, RetryDue |-> Gate]),
-  Input("Deferred", [Startup |-> StartupCheck, Withdraw |-> Stop])
+  Input("Gate", [Startup |-> StartupCheck, RetryDue |-> Gate, InstallNow |-> Gate]),
+  Input("RetryTask", [Startup |-> StartupCheck, InstallNow |-> Gate]),
+  Input("Deferred", [Startup |-> StartupCheck, InstallNow |-> Gate, Withdraw |-> Stop])
 }
 
 \* A persisted Allowed never authorizes installation. RevalidateAndApply
@@ -183,7 +195,7 @@ Confirmation == {
     RestartFailed |-> Wait("Restart"), Withdrawn |-> Stop, Expired |-> Stop,
     BootFailed |-> Isolate, Missing |-> Wait("Recovery"), Rejected |-> Stop]),
   Input("Confirm", [Startup |-> Inspect, RetryDue |-> Inspect, RestartError |-> Wait("Restart")]),
-  Input("Restart", [RetryDue |-> <<"Confirm","RestartOnly">>, Startup |-> Inspect]),
+  Input("Restart", [InstallNow |-> <<"Confirm","RestartOnly">>, RetryDue |-> <<"Confirm","RestartOnly">>, Startup |-> Inspect]),
   Row("Confirm", {"RestartOnly"}, [HandedOff |-> Wait("Confirm"),
     RestartFailed |-> Wait("Restart"), Withdrawn |-> Stop]),
   Row("Confirm", {"InspectActivation"}, [
@@ -200,7 +212,7 @@ Completion == {
     AlreadySeen |-> Wait("Completed"), Rollback |-> Wait("Completed"),
     Silent |-> Wait("Completed"), Seamless |-> Wait("Completed"),
     Locked |-> Wait("AwaitUnlock")]),
-  Input("AwaitUnlock", [Unlocked |-> Finish])
+  Input("AwaitUnlock", [Startup |-> Finish, Unlocked |-> Finish])
 }
 \* The request action is bound to the interrupted operation. Renewing a URL
 \* during signature verification must never start a new download.
@@ -235,7 +247,7 @@ Transport == {
     Elapsed |-> RenewAt(i+1), ActionFailed |-> Stop, Cancelled |-> Stop]) : i \in 1..(MaxRenewals-1)}
 
 Rules == Settlement \cup Transport \cup Completion \cup Assessment \cup Refresh \cup Delivery \cup RetryRules \cup Installation \cup Confirmation
-Reads == {"RequestLink","RenewLink","WaitNetwork","WaitLink","RecordFailure","CancelAttempt","ReconcileMissing",
+Reads == {"ReadReentry","RequestLink","RenewLink","WaitNetwork","WaitLink","RecordFailure","CancelAttempt","ReconcileMissing",
           "ReadReceipt","KeepRetry","ResetRetry","FetchFullSignature","VerifyFullSignature","CheckFullPackage",
           "ReadTransfer","Finalize","ReadRelease","AssessTarget","ReadChannel","ReadMode","ReadPreference","ReadRevision",
           "ReadArtifact","DisableDiff","ClearOldDownload","FetchSignature","VerifySignature",
@@ -301,7 +313,95 @@ VersionReasons == [
 ReleaseKinds == {VersionReasons[r]: r \in DOMAIN VersionReasons}
 Rollbacks == {"jsBundleRollback","jsBundleRollbackToBuiltin"}
 Upgrades == {"appShellUpdate","jsBundleUpgrade"}
+TaskPhase == {"pending","running","applied_waiting_verify","failed"}
+BusyPhase == {"running","applied_waiting_verify"}
+VerifyFailures == {"verifyASCFailed","verifyPackageFailed","failed","updateIncomplete"}
+ReleasePlan(f) ==
+  IF ~f.update THEN "Keep"
+  ELSE IF f.revalidate \/ (f.changed /\ f.status \in {"notify","ready","manualInstall"}) THEN "Replace"
+  ELSE IF f.status \in Failures /\ f.repaired THEN
+    IF f.status \in VerifyFailures THEN "Replace" ELSE "Reset"
+  ELSE IF f.status = "done" THEN "Publish" ELSE "Keep"
 MachineRules == [
+  Publication |-> [f \in [status:Wire,update:BOOLEAN,revalidate:BOOLEAN,changed:BOOLEAN,repaired:BOOLEAN] |-> ReleasePlan(f)],
+  HoldRevision |-> [f \in [update:BOOLEAN,active:BOOLEAN,kind:ReleaseKinds,blocked:BOOLEAN,desktop:BOOLEAN] |->
+    ~f.update /\ (f.active \/ f.kind \in {"invalidLocal","invalidRemote","staleRemote"} \/ f.blocked \/
+      (f.desktop /\ f.kind = "appShellUpdate"))],
+  RelaxForce |-> [f \in [kind:ReleaseKinds,forced:BOOLEAN,known:BOOLEAN,nextForce:BOOLEAN] |->
+    f.forced /\ f.known /\ ~f.nextForce /\ f.kind \notin {"invalidLocal","invalidRemote"}],
+  PreserveTransfer |-> [f \in [active:BOOLEAN,update:BOOLEAN,revalidate:BOOLEAN,changed:BOOLEAN,diff:BOOLEAN,allowed:BOOLEAN] |->
+    f.active /\ f.update /\ ~f.revalidate /\ (f.changed \/ (f.diff /\ ~f.allowed))],
+  RetainTask |-> [f \in [same:BOOLEAN,forced:BOOLEAN,rollback:BOOLEAN,empty:BOOLEAN] |-> f.same /\ ~f.forced /\ ~f.rollback /\ ~f.empty],
+  DropPending |-> [f \in [pending:BOOLEAN,same:BOOLEAN,publish:BOOLEAN] |-> f.pending /\ ~f.same /\ f.publish],
+  ProbeBuiltin |-> [f \in [revalidate:BOOLEAN,empty:BOOLEAN] |-> ~f.revalidate /\ f.empty],
+  Sync |-> [f \in [launch:BOOLEAN,forced:BOOLEAN,extension:BOOLEAN,hour:BOOLEAN,day:BOOLEAN] |->
+    f.launch \/ f.forced \/ (IF f.extension THEN f.day ELSE f.hour)],
+  Reenter |-> [f \in [manual:BOOLEAN,target:BOOLEAN,notified:BOOLEAN,desktop:BOOLEAN,auto:BOOLEAN,shell:BOOLEAN,store:BOOLEAN,enabled:BOOLEAN] |->
+    IF ~f.target \/ (f.shell /\ f.store) THEN "Ineligible"
+    ELSE IF f.manual \/ (f.enabled /\ f.notified /\ f.desktop /\ f.auto /\ f.shell) THEN "Eligible" ELSE "Ineligible"],
+  CancelResult |-> [f \in [committed:BOOLEAN] |-> IF f.committed THEN "Cancelled" ELSE "Superseded"],
+  RetryControl |-> [f \in [boot:BOOLEAN] |-> IF f.boot THEN "Preserve" ELSE "Clear"],
+  LossWake |-> [f \in [status:Wire,bundle:BOOLEAN] |->
+    IF f.status # "notify" THEN "Ignore" ELSE IF f.bundle THEN "jsBundlePackageRecovery" ELSE "appShellPackageRecovery"],
+  RefreshFailure |-> [f \in [code:Codes,retryable:BOOLEAN] |->
+    IF f.code \in {"CANCELLED","STORAGE_ERROR"} THEN "Throw" ELSE IF f.retryable THEN "Retry" ELSE "Expired"],
+  RequestBudget |-> [f \in [exhausted:BOOLEAN,started:BOOLEAN] |->
+    IF ~f.exhausted THEN "Request" ELSE IF f.started THEN "Fail" ELSE "Stop"],
+  TaskWrite |-> [f \in [phase:TaskPhase,older:BOOLEAN,equal:BOOLEAN,same:BOOLEAN,action:BOOLEAN] |->
+    IF f.older THEN "Stale" ELSE IF f.equal /\ f.same /\ f.action THEN "Duplicate"
+    ELSE IF f.phase \in BusyPhase THEN "Busy" ELSE IF f.same THEN "Retain" ELSE "Replace"],
+  TaskClock |-> [f \in [phase:TaskPhase,expired:BOOLEAN,aligned:BOOLEAN,shell:BOOLEAN,grace:BOOLEAN,stale:BOOLEAN] |->
+    IF f.expired THEN "Expired" ELSE IF f.phase = "failed" THEN "Failed"
+    ELSE IF f.phase \notin BusyPhase THEN "Check"
+    ELSE IF f.aligned THEN "Complete"
+    ELSE IF f.phase = "running" THEN IF f.stale THEN "Recover" ELSE "Running"
+    ELSE IF f.shell /\ f.grace THEN "Wait" ELSE IF f.shell THEN "Interrupted" ELSE "Mismatch"],
+  ManualLaunch |-> [f \in [desktop:BOOLEAN,shell:BOOLEAN,manual:BOOLEAN] |-> f.desktop /\ f.shell /\ f.manual],
+  ProcessAdmission |-> [f \in [valid:BOOLEAN,fresh:BOOLEAN,attempted:BOOLEAN] |-> f.valid /\ ~f.fresh /\ ~f.attempted],
+  TaskFailure |-> [f \in [code:Codes,interrupted:BOOLEAN,retryable:BOOLEAN] |->
+    IF f.code = "PACKAGE_MISSING" THEN "Missing" ELSE IF f.interrupted \/ f.retryable THEN "Retry"
+    ELSE IF f.code \in InvalidBytes THEN "Drop" ELSE "Terminal"],
+  Invalidate |-> [f \in [status:Wire,bundle:BOOLEAN,receipt:BOOLEAN,auto:BOOLEAN] |->
+    IF f.status = "ready" THEN IF f.auto THEN "notify" ELSE "updateIncomplete"
+    ELSE IF f.bundle /\ ~f.receipt /\ f.status \in {"notify","updateIncomplete"} THEN "Duplicate" ELSE "Skip"],
+  TaskWake |-> [f \in [status:Wire,receipt:BOOLEAN,auto:BOOLEAN] |->
+    IF f.status = "updateIncomplete" THEN "Incomplete" ELSE IF f.status = "notify" /\ f.auto /\ ~f.receipt THEN "Start" ELSE "Ignore"],
+  RecoverCorrupt |-> [f \in [bundle:BOOLEAN,applied:BOOLEAN,code:Codes] |->
+    f.bundle /\ ~f.applied /\ f.code \in {"INTEGRITY_FAILED","SECURITY_REJECTED"}],
+  TaskBudget |-> [f \in [task:BOOLEAN,full:BOOLEAN] |-> IF f.full THEN "FreezeFull" ELSE IF f.task THEN "FreezeTask" ELSE "Retry"],
+  TaskTiming |-> [f \in [key:{"Retries","MaxDelay","BaseDelay","Jitter","Running","Grace","DialogDays","PromptSeconds"}] |->
+    [Retries |-> 3,MaxDelay |-> 600000,BaseDelay |-> 30000,Jitter |-> 5000,Running |-> 5,Grace |-> 10,
+     DialogDays |-> 1,PromptSeconds |-> 30][f.key]],
+  InstallRequest |-> [f \in [pending:BOOLEAN,same:BOOLEAN,failed:BOOLEAN] |->
+    IF ~f.pending THEN "Install" ELSE IF f.same THEN IF f.failed THEN "Restart" ELSE "Join"
+    ELSE IF f.failed THEN "Replace" ELSE "Conflict"],
+  InstallError |-> [f \in [code:Codes,manual:BOOLEAN] |->
+    IF f.code = "CANCELLED" THEN "Cancel" ELSE IF ~f.manual /\ f.code = "INSTALL_LOCATION" THEN "Location" ELSE "Report"],
+  InstallRecovery |-> [f \in [recovered:BOOLEAN,incomplete:BOOLEAN,toast:BOOLEAN,user:BOOLEAN,missing:BOOLEAN] |->
+    IF f.recovered THEN IF f.incomplete THEN "Fail" ELSE IF f.toast /\ f.user THEN "Toast" ELSE "Done"
+    ELSE IF f.missing THEN "Fail" ELSE IF f.toast THEN "RepairAndToast" ELSE "Repair"],
+  ManualFailure |-> [f \in [recovered:BOOLEAN,incomplete:BOOLEAN,corrupted:BOOLEAN,retry:BOOLEAN] |->
+    IF f.recovered THEN IF f.incomplete THEN "Prompt" ELSE "Recovered"
+    ELSE IF f.retry THEN "Recovered" ELSE IF f.corrupted THEN "Error" ELSE "Reset"],
+  MenuPreference |-> [f \in [update:BOOLEAN,shell:BOOLEAN,auto:BOOLEAN,manual:BOOLEAN,details:BOOLEAN] |->
+    f.update /\ f.shell /\ (f.auto \/ (f.details /\ ~f.manual))],
+  MenuDetails |-> [f \in [shell:BOOLEAN,forced:BOOLEAN,seamless:BOOLEAN,manual:BOOLEAN,store:BOOLEAN,source:BOOLEAN] |->
+    f.shell /\ ~f.forced /\ ~f.seamless /\ ~f.manual /\ ~f.store /\ f.source],
+  Menu |-> [f \in [update:BOOLEAN,details:BOOLEAN,auto:BOOLEAN,enabled:BOOLEAN,notify:BOOLEAN,store:BOOLEAN] |->
+    IF ~f.update THEN "Latest" ELSE IF f.details THEN IF f.notify /\ ~f.enabled THEN "Preview" ELSE "Details"
+    ELSE IF f.store \/ ~f.auto \/ ~f.enabled THEN "Preview" ELSE "Transfer"],
+  MenuError |-> [f \in [offered:BOOLEAN,done:BOOLEAN,details:BOOLEAN] |-> ~f.offered /\ ~f.done /\ f.details],
+  CloseMenu |-> [f \in [done:BOOLEAN,forced:BOOLEAN] |-> f.done \/ f.forced],
+  ShowPrompt |-> [f \in [shown:BOOLEAN,recent:BOOLEAN] |-> ~f.shown \/ ~f.recent],
+  RestartAllowed |-> [f \in [hardware:BOOLEAN,dapp:BOOLEAN,migrating:BOOLEAN,overview:BOOLEAN,signing:BOOLEAN] |->
+    ~(f.hardware \/ f.dapp \/ f.migrating \/ f.overview \/ f.signing)],
+  RecordSource |-> [f \in [desktop:BOOLEAN,shell:BOOLEAN,forced:BOOLEAN,version:BOOLEAN,url:BOOLEAN] |->
+    f.desktop /\ f.shell /\ ~f.forced /\ f.version /\ f.url],
+  CheckSetting |-> [f \in [desktop:BOOLEAN,enabled:BOOLEAN,previous:BOOLEAN] |-> f.desktop /\ f.enabled /\ ~f.previous],
+  RefreshOwner |-> [f \in [running:BOOLEAN,applied:BOOLEAN] |->
+    IF f.applied THEN "Confirm" ELSE IF f.running THEN "Wait" ELSE "Refresh"],
+  CompletionGate |-> [f \in [defer:BOOLEAN,locked:BOOLEAN] |-> IF f.defer THEN "Defer" ELSE IF f.locked THEN "Locked" ELSE "Finalize"],
+
   CompareRelease |-> [f \in [app:{"InvalidLocal","InvalidRemote","Older","Newer","Equal"},
     bundle:{"InvalidLocal","InvalidRemote","Absent","Newer","Older","Equal"},rollback:BOOLEAN,custom:BOOLEAN] |->
     CASE f.app = "InvalidLocal" -> "invalid_current_app_version"
@@ -546,7 +646,20 @@ ASSUME \A f \in DOMAIN MachineRules.CompareRelease :
   MachineRules.ReleaseKind[[reason |-> MachineRules.CompareRelease[f]]] \in Rollbacks =>
     f.app = "Equal" /\ f.rollback /\ (f.bundle = "Older" \/ (f.bundle = "Absent" /\ f.custom))
 
+ASSUME \A f \in DOMAIN MachineRules.TaskWrite :
+  f.phase \in BusyPhase => MachineRules.TaskWrite[f] \notin {"Replace","Retain"}
+ASSUME \A f \in DOMAIN MachineRules.Reenter :
+  MachineRules.Reenter[f] = "Eligible" => f.target /\ ~(f.shell /\ f.store) /\ (f.manual \/ f.notified)
 INSTANCE DecisionGraph
+ASSUME \A f \in DOMAIN MachineRules.InstallRequest :
+  MachineRules.InstallRequest[f] = "Restart" => f.same /\ f.failed /\ f.pending /\ Decide("Restart","InstallNow")[2] = "RestartOnly"
+ASSUME \A f \in DOMAIN MachineRules.TaskClock :
+  (f.expired => MachineRules.TaskClock[f] = "Expired") /\
+  (MachineRules.TaskClock[f] = "Check" => f.phase = "pending" /\ ~f.expired)
+ASSUME \A f \in DOMAIN MachineRules.RefreshOwner :
+  f.applied => MachineRules.RefreshOwner[f] = "Confirm" /\ Decide("Confirm","Refresh")[2] = "InspectActivation"
+ASSUME \A f \in DOMAIN MachineRules.CompletionGate :
+  f.locked => MachineRules.CompletionGate[f] # "Finalize"
 
 Terminal(s) == s \in {"Completed","Stopped","TransportDone"}
 ValidDecision(s,e,r) ==
@@ -557,7 +670,7 @@ ValidDecision(s,e,r) ==
   /\ (r[2] = "RevalidateAndApply" => s = "Gate" /\ e = "Allowed")
   /\ (r[2] = "DisableDiff" => s \in {"SignatureCheck","Package"} /\ e = "DiffMissing")
   /\ (r[2] = "PrepareTarget" => (s = "Package" /\ e = "PackageValid"))
-  /\ (r[2] = "Finalize" => (s \in {"Confirm","Store","ForcedStore"} /\ e = "Active") \/ (s = "StartupCheck" /\ e = "Aligned") \/ (s = "AwaitUnlock" /\ e = "Unlocked"))
+  /\ (r[2] = "Finalize" => (s \in {"Confirm","Store","ForcedStore"} /\ e = "Active") \/ (s = "StartupCheck" /\ e = "Aligned") \/ (s = "AwaitUnlock" /\ e \in {"Unlocked","Startup"}))
   /\ (r[2] = "ShowChangelog" => s = "Completion" /\ e \in {"Manual","Force"})
   /\ (r[2] = "NotifyDesktop" => s = "Completion" /\ e = "DesktopPackage")
   /\ (r[2] = "Quarantine" => e \in {"RolledBack","BootFailed"})
@@ -565,33 +678,42 @@ ValidDecision(s,e,r) ==
   /\ (s \in {"Forced","ForcedStore"} /\ e = "Cancel" => r = Wait(s))
   /\ (s = "Cold" /\ e = "InstallNow" => r = Wait(s))
   /\ (s = "Pending" /\ e = "Startup" => r = StartupCheck)
+  /\ (s \in {"Deferred","RetryTask","Gate"} /\ e = "InstallNow" => r = Gate)
+  /\ (s = "Restart" /\ e = "InstallNow" => r = <<"Confirm","RestartOnly">>)
+  /\ (s = "Confirm" /\ e = "Refresh" => r = Inspect)
+  /\ (s = "Pausing" /\ e = "Superseded" => r = Stop)
+  /\ (s \in Reviewable /\ e = "Refresh" => r = <<s,"ReadRevision">>)
   /\ (Terminal(s) => r = Wait(s))
 
 \* Verification facts are finite. Exact versions, clocks, revocation and
 \* identity checks belong to the host. Never manufacture a missing receipt.
-InitialFacts == [mode |-> "", proof |-> "", fullOnly |-> FALSE]
+\* Keep all three observations in each TLC trace node without repeating field names.
+ModeOf(f) == f[1]
+ProofOf(f) == f[2]
+FullOnlyOf(f) == f[3]
+InitialFacts == <<"","",FALSE>>
 Possible(f,a,o) ==
-  /\ (a = "ReadMode" /\ o = "ManualDesktop" => f.fullOnly)
-  /\ (a = "ReadArtifact" /\ f.fullOnly => o # "DiffEligible")
-  /\ (a = "ReadReceipt" /\ f.fullOnly => o \notin DOMAIN ReceiptStages)
-  /\ (o \in {"DiffDownloaded","DiffChanged","DiffWithdrawn","DiffMissing"} => ~f.fullOnly)
-  /\ (a = "ReadReadyMode" /\ f.mode # "" => o \in {f.mode,"Replaced"})
-  /\ (a = "ReadRollback" /\ o \in {"OlderCustom","AlreadyBuiltin"} => f.mode \in {"Rollback",""})
+  /\ (a = "ReadMode" /\ o = "ManualDesktop" => FullOnlyOf(f))
+  /\ (a = "ReadArtifact" /\ FullOnlyOf(f) => o # "DiffEligible")
+  /\ (a = "ReadReceipt" /\ FullOnlyOf(f) => o \notin DOMAIN ReceiptStages)
+  /\ (o \in {"DiffDownloaded","DiffChanged","DiffWithdrawn","DiffMissing"} => ~FullOnlyOf(f))
+  /\ (a = "ReadReadyMode" /\ ModeOf(f) # "" => o \in {ModeOf(f),"Replaced"})
+  /\ (a = "ReadRollback" /\ o \in {"OlderCustom","AlreadyBuiltin"} => ModeOf(f) \in {"Rollback",""})
 AdvanceFacts(f,s,e,a,o) ==
   LET op == Decide(s,e)[2]
       safe ==
         /\ Assert(e \notin {"Rejected","ActionFailed"} \/ Decide(s,e) \in {Stop,Fail}, "Rejected or failed effect must stop")
-        /\ Assert(op \notin {"DownloadFull","DownloadDiff"} \/ f.proof = "selected", "Download without target")
+        /\ Assert(op \notin {"DownloadFull","DownloadDiff"} \/ ProofOf(f) = "selected", "Download without target")
         /\ Assert(op # "DisableDiff" \/ e = "DiffMissing", "Invalid full-only retry")
-        /\ Assert(op \notin {"FetchSignature","FetchFullSignature"} \/ f.proof = "downloaded", "Missing download receipt")
-        /\ Assert(op \notin {"VerifySignature","VerifyFullSignature"} \/ f.proof = "fetched", "Missing signature")
+        /\ Assert(op \notin {"FetchSignature","FetchFullSignature"} \/ ProofOf(f) = "downloaded", "Missing download receipt")
+        /\ Assert(op \notin {"VerifySignature","VerifyFullSignature"} \/ ProofOf(f) = "fetched", "Missing signature")
         /\ Assert(op # "OpenStore" \/ Resume(op) = "InspectStore", "Blind store replay")
-        /\ Assert(op \notin {"CheckPackage","CheckFullPackage"} \/ f.proof = "signed", "Unsigned package")
-        /\ Assert(op # "PrepareTarget" \/ f.proof = "checked", "Unverified package")
-        /\ Assert(op \notin {"QueueTarget","QueueRollback"} \/ f.proof = "ready", "Unprepared task")
-        /\ Assert(op # "RevalidateAndApply" \/ f.proof = "gate", "Unsafe apply")
-        /\ Assert(op \notin {"ShowChangelog","NotifyDesktop"} \/ f.proof = "active", "Unconfirmed UI success")
-        /\ Assert(op # "Finalize" \/ f.proof = "active", "Missing activation evidence")
+        /\ Assert(op \notin {"CheckPackage","CheckFullPackage"} \/ ProofOf(f) = "signed", "Unsigned package")
+        /\ Assert(op # "PrepareTarget" \/ ProofOf(f) = "checked", "Unverified package")
+        /\ Assert(op \notin {"QueueTarget","QueueRollback"} \/ ProofOf(f) = "ready", "Unprepared task")
+        /\ Assert(op # "RevalidateAndApply" \/ ProofOf(f) = "gate", "Unsafe apply")
+        /\ Assert(op \notin {"ShowChangelog","NotifyDesktop"} \/ ProofOf(f) = "active", "Unconfirmed UI success")
+        /\ Assert(op # "Finalize" \/ ProofOf(f) = "active", "Missing activation evidence")
         /\ Assert(op \notin {"RevalidateAndApply","RestoreBuiltin","RestartOnly"} \/ Resume(op) = "InspectActivation", "Blind handoff replay")
         /\ Assert(op = "None" \/ Resume(op) # "None", "Blocked recovery")
       \* A new release lookup cannot inherit the previous artifact's proof.
@@ -600,12 +722,12 @@ AdvanceFacts(f,s,e,a,o) ==
                \/ o \in {"ActionFailed","Rejected","Superseded"}
                \/ op \in {"ReadRelease","QueueTarget","QueueRollback","ReadStartup","RevalidateAndApply","RestoreBuiltin"}
   IN IF safe THEN [f EXCEPT
-        !.fullOnly = ~reset /\ (f.fullOnly \/ o \in {"ShellNewer","FullOnly","Marked","DiffWithdrawn"}),
-        !.mode = CASE o = "BundleOlder" -> "Rollback"
+        ![3] = ~reset /\ (FullOnlyOf(f) \/ o \in {"ShellNewer","FullOnly","Marked","DiffWithdrawn"}),
+        ![1] = CASE o = "BundleOlder" -> "Rollback"
                       [] a = "ReadMode" -> o
                       [] reset -> ""
-                      [] OTHER -> f.mode,
-        !.proof = CASE o \in {"Active","Aligned"} -> "active"
+                      [] OTHER -> ModeOf(f),
+        ![2] = CASE o \in {"Active","Aligned"} -> "active"
                        [] reset \/ op \in {"ReadRollback","ReadRecoveryBudget"} \/ o \in {"Cancelled","Missing","DiffMissing","Marked","UrlExpired"} -> ""
                        [] o \in {"FullOnly","DiffEligible"} -> "selected"
                        [] o \in {"FullDownloaded","DiffDownloaded","ResumeFetch","RetryFetchOnly"} -> "downloaded"
@@ -615,9 +737,12 @@ AdvanceFacts(f,s,e,a,o) ==
                        [] o = "PackageValid" -> "checked"
                        [] o = "Published" -> "ready"
                        [] o = "Allowed" -> "gate"
-                       [] OTHER -> f.proof]
+                       [] OTHER -> ProofOf(f)]
      ELSE f
 =============================================================================
+\* @action ReadReentry 重新核对目标、渠道、策略与回执
+\* @event Eligible 当前目标可重新进入传输
+\* @event Ineligible 当前条件不允许传输
 \* @state Artifact 选择下载方式
 \* @state Assess 检查更新
 \* @state Builtin 安排恢复内置版本

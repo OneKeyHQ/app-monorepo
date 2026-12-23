@@ -8,12 +8,8 @@ import {
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
 // oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { IAccountSelectorAvailableNetworksMap } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import {
-  EAppUpdateStatus,
-  EUpdateFileType,
-  getUpdateFileType,
-  isAutoUpdateStrategy,
-} from '@onekeyhq/shared/src/appUpdate';
+import { readReentry } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   backgroundClass,
   backgroundMethod,
@@ -1224,13 +1220,17 @@ class ServiceSetting extends ServiceBase {
       ...prev,
       enableAutoDownloadAppUpdate: value,
     }));
-    if (!value || wasEnabled || !platformEnv.isDesktop) return;
+    if (
+      !Machine.rules.CheckSetting({
+        desktop: !!platformEnv.isDesktop,
+        enabled: value,
+        previous: wasEnabled,
+      })
+    )
+      return;
     const update = await appUpdatePersistAtom.get();
     if (
-      update.status === EAppUpdateStatus.notify &&
-      isAutoUpdateStrategy(update.updateStrategy) &&
-      getUpdateFileType(update) === EUpdateFileType.appShell &&
-      !update.storeUrl &&
+      readReentry(update, 'AutoEnabled') === 'Eligible' &&
       (await this.backgroundApi.serviceAppUpdate.canDownloadCurrentTarget())
     ) {
       appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {

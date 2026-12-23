@@ -9,6 +9,7 @@ import {
   LottieView,
   YStack,
 } from '@onekeyhq/components';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -19,10 +20,10 @@ import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import type { IntlShape } from 'react-intl';
 
 export const DIALOG_THROTTLE_TIME = timerUtils.getTimeDurationMs({
-  seconds: 30,
+  seconds: Machine.rules.TaskTiming({ key: 'PromptSeconds' }),
 });
 export const UPDATE_DIALOG_INTERVAL = timerUtils.getTimeDurationMs({
-  day: 1,
+  day: Machine.rules.TaskTiming({ key: 'DialogDays' }),
 });
 
 function resolveLottieModule(module: unknown): ILottieViewProps['source'] {
@@ -150,8 +151,10 @@ export const showUpdateDialogUI = ({
 }) => {
   const now = Date.now();
   if (
-    lastUpdateDialogShownAt &&
-    now - lastUpdateDialogShownAt < UPDATE_DIALOG_INTERVAL
+    !Machine.rules.ShowPrompt({
+      shown: !!lastUpdateDialogShownAt,
+      recent: now - (lastUpdateDialogShownAt ?? 0) < UPDATE_DIALOG_INTERVAL,
+    })
   ) {
     return;
   }

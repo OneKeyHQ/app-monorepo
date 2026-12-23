@@ -5,6 +5,23 @@ rules there and regenerate the JSON and TypeScript together. The separate
 [UpdateModule](UpdateModule.tla) model checks concurrent workers and durable
 state. It is not a second source of business decisions.
 
+## Reentry and handoff
+
+Use the generated command map to review waiting states. A command route
+identifies the first effect. Storage ownership, revision checks and action
+results still determine whether anything may be committed.
+
+- Retry, pause and deferred installation read the revision on refresh.
+  A stale reply or a missing target cannot retire an unrelated attempt.
+  Restart and CheckLater require a confirmed withdrawal.
+- Accept and enabling automatic downloads recheck the persisted release,
+  channel and consent. Transfer then selects a stage from receipt evidence.
+- Manual installation rechecks admission. A matching installed bundle with
+  a failed restart reuses its install promise and retries only the restart.
+- The startup worker owns activation while a handoff is awaiting verification.
+  Refresh leaves that task intact. After unlock, the foreground reads the live
+  activation again before reporting success or consuming a changelog marker.
+
 ## Generate and review
 
 Run from the App root with Node, Java 17, Git and the normal immutable Yarn
@@ -136,7 +153,7 @@ Only the App TypeScript target uses these rules.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/6d088f4b2c82e768a427556c95f2cf296a1d8f81/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/52b00a9741b2e1d0a58617955d9e4db4108fed13/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.

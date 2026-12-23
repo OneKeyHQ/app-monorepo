@@ -2211,6 +2211,17 @@ describe('ServiceAppUpdate state transitions', () => {
   // Bind the analytics id and the transfer receipt in the same admission.
   // =========================================================================
   describe('download attempt identity', () => {
+    test('cancellation acknowledges only an attempt actually returned to notify', async () => {
+      resetAtom({ status: EAppUpdateStatus.notify, latestVersion: '2.0.0' });
+      await service.downloadPackage(undefined, 'current');
+      expect(
+        await service.cancelInFlightUpdate({
+          latestVersion: '2.0.0',
+          attemptId: 'current',
+        }),
+      ).toBe(true);
+      expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+    });
     test('the next admission rotates the persisted id and rejects late callbacks for the same release', async () => {
       resetAtom({ status: EAppUpdateStatus.notify, latestVersion: '2.0.0' });
       const event = {
@@ -2221,10 +2232,12 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(atomValue.currentUpdateAttemptId).toBe('first');
       expect(await service.downloadPackage(undefined, 'second')).toBe(true);
       expect(atomValue.currentUpdateAttemptId).toBe('second');
-      await service.cancelInFlightUpdate({
-        latestVersion: '2.0.0',
-        attemptId: 'first',
-      });
+      expect(
+        await service.cancelInFlightUpdate({
+          latestVersion: '2.0.0',
+          attemptId: 'first',
+        }),
+      ).toBe(false);
       await service.downloadPackageFailed(
         { code: EUpdateErrorCode.networkError, step: 'download' },
         { attemptId: 'first' },
@@ -3912,7 +3925,10 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(atomValue.updateStrategy).toBe(EUpdateStrategy.force);
     });
 
-    test('skips fetch when pending install task is running', async () => {
+    test.each([
+      EPendingInstallTaskStatus.running,
+      EPendingInstallTaskStatus.appliedWaitingVerify,
+    ])('protects a handoff from refresh while %s', async (status) => {
       resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
       resetPendingTask({
         taskId: 'task-v101',
@@ -3926,7 +3942,7 @@ describe('ServiceAppUpdate state transitions', () => {
         createdAt: Date.now(),
         expiresAt: Date.now() + 86_400_000,
         retryCount: 0,
-        status: EPendingInstallTaskStatus.running,
+        status,
         runningStartedAt: Date.now(),
         payload: {
           appVersion: '1.0.0',

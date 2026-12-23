@@ -20,7 +20,6 @@ import {
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   type IRecoveryStep,
-  canInstallBundleFromUi,
   completionAction,
   releaseAction,
 } from '@onekeyhq/shared/src/appUpdate/policy';
@@ -30,7 +29,6 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import { BundleUpdate } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
 import {
   createUpdateError,
   getUpdateError,
@@ -54,6 +52,7 @@ import { showUpdateDialogUI } from './updateDialogs';
 import { getInFlightDownloadPackage } from './updateMutex';
 import { isAutoUpdateStrategy, isForceUpdateStrategy } from './updateStrategy';
 import {
+  installReadyBundle,
   runWithInstallPackageLock,
   useDownloadPackage,
 } from './useDownloadPackage';
@@ -337,6 +336,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
 
     let isShowForceUpdatePreviewPage = false;
     let cancelled = false;
+    const completion = new AbortController();
     let hasTriggeredUpdateCheck = false;
     let cleanupUpdateCheck: (() => void) | undefined;
     let cleanupPruneStaleArtifacts: (() => void) | undefined;
@@ -530,7 +530,41 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         // whatsNew marker, refreshUpdateStatus reset), so returning before any
         // of it leaves this version's changelog intact for the next surface the
         // user opens themselves.
-        if ((await shouldDeferPostUpdateUi()) || cancelled) return;
+        const readGate = async () => {
+          const defer = await shouldDeferPostUpdateUi();
+          return Machine.rules.CompletionGate({
+            defer,
+            locked:
+              !defer && (await backgroundApiProxy.serviceApp.isAppLocked()),
+          });
+        };
+        try {
+          const gate = await readGate();
+          if (cancelled || gate === 'Defer') return;
+          if (gate === 'Locked') {
+            await whenAppUnlocked(completion.signal);
+            if (cancelled || (await readGate()) !== 'Finalize') return;
+            const live = await Machine.act<'Finalize', Promise<typeof info>>(
+              Machine.route('Unlocked', 'AwaitUnlock'),
+              {
+                Finalize: () =>
+                  backgroundApiProxy.serviceAppUpdate.getUpdateInfo(),
+              },
+            );
+            if (
+              cancelled ||
+              !isFirstLaunchAfterUpdated(live) ||
+              live.latestVersion !== info.latestVersion ||
+              live.jsBundleVersion !== info.jsBundleVersion ||
+              live.currentUpdateAttemptId !== info.currentUpdateAttemptId
+            )
+              return;
+            info = live;
+          }
+        } catch {
+          // Leave one-shot markers intact if lock or activation state is unavailable.
+          return;
+        }
         // After the update has completed, current == target, so
         // getUpdateFileType always returns appShell. Derive the actual type
         // from the persisted info so bundle (hot-update) successes aren't
@@ -658,23 +692,11 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 showUpdateDialog();
               },
               InstallBundle: () => {
-                if (!receipt) return;
-                const bundleEvent = receipt;
                 void runWithInstallPackageLock(async () => {
                   try {
-                    const live =
-                      await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-                    if (
-                      !canInstallBundleFromUi(
-                        info,
-                        live,
-                        String(platformEnv.bundleVersion || '0'),
-                        bundleEvent,
-                      )
-                    )
-                      return { lockUntilRestart: false };
-                    await BundleUpdate.installBundle(bundleEvent);
-                    return { lockUntilRestart: true };
+                    return {
+                      lockUntilRestart: await installReadyBundle(info, receipt),
+                    };
                   } catch (error: unknown) {
                     const installError = getUpdateError(error, 'install');
                     defaultLogger.app.appUpdate.endInstallPackage(
@@ -744,6 +766,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
 
     return () => {
       cancelled = true;
+      completion.abort();
       releaseStartup();
       cleanupUpdateCheck?.();
       cleanupUpdateCheck = undefined;

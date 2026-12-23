@@ -16,6 +16,7 @@ import {
   EUpdateFileType,
   EUpdateStrategy,
   getUpdateFileType,
+  readReentry,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import {
@@ -539,6 +540,29 @@ function isCorruptedPackageError(error: IUpdateErrorDTO): boolean {
   return Machine.rules.Corrupt({ code: error.code });
 }
 
+export async function installReadyBundle(
+  info: IAppUpdateInfo,
+  receipt = info.downloadedEvent,
+) {
+  if (!receipt)
+    throw createUpdateError({
+      code: EUpdateErrorCode.packageMissing,
+      step: 'install',
+    });
+  const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+  if (
+    !canInstallBundleFromUi(
+      info,
+      live,
+      String(platformEnv.bundleVersion || '0'),
+      receipt,
+    )
+  )
+    return false;
+  await BundleUpdate.installBundle(receipt);
+  return true;
+}
+
 const useDownloadPackageImpl = () => {
   const intl = useIntl();
   const showUpdateError = useCallback(
@@ -704,24 +728,8 @@ const useDownloadPackageImpl = () => {
                 : undefined,
             });
             if (fileType === EUpdateFileType.jsBundle) {
-              if (!data.downloadedEvent) {
-                throw createUpdateError({
-                  code: EUpdateErrorCode.packageMissing,
-                  step: 'install',
-                });
-              }
-              const live =
-                await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-              if (
-                !canInstallBundleFromUi(
-                  data,
-                  live,
-                  String(platformEnv.bundleVersion || '0'),
-                )
-              )
-                return { lockUntilRestart: false };
-              await BundleUpdate.installBundle(data.downloadedEvent);
-              lockUntilRestart = true;
+              lockUntilRestart = await installReadyBundle(data);
+              if (!lockUntilRestart) return { lockUntilRestart };
             } else {
               const installStarted = await AppUpdate.installPackage({
                 ...data,
@@ -736,10 +744,12 @@ const useDownloadPackageImpl = () => {
             onSuccess();
           } catch (e: unknown) {
             const error = getUpdateError(e, 'install');
-            if (error.code === EUpdateErrorCode.cancelled) {
-              return { lockUntilRestart: false };
-            }
-            if (error.code === EUpdateErrorCode.installLocation) {
+            const effect = Machine.rules.InstallError({
+              code: error.code,
+              manual: false,
+            });
+            if (effect === 'Cancel') return { lockUntilRestart: false };
+            if (effect === 'Location') {
               await backgroundApiProxy.serviceAppUpdate.installLocationFailed(
                 error,
               );
@@ -769,23 +779,32 @@ const useDownloadPackageImpl = () => {
               error,
               showIncompleteDialog: false,
             });
-            if (recoveredStatus) {
-              if (recoveredStatus === EAppUpdateStatus.updateIncomplete) {
-                onFail();
-              } else if (showToastError && options?.userInitiated) {
-                showUpdateError(error);
-              }
-            } else if (error.code === EUpdateErrorCode.packageMissing) {
-              onFail();
-            } else {
+            const repair = async () => {
               await recoverCorruptedReadyPackage({
                 error,
                 expectedSnapshot: data,
               });
-              if (showToastError) {
-                showUpdateError(error);
-              }
-            }
+            };
+            await Machine.act(
+              Machine.rules.InstallRecovery({
+                recovered: !!recoveredStatus,
+                incomplete:
+                  recoveredStatus === EAppUpdateStatus.updateIncomplete,
+                toast: !!showToastError,
+                user: !!options?.userInitiated,
+                missing: error.code === EUpdateErrorCode.packageMissing,
+              }),
+              {
+                Fail: async () => onFail(),
+                Toast: async () => showUpdateError(error),
+                Done: async () => undefined,
+                Repair: repair,
+                RepairAndToast: async () => {
+                  await repair();
+                  showUpdateError(error);
+                },
+              },
+            );
           }
           return { lockUntilRestart };
         } finally {
@@ -1035,6 +1054,11 @@ const useDownloadPackageImpl = () => {
         {
           async onReadTransfer() {
             setTarget(snapshot ?? (await service.getUpdateInfo()));
+            if (
+              options?.userInitiated &&
+              readReentry(params, 'Accept') === 'Ineligible'
+            )
+              return Outcome.Superseded;
             return Outcome[
               Machine.rules.TransferEntry({
                 ...receiptFacts(params, isJsBundle),
@@ -1157,13 +1181,14 @@ const useDownloadPackageImpl = () => {
           },
           async onCancelAttempt() {
             const target = stageInfo ?? params;
-            if (target)
-              await service.cancelInFlightUpdate?.({
-                attemptId,
-                latestVersion: target.latestVersion,
-                jsBundleVersion: target.jsBundleVersion,
-              });
-            return Outcome.Cancelled;
+            const committed = await service.cancelInFlightUpdate({
+              attemptId,
+              latestVersion: target.latestVersion,
+              jsBundleVersion: target.jsBundleVersion,
+            });
+            return Outcome[
+              Machine.rules.CancelResult({ committed: !!committed })
+            ];
           },
           async onRecordFailure() {
             if (!failure) return Outcome.ActionFailed;
@@ -1401,19 +1426,11 @@ const useDownloadPackageImpl = () => {
           });
         }
         if (fileType === EUpdateFileType.jsBundle) {
-          const live =
-            await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-          if (
-            !canInstallBundleFromUi(
-              initialUpdateInfo,
-              live,
-              String(platformEnv.bundleVersion || '0'),
-              params,
-            )
-          )
-            return { lockUntilRestart: false };
-          await BundleUpdate.installBundle(params);
-          lockUntilRestart = true;
+          lockUntilRestart = await installReadyBundle(
+            initialUpdateInfo,
+            params,
+          );
+          if (!lockUntilRestart) return { lockUntilRestart };
         } else {
           await AppUpdate.manualInstallPackage({
             ...params,
@@ -1423,7 +1440,10 @@ const useDownloadPackageImpl = () => {
         defaultLogger.app.appUpdate.endManualInstallPackage(true);
       } catch (e) {
         const error = getUpdateError(e, 'install');
-        if (error.code === EUpdateErrorCode.cancelled) {
+        if (
+          Machine.rules.InstallError({ code: error.code, manual: true }) ===
+          'Cancel'
+        ) {
           return { lockUntilRestart: false };
         }
         defaultLogger.app.appUpdate.endManualInstallPackage(
@@ -1441,32 +1461,42 @@ const useDownloadPackageImpl = () => {
           error,
           showIncompleteDialog: false,
         });
-        if (recoveredStatus) {
-          if (recoveredStatus === EAppUpdateStatus.updateIncomplete) {
-            showUpdateInCompleteDialog({
-              onConfirm: () => {
-                navigation.popStack();
-              },
+        const corruptedStatus = recoveredStatus
+          ? undefined
+          : await recoverCorruptedReadyPackage({
+              error,
+              expectedSnapshot: initialUpdateInfo,
             });
-          }
-          return { lockUntilRestart: false };
-        }
-        const corruptedStatus = await recoverCorruptedReadyPackage({
-          error,
-          expectedSnapshot: initialUpdateInfo,
-        });
-        if (corruptedStatus === EAppUpdateStatus.notify) {
-          return { lockUntilRestart: false };
-        }
-        showUpdateError(error);
-        if (!corruptedStatus) {
-          await backgroundApiProxy.serviceAppUpdate.resetToInComplete();
-        }
-        showUpdateInCompleteDialog({
-          onConfirm: () => {
-            navigation.popStack();
+        const prompt = () =>
+          showUpdateInCompleteDialog({
+            onConfirm: () => {
+              navigation.popStack();
+            },
+          });
+        await Machine.act(
+          Machine.rules.ManualFailure({
+            recovered: !!recoveredStatus,
+            incomplete: recoveredStatus === EAppUpdateStatus.updateIncomplete,
+            corrupted: !!corruptedStatus,
+            retry: corruptedStatus === EAppUpdateStatus.notify,
+          }),
+          {
+            Recovered: async () => undefined,
+            Prompt: async () => {
+              prompt();
+            },
+            Error: async () => {
+              showUpdateError(error);
+              prompt();
+            },
+            Reset: async () => {
+              showUpdateError(error);
+              await backgroundApiProxy.serviceAppUpdate.resetToInComplete();
+              prompt();
+            },
           },
-        });
+        );
+        return { lockUntilRestart: false };
       }
       return { lockUntilRestart };
     });

@@ -944,13 +944,13 @@ class ServiceAppUpdate extends ServiceBase {
         this.backgroundApi.serviceV4Migration.isAtMigrationPage(),
       ],
     );
-    return !(
-      hardwareBusy ||
-      dappPending ||
-      migrating ||
-      batchSign?.status === EBatchTxSignStatus.Overview ||
-      batchSign?.status === EBatchTxSignStatus.Signing
-    );
+    return Machine.rules.RestartAllowed({
+      hardware: !!hardwareBusy,
+      dapp: !!dappPending,
+      migrating: !!migrating,
+      overview: batchSign?.status === EBatchTxSignStatus.Overview,
+      signing: batchSign?.status === EBatchTxSignStatus.Signing,
+    });
   }
 
   @backgroundMethod()
@@ -960,11 +960,13 @@ class ServiceAppUpdate extends ServiceBase {
     downloadUrl: string,
   ) {
     await appUpdatePersistAtom.set((prev) =>
-      platformEnv.isDesktop &&
-      getUpdateFileType(prev) === EUpdateFileType.appShell &&
-      prev.updateStrategy !== EUpdateStrategy.force &&
-      prev.latestVersion === latestVersion &&
-      prev.downloadUrl === downloadUrl
+      Machine.rules.RecordSource({
+        desktop: !!platformEnv.isDesktop,
+        shell: getUpdateFileType(prev) === EUpdateFileType.appShell,
+        forced: prev.updateStrategy === EUpdateStrategy.force,
+        version: prev.latestVersion === latestVersion,
+        url: prev.downloadUrl === downloadUrl,
+      })
         ? { ...prev, installSource: source }
         : prev,
     );
@@ -1219,14 +1221,15 @@ class ServiceAppUpdate extends ServiceBase {
       matchesExpectedUpdateSnapshot(await appUpdatePersistAtom.get(), snapshot);
     if (!(await stillCurrent())) return;
     await this.clearPendingForTarget(snapshot);
-    if (snapshot.status === EAppUpdateStatus.notify) {
+    const decision = Machine.rules.LossWake({
+      status: snapshot.status,
+      bundle: getUpdateFileType(snapshot) === EUpdateFileType.jsBundle,
+    });
+    if (decision !== 'Ignore') {
       setTimeout(async () => {
         if (await stillCurrent())
           appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
-            decision:
-              getUpdateFileType(snapshot) === EUpdateFileType.jsBundle
-                ? 'jsBundlePackageRecovery'
-                : 'appShellPackageRecovery',
+            decision,
           });
       }, 0);
     }
@@ -1378,7 +1381,11 @@ class ServiceAppUpdate extends ServiceBase {
         const nextIgnored = { ...prev.ignoredTargets };
         const nextFullFlow = { ...prev.fullFlowRetryByTarget };
         for (const key of keys) {
-          if (nextIgnored[key]?.reason !== 'BOOT_FAILED')
+          if (
+            Machine.rules.RetryControl({
+              boot: nextIgnored[key]?.reason === 'BOOT_FAILED',
+            }) === 'Clear'
+          )
             delete nextIgnored[key];
           delete nextFullFlow[key];
           delete nextFullFlow[
@@ -1821,11 +1828,6 @@ class ServiceAppUpdate extends ServiceBase {
     });
   }
 
-  static VERIFY_FAILED_STATUSES: EAppUpdateStatus[] = [
-    EAppUpdateStatus.verifyASCFailed,
-    EAppUpdateStatus.verifyPackageFailed,
-  ];
-
   // Called by:
   //   - hooks.tsx isFirstLaunchAfterUpdated branch (once per app lifecycle)
   //   - servicePendingInstallTask post-process refresh
@@ -1879,25 +1881,16 @@ class ServiceAppUpdate extends ServiceBase {
     syncTimerId = setTimeout(() => {
       void this.fetchAppUpdateInfo().catch(() => undefined);
     }, timeout);
-    if (firstLaunch || forceUpdate) {
-      firstLaunch = false;
-      return true;
-    }
-    const now = Date.now();
-    if (platformEnv.isExtension) {
-      return (
-        now - updateAt >
-        timerUtils.getTimeDurationMs({
-          day: 1,
-        })
-      );
-    }
-    return (
-      now - updateAt >
-      timerUtils.getTimeDurationMs({
-        hour: 1,
-      })
-    );
+    const elapsed = Date.now() - updateAt;
+    const sync = Machine.rules.Sync({
+      launch: firstLaunch,
+      forced: forceUpdate,
+      extension: !!platformEnv.isExtension,
+      hour: elapsed > timerUtils.getTimeDurationMs({ hour: 1 }),
+      day: elapsed > timerUtils.getTimeDurationMs({ day: 1 }),
+    });
+    firstLaunch = false;
+    return sync;
   }
 
   // States from which downloadPackage is allowed to be called (derived from state machine)
@@ -1935,7 +1928,8 @@ class ServiceAppUpdate extends ServiceBase {
     attemptId?: string;
     latestVersion?: string;
     jsBundleVersion?: string;
-  }): Promise<void> {
+  }): Promise<boolean> {
+    let committed = false;
     await this.appShellTargetMutex.runExclusive(async () => {
       await appUpdatePersistAtom.set((prev) => {
         const cancel = Machine.rules.Cancel({ status: prev.status });
@@ -1954,6 +1948,7 @@ class ServiceAppUpdate extends ServiceBase {
         if (!isLegalAppUpdateTransition(prev.status, EAppUpdateStatus.notify)) {
           return prev;
         }
+        committed = true;
         clearTimeout(downloadTimeoutId);
         return {
           ...prev,
@@ -1965,6 +1960,7 @@ class ServiceAppUpdate extends ServiceBase {
         };
       });
     });
+    return committed;
   }
 
   @backgroundMethod()
@@ -3317,8 +3313,12 @@ class ServiceAppUpdate extends ServiceBase {
     try {
       pendingTask = (await getPendingInstallTask()) ?? undefined;
       if (
-        pendingTask &&
-        pendingTask.status === EPendingInstallTaskStatus.running
+        Machine.rules.RefreshOwner({
+          running: pendingTask?.status === EPendingInstallTaskStatus.running,
+          applied:
+            pendingTask?.status ===
+            EPendingInstallTaskStatus.appliedWaitingVerify,
+        }) !== 'Refresh'
       ) {
         defaultLogger.app.appUpdate.appUpdateFetchResult({
           traceId,
@@ -3384,9 +3384,10 @@ class ServiceAppUpdate extends ServiceBase {
     // already has the same bundleVersion (filtered by server's $ne query)
     // — no action needed, fall through to normal flow.
     if (
-      !revalidation &&
-      typeof releaseInfo?.jsBundleCount === 'number' &&
-      releaseInfo.jsBundleCount === 0
+      Machine.rules.ProbeBuiltin({
+        revalidate: !!revalidation,
+        empty: releaseInfo?.jsBundleCount === 0,
+      })
     ) {
       let hasActiveCustomBundle = false;
       try {
@@ -3524,12 +3525,14 @@ class ServiceAppUpdate extends ServiceBase {
             ? decision.decision === 'appShellUpdate'
             : pendingTask.targetBundleVersion ===
               String(releaseInfo.jsBundleVersion || ''));
-        const isForceUpdate =
-          releaseInfo.updateStrategy === EUpdateStrategy.force;
-        const isRollback =
-          decision.decision === 'jsBundleRollback' ||
-          (releaseInfo.jsBundleCount ?? 1) === 0;
-        if (isPendingTaskSameTarget && !isForceUpdate && !isRollback) {
+        if (
+          Machine.rules.RetainTask({
+            same: isPendingTaskSameTarget,
+            forced: releaseInfo.updateStrategy === EUpdateStrategy.force,
+            rollback: decision.decision === 'jsBundleRollback',
+            empty: releaseInfo.jsBundleCount === 0,
+          })
+        ) {
           if (releaseInfo.updateStrategy !== undefined) {
             await appUpdatePersistAtom.set((prev) =>
               prev.updateStrategy !== releaseInfo.updateStrategy
@@ -3643,56 +3646,6 @@ class ServiceAppUpdate extends ServiceBase {
             prev.jsBundle?.sha256 !== effectiveJsBundle?.sha256 ||
             Boolean(prev.isRollbackTarget) !== isRollbackDecision;
 
-          // Bug B: When !shouldUpdate, never overwrite an active update's state
-          // or pollute the persisted atom with invalid/stale/blocked remote data.
-          if (
-            !shouldUpdate &&
-            (isUpdating ||
-              decision.decision === 'invalidRemote' ||
-              decision.decision === 'staleRemote' ||
-              decision.decision === 'invalidLocal' ||
-              blockedByControl ||
-              (platformEnv.isDesktop && decision.decision === 'appShellUpdate'))
-          ) {
-            defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
-              traceId,
-              requestSeq,
-              upsertAction: 'noop',
-              reason: 'status_kept',
-              decision: 'no_update',
-              prevStatus: prev.status,
-              nextStatus: prev.status,
-              prevLatestVersion: prev.latestVersion ?? null,
-              nextVersion: prev.latestVersion ?? null,
-              prevBundleVersion: prev.jsBundleVersion ?? null,
-              nextBundleVersion: prev.jsBundleVersion ?? null,
-            });
-            const shouldDowngradeForceStrategy =
-              prev.updateStrategy === EUpdateStrategy.force &&
-              releaseInfo.updateStrategy !== undefined &&
-              releaseInfo.updateStrategy !== EUpdateStrategy.force &&
-              decision.decision !== 'invalidRemote' &&
-              decision.decision !== 'invalidLocal';
-            return {
-              ...prev,
-              ...(shouldDowngradeForceStrategy
-                ? { updateStrategy: releaseInfo.updateStrategy }
-                : null),
-              updateAt: Date.now(),
-            };
-          }
-
-          // Bug C (in-flight transfer): When an active download/verify is in
-          // flight for `prev` and a different target or changed diff identity
-          // arrives, preserve `prev` unchanged (only updating `updateAt`) so
-          // mid-download metadata and the attempted diff identity stay intact
-          // until the transfer settles.
-          const isInFlightTransferOrVerify = [
-            EAppUpdateStatus.downloadPackage,
-            EAppUpdateStatus.downloadASC,
-            EAppUpdateStatus.verifyASC,
-            EAppUpdateStatus.verifyPackage,
-          ].includes(prev.status);
           const isDiffIdentityChanged =
             Boolean(prev.jsBundle?.diffDownloadUrl) !==
               Boolean(effectiveJsBundle?.diffDownloadUrl) ||
@@ -3700,22 +3653,29 @@ class ServiceAppUpdate extends ServiceBase {
               (effectiveJsBundle?.diffSha256 || undefined) ||
             (prev.jsBundle?.diffSignature || undefined) !==
               (effectiveJsBundle?.diffSignature || undefined);
-          if (
-            !revalidation &&
-            shouldUpdate &&
-            isUpdating &&
-            !isFailed &&
-            (isDifferentTarget ||
-              (!options?.allowInFlightDiffMetadataRefresh &&
-                isDiffIdentityChanged)) &&
-            isInFlightTransferOrVerify
-          ) {
+
+          const hold = Machine.rules.HoldRevision({
+            update: !!shouldUpdate,
+            active: isUpdating,
+            kind: decision.decision,
+            blocked: !!blockedByControl,
+            desktop: !!platformEnv.isDesktop,
+          });
+          const preserve = Machine.rules.PreserveTransfer({
+            active: Machine.rules.InFlight({ status: prev.status }),
+            update: !!shouldUpdate,
+            revalidate: !!revalidation,
+            changed: isDifferentTarget,
+            diff: isDiffIdentityChanged,
+            allowed: !!options?.allowInFlightDiffMetadataRefresh,
+          });
+          if (hold || preserve) {
             defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
               traceId,
               requestSeq,
               upsertAction: 'noop',
               reason: 'status_kept',
-              decision: 'should_update',
+              decision: hold ? 'no_update' : 'should_update',
               prevStatus: prev.status,
               nextStatus: prev.status,
               prevLatestVersion: prev.latestVersion ?? null,
@@ -3723,97 +3683,51 @@ class ServiceAppUpdate extends ServiceBase {
               prevBundleVersion: prev.jsBundleVersion ?? null,
               nextBundleVersion: prev.jsBundleVersion ?? null,
             });
-            // Keep prev.updateStrategy: the response describes another target,
-            // so it cannot unlock the mandatory package still in flight.
+            const relax =
+              hold &&
+              Machine.rules.RelaxForce({
+                kind: decision.decision,
+                forced: prev.updateStrategy === EUpdateStrategy.force,
+                known: releaseInfo.updateStrategy !== undefined,
+                nextForce: releaseInfo.updateStrategy === EUpdateStrategy.force,
+              });
             return {
               ...prev,
+              ...(relax
+                ? { updateStrategy: releaseInfo.updateStrategy }
+                : null),
               updateAt: Date.now(),
             };
           }
-
-          // Check if the current state is a failed state and the server has
-          // a different version/target than the one we were trying to update to.
-          // In that case, reset to notify so the user gets the new version
-          // instead of retrying a stale download.
-          let isDifferentFromAttempted = false;
-          if (isFailed && releaseInfo.version && prev.latestVersion) {
-            try {
-              isDifferentFromAttempted =
-                semver.gt(releaseInfo.version, prev.latestVersion) ||
-                semver.lt(releaseInfo.version, prev.latestVersion);
-            } catch (error) {
-              defaultLogger.app.appUpdate.log(
-                `fetchAppUpdateInfo: semver compare failed, releaseVersion=${
-                  releaseInfo.version ?? 'nil'
-                }, prevVersion=${prev.latestVersion ?? 'nil'}, error=${
-                  (error as Error)?.message ?? 'unknown'
-                }`,
-              );
-            }
-          }
-          if (isFailed && !isDifferentFromAttempted) {
-            isDifferentFromAttempted = (() => {
-              const prevBundle = Number(prev.jsBundleVersion);
-              const remoteBundle = Number(effectiveJsBundleVersion);
-              if (
-                prev.jsBundleVersion !== null &&
-                prev.jsBundleVersion !== undefined &&
-                effectiveJsBundleVersion !== null &&
-                effectiveJsBundleVersion !== undefined &&
-                Number.isFinite(prevBundle) &&
-                Number.isFinite(remoteBundle) &&
-                remoteBundle !== prevBundle
-              ) {
-                return true;
-              }
-              if (prevTargetBundle !== nextTargetBundle) {
-                return true;
-              }
-              if (
-                prev.jsBundle?.sha256 &&
-                effectiveJsBundle?.sha256 &&
-                prev.jsBundle.sha256 !== effectiveJsBundle.sha256
-              ) {
-                return true;
-              }
-              if (hasJsBundleDiffRepair(prev, effectiveJsBundle)) {
-                return true;
-              }
-              if (
-                prev.blockedDownloadUrl &&
-                releaseInfo.downloadUrl &&
+          const currentVersion = semver.valid(prev.latestVersion || '');
+          const incomingVersion = semver.valid(releaseInfo.version || '');
+          const repaired =
+            isFailed &&
+            ((!!currentVersion &&
+              !!incomingVersion &&
+              !semver.eq(currentVersion, incomingVersion)) ||
+              prevTargetBundle !== nextTargetBundle ||
+              (!!prev.jsBundle?.sha256 &&
+                !!effectiveJsBundle?.sha256 &&
+                prev.jsBundle.sha256 !== effectiveJsBundle.sha256) ||
+              hasJsBundleDiffRepair(prev, effectiveJsBundle) ||
+              (!!prev.blockedDownloadUrl &&
+                !!releaseInfo.downloadUrl &&
                 (releaseInfo.downloadUrl !== prev.blockedDownloadUrl ||
                   (releaseInfo.sha512 || undefined) !==
                     (prev.sha512 || undefined) ||
                   (releaseInfo.sha256 || undefined) !==
-                    (prev.sha256 || undefined))
-              ) {
-                return true;
-              }
-              return false;
-            })();
-          }
-          const shouldResetFailed = isFailed && isDifferentFromAttempted;
-          const shouldReplaceTarget =
-            shouldUpdate &&
-            (Boolean(revalidation) ||
-              (isUpdating &&
-                !isFailed &&
-                isDifferentTarget &&
-                (prev.status === EAppUpdateStatus.ready ||
-                  prev.status === EAppUpdateStatus.manualInstall ||
-                  prev.status === EAppUpdateStatus.notify)));
-          // Corrupted/tampered packages or superseded targets must be re-downloaded
-          const shouldClearDownloadedEvent =
-            shouldReplaceTarget ||
-            (shouldResetFailed &&
-              (ServiceAppUpdate.VERIFY_FAILED_STATUSES.includes(prev.status) ||
-                prev.status === EAppUpdateStatus.failed ||
-                prev.status === EAppUpdateStatus.updateIncomplete));
-
-          const shouldTransitionToNotify =
-            shouldUpdate &&
-            (!isUpdating || shouldResetFailed || shouldReplaceTarget);
+                    (prev.sha256 || undefined))));
+          const plan = Machine.rules.Publication({
+            status: prev.status,
+            update: !!shouldUpdate,
+            revalidate: !!revalidation,
+            changed: isDifferentTarget,
+            repaired,
+          });
+          const shouldClearDownloadedEvent = plan === 'Replace';
+          const clearErrors = plan === 'Reset' || shouldClearDownloadedEvent;
+          const shouldTransitionToNotify = plan !== 'Keep';
           if (
             platformEnv.isDesktop &&
             shouldClearDownloadedEvent &&
@@ -3828,10 +3742,11 @@ class ServiceAppUpdate extends ServiceBase {
             };
             return prev;
           }
-          shouldClearSupersededPendingTask =
-            pendingTask?.status === EPendingInstallTaskStatus.pending &&
-            !isPendingTaskSameTarget &&
-            shouldTransitionToNotify;
+          shouldClearSupersededPendingTask = Machine.rules.DropPending({
+            pending: pendingTask?.status === EPendingInstallTaskStatus.pending,
+            same: isPendingTaskSameTarget,
+            publish: shouldTransitionToNotify,
+          });
           const nextStatus = shouldTransitionToNotify
             ? EAppUpdateStatus.notify
             : prev.status;
@@ -3868,14 +3783,8 @@ class ServiceAppUpdate extends ServiceBase {
             summary: releaseInfo?.summary || '',
             latestVersion: releaseInfo.version || prev.latestVersion,
             updateAt: Date.now(),
-            errorText:
-              shouldResetFailed || shouldReplaceTarget
-                ? undefined
-                : prev.errorText,
-            updateError:
-              shouldResetFailed || shouldReplaceTarget
-                ? undefined
-                : prev.updateError,
+            errorText: clearErrors ? undefined : prev.errorText,
+            updateError: clearErrors ? undefined : prev.updateError,
             downloadedEvent: shouldClearDownloadedEvent
               ? undefined
               : prev.downloadedEvent,

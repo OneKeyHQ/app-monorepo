@@ -203,9 +203,14 @@ export async function runDownloadWithRetry<T>(
 ): Promise<T> {
   const { signal, step = 'download' } = options;
   const budget = await options.getBudget?.();
-  if (budget?.givenUp)
+  if (
+    Machine.rules.RequestBudget({
+      started: false,
+      exhausted: !!budget?.givenUp,
+    }) === 'Stop'
+  )
     throw new DownloadGaveUpError({
-      reason: budget.reason ?? 'maxAttempts',
+      reason: budget?.reason ?? 'maxAttempts',
       step,
     });
   let value: { data: T } | undefined;
@@ -241,9 +246,14 @@ export async function runDownloadWithRetry<T>(
         attempt += 1;
         throwIfAborted(signal, step);
         const current = await options.recordAttempt?.();
-        if (current?.givenUp) {
+        if (
+          Machine.rules.RequestBudget({
+            started: true,
+            exhausted: !!current?.givenUp,
+          }) === 'Fail'
+        ) {
           last = new DownloadGaveUpError({
-            reason: current.reason ?? 'maxAttempts',
+            reason: current?.reason ?? 'maxAttempts',
             cause: last,
             step,
           });
@@ -289,12 +299,12 @@ export async function runDownloadWithRetry<T>(
               response = await options.refreshUrl?.();
             } catch (e) {
               const error = getUpdateError(e, step);
-              if (
-                error.code === EUpdateErrorCode.cancelled ||
-                error.code === EUpdateErrorCode.storageError
-              )
-                throw e;
-              response = isRetryableUpdateError(error) && {
+              const action = Machine.rules.RefreshFailure({
+                code: error.code,
+                retryable: isRetryableUpdateError(error),
+              });
+              if (action === 'Throw') throw e;
+              response = action === 'Retry' && {
                 retryableError: error,
               };
             }

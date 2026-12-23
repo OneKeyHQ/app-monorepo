@@ -17,6 +17,64 @@ import {
 import { EAppUpdateStatus, EUpdateStrategy } from './type';
 
 describe('App-owned update policy', () => {
+  test('all 23 previously ambiguous or missing commands route through their required checks', () => {
+    for (const state of [
+      'RetryDownload',
+      'RetryFetch',
+      'RetryVerify',
+      'RetryPackage',
+      'Paused',
+      'Deferred',
+      'RetryTask',
+      'Restart',
+      'CheckLater',
+      'Recovery',
+    ] as const) {
+      expect(Machine.route('Refresh', state)).toBe('ReadRevision');
+    }
+    for (const state of ['Restart', 'CheckLater'] as const)
+      expect(Machine.route('Withdraw', state)).toBe('ReadRevision');
+    for (const state of ['Paused', 'CheckLater'] as const)
+      expect(Machine.route('AutoEnabled', state)).toBe('ReadReentry');
+    for (const state of ['CheckLater', 'Recovery'] as const)
+      expect(Machine.route('Accept', state)).toBe('ReadReentry');
+    for (const state of ['Deferred', 'RetryTask', 'Gate'] as const)
+      expect(Machine.route('InstallNow', state)).toBe('CheckGate');
+    expect(Machine.route('Refresh', 'Confirm')).toBe('InspectActivation');
+    expect(Machine.route('InstallNow', 'Restart')).toBe('RestartOnly');
+    expect(Machine.route('Startup', 'RetryTask')).toBe('ReadStartup');
+    expect(Machine.route('Startup', 'AwaitUnlock')).toBe('Finalize');
+  });
+
+  test('reentry requires a live direct target and never invents consent for a store or automatic download', () => {
+    const facts = {
+      manual: false,
+      target: true,
+      notified: true,
+      desktop: true,
+      auto: true,
+      shell: true,
+      store: false,
+      enabled: true,
+    };
+    expect(Machine.rules.Reenter(facts)).toBe('Eligible');
+    for (const change of [
+      { target: false },
+      { enabled: false },
+      { notified: false },
+      { auto: false },
+      { desktop: false },
+      { shell: false },
+      { store: true, manual: true },
+      { target: false, manual: true },
+    ]) {
+      expect(Machine.rules.Reenter({ ...facts, ...change })).toBe('Ineligible');
+    }
+    expect(
+      Machine.rules.Reenter({ ...facts, enabled: false, manual: true }),
+    ).toBe('Eligible');
+  });
+
   test('only direct auto modes request a download and store offers keep consent', () => {
     const offer = {
       decision: 'appShellUpdate',

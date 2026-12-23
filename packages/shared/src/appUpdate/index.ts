@@ -5,6 +5,7 @@ import { syncStorage } from '../storage/instance/syncStorageInstance';
 import { EAppSyncStorageKeys } from '../storage/syncStorageKeys';
 
 import { Machine } from './formal/generated/UpdatePolicyDecisions';
+import { isAutoUpdateStrategy } from './policy';
 import { EAppUpdateStatus, EUpdateFileType } from './type';
 
 import type { IAppUpdateInfo, IResolvedUpdateDecision } from './type';
@@ -61,7 +62,7 @@ export function transitionAppUpdateStatus(
   return { allowed: false, status: from };
 }
 
-export { isAutoUpdateStrategy } from './policy';
+export { isAutoUpdateStrategy };
 export {
   type IFeaturedItem,
   type IFeaturedChangelog,
@@ -182,6 +183,23 @@ export const getUpdateFileType: (
     Machine.rules.FileType({ decision: decision.decision })
   ];
 };
+
+export function readReentry(
+  info: IAppUpdateInfo,
+  command: 'Accept' | 'AutoEnabled',
+) {
+  const manual = command === 'Accept';
+  return Machine.rules.Reenter({
+    manual,
+    target: !!info.latestVersion && info.latestVersion !== '0.0.0',
+    notified: info.status === EAppUpdateStatus.notify,
+    desktop: !!platformEnv.isDesktop,
+    auto: isAutoUpdateStrategy(info.updateStrategy),
+    shell: getUpdateFileType(info) === EUpdateFileType.appShell,
+    store: !!info.storeUrl,
+    enabled: !manual,
+  });
+}
 
 /**
  * Whether the `/app-update` `downloadUrl` is a usable HTTPS download source.

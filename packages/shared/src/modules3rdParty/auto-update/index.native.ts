@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ReactNativeBundleUpdate } from '@onekeyfe/react-native-bundle-update';
 import { useThrottledCallback } from 'use-debounce';
 
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
@@ -527,15 +528,16 @@ export const BundleUpdate: IBundleUpdate = {
     ),
   installBundle: (params) => {
     const target = `${params?.latestVersion ?? ''}:${params?.bundleVersion ?? ''}`;
-    if (bundleInstallPromise && bundleInstallTarget !== target) {
-      if (!bundleRestartFailed) {
-        return Promise.reject(
-          new OneKeyLocalError('BUNDLE_INSTALL_TARGET_CONFLICT'),
-        );
-      }
-      // Only replace an installed target after restart has failed.
-      bundleInstallPromise = undefined;
-    }
+    const request = Machine.rules.InstallRequest({
+      pending: !!bundleInstallPromise,
+      same: bundleInstallTarget === target,
+      failed: bundleRestartFailed,
+    });
+    if (request === 'Conflict')
+      return Promise.reject(
+        new OneKeyLocalError('BUNDLE_INSTALL_TARGET_CONFLICT'),
+      );
+    if (request === 'Replace') bundleInstallPromise = undefined;
     bundleRestartFailed = false;
     if (!bundleInstallPromise) {
       bundleInstallTarget = target;
