@@ -10,6 +10,7 @@ import { Menu, ShareMenu, app, shell, systemPreferences } from 'electron';
 import logger from 'electron-log/main';
 import si from 'systeminformation';
 
+import { isDesktopFirstLaunch } from '@onekeyhq/desktop/app/libs/firstLaunch';
 import * as store from '@onekeyhq/desktop/app/libs/store';
 import type { IMacBundleInfo } from '@onekeyhq/desktop/app/libs/utils';
 import {
@@ -582,6 +583,10 @@ fi
     return (
       globalThis.$desktopMainAppFunctions?.getAppName?.() || 'OneKey Wallet'
     );
+  }
+
+  async isFirstLaunch(): Promise<boolean> {
+    return isDesktopFirstLaunch();
   }
 
   async disableShortcuts(params: {

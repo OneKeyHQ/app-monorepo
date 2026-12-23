@@ -4,7 +4,10 @@ import type { ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import {
+  opensSupportInPanel,
+  showIntercom,
+} from '@onekeyhq/kit/src/views/Intercom/client';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import {
@@ -34,6 +37,7 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
+  opensSupportInPanel: jest.fn(() => false),
   showIntercom: jest.fn(async () => {}),
 }));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
@@ -68,6 +72,14 @@ describe.each([
     expect(showIntercom).not.toHaveBeenCalled();
     await act(async () => finishClose());
     expect(showIntercom).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays open beside the support panel', () => {
+    jest.mocked(opensSupportInPanel).mockReturnValueOnce(true);
+    render(<Content />);
+    fireEvent.click(screen.getByTestId('hardware-ui-contact-us-btn'));
+    expect(showIntercom).toHaveBeenCalledTimes(1);
+    expect(mockClose).not.toHaveBeenCalled();
   });
 
   it('keeps external troubleshooting in the existing dialog', () => {

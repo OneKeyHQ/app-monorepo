@@ -8,6 +8,7 @@ import type { IDialogContainerProps } from '@onekeyhq/components';
 import { Dialog } from '@onekeyhq/components';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 
+import { BESIDE_PANEL_STYLES } from '../../Intercom/components/supportPanelLayout';
 import { markPendingContactSupportHandoff } from '../hooks/useForceUpdateContactSupport';
 
 import { showFeaturedChangelogDialog } from './showFeaturedChangelogDialog';
@@ -24,6 +25,7 @@ const mockWaitForHandoff = jest.fn(
     }),
 );
 let mockNative = false;
+let mockPanel = false;
 let mockContainerProps: IDialogContainerProps;
 const mockUpdateInfo = {
   latestVersion: '99.0.0',
@@ -103,6 +105,9 @@ jest.mock('../../../hooks/useAppNavigation', () => ({
 jest.mock('../../../routes/config/deeplink', () => ({
   handleDeepLinkUrl: jest.fn(),
 }));
+jest.mock('../../Intercom/client', () => ({
+  opensSupportInPanel: () => mockPanel,
+}));
 jest.mock('../components/FeaturedCarousel', () => ({
   FeaturedCarousel: () => null,
 }));
@@ -180,3 +185,29 @@ describe.each([false, true])(
     });
   },
 );
+
+it('stays locked and open beside the support panel', async () => {
+  jest.clearAllMocks();
+  mockNative = false;
+  mockPanel = true;
+  jest.mocked(Dialog.show).mockReturnValue({
+    close: mockClose,
+    isExist: () => true,
+    getForm: () => undefined,
+  });
+  showFeaturedChangelogDialog({ isPreInstall: true });
+  const props = jest.mocked(Dialog.show).mock.calls[0][0];
+  render(<>{props.dialogContainer?.({ ref: { current: null } })}</>);
+  fireEvent.click(screen.getByRole('button', { name: 'Contact support' }));
+  expect(mockOpenSupport).toHaveBeenCalledTimes(1);
+  // The dialog itself keeps the update mandatory: it does not close, so no
+  // other page has to take over the lock.
+  expect(mockClose).not.toHaveBeenCalled();
+  expect(markPendingContactSupportHandoff).not.toHaveBeenCalled();
+  expect(mockPushModal).not.toHaveBeenCalled();
+  expect(mockContainerProps.disableSystemClose).toBe(true);
+  expect(await props.onBeforeClose?.()).toBe(false);
+  // The panel makes room for the card, so the update button stays free.
+  const { className = '' } = mockContainerProps.floatingPanelProps ?? {};
+  expect(BESIDE_PANEL_STYLES).toContain(`.${className} { translate: `);
+});

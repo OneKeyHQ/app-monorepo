@@ -1,0 +1,85 @@
+diff --git a/build/commandUtils/new/commands.js b/build/commandUtils/new/commands.js
+index 1e7fcaac23a5ff9dc88d8a4593d2677fda0e949e..29ed875835341603818caf3df04f182ae54b6541 100644
+--- a/build/commandUtils/new/commands.js
++++ b/build/commandUtils/new/commands.js
+@@ -10,7 +10,6 @@ const chalk_1 = tslib_1.__importDefault(require("chalk"));
+ const fast_glob_1 = tslib_1.__importDefault(require("fast-glob"));
+ const fs_extra_1 = tslib_1.__importDefault(require("fs-extra"));
+ const path_1 = tslib_1.__importDefault(require("path"));
+-const promises_1 = require("stream/promises");
+ const tar_1 = require("tar");
+ const utils_1 = require("./utils");
+ const fetch_1 = tslib_1.__importDefault(require("../../fetch"));
+@@ -38,7 +37,8 @@ async function downloadTemplateAsync(targetProjectDir, template) {
+         }
+         await fs_extra_1.default.mkdirp(targetProjectDir);
+         const tarballResponse = await (0, fetch_1.default)(template.tarballUrl);
+-        await (0, promises_1.pipeline)(tarballResponse.body, (0, tar_1.extract)({ cwd: targetProjectDir, strip: 1 }));
++        // OneKey patch: tar 8 extracts from an input stream and returns a promise.
++        await (0, tar_1.extract)({ input: tarballResponse.body, cwd: targetProjectDir, strip: 1 });
+         await restoreTemplateDotfilesAsync(targetProjectDir);
+         spinner.succeed(`Downloaded ${chalk_1.default.bold(`${exports.TEMPLATE_PACKAGE_NAME}@${template.version}`)} to ${(0, utils_1.printDirectory)(targetProjectDir)}`);
+     }
+diff --git a/build/commands/upload.js b/build/commands/upload.js
+index e25ef71b5d1a1e6dcece4bb40042e80c94ceab29..7695df433f6162ee3527c1f9474bc90cd3e78ff1 100644
+--- a/build/commands/upload.js
++++ b/build/commands/upload.js
+@@ -305,51 +305,24 @@ async function extractAppMetadataAsync(buildPath, platform) {
+     else {
+         // Use tar to list files in the archive
+         try {
+-            let fingerprintHashPromise;
+-            let infoPlistPromise;
++            let infoPlistBuffer;
+             await tar.list({
+                 file: buildPath,
+-                // eslint-disable-next-line async-protect/async-suffix
+-                onentry: entry => {
++                // OneKey patch: tar 8 entries expose promise-based content readers.
++                onEntry: async entry => {
+                     if (entry.path.endsWith(devMenuBundlePath)) {
+                         developmentClient = true;
+                     }
+                     if (entry.path.endsWith(fingerprintFilePath)) {
+-                        fingerprintHashPromise = new Promise(async (resolve, reject) => {
+-                            try {
+-                                let content = '';
+-                                for await (const chunk of entry) {
+-                                    content += chunk.toString('utf8');
+-                                }
+-                                resolve(content);
+-                            }
+-                            catch (error) {
+-                                reject(error);
+-                            }
+-                        });
++                        fingerprintHash = await entry.text();
+                     }
+                     if (entry.path.endsWith('Info.plist')) {
+-                        infoPlistPromise = new Promise(async (resolve, reject) => {
+-                            try {
+-                                const chunks = [];
+-                                for await (const chunk of entry) {
+-                                    chunks.push(chunk);
+-                                }
+-                                const content = Buffer.concat(chunks);
+-                                resolve(content);
+-                            }
+-                            catch (error) {
+-                                reject(error);
+-                            }
+-                        });
++                        infoPlistBuffer = Buffer.from(await entry.arrayBuffer());
+                     }
+                 },
+             });
+-            if (fingerprintHashPromise !== undefined) {
+-                fingerprintHash = await fingerprintHashPromise;
+-            }
+-            if (infoPlistPromise !== undefined) {
+-                const infoPlist = (0, plist_1.parseBinaryPlistBuffer)(await infoPlistPromise);
++            if (infoPlistBuffer !== undefined) {
++                const infoPlist = (0, plist_1.parseBinaryPlistBuffer)(infoPlistBuffer);
+                 ({ simulator, appIdentifier, appName } = getInfoPlistMetadata(infoPlist));
+             }
+         }

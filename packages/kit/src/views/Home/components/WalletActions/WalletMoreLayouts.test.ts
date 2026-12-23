@@ -1,7 +1,6 @@
 import {
-  resolveWalletMoreGridRows,
   resolveWalletMoreGridSections,
-  resolveWalletMoreRowWidths,
+  resolveWalletMoreTileWidth,
 } from './WalletMoreLayouts';
 
 describe('resolveWalletMoreGridSections', () => {
@@ -29,38 +28,22 @@ describe('resolveWalletMoreGridSections', () => {
   });
 });
 
-describe('resolveWalletMoreGridRows', () => {
-  it('fills every row and never leaves a lone tile under a full row', () => {
-    expect(resolveWalletMoreGridRows(0)).toEqual([]);
-    expect(resolveWalletMoreGridRows(1)).toEqual([1]);
-    expect(resolveWalletMoreGridRows(4)).toEqual([2, 2]);
-    expect(resolveWalletMoreGridRows(5)).toEqual([3, 2]);
-    expect(resolveWalletMoreGridRows(7)).toEqual([3, 2, 2]);
-    expect(resolveWalletMoreGridRows(9)).toEqual([3, 3, 3]);
-    for (let count = 2; count <= 16; count += 1) {
-      const rows = resolveWalletMoreGridRows(count);
-      expect(rows.reduce((sum, n) => sum + n, 0)).toBe(count);
-      expect(rows.every((n) => n === 2 || n === 3)).toBe(true);
-    }
-  });
-});
-
-describe('resolveWalletMoreRowWidths', () => {
-  it('ends rows of two and three on the same right edge', () => {
-    // iPhone SE: 319pt for three tiles at 2x does not divide evenly.
-    expect(resolveWalletMoreRowWidths(335, 3, 2)).toEqual([106.5, 106.5, 106]);
-    expect(resolveWalletMoreRowWidths(335, 2, 2)).toEqual([163.5, 163.5]);
+describe('resolveWalletMoreTileWidth', () => {
+  it('fits two tiles and their gap in whole device pixels', () => {
+    expect(resolveWalletMoreTileWidth(362, 3)).toBe(175);
+    // iPhone SE: 323pt at 2x does not divide evenly.
+    expect(resolveWalletMoreTileWidth(335, 2)).toBe(161.5);
     for (const [width, ratio] of [
       [335, 2],
-      [362, 3],
       [353, 3],
       [371.428_57, 2.625],
+      [500, 2],
     ]) {
-      for (const columns of [1, 2, 3]) {
-        const widths = resolveWalletMoreRowWidths(width, columns, ratio);
-        const right = widths.reduce((sum, w) => sum + w, 0) + 8 * (columns - 1);
-        expect(Math.abs(right - width)).toBeLessThanOrEqual(0.5 / ratio);
-      }
+      const tile = resolveWalletMoreTileWidth(width, ratio);
+      expect(Number.isInteger(Math.round(tile * ratio * 1e6) / 1e6)).toBe(true);
+      const slack = width - (tile * 2 + 12);
+      expect(slack).toBeGreaterThanOrEqual(-1e-6);
+      expect(slack).toBeLessThan(2 / ratio);
     }
   });
 });

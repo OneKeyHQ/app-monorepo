@@ -1,8 +1,5 @@
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import {
-  HYPERLIQUID_AGENT_TTL_DEFAULT,
-  HYPERLIQUID_REFERRAL_CODE,
-} from '@onekeyhq/shared/src/consts/perp';
+import { HYPERLIQUID_AGENT_TTL_DEFAULT } from '@onekeyhq/shared/src/consts/perp';
 import {
   PERPS_ACCOUNT_DISPLAY_CACHE_MAX_ENTRIES,
   PERPS_ACCOUNT_DISPLAY_CACHE_UNCHANGED_REFRESH_MS,
@@ -171,7 +168,10 @@ export interface ISimpleDbPerpData {
   tradingUniversesUpdatedAt?: number;
   marginTablesMapList?: Array<IMarginTablesMap | undefined>;
   agentTTL?: number; // in milliseconds
+  // Legacy and never read: older builds also stored invite link codes here,
+  // which cannot be told apart from server codes.
   referralCode?: string;
+  serverReferralCode?: string; // from the server config, see updatePerpConfig
   configVersion?: string;
   tradingviewDisplayPriceScale?: Record<string, number>; // decimal places for price display in tradingview chart
   hyperliquidTermsAccepted?: boolean; // Legacy, migrated to perpsUserConfigPersistAtom.
@@ -367,7 +367,6 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
       tradingUniverse: [],
     };
     result.agentTTL = result.agentTTL ?? HYPERLIQUID_AGENT_TTL_DEFAULT;
-    result.referralCode = result.referralCode ?? HYPERLIQUID_REFERRAL_CODE;
     result.hyperliquidCustomSettings = result.hyperliquidCustomSettings ?? {
       skipOrderConfirm: false,
     };

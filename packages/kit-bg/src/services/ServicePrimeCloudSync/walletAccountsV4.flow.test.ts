@@ -1,7 +1,11 @@
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { ICloudSyncCredential } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
+
+import simpleDb from '../../dbs/simple/simpleDb';
+import { primeCloudSyncPersistAtom } from '../../states/jotai/atoms/prime';
 
 import { CloudSyncFlowManagerAccount } from './CloudSyncFlowManager/CloudSyncFlowManagerAccount';
 import cloudSyncItemBuilder from './cloudSyncItemBuilder';
@@ -14,6 +18,7 @@ import {
 import { isPreparedAccountDeletion } from './publicAccountSnapshotWriteGuard';
 import ServicePrimeCloudSync from './ServicePrimeCloudSync';
 import {
+  WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
   buildWalletAccountsV4AccountKeyFromAccount,
   buildWalletAccountsV4Record,
   coalesceWalletAccountsV4Items,
@@ -786,5 +791,395 @@ describe('wallet-accounts-v4 integration', () => {
       fakeService.syncManagers.account.isEligibleWalletForV4Sync,
     ).toHaveBeenCalledTimes(1);
     expect(cleanupSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears needsUpdate issues for removed unowned legacy/v4 items and already-orphaned IDs while preserving live pool issues', async () => {
+    const pwdHash = TEST_CREDENTIAL.keylessCredential?.pwdHash ?? '';
+    const unownedStaleRow = {
+      id: 'unowned-v4-downloaded-by-6-8',
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: '',
+      data: 'cipher-unowned',
+      rawData: '',
+      dataTime: 1000,
+      pwdHash,
+      serverUploaded: true,
+      localSceneUpdated: false,
+      isDeleted: false,
+    } as unknown as IDBCloudSyncItem;
+    const liveOwnedRow = {
+      id: 'live-owned-account-key',
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: 'Account >> public-account:wallet-accounts-v4:hd:abc',
+      data: 'cipher-live',
+      rawData: '',
+      dataTime: 2000,
+      pwdHash,
+      serverUploaded: true,
+      localSceneUpdated: false,
+      isDeleted: false,
+    } as unknown as IDBCloudSyncItem;
+
+    const foreignHandoffRow = {
+      id: 'foreign-handoff-pending-account',
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: '',
+      data: 'cipher-foreign',
+      rawData: '',
+      dataTime: 1500,
+      pwdHash: 'other-space-pwd-hash',
+      serverUploaded: true,
+      localSceneUpdated: false,
+      isDeleted: false,
+    } as unknown as IDBCloudSyncItem;
+    const appliedLocalV4Row = {
+      id: 'applied-local-v4-key',
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: `${WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX}hd:local-applied`,
+      data: 'cipher-local-v4',
+      rawData: '',
+      dataTime: 2500,
+      pwdHash,
+      serverUploaded: false,
+      localSceneUpdated: true,
+      isDeleted: false,
+    } as unknown as IDBCloudSyncItem;
+    const atomSpy = jest
+      .spyOn(primeCloudSyncPersistAtom, 'get')
+      .mockResolvedValue({
+        publicAccountSnapshotStatus: {
+          needsUpdate: 3,
+          pending: 2,
+          conflicts: 0,
+          rejected: 0,
+          added: 0,
+          unchanged: 0,
+        },
+      } as never);
+    const getIssuesSpy = jest
+      .spyOn(simpleDb, 'cloudSyncAccountIssues', 'get')
+      .mockReturnValue({
+        getRawData: jest.fn(async () => ({
+          spaceId: pwdHash,
+          issues: {
+            [unownedStaleRow.id]: 'needsUpdate',
+            'already-removed-orphan-id': 'needsUpdate',
+            [appliedLocalV4Row.id]: 'needsUpdate',
+            [liveOwnedRow.id]: 'pending',
+            [foreignHandoffRow.id]: 'pending',
+          },
+        })),
+      } as unknown as typeof simpleDb.cloudSyncAccountIssues);
+    const removeCloudSyncPoolItems = jest.fn(
+      async ({
+        keys,
+        receipt,
+      }: {
+        keys: string[];
+        receipt?: { onCommitted: (committedKeys: string[]) => void };
+      }) => {
+        receipt?.onCommitted(keys);
+      },
+    );
+    const publishPublicAccountSnapshotStatus = jest.fn(
+      async (_params: {
+        syncCredential: ICloudSyncCredential;
+        updates: { id: string; issue?: string }[];
+      }) => true,
+    );
+    const fakeService = {
+      backgroundApi: {
+        localDb: {
+          removeCloudSyncPoolItems,
+        },
+      },
+      getAllLocalSyncItems: jest.fn(async () => ({
+        items: [
+          unownedStaleRow,
+          liveOwnedRow,
+          foreignHandoffRow,
+          appliedLocalV4Row,
+        ],
+      })),
+      collectKnownLocalAccountSyncKeys: jest.fn(
+        async () => new Set<string>([liveOwnedRow.id, appliedLocalV4Row.id]),
+      ),
+      publishPublicAccountSnapshotStatus,
+    };
+
+    try {
+      await (
+        ServicePrimeCloudSync.prototype as unknown as {
+          cleanupLegacyScatteredLocalPoolItems: (params: {
+            syncCredential: ICloudSyncCredential;
+            isCurrent: () => boolean;
+          }) => Promise<void>;
+        }
+      ).cleanupLegacyScatteredLocalPoolItems.call(fakeService, {
+        syncCredential: TEST_CREDENTIAL,
+        isCurrent: () => true,
+      });
+
+      expect(removeCloudSyncPoolItems).toHaveBeenCalledWith(
+        expect.objectContaining({
+          keys: [unownedStaleRow.id],
+        }),
+      );
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledTimes(1);
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledWith({
+        syncCredential: TEST_CREDENTIAL,
+        updates: expect.arrayContaining([
+          { id: unownedStaleRow.id },
+          { id: 'already-removed-orphan-id' },
+          { id: appliedLocalV4Row.id },
+        ]),
+      });
+      const updatesArg =
+        publishPublicAccountSnapshotStatus.mock.calls[0]?.[0]?.updates;
+      expect(updatesArg).toHaveLength(3);
+    } finally {
+      atomSpy.mockRestore();
+      getIssuesSpy.mockRestore();
+    }
+  });
+
+  it('retains needsUpdate issue when removeCloudSyncPoolItems resolves without commit receipt and does not abort on publish failure', async () => {
+    const pwdHash = TEST_CREDENTIAL.keylessCredential?.pwdHash ?? '';
+    const unownedStaleRow = {
+      id: 'unowned-failed-remove',
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: '',
+      data: 'cipher-unowned',
+      rawData: '',
+      dataTime: 1000,
+      pwdHash,
+      serverUploaded: true,
+      localSceneUpdated: false,
+      isDeleted: false,
+    } as unknown as IDBCloudSyncItem;
+
+    const atomSpy = jest
+      .spyOn(primeCloudSyncPersistAtom, 'get')
+      .mockResolvedValue({
+        publicAccountSnapshotStatus: {
+          needsUpdate: 2,
+          pending: 0,
+          conflicts: 0,
+          rejected: 0,
+          added: 0,
+          unchanged: 0,
+        },
+      } as never);
+    const getIssuesSpy = jest
+      .spyOn(simpleDb, 'cloudSyncAccountIssues', 'get')
+      .mockReturnValue({
+        getRawData: jest.fn(async () => ({
+          spaceId: pwdHash,
+          issues: {
+            [unownedStaleRow.id]: 'needsUpdate',
+            'orphan-from-previous-run': 'needsUpdate',
+          },
+        })),
+      } as unknown as typeof simpleDb.cloudSyncAccountIssues);
+    // Simulate LocalDbBase.txRemoveCloudSyncPoolItems swallowing DB error and resolving without onCommitted.
+    const removeCloudSyncPoolItems = jest.fn(async () => undefined);
+    const publishPublicAccountSnapshotStatus = jest.fn(
+      async (_params: {
+        syncCredential: ICloudSyncCredential;
+        updates: { id: string; issue?: string }[];
+      }) => {
+        throw new OneKeyLocalError('status write failed');
+      },
+    );
+    const fakeService = {
+      backgroundApi: {
+        localDb: {
+          removeCloudSyncPoolItems,
+        },
+      },
+      getAllLocalSyncItems: jest.fn(async () => ({
+        items: [unownedStaleRow],
+      })),
+      collectKnownLocalAccountSyncKeys: jest.fn(async () => new Set<string>()),
+      publishPublicAccountSnapshotStatus,
+    };
+
+    const cleanupLogSpy = jest
+      .spyOn(defaultLogger.cloudSync.reconciliation, 'legacyCleanup')
+      .mockImplementation(() => ({}) as never);
+    try {
+      await (
+        ServicePrimeCloudSync.prototype as unknown as {
+          cleanupLegacyScatteredLocalPoolItems: (params: {
+            syncCredential: ICloudSyncCredential;
+            isCurrent: () => boolean;
+          }) => Promise<void>;
+        }
+      ).cleanupLegacyScatteredLocalPoolItems.call(fakeService, {
+        syncCredential: TEST_CREDENTIAL,
+        isCurrent: () => true,
+      });
+
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledTimes(1);
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledWith({
+        syncCredential: TEST_CREDENTIAL,
+        updates: [{ id: 'orphan-from-previous-run' }],
+      });
+      expect(cleanupLogSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          removeFailed: true,
+          prunedCount: 0,
+          prunedNeedsUpdate: 0,
+          remainingNeedsUpdate: 2,
+        }),
+      );
+    } finally {
+      cleanupLogSpy.mockRestore();
+      atomSpy.mockRestore();
+      getIssuesSpy.mockRestore();
+    }
+  });
+
+  it('re-reads the pool under withWriteLock so concurrently pushed accounts keep their issues', async () => {
+    const pwdHash = TEST_CREDENTIAL.keylessCredential?.pwdHash ?? '';
+    const pushedRow = {
+      id: 'concurrently-pushed-account',
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: '',
+      data: 'cipher-pushed',
+      rawData: '',
+      dataTime: 3000,
+      pwdHash,
+      serverUploaded: true,
+      localSceneUpdated: false,
+      isDeleted: false,
+    } as unknown as IDBCloudSyncItem;
+    const atomSpy = jest
+      .spyOn(primeCloudSyncPersistAtom, 'get')
+      .mockResolvedValue({
+        publicAccountSnapshotStatus: {
+          needsUpdate: 1,
+          pending: 0,
+          conflicts: 0,
+          rejected: 0,
+          added: 0,
+          unchanged: 0,
+        },
+      } as never);
+    const getIssuesSpy = jest
+      .spyOn(simpleDb, 'cloudSyncAccountIssues', 'get')
+      .mockReturnValue({
+        getRawData: jest.fn(async () => ({
+          spaceId: pwdHash,
+          issues: {
+            [pushedRow.id]: 'needsUpdate',
+          },
+        })),
+      } as unknown as typeof simpleDb.cloudSyncAccountIssues);
+    const publishPublicAccountSnapshotStatus = jest.fn(
+      async (_params: {
+        syncCredential: ICloudSyncCredential;
+        updates: { id: string; issue?: string }[];
+      }) => true,
+    );
+    const getAllLocalSyncItems = jest
+      .fn()
+      .mockResolvedValueOnce({ items: [] })
+      .mockResolvedValueOnce({ items: [pushedRow] });
+    const withWriteLock = jest.fn(async (fn: () => Promise<unknown>) => fn());
+    const fakeService = {
+      backgroundApi: {
+        localDb: {
+          removeCloudSyncPoolItems: jest.fn(async () => undefined),
+        },
+      },
+      getAllLocalSyncItems,
+      collectKnownLocalAccountSyncKeys: jest.fn(async () => undefined),
+      publishPublicAccountSnapshotStatus,
+    };
+
+    try {
+      await (
+        ServicePrimeCloudSync.prototype as unknown as {
+          cleanupLegacyScatteredLocalPoolItems: (params: {
+            syncCredential: ICloudSyncCredential;
+            isCurrent: () => boolean;
+            withWriteLock?: <T>(fn: () => Promise<T>) => Promise<T>;
+          }) => Promise<void>;
+        }
+      ).cleanupLegacyScatteredLocalPoolItems.call(fakeService, {
+        syncCredential: TEST_CREDENTIAL,
+        isCurrent: () => true,
+        withWriteLock: withWriteLock as unknown as <T>(
+          fn: () => Promise<T>,
+        ) => Promise<T>,
+      });
+
+      expect(withWriteLock).toHaveBeenCalledTimes(1);
+      expect(getAllLocalSyncItems).toHaveBeenCalledTimes(2);
+      expect(publishPublicAccountSnapshotStatus).not.toHaveBeenCalled();
+    } finally {
+      atomSpy.mockRestore();
+      getIssuesSpy.mockRestore();
+    }
+  });
+
+  it('resyncs stale atom needsUpdate status when simpleDb issues are empty or from another space', async () => {
+    const atomSpy = jest
+      .spyOn(primeCloudSyncPersistAtom, 'get')
+      .mockResolvedValue({
+        publicAccountSnapshotStatus: {
+          needsUpdate: 1,
+          pending: 0,
+          conflicts: 0,
+          rejected: 0,
+          added: 0,
+          unchanged: 0,
+        },
+      } as never);
+    const getIssuesSpy = jest
+      .spyOn(simpleDb, 'cloudSyncAccountIssues', 'get')
+      .mockReturnValue({
+        getRawData: jest.fn(async () => null),
+      } as unknown as typeof simpleDb.cloudSyncAccountIssues);
+    const publishPublicAccountSnapshotStatus = jest.fn(
+      async (_params: {
+        syncCredential: ICloudSyncCredential;
+        updates: { id: string; issue?: string }[];
+      }) => true,
+    );
+    const fakeService = {
+      backgroundApi: {
+        localDb: {
+          removeCloudSyncPoolItems: jest.fn(async () => undefined),
+        },
+      },
+      getAllLocalSyncItems: jest.fn(async () => ({ items: [] })),
+      collectKnownLocalAccountSyncKeys: jest.fn(async () => undefined),
+      publishPublicAccountSnapshotStatus,
+    };
+
+    try {
+      await (
+        ServicePrimeCloudSync.prototype as unknown as {
+          cleanupLegacyScatteredLocalPoolItems: (params: {
+            syncCredential: ICloudSyncCredential;
+            isCurrent: () => boolean;
+          }) => Promise<void>;
+        }
+      ).cleanupLegacyScatteredLocalPoolItems.call(fakeService, {
+        syncCredential: TEST_CREDENTIAL,
+        isCurrent: () => true,
+      });
+
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledTimes(1);
+      expect(publishPublicAccountSnapshotStatus).toHaveBeenCalledWith({
+        syncCredential: TEST_CREDENTIAL,
+        updates: [],
+      });
+    } finally {
+      atomSpy.mockRestore();
+      getIssuesSpy.mockRestore();
+    }
   });
 });

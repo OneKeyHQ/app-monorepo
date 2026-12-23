@@ -5,7 +5,6 @@ import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tra
 import {
   TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH,
   TRADING_VIEW_NATIVE_CHART_DOWN_COLOR,
-  TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
   TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
   TRADING_VIEW_NATIVE_CHART_UP_COLOR,
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LINE_DASH_GAP,
@@ -20,6 +19,7 @@ import {
   formatTradingViewNativeCrosshairTime,
   formatTradingViewNativeDataPanelTime,
   getTradingViewNativeChartWidth,
+  getTradingViewNativePriceAtY,
   getTradingViewNativePriceY,
 } from './chartLayout';
 import {
@@ -831,16 +831,20 @@ describe('TradingViewNative shared chart scene', () => {
       ).toBe(dock.priceAxisWidth);
     });
 
+    it('leaves the plot beside a rail on the left as it is without a map', () => {
+      const rail = buildWithMap({ layout: 'rail', side: 'left' });
+      expect(rail.stripCommands).not.toHaveLength(0);
+      const { commands } = buildWithMap({ groups: [] });
+      expect(commands).toEqual(expect.arrayContaining(rail.commands));
+    });
+
+    it('draws the narrower candles beside a rail at the smallest zoom', () => {
+      const viewport = { offset: 0, zoomScale: 0.18 };
+      const scene = buildWithMap({}, null, undefined, undefined, viewport);
+      expect(scene.viewport).toEqual(viewport);
+    });
+
     it('keeps presses off what a rail covers', () => {
-      const left = buildWithMap({ layout: 'rail', side: 'left' });
-      expect(left.overlayRects).toEqual([
-        {
-          height: left.layout?.priceChartHeight,
-          width: 64,
-          x: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
-          y: TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
-        },
-      ]);
       // On the right it stands in the room the price axis grew by.
       const right = buildWithMap({ layout: 'rail' });
       expect(right.overlayRects).toEqual([
@@ -855,7 +859,7 @@ describe('TradingViewNative shared chart scene', () => {
       expect(buildWithMap().overlayRects).toEqual([]);
     });
 
-    it('starts the highest and the lowest price beside a rail over their candles', () => {
+    it('starts the highest and the lowest price at their candles beside a rail', () => {
       // Panned until the candles with them are 19.5 and 13.5 from the left.
       const labelOf = (text: string, side?: 'left') => {
         const { commands } = buildWithMap(
@@ -874,11 +878,8 @@ describe('TradingViewNative shared chart scene', () => {
         return commands.slice(index - 1, index + 1);
       };
       expect(labelOf('105.00')).toMatchObject([{ x2: 27.5 }, { x: 30.5 }]);
-      // The rail covers the plot up to 64; a line still starts at its candle.
-      const beside = [{ x2: 72 }, { x: 75 }];
-      expect(labelOf('105.00', 'left')).toMatchObject(beside);
-      expect(labelOf('97.00', 'left')).toMatchObject(beside);
-      expect(labelOf('97.00', 'left')[0]).toMatchObject({ x1: 13.5 });
+      expect(labelOf('105.00', 'left')).toEqual(labelOf('105.00'));
+      expect(labelOf('97.00', 'left')).toEqual(labelOf('97.00'));
     });
 
     // OK-70080, OK-70083: a total docked on the left was drawn under both.
@@ -938,6 +939,74 @@ describe('TradingViewNative shared chart scene', () => {
         expectTop(82 + 3, 'left', 2);
       },
     );
+
+    // OK-70094: the label of the what-if line covered the total at its height.
+    it.each([
+      ['what-if line or an order', 'order'],
+      ['position', undefined],
+    ] as const)('moves a total off the label of a %s', (_, variant) => {
+      const total = { notionalUsd: 1000 };
+      const buckets = [
+        { ...total, side: 'long' as const, priceLow: 98, priceHigh: 99 },
+        { ...total, side: 'short' as const, priceLow: 102, priceHigh: 103 },
+      ];
+      const build = (lineY?: number) => {
+        const { layout } = buildWithMap();
+        const price =
+          lineY && getTradingViewNativePriceAtY({ ...layout!, y: lineY });
+        const label = { backgroundColor: '#fff', color: '#111', offset: 10 };
+        const { commands, referenceLineHitRegions } = buildWithMap(
+          {
+            cumulative: { longLabel: 'L', shortLabel: 'S', style: 'area' },
+            groups: [{ buckets }],
+            guideColor: '#111',
+            side: 'left',
+          },
+          undefined,
+          undefined,
+          101,
+          undefined,
+          price
+            ? [
+                {
+                  id: 'line',
+                  type: 'referenceLine',
+                  props: {
+                    anchor: { type: 'price', price },
+                    color: '#111',
+                    interactive: false,
+                    label: { ...label, variant },
+                    style: 'dashed',
+                    title: 'Line',
+                  },
+                },
+              ]
+            : [],
+        );
+        const [short, long] = ['S $1K', 'L $1K'].map((text) =>
+          commands.flatMap((command) =>
+            command.kind === 'text' && command.text === text
+              ? [command.y - 11]
+              : [],
+          ),
+        );
+        return {
+          label: referenceLineHitRegions?.find(({ isLine }) => !isLine)?.rect,
+          long: long[0],
+          short: short[0],
+        };
+      };
+      const rest = build();
+      // The line stands in the middle of the total, 15 high.
+      const onShort = build(rest.short + 7.5);
+      const onLong = build(rest.long + 7.5);
+      const { height } = onShort.label!;
+      expect(onShort.short).toBeCloseTo(onShort.label!.y + height + 3);
+      expect(onLong.long).toBeCloseTo(onLong.label!.y - 15 - 3);
+      // The other total, and both of them beside a line elsewhere, stay.
+      expect([onShort.long, onLong.short]).toEqual([rest.long, rest.short]);
+      expect(build(120)).toMatchObject({ long: rest.long, short: rest.short });
+    });
 
     it('follows the pointer given for it, over the crosshair', () => {
       const { layout } = buildWithMap();

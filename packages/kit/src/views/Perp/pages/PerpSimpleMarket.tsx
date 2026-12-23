@@ -82,7 +82,10 @@ import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
-import { PerpSimplePairContext } from '../PerpTabLayout/perpTabLayoutState';
+import {
+  PerpSimplePairContext,
+  exitPerpPairModal,
+} from '../PerpTabLayout/perpTabLayoutState';
 import { getSimpleChartDisplayPerformance } from '../utils/simpleChart';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 import { getFundingRateTextColor } from '../utils/styleUtils';
@@ -170,16 +173,16 @@ function SimpleMarketPositionStatus({
 
   return (
     <XStack testID="perps-simple-position-status" alignItems="center" gap="$2">
-      <SizableText
-        size="$bodyMd"
-        color="$textSubdued"
-        numberOfLines={1}
-        flexShrink={0}
-      >
-        {intl.formatMessage({ id: ETranslations.label_position })}
-      </SizableText>
-      <XStack alignItems="center" gap="$1" flexShrink={1} minWidth={0}>
-        <SimpleSideLabel positionSize={position.szi} />
+      <XStack alignItems="center" gap="$1.5" flexShrink={1} minWidth={0}>
+        <SizableText
+          size="$bodyMd"
+          color="$textSubdued"
+          numberOfLines={1}
+          flexShrink={0}
+        >
+          {intl.formatMessage({ id: ETranslations.label_position })}
+        </SizableText>
+        <SimpleSideLabel positionSize={position.szi} badge />
         <SizableText
           size="$bodyMdMedium"
           fontVariant={['tabular-nums']}
@@ -889,7 +892,11 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
       ),
     [closePair, isBesideList],
   );
-  const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
+  const { popStack, popToTop } = navigation;
+  const exitSimpleMode = useCallback(
+    () => (isModal ? exitPerpPairModal(popStack) : popToTop()),
+    [isModal, popStack, popToTop],
+  );
   useEffect(() => {
     if (!focused || isSimpleMode) return;
     if (!simpleAvailable) {

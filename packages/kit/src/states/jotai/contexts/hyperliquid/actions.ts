@@ -54,6 +54,7 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getCurrentVisibilityState } from '@onekeyhq/shared/src/utils/appVisibility';
 import { memoFn } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
@@ -4323,11 +4324,17 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     ): Promise<void> => {
       return withToast({
         asyncFn: async () => {
-          await setAbstractionWithUserWalletTimeout({
-            userAccountId: params.userAccountId,
-            userAddress: params.userAddress,
-            abstraction: params.abstraction,
-          });
+          // External signatures expire in the background before submission.
+          // A shorter UI deadline would allow a retry while signing is still active.
+          if (
+            accountUtils.isExternalAccount({ accountId: params.userAccountId })
+          ) {
+            await backgroundApiProxy.serviceHyperliquidExchange.setAbstractionWithUserWallet(
+              params,
+            );
+          } else {
+            await setAbstractionWithUserWalletTimeout(params);
+          }
           await backgroundApiProxy.serviceHyperliquid.refreshUserAbstractionMode(
             params.userAddress as HL.IHex,
             params.abstraction,
@@ -4763,6 +4770,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         tradingUiMode?: IPerpsTradingUiMode;
         userAccountId: string;
+        userAddress: string;
         amount: string;
         destinationId: IUsdcWithdrawDestinationId;
         expectedRoute?: 'bridge' | 'cctp';
@@ -4774,6 +4782,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           await backgroundApiProxy.serviceHyperliquidExchange.withdraw({
             tradingUiMode: params.tradingUiMode,
             userAccountId: params.userAccountId,
+            userAddress: params.userAddress,
             amount: params.amount,
             destinationId: params.destinationId,
             expectedRoute: params.expectedRoute,

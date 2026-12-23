@@ -19,14 +19,16 @@ import {
   Keyboard,
   ScrollView,
   SizableText,
-  Stack,
   XStack,
   YStack,
   useMedia,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useSwapActions } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import {
+  useSwapActions,
+  useSwapTwapSettledTokenKeysAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
@@ -96,6 +98,7 @@ import {
   logTwapInteraction,
   logTwapOrderAction,
 } from './utils/twapAnalytics';
+import { getTwapTokenKey } from './utils/twapTokenKey';
 
 import type { ISwapRatePanelTab } from '../components/SwapOrderTabsPanel';
 import type { ISwapFormPane } from '../utils/swapTradePaneLayout';
@@ -169,6 +172,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const [rateChartOpen, setRateChartOpen] = useState(false);
+  const mobileHistoryRef = useRef<() => void>(null);
   const [desktopTab, setDesktopTab] = useState<ISwapRatePanelTab>('rate');
 
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
@@ -279,6 +283,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           analyticsSource: platformEnv.isNative ? 'native' : 'desktop',
           storeName,
           onTradeAgain: handleApplyTradeAgain,
+          onViewHistory: () => {
+            setDesktopTab('history');
+            mobileHistoryRef.current?.();
+          },
         },
       });
     },
@@ -422,8 +430,13 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     <SwapThirdPartyNotice />
   ) : null;
 
+  const [settledTokenKeys] = useSwapTwapSettledTokenKeysAtom();
   const rateChartProps = {
     visitId: visit?.visitId,
+    initialProtectionPending: protectionQuotePending && !displayQuote,
+    tokenDetailsPending:
+      settledTokenKeys.from !== getTwapTokenKey(fromToken) ||
+      settledTokenKeys.to !== getTwapTokenKey(toToken),
     fromToken,
     toToken,
     protection: protectionInput.protection,
@@ -620,21 +633,16 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             <SwapTwoPaneSide pane={pane} pt={pane.topInset ? '$1' : '$0'}>
               {isBesidePane ? (
                 <YStack gap="$3" flex={1}>
-                  <XStack alignItems="center">
-                    <Stack
-                      testID="swap-twap-ipad-rate-title"
-                      px="$2.5"
-                      py="$1"
-                      borderRadius="$3"
-                      bg="$bgStrong"
-                    >
-                      <SizableText size="$bodyLgMedium" color="$text">
-                        {intl.formatMessage({
-                          id: ETranslations.swap_twap_price_protection__title,
-                        })}
-                      </SizableText>
-                    </Stack>
-                  </XStack>
+                  <SizableText
+                    testID="swap-twap-ipad-rate-title"
+                    size="$bodyLgMedium"
+                    color="$text"
+                    py="$1"
+                  >
+                    {intl.formatMessage({
+                      id: ETranslations.swap_twap_price_protection__title,
+                    })}
+                  </SizableText>
                   {rateChart}
                 </YStack>
               ) : null}
@@ -651,6 +659,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         {platformEnv.isNative && (pane || !hasPositiveAmount) ? (
           <YStack pt="$2">
             <SwapProTabListContainer
+              orderHistoryRef={mobileHistoryRef}
               onTokenPress={pane ? handlePositionPress : onTokenPress}
               supportNetworksList={supportNetworksList}
               supportNetworksReady={supportNetworksReady}
