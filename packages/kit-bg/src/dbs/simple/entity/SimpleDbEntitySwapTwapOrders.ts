@@ -11,6 +11,7 @@ import {
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
+import { withWebEntityLock } from '../base/SimpleDbEntityBase';
 import { createTableStore } from '../tableStore/createTableStore';
 
 import type { ITableStore } from '../tableStore/types';
@@ -142,9 +143,22 @@ export class SimpleDbEntitySwapTwapOrders {
     return row ? fromOrderRow(row) : undefined;
   }
 
+  // IndexedDB reads and writes are separate operations. A different Web tab
+  // may be polling while a signed cancellation is being saved.
+  private write<T>(operation: () => Promise<T>) {
+    return withWebEntityLock('swap_twap_orders_v2', () =>
+      this.mutex.runExclusive(operation),
+    );
+  }
+
   @backgroundMethod()
-  async upsertOrder(order: ISwapTwapLocalOrder): Promise<void> {
-    await this.mutex.runExclusive(async () => {
+  async upsertOrder(
+    order: ISwapTwapLocalOrder,
+    options?: { onlyIfMissing: boolean },
+  ): Promise<void> {
+    await this.write(async () => {
+      if (options?.onlyIfMissing && (await this.store.getById(order.id)))
+        return;
       await this.store.upsertMany([toOrderRow(order)]);
       const total = await this.store.count();
       if (total > swapTwapOrdersMaxSize) {
@@ -179,7 +193,7 @@ export class SimpleDbEntitySwapTwapOrders {
           existing: ISwapTwapLocalOrder,
         ) => Partial<Omit<ISwapTwapLocalOrder, 'id'>> | undefined),
   ): Promise<ISwapTwapLocalOrder | undefined> {
-    return this.mutex.runExclusive(async () => {
+    return this.write(async () => {
       const existingRow = await this.store.getById(id);
       const existing = existingRow ? fromOrderRow(existingRow) : undefined;
       if (!existing) {
@@ -202,14 +216,14 @@ export class SimpleDbEntitySwapTwapOrders {
 
   @backgroundMethod()
   async deleteOrder(id: string): Promise<void> {
-    await this.mutex.runExclusive(async () => {
+    await this.write(async () => {
       await this.store.deleteById(id);
     });
   }
 
   @backgroundMethod()
   async clear(): Promise<void> {
-    await this.mutex.runExclusive(async () => {
+    await this.write(async () => {
       await this.store.clear();
     });
   }
