@@ -856,6 +856,9 @@ export function SwapStockMarketPanel({
           priceScaleFormat="full"
           onPriceUpdate={handleChartPriceUpdate}
           onRangeChange={handleChartRangeChange}
+          {...(priceMode === 'token'
+            ? { onRangeFallback: selectRange }
+            : undefined)}
           range={range}
           session={session}
           tradingHours={tradingHours}

@@ -746,6 +746,9 @@ export function StockChart({
             tradingHours={tradingHours}
             priceMode={priceMode}
             priceScaleFormat="full"
+            {...(priceMode === 'token'
+              ? { onRangeFallback: selectRange }
+              : undefined)}
           />
         ) : (
           <>

@@ -371,16 +371,17 @@ export async function fetchMarketKLineData({
     );
   } catch (error) {
     console.error('Failed to fetch kline data:', error);
+    const fallbackData = await fetchKLineDataFallback({
+      tokenAddress,
+      networkId,
+      interval,
+      timeFrom,
+      timeTo,
+      kLineDataFallback,
+      onFallbackKLineData,
+    });
     return finalizeKLineResponse(
-      await fetchKLineDataFallback({
-        tokenAddress,
-        networkId,
-        interval,
-        timeFrom,
-        timeTo,
-        kLineDataFallback,
-        onFallbackKLineData,
-      }),
+      hasKLinePoints(fallbackData) ? fallbackData : null,
       onPointType,
     );
   }

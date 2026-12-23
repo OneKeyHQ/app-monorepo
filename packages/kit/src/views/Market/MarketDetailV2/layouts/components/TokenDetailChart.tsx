@@ -242,6 +242,7 @@ function TokenDetailChartBase({
             range={range}
             priceMode="token"
             priceScaleFormat="full"
+            onRangeFallback={setRange}
           />
         ) : (
           <>

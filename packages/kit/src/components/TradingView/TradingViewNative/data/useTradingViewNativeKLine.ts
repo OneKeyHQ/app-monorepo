@@ -52,6 +52,7 @@ import {
   TRADING_VIEW_NATIVE_KLINE_INTERVALS,
   TRADING_VIEW_NATIVE_STOCK_KLINE_INTERVALS,
   TRADING_VIEW_NATIVE_TIME_RANGE_MAX_CANDLE_COUNT,
+  getTradingViewNativeEmptyIntervalFallbacks,
   getTradingViewNativeKLineInterval,
 } from './tradingViewNativeIntervals';
 import {
@@ -209,7 +210,7 @@ interface IHistoryState {
   interval: ITradingViewNativeChartInterval;
   lastUpdatedAt?: number;
   seriesKey: string;
-  status: 'idle' | 'loading' | 'ready' | 'error';
+  status: 'idle' | 'loading' | 'ready' | 'empty' | 'error';
 }
 
 interface IRealtimeState {
@@ -1624,6 +1625,9 @@ function getDataState({
   if (!hasPoints && historyState.status === 'loading') {
     return { status: 'loading', lastUpdatedAt };
   }
+  if (!hasPoints && historyState.status === 'empty') {
+    return { status: 'empty', lastUpdatedAt };
+  }
   if (historyState.status === 'error' || realtimeState.status === 'error') {
     return {
       status: hasPoints ? 'stale' : 'error',
@@ -1973,6 +1977,18 @@ export function useTradingViewNativeKLine({
     interval: ITradingViewNativeChartInterval;
     seriesKey: string;
   } | null>(null);
+  // Tracks an automatic initial-load interval fallback so we neither overwrite
+  // the user's persisted interval preference nor carry the fallback to another token.
+  const autoFallbackIntervalRef = useRef<{
+    interval: ITradingViewNativeChartInterval;
+    seriesKey: string;
+  } | null>(null);
+  // Tracks explicit user interval picks so empty manual intervals stay empty
+  // instead of auto-falling back or rolling back to the previous interval.
+  const manualIntervalSelectionRef = useRef<{
+    interval: ITradingViewNativeChartInterval;
+    seriesKey: string;
+  } | null>(null);
   // Set when the next load only refreshes this chart: the user came back to
   // it, or the timer of a chart without a realtime feed ticked.
   const historyRefreshRef = useRef<{
@@ -2187,6 +2203,15 @@ export function useTradingViewNativeKLine({
   }, [activeInterval, intervalStorageNamespace, seriesKey]);
 
   useEffect(() => {
+    const previousAutoFallback = autoFallbackIntervalRef.current;
+    if (previousAutoFallback && previousAutoFallback.seriesKey !== seriesKey) {
+      autoFallbackIntervalRef.current = null;
+      setActiveIntervalState({
+        interval: readTradingViewNativeActiveInterval(intervalStorageNamespace),
+        namespace: intervalStorageNamespace,
+      });
+      return;
+    }
     setActiveIntervalState((currentState) =>
       currentState.namespace === intervalStorageNamespace
         ? currentState
@@ -2195,7 +2220,7 @@ export function useTradingViewNativeKLine({
             namespace: intervalStorageNamespace,
           },
     );
-  }, [intervalStorageNamespace, restoredActiveInterval]);
+  }, [intervalStorageNamespace, restoredActiveInterval, seriesKey]);
 
   useEffect(() => {
     const currentVisibility = getChartVisibilityState(hostDocument);
@@ -2270,32 +2295,41 @@ export function useTradingViewNativeKLine({
     viewportHistoryAbortControllerRef.current = null;
     viewportNavigationAnchorRef.current = null;
     setScopedViewportRequest(null);
-    historyPaginationRef.current.abortController?.abort();
-    historyCoverageRef.current = {
-      gapToleranceIntervals: fixedHyperliquidCandles ? 1 : 2,
-      interval: activeInterval,
-      ranges: [],
-      seriesKey,
-    };
-    visiblePointRangeRef.current = null;
-    const currentChartData = chartDataRef.current;
-    historyPaginationRef.current = {
-      earliestTimestamp:
-        currentChartData?.seriesKey === seriesKey &&
-        currentChartData.interval === activeInterval
-          ? currentChartData.points[0]?.t
-          : undefined,
-      hasMore: true,
-      hasMoreAfter: false,
-      interval: activeInterval,
-      isLoading: false,
-      newerCursorTimestamp:
-        currentChartData?.seriesKey === seriesKey &&
-        currentChartData.interval === activeInterval
-          ? currentChartData.points[currentChartData.points.length - 1]?.t
-          : undefined,
-      seriesKey,
-    };
+    const existingPagination = historyPaginationRef.current;
+    const isPreservedAutoFallbackScope =
+      autoFallbackIntervalRef.current?.seriesKey === seriesKey &&
+      autoFallbackIntervalRef.current.interval === activeInterval &&
+      existingPagination.seriesKey === seriesKey &&
+      existingPagination.interval === activeInterval &&
+      existingPagination.earliestTimestamp !== undefined;
+    if (!isPreservedAutoFallbackScope) {
+      existingPagination.abortController?.abort();
+      historyCoverageRef.current = {
+        gapToleranceIntervals: fixedHyperliquidCandles ? 1 : 2,
+        interval: activeInterval,
+        ranges: [],
+        seriesKey,
+      };
+      visiblePointRangeRef.current = null;
+      const currentChartData = chartDataRef.current;
+      historyPaginationRef.current = {
+        earliestTimestamp:
+          currentChartData?.seriesKey === seriesKey &&
+          currentChartData.interval === activeInterval
+            ? currentChartData.points[0]?.t
+            : undefined,
+        hasMore: true,
+        hasMoreAfter: false,
+        interval: activeInterval,
+        isLoading: false,
+        newerCursorTimestamp:
+          currentChartData?.seriesKey === seriesKey &&
+          currentChartData.interval === activeInterval
+            ? currentChartData.points[currentChartData.points.length - 1]?.t
+            : undefined,
+        seriesKey,
+      };
+    }
 
     return () => {
       const pagination = historyPaginationRef.current;
@@ -2315,11 +2349,20 @@ export function useTradingViewNativeKLine({
     historyState.seriesKey === seriesKey &&
     historyState.interval === activeInterval &&
     historyState.status === 'error';
-  const visibleChartData =
-    currentSeriesChartData?.interval === activeInterval
-      ? currentSeriesChartData
-      : ((hasCurrentHistoryError ? null : recentChartData) ??
-        currentSeriesChartData);
+  const hasCurrentHistoryEmpty =
+    historyState.seriesKey === seriesKey &&
+    historyState.interval === activeInterval &&
+    historyState.status === 'empty';
+  let visibleChartData: IChartData | null;
+  if (hasCurrentHistoryEmpty) {
+    visibleChartData = null;
+  } else if (currentSeriesChartData?.interval === activeInterval) {
+    visibleChartData = currentSeriesChartData;
+  } else {
+    visibleChartData =
+      (hasCurrentHistoryError ? null : recentChartData) ??
+      currentSeriesChartData;
+  }
   const isShowingRecentChartData = Boolean(
     recentChartData && visibleChartData === recentChartData,
   );
@@ -2352,6 +2395,12 @@ export function useTradingViewNativeKLine({
       activeIntervalState.namespace !== intervalStorageNamespace ||
       visibleChartData?.seriesKey !== seriesKey ||
       visibleChartData.interval !== activeInterval
+    ) {
+      return;
+    }
+    if (
+      autoFallbackIntervalRef.current?.seriesKey === seriesKey &&
+      autoFallbackIntervalRef.current.interval === activeInterval
     ) {
       return;
     }
@@ -2390,6 +2439,11 @@ export function useTradingViewNativeKLine({
         viewportHistoryAbortControllerRef.current?.abort();
         viewportHistoryAbortControllerRef.current = null;
         setScopedViewportRequest(null);
+        autoFallbackIntervalRef.current = null;
+        manualIntervalSelectionRef.current = {
+          interval: nextInterval.value,
+          seriesKey,
+        };
         if (options?.skipNextHistoryRequest) {
           skipNextRequestRef.current = {
             interval: nextInterval.value,
@@ -4479,13 +4533,13 @@ export function useTradingViewNativeKLine({
       getTradingViewNativeKLineInterval(activeInterval) ??
       TRADING_VIEW_NATIVE_KLINE_INTERVALS[4];
     const timeTo = Math.floor(Date.now() / 1000);
-    const fullHistoryCandleCount =
+    let fullHistoryCandleCount =
       historyProvider.getHistoryRequestCandleCount(requestedInterval);
     let initialHistoryCandleCount =
       historyProvider.getInitialHistoryRequestCandleCount?.(
         requestedInterval,
       ) ?? fullHistoryCandleCount;
-    const fullHistoryTimeFrom = getHistoryTimeFrom({
+    let fullHistoryTimeFrom = getHistoryTimeFrom({
       candleCount: fullHistoryCandleCount,
       intervalSeconds: requestedInterval.seconds,
       timeTo,
@@ -4572,6 +4626,16 @@ export function useTradingViewNativeKLine({
 
     const fetchHistory = async () => {
       const requestAttemptBudget = createSparseHistoryRequestAttemptBudget();
+      const isManualIntervalSelection =
+        manualIntervalSelectionRef.current?.seriesKey === seriesKey &&
+        manualIntervalSelectionRef.current.interval === requestedInterval.value;
+      const canAutoFallbackInterval =
+        sourceKind === 'market' &&
+        !refreshReason &&
+        !isManualIntervalSelection &&
+        chartDataRef.current?.seriesKey !== seriesKey;
+      let resolvedInterval = requestedInterval;
+      let isExplicitEmptyResponse = false;
       let lastError: unknown;
       let initialData: ITradingViewNativeHistoryResponse | undefined;
       let initialPoints: IMarketTokenKLineDataPoint[] | undefined;
@@ -4622,6 +4686,10 @@ export function useTradingViewNativeKLine({
           }
           const points = normalizeKLinePoints(data.points);
           if (!points.length) {
+            if (sourceKind === 'market' && refreshReason !== 'return') {
+              isExplicitEmptyResponse = true;
+              break;
+            }
             if (sourceKind === 'stock' && !data.points.length) {
               // The stock provider already scanned the empty history windows.
               lastError = new OneKeyLocalError('No candle data is available');
@@ -4650,7 +4718,103 @@ export function useTradingViewNativeKLine({
         }
       }
 
+      if (!initialData && isExplicitEmptyResponse && canAutoFallbackInterval) {
+        const fallbackIntervals = getTradingViewNativeEmptyIntervalFallbacks({
+          interval: requestedInterval.value,
+          intervals: supportedIntervals,
+        });
+        for (const fallbackInterval of fallbackIntervals) {
+          if (
+            isCancelled ||
+            abortController.signal.aborted ||
+            latestRequestIdRef.current !== requestId
+          ) {
+            return;
+          }
+          const fallbackCandleCount =
+            historyProvider.getHistoryRequestCandleCount(fallbackInterval);
+          const fallbackTimeFrom = getHistoryTimeFrom({
+            candleCount: fallbackCandleCount,
+            intervalSeconds: fallbackInterval.seconds,
+            timeTo,
+          });
+          try {
+            consumeHistoryRequestAttempt(requestAttemptBudget);
+            const fallbackData = await historyProvider.fetchHistory({
+              autoHandleError: false,
+              followsLatest: true,
+              interval: fallbackInterval,
+              signal: abortController.signal,
+              timeFrom: fallbackTimeFrom,
+              timeTo,
+              waitOutRateLimit: 'untilAborted',
+            });
+            if (
+              isCancelled ||
+              abortController.signal.aborted ||
+              latestRequestIdRef.current !== requestId
+            ) {
+              return;
+            }
+            const fallbackPoints = fallbackData
+              ? normalizeKLinePoints(fallbackData.points)
+              : [];
+            if (fallbackData && fallbackPoints.length > 0) {
+              initialData = fallbackData;
+              initialPoints = fallbackPoints;
+              resolvedInterval = fallbackInterval;
+              initialHistoryCandleCount = fallbackCandleCount;
+              fullHistoryCandleCount = fallbackCandleCount;
+              timeFrom = fallbackTimeFrom;
+              fullHistoryTimeFrom = fallbackTimeFrom;
+              autoFallbackIntervalRef.current = {
+                interval: fallbackInterval.value,
+                seriesKey,
+              };
+              skipNextRequestRef.current = {
+                interval: fallbackInterval.value,
+                seriesKey,
+              };
+              historyCoverageRef.current = {
+                gapToleranceIntervals: fixedHyperliquidCandles ? 1 : 2,
+                interval: fallbackInterval.value,
+                ranges: [],
+                seriesKey,
+              };
+              historyPaginationRef.current = {
+                earliestTimestamp: undefined,
+                hasMore: true,
+                hasMoreAfter: false,
+                interval: fallbackInterval.value,
+                isLoading: false,
+                newerCursorTimestamp: undefined,
+                seriesKey,
+              };
+              setActiveInterval(fallbackInterval.value);
+              break;
+            }
+          } catch (error) {
+            if (isCancelled || isAbortError(error)) {
+              return;
+            }
+          }
+        }
+      }
+
       if (!initialData || !initialPoints) {
+        if (isExplicitEmptyResponse) {
+          if (isCancelled || latestRequestIdRef.current !== requestId) {
+            return;
+          }
+          recentCharts.delete(`${seriesKey}:${requestedInterval.value}`);
+          setHistoryState({
+            interval: requestedInterval.value,
+            lastUpdatedAt: Date.now(),
+            seriesKey,
+            status: 'empty',
+          });
+          return;
+        }
         const error =
           lastError ?? new OneKeyLocalError('No candle data is available');
         logTradingViewNativeDataError(
@@ -4671,7 +4835,7 @@ export function useTradingViewNativeKLine({
         shouldPreloadOlderHistory ||
         historyProvider.hasMoreHistory({
           historySource: initialData.historySource,
-          interval: requestedInterval,
+          interval: resolvedInterval,
           receivedPointCount: receivedHistoryPointCount,
         });
       const hasMoreHistory = getHasPotentialEarlierHistory({
@@ -4686,33 +4850,33 @@ export function useTradingViewNativeKLine({
       const pagination = historyPaginationRef.current;
       const shouldRecoverSparseHistory =
         sourceKind === 'market' &&
-        (requestedInterval.value === '1' || requestedInterval.value === '5') &&
+        (resolvedInterval.value === '1' || resolvedInterval.value === '5') &&
         initialData.historySource !== 'fallback' &&
         !pageHasMoreHistory &&
         pagination.seriesKey === seriesKey &&
-        pagination.interval === requestedInterval.value &&
+        pagination.interval === resolvedInterval.value &&
         pagination.earliestTimestamp === undefined &&
         initialEarliestTimestamp !== undefined;
 
       addHistoryCoverageRange({
         coverageState: historyCoverageRef.current,
         from: initialEarliestTimestamp,
-        interval: requestedInterval.value,
-        intervalSeconds: requestedInterval.seconds,
+        interval: resolvedInterval.value,
+        intervalSeconds: resolvedInterval.seconds,
         seriesKey,
         to: points[points.length - 1]?.t,
       });
       const currentChartData = chartDataRef.current;
       const currentPoints =
         currentChartData?.seriesKey === seriesKey &&
-        currentChartData.interval === requestedInterval.value
+        currentChartData.interval === resolvedInterval.value
           ? currentChartData.points
           : undefined;
       const latestVisibleRange = visiblePointRangeRef.current;
       const anchorTimestamp =
         currentPoints &&
         latestVisibleRange?.seriesKey === seriesKey &&
-        latestVisibleRange.interval === requestedInterval.value &&
+        latestVisibleRange.interval === resolvedInterval.value &&
         !latestVisibleRange.followsLive
           ? getVisiblePointAnchorTimestamp({
               points: currentPoints,
@@ -4735,7 +4899,7 @@ export function useTradingViewNativeKLine({
       const realtimeScope = realtimeScopeRef.current;
       if (
         realtimeScope.seriesKey === seriesKey &&
-        realtimeScope.interval === requestedInterval.value &&
+        realtimeScope.interval === resolvedInterval.value &&
         realtimePointBufferRef.current.size > 0
       ) {
         points = candleRevisions
@@ -4757,7 +4921,7 @@ export function useTradingViewNativeKLine({
         : points;
       if (
         pagination.seriesKey === seriesKey &&
-        pagination.interval === requestedInterval.value
+        pagination.interval === resolvedInterval.value
       ) {
         if (pagination.earliestTimestamp === undefined) {
           pagination.hasMore = hasMoreHistory;
@@ -4774,7 +4938,7 @@ export function useTradingViewNativeKLine({
       setChartData((currentData) => {
         const sameChart =
           currentData?.seriesKey === seriesKey &&
-          currentData.interval === requestedInterval.value;
+          currentData.interval === resolvedInterval.value;
         let mergedPoints = nextPoints;
         if (currentData !== currentChartData) {
           mergedPoints = sameChart
@@ -4787,7 +4951,7 @@ export function useTradingViewNativeKLine({
           chartPictureVersion: sameChart
             ? currentData.chartPictureVersion + 1
             : 0,
-          interval: requestedInterval.value,
+          interval: resolvedInterval.value,
           seriesKey,
           points: mergedPoints,
         };
@@ -4795,7 +4959,7 @@ export function useTradingViewNativeKLine({
       if (anchorTimestamp !== undefined && insertedAfterAnchor > 0) {
         viewportRequestIdRef.current += 1;
         const nextViewportRequest = {
-          interval: requestedInterval.value,
+          interval: resolvedInterval.value,
           insertedAfterAnchor,
           preserveVisibleAnchor: true,
           requestId: viewportRequestIdRef.current,
@@ -4809,7 +4973,7 @@ export function useTradingViewNativeKLine({
         setScopedViewportRequest(nextViewportRequest);
       }
       setHistoryState({
-        interval: requestedInterval.value,
+        interval: resolvedInterval.value,
         lastUpdatedAt: Date.now(),
         seriesKey,
         status: 'ready',
@@ -4828,7 +4992,7 @@ export function useTradingViewNativeKLine({
             historyProvider,
             request: {
               autoHandleError,
-              interval: requestedInterval,
+              interval: resolvedInterval,
               signal: abortController.signal,
               timeFrom: fullHistoryTimeFrom,
               timeTo: initialEarliestTimestamp - 1,
@@ -4849,8 +5013,8 @@ export function useTradingViewNativeKLine({
             addHistoryCoverageRange({
               coverageState: historyCoverageRef.current,
               from: olderPoints[0]?.t,
-              interval: requestedInterval.value,
-              intervalSeconds: requestedInterval.seconds,
+              interval: resolvedInterval.value,
+              intervalSeconds: resolvedInterval.seconds,
               seriesKey,
               to: olderPoints[olderPoints.length - 1]?.t,
             });
@@ -4858,7 +5022,7 @@ export function useTradingViewNativeKLine({
             setChartData((currentData) =>
               mergeScopedChartDataPoints({
                 currentData,
-                interval: requestedInterval.value,
+                interval: resolvedInterval.value,
                 points: olderPoints,
                 revisions: candleRevisions,
                 seriesKey,
@@ -4866,7 +5030,7 @@ export function useTradingViewNativeKLine({
             );
           }
           pagination.hasMore = historyProvider.hasMoreHistory({
-            interval: requestedInterval,
+            interval: resolvedInterval,
             receivedPointCount: receivedHistoryPointCount + olderPoints.length,
           });
         } catch (error) {
@@ -4900,8 +5064,8 @@ export function useTradingViewNativeKLine({
       pagination.isLoading = true;
       const applyRecoveryProgress = createHistoryGapRecoveryProgressHandler({
         coverageState: historyCoverageRef.current,
-        interval: requestedInterval.value,
-        intervalSeconds: requestedInterval.seconds,
+        interval: resolvedInterval.value,
+        intervalSeconds: resolvedInterval.seconds,
         isActive: () =>
           !isCancelled &&
           latestRequestIdRef.current === requestId &&
@@ -4910,7 +5074,7 @@ export function useTradingViewNativeKLine({
           setChartData((currentData) =>
             mergeScopedChartDataPoints({
               currentData,
-              interval: requestedInterval.value,
+              interval: resolvedInterval.value,
               points: recoveryPoints,
               seriesKey,
             }),
@@ -4923,7 +5087,7 @@ export function useTradingViewNativeKLine({
         const recovery = await recoverOlderHistoryFromBoundary({
           autoHandleError,
           historyProvider,
-          interval: requestedInterval,
+          interval: resolvedInterval,
           onProgress: applyRecoveryProgress,
           requestAttemptBudget,
           seriesKey,
@@ -4980,6 +5144,7 @@ export function useTradingViewNativeKLine({
   }, [
     activeInterval,
     finishHistoryPage,
+    fixedHyperliquidCandles,
     historyProvider,
     historyRefreshRevision,
     candleRevisions,
@@ -4987,6 +5152,7 @@ export function useTradingViewNativeKLine({
     seriesKey,
     setActiveInterval,
     sourceKind,
+    supportedIntervals,
   ]);
 
   const dataState = useMemo(

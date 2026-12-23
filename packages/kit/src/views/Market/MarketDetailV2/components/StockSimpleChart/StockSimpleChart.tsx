@@ -38,8 +38,10 @@ import {
   applyStockSimpleChartClosingPrice,
   buildStockSimpleChartAssetKey,
   buildStockSimpleChartScopeKey,
+  canAutoFallbackStockSimpleChartRange,
   fetchStockSimpleChartPoints,
   getStockSimpleChartActiveSessionWindow,
+  getTokenSimpleChartFallbackRanges,
   hasStockSimpleChartSessions,
   isStockSimpleChartListingPaused,
   isStockSimpleChartRangeLive,
@@ -115,6 +117,9 @@ type IStockSimpleChartProps = {
   priceScaleFormat?: 'stock' | 'full';
   onPriceUpdate?: (price: number | undefined) => void;
   onRangeChange?: (change: IStockSimpleChartRangeChange | undefined) => void;
+  // Invoked when a DEX token's initial range returns empty and auto-fallbacks
+  // to another range with data, so the toolbar selection stays in sync.
+  onRangeFallback?: (range: IStockSimpleChartRange) => void;
   // Native only: once the first frame with a line is drawn, at `shownAt`.
   // `isKeptData`: it was loaded by an earlier open and shows until this open's
   // response arrives.
@@ -155,6 +160,7 @@ export function StockSimpleChartContent({
   priceScaleFormat,
   onPriceUpdate,
   onRangeChange,
+  onRangeFallback,
   onChartShown,
   requestError = false,
   onRequestRetry,
@@ -275,6 +281,21 @@ export function StockSimpleChartContent({
   // fallback that belongs to the current one.
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
+  const onRangeFallbackRef = useRef(onRangeFallback);
+  onRangeFallbackRef.current = onRangeFallback;
+  // Auto-fallback only runs once per asset's initial load so manual range
+  // clicks on empty ranges keep their empty state instead of jumping away.
+  const autoFallbackAttemptedAssetKeyRef = useRef<string | undefined>(
+    undefined,
+  );
+  const initialRangeForAssetRef = useRef<
+    { assetKey: string; range: IStockSimpleChartRange } | undefined
+  >(undefined);
+  if (initialRangeForAssetRef.current?.assetKey !== assetKey) {
+    initialRangeForAssetRef.current = { assetKey, range: requestRange };
+  } else if (initialRangeForAssetRef.current.range !== requestRange) {
+    autoFallbackAttemptedAssetKeyRef.current = assetKey;
+  }
   // Two refreshes of the same scope can overlap, and the later one can answer
   // first. Ordering the writes keeps an older series from being restored by the
   // paced polls that read this fallback.
@@ -349,6 +370,15 @@ export function StockSimpleChartContent({
       }
 
       try {
+        const canAutoFallback =
+          Boolean(onRangeFallbackRef.current) &&
+          canAutoFallbackStockSimpleChartRange({
+            coinGeckoId: requestCoinGeckoId,
+            marketAssetId: requestMarketAssetId,
+            priceMode: requestPriceMode,
+          }) &&
+          autoFallbackAttemptedAssetKeyRef.current !== assetKey;
+
         const data = await fetchStockSimpleChartPoints({
           coinGeckoId: requestCoinGeckoId,
           isNative: requestIsNative,
@@ -361,6 +391,90 @@ export function StockSimpleChartContent({
           stockId: requestStockId,
           tokenAddress: requestTokenAddress,
         });
+
+        if (data.length > 0 && scopeKeyRef.current === scopeKey) {
+          autoFallbackAttemptedAssetKeyRef.current = assetKey;
+        }
+
+        if (
+          data.length === 0 &&
+          canAutoFallback &&
+          scopeKeyRef.current === scopeKey &&
+          isMountedRef.current
+        ) {
+          autoFallbackAttemptedAssetKeyRef.current = assetKey;
+          const fallbackRanges =
+            getTokenSimpleChartFallbackRanges(requestRange);
+          const skipFineAllFallback = requestRange !== 'All';
+          for (const fallbackRange of fallbackRanges) {
+            if (scopeKeyRef.current !== scopeKey || !isMountedRef.current) {
+              break;
+            }
+            let fallbackData: IMarketTokenChart = [];
+            try {
+              fallbackData = await fetchStockSimpleChartPoints({
+                coinGeckoId: requestCoinGeckoId,
+                isNative: requestIsNative,
+                marketAssetId: requestMarketAssetId,
+                networkId: requestNetworkId,
+                priceMode: requestPriceMode,
+                range: fallbackRange,
+                session: requestSession,
+                sessionsSupported: requestSessionsSupported,
+                skipFineAllFallback:
+                  fallbackRange === 'All' && skipFineAllFallback,
+                stockId: requestStockId,
+                tokenAddress: requestTokenAddress,
+              });
+            } catch (_fallbackError) {
+              fallbackData = [];
+            }
+            if (scopeKeyRef.current !== scopeKey || !isMountedRef.current) {
+              break;
+            }
+            if (fallbackData.length > 0) {
+              const fallbackScopeKey = buildStockSimpleChartScopeKey({
+                coinGeckoId: requestCoinGeckoId,
+                marketAssetId: requestMarketAssetId,
+                networkId: requestNetworkId,
+                priceMode: requestPriceMode,
+                range: fallbackRange,
+                session: requestSession,
+                sessionsSupported: requestSessionsSupported,
+                stockId: requestStockId,
+                tokenAddress: requestTokenAddress,
+              });
+              const fallbackRemountCacheKey =
+                buildStockSimpleChartSeriesCacheKey({
+                  isNative: requestIsNative,
+                  scopeKey: fallbackScopeKey,
+                });
+              const fallbackLoadedAt = Date.now();
+              const fallbackSeries: IStockSimpleChartSeries = {
+                key: fallbackScopeKey,
+                data: fallbackData,
+                loadedAt: fallbackLoadedAt,
+                seq,
+              };
+              lastLoadedRef.current = fallbackSeries;
+              if (retainOnRemount && isMountedRef.current) {
+                stockSimpleChartSeriesCache.set(fallbackRemountCacheKey, {
+                  requestedSeq: seq,
+                  series: fallbackSeries,
+                });
+              }
+              onRangeFallbackRef.current?.(fallbackRange);
+              return {
+                data: fallbackData,
+                loadedAt: fallbackLoadedAt,
+                ...stateScope,
+                range: fallbackRange,
+                scopeKey: fallbackScopeKey,
+                status: 'success',
+              };
+            }
+          }
+        }
 
         const loadedAt = Date.now();
         if (

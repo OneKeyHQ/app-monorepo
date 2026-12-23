@@ -155,4 +155,27 @@ describe('fetchMarketKLineData', () => {
     });
     expect(onFallbackKLineData).toHaveBeenCalledTimes(1);
   });
+
+  it('returns null instead of empty points when primary request rejects and fallback has no points', async () => {
+    const consoleErrorSpy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    mockFetchMarketTokenKline.mockRejectedValueOnce(new Error('network down'));
+    const fallback = jest.fn().mockResolvedValue({
+      points: [],
+      total: 0,
+    });
+
+    const result = await fetchMarketKLineData({
+      tokenAddress: '0xabc',
+      networkId: 'evm--1',
+      interval: '1H',
+      timeFrom: 0,
+      timeTo: 200,
+      kLineDataFallback: fallback,
+    });
+
+    expect(result).toBeNull();
+    consoleErrorSpy.mockRestore();
+  });
 });

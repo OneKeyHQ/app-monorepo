@@ -399,3 +399,107 @@ it('replays the matching price-mode cache as soon as the mode resolves on a moun
     JSON.stringify(points),
   );
 });
+
+it('auto-falls back rightward on initial empty DEX token range and keeps empty state on manual range clicks', async () => {
+  const weekPoints: IMarketTokenChart = [
+    [1_700_000_000, 10],
+    [1_700_003_600, 12],
+  ];
+  mockFetchPoints.mockImplementation(async ({ range }) =>
+    range === '1W' ? weekPoints : [],
+  );
+  const onRangeFallback = jest.fn();
+  const dexBase = {
+    isNative: false,
+    networkId: 'sol--101',
+    tokenAddress: '5dvXTZ-EMBER',
+    priceMode: 'token' as const,
+    retainOnRemount: false,
+    retainPreviousRange: true,
+    onRangeFallback,
+  };
+
+  const { rerender } = render(
+    <StockSimpleChartContent {...dexBase} range="1D" />,
+  );
+  await waitFor(() => expect(onRangeFallback).toHaveBeenCalledWith('1W'));
+  expect(screen.getByTestId('drawn-series').textContent).toBe(
+    JSON.stringify(weekPoints),
+  );
+
+  // Syncing the parent range to the fallback reuses the fetched series with no extra request.
+  const callsAfterFallback = mockFetchPoints.mock.calls.length;
+  rerender(<StockSimpleChartContent {...dexBase} range="1W" />);
+  await waitFor(() =>
+    expect(screen.getByTestId('drawn-series').textContent).toBe(
+      JSON.stringify(weekPoints),
+    ),
+  );
+  expect(mockFetchPoints).toHaveBeenCalledTimes(callsAfterFallback);
+
+  // Manual click to an empty range keeps the empty state instead of auto-falling back.
+  onRangeFallback.mockClear();
+  mockFetchPoints.mockClear();
+  rerender(<StockSimpleChartContent {...dexBase} range="1H" />);
+  await waitFor(() =>
+    expect(screen.getByTestId('stock-simple-chart-empty')).toBeTruthy(),
+  );
+  expect(onRangeFallback).not.toHaveBeenCalled();
+  expect(mockFetchPoints.mock.calls.map(([arg]) => arg.range)).toEqual(['1H']);
+
+  // Switching to another DEX token re-enables initial auto-fallback.
+  const otherMonthPoints: IMarketTokenChart = [
+    [1_700_000_000, 50],
+    [1_700_014_400, 55],
+  ];
+  mockFetchPoints.mockImplementation(async ({ range }) =>
+    range === '1M' ? otherMonthPoints : [],
+  );
+  rerender(
+    <StockSimpleChartContent
+      {...dexBase}
+      tokenAddress="5dvXTZ-OTHER"
+      range="1D"
+    />,
+  );
+  await waitFor(() => expect(onRangeFallback).toHaveBeenCalledWith('1M'));
+  expect(screen.getByTestId('drawn-series').textContent).toBe(
+    JSON.stringify(otherMonthPoints),
+  );
+});
+
+it('cancels initial auto-fallback when the user switches range before the first load finishes', async () => {
+  const initialRequest = deferred<IMarketTokenChart>();
+  const manualRequest = deferred<IMarketTokenChart>();
+  mockFetchPoints
+    .mockReturnValueOnce(initialRequest.promise)
+    .mockReturnValueOnce(manualRequest.promise);
+  const onRangeFallback = jest.fn();
+  const dexBase = {
+    isNative: false,
+    networkId: 'sol--101',
+    tokenAddress: '5dvXTZ-MIDFLIGHT',
+    priceMode: 'token' as const,
+    retainOnRemount: false,
+    retainPreviousRange: false,
+    onRangeFallback,
+  };
+
+  const { rerender } = render(
+    <StockSimpleChartContent {...dexBase} range="1D" />,
+  );
+  await waitFor(() => expect(mockFetchPoints).toHaveBeenCalledTimes(1));
+
+  rerender(<StockSimpleChartContent {...dexBase} range="1H" />);
+  await waitFor(() => expect(mockFetchPoints).toHaveBeenCalledTimes(2));
+
+  await act(async () => {
+    initialRequest.resolve([]);
+    manualRequest.resolve([]);
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId('stock-simple-chart-empty')).toBeTruthy(),
+  );
+  expect(onRangeFallback).not.toHaveBeenCalled();
+  expect(mockFetchPoints).toHaveBeenCalledTimes(2);
+});

@@ -211,6 +211,9 @@ export function MobileSimpleChart({
           priceMode={priceMode}
           priceScaleFormat={stockId ? 'stock' : 'full'}
           onChartShown={onChartShown}
+          {...(priceMode === 'token'
+            ? { onRangeFallback: selectRange }
+            : undefined)}
         />
       </Stack>
     </YStack>
