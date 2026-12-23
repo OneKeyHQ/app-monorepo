@@ -74,7 +74,10 @@ import {
   trackHardwareWalletConnection,
 } from '../utils';
 
-import { resolveFirmwareReconnectDevice } from './firmwareReconnectUtils';
+import {
+  isSameBleConnectId,
+  resolveFirmwareReconnectDevice,
+} from './firmwareReconnectUtils';
 import { usePrepareUSBConnectForFirmwareUpdate } from './usePrepareUSBConnectForFirmwareUpdate';
 
 import type { IDeviceType, SearchDevice } from '@onekeyfe/hd-core';
@@ -185,7 +188,10 @@ export function useDeviceConnect({
         return false;
       }
       if (target.connectId && current.connectId) {
-        return target.connectId === current.connectId;
+        return (
+          target.connectId === current.connectId ||
+          isSameBleConnectId(target, current)
+        );
       }
       if (target.deviceId && current.deviceId) {
         return target.deviceId === current.deviceId;
