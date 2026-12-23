@@ -217,6 +217,58 @@ describe('initSentry', () => {
     expect(event.breadcrumbs).toEqual([]);
   });
 
+  // Recorded breadcrumbs are copied to the native SDK, whose crash reports do
+  // not pass through beforeSend.
+  test('keeps only the origin and path of a request URL as it is recorded', () => {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports, global-require
+      const {
+        initSentry,
+      }: {
+        initSentry: () => void;
+      } = require('./index.native');
+
+      initSentry();
+    });
+
+    const beforeBreadcrumb = initMock.mock.calls[0][0].beforeBreadcrumb;
+    expect(beforeBreadcrumb).toBeDefined();
+
+    expect(
+      [
+        'https://wallet.onekey.so/utility/v1/help-center/search?keyword=abandon%20ability%20able&limit=5',
+        // The help center page the Perps guide search opens, as the risk check
+        // sends it.
+        'https://wallet.onekey.so/utility/v1/discover/check-host?url=https:%2F%2Fhelp.onekey.so%3Fq%3Dabandon%2520ability%2520able&from=app',
+        '/utility/v1/market/detail?queryId=1&networkId=evm--1',
+      ].map((url) =>
+        beforeBreadcrumb?.({
+          category: 'xhr',
+          type: 'http',
+          data: { method: 'GET', url, status_code: 200 },
+        }),
+      ),
+    ).toEqual(
+      [
+        'https://wallet.onekey.so/utility/v1/help-center/search',
+        'https://wallet.onekey.so/utility/v1/discover/check-host',
+        '/utility/v1/market/detail',
+      ].map((url) => ({
+        category: 'xhr',
+        type: 'http',
+        data: { method: 'GET', url, status_code: 200 },
+      })),
+    );
+
+    const otherBreadcrumbs = [
+      { category: 'navigation', data: { from: 'Home', to: 'WalletDetails' } },
+      { category: 'touch', message: 'button' },
+    ];
+    expect(
+      otherBreadcrumbs.map((breadcrumb) => beforeBreadcrumb?.(breadcrumb)),
+    ).toEqual(otherBreadcrumbs);
+  });
+
   test('records a contract lookup without its 32-byte hex', () => {
     jest.isolateModules(() => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports, global-require
@@ -230,20 +282,34 @@ describe('initSentry', () => {
     });
     // secp256k1 private key 1: as text it has the form of a token contract.
     const hex64 = `0x${'0'.repeat(63)}1`;
+    const detailUrl = 'https://swap.onekey.so/swap/v1/token/detail';
+    const query = `?networkId=aptos--1&contractAddress=${hex64}`;
     const beforeBreadcrumb = initMock.mock.calls[0][0].beforeBreadcrumb;
     expect(beforeBreadcrumb).toBeDefined();
 
+    // A request keeps neither its query nor the hex, in the URL or beside it.
+    const recorded = beforeBreadcrumb?.({
+      category: 'xhr',
+      data: {
+        method: 'GET',
+        url: `${detailUrl}${query}`,
+        'http.query': query,
+        'http.fragment': '#top',
+      },
+    });
+    expect(recorded?.data).toEqual({ method: 'GET', url: detailUrl });
+    expect(JSON.stringify(recorded)).not.toContain(hex64.slice(2));
+
+    // The contract lookup redaction from #14977 still runs in this hook: a
+    // relative URL of a breadcrumb that is not a request keeps its query, but
+    // not the hex.
     expect(
       beforeBreadcrumb?.({
-        category: 'xhr',
-        data: {
-          method: 'GET',
-          url: `https://swap.onekey.so/swap/v1/token/detail?networkId=aptos--1&contractAddress=${hex64}`,
-        },
+        category: 'console',
+        data: { url: `/swap/v1/token/detail${query}` },
       })?.data,
     ).toEqual({
-      method: 'GET',
-      url: 'https://swap.onekey.so/swap/v1/token/detail?networkId=aptos--1&contractAddress=****',
+      url: '/swap/v1/token/detail?networkId=aptos--1&contractAddress=****',
     });
   });
 
