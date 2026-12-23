@@ -29,9 +29,12 @@ until a released dev dependency supports target selection. For offline work,
 set `TLA_DECISIONS_CLI` to a prebuilt lib/cli.js and `TLA2TOOLS_JAR` to
 the pinned v1.7.4 jar. No SDK upgrade or native build is needed.
 
-The graph uses green 状态 labels for states and purple lightning bolts for
-actions. A looping arrow means the action commits the same state. Select a
-bolt to inspect every trigger on that connection. Open 流转规则 to see the
+The default 全流程图 shows the triggering input on the left and one outgoing
+line per allowed result on the right. Each line shows the decision in the
+committed state. A terminal state can represent success or failure. Search
+by event to highlight its path alongside the other outcomes. Follow a purple
+action to its branches, or use 拓扑图 for a global state map.
+Open 流转规则 to see the
 evaluated decision, allowed action results and recovery behavior. Select
 a result to follow it in the committed state. Use 推演 to explore a reachable
 history with interruptions. The command matrix distinguishes explicit
@@ -63,7 +66,7 @@ A numeric generated ordinal must never enter storage or an IPC payload.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/722183a00aace4fd16fb81ee8d8a37163dbc918b/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/8d176f82c56e99f86139c5491e9d4b12b16c99f8/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.

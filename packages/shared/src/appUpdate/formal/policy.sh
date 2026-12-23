@@ -13,7 +13,7 @@ esac
 
 # Build the pinned CLI in isolation until a released dev dependency supports
 # single-target verification. Do not install or execute a workspace lifecycle.
-revision=722183a00aace4fd16fb81ee8d8a37163dbc918b
+revision=8d176f82c56e99f86139c5491e9d4b12b16c99f8
 cli="${TLA_DECISIONS_CLI:-}"
 if [[ -z "$cli" ]]; then
   mkdir -p "$root/node_modules/.cache"
