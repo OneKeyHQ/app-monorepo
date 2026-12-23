@@ -845,6 +845,76 @@ describe('TWAP order details', () => {
     ).toBeTruthy();
   });
 
+  it.each([
+    {
+      name: 'filled parts arrived without sold amount',
+      filledParts: 2,
+      executedSellAmount: '0',
+      executedBuyAmount: '0',
+    },
+    {
+      name: 'received amount arrived before filled parts and sold amount',
+      filledParts: 0,
+      executedSellAmount: '0',
+      executedBuyAmount: '2160000000000000',
+    },
+    {
+      name: 'sold amount is invalid after a fill',
+      filledParts: 1,
+      executedSellAmount: '2e15',
+      executedBuyAmount: '2160000000000000',
+    },
+  ])(
+    'keeps the unsold amount unknown in the cancellation preview when $name, then updates once the sell amount arrives',
+    async ({ filledParts, executedSellAmount, executedBuyAmount }) => {
+      const order = {
+        ...mockOrder,
+        fromToken: { ...mockOrder.fromToken, symbol: 'USDC' },
+        toToken: { ...mockOrder.toToken, symbol: 'WETH', decimals: 18 },
+        fromTokenAmount: '5',
+        numberOfParts: 3,
+      };
+      const state = confirmedSchedule(order);
+      mockSnapshot = {
+        ...order,
+        lastState: {
+          ...state,
+          filledParts,
+          executedSellAmount,
+          executedBuyAmount,
+          parts: [],
+        },
+      };
+      mockInitialOrder = mockSnapshot;
+      await openCancel();
+      const notSoldTitle = screen.getByText(
+        ETranslations.swap_twap_not_sold_yet__title,
+      );
+      expect(notSoldTitle.nextElementSibling?.textContent).toBe('– USDC');
+      expect(
+        screen.getByText(ETranslations.swap_twap_filled_parts__desc),
+      ).toBeTruthy();
+
+      mockSnapshot = {
+        ...order,
+        lastState: {
+          ...state,
+          filledParts: 2,
+          executedSellAmount: '3333332',
+          executedBuyAmount: '2160000000000000',
+          parts: [],
+        },
+      };
+      await poll();
+      expect(notSoldTitle.nextElementSibling?.textContent).toBe('1.666668');
+      expect(
+        screen.getByText(
+          `${ETranslations.swap_twap_filled_parts__desc} · 3.3333 USDC`,
+        ),
+      ).toBeTruthy();
+    },
+  );
+
   it('omits the single cancellation step from the preview but keeps the network fee', async () => {
     await openCancel();
     expect(

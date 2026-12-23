@@ -18,6 +18,7 @@ import {
 import { SwapTxHistoryAvatar } from '../../components/SwapTxHistoryAvatar';
 import {
   formatTwapOrderAmount,
+  getTwapKnownFillAmounts,
   getTwapOrderStatusBadgeConfig,
 } from '../utils/twapDisplayUtils';
 
@@ -86,23 +87,10 @@ function getOrderAmounts(
   isOpen: boolean,
 ) {
   const { decimals, symbol } = order.fromToken;
-  const sold = formatTwapOrderAmount(
-    state.executedSellAmount,
-    decimals,
-    compact,
-  );
-  const received = formatTwapOrderAmount(
-    state.executedBuyAmount,
-    order.toToken.decimals,
-    compact,
-  );
+  const { sold, received, knownSold, knownReceived, hasFill } =
+    getTwapKnownFillAmounts(order, state, compact);
   if (!isOpen) return { sold, received };
 
-  // Flat list rows default missing amounts to zero. A fill can arrive on
-  // either side before the other amount or the number of fills is available.
-  const knownSold = sold === '0' ? undefined : sold;
-  const knownReceived = received === '0' ? undefined : received;
-  const hasFill = state.filledParts > 0 || !!knownSold || !!knownReceived;
   const total = formatTwapOrderAmount(state.totalSellAmount, decimals, compact);
   const planned = `${total ?? '–'} ${symbol}`;
 

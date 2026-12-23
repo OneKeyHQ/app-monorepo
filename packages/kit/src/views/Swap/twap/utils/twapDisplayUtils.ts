@@ -501,7 +501,7 @@ function getTwapPriceAmount(atoms: string, decimals: number) {
     : undefined;
 }
 
-function isTwapOrderAtomAmount(atoms: unknown): atoms is string {
+export function isTwapOrderAtomAmount(atoms: unknown): atoms is string {
   return typeof atoms === 'string' && /^\d+$/.test(atoms);
 }
 
@@ -516,6 +516,35 @@ export function formatTwapOrderAmount(
     return numberFormatUncached(amount.toFixed(), { formatter: 'marketCap' });
   }
   return formatTwapNumber(amount);
+}
+
+export function getTwapKnownFillAmounts(
+  order: Pick<ISwapTwapLocalOrder, 'fromToken' | 'toToken'>,
+  state: Pick<
+    ISwapTwapOrderState,
+    'filledParts' | 'executedSellAmount' | 'executedBuyAmount'
+  >,
+  compact = false,
+) {
+  const sold = formatTwapOrderAmount(
+    state.executedSellAmount,
+    order.fromToken.decimals,
+    compact,
+  );
+  const received = formatTwapOrderAmount(
+    state.executedBuyAmount,
+    order.toToken.decimals,
+    compact,
+  );
+  const knownSold = sold === '0' ? undefined : sold;
+  const knownReceived = received === '0' ? undefined : received;
+  return {
+    sold,
+    received,
+    knownSold,
+    knownReceived,
+    hasFill: state.filledParts > 0 || !!knownSold || !!knownReceived,
+  };
 }
 
 // Only derive prices from amounts the order summary can display.

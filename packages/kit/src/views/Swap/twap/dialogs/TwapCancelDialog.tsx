@@ -50,8 +50,9 @@ import {
   sendTwapDirectTransaction,
 } from '../utils/twapDirectSendTx';
 import {
-  formatTwapOrderAmount,
+  getTwapKnownFillAmounts,
   getTwapOrderStatusBadgeConfig,
+  isTwapOrderAtomAmount,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
 
@@ -279,13 +280,30 @@ export function TwapCancelDialog({
     preparing,
   ]);
 
-  const unsoldDecimal = useMemo(
-    () =>
-      new BigNumber(progress.unsoldSellAmount)
-        .shiftedBy(-order.fromToken.decimals)
-        .toFixed(),
-    [order.fromToken.decimals, progress.unsoldSellAmount],
+  const { knownSold, hasFill } = useMemo(
+    () => getTwapKnownFillAmounts(order, effectiveState),
+    [effectiveState, order],
   );
+
+  const unsoldDecimal = useMemo(() => {
+    if (
+      !isTwapOrderAtomAmount(effectiveState.totalSellAmount) ||
+      !isTwapOrderAtomAmount(effectiveState.executedSellAmount) ||
+      (hasFill && !knownSold)
+    ) {
+      return undefined;
+    }
+    return new BigNumber(progress.unsoldSellAmount)
+      .shiftedBy(-order.fromToken.decimals)
+      .toFixed();
+  }, [
+    effectiveState.executedSellAmount,
+    effectiveState.totalSellAmount,
+    hasFill,
+    knownSold,
+    order.fromToken.decimals,
+    progress.unsoldSellAmount,
+  ]);
 
   const filledSummary = useMemo(() => {
     const partsText = intl.formatMessage(
@@ -295,19 +313,14 @@ export function TwapCancelDialog({
         total: effectiveState.numberOfParts,
       },
     );
-    const sold = formatTwapOrderAmount(
-      effectiveState.executedSellAmount,
-      order.fromToken.decimals,
-    );
-    return sold && sold !== '0'
-      ? `${partsText} · ${sold} ${order.fromToken.symbol}`
+    return knownSold
+      ? `${partsText} · ${knownSold} ${order.fromToken.symbol}`
       : partsText;
   }, [
-    effectiveState.executedSellAmount,
     effectiveState.filledParts,
     effectiveState.numberOfParts,
     intl,
-    order.fromToken.decimals,
+    knownSold,
     order.fromToken.symbol,
   ]);
 
@@ -407,13 +420,19 @@ export function TwapCancelDialog({
               id: ETranslations.swap_twap_not_sold_yet__title,
             })}
           </SizableText>
-          <NumberSizeableText
-            size="$heading3xl"
-            formatter="balance"
-            formatterOptions={{ tokenSymbol: order.fromToken.symbol }}
-          >
-            {unsoldDecimal}
-          </NumberSizeableText>
+          {unsoldDecimal !== undefined ? (
+            <NumberSizeableText
+              size="$heading3xl"
+              formatter="balance"
+              formatterOptions={{ tokenSymbol: order.fromToken.symbol }}
+            >
+              {unsoldDecimal}
+            </NumberSizeableText>
+          ) : (
+            <SizableText size="$heading3xl">
+              {`– ${order.fromToken.symbol}`}
+            </SizableText>
+          )}
           <SizableText size="$bodyMd" color="$textSubdued">
             {intl.formatMessage(
               { id: ETranslations.swap_twap_parts_left__desc },
