@@ -65,7 +65,9 @@ export async function getTronTxRefBlockState({
     return 'unreadable';
   }
 
-  const head = await getBlock();
+  // The irreversible block is asked for ahead of the referenced one: a block read
+  // after it, at or below its height, is one the chain keeps.
+  const [head, solid] = await Promise.all([getBlock(), getBlock('finalized')]);
   if (!head || !isBlockAt(head, head.number)) {
     return 'unseen';
   }
@@ -96,8 +98,13 @@ export async function getTronTxRefBlockState({
   // while it can still be replaced: the node may be on a fork that its chain
   // drops, however long. A block is irreversible once 70% of the producers have
   // built past it, so on a minority's fork the irreversible height stands still.
-  const solid = await getBlock('finalized');
-  if (!solid || !isBlockAt(solid, solid.number) || height > solid.number) {
+  // The head was not read after it, so it never counts.
+  if (
+    behind === 0 ||
+    !solid ||
+    !isBlockAt(solid, solid.number) ||
+    height > solid.number
+  ) {
     return 'unseen';
   }
   // It rules the chain out, unless the referenced block is the next one with

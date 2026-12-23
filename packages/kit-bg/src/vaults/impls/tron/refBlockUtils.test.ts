@@ -118,6 +118,30 @@ describe('getTronTxRefBlockState', () => {
     );
   });
 
+  // The node leaves a losing fork after it has answered `answered` lookups.
+  it.each([
+    [0, 1],
+    [0, 2],
+    [250, 1],
+    [250, 2],
+  ])(
+    'does not hold a block of a dropped fork, %s behind its head, for the chain’s own after %s lookups',
+    async (behind, answered) => {
+      const chain = node('mainnet', { head: HEAD + 300 });
+      const fork = node('mainnet', { solidLag: 320 });
+      const getBlock = jest.fn(async (at?: number | 'finalized') => {
+        if (getBlock.mock.calls.length > answered) return chain(at);
+        const block = await fork(at);
+        return block && block.number > HEAD - 300
+          ? { ...block, id: blockId('the losing fork', block.number) }
+          : block;
+      }) as ReturnType<typeof node>;
+      await expect(
+        stateOn(getBlock, builtOn('mainnet', HEAD - behind)),
+      ).resolves.not.toBe('foreign');
+    },
+  );
+
   it.each([
     ['does not show it', () => undefined],
     [
