@@ -194,11 +194,16 @@ jest.mock('@onekeyhq/components', () => ({
   ),
   HeightTransition: ({
     hide,
+    skipInitialAnimation = false,
     children,
   }: {
     hide?: boolean;
+    skipInitialAnimation?: boolean;
     children?: ReactNode;
-  }) => (hide ? null : <div>{children}</div>),
+  }) =>
+    hide ? null : (
+      <div data-skips-initial={skipInitialAnimation}>{children}</div>
+    ),
   Button: ({
     testID,
     disabled,
@@ -2331,6 +2336,30 @@ it('requests separate summaries for quotes with the same displayed deposit', asy
     '0.12345678',
     '0.12345679',
   ]);
+});
+
+// The height transition lays its content out by it: changed on a later draw, it
+// left the line cut off or without any height
+it('decides once whether the deposit line grows in under the box', async () => {
+  mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
+  const skipsInitial = () =>
+    screen
+      .getByTestId('earn-router-swap-deposit-amount')
+      .closest<HTMLElement>('[data-skips-initial]')?.dataset.skipsInitial;
+  const picked = render(
+    <EarnRouterSwapDepositForm {...props} revealsDepositLine />,
+  );
+  expect(skipsInitial()).toBe('false');
+  picked.rerender(
+    <EarnRouterSwapDepositForm {...props} revealsDepositLine={false} />,
+  );
+  await act(async () => jest.advanceTimersByTimeAsync(500));
+  expect(skipsInitial()).toBe('false');
+  picked.unmount();
+
+  render(<EarnRouterSwapDepositForm {...props} revealsDepositLine={false} />);
+  expect(skipsInitial()).toBe('true');
+  await act(async () => jest.advanceTimersByTimeAsync(500));
 });
 
 // Pay with changed the token and, with it, the keypad: this form kept the

@@ -2944,11 +2944,12 @@ export function EarnRouterSwapDepositForm({
 
   // What goes into the vault, under what pays for it; more than the
   // balance says so in its place, in red. Brought in by a pick in Pay with,
-  // it grows in under the box
+  // it grows in under the box (decided once, as the alert's is)
+  const [depositLineFromStart] = useState(!revealsDepositLine);
   const amountLines = (
     <HeightTransition
       duration={DEPOSIT_LINE_MS}
-      skipInitialAnimation={!revealsDepositLine}
+      skipInitialAnimation={depositLineFromStart}
     >
       <YStack pt="$2">
         {isInsufficient ? (
