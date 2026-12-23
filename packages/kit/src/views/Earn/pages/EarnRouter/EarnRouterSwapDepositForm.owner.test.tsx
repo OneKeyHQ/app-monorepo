@@ -481,7 +481,13 @@ jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => ({
     </div>
   ),
   EarnFormSummary: Box,
-  EarnFormSummaryPart: Box,
+  EarnFormSummaryPart: ({
+    part,
+    children,
+  }: {
+    part: string;
+    children?: ReactNode;
+  }) => <div data-testid={`summary-part-${part}`}>{children}</div>,
   buildOutcomeValueFromText: () => undefined,
   buildRewardNoteRows: () => [],
   buildRewardsOutcome: () => ({}),
@@ -2372,6 +2378,26 @@ describe('the keypad under the amount', () => {
     fireEvent.change(amount(), { target: { value: `0.${'1'.repeat(19)}` } });
     expect(mockAmountAnswer).toBe(false);
     expect(amount().value).toBe('1.5');
+  });
+
+  // P491: Android reports no keyboard for it
+  it("folds the phone panel's Details away while it's up", async () => {
+    const { EarnFormCompactContext } = jest.requireMock<
+      typeof import('../../../Staking/components/UniversalStake/EarnFormSummary')
+    >('../../../Staking/components/UniversalStake/EarnFormSummary');
+    const { rerender } = await renderForm(true);
+    rerender(
+      <EarnFormCompactContext.Provider value>
+        <EarnRouterSwapDepositForm {...props} />
+      </EarnFormCompactContext.Provider>,
+    );
+    await act(async () => jest.advanceTimersByTimeAsync(500));
+    expect(screen.getByTestId('summary-part-details')).toBeTruthy();
+    fireEvent.focus(amount());
+    expect(screen.getByTestId('summary-part-result')).toBeTruthy();
+    expect(screen.queryByTestId('summary-part-details')).toBeNull();
+    fireEvent.blur(amount());
+    expect(screen.getByTestId('summary-part-details')).toBeTruthy();
   });
 
   it.each([

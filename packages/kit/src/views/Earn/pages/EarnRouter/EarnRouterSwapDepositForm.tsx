@@ -22,11 +22,11 @@ import {
   Toast,
   YStack,
   useDeepCompareEffect,
-  useIsKeyboardShown,
 } from '@onekeyhq/components';
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
+import { useIsKeyboardOrKeypadShown } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
@@ -760,7 +760,7 @@ export function EarnRouterSwapDepositForm({
   const isWide = useIsEarnDesktopDesign();
   const isPhoneSheet = useIsEarnPhoneSheet();
   // The phone panel's Details give way to the keyboard (P491)
-  const isKeyboardShown = useIsKeyboardShown();
+  const isKeyboardShown = useIsKeyboardOrKeypadShown();
   const [{ currencyInfo, useGasAccountByDefault }] = useSettingsPersistAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   // The paying side: Pay with's token's network and account, else the

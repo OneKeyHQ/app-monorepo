@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
-import { YStack, useIsKeyboardShown } from '@onekeyhq/components';
+import { YStack } from '@onekeyhq/components';
+import { useIsKeyboardOrKeypadShown } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 
 import { EarnPhoneContentWidthContext } from './earnSheetPageContext';
 
@@ -37,7 +38,7 @@ export function EarnSheetPhoneLayout({
   form: ReactNode;
   strip?: ReactNode;
 }) {
-  const isKeyboardShown = useIsKeyboardShown();
+  const isKeyboardShown = useIsKeyboardOrKeypadShown();
   return (
     <EarnPhoneContent>
       {form}

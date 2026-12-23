@@ -7818,7 +7818,7 @@ describe('EtherFi USDT approval reset', () => {
   });
 
   // P491: Details gives way to the keyboard, so the year's result stays in view
-  it("folds the phone panel's Details away while the keyboard shows", () => {
+  it("folds the phone panel's Details away while the keyboard or the in-app keypad shows", () => {
     const initialNative = platformEnv.isNative;
     platformEnv.isNative = true;
     mockEarnPhoneSheet = true;
@@ -7830,6 +7830,13 @@ describe('EtherFi USDT approval reset', () => {
       );
       const screen = render(draw());
       expect(screen.getByTestId('summary-part-result')).toBeTruthy();
+      expect(screen.getByTestId('summary-part-details')).toBeTruthy();
+      // OK-70031: Android reports no keyboard for the in-app keypad
+      const amount = screen.getByLabelText('amount');
+      fireEvent.focus(amount);
+      expect(screen.getByTestId('summary-part-result')).toBeTruthy();
+      expect(screen.queryByTestId('summary-part-details')).toBeNull();
+      fireEvent.blur(amount);
       expect(screen.getByTestId('summary-part-details')).toBeTruthy();
       mockKeyboardShown = true;
       screen.rerender(draw());

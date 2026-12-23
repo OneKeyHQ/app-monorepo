@@ -6,10 +6,12 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import { BackHandler } from 'react-native';
 
+import { useIsKeyboardShown } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type { GestureResponderEvent } from 'react-native';
@@ -47,6 +49,42 @@ export function useEarnFormPageTouch() {
   return { pageTouchTarget, pageTouchProps };
 }
 
+// How many forms have their keypad up: what gives way to it can sit outside
+// the form, as the offer's strip and the guide's card do
+let raisedKeypads = 0;
+const raisedKeypadsListeners = new Set<() => void>();
+
+function changeRaisedKeypads(change: 1 | -1) {
+  raisedKeypads += change;
+  raisedKeypadsListeners.forEach((listener) => listener());
+}
+
+function subscribeRaisedKeypads(listener: () => void) {
+  raisedKeypadsListeners.add(listener);
+  return () => {
+    raisedKeypadsListeners.delete(listener);
+  };
+}
+
+function getIsKeypadRaised() {
+  return raisedKeypads > 0;
+}
+
+/**
+ * Whether the system keyboard or a form's in-app keypad is up, for what gives
+ * way to either. useIsKeyboardShown alone misses the in-app keypad: Android
+ * reports no keyboard for it, iOS only once something is typed
+ */
+export function useIsKeyboardOrKeypadShown() {
+  const isKeyboardShown = useIsKeyboardShown();
+  const isKeypadRaised = useSyncExternalStore(
+    subscribeRaisedKeypads,
+    getIsKeypadRaised,
+    getIsKeypadRaised,
+  );
+  return isKeyboardShown || isKeypadRaised;
+}
+
 /**
  * The form's side. Its in-app keypad comes up only while the amount is being
  * typed, as Swap's does, so what it covers stays in view until the amount is
@@ -64,6 +102,11 @@ export function useAmountKeypadRaise({
 }) {
   const [isAmountFocused, setIsAmountFocused] = useState(false);
   const keypadRaised = isAmountFocused && !isLocked;
+  useEffect(() => {
+    if (!keypadRaised) return undefined;
+    changeRaisedKeypads(1);
+    return () => changeRaisedKeypads(-1);
+  }, [keypadRaised]);
 
   // A touch bubbles from where it lands up to the page, so the amount stamps
   // its own touches before the page sees them; the keys sit in the page's

@@ -33,7 +33,6 @@ import {
   Toast,
   XStack,
   YStack,
-  useIsKeyboardShown,
 } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
 import {
@@ -43,6 +42,7 @@ import {
 } from '@onekeyhq/components/src/utils/animationConstants';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
+import { useIsKeyboardOrKeypadShown } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import {
   PercentageStageOnKeyboard,
@@ -756,7 +756,7 @@ export function UniversalStake({
   const isEarnPhoneSheet = useIsEarnPhoneSheet();
   // The phone panel's Details give way to the keyboard, so the year's
   // earnings stay in view over it (P491)
-  const isKeyboardShown = useIsKeyboardShown();
+  const isKeyboardShown = useIsKeyboardOrKeypadShown();
   const hidesDetailsForKeyboard =
     isEarnPhoneSheet && isCompact && isKeyboardShown;
   const navigation = useAppNavigation();

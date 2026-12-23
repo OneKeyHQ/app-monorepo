@@ -59,7 +59,7 @@ Two things such a form needs, or the keyboard gets in its way:
 - **A page that scrolls** (`<Page scrollEnabled scrollProps={{ keyboardShouldPersistTaps: 'handled' }}>`). Without the scroll, a tap beside the form leaves the keyboard over the button. Without `'handled'`, the first press on anything else only closes the keyboard.
 - **No empty `InputAccessoryView` on the input.** From the second focus on, iOS counts its safe area as keyboard height (34pt), and the page ends above the keys by that much.
 
-An in-app keypad does the same with `AmountKeypadCover` (`packages/kit/src/components/AmountKeypad/`), raised only while the amount has the focus. The Earn and Borrow forms type their amounts on one: a new form takes it from `useEarnAmountKeypad`, and its `onChange` answers `false` to an amount it refuses, or the caret moves on without it.
+An in-app keypad does the same with `AmountKeypadCover` (`packages/kit/src/components/AmountKeypad/`), raised only while the amount has the focus. The Earn and Borrow forms type their amounts on one: a new form takes it from `useEarnAmountKeypad`, and its `onChange` answers `false` to an amount it refuses, or the caret moves on without it. What folds away for the keyboard reads `useIsKeyboardOrKeypadShown`: `useIsKeyboardShown` alone misses the in-app keypad.
 
 ### Dialog Footer
 

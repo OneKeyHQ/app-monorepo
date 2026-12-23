@@ -11,10 +11,15 @@ import {
   type IEarnFormPageTouchTarget,
   useAmountKeypadRaise,
   useEarnFormPageTouch,
+  useIsKeyboardOrKeypadShown,
 } from './useAmountKeypadRaise';
 
 import type { GestureResponderEvent } from 'react-native';
 
+let mockKeyboardShown = false;
+jest.mock('@onekeyhq/components', () => ({
+  useIsKeyboardShown: () => mockKeyboardShown,
+}));
 const mockBackListeners = new Set<() => boolean>();
 jest.mock('react-native', () => ({
   BackHandler: {
@@ -55,6 +60,7 @@ const initialAndroid = platformEnv.isNativeAndroid;
 beforeEach(() => {
   blurAmount.mockClear();
   mockBackListeners.clear();
+  mockKeyboardShown = false;
 });
 afterEach(() => {
   platformEnv.isNativeAndroid = initialAndroid;
@@ -134,6 +140,40 @@ describe('a touch', () => {
     pageTouchTarget.current = otherForm;
     hook.unmount();
     expect(pageTouchTarget.current).toBe(otherForm);
+  });
+});
+
+describe('what gives way to the keyboard', () => {
+  const renderShown = () => renderHook(() => useIsKeyboardOrKeypadShown());
+
+  it('gives way to a raised keypad, which Android reports no keyboard for', () => {
+    const shown = renderShown();
+    const hook = renderRaise();
+    expect(shown.result.current).toBe(false);
+    focusAmount(hook);
+    expect(shown.result.current).toBe(true);
+    focusAmount(hook, false);
+    expect(shown.result.current).toBe(false);
+    focusAmount(hook);
+    hook.unmount();
+    expect(shown.result.current).toBe(false);
+  });
+
+  it('stays out of the way as the typing moves to another form', () => {
+    const shown = renderShown();
+    const left = renderRaise();
+    const entered = renderRaise();
+    focusAmount(left);
+    focusAmount(entered);
+    focusAmount(left, false);
+    expect(shown.result.current).toBe(true);
+    focusAmount(entered, false);
+    expect(shown.result.current).toBe(false);
+  });
+
+  it('gives way to the system keyboard', () => {
+    mockKeyboardShown = true;
+    expect(renderShown().result.current).toBe(true);
   });
 });
 
