@@ -170,7 +170,6 @@ export class PageScene extends BaseScene {
   @LogToLocal({ level: 'info' })
   public referralBindingCompleted(params: {
     referralCode: string;
-    address: string;
     networkId: string;
     source?: IReferralBindSource;
   }) {
