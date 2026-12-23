@@ -272,6 +272,31 @@ describe('resolveStockShareTitleQuote', () => {
     expect(resolveStockShareTitleQuote(args)?.isLatestPending).toBe(true);
   });
 
+  it('measures a pre-market trade from the quote after a small move the daily buckets missed', () => {
+    // Friday closed at 100 and Monday at 100.05, within the tolerance for one
+    // close. Tuesday's pre-market trade at 100.02 is still down, not up.
+    const quote = resolveStockShareTitleQuote({
+      isHalted: false,
+      dailyPoints: [
+        point('2026-12-17T21:00:00Z', 98),
+        point('2026-12-18T21:00:00Z', 100),
+      ],
+      stockDetail: {
+        price: '100.02',
+        previousClose: '100.05',
+        priceUpdatedAt: '2026-12-22T12:53:01.000Z',
+      },
+      currentSession: 'preMarket',
+      nowSeconds: seconds('2026-12-22T12:53:30Z'),
+      tradePoints: [],
+    });
+    expect(quote?.main.price).toBe('100.05');
+    expect(quote?.latest).toMatchObject({
+      price: '100.02',
+      priceChangeValue: '-0.03',
+    });
+  });
+
   describe('telling the close from a live quote', () => {
     const bell = seconds('2026-12-21T21:00:00Z');
     const post = {
@@ -487,6 +512,35 @@ describe('resolveStockShareTitleQuote', () => {
         tradePoints: [],
       });
       expect(quote?.main.time).toBe(isClose ? seconds(time) : undefined);
+    });
+
+    it.each([
+      ['with the schedule', [POST_WINDOW]],
+      ['in New York time', undefined],
+    ])(
+      'takes a closing print stamped late as the close without the daily closes, %s',
+      (_name, sessionWindows) => {
+        const quote = resolveStockShareTitleQuote({
+          ...post,
+          sessionWindows,
+          dailyPoints: undefined,
+          isDailyFailed: true,
+          stockDetail: quoteAt('141.44', bell + 5),
+        });
+        expect(quote?.main).toMatchObject({ price: '141.44', time: bell + 5 });
+        expect(quote?.latest).toBeUndefined();
+      },
+    );
+
+    it('keeps a quote from after that moment apart from the close', () => {
+      const quote = resolveStockShareTitleQuote({
+        ...post,
+        nowSeconds: bell + 200,
+        dailyPoints: undefined,
+        isDailyFailed: true,
+        stockDetail: quoteAt('142', bell + 61),
+      });
+      expect(quote?.main.time).toBeUndefined();
     });
 
     it('takes the bell from the schedule when it lists it', () => {

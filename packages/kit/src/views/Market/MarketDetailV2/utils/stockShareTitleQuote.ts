@@ -106,13 +106,19 @@ function getScheduledClose(
   return closes.length ? Math.max(...closes) : undefined;
 }
 
-/** Whether a quote is stamped on the closing bell. */
+/** Whether a quote is stamped on the closing bell, or a moment after it. */
 function isClosingBell(time: number, scheduledClose?: number): boolean {
   if (scheduledClose !== undefined) {
-    return time === scheduledClose;
+    return (
+      time >= scheduledClose &&
+      time <= scheduledClose + CLOSE_TIME_SLACK_SECONDS
+    );
   }
   const { hour } = getNewYorkClock(time);
-  return hour === REGULAR_CLOSE_HOUR || hour === SHORT_DAY_CLOSE_HOUR;
+  const slackHours = CLOSE_TIME_SLACK_SECONDS / 3600;
+  return [REGULAR_CLOSE_HOUR, SHORT_DAY_CLOSE_HOUR].some(
+    (closeHour) => hour >= closeHour && hour <= closeHour + slackHours,
+  );
 }
 
 /**
@@ -147,6 +153,8 @@ function isDailyCloseStale({
 }
 
 // Room for the feeds to round or settle the same close a little differently.
+// It only decides whether the daily close's time still applies: the price a
+// pre-market trade is measured from is always the quote's own previous close.
 const SAME_CLOSE_TOLERANCE = 0.001;
 
 /**
@@ -331,6 +339,11 @@ export function resolveStockShareTitleQuote({
     newestClose !== undefined &&
     quote.time > newestClose.time &&
     getQuoteSession(quote.time, sessionWindows) === 'preMarket';
+  // From pre-market on, the quote's previous close is the session that closed
+  // last, whatever the daily feed has caught up to.
+  const quotePreviousClose = isPreMarketQuote
+    ? getMarketStockPreviousClose(stockDetail)
+    : undefined;
   const lastClose =
     newestClose &&
     !isDailyCloseStale({
@@ -338,13 +351,10 @@ export function resolveStockShareTitleQuote({
       quoteTime: quote.time,
       scheduledClose,
     }) &&
-    !(
-      isPreMarketQuote &&
-      isDailyCloseBehindQuote({
-        closePrice: Number(newestClose.point.c),
-        previousClose: getMarketStockPreviousClose(stockDetail),
-      })
-    )
+    !isDailyCloseBehindQuote({
+      closePrice: Number(newestClose.point.c),
+      previousClose: quotePreviousClose,
+    })
       ? newestClose
       : undefined;
   const closeBefore = lastClose
@@ -371,7 +381,8 @@ export function resolveStockShareTitleQuote({
   // earlier it can still be the close of the day before.
   const closePrice = isQuoteTheClose
     ? quote.price
-    : (lastClose?.point.c ??
+    : (quotePreviousClose ??
+      lastClose?.point.c ??
       (isPreMarket ? getMarketStockPreviousClose(stockDetail) : undefined));
   if (closePrice === undefined) {
     // Not known to be the close, so it is not dated as one. No trade can be
