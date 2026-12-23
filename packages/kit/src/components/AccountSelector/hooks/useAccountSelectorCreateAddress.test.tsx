@@ -12,7 +12,10 @@ import {
 } from '@testing-library/react';
 
 import { Dialog, Toast } from '@onekeyhq/components';
-import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import {
+  opensSupportInPanel,
+  showIntercom,
+} from '@onekeyhq/kit/src/views/Intercom/client';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -89,6 +92,7 @@ jest.mock('@onekeyhq/components', () => ({
 }));
 
 jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
+  opensSupportInPanel: jest.fn(() => false),
   showIntercom: jest.fn(async () => {}),
 }));
 
@@ -153,14 +157,7 @@ describe('useAccountSelectorCreateAddress', () => {
     });
   });
 
-  it('closes the failed QR-address dialog before opening support', async () => {
-    let finishClose: () => void = () => {};
-    const close = jest.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finishClose = resolve;
-        }),
-    );
+  async function showFailedQrAddressDialog(close: () => Promise<void>) {
     jest.mocked(Dialog.show).mockReturnValueOnce({
       close,
       isExist: () => true,
@@ -192,13 +189,32 @@ describe('useAccountSelectorCreateAddress', () => {
     );
     expect(Dialog.show).toHaveBeenCalledTimes(1);
     render(<>{jest.mocked(Dialog.show).mock.calls[0][0].renderContent}</>);
-    fireEvent.click(
-      screen.getByRole('button', { name: ETranslations.global_contact_us }),
+    return screen.getByRole('button', {
+      name: ETranslations.global_contact_us,
+    });
+  }
+
+  it('closes the failed QR-address dialog before opening support', async () => {
+    let finishClose: () => void = () => {};
+    const close = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishClose = resolve;
+        }),
     );
+    fireEvent.click(await showFailedQrAddressDialog(close));
     expect(close).toHaveBeenCalledTimes(1);
     expect(showIntercom).not.toHaveBeenCalled();
     await act(async () => finishClose());
     expect(showIntercom).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the failed QR-address dialog beside the support panel', async () => {
+    jest.mocked(opensSupportInPanel).mockReturnValueOnce(true);
+    const close = jest.fn(async () => {});
+    fireEvent.click(await showFailedQrAddressDialog(close));
+    expect(showIntercom).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
   });
 
   it.each([false, true])(

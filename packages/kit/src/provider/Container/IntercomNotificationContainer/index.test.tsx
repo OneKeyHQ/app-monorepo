@@ -5,6 +5,10 @@ import { IntercomNotificationContainer } from '.';
 import { act, render } from '@testing-library/react';
 
 import type { IToastNotificationProps } from '@onekeyhq/components';
+import {
+  closeSupportPanel,
+  openSupportPanel,
+} from '@onekeyhq/kit/src/views/Intercom/client/supportPanel';
 import { presentIntercomSupportUi } from '@onekeyhq/kit/src/views/Intercom/client/supportUi';
 import { ELockDuration } from '@onekeyhq/shared/src/consts/appAutoLockConsts';
 import {
@@ -12,6 +16,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IIntercomNotification } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
+import { EIntercomRoutes } from '@onekeyhq/shared/src/routes/intercom';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes/modal';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes/root';
 
@@ -150,6 +155,7 @@ describe('Intercom notification visibility integration', () => {
     mockNotification = undefined;
     mockVisibilityChange = undefined;
   });
+  afterEach(() => act(closeSupportPanel));
 
   it('opens support without a presenter registration', () => {
     const screen = render(<IntercomNotificationContainer />);
@@ -264,7 +270,13 @@ describe('Intercom notification visibility integration', () => {
     expect(mockDismissNotification).toHaveBeenCalledWith('42:reply');
   });
 
-  it.each(['lock', 'modal', 'background'])(
+  const openPanel = () =>
+    openSupportPanel({
+      screen: EIntercomRoutes.Home,
+      params: { userId: null },
+    });
+
+  it.each(['lock', 'modal', 'support panel', 'background'])(
     'removes the preview on %s and does not treat cleanup as a user dismissal',
     (reason) => {
       const screen = render(<IntercomNotificationContainer />);
@@ -276,6 +288,7 @@ describe('Intercom notification visibility integration', () => {
         act(() => {
           if (reason === 'modal')
             mockRouterChange?.({ routes: [{ name: ERootRoutes.Modal }] });
+          else if (reason === 'support panel') openPanel();
           else mockVisibilityChange?.(false);
         });
       }
@@ -287,6 +300,16 @@ describe('Intercom notification visibility integration', () => {
       expect(mockToast).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('allows messages again once the support panel is closed', () => {
+    render(<IntercomNotificationContainer />);
+    act(openPanel);
+    // The page behind the panel changes; support itself is still open.
+    act(() => mockRouterChange?.(main));
+    expect(mockSetVisibility).toHaveBeenLastCalledWith(false);
+    act(closeSupportPanel);
+    expect(mockSetVisibility).toHaveBeenLastCalledWith(true);
+  });
 
   it('refreshes from cross-runtime push hints and releases its listeners on unmount', () => {
     const screen = render(<IntercomNotificationContainer />);
