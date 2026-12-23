@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 import { FlatList, View } from 'react-native';
+import { useAnimatedRef, useScrollOffset } from 'react-native-reanimated';
 
 import {
   Button,
@@ -49,14 +50,18 @@ import {
 } from '../components/ConversationRow';
 import {
   SupportCloseButton,
+  SupportHomeBar,
   SupportHomeHeader,
   getSupportCloseInset,
+  getSupportHomeBarHeight,
 } from '../components/SupportHomeHeader';
 import { SupportNavigation } from '../components/SupportNavigation';
 import { SupportPrimeNote } from '../components/SupportPrimeNote';
 import { useSupportResource } from '../hooks/useSupportResource';
 
 import { SupportError } from './SupportError';
+
+import type { ViewStyle } from 'react-native';
 
 const ARTICLE_PLACEHOLDER_WIDTHS = ['80%', '60%', '70%', '50%'] as const;
 // One surface for every home card: a hairline edge that carries dark mode and
@@ -250,7 +255,8 @@ export function SupportInbox({
   sessionError?: () => void;
 }) {
   const intl = useIntl();
-  const { top } = useSafeAreaInsets();
+  const insets = useSafeAreaInsets();
+  const top = platformEnv.isNativeAndroid ? insets.top : 0;
   const theme = useTheme();
   const dark = useThemeVariant() === 'dark';
   const navigation =
@@ -263,7 +269,8 @@ export function SupportInbox({
     setTab(initialTab);
   }, [initialTab, route]);
   const home = tab === 'home';
-  const list = useRef<FlatList<IIntercomConversation>>(null);
+  const list = useAnimatedRef<FlatList<IIntercomConversation>>();
+  const scrollOffset = useScrollOffset(list);
   const switchTab = (next: 'home' | 'messages') => {
     if (next === tab) return;
     setTab(next);
@@ -501,15 +508,21 @@ export function SupportInbox({
   // Cards that already answered stay behind the placeholders until then.
   const homeCards = homeLoading ? undefined : homeContent.data;
   const recentLimit = homeCards?.recentConversationLimit ?? 0;
+  const homeBar = home ? (
+    <SupportHomeBar
+      appearance={appearance}
+      avatars={open.data?.header.avatars}
+      loading={homeLoading}
+      onClose={navigation.popStack}
+      scrollOffset={scrollOffset}
+      top={top}
+    />
+  ) : null;
   const header = (
     <YStack>
+      {platformEnv.isNative ? null : homeBar}
       {home ? (
-        <SupportHomeHeader
-          appearance={appearance}
-          avatars={open.data?.header.avatars}
-          loading={homeLoading}
-          onClose={navigation.popStack}
-        />
+        <SupportHomeHeader appearance={appearance} loading={homeLoading} />
       ) : null}
       <YStack px="$5" gap="$3" pb={home ? '$4' : '$2'}>
         {home && recentLimit && conversations.length ? (
@@ -699,7 +712,7 @@ export function SupportInbox({
   return (
     <Page>
       <Page.Body>
-        <YStack flex={1} bg="$bgApp" pt={platformEnv.isNativeAndroid ? top : 0}>
+        <YStack flex={1} bg="$bgApp" pt={top}>
           {/* Both tabs draw their own header. */}
           <Page.Header headerShown={false} />
           {/* The dark theme's subdued background is lighter than its page,
@@ -718,9 +731,19 @@ export function SupportInbox({
             />
           ) : null}
           {home ? null : messagesHeader}
+          {platformEnv.isNative ? homeBar : null}
           <FlatList
             ref={list}
             testID="support-conversation-list"
+            // On web a card that takes the keyboard focus scrolls clear of the
+            // home bar, with room for its focus ring.
+            style={
+              home && !platformEnv.isNative
+                ? ({
+                    scrollPaddingTop: getSupportHomeBarHeight() + 12,
+                  } as ViewStyle)
+                : undefined
+            }
             data={home ? [] : conversations}
             contentContainerStyle={{ paddingBottom: 20, flexGrow: 1 }}
             keyExtractor={(item) => item.id}
