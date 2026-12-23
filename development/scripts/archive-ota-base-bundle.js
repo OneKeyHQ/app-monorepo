@@ -1437,6 +1437,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
         nodes {
           author { __typename login }
           state
+          submittedAt
           commit { oid }
           onBehalfOf(first: 50) { nodes { combinedSlug } }
         }
@@ -1941,6 +1942,7 @@ function verifyMobileApprovalProvenance({
       latestByReviewer.set(login, {
         login,
         state,
+        submittedAt: String(review?.submittedAt || '').trim(),
         commitId: String(review?.commit?.oid || '')
           .trim()
           .toLowerCase(),
@@ -2003,6 +2005,7 @@ function verifyMobileApprovalProvenance({
     pullRequestNumber: mergedPr.number,
     pullRequestBaseRef: mergedPr.base.ref,
     approvers: activeApprovers,
+    approvalReviewSubmittedAt: finalApprovalReview.submittedAt,
     requiredCodeOwners: codeOwners.owners,
     codeOwnerAuthority,
   };

@@ -30,9 +30,17 @@ import type { IResolveVerifiedSwapBalanceParams } from '../../utils/swapBalanceO
 let mockKeypadEditor:
   | import('@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor').IAmountEditor
   | undefined;
+let mockKeypadStagesDisabled: boolean | undefined;
 jest.mock('./SwapAmountKeypad', () => ({
-  SwapAmountKeypad: ({ editor }: { editor?: typeof mockKeypadEditor }) => {
+  SwapAmountKeypad: ({
+    editor,
+    stagesDisabled,
+  }: {
+    editor?: typeof mockKeypadEditor;
+    stagesDisabled?: boolean;
+  }) => {
     mockKeypadEditor = editor;
+    mockKeypadStagesDisabled = stagesDisabled;
     return null;
   },
 }));
@@ -70,6 +78,11 @@ let mockFromAmount = '';
 let mockSourceLoading = false;
 let mockFromBalance = '';
 let mockFromBalanceOwnerAddress: string | undefined;
+// The raw balance the row would read from the selected token, the display
+// cache or the balance atom.
+let mockRowRawBalance = '';
+let mockMultiplierStatus: 'ready' | 'checking' | 'failed' = 'ready';
+let mockFromMultiplierStatus: 'ready' | 'checking' | 'failed' = 'ready';
 const mockBalanceDetailsPress = jest.fn();
 type IMockBalanceDetailsParams = {
   enabled: boolean;
@@ -133,7 +146,12 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
     }: {
       balanceLeading?: ReactNode;
       balanceHelperProps?: { onPress?: () => void };
-      balanceProps?: { onPress?: () => void; testID?: string; value?: string };
+      balanceProps?: {
+        loading?: boolean;
+        onPress?: () => void;
+        testID?: string;
+        value?: string;
+      };
       hasError?: boolean;
       keypad?: { editor: typeof mockKeypadEditor };
       inputProps?: IMockInputProps;
@@ -168,6 +186,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
             'data-testid': 'amount',
             'data-has-error': Boolean(hasError),
             'data-balance': balanceProps?.value,
+            'data-balance-loading': Boolean(balanceProps?.loading),
             'data-accessory-id': inputProps?.inputAccessoryViewID,
             'data-selector-label': tokenSelectorTriggerProps?.['aria-label'],
             'data-selector-loading': Boolean(
@@ -224,6 +243,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapSelectFromTokenAtom: () => [mockFromToken],
   useSwapSelectToTokenAtom: () => [undefined],
   useSwapSelectedFromTokenBalanceAtom: () => [mockFromBalance],
+  useSwapSelectedFromTokenMultiplierStatusAtom: () => [
+    mockFromMultiplierStatus,
+  ],
   useSwapSelectedTokenBalanceMetaAtom: () => [
     {
       from: {
@@ -233,7 +255,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
       },
     },
   ],
-  useSwapSelectedTokenMultiplierStatusAtom: () => ['ready'],
+  useSwapSelectedTokenMultiplierStatusAtom: () => [mockMultiplierStatus],
   useSwapSelectedTokensColdStartContextAtom: () => [undefined],
   useSwapStockFundingSourceLoadingAtom: () => [mockSourceLoading],
   useSwapTypeSwitchAtom: () => [mockSwapType],
@@ -330,19 +352,21 @@ jest.mock('../../hooks/useSwapXmrBalanceDetails', () => ({
 jest.mock('../../utils/swapBalanceDisplayCacheUtils', () => ({
   resolveSwapBalanceDisplayAccountKey: () => 'k',
   resolveSwapBalanceDisplayCacheEntry: () => undefined,
-  resolveSwapInputDisplayBalance: () => '',
+  resolveSwapInputDisplayBalance: () => mockRowRawBalance,
 }));
-jest.mock('../../utils/swapBalanceOwnerUtils', () => ({
-  buildSwapBalanceAccountIdentity: () => undefined,
-  resolveVerifiedSwapBalance: (params: IResolveVerifiedSwapBalanceParams) =>
-    params.isSourceAccountUnresolved === undefined
-      ? mockVerifiedBalance
-      : jest
-          .requireActual<typeof import('../../utils/swapBalanceOwnerUtils')>(
-            '../../utils/swapBalanceOwnerUtils',
-          )
-          .resolveVerifiedSwapBalance(params),
-}));
+jest.mock('../../utils/swapBalanceOwnerUtils', () => {
+  const actual = jest.requireActual<
+    typeof import('../../utils/swapBalanceOwnerUtils')
+  >('../../utils/swapBalanceOwnerUtils');
+  return {
+    buildSwapBalanceAccountIdentity: () => undefined,
+    isSwapBalanceScaleUnknown: actual.isSwapBalanceScaleUnknown,
+    resolveVerifiedSwapBalance: (params: IResolveVerifiedSwapBalanceParams) =>
+      params.isSourceAccountUnresolved === undefined
+        ? mockVerifiedBalance
+        : actual.resolveVerifiedSwapBalance(params),
+  };
+});
 jest.mock('../../utils/swapDepositActionUtils', () => ({
   isSwapBalanceLoadedZero: () => false,
 }));
@@ -359,17 +383,31 @@ jest.mock('./SwapInputActions', () => {
     __esModule: true,
     default: ({
       showActionBuy,
+      showPercentageInput,
+      percentageInputDisabled,
       isTwap,
     }: {
       showActionBuy: boolean;
+      showPercentageInput?: boolean;
+      percentageInputDisabled?: boolean;
       isTwap?: boolean;
     }) =>
-      showActionBuy
-        ? createElement('button', {
-            'data-testid': 'top-up',
-            'data-twap': isTwap,
-          })
-        : null,
+      createElement(
+        'div',
+        null,
+        showPercentageInput
+          ? createElement('button', {
+              'data-testid': 'percentage-actions',
+              'data-disabled': String(Boolean(percentageInputDisabled)),
+            })
+          : null,
+        showActionBuy
+          ? createElement('button', {
+              'data-testid': 'top-up',
+              'data-twap': isTwap,
+            })
+          : null,
+      ),
   };
 });
 
@@ -414,6 +452,10 @@ beforeEach(() => {
   mockSourceLoading = false;
   mockFromBalance = '';
   mockFromBalanceOwnerAddress = undefined;
+  mockRowRawBalance = '';
+  mockMultiplierStatus = 'ready';
+  mockFromMultiplierStatus = 'ready';
+  mockKeypadStagesDisabled = undefined;
   mockBalanceDetailsPress.mockClear();
   mockUseXmrBalanceDetails.mockClear();
   mockLastInputProps = undefined;
@@ -786,6 +828,163 @@ it('uses the selected BTC address for the balance, Top up and percentage control
   view.getByTestId('swap-max-button').click();
   expect(onBalanceMaxPress).toHaveBeenCalledTimes(1);
   expect(view.queryByTestId('swap-balance-refresh-button')).toBeNull();
+});
+
+describe('a Solana token picked from the selector', () => {
+  // The selector item: a balance, and no multiplier to read it with.
+  const pickedToken: ISwapToken = {
+    networkId: 'sol--101',
+    contractAddress: 'scaled-mint',
+    symbol: 'AAPLx',
+    decimals: 8,
+  };
+  const onBalanceMaxPress = jest.fn();
+  const renderRow = (token: ISwapToken, amountValue = '1') => (
+    <SwapInputContainer
+      direction={ESwapDirectionType.FROM}
+      token={token}
+      amountValue={amountValue}
+      balance=""
+      onSelectToken={jest.fn()}
+      onBalanceMaxPress={onBalanceMaxPress}
+    />
+  );
+  beforeEach(() => {
+    onBalanceMaxPress.mockClear();
+    mockFromToken = pickedToken;
+    mockRowRawBalance = '15';
+    mockMultiplierStatus = 'checking';
+    mockFromMultiplierStatus = 'checking';
+  });
+
+  it('shows no balance number, Max, or active percentage stages until Wallet answers, then enables all at once even while TO is still checking', () => {
+    const view = render(renderRow(pickedToken));
+    const amount = view.getByTestId('amount');
+    expect(amount.getAttribute('data-balance')).toBeNull();
+    expect(amount.getAttribute('data-balance-loading')).toBe('true');
+    expect(view.queryByTestId('swap-max-button')).toBeNull();
+    expect(
+      view.getByTestId('percentage-actions').getAttribute('data-disabled'),
+    ).toBe('true');
+    expect(
+      view.getByTestId('keyboard-stages').getAttribute('data-disabled'),
+    ).toBe('true');
+
+    // Wallet's answer lands as one step: raw balance and multiplier. Even if
+    // the receiving token's multiplier check is still 'checking', FROM Max and
+    // percentage stages are immediately enabled.
+    mockRowRawBalance = '10';
+    mockFromMultiplierStatus = 'ready';
+    const confirmedFrom = { ...pickedToken, balanceMultiplier: '1.5' };
+    mockFromToken = confirmedFrom;
+    view.rerender(renderRow(confirmedFrom));
+    expect(amount.getAttribute('data-balance')).toBe('15');
+    expect(amount.getAttribute('data-balance-loading')).toBe('false');
+    expect(
+      view.getByTestId('percentage-actions').getAttribute('data-disabled'),
+    ).toBe('false');
+    expect(
+      view.getByTestId('keyboard-stages').getAttribute('data-disabled'),
+    ).toBe('false');
+    view.getByTestId('swap-max-button').click();
+    expect(onBalanceMaxPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('enables keypad percentage stages (mobile 100% Max) once FROM multiplier is ready while pair status is checking', () => {
+    const store = createSwapAmountKeypadStore();
+    const view = render(
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapInputContainer
+          direction={ESwapDirectionType.FROM}
+          token={pickedToken}
+          amountValue=""
+          balance=""
+          onSelectToken={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>,
+    );
+    expect(mockKeypadStagesDisabled).toBe(true);
+
+    const confirmedFrom = { ...pickedToken, balanceMultiplier: '1' };
+    mockFromToken = confirmedFrom;
+    mockFromMultiplierStatus = 'ready';
+    view.rerender(
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapInputContainer
+          direction={ESwapDirectionType.FROM}
+          token={confirmedFrom}
+          amountValue=""
+          balance=""
+          onSelectToken={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>,
+    );
+    expect(mockKeypadStagesDisabled).toBe(false);
+  });
+
+  it('blocks non-snapshotted percentage stages while FROM itself is re-verifying an old multiplier, while keeping Max intact', () => {
+    const confirmedFrom = { ...pickedToken, balanceMultiplier: '1.5' };
+    mockFromToken = confirmedFrom;
+    mockFromMultiplierStatus = 'checking';
+    const view = render(renderRow(confirmedFrom));
+    const amount = view.getByTestId('amount');
+    expect(amount.getAttribute('data-balance')).toBe('22.5');
+    expect(amount.getAttribute('data-balance-loading')).toBe('false');
+    expect(view.getByTestId('swap-max-button')).toBeTruthy();
+    expect(
+      view.getByTestId('percentage-actions').getAttribute('data-disabled'),
+    ).toBe('true');
+
+    mockFromMultiplierStatus = 'ready';
+    view.rerender(renderRow(confirmedFrom));
+    expect(
+      view.getByTestId('percentage-actions').getAttribute('data-disabled'),
+    ).toBe('false');
+  });
+
+  it('offers a retry instead of a number once the FROM lookup has failed', () => {
+    mockMultiplierStatus = 'failed';
+    mockFromMultiplierStatus = 'failed';
+    const view = render(renderRow(pickedToken));
+    const amount = view.getByTestId('amount');
+    expect(amount.getAttribute('data-balance')).toBe('--');
+    expect(amount.getAttribute('data-balance-loading')).toBe('false');
+    expect(view.queryByTestId('swap-max-button')).toBeNull();
+    view.getByTestId('swap-balance-refresh-button').click();
+    expect(mockLoadSwapSelectTokenDetail).toHaveBeenCalledWith(
+      ESwapDirectionType.FROM,
+      mockAddressInfo,
+      true,
+    );
+  });
+
+  it('control: the To row, which has no Max, keeps its number during the check', () => {
+    const view = render(
+      <SwapInputContainer
+        direction={ESwapDirectionType.TO}
+        token={pickedToken}
+        amountValue=""
+        balance=""
+        onSelectToken={jest.fn()}
+      />,
+    );
+    const amount = view.getByTestId('amount');
+    expect(amount.getAttribute('data-balance')).toBe('15');
+    expect(amount.getAttribute('data-balance-loading')).toBe('false');
+  });
+
+  it('control: an EVM token shows the selector balance and Max at once', () => {
+    const evmPicked = { ...pickedToken, networkId: 'evm--1', symbol: 'USDC' };
+    mockFromToken = evmPicked;
+    mockFromMultiplierStatus = 'ready';
+    const view = render(renderRow(evmPicked));
+    expect(view.getByTestId('amount').getAttribute('data-balance')).toBe('15');
+    expect(
+      view.getByTestId('percentage-actions').getAttribute('data-disabled'),
+    ).toBe('false');
+    view.getByTestId('swap-max-button').click();
+    expect(onBalanceMaxPress).toHaveBeenCalledTimes(1);
+  });
 });
 
 it('focusing the pay amount raises the Android percentage bar and blur lowers it', () => {

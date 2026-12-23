@@ -82,7 +82,10 @@ import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
-import { PerpSimplePairContext } from '../PerpTabLayout/perpTabLayoutState';
+import {
+  PerpSimplePairContext,
+  exitPerpPairModal,
+} from '../PerpTabLayout/perpTabLayoutState';
 import { getSimpleChartDisplayPerformance } from '../utils/simpleChart';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 import { getFundingRateTextColor } from '../utils/styleUtils';
@@ -889,7 +892,11 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
       ),
     [closePair, isBesideList],
   );
-  const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
+  const { popStack, popToTop } = navigation;
+  const exitSimpleMode = useCallback(
+    () => (isModal ? exitPerpPairModal(popStack) : popToTop()),
+    [isModal, popStack, popToTop],
+  );
   useEffect(() => {
     if (!focused || isSimpleMode) return;
     if (!simpleAvailable) {

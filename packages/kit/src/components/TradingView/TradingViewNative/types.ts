@@ -146,8 +146,6 @@ export interface ITradingViewNativeReferenceLineComponent {
       priceBadgeBackgroundColor?: string;
       /** Offset from the chart's left edge; numbers are pixels. */
       offset: number | { type: 'chartWidthPercentage'; value: number };
-      /** Pixels at the chart's left edge that are covered, e.g. by a rail. */
-      inset?: number;
       /**
        * What `title` shrinks to in a label too narrow for it, longest first.
        * The first text that fits whole is shown and no label where none

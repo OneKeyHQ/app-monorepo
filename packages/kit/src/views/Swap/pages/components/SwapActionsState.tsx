@@ -58,6 +58,7 @@ import {
   useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
+  useSwapSelectedFromTokenMultiplierStatusAtom,
   useSwapSelectedTokenMultiplierStatusAtom,
   useSwapToAnotherAccountAddressAtom,
   useSwapToAnotherAccountSwitch,
@@ -131,6 +132,7 @@ import {
   SWAP_ACTION_CONTENT_RISE_MS,
   SWAP_ACTION_CONTENT_RISE_PX,
 } from '../../utils/swapActionContentMotion';
+import { isSwapBalanceScaleUnknown } from '../../utils/swapBalanceOwnerUtils';
 import { resolveSwapActionGate } from '../../utils/swapCreateAddressActionUtils';
 
 import { SwapActionContentMotion } from './SwapActionContentMotion';
@@ -484,6 +486,7 @@ const SwapActionsState = ({
   const [swapToAnotherAccountAddress] = useSwapToAnotherAccountAddressAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const [multiplierStatus] = useSwapSelectedTokenMultiplierStatusAtom();
+  const [fromMultiplierStatus] = useSwapSelectedFromTokenMultiplierStatusAtom();
   const [deferredQuote] = useSwapDeferredQuoteAtom();
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const swapToAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
@@ -1692,6 +1695,11 @@ const SwapActionsState = ({
     );
   }, [incognitoComponent, incognitoRecipientInputComponent]);
 
+  const isPercentageStageDisabled = isXmrSource
+    ? multiplierStatus !== 'ready'
+    : fromMultiplierStatus !== 'ready' ||
+      isSwapBalanceScaleUnknown(fromToken, swapTypeSwitch);
+
   const desktopFooterComponent = useMemo(
     () => (
       <Page.Footer>
@@ -1749,7 +1757,7 @@ const SwapActionsState = ({
         </Stack>
         {!platformEnv.isNativeIOS ? (
           <PercentageStageOnKeyboard
-            disabled={multiplierStatus !== 'ready'}
+            disabled={isPercentageStageDisabled}
             onSelectPercentageStage={onSelectPercentageStage}
           />
         ) : null}
@@ -1762,7 +1770,7 @@ const SwapActionsState = ({
       desktopActionButtonRef,
       desktopActionWidth,
       isActionDisabled,
-      multiplierStatus,
+      isPercentageStageDisabled,
       onActionHandlerBefore,
       onDesktopActionTagLayout,
       onSelectPercentageStage,
@@ -1778,14 +1786,14 @@ const SwapActionsState = ({
         {!platformEnv.isNativeIOS ? (
           <Page.Footer>
             <PercentageStageOnKeyboard
-              disabled={multiplierStatus !== 'ready'}
+              disabled={isPercentageStageDisabled}
               onSelectPercentageStage={onSelectPercentageStage}
             />
           </Page.Footer>
         ) : null}
       </>
     ),
-    [actionComponent, multiplierStatus, onSelectPercentageStage],
+    [actionComponent, isPercentageStageDisabled, onSelectPercentageStage],
   );
 
   return (

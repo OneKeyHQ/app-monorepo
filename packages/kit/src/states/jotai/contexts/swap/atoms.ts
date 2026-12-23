@@ -794,10 +794,10 @@ export const { atom: swapTokenMultiplierLookupFailureAtom } = contextAtom<
   Partial<Record<ESwapDirectionType, ISwapToken>>
 >({});
 
-export const {
-  atom: swapSelectedTokenMultiplierStatusAtom,
-  use: useSwapSelectedTokenMultiplierStatusAtom,
-} = contextAtomComputed<'ready' | 'checking' | 'failed'>((get) => {
+function getSwapDirectionMultiplierStatus(
+  get: <Value>(atom: import('jotai').Atom<Value>) => Value,
+  direction: 'from' | 'to',
+): 'ready' | 'checking' | 'failed' {
   const swapType = get(swapTypeSwitchAtom());
   if (
     swapType !== ESwapTabSwitchType.SWAP &&
@@ -805,31 +805,52 @@ export const {
   ) {
     return 'ready';
   }
+  const token =
+    direction === 'from'
+      ? get(swapSelectFromTokenAtom())
+      : get(swapSelectToTokenAtom());
+  if (
+    !token ||
+    token.isNative ||
+    !tokenRebaseUtils.supportsBalanceMultiplierLookup(token)
+  ) {
+    return 'ready';
+  }
   const requested = get(swapSelectedTokenBalanceRefreshRequestedAtom());
   const fetching = get(swapSelectTokenDetailFetchingAtom());
-  const failed = get(swapTokenMultiplierLookupFailureAtom());
-  const sides = [
-    ['from', get(swapSelectFromTokenAtom())],
-    ['to', get(swapSelectToTokenAtom())],
-  ] as const;
-  let hasFailure = false;
-  for (const [direction, token] of sides) {
-    if (
-      token &&
-      !token.isNative &&
-      tokenRebaseUtils.supportsBalanceMultiplierLookup(token)
-    ) {
-      if (requested[direction] || fetching[direction]) return 'checking';
-      if (
-        equalTokenNoCaseSensitive({ token1: token, token2: failed[direction] })
-      ) {
-        hasFailure = true;
-      } else if (tokenRebaseUtils.needsBalanceMultiplierLookup(token)) {
-        return 'checking';
-      }
-    }
+  if (requested[direction] || fetching[direction]) {
+    return 'checking';
   }
-  return hasFailure ? 'failed' : 'ready';
+  const failed = get(swapTokenMultiplierLookupFailureAtom());
+  if (equalTokenNoCaseSensitive({ token1: token, token2: failed[direction] })) {
+    return 'failed';
+  }
+  if (tokenRebaseUtils.needsBalanceMultiplierLookup(token)) {
+    return 'checking';
+  }
+  return 'ready';
+}
+
+export const {
+  atom: swapSelectedFromTokenMultiplierStatusAtom,
+  use: useSwapSelectedFromTokenMultiplierStatusAtom,
+} = contextAtomComputed<'ready' | 'checking' | 'failed'>((get) =>
+  getSwapDirectionMultiplierStatus(get, 'from'),
+);
+
+export const {
+  atom: swapSelectedTokenMultiplierStatusAtom,
+  use: useSwapSelectedTokenMultiplierStatusAtom,
+} = contextAtomComputed<'ready' | 'checking' | 'failed'>((get) => {
+  const fromStatus = getSwapDirectionMultiplierStatus(get, 'from');
+  const toStatus = getSwapDirectionMultiplierStatus(get, 'to');
+  if (fromStatus === 'checking' || toStatus === 'checking') {
+    return 'checking';
+  }
+  if (fromStatus === 'failed' || toStatus === 'failed') {
+    return 'failed';
+  }
+  return 'ready';
 });
 
 // Bookkeeping for the stored From/To balance: which token + account it was
@@ -1447,6 +1468,13 @@ export const {
 } = contextAtom<{ orderKey: string; maxPercent: number } | undefined>(
   undefined,
 );
+
+// The detail loader is debounced, so "not fetching" also covers the time
+// before either token has had its first chance to supply a price.
+export const {
+  atom: swapTwapSettledTokenKeysAtom,
+  use: useSwapTwapSettledTokenKeysAtom,
+} = contextAtom<{ visit: number; from?: string; to?: string }>({ visit: 0 });
 
 export const {
   atom: swapTwapRateInvertedAtom,
