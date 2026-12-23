@@ -65,6 +65,11 @@ export const TOKEN_SELECTOR_NAME_COLUMN_WIDTH = 256;
 // name column runs wider than the browse lists'.
 export const TOKEN_SELECTOR_SEARCH_NAME_COLUMN_WIDTH = 312;
 
+// With a trade button ending each row, the name column gives up the room that
+// button takes; it still fits a short name beside the address.
+export const TOKEN_SELECTOR_TRADE_COLUMN_WIDTH = 104;
+export const TOKEN_SELECTOR_TRADE_NAME_COLUMN_WIDTH = 272;
+
 export type IMarketTokenSelectorMetricColumn =
   | 'price'
   | 'change'
