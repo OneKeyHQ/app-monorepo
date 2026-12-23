@@ -1,5 +1,7 @@
+import { useState } from 'react';
+
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
+import { Animated as NativeAnimated, StyleSheet } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import {
@@ -85,27 +87,57 @@ function SupportIllustration({
   ) : null;
 }
 
-type IBarBackgroundProps = {
-  appearance?: IIntercomAppearance;
-  // How far the page is scrolled.
-  scrollOffset: SharedValue<number>;
-};
+// How far the apps' list is scrolled, for the bar's color. React Native's own
+// animation changes the bar while the list handles the scroll. Reanimated's
+// reaches the screen a frame later on Android, and the greeting would show
+// behind the logo when a fling starts.
+export function useNativeHomeBarScroll() {
+  const [scroll] = useState(() => {
+    if (!platformEnv.isNative) return undefined;
+    const offset = new NativeAnimated.Value(0);
+    return {
+      onScroll: NativeAnimated.event(
+        [{ nativeEvent: { contentOffset: { y: offset } } }],
+        { useNativeDriver: true },
+      ),
+      filled: offset.interpolate({
+        inputRange: [0, BAR_FADE_DISTANCE],
+        outputRange: [0, 1],
+        extrapolate: 'clamp',
+      }),
+    };
+  });
+  return scroll;
+}
 
-// In the apps the color comes in on the UI thread, together with the scroll.
-// At the top the bar is clear, so the refresh spinner shows through it.
-function NativeBarBackground({ scrollOffset }: IBarBackgroundProps) {
+// The page's color behind the home bar in the apps. At the top it is clear, so
+// the refresh spinner shows through the bar.
+export function NativeHomeBarBackground({
+  filled,
+  hidden,
+  top,
+}: {
+  filled: NativeAnimated.AnimatedInterpolation<number>;
+  // The message list has no home bar, but this view stays: an animated value
+  // that no view uses stops following the list.
+  hidden: boolean;
+  top: number;
+}) {
   const theme = useTheme();
-  const style = useAnimatedStyle(() => ({
-    opacity: scrolledPart(scrollOffset.value),
-  }));
   return (
-    <Animated.View
+    <NativeAnimated.View
       testID="support-home-bar-background"
-      style={[
-        StyleSheet.absoluteFill,
-        { backgroundColor: theme.bgApp.val },
-        style,
-      ]}
+      style={{
+        position: 'absolute',
+        top,
+        left: 0,
+        right: 0,
+        height: getSupportHomeBarHeight(),
+        zIndex: 1,
+        display: hidden ? 'none' : 'flex',
+        backgroundColor: theme.bgApp.val,
+        opacity: filled,
+      }}
     />
   );
 }
@@ -114,7 +146,14 @@ function NativeBarBackground({ scrollOffset }: IBarBackgroundProps) {
 // script brings in would let the greeting show through for a moment. On web the
 // bar always has the page's color instead. The top of the illustration is drawn
 // on it once more and leaves with the scroll.
-function WebBarBackground({ appearance, scrollOffset }: IBarBackgroundProps) {
+function WebBarBackground({
+  appearance,
+  scrollOffset,
+}: {
+  appearance?: IIntercomAppearance;
+  // How far the page is scrolled.
+  scrollOffset: SharedValue<number>;
+}) {
   const style = useAnimatedStyle(() => ({
     opacity: 1 - scrolledPart(scrollOffset.value),
     transform: [{ translateY: -scrollOffset.value }],
@@ -181,17 +220,17 @@ export function SupportHomeBar({
   onClose,
   scrollOffset,
   top,
-}: IBarBackgroundProps & {
+}: {
+  appearance?: IIntercomAppearance;
   avatars?: IIntercomAvatar[];
   loading?: boolean;
   onClose: () => void;
+  // How far a web page is scrolled.
+  scrollOffset: SharedValue<number>;
   // Where the page starts under a phone's status bar.
   top: number;
 }) {
   const height = getSupportHomeBarHeight();
-  const Background = platformEnv.isNative
-    ? NativeBarBackground
-    : WebBarBackground;
   return (
     <YStack
       testID="support-home-bar"
@@ -205,7 +244,9 @@ export function SupportHomeBar({
         ? ({ position: 'absolute', top, left: 0, right: 0 } as const)
         : ({ position: 'sticky', top: 0, mb: -height } as const))}
     >
-      <Background appearance={appearance} scrollOffset={scrollOffset} />
+      {platformEnv.isNative ? null : (
+        <WebBarBackground appearance={appearance} scrollOffset={scrollOffset} />
+      )}
       {/* The logo takes the leading slot that the Messages tab gives its
           refresh button, its center as far in as the close button's on the
           right. */}
@@ -253,8 +294,8 @@ export function SupportHomeHeader({
         <YStack
           testID="support-home-header-skeleton"
           px="$10"
-          pt={GREETING_TOP}
-          pb="$7"
+          mt={GREETING_TOP}
+          mb="$7"
         >
           <YStack height={34} justifyContent="center">
             <Skeleton w={120} h={24} />
@@ -264,7 +305,7 @@ export function SupportHomeHeader({
           </YStack>
         </YStack>
       ) : (
-        <YStack px="$10" pt={GREETING_TOP} pb="$7">
+        <YStack px="$10" mt={GREETING_TOP} mb="$7">
           {appearance?.greeting ? (
             <SizableText
               size="$heading2xl"

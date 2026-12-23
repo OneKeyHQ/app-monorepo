@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
-import { FlatList, View } from 'react-native';
+import { Animated, FlatList, View } from 'react-native';
 import { useAnimatedRef, useScrollOffset } from 'react-native-reanimated';
 
 import {
@@ -49,11 +49,13 @@ import {
   ConversationRowSkeleton,
 } from '../components/ConversationRow';
 import {
+  NativeHomeBarBackground,
   SupportCloseButton,
   SupportHomeBar,
   SupportHomeHeader,
   getSupportCloseInset,
   getSupportHomeBarHeight,
+  useNativeHomeBarScroll,
 } from '../components/SupportHomeHeader';
 import { SupportNavigation } from '../components/SupportNavigation';
 import { SupportPrimeNote } from '../components/SupportPrimeNote';
@@ -270,7 +272,9 @@ export function SupportInbox({
   }, [initialTab, route]);
   const home = tab === 'home';
   const list = useAnimatedRef<FlatList<IIntercomConversation>>();
-  const scrollOffset = useScrollOffset(list);
+  const nativeScroll = useNativeHomeBarScroll();
+  const scrollOffset = useScrollOffset(nativeScroll ? null : list);
+  const List = (nativeScroll ? Animated.FlatList : FlatList) as typeof FlatList;
   const switchTab = (next: 'home' | 'messages') => {
     if (next === tab) return;
     setTab(next);
@@ -520,7 +524,7 @@ export function SupportInbox({
   ) : null;
   const header = (
     <YStack>
-      {platformEnv.isNative ? null : homeBar}
+      {nativeScroll ? null : homeBar}
       {home ? (
         <SupportHomeHeader appearance={appearance} loading={homeLoading} />
       ) : null}
@@ -731,10 +735,20 @@ export function SupportInbox({
             />
           ) : null}
           {home ? null : messagesHeader}
-          {platformEnv.isNative ? homeBar : null}
-          <FlatList
+          {nativeScroll ? (
+            <>
+              <NativeHomeBarBackground
+                filled={nativeScroll.filled}
+                hidden={!home}
+                top={top}
+              />
+              {homeBar}
+            </>
+          ) : null}
+          <List
             ref={list}
             testID="support-conversation-list"
+            onScroll={nativeScroll?.onScroll}
             // On web a card that takes the keyboard focus scrolls clear of the
             // home bar, with room for its focus ring.
             style={

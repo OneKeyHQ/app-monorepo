@@ -203,8 +203,88 @@ jest.mock('../../WebView/utils/webViewNavigation', () => ({
   openWebView: jest.fn(),
 }));
 jest.mock('react-native', () => {
-  const { useImperativeHandle, useRef } =
+  const { useEffect, useImperativeHandle, useRef } =
     jest.requireActual<typeof import('react')>('react');
+  type IScrollEvent = { nativeEvent: { contentOffset: { y: number } } };
+  type IListProps<T> = {
+    ref?: Ref<unknown>;
+    testID?: string;
+    style?: CSSProperties;
+    data: T[];
+    onScroll?: (event: IScrollEvent) => void;
+    renderItem: (item: { item: T; index: number }) => ReactNode;
+    ListHeaderComponent?: ReactNode;
+    ListEmptyComponent?: ReactNode;
+    ListFooterComponent?: ReactNode;
+  };
+  const FlatList = <T,>({
+    ref,
+    testID,
+    style,
+    data,
+    onScroll,
+    renderItem,
+    ListHeaderComponent,
+    ListEmptyComponent,
+    ListFooterComponent,
+  }: IListProps<T>) => {
+    const node = useRef<HTMLDivElement>(null);
+    useImperativeHandle(ref, () => ({
+      getScrollableNode: () => node.current,
+      scrollToOffset: ({ offset }: { offset: number }) => {
+        if (node.current) node.current.scrollTop = offset;
+      },
+    }));
+    return (
+      <div
+        ref={node}
+        data-testid={testID}
+        data-scroll-padding={style?.scrollPaddingTop}
+        onScroll={({ currentTarget }) =>
+          onScroll?.({
+            nativeEvent: { contentOffset: { y: currentTarget.scrollTop } },
+          })
+        }
+      >
+        {ListHeaderComponent}
+        {data.length ? null : ListEmptyComponent}
+        {data.map((item, index) => (
+          <div key={index}>{renderItem({ item, index })}</div>
+        ))}
+        {ListFooterComponent}
+      </div>
+    );
+  };
+  // Like React Native's native driver: only an animated list feeds a value, and
+  // only while a mounted view uses that value.
+  class Value {
+    views = 0;
+
+    constructor(public current: number) {}
+
+    interpolate({
+      inputRange: [from, to],
+      outputRange: [low, high],
+      extrapolate,
+    }: {
+      inputRange: number[];
+      outputRange: number[];
+      extrapolate?: string;
+    }) {
+      return {
+        source: this,
+        read: () => {
+          const part = (this.current - from) / (to - from);
+          return (
+            low +
+            (high - low) *
+              (extrapolate === 'clamp' ? Math.min(Math.max(part, 0), 1) : part)
+          );
+        },
+      };
+    }
+  }
+  type IAnimatedEvent = { follow: (event: IScrollEvent) => void };
   return {
     View: ({ children }: PropsWithChildren) => <div>{children}</div>,
     StyleSheet: { hairlineWidth: 1, absoluteFill: { position: 'absolute' } },
@@ -213,46 +293,54 @@ jest.mock('react-native', () => {
       currentState: 'active',
       addEventListener: () => ({ remove: jest.fn() }),
     },
-    FlatList: <T,>({
-      ref,
-      testID,
-      style,
-      data,
-      renderItem,
-      ListHeaderComponent,
-      ListEmptyComponent,
-      ListFooterComponent,
-    }: {
-      ref?: Ref<unknown>;
-      testID?: string;
-      style?: CSSProperties;
-      data: T[];
-      renderItem: (item: { item: T; index: number }) => ReactNode;
-      ListHeaderComponent?: ReactNode;
-      ListEmptyComponent?: ReactNode;
-      ListFooterComponent?: ReactNode;
-    }) => {
-      const node = useRef<HTMLDivElement>(null);
-      useImperativeHandle(ref, () => ({
-        getScrollableNode: () => node.current,
-        scrollToOffset: ({ offset }: { offset: number }) => {
-          if (node.current) node.current.scrollTop = offset;
+    FlatList,
+    Animated: {
+      Value,
+      event: ([{ nativeEvent }]: [
+        { nativeEvent: { contentOffset: { y: Value } } },
+      ]): IAnimatedEvent => ({
+        follow: (event) => {
+          const value = nativeEvent.contentOffset.y;
+          if (value.views) value.current = event.nativeEvent.contentOffset.y;
         },
-      }));
-      return (
-        <div
-          ref={node}
-          data-testid={testID}
-          data-scroll-padding={style?.scrollPaddingTop}
-        >
-          {ListHeaderComponent}
-          {data.length ? null : ListEmptyComponent}
-          {data.map((item, index) => (
-            <div key={index}>{renderItem({ item, index })}</div>
-          ))}
-          {ListFooterComponent}
-        </div>
-      );
+      }),
+      FlatList: <T,>({
+        onScroll,
+        ...props
+      }: Omit<IListProps<T>, 'onScroll'> & { onScroll: IAnimatedEvent }) => (
+        <FlatList {...props} onScroll={onScroll.follow} />
+      ),
+      View: ({
+        testID,
+        style,
+      }: {
+        testID?: string;
+        style: {
+          top: number;
+          height: number;
+          display: string;
+          backgroundColor: string;
+          opacity: ReturnType<Value['interpolate']>;
+        };
+      }) => {
+        const { source, read } = style.opacity;
+        useEffect(() => {
+          source.views += 1;
+          return () => {
+            source.views -= 1;
+          };
+        }, [source]);
+        return (
+          <div
+            data-testid={testID}
+            data-top={style.top}
+            data-height={style.height}
+            data-display={style.display}
+            data-bg={style.backgroundColor}
+            data-opacity={read()}
+          />
+        );
+      },
     },
   };
 });
@@ -1533,6 +1621,7 @@ describe('the top of the support home', () => {
       bar,
       scrollTo: (offset: number) => {
         list.scrollTop = offset;
+        fireEvent.scroll(list);
         view.rerender(<SupportScreen />);
       },
     };
@@ -1602,8 +1691,15 @@ describe('the top of the support home', () => {
 
     it('lies over the scrolling page', async () => {
       const { bar, list } = await openHome();
+      const background = screen.getByTestId('support-home-bar-background');
       expect(list.contains(bar)).toBe(false);
+      expect(list.contains(background)).toBe(false);
       expect(bar.dataset).toMatchObject({ position: 'absolute', top });
+      expect(background.dataset).toMatchObject({
+        top,
+        height: bar.dataset.height,
+        display: 'flex',
+      });
       expect(list.dataset.scrollPadding).toBeUndefined();
     });
 
@@ -1622,6 +1718,22 @@ describe('the top of the support home', () => {
         scrollTo(offset);
         expect(opacity('support-home-bar-background')).toBe(filled);
       }
+    });
+
+    it('still follows the page after the message list was open', async () => {
+      const { scrollTo } = await openHome();
+      const background = () =>
+        screen.getByTestId('support-home-bar-background').dataset;
+      scrollTo(300);
+      fireEvent.click(screen.getByTestId('support-message-history'));
+      await screen.findByTestId('support-messages-title');
+      expect(background().display).toBe('none');
+      // The list tells of its jump to the top only after the switch.
+      scrollTo(0);
+      fireEvent.click(screen.getByTestId('support-home'));
+      expect(background()).toMatchObject({ display: 'flex', opacity: '0' });
+      scrollTo(300);
+      expect(background().opacity).toBe('1');
     });
   });
 
