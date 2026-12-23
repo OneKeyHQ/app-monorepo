@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/unbound-method */
 
 import axios from 'axios';
+import { ethers } from 'ethers';
 
+import { hashMessage } from '@onekeyhq/core/src/chains/evm/message';
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -1449,11 +1451,12 @@ describe('ServiceReferralCode.getBoundEvmReferralCodeWalletInfo', () => {
 
 describe('ServiceReferralCode.autoSignBoundReferralCodeMessageByHDWallet', () => {
   const accountId = "hd-1--m/44'/60'/0'/0/0";
+  const code = 'R7EKUT';
   const text = `
 Onekey wants you to sign in with your account:
 0x7e5f4552091a69125d5dfcb7b8c2659029395bdf
 
-Bind current wallet to invite code: R7EKUT
+Bind current wallet to invite code: ${code}
 
 Nonce: 49d2e008900e33585c255346de1ee9e4
 Issued At: 2026-12-23T02:28:52.731Z
@@ -1493,7 +1496,7 @@ Issued At: 2026-12-23T02:28:52.731Z
       unsignedMessage,
       networkId,
       accountId,
-      referralCode: 'R7EKUT',
+      referralCode: code,
     });
     return { result, unsignedMessage, getAccount, signMessage };
   }
@@ -1509,6 +1512,13 @@ Issued At: 2026-12-23T02:28:52.731Z
       networkId: 'evm--1',
       accountId,
     });
+    // What the signer hashes is the text that was checked.
+    expect(
+      hashMessage({
+        messageType: EMessageTypesEth.PERSONAL_SIGN,
+        message: unsignedMessage.message,
+      }),
+    ).toBe(ethers.utils.hashMessage(text));
     expect(logMismatch).not.toHaveBeenCalled();
   });
 
@@ -1519,7 +1529,7 @@ Issued At: 2026-12-23T02:28:52.731Z
       { message: text.replace('0x7e5f', '0x7e5e') },
       'address',
     ],
-    ['another code', { message: text.replace('R7EKUT', 'VIP999') }, 'code'],
+    ['another code', { message: text.replace(code, 'VIP999') }, 'code'],
     ['a list with the text in it', { message: [text] }, 'format'],
     ['another type', { type: EMessageTypesEth.ETH_SIGN }, 'format'],
     ['another network', { networkId: 'evm--137' }, 'format'],
