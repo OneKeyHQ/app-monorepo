@@ -80,7 +80,13 @@ describe.each(Object.keys(retry) as (keyof ITransferActions)[])(
       [
         EUpdateErrorCode.cancelled,
         Outcome.Cancelled,
-        name === 'onRecordFailure' || name === 'onKeepRetry'
+        [
+          'onReadTransfer',
+          'onResetRetry',
+          'onReadArtifact',
+          'onRecordFailure',
+          'onKeepRetry',
+        ].includes(name)
           ? State.Stopped
           : State.Paused,
       ],

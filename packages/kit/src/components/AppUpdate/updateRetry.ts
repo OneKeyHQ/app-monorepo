@@ -2,8 +2,8 @@
 import { globalNetInfo } from '@onekeyhq/components/src/hooks/useNetInfo';
 import {
   Event as Result,
-  State,
-  runCommand,
+  runCommandResult,
+  subcommand,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -36,81 +36,35 @@ export function computeDownloadRetryDelayMs(attempt: number): number {
   return Math.min(exp, DOWNLOAD_RETRY_MAX_DELAY_MS);
 }
 
-/**
- * Wait until either `timeoutMs` elapses OR globalNetInfo reports the device
- * is online (isInternetReachable !== false), whichever comes first. The
- * `null` (unknown) state is treated as "not offline" — we never block on a
- * NetInfo that hasn't booted yet, since blocking on `null` would wedge the
- * retry loop on environments where the reachability probe never runs.
- */
-async function waitForOnlineOrTimeout(
-  timeoutMs: number,
-  context: string,
-  signal?: AbortSignal,
-): Promise<void> {
-  if (signal?.aborted) return;
-  if (globalNetInfo.currentState().isInternetReachable !== false) return;
-  const startedAt = Date.now();
-  defaultLogger.app.appUpdate.log(
-    `${context}: offline-wait start, cap=${timeoutMs}ms`,
-  );
-  // Default to 'timeout'; only the listener path overrides to 'online'.
-  let exitReason: 'online' | 'timeout' | 'aborted' = 'timeout';
-  await new Promise<void>((resolve) => {
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let unsubscribe: (() => void) | null = null;
-    let resolved = false;
-    let onAbort: (() => void) | null = null;
-    const finish = () => {
-      if (resolved) return;
-      resolved = true;
-      if (timeoutId !== null) clearTimeout(timeoutId);
-      unsubscribe?.();
-      if (onAbort) signal?.removeEventListener('abort', onAbort);
-      resolve();
-    };
-    onAbort = () => {
-      exitReason = 'aborted';
-      finish();
-    };
-    timeoutId = setTimeout(finish, timeoutMs);
-    unsubscribe = globalNetInfo.addEventListener((state) => {
-      if (state.isInternetReachable !== false) {
-        exitReason = 'online';
-        finish();
-      }
-    });
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-  defaultLogger.app.appUpdate.log(
-    `${context}: offline-wait end reason=${exitReason} elapsed=${
-      Date.now() - startedAt
-    }ms`,
-  );
-}
-
+// Clean up after subscription returns, even when NetInfo calls us synchronously.
 async function waitWithSignal(
   delayMs: number,
   signal?: AbortSignal,
-): Promise<void> {
-  if (!signal) {
+  offline = false,
+) {
+  if (signal?.aborted) return 'aborted';
+  if (!signal && !offline) {
     await timerUtils.wait(delayMs);
-    return;
+    return 'timeout';
   }
-  if (signal.aborted) return;
-  await new Promise<void>((resolve) => {
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-    const finish = () => {
-      if (timerId !== null) {
-        clearTimeout(timerId);
-        timerId = null;
-      }
-      signal.removeEventListener('abort', finish);
-      resolve();
-    };
-    timerId = setTimeout(finish, delayMs);
-    signal.addEventListener('abort', finish, { once: true });
-  });
+  let unsubscribe: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
+  try {
+    return await new Promise<'online' | 'timeout' | 'aborted'>((resolve) => {
+      abort = () => resolve('aborted');
+      signal?.addEventListener('abort', abort, { once: true });
+      timer = setTimeout(() => resolve('timeout'), delayMs);
+      if (offline)
+        unsubscribe = globalNetInfo.addEventListener((state) => {
+          if (state.isInternetReachable !== false) resolve('online');
+        });
+    });
+  } finally {
+    clearTimeout(timer);
+    unsubscribe?.();
+    if (abort) signal?.removeEventListener('abort', abort);
+  }
 }
 
 function throwIfAborted(
@@ -137,24 +91,21 @@ async function waitBeforeRetry(
   context: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (signal?.aborted) return;
-  const baseDelay = computeDownloadRetryDelayMs(attempt);
-  if (globalNetInfo.currentState().isInternetReachable === false) {
-    await waitForOnlineOrTimeout(
-      DOWNLOAD_RETRY_OFFLINE_WAIT_MS,
-      context,
-      signal,
-    );
-    if (signal?.aborted) return;
-    // After the listener fires (or the offline cap expires), give the OS a
-    // moment to stabilize the new path before we hammer the CDN again.
-    await waitWithSignal(
-      Math.min(baseDelay, DOWNLOAD_RETRY_ONLINE_GRACE_MS),
-      signal,
-    );
+  const delay = computeDownloadRetryDelayMs(attempt);
+  if (globalNetInfo.currentState().isInternetReachable !== false) {
+    await waitWithSignal(delay, signal);
     return;
   }
-  await waitWithSignal(baseDelay, signal);
+  const start = Date.now();
+  const reason = await waitWithSignal(
+    DOWNLOAD_RETRY_OFFLINE_WAIT_MS,
+    signal,
+    true,
+  );
+  defaultLogger.app.appUpdate.log(
+    `${context}: offline-wait end reason=${reason} elapsed=${Date.now() - start}ms`,
+  );
+  await waitWithSignal(Math.min(delay, DOWNLOAD_RETRY_ONLINE_GRACE_MS), signal);
 }
 
 /**
@@ -209,18 +160,13 @@ export interface IDownloadRetryOptions {
   recordAttempt?: () => Promise<IDownloadRetryBudgetResult>;
   // Clear the attempt budget on success.
   resetBudget?: () => Promise<void>;
-  // OCDS §4 — obtain a fresh signed URL after a 401/403 (permanent-this-URL).
-  // Returns true if a fresh URL is now available to retry against, false if
-  // the URL could not be refreshed (→ terminal), or `{ refreshed: false,
-  // retryableError }` when the refresh request itself failed transiently.
   clearOldDownload?: () => Promise<boolean>;
   refreshUrl?: () => Promise<
     | boolean
-    | {
-        refreshed: boolean;
-        retryableError?: IUpdateErrorDTO;
-        change?: 'changed' | 'withdrawn' | 'superseded';
-      }
+    | Result.DiffChanged
+    | Result.DiffWithdrawn
+    | Result.TargetChanged
+    | { refreshed: false; retryableError: IUpdateErrorDTO }
   >;
   // Optional abort signal (e.g., from a foreground stage timeout) that stops
   // any pending backoff/offline wait and prevents further attempts.
@@ -236,6 +182,9 @@ export interface IDownloadRetryOptions {
   // Without an explicit signal, the failure is not identified as fallback.
   isFallbackFailure?: (error: unknown) => boolean;
 }
+
+// An obsolete operation must never cancel its replacement.
+export const TRANSFER_SUPERSEDED = new Error('Transfer superseded');
 
 // The same request is resumed after renewal, including a verification call
 // that is fetching the full archive internally. The policy bounds both loops.
@@ -253,7 +202,6 @@ export async function runDownloadWithRetry<T>(
     });
   let value: { data: T } | undefined;
   let last: Error | undefined;
-  let requestFailed = false;
   let cause: unknown;
   let attempt = -1;
   let refreshAttempt = -1;
@@ -262,7 +210,6 @@ export async function runDownloadWithRetry<T>(
     e: unknown,
     method: string,
   ): Result.Cancelled | Result.ActionFailed {
-    requestFailed = false;
     const error = getUpdateError(
       e,
       method === 'onClearOldDownload' ? 'cleanup' : step,
@@ -279,7 +226,7 @@ export async function runDownloadWithRetry<T>(
     return Result.Elapsed as const;
   }
 
-  const state = await runCommand(
+  const { event } = await runCommandResult(
     Result.Transport,
     {
       async onRunRequest() {
@@ -301,7 +248,6 @@ export async function runDownloadWithRetry<T>(
           return Result.Succeeded;
         } catch (e) {
           const error = getUpdateError(e, step);
-          requestFailed = error.code !== EUpdateErrorCode.cancelled;
           cause = e;
           last = createUpdateError(error);
           if (error.code === EUpdateErrorCode.cancelled)
@@ -315,81 +261,64 @@ export async function runDownloadWithRetry<T>(
         }
       },
       onWaitNetwork: () => wait(attempt),
-      async onRenewLink() {
-        requestFailed = false;
-        const status = await runCommand(
-          Result.Renew,
-          {
-            async onClearOldDownload() {
-              throwIfAborted(signal, step);
-              if (await options.clearOldDownload?.()) return Result.Rechecked;
-              last = createUpdateError({
-                code: EUpdateErrorCode.cancelled,
-                step,
-              });
-              return Result.Superseded;
-            },
-            onWaitLink: () => wait(refreshAttempt),
-            async onRequestLink() {
-              refreshAttempt += 1;
-              throwIfAborted(signal, step);
-              const response = await options
-                .refreshUrl?.()
-                .catch((e: unknown) => {
-                  const error = getUpdateError(e, step);
-                  if (
-                    error.code === EUpdateErrorCode.cancelled ||
-                    error.code === EUpdateErrorCode.storageError
-                  )
-                    throw createUpdateError(error);
-                  return isRetryableUpdateError(error)
-                    ? { refreshed: false, retryableError: error }
-                    : false;
-                });
-              throwIfAborted(signal, step);
-              if (
-                response &&
-                typeof response === 'object' &&
-                'change' in response
-              ) {
-                if (response.change === 'changed') return Result.DiffChanged;
-                if (response.change === 'withdrawn')
-                  return Result.DiffWithdrawn;
-                if (response.change === 'superseded') {
-                  last = createUpdateError({
-                    code: EUpdateErrorCode.cancelled,
-                    step,
-                  });
-                  return Result.TargetChanged;
-                }
-              }
-              if (response === true || (response && response.refreshed))
-                return Result.Renewed;
-              if (response && response.retryableError) {
-                last = createUpdateError({ ...response.retryableError, step });
-                return Result.Transient;
-              }
-              last = new DownloadGaveUpError({
-                reason: 'urlDead',
-                cause,
-                step,
-              });
-              return Result.ActionFailed;
-            },
+      onRenewLink: subcommand(
+        Result.Renew,
+        {
+          async onClearOldDownload() {
+            throwIfAborted(signal, step);
+            return (await options.clearOldDownload?.())
+              ? Result.Rechecked
+              : Result.Superseded;
           },
-          onError,
-        );
-        return status === State.TransportDone
-          ? Result.Renewed
-          : Result.ActionFailed;
-      },
+          onWaitLink: () => wait(refreshAttempt),
+          async onRequestLink() {
+            refreshAttempt += 1;
+            throwIfAborted(signal, step);
+            let response;
+            try {
+              response = await options.refreshUrl?.();
+            } catch (e) {
+              const error = getUpdateError(e, step);
+              if (
+                error.code === EUpdateErrorCode.cancelled ||
+                error.code === EUpdateErrorCode.storageError
+              )
+                throw e;
+              response = isRetryableUpdateError(error) && {
+                retryableError: error,
+              };
+            }
+            throwIfAborted(signal, step);
+            if (typeof response === 'number') return response;
+            if (response === true) return Result.Renewed;
+            if (response) {
+              last = createUpdateError({ ...response.retryableError, step });
+              return Result.Transient;
+            }
+            last = new DownloadGaveUpError({ reason: 'urlDead', cause, step });
+            return Result.ActionFailed;
+          },
+        },
+        {
+          [Result.Renewed]: Result.Renewed,
+          [Result.Rechecked]: Result.Renewed,
+          [Result.Cancelled]: Result.Cancelled,
+          [Result.TargetChanged]: Result.Superseded,
+          [Result.Superseded]: Result.Superseded,
+          [Result.ActionFailed]: Result.ActionFailed,
+          [Result.Transient]: Result.ActionFailed,
+        },
+        onError,
+      ),
     },
     onError,
   );
-  if (value && state === State.TransportDone) return value.data;
+  if (event === Result.Superseded) throw TRANSFER_SUPERSEDED;
+  if (value && event === Result.Succeeded) return value.data;
   if (
-    requestFailed &&
-    !(last instanceof DownloadGaveUpError) &&
+    (event === Result.Rejected ||
+      event === Result.Transient ||
+      event === Result.UrlExpired) &&
     options.isFallbackFailure?.(cause)
   ) {
     throw new DownloadGaveUpError({ reason: 'fallbackFailed', cause, step });

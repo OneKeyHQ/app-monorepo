@@ -71,6 +71,9 @@ Reconcile == <<"Reconciling","ReconcileMissing">>
 TransferRow(s, producers, retry, results) ==
   Row(s, producers, [ActionFailed |-> Fail, Rejected |-> Fail,
                      Cancelled |-> Pause, Transient |-> <<retry,"RecordFailure">>] @@ results)
+Preflight(s, op, results) ==
+  Row(s, {op}, [ActionFailed |-> Stop, Rejected |-> Stop, Cancelled |-> Stop,
+                Transient |-> Wait("CheckLater")] @@ results)
 Settlement == {Row(s, {"RecordFailure"}, [
     Recorded |-> IF s = "Failing" THEN Stop ELSE Wait(s),
     ActionFailed |-> Stop, Rejected |-> Stop, Cancelled |-> Stop, Transient |-> Stop]) :
@@ -80,11 +83,11 @@ ReceiptRoutes(action) == [e \in DOMAIN ReceiptStages |-> <<ReceiptStages[e],acti
 RestoredStage == [RetryFetch |-> Fetch, RetryVerify |-> Verify, RetryPackage |-> CheckArchive]
 Delivery == {
   Input(Start, [Transfer |-> <<"Transfer","ReadTransfer">>]),
-  TransferRow("Transfer", {"ReadTransfer"}, "CheckLater", [
+  Preflight("Transfer", "ReadTransfer", [
     BeginDownload |-> Select, ResumeFetch |-> Fetch, ResumeVerify |-> Verify, ResumePackage |-> CheckArchive,
     InvalidReceipt |-> <<"Transfer","ResetRetry">>, Superseded |-> Stop] @@ ReceiptRoutes("KeepRetry")),
-  TransferRow("Transfer", {"ResetRetry"}, "CheckLater", [Rechecked |-> Select, Superseded |-> Stop]),
-  TransferRow("Artifact", {"ReadArtifact"}, "CheckLater", [
+  Preflight("Transfer", "ResetRetry", [Rechecked |-> Select, Superseded |-> Stop]),
+  Preflight("Artifact", "ReadArtifact", [
     FullOnly |-> Download, DiffEligible |-> Delta]),
   TransferRow("Downloading", {"DownloadFull","InspectFull"}, "RetryDownload", [
     FullDownloaded |-> <<"SignatureFile","FetchFullSignature">>, Missing |-> Reconcile, Superseded |-> Stop]),
@@ -113,16 +116,22 @@ Delivery == {
     Published |-> Wait("Ready"), Superseded |-> Stop]),
   Input("Paused", [Accept |-> Select, Withdraw |-> Stop]),
   Input("Incomplete", [Accept |-> Select, Cancel |-> Stop]),
-  Input("Recovery", [PackageLost |-> <<"Recovery","ReadMissingBudget">>,
+  Input("Recovery", [PackageLost |-> <<"Recovery","ReadLossKind">>,
                      RetryDue |-> <<"Recovery","ReadRecoveryBudget">>, Withdraw |-> Stop]),
-  Row("Recovery", {"ReadMissingBudget"}, [
-    AutoRetry |-> Wait("RetryDownload"), UserRetry |-> Wait("Incomplete"), LimitReached |-> Wait("Incomplete")]),
+  Row("Recovery", {"ReadLossKind"}, [
+    Missing |-> <<"Lost","ReadMissingBudget">>, Corrupt |-> <<"Damaged","ReadMissingBudget">>,
+    DamagedShell |-> Stop]),
+  Row("Lost", {"ReadMissingBudget"}, [
+    Available |-> Wait("RetryDownload"), Manual |-> Wait("Incomplete"), LimitReached |-> Wait("Incomplete")]),
+  Row("Damaged", {"ReadMissingBudget"}, [
+    Available |-> Wait("RetryDownload"), Manual |-> Stop, LimitReached |-> Stop]),
+  Row("Freezing", {"Freeze"}, [Frozen |-> Stop, Superseded |-> Stop, ActionFailed |-> Stop]),
   Row("Recovery", {"ReadRecoveryBudget"}, [
-    Available |-> <<"Recovery","ReadReceipt">>, Exhausted |-> <<"Stopped","Freeze">>,
-    NotDue |-> Recover, Rejected |-> Stop]),
+    Available |-> <<"Recovery","ReadReceipt">>, Exhausted |-> <<"Freezing","Freeze">>,
+    NotDue |-> Recover, Rejected |-> Stop, ActionFailed |-> Stop]),
   Row("Recovery", {"ReadReceipt"}, [
     BeginDownload |-> Wait("RetryDownload"), InvalidReceipt |-> Wait("RetryDownload"),
-    Superseded |-> Stop] @@ ReceiptRoutes("None"))
+    Superseded |-> Stop, ActionFailed |-> Stop] @@ ReceiptRoutes("None"))
 } \cup {Row(s, {"KeepRetry"}, [
    Rechecked |-> RestoredStage[s], Superseded |-> Stop, Rejected |-> Stop,
    Cancelled |-> Stop, ActionFailed |-> Stop, Transient |-> Stop]) : s \in DOMAIN RestoredStage}
@@ -133,7 +142,7 @@ Retries == [RetryDownload |-> Select, RetryFetch |-> Fetch, RetryVerify |-> Veri
 RetryRules ==
   {Input(s, [RetryDue |-> <<s,"ReadBudget">>, Withdraw |-> Stop]) : s \in DOMAIN Retries}
   \cup {Row(s, {"ReadBudget"}, [Available |-> Retries[s], NotDue |-> Wait(s),
-         Exhausted |-> <<"Stopped","Freeze">>, Rejected |-> Stop, BootFailed |-> Isolate]) :
+         Exhausted |-> <<"Freezing","Freeze">>, Rejected |-> Stop, BootFailed |-> Isolate]) :
          s \in DOMAIN Retries}
 
 \* AutoOff only suppresses download. Use the pinned mode after preparation.
@@ -214,7 +223,7 @@ Transport == {
   Input(Start, [Transport |-> RequestAt("Request",1), Renew |-> RenewAt(1)])
 } \cup Requests("Request",1) \cup Requests("Fresh",2)
   \cup {Row(Stage("Request",i), {"RenewLink"}, [
-    Renewed |-> RequestAt("Fresh",i+1), ActionFailed |-> Stop, Cancelled |-> Stop]) : i \in 1..(MaxAttempts-1)}
+    Renewed |-> RequestAt("Fresh",i+1), Superseded |-> Stop, ActionFailed |-> Stop, Cancelled |-> Stop]) : i \in 1..(MaxAttempts-1)}
   \cup {Row("Refreshing", {"ClearOldDownload"}, [
     Rechecked |-> Wait("TransportDone"), Superseded |-> Stop, ActionFailed |-> Stop, Cancelled |-> Stop])}
   \cup {Row(Stage("Renew",i), {"RequestLink"}, [
@@ -230,12 +239,12 @@ Reads == {"RequestLink","RenewLink","WaitNetwork","WaitLink","RecordFailure","Ca
           "ReadReceipt","KeepRetry","ResetRetry","FetchFullSignature","VerifyFullSignature","CheckFullPackage",
           "ReadTransfer","Finalize","ReadRelease","AssessTarget","ReadChannel","ReadMode","ReadPreference","ReadRevision",
           "ReadArtifact","DisableDiff","ClearOldDownload","FetchSignature","VerifySignature",
-          "CheckPackage","PrepareTarget","ReadRollback","ReadBudget","ReadRecoveryBudget","ReadMissingBudget",
+          "CheckPackage","PrepareTarget","ReadRollback","ReadBudget","ReadRecoveryBudget","ReadLossKind","ReadMissingBudget","Freeze",
           "ReadReadyMode","CheckGate","ReadStartup","InspectActivation","InspectStore"}
 \* UI actions publish idempotent views. Input is delivered on a later turn.
 Views == {"ShowStore","ShowForcedStore","ShowOffer","ShowForced","ShowOptIn",
           "ShowReady","ShowForcedReady","ShowChangelog","NotifyDesktop"}
-NoResult == Views \cup {"Quarantine","Retire","ClearBuiltin","Freeze"}
+NoResult == Views \cup {"Quarantine","Retire","ClearBuiltin"}
 Checks == [DownloadFull |-> "InspectFull", DownloadDiff |-> "InspectDownload",
            RunRequest |-> "InspectRequest", QueueTarget |-> "InspectQueue",
            QueueBuiltin |-> "InspectBuiltin", QueueRollback |-> "InspectRollback",
@@ -246,6 +255,8 @@ INSTANCE DecisionGraph
 
 Terminal(s) == s \in {"Completed","Stopped","TransportDone"}
 ValidDecision(s,e,r) ==
+  /\ (s = "Prepare" /\ e = "Transient" => r = <<"RetryPackage","RecordFailure">>)
+  /\ (s = "Refreshing" /\ e = "Superseded" => r = Stop)
   /\ (r[2] = "KeepRetry" => e \in DOMAIN ReceiptStages)
   /\ (r[2] = "RenewLink" => e = "UrlExpired" /\ s \in {Stage("Request",i) : i \in 1..(MaxAttempts-1)})
   /\ (r[2] = "RevalidateAndApply" => s = "Gate" /\ e = "Allowed")
@@ -255,7 +266,7 @@ ValidDecision(s,e,r) ==
   /\ (r[2] = "ShowChangelog" => s = "Completion" /\ e \in {"Manual","Force"})
   /\ (r[2] = "NotifyDesktop" => s = "Completion" /\ e = "DesktopPackage")
   /\ (r[2] = "Quarantine" => e \in {"RolledBack","BootFailed"})
-  /\ (e \in {"Rejected","ActionFailed","Exhausted","Superseded"} => r[1] = "Stopped" \/ r = Fail \/ r = Wait(s))
+  /\ (e \in {"Rejected","ActionFailed","Exhausted","Superseded"} => r[1] = "Stopped" \/ r = <<"Freezing","Freeze">> \/ r = Fail \/ r = Wait(s))
   /\ (s \in {"Forced","ForcedStore"} /\ e = "Cancel" => r = Wait(s))
   /\ (s = "Cold" /\ e = "InstallNow" => r = Wait(s))
   /\ (s = "Pending" /\ e = "Startup" => r = StartupCheck)
@@ -350,6 +361,7 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @state SignatureCheck 校验签名与制品
 \* @state SignatureFile 获取或核对签名参数
 \* @state StartupCheck 核对启动任务
+\* @state Freezing 写入冻结记录
 \* @state Stopped 本次更新已停止
 \* @state Store 等待前往商店
 \* @action AssessTarget 比较应用版本和资源版本
@@ -552,6 +564,8 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @event FullSigned 全量签名有效
 \* @action ReadMissingBudget 检查缺包恢复方式和剩余次数
 \* @event PackageLost 缺包或损坏后申请恢复
-\* @event AutoRetry 自动更新且还有恢复次数
-\* @event UserRetry 需要手动重试
+\* @state Lost 下载文件缺失
+\* @state Damaged 更新包损坏
+\* @action ReadLossKind 核对缺包或损坏原因
+\* @event DamagedShell 应用安装包损坏，等待用户重试
 \* @event LimitReached 自动恢复次数用尽

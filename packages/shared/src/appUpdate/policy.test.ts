@@ -141,6 +141,38 @@ describe('App-owned update policy', () => {
     expect(transferStep(EAppUpdateStatus.ready)).toBeNull();
   });
 
+  test('signature recovery requires the Ready identity including bundle version, URL and digest', () => {
+    const receipt = {
+      latestVersion: '1.0.0',
+      bundleVersion: '20',
+      downloadUrl: 'https://cdn.onekey.so/full.zip',
+      sha256: 'a'.repeat(64),
+    };
+    const info = {
+      latestVersion: receipt.latestVersion,
+      updateAt: 0,
+      updateStrategy: EUpdateStrategy.manual,
+      status: EAppUpdateStatus.verifyASCFailed,
+      jsBundleVersion: receipt.bundleVersion,
+      jsBundle: {
+        ...receipt,
+        fileSize: 10,
+        signature: 'sig',
+        sha256: 'A'.repeat(64),
+      },
+      downloadedEvent: receipt,
+    };
+    expect(retryEvidence(info)).toBe(PolicyEvent.RetrySignature);
+    for (const change of [
+      { bundleVersion: undefined },
+      { downloadUrl: ' ' },
+      { sha256: 'b'.repeat(64) },
+    ])
+      expect(
+        retryEvidence({ ...info, downloadedEvent: { ...receipt, ...change } }),
+      ).toBe(PolicyEvent.InvalidReceipt);
+  });
+
   test('a changed desktop digest invalidates the receipt before package retry', () => {
     const info = {
       latestVersion: '2.0.0',
@@ -148,7 +180,11 @@ describe('App-owned update policy', () => {
       updateStrategy: EUpdateStrategy.manual,
       status: EAppUpdateStatus.verifyASCFailed,
       sha512: 'new',
-      downloadedEvent: { latestVersion: '2.0.0', sha512: 'old' },
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app.exe',
+        sha512: 'old',
+      },
     };
     expect(retryEvidence(info)).toBe(PolicyEvent.InvalidReceipt);
     expect(retryEvidence({ ...info, sha512: 'old' })).toBe(

@@ -188,7 +188,7 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
       });
     });
     const refreshUrl = jest.fn(async () => ({
-      refreshed: false,
+      refreshed: false as const,
       retryableError: {
         code: EUpdateErrorCode.networkError,
         step: 'verifyASC' as const,
@@ -233,7 +233,7 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
       refreshCalls += 1;
       if (refreshCalls < 3) {
         return {
-          refreshed: false,
+          refreshed: false as const,
           retryableError: {
             code: EUpdateErrorCode.networkError,
             step: 'download' as const,
@@ -293,7 +293,7 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
     const refreshUrl = jest.fn(async () => {
       setTimeout(() => controller.abort(), 10);
       return {
-        refreshed: false,
+        refreshed: false as const,
         retryableError: {
           code: EUpdateErrorCode.networkError,
           step: 'verifyASC' as const,

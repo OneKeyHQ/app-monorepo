@@ -2083,7 +2083,10 @@ describe('ServiceAppUpdate state transitions', () => {
       // re-download even though the bytes are already on disk.
       resetAtom({
         latestVersion: '2.0.0',
-        downloadedEvent: { latestVersion: '2.0.0' },
+        downloadedEvent: {
+          latestVersion: '2.0.0',
+          downloadUrl: 'https://cdn.onekey.so/app.exe',
+        },
         status: EAppUpdateStatus.downloadASCFailed,
         updateError: { code: EUpdateErrorCode.timeout, step: 'downloadASC' },
       });
@@ -5495,6 +5498,7 @@ describe('ServiceAppUpdate refreshUpdateStatus failed branches', () => {
     async (status, step) => {
       const downloadedEvent = {
         latestVersion: FUTURE_VERSION,
+        downloadUrl: 'https://cdn.onekey.so/app.exe',
         sha512: 'release',
       };
       resetAtom({
@@ -7211,7 +7215,18 @@ describe('update self-healing and startup self-check', () => {
     resetAtom({
       latestVersion: '1.0.0',
       jsBundleVersion: '20',
-      downloadedEvent: { latestVersion: '1.0.0', bundleVersion: '20' },
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: 'a'.repeat(64),
+        fileSize: 10,
+        signature: 'sig',
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '20',
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: 'a'.repeat(64),
+      },
       status: EAppUpdateStatus.verifyASCFailed,
       updateError: {
         code: EUpdateErrorCode.networkError,
@@ -7333,7 +7348,18 @@ describe('update self-healing and startup self-check', () => {
     resetAtom({
       latestVersion: '1.0.0',
       jsBundleVersion: '21',
-      downloadedEvent: { latestVersion: '1.0.0', bundleVersion: '21' },
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: 'a'.repeat(64),
+        fileSize: 10,
+        signature: 'sig',
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '21',
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: 'a'.repeat(64),
+      },
       status: EAppUpdateStatus.verifyASCFailed,
       updateStrategy: EUpdateStrategy.seamless,
       updateError: {
@@ -7354,7 +7380,18 @@ describe('update self-healing and startup self-check', () => {
     resetAtom({
       latestVersion: '1.0.0',
       jsBundleVersion: '21',
-      downloadedEvent: { latestVersion: '1.0.0', bundleVersion: '21' },
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: 'a'.repeat(64),
+        fileSize: 10,
+        signature: 'sig',
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '21',
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: 'a'.repeat(64),
+      },
       status: EAppUpdateStatus.verifyASCFailed,
       updateStrategy: EUpdateStrategy.force,
       updateError: {
@@ -7662,11 +7699,13 @@ describe('update self-healing and startup self-check', () => {
     const downloadedEvent = {
       latestVersion: '1.0.0',
       bundleVersion: '89',
+      downloadUrl: 'https://cdn.onekey.so/app.zip',
       sha256: 'a'.repeat(64),
     };
     resetAtom({
       latestVersion: '1.0.0',
       jsBundleVersion: '89',
+      jsBundle: { ...downloadedEvent, fileSize: 10, signature: 'sig' },
       downloadedEvent,
       updateError: { code: EUpdateErrorCode.networkError, step: 'verifyASC' },
       status: EAppUpdateStatus.verifyASCFailed,
@@ -7812,6 +7851,29 @@ describe('update self-healing and startup self-check', () => {
     });
   });
 
+  test('retry after a preparation timeout starts with the preserved package', async () => {
+    const downloadedEvent = {
+      latestVersion: '2.0.0',
+      downloadUrl: 'https://cdn.onekey.so/app.exe',
+    };
+    resetAtom({
+      ...downloadedEvent,
+      status: EAppUpdateStatus.verifyPackage,
+      updateStrategy: EUpdateStrategy.manual,
+      downloadedEvent,
+    });
+    await service.verifyPackageFailed({
+      code: EUpdateErrorCode.timeout,
+      step: 'verifyPackage',
+    });
+    const expected = await service.getUpdateInfo();
+    expect(expected.status).toBe(EAppUpdateStatus.verifyPackageFailed);
+    expect(expected.downloadedEvent).toEqual(downloadedEvent);
+    expect(await service.shouldResumeStalledDownload({ expected })).toBe(
+      'verifyPackage',
+    );
+  });
+
   test('2-hour failed recovery timer signals foreground verifyASC resume while preserving verifyASCFailed and downloadedEvent', async () => {
     jest.useFakeTimers();
     const emitSpy = jest.spyOn(appEventBus, 'emit');
@@ -7839,20 +7901,43 @@ describe('update self-healing and startup self-check', () => {
         code: EUpdateErrorCode.networkError,
         step: 'verifyASC',
       });
+      await jest.advanceTimersByTimeAsync(2 * 60 * 60 * 1000 - 10_000);
+      expect(await service.shouldResumeStalledDownload()).toBe('verifyASC');
+      const reset = jest.spyOn(service, 'resetDownloadAttemptBudget');
+      reset.mockClear();
       emitSpy.mockClear();
-
-      await jest.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
-
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(await service.shouldResumeStalledDownload()).toBeNull();
+      expect(reset).not.toHaveBeenCalled();
       const infoAfterTimer = await service.getUpdateInfo();
       expect(infoAfterTimer.status).toBe(EAppUpdateStatus.verifyASCFailed);
       expect(infoAfterTimer.downloadedEvent).toEqual(downloadedEvent);
       expect(emitSpy).toHaveBeenCalledWith(
         EAppEventBusNames.StartAutoDownloadUpdate,
         {
-          decision: 'jsBundleVerifyASCRecovery',
+          decision: 'transferRecovery',
+          recoveryId: expect.any(String),
           step: 'verifyASC',
         },
       );
+      const request = emitSpy.mock.calls.find(
+        ([name]) => name === EAppEventBusNames.StartAutoDownloadUpdate,
+      )?.[1] as { recoveryId: string; step: 'verifyASC' };
+      await jest.advanceTimersByTimeAsync(20_001);
+      expect(
+        await service.shouldResumeStalledDownload({
+          ...request,
+          recoveryId: 'expired',
+        }),
+      ).toBeNull();
+      expect(await service.shouldResumeStalledDownload(request)).toBe(
+        'verifyASC',
+      );
+      expect(reset).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(30_001);
+      expect(await service.shouldResumeStalledDownload(request)).toBeNull();
+      expect(reset).toHaveBeenCalledTimes(1);
+      reset.mockRestore();
     } finally {
       emitSpy.mockRestore();
       jest.useRealTimers();
@@ -7990,7 +8075,7 @@ describe('update self-healing and startup self-check', () => {
         },
       });
 
-      jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+      const repairedRelease = {
         version: '1.0.0',
         jsBundleVersion: '60',
         updateStrategy: EUpdateStrategy.seamless,
@@ -8002,13 +8087,28 @@ describe('update self-healing and startup self-check', () => {
           diffSha256: fixedDiffSha,
           diffSignature: 'diff-sig-fixed',
         },
-      });
+      };
+      jest
+        .spyOn(service, 'fetchConfig')
+        .mockResolvedValueOnce(repairedRelease)
+        .mockResolvedValueOnce(repairedRelease);
 
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { BundleUpdate: mockedBundleUpdate } =
         require('@onekeyhq/shared/src/modules3rdParty/auto-update') as {
           BundleUpdate: { clearDownload: jest.Mock };
         };
+      mockedBundleUpdate.clearDownload.mockClear();
+      mockedBundleUpdate.clearDownload.mockRejectedValueOnce(
+        new Error('cleanup failed'),
+      );
+      const blocked = await service.fetchAppUpdateInfo(true);
+      expect(blocked.downloadRetryExhausted).toBe(true);
+      expect(blocked.freezeUntil).toBe(future);
+      expect(
+        (await service.getDownloadAttemptBudget({ targetKey: '1.0.0:60' }))
+          .givenUp,
+      ).toBe(true);
       mockedBundleUpdate.clearDownload.mockClear();
       const reopened = await service.fetchAppUpdateInfo(true);
       expect(reopened.status).toBe(EAppUpdateStatus.notify);

@@ -146,9 +146,40 @@ export function shouldQueuePreparedUpdate({
   return next === PolicyState.Queue || next === PolicyState.Cold;
 }
 
+export function isMatchingDownloadedRelease({
+  event,
+  appVersion,
+  bundleVersion,
+  sha256,
+  isJsBundle,
+}: {
+  event: IAppUpdateInfo['downloadedEvent'];
+  appVersion?: string;
+  bundleVersion?: string;
+  sha256?: string;
+  isJsBundle: boolean;
+}): boolean {
+  if (
+    !appVersion ||
+    event?.latestVersion !== appVersion ||
+    !event.downloadUrl?.trim()
+  ) {
+    return false;
+  }
+  if (!isJsBundle) return true;
+  return Boolean(
+    bundleVersion &&
+    event.bundleVersion === bundleVersion &&
+    sha256 &&
+    /^[a-fA-F0-9]{64}$/.test(sha256) &&
+    event.sha256?.toLowerCase() === sha256.toLowerCase(),
+  );
+}
+
 // Only classify persisted evidence here. Transfer selects the next action.
 export function retryEvidence(
   info: IAppUpdateInfo,
+  isJsBundle = Boolean(info.jsBundle),
 ):
   | PolicyEvent.BeginDownload
   | PolicyEvent.InvalidReceipt
@@ -164,15 +195,23 @@ export function retryEvidence(
     ].includes(status)
   )
     return PolicyEvent.BeginDownload;
-  const digest = info.jsBundle?.sha256 ?? info.sha256;
   if (
     !receipt ||
-    !info.latestVersion ||
-    receipt.latestVersion !== info.latestVersion ||
+    !isMatchingDownloadedRelease({
+      event: receipt,
+      appVersion: info.latestVersion,
+      bundleVersion: info.jsBundleVersion,
+      sha256: info.jsBundle?.sha256,
+      isJsBundle,
+    }) ||
+    (!isJsBundle &&
+      info.sha256 &&
+      info.sha256.toLowerCase() !== receipt.sha256?.toLowerCase()) ||
     (receipt.bundleVersion && receipt.bundleVersion !== info.jsBundleVersion) ||
-    (digest && digest !== receipt.sha256) ||
     (info.sha512 && info.sha512 !== receipt.sha512) ||
-    (receipt.diffSha256 && info.jsBundle?.diffSha256 !== receipt.diffSha256) ||
+    (receipt.diffSha256 &&
+      info.jsBundle?.diffSha256?.toLowerCase() !==
+        receipt.diffSha256.toLowerCase()) ||
     (receipt.diffSignature &&
       info.jsBundle?.diffSignature !== receipt.diffSignature) ||
     (error &&

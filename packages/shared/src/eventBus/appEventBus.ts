@@ -768,6 +768,7 @@ export interface IAppEventBusPayload {
     // Optional stage to resume instead of restarting from downloadPackage
     // (e.g. jsBundle verifyASCFailed recovery retains downloadedEvent/fallback).
     step?: IRecoveryStep;
+    recoveryId?: string;
   };
   [EAppEventBusNames.OpenAppUpdateDetails]: undefined;
   [EAppEventBusNames.AppUpdateCompleted]: { version: string };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 import { AppState } from 'react-native';
@@ -53,6 +53,7 @@ import { buildSoftwareUpdateParams } from './updateAnalytics';
 // OK-55397: showSilentUpdateDialogUI no longer used — silent updates are
 // applied via a pending install task on restart instead of a "ready" dialog.
 import { showUpdateDialogUI } from './updateDialogs';
+import { getInFlightDownloadPackage } from './updateMutex';
 import { isAutoUpdateStrategy, isForceUpdateStrategy } from './updateStrategy';
 import {
   runWithInstallPackageLock,
@@ -162,6 +163,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   );
   const {
     downloadPackage: downloadUpdatePackage,
+    resumeTransfer,
     verifyPackage,
     verifyASC,
     downloadASC,
@@ -219,27 +221,14 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     [appUpdateInfo.updateStrategy, navigation, scheduleUpdateUi],
   );
 
+  const onForceUpdate = useCallback(
+    (latestVersion: string) =>
+      toUpdatePreviewPage(true, { latestVersion, isForceUpdate: true }),
+    [toUpdatePreviewPage],
+  );
   const downloadPackage = useCallback(
-    () =>
-      downloadUpdatePackage({
-        onForceUpdate: (latestVersion) =>
-          toUpdatePreviewPage(true, { latestVersion, isForceUpdate: true }),
-      }),
-    [downloadUpdatePackage, toUpdatePreviewPage],
-  );
-
-  const transfers = useMemo(
-    () => ({ downloadPackage, downloadASC, verifyASC, verifyPackage }),
-    [downloadPackage, downloadASC, verifyASC, verifyPackage],
-  );
-  const resumeTransfer = useCallback(
-    async (expected?: IRecoveryStep, cancelled?: () => boolean) => {
-      const step =
-        await backgroundApiProxy.serviceAppUpdate.shouldResumeStalledDownload();
-      if (step && (!expected || step === expected) && !cancelled?.())
-        void transfers[step]();
-    },
-    [transfers],
+    () => downloadUpdatePackage({ onForceUpdate }),
+    [downloadUpdatePackage, onForceUpdate],
   );
 
   const showUpdateDialog = useCallback(
@@ -612,14 +601,16 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       }
 
       const transfer = transferStep(info.status);
-      if (transfer) void transfers[transfer]();
+      if (transfer)
+        void { downloadPackage, downloadASC, verifyASC, verifyPackage }[
+          transfer
+        ]();
       else if (
         APP_UPDATE_FAILED_STATUSES.has(info.status) &&
         info.updateError &&
         isRetryableUpdateError(info.updateError)
       ) {
-        await resumeTransfer(undefined, () => cancelled);
-        if (cancelled) return;
+        void resumeTransfer(onForceUpdate, undefined, () => cancelled);
         scheduleFetchUpdateInfo(true);
       } else if (info.status === EAppUpdateStatus.ready) {
         if (isShowForceUpdatePreviewPage) return;
@@ -739,16 +730,27 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   // The background emits intent. Only the foreground owns the native transfer.
   useEffect(() => {
     if (!enabled) return undefined;
-    const handler = (payload: { decision: string; step?: IRecoveryStep }) => {
-      if (payload?.step && payload.step !== 'downloadPackage') {
-        void resumeTransfer(payload.step);
-        return;
-      }
-      defaultLogger.app.appUpdate.log(
-        `StartAutoDownloadUpdate received → foreground downloadPackage (${payload?.decision})`,
-      );
+    let disposed = false;
+    const handler = (payload: {
+      decision: string;
+      step?: IRecoveryStep;
+      recoveryId?: string;
+    }) => {
       void (async () => {
+        // A recovery event can cross heaps before the failed transfer releases its slot.
+        const running = getInFlightDownloadPackage();
+        if (running) await running.catch(() => undefined);
+        if (disposed) return;
+        if (payload?.step) {
+          await resumeTransfer(
+            onForceUpdate,
+            { step: payload.step, recoveryId: payload.recoveryId },
+            () => disposed,
+          );
+          return;
+        }
         const info = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        if (info.status !== EAppUpdateStatus.notify) return;
         if (
           platformEnv.isDesktop &&
           getUpdateFileType(info) === EUpdateFileType.appShell &&
@@ -758,14 +760,15 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         ) {
           return;
         }
-        await downloadPackage();
+        if (!disposed) await downloadPackage();
       })();
     };
     appEventBus.on(EAppEventBusNames.StartAutoDownloadUpdate, handler);
     return () => {
+      disposed = true;
       appEventBus.off(EAppEventBusNames.StartAutoDownloadUpdate, handler);
     };
-  }, [downloadPackage, enabled, resumeTransfer]);
+  }, [downloadPackage, enabled, onForceUpdate, resumeTransfer]);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -791,10 +794,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   useEffect(() => {
     if (!enabled) return undefined;
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void resumeTransfer();
+      if (state === 'active') void resumeTransfer(onForceUpdate);
     });
     return () => sub.remove();
-  }, [enabled, resumeTransfer]);
+  }, [enabled, onForceUpdate, resumeTransfer]);
 }
 
 /**

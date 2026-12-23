@@ -21,6 +21,7 @@ import {
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { Event as Outcome } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
+  type IRecoveryStep,
   canInstallBundleFromUi,
   retryEvidence,
 } from '@onekeyhq/shared/src/appUpdate/policy';
@@ -67,7 +68,11 @@ import {
   scheduleAfterPendingNativeOperation,
   withDownloadMutex,
 } from './updateMutex';
-import { DownloadGaveUpError, runDownloadWithRetry } from './updateRetry';
+import {
+  DownloadGaveUpError,
+  TRANSFER_SUPERSEDED,
+  runDownloadWithRetry,
+} from './updateRetry';
 import { isShowToastError } from './updateStrategy';
 
 const MIN_EXECUTION_DURATION = 3000; // 3 seconds minimum execution time
@@ -176,7 +181,7 @@ async function requestRefreshedDownloadUrl(step: 'download' | 'verifyASC') {
     return {
       ok: false as const,
       outcome: {
-        refreshed: false,
+        refreshed: false as const,
         retryableError: refreshed.refreshError ?? {
           code: EUpdateErrorCode.networkError,
           step,
@@ -187,7 +192,7 @@ async function requestRefreshedDownloadUrl(step: 'download' | 'verifyASC') {
   if (refreshed.superseded)
     return {
       ok: false as const,
-      outcome: { refreshed: false, change: 'superseded' as const },
+      outcome: Outcome.TargetChanged as const,
     };
   if (!refreshed.refreshed) {
     return { ok: false as const, outcome: false as const };
@@ -455,7 +460,7 @@ async function downloadArtifact(
           ? refreshed.jsBundleDownloadUrl
           : refreshed.downloadUrl;
         if (!freshUrl) return false;
-        let change: 'changed' | 'withdrawn' | undefined;
+        let change: Outcome.DiffChanged | Outcome.DiffWithdrawn | undefined;
         if (allowDiff) {
           const complete = Boolean(
             refreshed.jsBundleDiffDownloadUrl &&
@@ -468,7 +473,7 @@ async function downloadArtifact(
             refreshed.jsBundleDiffSignature !==
               activeDownloadParams.diffSignature
           ) {
-            change = complete ? 'changed' : 'withdrawn';
+            change = complete ? Outcome.DiffChanged : Outcome.DiffWithdrawn;
           }
           const diff = complete
             ? {
@@ -489,7 +494,7 @@ async function downloadArtifact(
             fileSize: refreshed.fileSize ?? 0,
           }),
         };
-        return change ? { refreshed: true, change } : true;
+        return change ?? true;
       },
       clearOldDownload: () =>
         backgroundApiProxy.serviceAppUpdate.clearReplacedDiff({
@@ -534,6 +539,17 @@ function isCorruptedPackageError(error: IUpdateErrorDTO): boolean {
 
 const useDownloadPackageImpl = () => {
   const intl = useIntl();
+  const showUpdateError = useCallback(
+    (error: IUpdateErrorDTO) => {
+      Toast.error({
+        title: intl.formatMessage({
+          id:
+            getUpdateErrorI18nKey(error) ?? ETranslations.global_update_failed,
+        }),
+      });
+    },
+    [intl],
+  );
   const navigation = useAppNavigation();
 
   const recoverAppShellPackage = useCallback(
@@ -756,13 +772,7 @@ const useDownloadPackageImpl = () => {
               if (recoveredStatus === EAppUpdateStatus.updateIncomplete) {
                 onFail();
               } else if (showToastError && options?.userInitiated) {
-                Toast.error({
-                  title: intl.formatMessage({
-                    id:
-                      getUpdateErrorI18nKey(error) ??
-                      ETranslations.global_update_failed,
-                  }),
-                });
+                showUpdateError(error);
               }
             } else if (error.code === EUpdateErrorCode.packageMissing) {
               onFail();
@@ -772,13 +782,7 @@ const useDownloadPackageImpl = () => {
                 expectedSnapshot: data,
               });
               if (showToastError) {
-                Toast.error({
-                  title: intl.formatMessage({
-                    id:
-                      getUpdateErrorI18nKey(error) ??
-                      ETranslations.global_update_failed,
-                  }),
-                });
+                showUpdateError(error);
               }
             }
           }
@@ -801,11 +805,15 @@ const useDownloadPackageImpl = () => {
         }
       });
     },
-    [intl, recoverAppShellPackage, recoverCorruptedReadyPackage],
+    [showUpdateError, recoverAppShellPackage, recoverCorruptedReadyPackage],
   );
 
   const runTransfer = useCallback(
-    async (entry: 'download' | ICheckStep, options?: ITransferOptions) => {
+    async (
+      entry: 'download' | ICheckStep,
+      options?: ITransferOptions,
+      snapshot?: IAppUpdateInfo,
+    ) => {
       const service = backgroundApiProxy.serviceAppUpdate;
       const log = defaultLogger.app.appUpdate;
       let params: IAppUpdateInfo;
@@ -891,6 +899,7 @@ const useDownloadPackageImpl = () => {
           }
           return null;
         } catch (e) {
+          if (e === TRANSFER_SUPERSEDED) return Outcome.Superseded;
           const cause =
             e instanceof DownloadGaveUpError && step === 'verifyASC'
               ? (e.downloadCause ??
@@ -952,6 +961,7 @@ const useDownloadPackageImpl = () => {
             ? Outcome.DiffDownloaded
             : Outcome.FullDownloaded;
         } catch (e) {
+          if (e === TRANSFER_SUPERSEDED) return Outcome.Superseded;
           const failureSource =
             e instanceof DownloadGaveUpError &&
             (e.reason === 'maxAttempts' || e.reason === 'deadline') &&
@@ -1010,7 +1020,7 @@ const useDownloadPackageImpl = () => {
       await runTransferMachine(
         {
           async onReadTransfer() {
-            setTarget(await service.getUpdateInfo());
+            setTarget(snapshot ?? (await service.getUpdateInfo()));
             if (
               options?.userInitiated &&
               params.status === EAppUpdateStatus.verifyASC
@@ -1024,8 +1034,12 @@ const useDownloadPackageImpl = () => {
                   verifyPackage: Outcome.ResumePackage,
                 } as const
               )[entry];
-            if (!options?.userInitiated) return Outcome.BeginDownload;
-            const evidence = retryEvidence(params);
+            if (
+              !options?.userInitiated ||
+              params.status === EAppUpdateStatus.notify
+            )
+              return Outcome.BeginDownload;
+            const evidence = retryEvidence(params, isJsBundle);
             return evidence === Outcome.BeginDownload
               ? Outcome.InvalidReceipt
               : evidence;
@@ -1172,13 +1186,7 @@ const useDownloadPackageImpl = () => {
                 terminal !== undefined &&
                 isShowToastError(params.updateStrategy)
               )
-                Toast.error({
-                  title: intl.formatMessage({
-                    id:
-                      getUpdateErrorI18nKey(error) ??
-                      ETranslations.global_update_failed,
-                  }),
-                });
+                showUpdateError(error);
               return Outcome.Recorded;
             }
             if (!stageInfo) return Outcome.ActionFailed;
@@ -1204,10 +1212,8 @@ const useDownloadPackageImpl = () => {
               if (!desktopPrepare) log.endVerifyPackage(true);
               return Outcome.Published;
             } catch (e) {
-              const error = getUpdateError(
-                e,
-                desktopPrepare ? 'install' : 'verifyPackage',
-              );
+              // Preparation precedes the installer. A transient error must recheck the package.
+              const error = getUpdateError(e, 'verifyPackage');
               failure = { step: 'verifyPackage', error };
               return failureOutcome(error);
             }
@@ -1219,56 +1225,22 @@ const useDownloadPackageImpl = () => {
             options?.userInitiated &&
             error.code !== EUpdateErrorCode.cancelled
           )
-            Toast.error({
-              title: intl.formatMessage({
-                id:
-                  getUpdateErrorI18nKey(error) ??
-                  ETranslations.global_update_failed,
-              }),
-            });
+            showUpdateError(error);
         },
       );
     },
-    [intl, recoverAppShellPackage],
+    [showUpdateError, recoverAppShellPackage],
   );
 
-  const createPendingMutexTimeoutHandler = useCallback(
-    (
-      step: 'download' | 'downloadASC' | 'verifyASC' | 'verifyPackage',
-      showToastOnBlocked = false,
-    ) =>
-      () => {
-        defaultLogger.app.appUpdate.log(
-          `${step}: blocked by unsettled prior native update operation after bounded wait; preserving resume artifacts`,
-        );
-        if (showToastOnBlocked) {
-          Toast.error({
-            title: intl.formatMessage({
-              id:
-                getUpdateErrorI18nKey({
-                  code: EUpdateErrorCode.timeout,
-                  step,
-                }) ?? ETranslations.global_update_failed,
-            }),
-          });
-        }
-      },
-    [intl],
-  );
-
-  const verifyPackage = useCallback(
-    () =>
-      withDownloadMutex(() => runTransfer('verifyPackage'), {
-        onPendingTimeout: createPendingMutexTimeoutHandler('verifyPackage'),
-      }),
-    [createPendingMutexTimeoutHandler, runTransfer],
-  );
-
-  const deferVerification = useCallback(
-    async (options?: ITransferOptions) => {
-      const target = await readPendingSignatureTarget();
+  const onBlocked = useCallback(
+    async (entry: 'download' | ICheckStep, options?: ITransferOptions) => {
+      defaultLogger.app.appUpdate.log(
+        `${entry}: blocked by unsettled prior native update operation after bounded wait; preserving resume artifacts`,
+      );
       if (options?.userInitiated)
-        createPendingMutexTimeoutHandler('download', true)();
+        showUpdateError({ code: EUpdateErrorCode.timeout, step: entry });
+      if (entry !== 'verifyASC' && !options?.userInitiated) return;
+      const target = await readPendingSignatureTarget();
       if (!target) return;
       const resume = () =>
         runTransfer(options?.userInitiated ? 'download' : 'verifyASC', options);
@@ -1292,34 +1264,56 @@ const useDownloadPackageImpl = () => {
         })();
       });
     },
-    [createPendingMutexTimeoutHandler, runTransfer],
+    [showUpdateError, runTransfer],
   );
 
-  const verifyASC = useCallback(
-    () =>
-      withDownloadMutex(() => runTransfer('verifyASC'), {
-        onPendingTimeout: () => deferVerification(),
-      }),
-    [deferVerification, runTransfer],
-  );
-
-  const downloadASC = useCallback(
-    () =>
-      withDownloadMutex(() => runTransfer('downloadASC'), {
-        onPendingTimeout: createPendingMutexTimeoutHandler('downloadASC'),
-      }),
-    [createPendingMutexTimeoutHandler, runTransfer],
-  );
-
-  const downloadPackage = useCallback(
-    (options?: ITransferOptions) =>
-      withDownloadMutex(() => runTransfer('download', options), {
-        onPendingTimeout: options?.userInitiated
-          ? () => deferVerification(options)
-          : createPendingMutexTimeoutHandler('download'),
-      }),
-    [createPendingMutexTimeoutHandler, deferVerification, runTransfer],
-  );
+  const {
+    downloadPackage,
+    downloadASC,
+    verifyASC,
+    verifyPackage,
+    resumeTransfer,
+  } = useMemo(() => {
+    function dispatch(
+      entry: 'download' | ICheckStep,
+      options?: ITransferOptions,
+    ) {
+      return withDownloadMutex(() => runTransfer(entry, options), {
+        onPendingTimeout: () => onBlocked(entry, options),
+      });
+    }
+    return {
+      downloadPackage: (options?: ITransferOptions) =>
+        dispatch('download', options),
+      downloadASC: () => dispatch('downloadASC'),
+      verifyASC: () => dispatch('verifyASC'),
+      verifyPackage: () => dispatch('verifyPackage'),
+      resumeTransfer: (
+        onForceUpdate: ITransferOptions['onForceUpdate'],
+        request?: { step?: IRecoveryStep; recoveryId?: string },
+        cancelled?: () => boolean,
+      ) =>
+        withDownloadMutex(
+          async () => {
+            const service = backgroundApiProxy.serviceAppUpdate;
+            const expected = await service.getUpdateInfo();
+            if (cancelled?.()) return;
+            const step = await service.shouldResumeStalledDownload({
+              ...request,
+              expected,
+            });
+            // The foreground owns the operation once the background grants the claim.
+            if (step)
+              await runTransfer(
+                step === 'downloadPackage' ? 'download' : step,
+                { onForceUpdate },
+                expected,
+              );
+          },
+          { onPendingTimeout: () => onBlocked('download') },
+        ),
+    };
+  }, [onBlocked, runTransfer]);
 
   const requestTransfer = useCallback(
     (status?: EAppUpdateStatus) => {
@@ -1448,13 +1442,7 @@ const useDownloadPackageImpl = () => {
         if (corruptedStatus === EAppUpdateStatus.notify) {
           return { lockUntilRestart: false };
         }
-        Toast.error({
-          title: intl.formatMessage({
-            id:
-              getUpdateErrorI18nKey(error) ??
-              ETranslations.global_update_failed,
-          }),
-        });
+        showUpdateError(error);
         if (!corruptedStatus) {
           await backgroundApiProxy.serviceAppUpdate.resetToInComplete();
         }
@@ -1467,7 +1455,7 @@ const useDownloadPackageImpl = () => {
       return { lockUntilRestart };
     });
   }, [
-    intl,
+    showUpdateError,
     navigation,
     recoverAppShellPackage,
     recoverCorruptedReadyPackage,
@@ -1478,6 +1466,7 @@ const useDownloadPackageImpl = () => {
     () => ({
       downloadPackage,
       requestTransfer,
+      resumeTransfer,
       verifyPackage,
       verifyASC,
       downloadASC,
@@ -1489,6 +1478,7 @@ const useDownloadPackageImpl = () => {
     [
       downloadPackage,
       requestTransfer,
+      resumeTransfer,
       verifyPackage,
       verifyASC,
       downloadASC,
@@ -1505,6 +1495,7 @@ type IUseDownloadPackageReturn = ReturnType<typeof useDownloadPackageImpl>;
 const NOOP_WEB_DOWNLOAD_PACKAGE: IUseDownloadPackageReturn = {
   downloadPackage: async () => undefined,
   requestTransfer: () => undefined,
+  resumeTransfer: async () => undefined,
   verifyPackage: async () => undefined,
   verifyASC: async () => undefined,
   downloadASC: async () => undefined,

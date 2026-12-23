@@ -16,11 +16,13 @@
     "Completed",
     "Completion",
     "Confirm",
+    "Damaged",
     "Deferred",
     "Downloading",
     "Failing",
     "Forced",
     "ForcedStore",
+    "Freezing",
     "Fresh2",
     "Fresh3",
     "Fresh4",
@@ -29,6 +31,7 @@
     "FullOnly",
     "Gate",
     "Incomplete",
+    "Lost",
     "Missing",
     "Mode",
     "Offer",
@@ -79,7 +82,6 @@
     "AlreadyTried",
     "AutoEnabled",
     "AutoOff",
-    "AutoRetry",
     "Available",
     "BeginDownload",
     "BootFailed",
@@ -92,6 +94,7 @@
     "Check",
     "Compare",
     "Corrupt",
+    "DamagedShell",
     "Deferred",
     "DesktopPackage",
     "DiffChanged",
@@ -181,7 +184,6 @@
     "Unresolved",
     "Unsupported",
     "UrlExpired",
-    "UserRetry",
     "Withdraw",
     "Withdrawn"
   ],
@@ -220,6 +222,7 @@
     "ReadArtifact",
     "ReadBudget",
     "ReadChannel",
+    "ReadLossKind",
     "ReadMissingBudget",
     "ReadMode",
     "ReadPreference",
@@ -289,6 +292,7 @@
     "ReadArtifact": "ReadArtifact",
     "ReadBudget": "ReadBudget",
     "ReadChannel": "ReadChannel",
+    "ReadLossKind": "ReadLossKind",
     "ReadMissingBudget": "ReadMissingBudget",
     "ReadMode": "ReadMode",
     "ReadPreference": "ReadPreference",
@@ -432,7 +436,11 @@
       "Seamless",
       "Silent"
     ],
-    "Freeze": [],
+    "Freeze": [
+      "ActionFailed",
+      "Frozen",
+      "Superseded"
+    ],
     "InspectActivation": [
       "Active",
       "Expired",
@@ -546,10 +554,15 @@
       "Store",
       "Unsupported"
     ],
+    "ReadLossKind": [
+      "Corrupt",
+      "DamagedShell",
+      "Missing"
+    ],
     "ReadMissingBudget": [
-      "AutoRetry",
+      "Available",
       "LimitReached",
-      "UserRetry"
+      "Manual"
     ],
     "ReadMode": [
       "Force",
@@ -572,6 +585,7 @@
       "Silent"
     ],
     "ReadReceipt": [
+      "ActionFailed",
       "BeginDownload",
       "InvalidReceipt",
       "RetryArchive",
@@ -580,6 +594,7 @@
       "Superseded"
     ],
     "ReadRecoveryBudget": [
+      "ActionFailed",
       "Available",
       "Exhausted",
       "NotDue",
@@ -657,7 +672,8 @@
     "RenewLink": [
       "ActionFailed",
       "Cancelled",
-      "Renewed"
+      "Renewed",
+      "Superseded"
     ],
     "RequestLink": [
       "ActionFailed",
@@ -755,12 +771,12 @@
   "table": {
     "Artifact": {
       "ActionFailed": {
-        "nextState": "Failing",
-        "effect": "RecordFailure"
+        "nextState": "Stopped",
+        "effect": "None"
       },
       "Cancelled": {
-        "nextState": "Pausing",
-        "effect": "CancelAttempt"
+        "nextState": "Stopped",
+        "effect": "None"
       },
       "DiffEligible": {
         "nextState": "Downloading",
@@ -771,12 +787,12 @@
         "effect": "DownloadFull"
       },
       "Rejected": {
-        "nextState": "Failing",
-        "effect": "RecordFailure"
+        "nextState": "Stopped",
+        "effect": "None"
       },
       "Transient": {
         "nextState": "CheckLater",
-        "effect": "RecordFailure"
+        "effect": "None"
       }
     },
     "Assess": {
@@ -1062,6 +1078,20 @@
         "effect": "None"
       }
     },
+    "Damaged": {
+      "Available": {
+        "nextState": "RetryDownload",
+        "effect": "None"
+      },
+      "LimitReached": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Manual": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
     "Deferred": {
       "Startup": {
         "nextState": "StartupCheck",
@@ -1202,6 +1232,20 @@
       "Withdrawn": {
         "nextState": "Stopped",
         "effect": "Retire"
+      }
+    },
+    "Freezing": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Frozen": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
       }
     },
     "Fresh2": {
@@ -1466,6 +1510,20 @@
       "Withdrawn": {
         "nextState": "Stopped",
         "effect": "Retire"
+      }
+    },
+    "Lost": {
+      "Available": {
+        "nextState": "RetryDownload",
+        "effect": "None"
+      },
+      "LimitReached": {
+        "nextState": "Incomplete",
+        "effect": "None"
+      },
+      "Manual": {
+        "nextState": "Incomplete",
+        "effect": "None"
       }
     },
     "Missing": {
@@ -1807,8 +1865,8 @@
       }
     },
     "Recovery": {
-      "AutoRetry": {
-        "nextState": "RetryDownload",
+      "ActionFailed": {
+        "nextState": "Stopped",
         "effect": "None"
       },
       "Available": {
@@ -1819,21 +1877,29 @@
         "nextState": "RetryDownload",
         "effect": "None"
       },
-      "Exhausted": {
+      "Corrupt": {
+        "nextState": "Damaged",
+        "effect": "ReadMissingBudget"
+      },
+      "DamagedShell": {
         "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Exhausted": {
+        "nextState": "Freezing",
         "effect": "Freeze"
       },
       "InvalidReceipt": {
         "nextState": "RetryDownload",
         "effect": "None"
       },
-      "LimitReached": {
-        "nextState": "Incomplete",
-        "effect": "None"
+      "Missing": {
+        "nextState": "Lost",
+        "effect": "ReadMissingBudget"
       },
       "PackageLost": {
         "nextState": "Recovery",
-        "effect": "ReadMissingBudget"
+        "effect": "ReadLossKind"
       },
       "Rejected": {
         "nextState": "Stopped",
@@ -1857,10 +1923,6 @@
       },
       "Superseded": {
         "nextState": "Stopped",
-        "effect": "None"
-      },
-      "UserRetry": {
-        "nextState": "Incomplete",
         "effect": "None"
       },
       "Withdraw": {
@@ -2043,6 +2105,10 @@
         "nextState": "TransportDone",
         "effect": "None"
       },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Transient": {
         "nextState": "Request1",
         "effect": "WaitNetwork"
@@ -2075,6 +2141,10 @@
       },
       "Succeeded": {
         "nextState": "TransportDone",
+        "effect": "None"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
         "effect": "None"
       },
       "Transient": {
@@ -2111,6 +2181,10 @@
         "nextState": "TransportDone",
         "effect": "None"
       },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Transient": {
         "nextState": "Request3",
         "effect": "WaitNetwork"
@@ -2145,6 +2219,10 @@
         "nextState": "TransportDone",
         "effect": "None"
       },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Transient": {
         "nextState": "Request4",
         "effect": "WaitNetwork"
@@ -2177,6 +2255,10 @@
       },
       "Succeeded": {
         "nextState": "TransportDone",
+        "effect": "None"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
         "effect": "None"
       },
       "Transient": {
@@ -2242,7 +2324,7 @@
         "effect": "None"
       },
       "Exhausted": {
-        "nextState": "Stopped",
+        "nextState": "Freezing",
         "effect": "Freeze"
       },
       "Rejected": {
@@ -2280,7 +2362,7 @@
         "effect": "None"
       },
       "Exhausted": {
-        "nextState": "Stopped",
+        "nextState": "Freezing",
         "effect": "Freeze"
       },
       "Rechecked": {
@@ -2326,7 +2408,7 @@
         "effect": "None"
       },
       "Exhausted": {
-        "nextState": "Stopped",
+        "nextState": "Freezing",
         "effect": "Freeze"
       },
       "Rechecked": {
@@ -2364,7 +2446,7 @@
         "effect": "Quarantine"
       },
       "Exhausted": {
-        "nextState": "Stopped",
+        "nextState": "Freezing",
         "effect": "Freeze"
       },
       "Rejected": {
@@ -2398,7 +2480,7 @@
         "effect": "None"
       },
       "Exhausted": {
-        "nextState": "Stopped",
+        "nextState": "Freezing",
         "effect": "Freeze"
       },
       "Rechecked": {
@@ -2605,16 +2687,16 @@
     },
     "Transfer": {
       "ActionFailed": {
-        "nextState": "Failing",
-        "effect": "RecordFailure"
+        "nextState": "Stopped",
+        "effect": "None"
       },
       "BeginDownload": {
         "nextState": "Artifact",
         "effect": "ReadArtifact"
       },
       "Cancelled": {
-        "nextState": "Pausing",
-        "effect": "CancelAttempt"
+        "nextState": "Stopped",
+        "effect": "None"
       },
       "InvalidReceipt": {
         "nextState": "Transfer",
@@ -2625,8 +2707,8 @@
         "effect": "ReadArtifact"
       },
       "Rejected": {
-        "nextState": "Failing",
-        "effect": "RecordFailure"
+        "nextState": "Stopped",
+        "effect": "None"
       },
       "ResumeFetch": {
         "nextState": "SignatureFile",
@@ -2658,7 +2740,7 @@
       },
       "Transient": {
         "nextState": "CheckLater",
-        "effect": "RecordFailure"
+        "effect": "None"
       }
     },
     "TransportDone": {}

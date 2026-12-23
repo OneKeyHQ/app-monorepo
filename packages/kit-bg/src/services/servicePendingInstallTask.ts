@@ -17,6 +17,7 @@ import {
 } from '@onekeyhq/shared/src/appUpdate';
 import {
   canHandOffUpdate,
+  isMatchingDownloadedRelease,
   missingBundleRecovery,
   reconcileStartup,
   shouldQueuePreparedUpdate,
@@ -35,7 +36,6 @@ import {
   AppUpdate,
   BundleUpdate,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
-import type { IUpdateDownloadedEvent } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
 import {
   EUpdateErrorCode,
   type IUpdateErrorDTO,
@@ -55,35 +55,6 @@ import { appUpdatePersistAtom } from '../states/jotai/atoms';
 
 export const PLACEHOLDER_SIGNATURE = 'dev-no-signature';
 
-export function isMatchingDownloadedRelease({
-  event,
-  appVersion,
-  bundleVersion,
-  sha256,
-  isJsBundle,
-}: {
-  event: IUpdateDownloadedEvent;
-  appVersion?: string;
-  bundleVersion?: string;
-  sha256?: string;
-  isJsBundle: boolean;
-}): boolean {
-  if (
-    !appVersion ||
-    event?.latestVersion !== appVersion ||
-    !event.downloadUrl?.trim()
-  ) {
-    return false;
-  }
-  if (!isJsBundle) return true;
-  return Boolean(
-    bundleVersion &&
-    event.bundleVersion === bundleVersion &&
-    sha256 &&
-    /^[a-fA-F0-9]{64}$/.test(sha256) &&
-    event.sha256?.toLowerCase() === sha256.toLowerCase(),
-  );
-}
 const MAX_TASK_RETRY = 3;
 export const MAX_FULL_FLOW_RETRY = 2;
 export const APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX = 'recovery:';

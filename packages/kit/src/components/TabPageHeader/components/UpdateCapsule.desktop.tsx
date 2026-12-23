@@ -404,12 +404,11 @@ export function UpdateCapsule({
     // interleaving points where a second click would otherwise pass the guard.
     retryInFlight.current = true;
     try {
-      if (data.status === EAppUpdateStatus.notify) await downloadPackage();
-      else await downloadPackage({ userInitiated: true });
+      await downloadPackage({ userInitiated: true });
     } finally {
       retryInFlight.current = false;
     }
-  }, [data.status, downloadPackage]);
+  }, [downloadPackage]);
 
   const startDownload = useCallback(async () => {
     setStarting(true);

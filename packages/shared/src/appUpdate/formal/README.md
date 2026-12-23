@@ -66,14 +66,24 @@ A failed preparation must recheck the package before publication.
 
 The service calls `runFromSnapshot(Recovery, RetryDue)` on foreground resume
 and timer expiry. The machine reads the retry budget and uses the same receipt
-routes as a manual retry. Only the named stage crosses the runtime boundary.
+routes as a manual retry. A timer can offer a verification stage by name
+and an opaque ID. The foreground waits for the previous transfer and claims
+the offer inside the download mutex. The background rechecks the snapshot,
+cooldown and controls under the target mutex before charging once. A rejected
+claim leaves the budget intact. A full download reset is charged only after
+publishing Notify. Losing an offer on restart leaves the receipt available
+for a fresh decision. Recovery and Ready share release identity checks.
 `Recovery + PackageLost` decides whether to start again or wait for user
 input. The service checks snapshot ownership before cleanup and publication.
 If renewal replaces or withdraws a diff, ClearOldDownload must succeed before
 the new request runs.
 
 The Transport command bounds each request to six attempts. An expired link
-can start one Renew command with up to four attempts. The host supplies the
+can start one Renew command with up to four attempts. The generated
+`subcommand` binding maps each child exit event to a parent result.
+`runCommandResult` and `runSnapshotResult` retain the committed state and
+the event that led there. A superseded request stops without cancelling its
+replacement. Only explicit cancellation triggers CancelAttempt. The host supplies the
 request, cancellation, backoff, offline wait and shared budget. A renewal
 returns to the original operation, including signature verification.
 The host owns scheduling, UI and installation. Outside this transaction the
@@ -110,7 +120,7 @@ return even if the host reports success.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/7e7b4caa97d9b35cd62a9c1980aab2d291c6ca1d/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/03871971d577dc7a4ac25618ccf362ba7dbf28e1/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.
