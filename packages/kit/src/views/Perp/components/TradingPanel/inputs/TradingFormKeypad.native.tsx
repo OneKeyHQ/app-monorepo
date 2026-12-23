@@ -12,6 +12,7 @@ import {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
+  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -44,10 +45,9 @@ const EASE = Easing.bezier(0.32, 0.72, 0, 1);
 // takes it: the keypad waits for that, or it would dip in between
 const HANDOVER_MS = 50;
 // Going down, the keys leave Done's place at once, and Buy or Sell can be right
-// under it: that place goes on taking the taps until the slide is over and a
-// double tap's length (300ms) has passed since the keypad closed. Counted from
-// the slide, which a busy thread can start late.
-const GUARD_MS = 250;
+// under it: that place goes on taking the taps until the slide is over, and for
+// a double tap's length from closing at least
+const GUARD_MS = 300;
 // Android mounts the overlay outside the app's root view, where no gesture
 // handler root reaches: the keys' tap gestures (react-native-gesture-handler)
 // then never fire (OK-69771), so the panel brings its own root there, as the
@@ -96,22 +96,31 @@ function PageKeypadOverlay({
   const progress = useSharedValue(0);
   useEffect(() => {
     if (!measured) return;
-    const slide = () => {
-      let duration = visible ? RISE_MS : FALL_MS;
-      if (reduceMotion) duration = 0;
-      progress.value = withTiming(visible ? 1 : 0, { duration, easing: EASE });
-    };
+    let duration = visible ? RISE_MS : FALL_MS;
+    if (reduceMotion) duration = 0;
     if (visible) {
-      slide();
+      progress.value = withTiming(1, { duration, easing: EASE });
       return;
     }
+    // Either thread can be late, so each step waits for the one before it: the
+    // handover, the slide, what is left of the guard
+    let closing = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const handleDown = () => {
+      if (!closing) return;
+      timer = setTimeout(onLowered, GUARD_MS - HANDOVER_MS - duration);
+    };
     // A timer here, not a delay on the animation: however busy this thread is,
     // the next field's focus is already in line ahead of it
-    let timer = setTimeout(() => {
-      slide();
-      timer = setTimeout(onLowered, GUARD_MS);
+    timer = setTimeout(() => {
+      progress.value = withTiming(0, { duration, easing: EASE }, (finished) => {
+        if (finished) runOnJS(handleDown)();
+      });
     }, HANDOVER_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      closing = false;
+      clearTimeout(timer);
+    };
   }, [measured, onLowered, progress, reduceMotion, visible]);
   const panelStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: (1 - progress.value) * (panelHeight || height) }],

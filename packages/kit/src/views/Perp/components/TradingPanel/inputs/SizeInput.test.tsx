@@ -135,12 +135,26 @@ jest.mock('react-native-reanimated', () => ({
   default: { View: 'View' },
   LayoutAnimationConfig: 'View',
   Easing: { bezier: (...points: number[]) => points },
+  runOnJS: (fn: unknown) => fn,
   useAnimatedStyle: (style: () => unknown) => style(),
   useReducedMotion: () => mockReducedMotion,
   useSharedValue: (value: number) =>
     jest.requireActual<typeof import('react')>('react').useRef({ value })
       .current,
-  withTiming: jest.fn((value: number) => value),
+  withTiming: jest.fn(
+    (
+      value: number,
+      config?: { duration?: number },
+      onEnd?: (finished: boolean) => void,
+    ) => {
+      if (onEnd && config?.duration) {
+        setTimeout(() => onEnd(true), config.duration);
+      } else {
+        onEnd?.(true);
+      }
+      return value;
+    },
+  ),
 }));
 
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
@@ -1133,10 +1147,11 @@ describe('Perps professional order keypad', () => {
 
     fireEvent.press(view.getByTestId('perp-trading-keypad-done'));
     act(() => jest.advanceTimersByTime(50));
-    expect(withTiming).toHaveBeenLastCalledWith(0, {
-      duration: 200,
-      easing: [0.32, 0.72, 0, 1],
-    });
+    expect(withTiming).toHaveBeenLastCalledWith(
+      0,
+      { duration: 200, easing: [0.32, 0.72, 0, 1] },
+      expect.any(Function),
+    );
     pressKey();
     expect(onChange).not.toHaveBeenCalled();
 
@@ -1198,7 +1213,7 @@ describe('Perps professional order keypad', () => {
     },
   );
 
-  it('stays until its slide is over, however late a busy thread starts it', () => {
+  it('goes once the slide of its latest closing is over, however late that is', () => {
     jest.useFakeTimers();
     const keypad = createTradingKeypad({ current: null });
     const view = render(
@@ -1213,24 +1228,42 @@ describe('Perps professional order keypad', () => {
         />
       </TradingKeypadContext.Provider>,
     );
-    fireEvent(view.getByTestId('price'), 'focus', {
-      currentTarget: { blur: jest.fn(), measureInWindow: jest.fn() },
-    });
-    fireEvent(view.getByTestId('perp-trading-keypad-panel'), 'layout', {
-      nativeEvent: { layout: { height: 364 } },
-    });
-    jest.mocked(withTiming).mockImplementationOnce((value) => {
-      jest.advanceTimersByTime(150);
-      return value;
-    });
-    fireEvent.press(view.getByTestId('perp-trading-keypad-done'));
-    act(() => jest.advanceTimersByTime(50));
+    const panel = () => view.queryByTestId('perp-trading-keypad-panel');
+    const raise = () => {
+      fireEvent(view.getByTestId('price'), 'focus', {
+        currentTarget: { blur: jest.fn(), measureInWindow: jest.fn() },
+      });
+      fireEvent(view.getByTestId('perp-trading-keypad-panel'), 'layout', {
+        nativeEvent: { layout: { height: 364 } },
+      });
+    };
+    // Closes it, and returns what tells it that the slide has ended
+    const close = () => {
+      let endSlide: ((finished?: boolean) => void) | undefined;
+      jest
+        .mocked(withTiming)
+        .mockImplementationOnce((value, _config, onEnd) => {
+          endSlide = onEnd;
+          return value;
+        });
+      fireEvent.press(view.getByTestId('perp-trading-keypad-done'));
+      act(() => jest.advanceTimersByTime(50));
+      return () => act(() => endSlide?.(true));
+    };
+    raise();
+    const endFirst = close();
+    act(() => jest.advanceTimersByTime(5000));
+    expect(panel()).toBeTruthy();
 
-    // Its slide takes 200ms from here
-    act(() => jest.advanceTimersByTime(200));
-    expect(view.getByTestId('perp-trading-keypad-panel')).toBeTruthy();
+    // Raised and closed again: the first slide's end comes too late to count
+    raise();
+    const endSecond = close();
+    endFirst();
+    act(() => jest.advanceTimersByTime(5000));
+    expect(panel()).toBeTruthy();
+    endSecond();
     act(() => jest.advanceTimersByTime(50));
-    expect(view.queryByTestId('perp-trading-keypad-panel')).toBeNull();
+    expect(panel()).toBeNull();
   });
 
   it('keeps the page keypad up while the focus moves to another field', () => {
