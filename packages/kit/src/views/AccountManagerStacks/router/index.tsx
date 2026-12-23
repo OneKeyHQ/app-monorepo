@@ -26,6 +26,10 @@ const HardwareHomeScreenModal = LazyLoadPage(
   () => import('../pages/HardwareHomeScreen/HardwareHomeScreenModal'),
 );
 
+const HardwareThemeModal = LazyLoadPage(
+  () => import('../pages/HardwareTheme/HardwareThemeModal'),
+);
+
 const PageResolveSameWallets = LazyLoadPage(
   () => import('../pages/PageResolveSameWallets'),
 );
@@ -76,6 +80,10 @@ export const AccountManagerStacks: IModalFlowNavigatorConfig<
   {
     name: EAccountManagerStacksRoutes.HardwareHomeScreenModal,
     component: HardwareHomeScreenModal,
+  },
+  {
+    name: EAccountManagerStacksRoutes.HardwareThemeModal,
+    component: HardwareThemeModal,
   },
   {
     name: EAccountManagerStacksRoutes.PageResolveSameWallets,

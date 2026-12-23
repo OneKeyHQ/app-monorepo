@@ -820,3 +820,211 @@ describe('DeviceSettingsManager device adapters', () => {
     );
   });
 });
+
+describe('DeviceSettingsManager custom homescreen theme', () => {
+  const withMockedGetDevice = async (
+    device: ReturnType<typeof buildDevice>,
+    fn: () => Promise<void>,
+  ) => {
+    const previousDescriptor = Object.getOwnPropertyDescriptor(
+      localDb,
+      'getDevice',
+    );
+    localDb.getDevice = jest.fn(async () => device);
+    try {
+      await fn();
+    } finally {
+      if (previousDescriptor) {
+        Object.defineProperty(localDb, 'getDevice', previousDescriptor);
+      } else {
+        delete (localDb as { getDevice?: unknown }).getDevice;
+      }
+    }
+  };
+
+  const buildThemeManager = (
+    device: ReturnType<typeof buildDevice>,
+    sdk: Record<string, unknown>,
+  ) => {
+    const waitForDeviceStateSync = jest.fn(async () => undefined);
+    const manager = new DeviceSettingsManager({
+      backgroundApi: {
+        serviceHardware: {
+          getCompatibleConnectId: jest.fn(async () => device.connectId),
+          waitForDeviceStateSync,
+        },
+        serviceHardwareUI: {
+          withHardwareProcessing: jest.fn(
+            async (action: () => Promise<unknown>) => action(),
+          ),
+        },
+      } as unknown as IBackgroundApi,
+    });
+    jest
+      .spyOn(manager, 'getSDKInstance')
+      .mockResolvedValue(sdk as unknown as CoreApi);
+    return { manager, waitForDeviceStateSync };
+  };
+
+  test.each([EDeviceType.Pro2, EDeviceType.Neo] as const)(
+    'uploads custom homescreen theme on %s and waits for Protocol V2 state sync',
+    async (deviceType) => {
+      const device = buildDevice(deviceType);
+      const deviceUploadTheme = jest.fn(async () => ({
+        success: true as const,
+        payload: {
+          path: 'vol1:/theme/theme.okpkg',
+          themePath: 'vol1:/theme/theme.json',
+          size: 1234,
+          entries: ['theme.json'],
+        },
+      }));
+      const { manager, waitForDeviceStateSync } = buildThemeManager(device, {
+        deviceUploadTheme,
+      });
+      const themeParams = {
+        id: 'emerald',
+        portfolioGradient: true,
+      };
+
+      await withMockedGetDevice(device, async () => {
+        await expect(
+          manager.setDeviceTheme({
+            dbDeviceId: device.id,
+            themeParams,
+          }),
+        ).resolves.toMatchObject({
+          themePath: 'vol1:/theme/theme.json',
+        });
+      });
+
+      expect(deviceUploadTheme).toHaveBeenCalledWith(
+        device.connectId,
+        themeParams,
+      );
+      expect(waitForDeviceStateSync).toHaveBeenCalledWith({
+        connectIds: expect.arrayContaining([device.connectId, device.deviceId]),
+      });
+    },
+  );
+
+  test('rejects theme upload on non-Protocol-V2 devices without calling the SDK', async () => {
+    const device = buildDevice(EDeviceType.Pro);
+    const deviceUploadTheme = jest.fn();
+    const { manager } = buildThemeManager(device, { deviceUploadTheme });
+
+    await withMockedGetDevice(device, async () => {
+      await expect(
+        manager.setDeviceTheme({
+          dbDeviceId: device.id,
+          themeParams: { portfolioGradient: true },
+        }),
+      ).rejects.toThrow(
+        'Custom homescreen themes are only supported on Protocol V2 devices.',
+      );
+    });
+    expect(deviceUploadTheme).not.toHaveBeenCalled();
+  });
+
+  test('rejects empty or id-only theme upload params before hardware processing', async () => {
+    const device = buildDevice(EDeviceType.Pro2);
+    const deviceUploadTheme = jest.fn();
+    const { manager } = buildThemeManager(device, { deviceUploadTheme });
+
+    await withMockedGetDevice(device, async () => {
+      await expect(
+        manager.setDeviceTheme({
+          dbDeviceId: device.id,
+          themeParams: { id: 'only-id' },
+        }),
+      ).rejects.toThrow(
+        'Theme configuration must include at least one hero icon or portfolio style override.',
+      );
+    });
+    expect(deviceUploadTheme).not.toHaveBeenCalled();
+  });
+
+  test('throws when the hardware SDK does not expose deviceUploadTheme', async () => {
+    const device = buildDevice(EDeviceType.Pro2);
+    const { manager, waitForDeviceStateSync } = buildThemeManager(device, {});
+
+    await withMockedGetDevice(device, async () => {
+      await expect(
+        manager.setDeviceTheme({
+          dbDeviceId: device.id,
+          themeParams: { portfolioGradient: false },
+        }),
+      ).rejects.toThrow(
+        'Current hardware SDK does not support deviceUploadTheme.',
+      );
+    });
+    expect(waitForDeviceStateSync).not.toHaveBeenCalled();
+  });
+
+  test.each([EDeviceType.Pro2, EDeviceType.Neo] as const)(
+    'resets custom homescreen theme on %s and waits for Protocol V2 state sync',
+    async (deviceType) => {
+      const device = buildDevice(deviceType);
+      const deviceResetTheme = jest.fn(async () => ({
+        success: true as const,
+        payload: {
+          themePath: null,
+          message: 'Success',
+        },
+      }));
+      const { manager, waitForDeviceStateSync } = buildThemeManager(device, {
+        deviceResetTheme,
+      });
+
+      await withMockedGetDevice(device, async () => {
+        await expect(
+          manager.resetDeviceTheme({
+            dbDeviceId: device.id,
+          }),
+        ).resolves.toMatchObject({
+          themePath: null,
+        });
+      });
+
+      expect(deviceResetTheme).toHaveBeenCalledWith(device.connectId, {});
+      expect(waitForDeviceStateSync).toHaveBeenCalledWith({
+        connectIds: expect.arrayContaining([device.connectId, device.deviceId]),
+      });
+    },
+  );
+
+  test('rejects theme reset on non-Protocol-V2 devices and throws when deviceResetTheme is missing', async () => {
+    const legacyDevice = buildDevice(EDeviceType.Pro);
+    const deviceResetTheme = jest.fn();
+    const { manager: legacyManager } = buildThemeManager(legacyDevice, {
+      deviceResetTheme,
+    });
+
+    await withMockedGetDevice(legacyDevice, async () => {
+      await expect(
+        legacyManager.resetDeviceTheme({
+          dbDeviceId: legacyDevice.id,
+        }),
+      ).rejects.toThrow(
+        'Custom homescreen themes are only supported on Protocol V2 devices.',
+      );
+    });
+    expect(deviceResetTheme).not.toHaveBeenCalled();
+
+    const pro2Device = buildDevice(EDeviceType.Pro2);
+    const { manager: pro2Manager, waitForDeviceStateSync } = buildThemeManager(
+      pro2Device,
+      {},
+    );
+    await withMockedGetDevice(pro2Device, async () => {
+      await expect(
+        pro2Manager.resetDeviceTheme({
+          dbDeviceId: pro2Device.id,
+        }),
+      ).rejects.toThrow(
+        'Current hardware SDK does not support deviceResetTheme.',
+      );
+    });
+    expect(waitForDeviceStateSync).not.toHaveBeenCalled();
+  });
+});

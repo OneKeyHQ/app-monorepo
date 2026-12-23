@@ -294,8 +294,44 @@ async function buildCustomScreenHex({
   };
 }
 
+async function buildCustomThemeIconBase64({
+  url,
+  sizeInfo,
+}: {
+  url: string | undefined;
+  sizeInfo: IDeviceHomeScreenSizeInfo;
+}): Promise<string> {
+  const base64Uri =
+    (await imageUtils.getBase64FromRequiredImageSource(url, (...args) => {
+      defaultLogger.hardware.homescreen.getBase64FromRequiredImageSource(
+        ...args,
+      );
+    })) || '';
+  if (!base64Uri) {
+    throw new OneKeyLocalError('Error theme icon image data is missing');
+  }
+
+  const resized = await imageUtils.resizeImage({
+    uri: base64Uri,
+    width: sizeInfo.width,
+    height: sizeInfo.height,
+    originW: 0,
+    originH: 0,
+    isMonochrome: false,
+    cornerRadius: 0,
+    includeHex: false,
+  });
+
+  if (!resized.base64) {
+    throw new OneKeyLocalError('Pro2 theme icon JPEG data is missing');
+  }
+
+  return imageUtils.stripBase64UriPrefix(resized.base64);
+}
+
 export default {
   imagePathToHex,
   isMonochromeScreen,
   buildCustomScreenHex,
+  buildCustomThemeIconBase64,
 };

@@ -19,6 +19,13 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import {
+  type ICoreApiWithTheme,
+  type IDeviceResetThemeResponse,
+  type IDeviceUploadThemeParams,
+  type IDeviceUploadThemeResponse,
+  hasThemeOverride,
+} from '@onekeyhq/shared/src/hardware/themeSdkTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import deviceHomeScreenUtils from '@onekeyhq/shared/src/utils/deviceHomeScreenUtils';
@@ -142,6 +149,13 @@ export type IHardwareHomeScreenData = {
 export type ISetDeviceHomeScreenParams = {
   dbDeviceId: string;
   screenItem: IHardwareHomeScreenData;
+};
+export type ISetDeviceThemeParams = {
+  dbDeviceId: string;
+  themeParams: IDeviceUploadThemeParams;
+};
+export type IResetDeviceThemeParams = {
+  dbDeviceId: string;
 };
 export type IDeviceHomeScreenSizeInfo = {
   width: number;
@@ -882,6 +896,104 @@ export class DeviceSettingsManager extends ServiceHardwareManagerBase {
       );
     }
     return result;
+  }
+
+  @backgroundMethod()
+  async setDeviceTheme({
+    dbDeviceId,
+    themeParams,
+  }: ISetDeviceThemeParams): Promise<IDeviceUploadThemeResponse> {
+    const device = await localDb.getDevice(dbDeviceId);
+    if (!this._isProtocolV2Product(device)) {
+      throw new OneKeyLocalError(
+        'Custom homescreen themes are only supported on Protocol V2 devices.',
+      );
+    }
+    if (!hasThemeOverride(themeParams)) {
+      throw new OneKeyLocalError(
+        'Theme configuration must include at least one hero icon or portfolio style override.',
+      );
+    }
+
+    return this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+      async () => {
+        const compatibleConnectId =
+          await this.serviceHardware.getCompatibleConnectId({
+            connectId: device.connectId,
+            featuresDeviceId: device.deviceId,
+            hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+          });
+        const hardwareSDK = (await this.getSDKInstance({
+          connectId: compatibleConnectId,
+        })) as ICoreApiWithTheme;
+        const uploadTheme = hardwareSDK.deviceUploadTheme;
+        if (typeof uploadTheme !== 'function') {
+          throw new OneKeyLocalError(
+            'Current hardware SDK does not support deviceUploadTheme.',
+          );
+        }
+        const response = await convertDeviceResponse(() =>
+          uploadTheme(compatibleConnectId, themeParams),
+        );
+        await this._waitForProtocolV2SettingsSync({
+          device,
+          compatibleConnectId,
+        });
+        return response;
+      },
+      {
+        deviceParams: {
+          dbDevice: device,
+        },
+        debugMethodName: 'deviceSettings.applySettingsToDevice',
+      },
+    );
+  }
+
+  @backgroundMethod()
+  async resetDeviceTheme({
+    dbDeviceId,
+  }: IResetDeviceThemeParams): Promise<IDeviceResetThemeResponse> {
+    const device = await localDb.getDevice(dbDeviceId);
+    if (!this._isProtocolV2Product(device)) {
+      throw new OneKeyLocalError(
+        'Custom homescreen themes are only supported on Protocol V2 devices.',
+      );
+    }
+
+    return this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+      async () => {
+        const compatibleConnectId =
+          await this.serviceHardware.getCompatibleConnectId({
+            connectId: device.connectId,
+            featuresDeviceId: device.deviceId,
+            hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+          });
+        const hardwareSDK = (await this.getSDKInstance({
+          connectId: compatibleConnectId,
+        })) as ICoreApiWithTheme;
+        const resetTheme = hardwareSDK.deviceResetTheme;
+        if (typeof resetTheme !== 'function') {
+          throw new OneKeyLocalError(
+            'Current hardware SDK does not support deviceResetTheme.',
+          );
+        }
+        const response = await convertDeviceResponse(() =>
+          resetTheme(compatibleConnectId, {}),
+        );
+        await this._waitForProtocolV2SettingsSync({
+          device,
+          compatibleConnectId,
+        });
+        return response;
+      },
+      {
+        deviceParams: {
+          dbDevice: device,
+        },
+        debugMethodName: 'deviceSettings.applySettingsToDevice',
+      },
+    );
   }
 
   @backgroundMethod()

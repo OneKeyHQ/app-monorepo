@@ -546,6 +546,7 @@ function DeviceSectionGeneral({ options }: { options: IDeviceGeneralOptions }) {
     showHapticFeedback,
     showBrightness,
     showWallpaper,
+    showTheme,
   } = useMemo(() => {
     if (isTrezor) {
       return {
@@ -558,6 +559,7 @@ function DeviceSectionGeneral({ options }: { options: IDeviceGeneralOptions }) {
         showBrightness:
           thirdPartyDeviceUtils.isTrezorBrightnessSupportedDevice(device),
         showWallpaper: false,
+        showTheme: false,
       };
     }
 
@@ -569,6 +571,7 @@ function DeviceSectionGeneral({ options }: { options: IDeviceGeneralOptions }) {
         showHapticFeedback: false,
         showBrightness: false,
         showWallpaper: false,
+        showTheme: false,
       };
 
     const supportLanguage = deviceUtils.supportSettings({
@@ -609,6 +612,7 @@ function DeviceSectionGeneral({ options }: { options: IDeviceGeneralOptions }) {
       showHapticFeedback: supportHapticFeedback,
       showBrightness: supportBrightness,
       showWallpaper: true,
+      showTheme: isProtocolV2ProductType(deviceType),
     };
   }, [
     deviceMeta.firmwareVersion,
@@ -632,6 +636,17 @@ function DeviceSectionGeneral({ options }: { options: IDeviceGeneralOptions }) {
     });
   }, [navigation, actions, deviceType]);
 
+  const onPressTheme = useCallback(async () => {
+    const deviceData = await actions.getWalletWithDevice();
+    if (!deviceData?.device) return;
+    navigation.pushModal(EModalRoutes.AccountManagerStacks, {
+      screen: EAccountManagerStacksRoutes.HardwareThemeModal,
+      params: {
+        device: resolveDeviceWithCurrentType(deviceData.device, deviceType),
+      },
+    });
+  }, [navigation, actions, deviceType]);
+
   const onPressBrightness = useCallback(async () => {
     await actions.updateBrightness();
   }, [actions]);
@@ -641,6 +656,7 @@ function DeviceSectionGeneral({ options }: { options: IDeviceGeneralOptions }) {
   const hasVisibleItem =
     showLanguage ||
     showWallpaper ||
+    showTheme ||
     showBrightness ||
     showAutoLock ||
     showAutoShutDown ||
@@ -685,6 +701,18 @@ function DeviceSectionGeneral({ options }: { options: IDeviceGeneralOptions }) {
           drillIn
           onPress={onPressHomescreen}
           testID={DeviceManagementTestIDs.wallpaperItem}
+        />
+      ) : null}
+      {showTheme ? (
+        <ListItem
+          key="customTheme"
+          title={intl.formatMessage({
+            id: ETranslations.settings_theme,
+          })}
+          titleProps={{ size: LIST_ITEM_TITLE_SIZE, color: '$text' }}
+          drillIn
+          onPress={onPressTheme}
+          testID={DeviceManagementTestIDs.themeItem}
         />
       ) : null}
       {showBrightness ? brightnessItem : null}

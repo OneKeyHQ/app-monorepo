@@ -15,6 +15,7 @@ export enum EAccountManagerStacksRoutes {
   BatchCreateAccountForm = 'BatchCreateAccountForm',
   BatchCreateAccountPreview = 'BatchCreateAccountPreview',
   HardwareHomeScreenModal = 'HardwareHomeScreenModal',
+  HardwareThemeModal = 'HardwareThemeModal',
   PageResolveSameWallets = 'PageResolveSameWallets',
   BotWalletManager = 'BotWalletManager',
   PrivacyNetworks = 'PrivacyNetworks',
@@ -56,6 +57,9 @@ export type IAccountManagerStacksParamList = {
     count: string;
   };
   [EAccountManagerStacksRoutes.HardwareHomeScreenModal]: {
+    device: IDBDevice;
+  };
+  [EAccountManagerStacksRoutes.HardwareThemeModal]: {
     device: IDBDevice;
   };
   [EAccountManagerStacksRoutes.PageResolveSameWallets]: {
