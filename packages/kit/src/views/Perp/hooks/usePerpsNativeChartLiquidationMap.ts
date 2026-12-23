@@ -29,7 +29,8 @@ import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/trading
 import { getPerpOiSource } from '../utils/fetchPerpOiHistory';
 import {
   extendPerpLiquidationMapTradedRange,
-  formatPerpLiquidationMapWhatIfLabel,
+  formatPerpLiquidationMapPrice,
+  formatPerpLiquidationMapWhatIfLabels,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapSettings,
   getPerpLiquidationMapWhatIf,
@@ -293,6 +294,7 @@ export function usePerpsNativeChartLiquidationMap(
     live.coin === coin &&
     live.status !== 'loading' &&
     groups.length === 0;
+  const hasNoMarket = hasNoData && live.status === 'noMarket';
 
   const groupIndex =
     settings.grouping === 'auto'
@@ -328,7 +330,7 @@ export function usePerpsNativeChartLiquidationMap(
     whatIfReference?.coin === coin
       ? whatIfReference.price
       : mapSource?.markPrice;
-  const whatIfLabel = useMemo(() => {
+  const whatIfLabels = useMemo(() => {
     if (whatIfPrice === undefined || whatIfReferencePrice === undefined) {
       return undefined;
     }
@@ -339,7 +341,7 @@ export function usePerpsNativeChartLiquidationMap(
       tradedPriceRange: tradedPrices,
     });
     return summary
-      ? formatPerpLiquidationMapWhatIfLabel(intl, whatIfPrice, summary)
+      ? formatPerpLiquidationMapWhatIfLabels(intl, whatIfPrice, summary)
       : undefined;
   }, [groups, intl, tradedPrices, whatIfPrice, whatIfReferencePrice]);
   const totalLabels = useMemo(
@@ -357,7 +359,10 @@ export function usePerpsNativeChartLiquidationMap(
   const chartComponents =
     useMemo((): ITradingViewNativeChartComponentNode[] => {
       const id = `perp-liquidation-map-${coin}`;
-      if (hasNoData) {
+      // A rail on the left keeps its strip while the map is on its way: the
+      // candles beside it stay in place when the map arrives.
+      const isLeftRail = settings.layout === 'rail' && settings.side === 'left';
+      if (hasNoData || (isEnabled && isLeftRail && groups.length === 0)) {
         const text = intl.formatMessage({
           id: ETranslations.perp_liquidation_map_no_data__desc,
         });
@@ -366,9 +371,12 @@ export function usePerpsNativeChartLiquidationMap(
             id,
             type: 'liquidationMap',
             props: {
-              emptyNote: { backgroundColor, color: noDataColor, text },
+              emptyNote: hasNoData
+                ? { backgroundColor, color: noDataColor, text }
+                : undefined,
               groups,
-              layout: settings.layout,
+              // No strip for a market without a map.
+              layout: hasNoMarket ? undefined : settings.layout,
               longColor,
               shortColor,
               side: settings.side,
@@ -430,18 +438,22 @@ export function usePerpsNativeChartLiquidationMap(
             label: {
               backgroundColor,
               color: guideColor,
-              // A rail on the left is drawn over the start of the plot.
-              inset:
-                settings.layout === 'rail' && settings.side === 'left'
-                  ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH
-                  : undefined,
               offset: WHAT_IF_LABEL_OFFSET,
+              shorterTitles: whatIfLabels?.slice(1),
+              withoutPriceAxis: {
+                // A rail on the right stands on the plot there.
+                endInset:
+                  settings.layout === 'rail' && settings.side === 'right'
+                    ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH
+                    : 0,
+                prefix: `${formatPerpLiquidationMapPrice(whatIfPrice)} → `,
+              },
               variant: 'order' as const,
             },
             // The price the trader set must read next to a compared symbol.
             reservesPriceLabel: true,
             style: 'dashed' as const,
-            title: whatIfLabel ?? '',
+            title: whatIfLabels?.[0] ?? '',
           },
         },
       ];
@@ -452,7 +464,9 @@ export function usePerpsNativeChartLiquidationMap(
       groups,
       guideColor,
       hasNoData,
+      hasNoMarket,
       intl,
+      isEnabled,
       longColor,
       noDataColor,
       settings.changes,
@@ -466,7 +480,7 @@ export function usePerpsNativeChartLiquidationMap(
       totalLabels,
       tradedPrices,
       whatIfColor,
-      whatIfLabel,
+      whatIfLabels,
       whatIfLineId,
       whatIfPrice,
     ]);

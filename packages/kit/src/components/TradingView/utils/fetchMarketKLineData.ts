@@ -6,6 +6,7 @@ import type {
   IMarketTokenKLineResponse,
 } from '@onekeyhq/shared/types/marketV2';
 
+import { fetchMarketTokenKLine } from './marketKLineRequest';
 import { sliceKLineRequest } from './sliceKLineRequest';
 
 const MIN_KLINE_TIME_SPAN_SECONDS = 2 * 24 * 60 * 60;
@@ -343,7 +344,7 @@ export async function fetchMarketKLineData({
 
   try {
     const data = normalizeKLineResponse(
-      await backgroundApiProxy.serviceMarketV2.fetchMarketTokenKline({
+      await fetchMarketTokenKLine({
         tokenAddress,
         networkId,
         interval,

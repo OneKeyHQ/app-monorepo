@@ -4,19 +4,22 @@ import { requireMarketAssetVariant } from '@onekeyhq/shared/src/utils/marketAsse
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IMarketAssetListItem } from '@onekeyhq/shared/types/market';
 
+import { uniqueImageUris } from './marketDetailPreview';
+
 function toFiniteNumber(value: string) {
   const numberValue = Number(value);
   return Number.isFinite(numberValue) ? numberValue : undefined;
 }
 
 export async function resolveMarketTopCoinNavigationTarget(
-  item: Pick<IMarketAssetListItem, 'assetId'> & {
-    preferredToken?: {
-      networkId: string;
-      tokenAddress: string;
-      isNative?: boolean;
-    };
-  },
+  item: Pick<IMarketAssetListItem, 'assetId'> &
+    Partial<Pick<IMarketAssetListItem, 'logoUrl'>> & {
+      preferredToken?: {
+        networkId: string;
+        tokenAddress: string;
+        isNative?: boolean;
+      };
+    },
 ) {
   const { preferredToken } = item;
   const detail = await backgroundApiProxy.serviceMarket
@@ -70,6 +73,7 @@ export async function resolveMarketTopCoinNavigationTarget(
   ) {
     decimals = undefined;
   }
+  const tokenImageUris = uniqueImageUris([asset.logoUrl, item.logoUrl]);
   return {
     address: selectedVariant.tokenAddress,
     change24h: toFiniteNumber(market.priceChange24hPercent),
@@ -83,7 +87,8 @@ export async function resolveMarketTopCoinNavigationTarget(
     price: toFiniteNumber(market.price),
     symbol: asset.symbol.toUpperCase(),
     tokenAddress: selectedVariant.tokenAddress,
-    tokenImageUri: asset.logoUrl,
+    tokenImageUri: tokenImageUris[0] ?? '',
+    ...(tokenImageUris.length > 1 ? { tokenImageUris } : undefined),
     turnover: toFiniteNumber(market.volume24h),
   };
 }

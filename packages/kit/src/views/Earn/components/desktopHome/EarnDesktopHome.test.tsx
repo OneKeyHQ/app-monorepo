@@ -24,11 +24,17 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     display,
     onPress,
+    onHoverIn,
+    onFocus,
+    onPressIn,
     'aria-selected': selected,
   }: ComponentProps<'div'> & {
     testID?: string;
     display?: string;
     onPress?: () => void;
+    onHoverIn?: () => void;
+    onFocus?: () => void;
+    onPressIn?: () => void;
   }) =>
     role === 'tab' ? (
       <button
@@ -37,6 +43,9 @@ jest.mock('@onekeyhq/components', () => {
         data-testid={testID}
         aria-selected={selected}
         onClick={onPress}
+        onMouseEnter={onHoverIn}
+        onFocus={onFocus}
+        onMouseDown={onPressIn}
       >
         {children}
       </button>
@@ -575,5 +584,15 @@ it('selects Earn for each new home request and preserves manual selection on rep
   expect(loans.getAttribute('aria-selected')).toBe('true');
   expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
     'flex',
+  );
+});
+
+it('keeps Loans unmounted during cold start and preloads it hidden when pointed at', () => {
+  render(<Home openAt={10} />);
+  expect(screen.queryByText('Loans panel')).toBeNull();
+
+  fireEvent.mouseEnter(screen.getByTestId('earn-desktop-tab-loans'));
+  expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
+    'none',
   );
 });

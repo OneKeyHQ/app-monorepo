@@ -51,7 +51,7 @@ jest.mock('../utils/simpleDisplay', () => {
   };
 });
 
-const loadingQuote = ETranslations.tray_loading_title;
+const pendingQuote = '- -';
 const pushModal = jest.fn();
 const push = jest.fn();
 const useInPagePane = jest.fn((): 'primary' | undefined => undefined);
@@ -1145,7 +1145,10 @@ it('recovers an uncached market list on reconnect and reloads it on pull', async
     const ethRow = within(await page.findByTestId('perps-simple-market-ETH'));
     expect(ethRow.getByText('ETH')).toBeTruthy();
     expect(ethRow.queryAllByText('--')).toHaveLength(0);
-    expect(ethRow.getAllByText(loadingQuote)).toHaveLength(3);
+    expect(
+      ethRow.queryAllByText(ETranslations.tray_loading_title),
+    ).toHaveLength(0);
+    expect(ethRow.getAllByText(pendingQuote)).toHaveLength(3);
     publishQuotes({ markPx: '120', prevDayPx: '100', dayNtlVlm: '500' });
     expect(ethRow.getByText('$120.00')).toBeTruthy();
     expect(ethRow.getByText('+20.00%')).toBeTruthy();
@@ -1287,14 +1290,14 @@ it('shows only ready quote fields and preserves confirmed zero volume and change
     const view = render(<PerpSimpleLayout />);
     const row = within(view.getByTestId('perps-simple-market-BTC'));
     expect(row.getByText('$51.00')).toBeTruthy();
-    expect(row.getAllByText(loadingQuote)).toHaveLength(2);
+    expect(row.getAllByText(pendingQuote)).toHaveLength(2);
     publishQuotes({ markPx: '51', dayNtlVlm: '0', prevDayPx: '51' });
     expect(row.getByText('$0')).toBeTruthy();
     expect(row.getByText('+0.00%')).toBeTruthy();
-    expect(row.queryByText(loadingQuote)).toBeNull();
+    expect(row.queryByText(pendingQuote)).toBeNull();
     publishQuotes({ markPx: '51', dayNtlVlm: '0', prevDayPx: '0' });
     expect(row.getByText('--')).toBeTruthy();
-    expect(row.queryByText(loadingQuote)).toBeNull();
+    expect(row.queryByText(pendingQuote)).toBeNull();
   } finally {
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }
@@ -1347,11 +1350,11 @@ it('resumes pending quote fields when the home regains focus', () => {
   try {
     const view = render(<PerpSimpleLayout />);
     const row = within(view.getByTestId('perps-simple-market-BTC'));
-    expect(row.queryByText(loadingQuote)).toBeNull();
+    expect(row.queryByText(pendingQuote)).toBeNull();
     expect(row.getAllByText('--')).toHaveLength(3);
     homeFocused = true;
     view.rerender(<PerpSimpleLayout />);
-    expect(row.getAllByText(loadingQuote)).toHaveLength(3);
+    expect(row.getAllByText(pendingQuote)).toHaveLength(3);
   } finally {
     homeFocused = true;
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
@@ -1508,7 +1511,7 @@ it('previews the latest partial quote on the neighboring page when a swipe begin
     expect(eth.getAllByText('--')).toHaveLength(3);
     fireEvent.touchStart(view.getByTestId('perps-simple-market-pager'));
     expect(eth.getByText('$250.00')).toBeTruthy();
-    expect(eth.getAllByText(loadingQuote)).toHaveLength(2);
+    expect(eth.getAllByText(pendingQuote)).toHaveLength(2);
     expect(
       within(view.getByRole('tabpanel')).getByTestId(
         'perps-simple-market-list-perps',

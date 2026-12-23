@@ -33,6 +33,7 @@ import {
   useTabSceneWindow,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
+import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { TradingViewChartLoadingMask } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartLoadingMask';
 import {
   TradingViewNative,
@@ -88,6 +89,7 @@ import {
 } from '../components/MarketDetailFooterFrame';
 import { resolveMarketDetailHeaderIdentity } from '../components/MarketDetailHeader/marketDetailHeaderIdentity';
 import { LazyMobileMarketTradingView } from '../components/MarketTradingView/LazyMarketTradingView';
+import { useTokenSecurity } from '../components/TokenSecurityAlert/hooks';
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
 import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
@@ -130,6 +132,7 @@ import {
 import type { IMarketDetailResponsiveLayoutProps } from './MarketDetailResponsiveLayout.types';
 import type { SwapPanel } from '../components/SwapPanel/SwapPanel';
 import type { SwapPanelWrap } from '../components/SwapPanel/SwapPanelWrap';
+import type { IMarketDetailShownChart } from '../utils/marketDetailChartOpenTiming';
 
 type ISwapPanelProps = ComponentProps<typeof SwapPanel>;
 type ISwapPanelWrapProps = ComponentProps<typeof SwapPanelWrap>;
@@ -146,10 +149,23 @@ function ModuleLoadingFallback({ minHeight }: { minHeight?: number }) {
   );
 }
 
+// Draws nothing. The price header owns the security request and is not
+// mounted while the page waits behind its first spinner, so this asks for the
+// report meanwhile and the header starts from the result.
+function TokenSecurityRequest(props: {
+  tokenAddress: string;
+  networkId: string;
+}) {
+  useTokenSecurity(props);
+  return null;
+}
+
 // Large Button: 12pt vertical padding x2, 24pt line, 1pt border x2.
 const SWAP_PANEL_BUTTON_HEIGHT = 50;
 // Space between the chart (Simple or Pro) and the information tabs.
 const MOBILE_CHART_BOTTOM_SPACING = 20;
+const DEFAULT_MOBILE_PRICE_HEADER_HEIGHT = 104;
+const MOBILE_CONVERTED_PRICE_ROW_HEIGHT = 16;
 
 // Stands in for the chart's interval row until the chart can mount, so that
 // row is not an empty band while the token identity resolves.
@@ -204,19 +220,36 @@ const swapPanelFooterLoadingFallback = platformEnv.isNative ? (
 ) : (
   swapPanelLoadingFallback
 );
-// The pages viewport is only known after layout. Remember it per window and
-// page shape so later iOS detail pages size their chart on the first frame.
+// The pages viewport and header heights are only known after layout. Remember
+// them per window and page shape so native detail pages paint immediately
+// without hiding the pager or jumping after the first layout pass.
 const measuredPageViewportHeights = new Map<string, number>();
+const measuredHeaderHeights = new Map<string, number>();
+const MAX_MEASURED_HEADER_HEIGHT_ENTRIES = 64;
+
+function rememberMeasuredHeaderHeight(key: string, height: number) {
+  measuredHeaderHeights.delete(key);
+  measuredHeaderHeights.set(key, height);
+  while (measuredHeaderHeights.size > MAX_MEASURED_HEADER_HEIGHT_ENTRIES) {
+    const oldestKey = measuredHeaderHeights.keys().next().value;
+    if (oldestKey === undefined) break;
+    measuredHeaderHeights.delete(oldestKey);
+  }
+}
 
 function getPageViewportCacheKey({
   windowWidth,
   windowHeight,
+  safeAreaTop,
+  safeAreaBottom,
   isModalPage,
   hasFooter,
   isAboveTabBar,
 }: {
   windowWidth: number;
   windowHeight: number;
+  safeAreaTop: number;
+  safeAreaBottom: number;
   isModalPage: boolean;
   hasFooter: boolean;
   isAboveTabBar: boolean;
@@ -224,9 +257,35 @@ function getPageViewportCacheKey({
   return [
     windowWidth,
     windowHeight,
+    safeAreaTop,
+    safeAreaBottom,
     isModalPage ? 'modal' : 'page',
     hasFooter ? 'footer' : 'plain',
     isAboveTabBar ? 'tabBar' : 'noTabBar',
+  ].join(':');
+}
+
+function getHeaderHeightCacheKey({
+  pageViewportCacheKey,
+  tokenKey,
+  detailKind,
+  hasConvertedPriceRow,
+  isSimpleChart,
+  chartSubIndicatorCount,
+}: {
+  pageViewportCacheKey: string;
+  tokenKey: string;
+  detailKind: string;
+  hasConvertedPriceRow: boolean;
+  isSimpleChart: boolean;
+  chartSubIndicatorCount: number;
+}) {
+  return [
+    pageViewportCacheKey,
+    tokenKey,
+    detailKind,
+    hasConvertedPriceRow ? 'converted' : 'usd',
+    isSimpleChart ? 'simple' : `pro:${chartSubIndicatorCount}`,
   ].join(':');
 }
 
@@ -366,6 +425,7 @@ export interface IMobileLayoutProps {
   isChartFullscreen: boolean;
   isTradingViewNative: boolean;
   onChartFullscreenChange: (isFullscreen: boolean) => void;
+  onChartShown?: (chart: IMarketDetailShownChart) => void;
   onChartSwitch: () => void;
   isNative?: boolean;
   networkId?: string;
@@ -387,6 +447,7 @@ export function MobileLayout({
   isChartFullscreen,
   isTradingViewNative: preferredIsTradingViewNative,
   onChartFullscreenChange,
+  onChartShown,
   onChartSwitch,
   isNative: routeIsNative = false,
   networkId: routeNetworkId = '',
@@ -484,6 +545,14 @@ export function MobileLayout({
       !isSimpleChart &&
       priceMode === 'token',
   });
+  // Not set while the page sets none: the chart then reports once it does.
+  const handleChartShown = useMemo(
+    () =>
+      onChartShown &&
+      ((chart: { isKeptData: boolean; shownAt: number }) =>
+        onChartShown({ ...chart, chart: isSimpleChart ? 'line' : 'candles' })),
+    [isSimpleChart, onChartShown],
+  );
   const marketTradingViewParams = useMarketTradingViewParams({
     tokenAddress,
     networkId,
@@ -658,19 +727,44 @@ export function MobileLayout({
   const { excludeStartEdgeWidth } = useContext(HeaderScrollGestureContext);
   const [containerWidth, setContainerWidth] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
+  const currencyInfo = useCurrency();
+  const { top, bottom } = useSafeAreaInsets();
   const pageViewportCacheKey = getPageViewportCacheKey({
     windowWidth,
     windowHeight,
+    safeAreaTop: top,
+    safeAreaBottom: bottom,
     isModalPage,
     hasFooter: !disableTrade,
     isAboveTabBar: useIsMarketDetailAboveTabBar(),
   });
-  const [pageViewportHeight, setPageViewportHeight] = useState(() =>
-    platformEnv.isNativeIOS
+  const [measuredViewport, setMeasuredViewport] = useState<{
+    key: string;
+    height: number;
+  }>(() => ({
+    key: pageViewportCacheKey,
+    height: platformEnv.isNative
       ? (measuredPageViewportHeights.get(pageViewportCacheKey) ?? 0)
       : 0,
-  );
-  const { top, bottom } = useSafeAreaInsets();
+  }));
+  // Only the fullscreen chart leaves portrait on regular iPhones. Foldable
+  // iPhones rotate the whole app, so landscape is a real page layout there.
+  const preservesPortraitLayout =
+    platformEnv.isNativeIOS &&
+    !platformEnv.isNativeIOSPad &&
+    !isFoldableIPhone();
+  const preserveInlineViewport =
+    preservesPortraitLayout &&
+    (isChartFullscreen || windowWidth > windowHeight);
+  const cachedPageViewportHeight = platformEnv.isNative
+    ? (measuredPageViewportHeights.get(pageViewportCacheKey) ?? 0)
+    : 0;
+  let pageViewportHeight = cachedPageViewportHeight;
+  if (preserveInlineViewport && measuredViewport.height > 0) {
+    pageViewportHeight = measuredViewport.height;
+  } else if (measuredViewport.key === pageViewportCacheKey) {
+    pageViewportHeight = measuredViewport.height;
+  }
 
   // Skip top inset for iOS modal pages, as modal has its own safe area handling
   const isIOSModalPage = platformEnv.isNativeIOS && isModalPage;
@@ -753,16 +847,6 @@ export function MobileLayout({
   const isTradingViewScrollLocked =
     isTradingViewIndicatorsDialogOpen || isTradingViewInteractionOverlayOpen;
 
-  // Only the fullscreen chart leaves portrait on regular iPhones. Foldable
-  // iPhones rotate the whole app, so landscape is a real page layout there.
-  const preservesPortraitLayout =
-    platformEnv.isNativeIOS &&
-    !platformEnv.isNativeIOSPad &&
-    !isFoldableIPhone();
-  const preserveInlineViewport =
-    preservesPortraitLayout &&
-    (isChartFullscreen || windowWidth > windowHeight);
-
   const handleContainerLayout = useCallback(
     (event: { nativeEvent: { layout: { height: number; width: number } } }) => {
       if (
@@ -820,11 +904,14 @@ export function MobileLayout({
       }
       const { height: nextHeight } = event.nativeEvent.layout;
       if (nextHeight > 0) {
-        if (platformEnv.isNativeIOS) {
+        if (platformEnv.isNative) {
           measuredPageViewportHeights.set(pageViewportCacheKey, nextHeight);
         }
-        setPageViewportHeight((previousHeight) =>
-          previousHeight === nextHeight ? previousHeight : nextHeight,
+        setMeasuredViewport((previous) =>
+          previous.key === pageViewportCacheKey &&
+          previous.height === nextHeight
+            ? previous
+            : { key: pageViewportCacheKey, height: nextHeight },
         );
       }
     },
@@ -925,9 +1012,99 @@ export function MobileLayout({
     shouldReserveNativeIndicatorQuickBar,
   ]);
 
+  const hasConvertedPriceRow = Boolean(
+    platformEnv.isNative && detailKind !== 'stock' && currencyInfo.id !== 'usd',
+  );
+  const headerTokenKey =
+    detailKind === 'stock'
+      ? `stock:${stockId ?? ''}`
+      : `${networkId}:${tokenAddress}:${isNative ? 'native' : 'token'}`;
+  const headerHeightCacheKey = getHeaderHeightCacheKey({
+    pageViewportCacheKey,
+    tokenKey: headerTokenKey,
+    detailKind,
+    hasConvertedPriceRow,
+    isSimpleChart,
+    chartSubIndicatorCount,
+  });
+
+  const handleInformationHeaderLayout = useCallback(
+    (event: { nativeEvent: { layout: { height: number; width: number } } }) => {
+      if (
+        !platformEnv.isNative ||
+        Boolean(pendingMarketAsset) ||
+        isChartFullscreen ||
+        (preservesAndroidTabHeight && Keyboard.isVisible()) ||
+        preserveInlineViewport ||
+        isTransientLandscapePageLayout({
+          keepsPortraitLayout:
+            preservesPortraitLayout || isTransientWindowRotationActive(),
+          layoutWidth: event.nativeEvent.layout.width,
+          windowHeight,
+          windowWidth,
+        })
+      ) {
+        return;
+      }
+      const nextHeight = Math.ceil(event.nativeEvent.layout.height);
+      if (nextHeight > 0) {
+        rememberMeasuredHeaderHeight(headerHeightCacheKey, nextHeight);
+      }
+    },
+    [
+      headerHeightCacheKey,
+      isChartFullscreen,
+      pendingMarketAsset,
+      preserveInlineViewport,
+      preservesAndroidTabHeight,
+      preservesPortraitLayout,
+      windowHeight,
+      windowWidth,
+    ],
+  );
+
+  const initialHeaderHeight = useMemo(() => {
+    if (!platformEnv.isNative) {
+      return undefined;
+    }
+    const cachedHeaderHeight = measuredHeaderHeights.get(headerHeightCacheKey);
+    if (cachedHeaderHeight !== undefined) {
+      return cachedHeaderHeight;
+    }
+    const priceHeaderHeight =
+      detailKind === 'stock'
+        ? STOCK_MOBILE_PRICE_HEADER_HEIGHT
+        : DEFAULT_MOBILE_PRICE_HEADER_HEIGHT +
+          (hasConvertedPriceRow ? MOBILE_CONVERTED_PRICE_ROW_HEIGHT : 0);
+    if (isSimpleChart) {
+      return (
+        priceHeaderHeight +
+        MOBILE_SIMPLE_CHART_HEIGHT +
+        MOBILE_CHART_BOTTOM_SPACING +
+        TRADING_VIEW_NATIVE_CHART_CONTROLS_HEIGHT
+      );
+    }
+    if (typeof tradingViewHeight === 'number' && tradingViewHeight > 0) {
+      return (
+        priceHeaderHeight + tradingViewHeight + MOBILE_CHART_BOTTOM_SPACING
+      );
+    }
+    return undefined;
+  }, [
+    detailKind,
+    hasConvertedPriceRow,
+    headerHeightCacheKey,
+    isSimpleChart,
+    tradingViewHeight,
+  ]);
+
   const informationHeader = useMemo(() => {
     return (
-      <YStack bg="$bgApp" pointerEvents="box-none">
+      <YStack
+        bg="$bgApp"
+        pointerEvents="box-none"
+        onLayout={handleInformationHeaderLayout}
+      >
         <YStack>
           <DelayedFreeze freeze={isChartFullscreen && !platformEnv.isNativeIOS}>
             <InformationPanel
@@ -979,7 +1156,10 @@ export function MobileLayout({
             </YStack>
           ) : null}
           {isPriceSourceReady && isSimpleChart ? (
-            <MobileSimpleChart marketAssetId={marketTokenId} />
+            <MobileSimpleChart
+              marketAssetId={marketTokenId}
+              onChartShown={handleChartShown}
+            />
           ) : null}
           {!isPriceSourceReady || isSimpleChart ? null : (
             <Stack h={tradingViewChartHeight} overflow="hidden">
@@ -999,6 +1179,7 @@ export function MobileLayout({
                           : accountMarksContext
                       }
                       onPriceUpdate={handleNativeChartPriceUpdate}
+                      onChartShown={handleChartShown}
                       enablePreviousClose={isStockDetailChart}
                       previousClose={stockPreviousClose}
                       enableNativeChartSettings
@@ -1153,12 +1334,14 @@ export function MobileLayout({
     chartHeaderSymbol,
     detailKind,
     handleIndicatorsDialogOpenChange,
+    handleInformationHeaderLayout,
     handleInteractionOverlayOpenChange,
     handleNativeChartPriceUpdate,
     handleNativeIndicatorQuickBarChange,
     handleNativeSubIndicatorCountChange,
     intl,
     isChartFullscreen,
+    handleChartShown,
     isPriceSourceReady,
     isSimpleChart,
     isStockDetailChart,
@@ -1308,6 +1491,12 @@ export function MobileLayout({
         testID="market-detail-initial-loading"
       >
         <Spinner size="large" />
+        {isLayoutPending || routeIsNative ? null : (
+          <TokenSecurityRequest
+            tokenAddress={routeTokenAddress}
+            networkId={routeNetworkId}
+          />
+        )}
       </Stack>
     );
   }
@@ -1339,14 +1528,7 @@ export function MobileLayout({
             height={preservesAndroidTabHeight ? layoutHeight : undefined}
           >
             <MobileInformationTabs
-              initialHeaderHeight={
-                detailKind === 'stock' && isSimpleChart
-                  ? STOCK_MOBILE_PRICE_HEADER_HEIGHT +
-                    MOBILE_SIMPLE_CHART_HEIGHT +
-                    MOBILE_CHART_BOTTOM_SPACING +
-                    TRADING_VIEW_NATIVE_CHART_CONTROLS_HEIGHT
-                  : undefined
-              }
+              initialHeaderHeight={initialHeaderHeight}
               freezeContent={isChartFullscreen && !platformEnv.isNativeIOS}
               renderHeader={renderInformationHeader}
               pendingHeader={informationHeader}

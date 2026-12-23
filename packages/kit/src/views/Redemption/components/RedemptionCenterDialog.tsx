@@ -94,8 +94,17 @@ function RedemptionCenterDialogContent({
     });
   }, [navigation, onClose]);
 
+  // The input stays editable while a code is checked. Once it holds another
+  // code, the earlier one must not show an error, open a form or be redeemed.
+  const isCodeReplaced = useCallback(
+    (code: string) => form.getValues('code').trim() !== code,
+    [form],
+  );
+
   const showCodeError = useCallback(
-    (message: string | undefined, preventClose?: () => void) => {
+    (code: string, message: string | undefined, preventClose?: () => void) => {
+      preventClose?.();
+      if (isCodeReplaced(code)) return;
       form.setError('code', {
         message:
           message ||
@@ -103,9 +112,8 @@ function RedemptionCenterDialogContent({
             id: ETranslations.redemption_invalid_code_error,
           }),
       });
-      preventClose?.();
     },
-    [form, intl],
+    [form, intl, isCodeReplaced],
   );
 
   const openPrizeCampaign = useCallback(
@@ -169,6 +177,10 @@ function RedemptionCenterDialogContent({
           }
           throw loginError;
         }
+        if (isCodeReplaced(code)) {
+          preventClose?.();
+          return;
+        }
       }
       defaultLogger.referral.redemption.startRedeem(code);
       const result = await backgroundApiProxy.serviceReferralCode.redeemCode({
@@ -180,7 +192,7 @@ function RedemptionCenterDialogContent({
           code,
           message ?? 'Redemption failed',
         );
-        showCodeError(message, preventClose);
+        showCodeError(code, message, preventClose);
         return;
       }
       defaultLogger.referral.redemption.redeemSuccess(code);
@@ -188,7 +200,14 @@ function RedemptionCenterDialogContent({
       showRedemptionSuccessDialog({ upgradeInfo: result.upgradeInfo });
       onSuccess?.();
     },
-    [isLoggedIn, loginOneKeyId, onClose, onSuccess, showCodeError],
+    [
+      isCodeReplaced,
+      isLoggedIn,
+      loginOneKeyId,
+      onClose,
+      onSuccess,
+      showCodeError,
+    ],
   );
 
   // The server tells what a code is; each type opens its own flow. Types
@@ -205,6 +224,10 @@ function RedemptionCenterDialogContent({
             code,
           });
         if (isDismissed()) return;
+        if (isCodeReplaced(code)) {
+          preventClose?.();
+          return;
+        }
         stage = 'open';
         if (!result.success) {
           // Campaign-state errors are prize-only; keep them out of BTC stats.
@@ -223,6 +246,7 @@ function RedemptionCenterDialogContent({
             });
           }
           showCodeError(
+            code,
             result.error.code === EBtcRewardErrorCode.Unknown
               ? intl.formatMessage({
                   id: ETranslations.redemption_btc_confirm_error_desc,
@@ -254,7 +278,7 @@ function RedemptionCenterDialogContent({
           await redeemRebateLevel(code, preventClose);
           return;
         }
-        showCodeError(message, preventClose);
+        showCodeError(code, message, preventClose);
       } catch (error) {
         const axiosError = error as {
           response?: { data?: { message?: string } };
@@ -272,7 +296,7 @@ function RedemptionCenterDialogContent({
             errorCode: EBtcRewardErrorCode.Unknown,
           });
         }
-        showCodeError(errorMessage, preventClose);
+        showCodeError(code, errorMessage, preventClose);
       } finally {
         setIsSubmitting(false);
       }
@@ -281,6 +305,7 @@ function RedemptionCenterDialogContent({
       form,
       hasInitialCode,
       intl,
+      isCodeReplaced,
       isDismissed,
       openBtcReward,
       openPrizeCampaign,

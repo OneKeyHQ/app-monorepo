@@ -15,6 +15,12 @@ type IBuildMarketSearchTokenDetailPreviewInput = IMarketSearchV2Token & {
   networkLogoURI?: string;
 };
 
+export function uniqueImageUris(
+  uris: ReadonlyArray<string | null | undefined>,
+): string[] {
+  return [...new Set(uris.filter((uri): uri is string => Boolean(uri)))];
+}
+
 export function hasValidMarketDetailPreview({
   isStockRoute,
   stockPreview,

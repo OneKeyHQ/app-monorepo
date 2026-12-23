@@ -437,6 +437,11 @@ describe('Zcash KeyringHardware', () => {
       code: HardwareErrorCode.CallMethodNeedUpgradeFirmware,
       error: 'Device firmware version is too low',
     },
+    {
+      firmware: 'Pro 2 firmware with a 16-byte SLIP-39 seed',
+      code: HardwareErrorCode.RuntimeError,
+      error: "Failure_ProcessError,This wallet's seed is too short for Zcash.",
+    },
   ])(
     'skips Zcash on $firmware without the Zcash app',
     async ({ code, error }) => {

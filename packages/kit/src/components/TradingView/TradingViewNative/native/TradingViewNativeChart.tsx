@@ -239,6 +239,7 @@ export const TradingViewNativeChart = memo(
     timeAxisFontSize = TRADING_VIEW_NATIVE_AXIS_FONT_SIZE,
     timeAxisHeight = TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT,
     timeAxisBorderWidth,
+    onChartDrawn,
     onChartWidthChange,
     onSubIndicatorSettingsPress,
     onViewportRequestApplied,
@@ -838,6 +839,20 @@ export const TradingViewNativeChart = memo(
         });
       },
       [onChartReady],
+    );
+
+    useAnimatedReaction(
+      () =>
+        Boolean(onChartDrawn) &&
+        canvasSize.value.width > 0 &&
+        canvasSize.value.height > 0 &&
+        chartRuntime.value.points.length > 0,
+      (isDrawn, wasDrawn) => {
+        if (!onChartDrawn || !isDrawn || wasDrawn) return;
+        // Skia submits the picture before the next frame.
+        requestAnimationFrame(() => scheduleOnRN(onChartDrawn, Date.now()));
+      },
+      [onChartDrawn],
     );
 
     const handleChartWidthChange = useCallback((nextChartWidth: number) => {

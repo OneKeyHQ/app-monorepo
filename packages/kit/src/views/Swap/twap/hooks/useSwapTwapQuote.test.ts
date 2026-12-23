@@ -1,11 +1,17 @@
 /** @jest-environment jsdom */
+import { useLayoutEffect } from 'react';
+
 import { act, renderHook } from '@testing-library/react';
 
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   ESwapTwapFormError,
   getSwapTwapMinPartLimit,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import { SWAP_TWAP_PROVIDER } from '@onekeyhq/shared/types/swap/twapTypes';
+import {
+  COW_SWAP_PROVIDER_NAME,
+  SWAP_TWAP_PROVIDER,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapQuoteParams,
   ISwapTwapQuoteResult,
@@ -16,6 +22,8 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { buildSwapMaxAmountSnapshot } from '../../utils/swapAmountUtils';
+
 import { useSwapTwapQuote } from './useSwapTwapQuote';
 import { useTwapProtectionInput } from './useTwapProtectionInput';
 
@@ -23,6 +31,17 @@ const mockFetchTwapQuote = jest.fn<
   Promise<ISwapTwapQuoteResult | undefined>,
   [ISwapTwapQuoteParams]
 >();
+
+jest.mock('react-intl', () => {
+  const actual = jest.requireActual<typeof import('react-intl')>('react-intl');
+  const intl = actual.createIntl({
+    locale: 'fr-FR',
+    messages: jest.requireActual<
+      typeof import('@onekeyhq/shared/src/locale/json/fr_FR.json')
+    >('@onekeyhq/shared/src/locale/json/fr_FR.json'),
+  });
+  return { ...actual, useIntl: () => intl };
+});
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -94,6 +113,9 @@ let mockToTokenAmount = { value: '', isInput: false };
 const mockUserAddress = '0x99f0000000000000000000000000000000000001';
 let mockRecipient = mockUserAddress;
 let mockAccountId = 'acc-1';
+let mockAddressReady = true;
+let mockMaxSnapshot: ReturnType<typeof buildSwapMaxAmountSnapshot>;
+const mockSetFromTokenAmount = jest.fn();
 
 const mockSetNumberOfParts = jest.fn((next: number) => {
   mockNumberOfParts = next;
@@ -134,7 +156,14 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTypeSwitchAtom: () => [ESwapTabSwitchType.TWAP],
   useSwapSelectFromTokenAtom: () => [mockFromToken],
   useSwapSelectToTokenAtom: () => [mockToToken],
-  useSwapFromTokenAmountAtom: () => [{ value: mockFromAmount, isInput: true }],
+  useSwapFromTokenAmountAtom: () => [
+    {
+      value: mockFromAmount,
+      isInput: true,
+      maxAmountSnapshot: mockMaxSnapshot,
+    },
+    mockSetFromTokenAmount,
+  ],
   useSwapToTokenAmountAtom: () => [mockToTokenAmount, mockSetToTokenAmount],
   useSwapSelectedFromTokenBalanceAtom: () => ['13.5049'],
   useSwapSelectedTokenBalanceMetaAtom: () => [
@@ -174,7 +203,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
 jest.mock('../../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: (type: ESwapDirectionType) => ({
     address: type === ESwapDirectionType.TO ? mockRecipient : mockUserAddress,
-    isAddressInfoReady: true,
+    isAddressInfoReady: mockAddressReady,
     isImportedSourceAccountUnresolved: false,
     activeAccount: {
       account: { id: mockAccountId },
@@ -267,10 +296,60 @@ describe('useSwapTwapQuote', () => {
     mockToTokenAmount = { value: '', isInput: false };
     mockRecipient = mockUserAddress;
     mockAccountId = 'acc-1';
+    mockAddressReady = true;
+    mockMaxSnapshot = undefined;
   });
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('tracks current foreground quotes without polling, stale responses or private fields', async () => {
+    const event = jest.spyOn(defaultLogger.swap.swapQuote, 'swapQuote');
+    mockRecipient = mockUserAddress.replace('f', 'F');
+    const old = Promise.withResolvers<ISwapTwapQuoteResult>();
+    mockFetchTwapQuote
+      .mockReturnValueOnce(old.promise)
+      .mockImplementation(async (params) => ({
+        ...buildScheduledQuote(params),
+        providerName: `Untrusted ${mockUserAddress}`,
+      }));
+    const { result, rerender } = renderHook(() =>
+      useSwapTwapQuote({ visitId: 'visit' }),
+    );
+    await flushQuoteDebounce();
+    mockFromAmount = '4';
+    rerender();
+    await flushQuoteDebounce();
+    await act(async () => {
+      old.resolve(buildQuoteResult('10'));
+      await jest.advanceTimersByTimeAsync(15_000);
+    });
+    expect(mockFetchTwapQuote.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(event).toHaveBeenCalledTimes(1);
+    expect(event.mock.calls[0][0]).toMatchObject({
+      quoteType: 'TWAP',
+      status: 'success',
+      isAddReceiveAddress: false,
+      trigger: 'input',
+      visitId: 'visit',
+    });
+    expect(event.mock.calls[0][0]).not.toHaveProperty('fromAddress');
+    expect(event.mock.calls[0][0].providerQuoteResult).toEqual([
+      { provider: SWAP_TWAP_PROVIDER, providerName: COW_SWAP_PROVIDER_NAME },
+    ]);
+    mockFetchTwapQuote.mockRejectedValueOnce(new Error(mockUserAddress));
+    await act(async () => {
+      result.current.refreshQuote();
+    });
+    expect(event).toHaveBeenCalledTimes(2);
+    expect(event.mock.calls[1][0]).toMatchObject({
+      trigger: 'manual',
+      status: 'fail',
+      reason: 'requestFailed',
+    });
+    expect(event.mock.calls[1][0]).not.toHaveProperty('message');
+    event.mockRestore();
   });
 
   it('retries a fixed target on interval change after a transient wrap-only quote', async () => {
@@ -692,6 +771,25 @@ describe('useSwapTwapQuote', () => {
     },
   );
 
+  it('drops the previous minimum on the first render after editing the amount', async () => {
+    const message = 'Montant minimum requis 1.000194 USDC';
+    mockFetchTwapQuote.mockResolvedValue(buildErrorAnswer(message));
+    const errors: (string | undefined)[] = [];
+    const { result, rerender } = renderHook(() => {
+      const state = useSwapTwapQuote();
+      useLayoutEffect(() => {
+        errors.push(state.quoteError);
+      });
+      return state;
+    });
+    await flushQuoteDebounce();
+    expect(result.current.quoteError).toBe(message);
+    errors.length = 0;
+    mockFromAmount = '1.8';
+    rerender();
+    expect(errors).not.toContain(message);
+  });
+
   it('surfaces PART_TOO_SMALL only when server quote returns a minimum amount error', async () => {
     mockNumberOfParts = 4;
     mockFetchTwapQuote.mockResolvedValue({
@@ -1030,7 +1128,31 @@ describe('useSwapTwapQuote', () => {
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
   });
 
+  it('skips a stale interval error and reports only the replacement quote', async () => {
+    const event = jest.spyOn(defaultLogger.swap.swapQuote, 'swapQuote');
+    const old = Promise.withResolvers<ISwapTwapQuoteResult>();
+    mockFetchTwapQuote
+      .mockReturnValueOnce(old.promise)
+      .mockImplementation(async (params) => buildScheduledQuote(params));
+    const { result, rerender } = renderHook(() =>
+      useSwapTwapQuote({ visitId: 'visit' }),
+    );
+    await flushQuoteDebounce();
+    mockIntervalSeconds = 14_400;
+    rerender();
+    await act(async () => {
+      old.resolve(buildErrorAnswer('twap__interval_invalid'));
+    });
+    await flushQuoteDebounce();
+    expect(
+      result.current.quote?.quoteResultCtx?.cowTwap?.timeBetweenParts,
+    ).toBe(14_400);
+    expect(event.mock.calls.map(([item]) => item.status)).toEqual(['success']);
+    event.mockRestore();
+  });
+
   it('keeps a request in flight when the interval changes, and answers with the new interval', async () => {
+    const event = jest.spyOn(defaultLogger.swap.swapQuote, 'swapQuote');
     mockPriceProtectionEdited = true;
     let resolveQuote: (() => void) | undefined;
     mockFetchTwapQuote.mockImplementation(
@@ -1039,7 +1161,9 @@ describe('useSwapTwapQuote', () => {
           resolveQuote = () => resolve(buildScheduledQuote(params));
         }),
     );
-    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    const { result, rerender } = renderHook(() =>
+      useSwapTwapQuote({ visitId: 'visit' }),
+    );
     await flushQuoteDebounce();
 
     mockIntervalSeconds = 14_400;
@@ -1056,6 +1180,8 @@ describe('useSwapTwapQuote', () => {
       timeBetweenParts: 14_400,
       minPartLimit: minPartLimitAt(8),
     });
+    expect(event.mock.calls.map(([item]) => item.status)).toEqual(['success']);
+    event.mockRestore();
   });
 
   it('keeps a re-entered default percentage when the schedule changes tiers', async () => {
@@ -1153,6 +1279,37 @@ describe('useSwapTwapQuote', () => {
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
     expect(result.current.quote?.toAmount).toBe('0.002128');
   });
+
+  it.each(['acc-1', 'acc-2'])(
+    'waits for the account before reusing a restored Max input with %s',
+    async (accountId) => {
+      mockMaxSnapshot = buildSwapMaxAmountSnapshot({
+        token: mockFromToken,
+        rawAmount: mockFromAmount,
+        accountId: mockAccountId,
+        accountAddress: mockUserAddress,
+      });
+      mockAddressReady = false;
+      const { result, rerender } = renderHook(() => useSwapTwapQuote());
+      await flushQuoteDebounce();
+      expect(mockFetchTwapQuote).not.toHaveBeenCalled();
+      expect(mockSetFromTokenAmount).not.toHaveBeenCalled();
+
+      mockAddressReady = true;
+      mockAccountId = accountId;
+      rerender();
+      await flushQuoteDebounce();
+      if (accountId === 'acc-1') {
+        expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+        expect(mockSetFromTokenAmount).not.toHaveBeenCalled();
+        expect(result.current.fromAmount).toBe('3');
+      } else {
+        expect(mockFetchTwapQuote).not.toHaveBeenCalled();
+        expect(mockSetFromTokenAmount).toHaveBeenCalledTimes(1);
+        expect(result.current.fromAmount).toBe('');
+      }
+    },
+  );
 
   it('asks again for another account on the same address', async () => {
     mockFetchTwapQuote.mockImplementation(async (params) =>
@@ -1346,22 +1503,36 @@ describe('useSwapTwapQuote', () => {
     expect(result.current.quoteLoading).toBe(false);
   });
 
-  it('keeps the minimum size message when only the interval or protection changes', async () => {
-    mockPriceProtectionEdited = true;
-    mockFetchTwapQuote.mockImplementation(async () =>
-      buildErrorAnswer('twap__part_amount_too_small'),
-    );
-    const { result, rerender } = renderHook(() => useSwapTwapQuote());
-    await flushQuoteDebounce();
+  it.each([
+    'twap__part_amount_too_small',
+    'Montant minimum requis 1.000194 USDC',
+    '最低金額要求 1.000194 USDC',
+  ])(
+    'keeps the minimum size message %s when only the interval or protection changes',
+    async (message) => {
+      const event = jest.spyOn(defaultLogger.swap.swapQuote, 'swapQuote');
+      mockPriceProtectionEdited = true;
+      mockFetchTwapQuote.mockImplementation(async () =>
+        buildErrorAnswer(message),
+      );
+      const { result, rerender } = renderHook(() =>
+        useSwapTwapQuote({ visitId: 'visit' }),
+      );
+      await flushQuoteDebounce();
 
-    mockIntervalSeconds = 14_400;
-    mockPriceProtectionPercent = 8;
-    rerender();
-    expect(result.current.formError).toBe(ESwapTwapFormError.PART_TOO_SMALL);
-    await flushQuoteDebounce();
-    expect(result.current.formError).toBe(ESwapTwapFormError.PART_TOO_SMALL);
-    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
-  });
+      mockIntervalSeconds = 14_400;
+      mockPriceProtectionPercent = 8;
+      rerender();
+      expect(result.current.formError).toBe(ESwapTwapFormError.PART_TOO_SMALL);
+      await flushQuoteDebounce();
+      expect(result.current.formError).toBe(ESwapTwapFormError.PART_TOO_SMALL);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+      expect(event.mock.calls.map(([item]) => item.reason)).toEqual([
+        'partTooSmall',
+      ]);
+      event.mockRestore();
+    },
+  );
 
   it('replaces a quote older than two minutes before it can be reviewed', async () => {
     mockFetchTwapQuote.mockImplementationOnce(async (params) =>
@@ -1420,7 +1591,7 @@ describe('useSwapTwapQuote', () => {
       mockFetchTwapQuote.mockImplementationOnce(async (params) =>
         buildScheduledQuote(params),
       );
-      const hook = renderHook(() => useSwapTwapQuote());
+      const hook = renderHook(() => useSwapTwapQuote({ visitId: 'visit' }));
       await flushQuoteDebounce();
       mockFocused = false;
       hook.rerender();
@@ -1443,9 +1614,11 @@ describe('useSwapTwapQuote', () => {
       ['about to be sent', 150],
       ['on its way', 600],
     ])('waits for the one that is %s', async (_, delay) => {
+      const event = jest.spyOn(defaultLogger.swap.swapQuote, 'swapQuote');
       const { result } = await renderWithExpiredQuote();
       await elapse(delay);
       expect(result.current.quote).toBeDefined();
+      expect(result.current.quoteExpired).toBe(true);
 
       act(() => {
         expect(result.current.refreshExpiredQuote()).toBe(true);
@@ -1460,7 +1633,13 @@ describe('useSwapTwapQuote', () => {
         await Promise.resolve();
       });
       expect(result.current.quote).toBeDefined();
+      expect(result.current.quoteExpired).toBe(false);
       expect(result.current.quoteLoading).toBe(false);
+      expect(event.mock.calls.map(([item]) => item.trigger)).toEqual([
+        'input',
+        'expired',
+      ]);
+      event.mockRestore();
       // The next background refresh is a full interval away.
       await elapse(14_900);
       expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
@@ -1492,6 +1671,7 @@ describe('useSwapTwapQuote', () => {
         await Promise.resolve();
       });
       expect(result.current.quote).toBeDefined();
+      expect(result.current.quoteExpired).toBe(false);
       expect(result.current.quoteLoading).toBe(false);
     });
 

@@ -30,6 +30,7 @@ import {
   HISTORY_RETRY_DELAYS,
   areKLinePointsEqual,
   createRealtimePricePoint,
+  getHistoryTimeFrom,
   isAbortError,
   isFixedCandleInterval,
   mergeKLinePoints,
@@ -969,18 +970,6 @@ function getLatestTimestamp(...timestamps: (number | undefined)[]) {
     (timestamp): timestamp is number => timestamp !== undefined,
   );
   return validTimestamps.length ? Math.max(...validTimestamps) : undefined;
-}
-
-function getHistoryTimeFrom({
-  candleCount,
-  intervalSeconds,
-  timeTo,
-}: {
-  candleCount: number;
-  intervalSeconds: number;
-  timeTo: number;
-}) {
-  return Math.max(timeTo - intervalSeconds * candleCount, 0);
 }
 
 async function findFirstHistoryPageAtOrAfterByBinarySearch({
