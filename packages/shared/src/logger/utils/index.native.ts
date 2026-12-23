@@ -23,11 +23,13 @@ import RNFS from '@onekeyhq/shared/src/modules3rdParty/react-native-fs';
 import { zip } from '@onekeyhq/shared/src/modules3rdParty/react-native-zip-archive';
 
 import platformEnv from '../../platformEnv';
+import { generateUUID } from '../../utils/miscUtils';
 
 import type { IUtilsType } from './types';
 
 const NATIVE_LOG_DIR_PATH = NativeLogger.getLogDirectory();
 const NATIVE_LOG_ZIP_PATH = `${RNFS?.CachesDirectoryPath || 'OneKey'}/logs_zip`;
+const LOG_ARCHIVE_DIRECTORY_PATTERN = /^log-[0-9a-f]{32}$/;
 const RECOVERY_LOG_ARCHIVE_PATHS = [
   `${RNFS?.CachesDirectoryPath || 'OneKey'}/onekey_logs.zip`,
   `${RNFS?.TemporaryDirectoryPath || 'OneKey'}/onekey-logs.zip`,
@@ -59,7 +61,10 @@ const cleanupLogArchives = async (createdBefore: number) => {
   if (await nativeFs.exists(NATIVE_LOG_ZIP_PATH)) {
     const archiveFiles = await nativeFs.readDir(NATIVE_LOG_ZIP_PATH);
     for (const file of archiveFiles) {
-      if (file.isFile() && file.name.endsWith('.zip')) {
+      if (
+        (file.isFile() && file.name.endsWith('.zip')) ||
+        (file.isDirectory() && LOG_ARCHIVE_DIRECTORY_PATTERN.test(file.name))
+      ) {
         await removePreviousLaunchArchive(file.path);
       }
     }
@@ -100,12 +105,14 @@ const getLogFilePath = async (filename: string) => {
   }
   const safeFilename = filename.replace(/[^A-Za-z0-9._-]/g, '_');
   const archiveName = safeFilename || 'OneKeyLogs';
-  const finalArchivePath = `${NATIVE_LOG_ZIP_PATH}/${archiveName}.zip`;
-  const stagingArchivePath = `${NATIVE_LOG_ZIP_PATH}/${archiveName}.staging.zip`;
+  // The same export name may be used by concurrent upload and share requests.
+  // Keep each generated archive in its own directory while preserving its basename.
+  const archiveDirectory = `${NATIVE_LOG_ZIP_PATH}/log-${generateUUID({ removeDashes: true })}`;
+  const finalArchivePath = `${archiveDirectory}/${archiveName}.zip`;
+  const stagingArchivePath = `${archiveDirectory}/${archiveName}.staging.zip`;
   let archivePath: string;
   try {
-    await RNFS.unlink(finalArchivePath).catch(() => {});
-    await RNFS.unlink(stagingArchivePath).catch(() => {});
+    await RNFS.mkdir(archiveDirectory, IOS_FILE_PROTECTION_OPTIONS);
     const filepath = await zip(NATIVE_LOG_DIR_PATH, stagingArchivePath);
     await RNFS.moveFile(
       filepath,
@@ -114,7 +121,7 @@ const getLogFilePath = async (filename: string) => {
     );
     archivePath = finalArchivePath;
   } catch (error) {
-    await RNFS.unlink(stagingArchivePath).catch(() => {});
+    await RNFS.unlink(archiveDirectory).catch(() => {});
     // If zip fails, return the latest log file from NATIVE_LOG_DIR_PATH
     console.error(
       'Failed to zip logs, falling back to latest log file:',
@@ -163,8 +170,27 @@ const removeLogFilePath = async (filePath: string) => {
   ) {
     return;
   }
-  if (await RNFS.exists(normalizedPath)) {
-    await RNFS.unlink(normalizedPath);
+  const relativePath = normalizedPath.slice(NATIVE_LOG_ZIP_PATH.length + 1);
+  const segments = relativePath.split('/');
+  let cleanupPath: string;
+  if (segments.length === 1 && relativePath.endsWith('.zip')) {
+    // Legacy archives were written directly under logs_zip.
+    cleanupPath = normalizedPath;
+  } else if (
+    segments.length === 2 &&
+    LOG_ARCHIVE_DIRECTORY_PATTERN.test(segments[0]) &&
+    segments[1].endsWith('.zip')
+  ) {
+    cleanupPath = `${NATIVE_LOG_ZIP_PATH}/${segments[0]}`;
+  } else {
+    return;
+  }
+  if (await RNFS.exists(cleanupPath)) {
+    await RNFS.unlink(cleanupPath);
+    // Some native filesystem implementations can resolve unlink on failure.
+    if (await RNFS.exists(cleanupPath)) {
+      throw new OneKeyLocalError('Failed to remove native log archive');
+    }
   }
 };
 
