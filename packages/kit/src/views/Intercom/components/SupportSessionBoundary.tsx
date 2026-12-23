@@ -5,9 +5,6 @@ import { useRoute } from '@react-navigation/native';
 import { AppState } from 'react-native';
 
 import { Page, YStack } from '@onekeyhq/components';
-import type { IModalNavigationProp } from '@onekeyhq/components';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   createIntercomMessengerSession,
   getIntercomSessionGeneration,
@@ -24,6 +21,10 @@ import type {
   IIntercomSupportRoute,
 } from '@onekeyhq/shared/src/routes/intercom';
 
+import {
+  useSupportIsFocused,
+  useSupportNavigation,
+} from '../hooks/useSupportNavigation';
 import { useSupportResource } from '../hooks/useSupportResource';
 
 import type { RouteProp } from '@react-navigation/native';
@@ -42,7 +43,7 @@ function SupportSessionContent({
   route: IIntercomSupportRoute;
   children: (props: ISupportSessionProps) => ReactElement;
 }) {
-  const focused = useRouteIsFocused();
+  const focused = useSupportIsFocused();
   const [foreground, setForeground] = useState(
     !platformEnv.isNative || AppState.currentState === 'active',
   );
@@ -85,8 +86,7 @@ export function SupportSessionBoundary({
   children: (props: ISupportSessionProps) => ReactElement;
 }) {
   const route = useRoute<RouteProp<IIntercomParamList, EIntercomRoutes>>();
-  const navigation =
-    useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
+  const navigation = useSupportNavigation();
   const [{ isLoggedIn, onekeyUserId }] = usePrimePersistAtom();
   const [locked] = useAppIsLockedAtom();
   // A retired session (lock, account change, revoked or replaced visitor)
@@ -102,7 +102,7 @@ export function SupportSessionBoundary({
     return (
       <Page
         shouldRedirect={() => !sameUser}
-        onRedirected={() => navigation.popStack()}
+        onRedirected={() => navigation.close()}
       />
     );
   const content = (
