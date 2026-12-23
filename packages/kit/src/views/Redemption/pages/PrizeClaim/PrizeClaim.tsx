@@ -316,7 +316,12 @@ function PrizeClaimPage() {
   }, [isMounted, loadCampaign, navigation]);
 
   const showFailure = useCallback((title: string) => {
-    failureToastRef.current = Toast.error({ title });
+    failureToastRef.current = Toast.error({
+      title,
+      // Plain toasts with the same title share one card. With an onClose this
+      // one keeps its own, so closing it never takes another caller's away.
+      onClose: () => undefined,
+    });
   }, []);
 
   const submit = useCallback(
