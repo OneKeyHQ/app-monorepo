@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 
+import { createRef } from 'react';
 import type { PropsWithChildren } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -122,6 +123,7 @@ const selectedTab = () =>
 
 describe('SwapProTabListContainer', () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     jest.useFakeTimers();
     mockTab = ESwapTabSwitchType.SWAP;
     mockNetworks = [];
@@ -189,6 +191,27 @@ describe('SwapProTabListContainer', () => {
       expect(screen.queryByText('positions: ETH')).toBeNull();
     },
   );
+
+  it('returns to the mobile TWAP history tab on Done', () => {
+    mockTab = ESwapTabSwitchType.TWAP;
+    const orderHistoryRef = createRef<() => void>();
+    render(
+      <SwapProTabListContainer
+        onTokenPress={jest.fn()}
+        supportNetworksList={[]}
+        supportNetworksReady
+        orderHistoryRef={orderHistoryRef}
+        customOpenOrdersContent={<span>open</span>}
+        customOrderHistoryContent={<span>history</span>}
+      />,
+    );
+    fireEvent.click(screen.getByText('SwapProOpenOrders'));
+    expect(selectedTab()).toBe('SwapProOpenOrders');
+    act(() => {
+      orderHistoryRef.current?.();
+    });
+    expect(selectedTab()).toBe('SwapOrderHistory');
+  });
 
   it('reports only actual TWAP order tab changes', () => {
     const log = jest.spyOn(defaultLogger.swap.swapTwap, 'swapTwapOrderAction');

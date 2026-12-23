@@ -1,3 +1,9 @@
+import {
+  OrderKind,
+  computeOrderUid,
+  domain,
+  extractOrderUidParams,
+} from '@cowprotocol/contracts';
 import { Interface, defaultAbiCoder } from '@ethersproject/abi';
 import { AddressZero, HashZero, MaxUint256 } from '@ethersproject/constants';
 import { parse as parseTransaction } from '@ethersproject/transactions';
@@ -16,6 +22,8 @@ import {
   COW_SHED_FACTORY_ADDRESS,
   COW_TWAP_HANDLER_ADDRESS,
   EVM_NATIVE_TOKEN_ADDRESS,
+  SETTLEMENT_ADDRESS,
+  VERIFIED_COW_TWAP_NETWORK_IDS,
   buildSwapTwapOrderId,
   composableCowInterface,
   computeComposableCowOrderHash,
@@ -24,6 +32,51 @@ import {
   getTwapShed,
   isSameAddress,
 } from './swapTwapContract';
+
+import type { ISwapTwapStaticInput } from './swapTwapContract';
+
+// TWAPOrderMathLib uses inclusive window ends for span=0. Recover the
+// one-based part number from validTo, then verify the entire CoW order UID.
+// Never use untrusted list parts as proof of what the wallet may invalidate.
+export function matchesTwapPartUid(
+  uid: string,
+  plan: ISwapTwapStaticInput,
+  networkId: string,
+  owner: string,
+) {
+  if (
+    !VERIFIED_COW_TWAP_NETWORK_IDS.has(networkId) ||
+    plan.span !== 0 ||
+    !Number.isSafeInteger(plan.t0) ||
+    plan.t0 <= 0 ||
+    !Number.isSafeInteger(plan.t) ||
+    plan.t <= 0 ||
+    !Number.isSafeInteger(plan.n)
+  )
+    return false;
+  const { validTo } = extractOrderUidParams(uid);
+  if (typeof validTo !== 'number') return false;
+  const part = (validTo + 1 - plan.t0) / plan.t;
+  if (!Number.isInteger(part) || part < 1 || part > plan.n) return false;
+  const chainId = Number(networkId.split('--')[1]);
+  const expected = computeOrderUid(
+    domain(chainId, SETTLEMENT_ADDRESS),
+    {
+      sellToken: plan.sellToken,
+      buyToken: plan.buyToken,
+      receiver: plan.receiver === AddressZero ? undefined : plan.receiver,
+      sellAmount: plan.partSellAmount,
+      buyAmount: plan.minPartLimit,
+      validTo,
+      appData: plan.appData,
+      feeAmount: 0,
+      kind: OrderKind.SELL,
+      partiallyFillable: false,
+    },
+    owner,
+  );
+  return expected.toLowerCase() === uid.toLowerCase();
+}
 
 const poller = new Interface([
   'function schedules(bytes32) view returns (address handler, uint96 authEpoch, address funder, address owner, bytes32 salt, bytes staticInput)',
@@ -299,7 +352,13 @@ export function verifyTwapOrder(order: ISwapTwapLocalOrder, proof: ITwapProof) {
         state.t0 !== plan.t0))
   )
     return rejectOrder();
-  return { hash, owner, salt: twapSalt, funder: userAddress };
+  return {
+    hash,
+    owner,
+    salt: twapSalt,
+    funder: userAddress,
+    isPartUid: (uid: string) => matchesTwapPartUid(uid, plan, networkId, owner),
+  };
 }
 
 // The RPC result determines whether to require a revoke and which epoch it can consume.

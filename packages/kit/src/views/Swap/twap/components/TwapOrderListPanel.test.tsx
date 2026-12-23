@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import type { PropsWithChildren } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
@@ -12,7 +12,7 @@ import {
 
 import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
 
-import { TwapOrderList } from './TwapOrderListPanel';
+import { TwapOrderList, TwapOrderListDialogBody } from './TwapOrderListPanel';
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -53,6 +53,10 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Badge: Object.assign(Box, { Text }),
     Heading: Box,
+    ScrollView: Box,
+    SegmentControl: ({ value }: { value: string }) => (
+      <span data-testid="selected-tab">{value}</span>
+    ),
     Notice: ({ title }: { title: string }) => <div>{title}</div>,
     Progress: ({ value }: { value: number }) => (
       <progress max={100} value={value} />
@@ -63,7 +67,9 @@ jest.mock('@onekeyhq/components', () => {
     useMedia: () => ({ gtMd: false }),
   };
 });
-jest.mock('../../components/SwapOrdersEmpty', () => ({}));
+jest.mock('../../components/SwapOrdersEmpty', () => ({
+  SwapOrdersEmpty: () => null,
+}));
 jest.mock('../../components/SwapOrderTabsPanel', () => ({}));
 jest.mock('../../components/SwapTxHistoryAvatar', () => ({
   SwapTxHistoryAvatar: ({
@@ -108,6 +114,36 @@ const order: ISwapTwapLocalOrder = {
 };
 
 describe('TWAP open orders', () => {
+  it('selects the original dialog history and renders a single cancelling row after Done', () => {
+    const onOrderPress = jest.fn<void, [ISwapTwapLocalOrder, () => void]>();
+    const { rerender } = render(
+      <TwapOrderListDialogBody
+        openOrders={[order]}
+        historyOrders={[]}
+        loading={false}
+        onOrderPress={onOrderPress}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button'));
+    const [selected, viewHistory] = onOrderPress.mock.calls[0];
+    expect(selected).toBe(order);
+    act(() => {
+      viewHistory();
+    });
+    rerender(
+      <TwapOrderListDialogBody
+        openOrders={[]}
+        historyOrders={[{ ...order, manualCancel: true }]}
+        loading={false}
+        onOrderPress={onOrderPress}
+      />,
+    );
+    expect(screen.getByTestId('selected-tab').textContent).toBe('history');
+    expect(screen.getByRole('button').textContent).toContain(
+      ETranslations.swap_history_status_cancelling,
+    );
+  });
+
   it('shows the pair, network and status above progress and keeps the funding warning', () => {
     const base = { ...order, numberOfParts: 3 };
     const state = resolveTwapEffectiveOrderState(base);

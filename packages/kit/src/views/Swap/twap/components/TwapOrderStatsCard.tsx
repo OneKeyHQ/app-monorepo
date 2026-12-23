@@ -101,7 +101,7 @@ export function TwapOrderStatsCard({
   isEnded: boolean;
 }) {
   const intl = useIntl();
-  const orderBadge = getTwapOrderStatusBadgeConfig(state.status);
+  const orderBadge = getTwapOrderStatusBadgeConfig(state.status, order);
   const surplus = formatTwapSurplusPercent(state);
   const surplusTitle = intl.formatMessage({
     id: ETranslations.swap_twap_surplus__title,
@@ -111,7 +111,7 @@ export function TwapOrderStatsCard({
     <YStack px="$4" py="$3.5" gap="$3" bg="$bgSubdued" borderRadius="$3">
       <XStack alignItems="center" justifyContent="space-between" gap="$2">
         <SizableText flex={1} size="$bodyMdMedium" color="$text">
-          {isEnded
+          {isEnded || order.manualCancel
             ? intl.formatMessage(
                 { id: ETranslations.swap_twap_parts_filled__desc },
                 {
