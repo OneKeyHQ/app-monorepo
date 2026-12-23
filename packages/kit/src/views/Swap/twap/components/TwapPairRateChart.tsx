@@ -71,6 +71,18 @@ function isExponentialRate(value: number) {
   return value > 0 && (value < 1e-7 || value >= 1e9);
 }
 
+function formatLocalizedRate(
+  value: number,
+  significantDigits: number,
+  _locale: string,
+) {
+  return isExponentialRate(value)
+    ? value.toExponential(significantDigits - 1)
+    : formatLocalizedNumberString(
+        new BigNumber(value).precision(significantDigits).toFixed(),
+      );
+}
+
 // Geist Mono lacks the narrow non-breaking space used for French grouping.
 function axisText(text: string) {
   return text.replaceAll('\u202f', '\u00a0');
@@ -210,12 +222,8 @@ export function TwapPairRateChart({
   // Quotes and ticks must use the same separators even with limited ICU support.
   const formatRate = useCallback(
     (value: number) =>
-      isExponentialRate(value)
-        ? value.toExponential(significantDigits - 1)
-        : formatLocalizedNumberString(
-            new BigNumber(value).precision(significantDigits).toFixed(),
-          ),
-    [significantDigits],
+      formatLocalizedRate(value, significantDigits, intl.locale),
+    [intl.locale, significantDigits],
   );
   const marketLabel = hasData ? formatRate(last) : '--';
   const plotLimit = limit === undefined ? undefined : limit * plotScale;

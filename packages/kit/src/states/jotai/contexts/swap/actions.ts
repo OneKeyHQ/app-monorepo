@@ -251,6 +251,7 @@ import {
   isSwapOrBridgeQuoteType,
   isSwapQuoteActionable,
   isSwapQuoteEventFetching,
+  isSwapQuoteProvenForCurrentRequest,
   isSwapQuoteRequestForCurrentInput,
   resolveSwapQuoteRefreshAction,
   shouldShowSwapQuoteLimitWarning,
@@ -1448,7 +1449,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
 
   setSwapUserInputAmount = contextAtomMethod(
     (
-      _get,
+      get,
       set,
       direction: ESwapDirectionType,
       amount: ISwapTokenAmountState,
@@ -1460,6 +1461,26 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           : swapToTokenAmountAtom(),
         amount,
       );
+      const quoteRequest = get(swapQuoteActionLockAtom());
+      const requestAmount =
+        direction === ESwapDirectionType.FROM
+          ? quoteRequest.fromTokenAmount
+          : quoteRequest.toTokenAmount;
+      if (
+        requestAmount === undefined ||
+        !isSameSwapQuoteAmountValue({
+          currentAmount: amount.value,
+          requestAmount,
+        })
+      ) {
+        const currentAlerts = get(swapAlertsAtom());
+        if (currentAlerts.states.some((item) => item.inputShowError)) {
+          set(swapAlertsAtom(), {
+            ...currentAlerts,
+            states: currentAlerts.states.filter((item) => !item.inputShowError),
+          });
+        }
+      }
     },
   );
 
@@ -1974,6 +1995,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
   quoteEventHandler = contextAtomMethod(
     (get, set, event: ISwapQuoteEventPayload) => {
       const quoteActionLock = get(swapQuoteActionLockAtom());
+      const canHandlePostDoneError =
+        event.type === 'error' &&
+        !quoteActionLock.actionLock &&
+        get(swapQuoteEventCompletedAtom()) &&
+        !get(swapQuoteEventTotalCountAtom()).paused;
       if (
         !isCurrentQuoteEventParams({
           currentQuoteRequestId: quoteActionLock.quoteRequestId,
@@ -1985,7 +2011,8 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
             quoteActionLock.fromTokenAmount ??
             get(swapFromTokenAmountAtom()).value,
           params: event.params,
-          quoteRequestActive: quoteActionLock.actionLock,
+          quoteRequestActive:
+            quoteActionLock.actionLock || canHandlePostDoneError,
           quoteRequestId: event.quoteRequestId,
           toToken: quoteActionLock.toToken ?? get(swapSelectToTokenAtom()),
           toTokenAmount:
@@ -2436,6 +2463,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         case 'error': {
           const shouldScheduleAutoRefresh = get(swapQuoteFetchingAtom());
           this.reconcileManualSelectQuoteProviders.call(set);
+          set(swapQuoteEventTotalCountAtom(), (current) =>
+            current.interrupted ? current : { ...current, interrupted: true },
+          );
           set(swapQuoteEventCompletedAtom(), true);
           set(swapQuoteFetchingAtom(), false);
           set(swapQuoteActionLockAtom(), (v) => ({ ...v, actionLock: false }));
@@ -2446,6 +2476,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         }
         case 'close': {
           const shouldScheduleAutoRefresh = get(swapQuoteFetchingAtom());
+          set(swapQuoteEventTotalCountAtom(), (current) =>
+            current.interrupted ? current : { ...current, interrupted: true },
+          );
           set(swapQuoteEventCompletedAtom(), true);
           set(swapQuoteFetchingAtom(), false);
           set(swapQuoteActionLockAtom(), (v) => ({ ...v, actionLock: false }));
@@ -2665,13 +2698,18 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         ? { quoteRequestId: undefined }
         : {}),
     }));
+    const currentAlerts = get(swapAlertsAtom());
     if (swapTypeSwitch === ESwapTabSwitchType.STOCK) {
-      const currentAlerts = get(swapAlertsAtom());
       set(swapAlertsAtom(), {
         quoteId: '',
         states: currentAlerts.states.filter(
           (item) => item.isAccountNetworkUnsupported,
         ),
+      });
+    } else if (currentAlerts.states.some((item) => item.inputShowError)) {
+      set(swapAlertsAtom(), {
+        ...currentAlerts,
+        states: currentAlerts.states.filter((item) => !item.inputShowError),
       });
     }
     if (!fromToken) {
@@ -3909,6 +3947,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           const nextAlerts = removeSwapNoConnectWalletAlerts(
             alerts.states,
           ).filter((item) => {
+            if (item.inputShowError) {
+              return false;
+            }
             if (swapTypeSwitch !== ESwapTabSwitchType.STOCK) {
               return true;
             }
@@ -4131,11 +4172,41 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       const shouldUseStockLimitAlert =
         swapTypeSwitch === ESwapTabSwitchType.STOCK ||
         quoteResult?.protocol === EProtocolOfExchange.STOCK;
-      const shouldShowLimitWarning = shouldShowSwapQuoteLimitWarning({
-        quoteEventInterrupted: quoteEventTotalCount.interrupted,
-        quoteEventCompleted,
+      const latestToTokenAmount = get(swapToTokenAmountAtom());
+      const latestFromTokenAmount = get(swapFromTokenAmountAtom());
+      const latestQuoteActionLock = get(swapQuoteActionLockAtom());
+      const quoteKind =
+        swapTypeSwitch === ESwapTabSwitchType.LIMIT &&
+        latestToTokenAmount.isInput &&
+        latestToTokenAmount.value
+          ? ESwapQuoteKind.BUY
+          : ESwapQuoteKind.SELL;
+      const isCurrentLimitQuoteRequest = isSwapQuoteProvenForCurrentRequest({
+        quote: quoteResult,
+        quoteEventTotalCount: quoteEventProgressTotalCount,
+        quoteLoading,
         quoteEventFetching,
+        quoteActionLocked: latestQuoteActionLock.actionLock,
+        requestMatchesCurrentInput: isSwapQuoteRequestForCurrentInput({
+          currentAccountId: swapFromAddressInfo.accountInfo?.account?.id,
+          currentAddress: swapFromAddressInfo.address,
+          currentReceivingAddress: swapToAddressInfo.address,
+          currentSwapType: swapTypeSwitch,
+          fromAmount: latestFromTokenAmount.value,
+          fromToken,
+          quoteKind,
+          quoteRequest: latestQuoteActionLock,
+          toAmount: latestToTokenAmount.value,
+          toToken,
+        }),
       });
+      const shouldShowLimitWarning =
+        isCurrentLimitQuoteRequest &&
+        shouldShowSwapQuoteLimitWarning({
+          quoteEventInterrupted: quoteEventTotalCount.interrupted,
+          quoteEventCompleted,
+          quoteEventFetching,
+        });
       // Limit metadata can arrive before the quote event has settled. Wait for
       // the authoritative event result so a transient provider cannot flash a
       // warning before a later actionable quote replaces it.
@@ -4415,6 +4486,8 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         return (
           get(swapSelectTokenDetailRequestIdAtom())[type] === requestId &&
           get(swapTypeSwitchAtom()) === currentSwapType &&
+          (twapVisit === undefined ||
+            get(swapTwapSettledTokenKeysAtom()).visit === twapVisit) &&
           (equalTokenNoCaseSensitive({
             token1: selectedToken,
             token2: token,

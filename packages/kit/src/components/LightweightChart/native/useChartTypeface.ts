@@ -36,12 +36,22 @@ async function loadChartTypeface(source: number) {
 
 export function useChartTypeface(monospace = false) {
   const font = monospace ? mono : brand;
-  const [typeface, setTypeface] = useState(font.face ?? null);
+  const [loaded, setLoaded] = useState<{
+    font: IChartFont;
+    face: SkTypeface | null;
+  }>(() => ({ font, face: font.face ?? null }));
   useEffect(() => {
     if (font.face) {
-      setTypeface(font.face);
+      setLoaded((prev) =>
+        prev.font === font && prev.face === font.face
+          ? prev
+          : { font, face: font.face ?? null },
+      );
       return;
     }
+    setLoaded((prev) =>
+      prev.font === font && prev.face === null ? prev : { font, face: null },
+    );
     let mounted = true;
     font.request ??= loadChartTypeface(font.source).then((face) => {
       font.face = face;
@@ -49,11 +59,11 @@ export function useChartTypeface(monospace = false) {
       return face;
     });
     void font.request.then((face) => {
-      if (mounted) setTypeface(face);
+      if (mounted) setLoaded({ font, face });
     });
     return () => {
       mounted = false;
     };
   }, [font]);
-  return typeface;
+  return loaded.font === font ? loaded.face : (font.face ?? null);
 }

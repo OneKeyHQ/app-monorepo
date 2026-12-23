@@ -157,6 +157,7 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('react-intl', () => ({
   ...jest.requireActual<typeof import('react-intl')>('react-intl'),
   useIntl: () => ({
+    locale: appLocale.intl.locale,
     formatMessage: ({ id }: { id: string }) => id,
   }),
 }));
@@ -964,6 +965,37 @@ describe('TWAP wide desktop', () => {
       }
     },
   );
+
+  it('recomputes stablecoin axis separators when the locale changes at a whole-number rate', () => {
+    const previous = appLocale.intl;
+    try {
+      mockPoints = [
+        [100, 0.9992],
+        [200, 1],
+      ];
+      const chart = () => (
+        <TwapPairRateChart
+          fromToken={mockToken('USDC')}
+          toToken={mockToken('USDT')}
+          tokenDetailsPending={false}
+          toIsBase={false}
+          onReverse={jest.fn()}
+          protection={{ price: 0.998, priceText: '0.998', estimated: false }}
+        />
+      );
+      const view = render(chart());
+      const plot = screen.getByTestId('desktop rate');
+      expect(plot.dataset.ticks).toBe('0.9992|1.0000');
+      expect(plot.dataset.bound).toBe('0.9980');
+
+      appLocale.setLocale('de', previous.messages);
+      view.rerender(chart());
+      expect(plot.dataset.ticks).toBe('0,9992|1,0000');
+      expect(plot.dataset.bound).toBe('0,9980');
+    } finally {
+      appLocale.setLocale(previous.locale, previous.messages);
+    }
+  });
 
   it('preserves significant digits of small prices and never truncates the exponent', () => {
     mockPoints = [

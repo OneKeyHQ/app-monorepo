@@ -432,6 +432,7 @@ export function hasSwapQuoteAllowanceMismatch(
 export function shouldOfferSwapQuoteRefresh({
   hasValidQuoteInput,
   isRefreshQuote,
+  isQuoteEventInterrupted = false,
   quoteResultNoMatch,
   quoteResultNoMatchDebounced,
   quoteLoading,
@@ -439,6 +440,7 @@ export function shouldOfferSwapQuoteRefresh({
 }: {
   hasValidQuoteInput: boolean;
   isRefreshQuote: boolean;
+  isQuoteEventInterrupted?: boolean;
   quoteResultNoMatch: boolean;
   quoteResultNoMatchDebounced: boolean;
   quoteLoading: boolean;
@@ -447,7 +449,7 @@ export function shouldOfferSwapQuoteRefresh({
   if (!hasValidQuoteInput) {
     return false;
   }
-  if (isRefreshQuote) {
+  if (isRefreshQuote || isQuoteEventInterrupted) {
     return true;
   }
 

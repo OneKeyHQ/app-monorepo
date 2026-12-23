@@ -238,22 +238,29 @@ export function LightweightChart(
   const scene = useMemo(() => {
     const measureCompactPrice = (text: string) => {
       const bounds = axisFont.measureText(text);
-      return Math.ceil(bounds.width + Math.max(0, bounds.x));
+      const cellWidth = monospaceAxis ? Math.ceil(text.length * digitWidth) : 0;
+      return Math.max(
+        cellWidth,
+        Math.ceil(bounds.width + Math.max(0, bounds.x)),
+      );
     };
     // A fallback font can have a wider ellipsis. Reserve the wider badge
     // for both prices until the monospace face is ready.
     const last = config.data.at(-1);
     const ref = config.referenceLine;
+    const boundPrice = ref?.axisLabelVisible
+      ? ref.price
+      : config.priceZone?.price;
     const fallbackWidth =
       monospaceAxis &&
       !typeface &&
       config.compactPriceAxis &&
       config.showLastValue &&
       last &&
-      ref?.axisLabelVisible
+      boundPrice !== undefined
         ? Math.max(
             measureCompactPrice(formatNativeChartPrice(last.value, config)),
-            measureCompactPrice(formatNativeChartPrice(ref.price, config)),
+            measureCompactPrice(formatNativeChartPrice(boundPrice, config)),
           )
         : 0;
     return buildNativeChartScene({

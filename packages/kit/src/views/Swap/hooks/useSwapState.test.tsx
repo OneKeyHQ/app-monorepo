@@ -532,11 +532,22 @@ it.each([
     expect(result.current).toMatchObject(rejected);
 
     act(() => {
+      store.set(swapShouldRefreshQuoteAtom(), false);
+      store.set(swapQuoteListAtom(), [{ ...quote, fromAmount: '1000000' }]);
       store.set(swapQuoteEventTotalCountAtom(), {
         eventId: 'round',
         count: 2,
         interrupted: true,
       });
+    });
+    expect(result.current).toMatchObject({
+      label: ETranslations.swap_page_button_refresh_quotes,
+      disabled: false,
+    });
+
+    act(() => {
+      store.set(swapShouldRefreshQuoteAtom(), true);
+      store.set(swapQuoteListAtom(), [quote]);
     });
     expect(result.current).toMatchObject({
       label: ETranslations.swap_page_button_refresh_quotes,

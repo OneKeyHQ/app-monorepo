@@ -657,6 +657,11 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
   const canRefreshQuoteFromAction = shouldOfferSwapQuoteRefresh({
     hasValidQuoteInput,
     isRefreshQuote,
+    isQuoteEventInterrupted:
+      Boolean(quoteEventTotalCount.interrupted) &&
+      quoteEventCompleted &&
+      !hasActionableQuote &&
+      quoteRequestMatchesCurrentInput,
     quoteResultNoMatch,
     quoteResultNoMatchDebounced: quoteResultNoMatchDebounce,
     quoteLoading,

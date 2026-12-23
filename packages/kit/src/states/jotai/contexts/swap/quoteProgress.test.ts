@@ -148,6 +148,17 @@ describe('swap quote progress', () => {
         quoteEventFetching: false,
       }),
     ).toBe(true);
+    expect(
+      shouldOfferSwapQuoteRefresh({
+        hasValidQuoteInput: true,
+        isRefreshQuote: false,
+        isQuoteEventInterrupted: true,
+        quoteResultNoMatch: false,
+        quoteResultNoMatchDebounced: false,
+        quoteLoading: false,
+        quoteEventFetching: false,
+      }),
+    ).toBe(true);
   });
   it('validates the amount on the active quote side', () => {
     expect(

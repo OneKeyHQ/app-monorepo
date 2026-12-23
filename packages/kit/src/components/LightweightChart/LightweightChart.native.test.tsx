@@ -524,13 +524,54 @@ it.each([true, false])(
   },
 );
 
-it('loads the monospace axis independently and reuses its face on remount', async () => {
+it('reserves fallback axis width for off-scale priceZone bounds before monospace loads', () => {
+  mockTypeface = null;
+  mockSelectFont.mockImplementationOnce(() => ({
+    ...mockFont,
+    measureText: (text: string) => ({
+      x: 0,
+      width: text.length * 6 + (text.includes('…') ? 7 : 0),
+    }),
+  }));
+  render(
+    <LightweightChart
+      data={[
+        [100, 99],
+        [200, 100],
+      ]}
+      height={280}
+      compactPriceAxis
+      monospaceAxis
+      showLastValue
+      priceZone={{ price: 80.5, side: 'below', color: '#666' }}
+      priceFormatter={(value) => (value === 80.5 ? '80.52…' : value.toFixed(2))}
+    />,
+  );
+  const lastBadge = mockDraws
+    .flatMap(({ commands }) => commands)
+    .find((c) => c.kind === 'rect' && c.customPaintId === 'lastLabel');
+  expect((lastBadge as { width: number } | undefined)?.width).toBe(51);
+});
+
+it('loads the monospace axis independently and resets typeface while switching faces', async () => {
   const { useChartTypeface } = jest.requireActual<
     typeof import('./native/useChartTypeface')
   >('./native/useChartTypeface');
-  mockLoadData.mockResolvedValueOnce({});
-  const chart = renderHook(() => useChartTypeface(true));
-  await act(async () => Promise.resolve());
+  let resolveMono: (value: object) => void = () => undefined;
+  mockLoadData.mockImplementationOnce(
+    () =>
+      new Promise<object>((resolve) => {
+        resolveMono = resolve;
+      }),
+  );
+  const chart = renderHook(
+    ({ mono }: { mono: boolean }) => useChartTypeface(mono),
+    { initialProps: { mono: false } },
+  );
+  expect(chart.result.current).toBe(mockLoadedFace);
+  chart.rerender({ mono: true });
+  expect(chart.result.current).toBeNull();
+  await act(async () => resolveMono({}));
   expect(chart.result.current).toBe(mockLoadedFace);
   chart.unmount();
   const next = renderHook(() => useChartTypeface(true));
