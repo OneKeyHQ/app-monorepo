@@ -1,9 +1,13 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { Page } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnFormPageTouchContext,
+  useEarnFormPageTouch,
+} from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -24,10 +28,6 @@ import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/Di
 import { UniversalClaim } from '../../components/UniversalClaim';
 import { useProviderLabel } from '../../hooks/useProviderLabel';
 import { useUniversalClaim } from '../../hooks/useUniversalHooks';
-
-// The keyboard covers the button (OK-70031): a tap on the empty page closes it,
-// and what it covers of the form can be scrolled into view, as on Stake's page
-const CLAIM_SCROLL_PROPS = { keyboardShouldPersistTaps: 'handled' } as const;
 
 const ClaimPage = () => {
   const intl = useIntl();
@@ -126,8 +126,22 @@ const ClaimPage = () => {
     return resp;
   }, [accountId, networkId, provider, symbol, vault, identity]);
 
+  // The keypad covers the button (OK-70031): a touch anywhere off the amount
+  // puts it away, and what it covers of the form can be scrolled into view, as
+  // on Stake's page
+  const { pageTouchTarget, handlePageTouchStart } = useEarnFormPageTouch();
+  const scrollProps = useMemo(
+    () => ({
+      // The page's own default, kept beside the touch handler
+      showsVerticalScrollIndicator: false,
+      keyboardShouldPersistTaps: 'handled' as const,
+      onTouchStart: handlePageTouchStart,
+    }),
+    [handlePageTouchStart],
+  );
+
   return (
-    <Page scrollEnabled scrollProps={CLAIM_SCROLL_PROPS}>
+    <Page scrollEnabled scrollProps={scrollProps}>
       <Page.Header
         title={intl.formatMessage(
           { id: ETranslations.earn_claim_token },
@@ -135,21 +149,23 @@ const ClaimPage = () => {
         )}
       />
       <Page.Body>
-        <UniversalClaim
-          accountId={accountId}
-          networkId={networkId}
-          price={price}
-          decimals={protocolInfo?.protocolInputDecimals ?? info?.decimals}
-          initialAmount={initialAmount}
-          balance={protocolInfo?.claimable ?? '0'}
-          tokenSymbol={symbol}
-          tokenImageUri={info?.logoURI}
-          providerLogo={protocolInfo?.providerDetail.logoURI}
-          providerName={provider}
-          providerLabel={providerLabel}
-          onConfirm={onConfirm}
-          estimateFeeResp={estimateFeeResp}
-        />
+        <EarnFormPageTouchContext.Provider value={pageTouchTarget}>
+          <UniversalClaim
+            accountId={accountId}
+            networkId={networkId}
+            price={price}
+            decimals={protocolInfo?.protocolInputDecimals ?? info?.decimals}
+            initialAmount={initialAmount}
+            balance={protocolInfo?.claimable ?? '0'}
+            tokenSymbol={symbol}
+            tokenImageUri={info?.logoURI}
+            providerLogo={protocolInfo?.providerDetail.logoURI}
+            providerName={provider}
+            providerLabel={providerLabel}
+            onConfirm={onConfirm}
+            estimateFeeResp={estimateFeeResp}
+          />
+        </EarnFormPageTouchContext.Provider>
       </Page.Body>
     </Page>
   );

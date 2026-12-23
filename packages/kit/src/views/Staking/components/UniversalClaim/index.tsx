@@ -9,17 +9,13 @@ import {
   Image,
   Notice,
   NoticeGroup,
-  Page,
   SizableText,
   Stack,
   XStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import {
-  PercentageStageOnKeyboard,
-  calcPercentBalance,
-} from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
-import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
+import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
@@ -40,7 +36,7 @@ import {
   readEarnCheckAmountResponse,
 } from '../../utils/utils';
 import { CalculationList, CalculationListItem } from '../CalculationList';
-import { EARN_FULL_WIDTH_BUTTONS, EARN_HALF_BUTTON } from '../EarnFormFooter';
+import { EarnFormFooter } from '../EarnFormFooter';
 import { EstimateNetworkFee } from '../EstimateNetworkFee';
 import { getCheckAmountAlertProps } from '../ProtocolDetails/EarnText';
 import {
@@ -97,7 +93,6 @@ export const UniversalClaim = ({
   onConfirm,
 }: PropsWithChildren<IUniversalClaimProps>) => {
   const intl = useIntl();
-  const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const navigation = useAppNavigation();
   const { handleOpenWebSite } = useBrowserAction().current;
   const price = Number(inputPrice) > 0 ? inputPrice : '0';
@@ -213,14 +208,14 @@ export const UniversalClaim = ({
   const onChangeAmountValue = useCallback(
     (value: string) => {
       if (!validateAmountInputForStaking(value, decimals)) {
-        return;
+        return false;
       }
       const valueBN = new BigNumber(value);
       if (valueBN.isNaN()) {
         if (value === '') {
           setAmountValue('');
         }
-        return;
+        return value === '';
       }
       const isOverflowDecimals = Boolean(
         decimals &&
@@ -228,10 +223,10 @@ export const UniversalClaim = ({
         countDecimalPlaces(value) > decimals,
       );
       if (isOverflowDecimals) {
-        setAmountValue((oldValue) => oldValue);
-      } else {
-        setAmountValue(value);
+        return false;
       }
+      setAmountValue(value);
+      return true;
     },
     [decimals],
   );
@@ -315,46 +310,59 @@ export const UniversalClaim = ({
   }, [amountValue, price, tokenSymbol, rate, symbol]);
 
   const editable = initialAmount === undefined;
+  // Typed as the other Earn forms' amount (UniversalStake)
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad: platformEnv.isNative && editable,
+    testIDPrefix: 'earn-claim-amount',
+    value: amountValue,
+    onChange: onChangeAmountValue,
+    maxDecimals: decimals ?? 6,
+    balance,
+    onSelectStage: onSelectPercentageStage,
+    tokenSymbol,
+    disabled: loading,
+  });
 
   return (
-    <StakingFormWrapper>
-      <Stack position="relative" opacity={editable ? 1 : 0.7}>
-        <StakingAmountInput
-          title={intl.formatMessage({ id: ETranslations.earn_claim })}
-          disabled={!editable}
-          hasError={
-            isInsufficientBalance ||
-            isLessThanMinAmount ||
-            isCheckAmountMessageError
-          }
-          value={amountValue}
-          onChange={onChangeAmountValue}
-          onBlur={onBlurAmountValue}
-          tokenSelectorTriggerProps={{
-            selectedTokenImageUri: tokenImageUri,
-            selectedTokenSymbol: tokenSymbol,
-            selectedNetworkImageUri: network?.logoURI,
-          }}
-          inputProps={{
-            placeholder: '0',
-            autoFocus: editable,
-          }}
-          balanceProps={{
-            value: balance,
-            onPress: onMax,
-          }}
-          valueProps={{
-            value: currentValue,
-            currency: currentValue ? symbol : undefined,
-          }}
-          usePercentageKeyboardAccessory
-          onAmountFocusChange={onAmountFocusChange}
-          onSelectPercentageStage={onSelectPercentageStage}
-        />
-        {!editable ? (
-          <Stack position="absolute" w="100%" h="100%" zIndex={1} />
-        ) : null}
-      </Stack>
+    <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
+      {amountKeypad.renderAmountBox(
+        <Stack position="relative" opacity={editable ? 1 : 0.7}>
+          <StakingAmountInput
+            title={intl.formatMessage({ id: ETranslations.earn_claim })}
+            disabled={!editable}
+            hasError={
+              isInsufficientBalance ||
+              isLessThanMinAmount ||
+              isCheckAmountMessageError
+            }
+            value={amountValue}
+            onChange={onChangeAmountValue}
+            onBlur={onBlurAmountValue}
+            tokenSelectorTriggerProps={{
+              selectedTokenImageUri: tokenImageUri,
+              selectedTokenSymbol: tokenSymbol,
+              selectedNetworkImageUri: network?.logoURI,
+            }}
+            inputProps={{
+              placeholder: '0',
+              autoFocus: editable,
+            }}
+            balanceProps={{
+              value: balance,
+              onPress: onMax,
+            }}
+            valueProps={{
+              value: currentValue,
+              currency: currentValue ? symbol : undefined,
+            }}
+            onSelectPercentageStage={onSelectPercentageStage}
+            {...amountKeypad.inputProps}
+          />
+          {!editable ? (
+            <Stack position="absolute" w="100%" h="100%" zIndex={1} />
+          ) : null}
+        </Stack>,
+      )}
       <NoticeGroup>
         {isCheckAmountMessageError ? (
           <Notice
@@ -448,31 +456,17 @@ export const UniversalClaim = ({
           />
         ) : null}
       </CalculationList>
-      <Page.Footer
-        // As the other Earn forms' (OK-70031)
-        coveredByKeyboard
-        keyboardAccessory={
-          platformEnv.isNativeIOSPhone ? null : (
-            <PercentageStageOnKeyboard
-              isAmountFocused={isAmountFocused && editable}
-              onSelectPercentageStage={onSelectPercentageStage}
-            />
-          )
-        }
-      >
-        <Page.FooterActions
-          onConfirmText={intl.formatMessage({
-            id: ETranslations.earn_claim,
-          })}
-          buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
-          confirmButtonProps={{
-            ...EARN_HALF_BUTTON,
-            onPress,
-            loading: loading || isCheckAmountPending,
-            disabled: isDisable,
-          }}
-        />
-      </Page.Footer>
+      <EarnFormFooter
+        isInModalContext
+        confirmText={intl.formatMessage({ id: ETranslations.earn_claim })}
+        confirmButtonProps={{
+          onPress,
+          loading: loading || isCheckAmountPending,
+          disabled: isDisable,
+        }}
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
+      />
     </StakingFormWrapper>
   );
 };

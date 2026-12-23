@@ -102,6 +102,9 @@ let mockIsDesktopDesign = true;
 // The phone panel's phase (EARN_PHONE_ROLLOUT.earnSheet) and its keyboard
 let mockEarnSheetOn = true;
 let mockKeyboardShown = false;
+let mockActionInline = false;
+// What the form answered to the last amount typed
+let mockAmountAnswer: boolean | void;
 const mockNavigateToConfirm = jest.fn<Promise<void>, [unknown]>();
 const mockPersistHistory = jest.fn<Promise<void>, [unknown]>();
 let mockWaysPhase: 'idle' | 'funding' | 'added' = 'idle';
@@ -299,12 +302,13 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
   EarnFormActionPlacementContext: createContext<
     'footer' | 'inline' | 'fixed' | number
   >('footer'),
-  useIsEarnActionInline: () => false,
+  useIsEarnActionInline: () => mockActionInline,
   EarnFormFooter: ({
     confirmButtonProps,
     confirmText,
     extraContent,
-    keyboardStage,
+    keypad,
+    keypadRaised,
     secondaryAction,
   }: {
     confirmButtonProps: {
@@ -314,7 +318,8 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
     };
     confirmText: string;
     extraContent?: ReactNode;
-    keyboardStage?: ReactNode;
+    keypad?: ReactNode;
+    keypadRaised?: boolean;
     secondaryAction?: { label: string; onPress: () => void };
   }) => (
     <div>
@@ -336,7 +341,7 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
       >
         {confirmText}
       </button>
-      {keyboardStage}
+      {keypadRaised ? keypad : null}
     </div>
   ),
 }));
@@ -391,15 +396,17 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
   StakingAmountInput: ({
     value,
     onChange,
-    onAmountFocusChange,
+    onKeypadFocusChange,
+    inAppKeypad,
     balanceProps,
     enableMaxAmount,
     tokenSelectorTriggerProps,
     onSelectPercentageStage,
   }: {
     value: string;
-    onChange: (value: string) => void;
-    onAmountFocusChange?: (inputId: string, focused: boolean) => void;
+    onChange: (value: string) => boolean | void;
+    onKeypadFocusChange?: (focused: boolean) => void;
+    inAppKeypad?: boolean;
     balanceProps: { onPress?: () => void };
     enableMaxAmount?: boolean;
     tokenSelectorTriggerProps: { disabled?: boolean; onPress?: () => void };
@@ -408,10 +415,13 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
     <div>
       <input
         data-testid="amount"
+        data-in-app-keypad={inAppKeypad}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onFocus={() => onAmountFocusChange?.('amount', true)}
-        onBlur={() => onAmountFocusChange?.('amount', false)}
+        onChange={(e) => {
+          mockAmountAnswer = onChange(e.target.value);
+        }}
+        onFocus={() => onKeypadFocusChange?.(true)}
+        onBlur={() => onKeypadFocusChange?.(false)}
       />
       <button
         type="button"
@@ -540,13 +550,30 @@ jest.mock('./earnRouterSwapHistory', () => ({
   createEarnSwapRecovery: jest.fn(),
   persistEarnSwapHistory: (params: unknown) => mockPersistHistory(params),
 }));
-// As on Android: drawn only while the form says its amount has the focus
-jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: ({
-    isAmountFocused,
+// The in-app keypad's own suites cover its keys: here, what it types into
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountRejectShake: ({ children }: { children?: ReactNode }) => children,
+}));
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad', () => ({
+  EarnAmountKeypad: ({
+    balance,
+    maxDecimals,
+    tokenSymbol,
+    onSelectStage,
   }: {
-    isAmountFocused?: boolean;
-  }) => (isAmountFocused ? <div data-testid="keyboard-percentages" /> : null),
+    balance: string;
+    maxDecimals?: number;
+    tokenSymbol?: string;
+    onSelectStage: (stage: number) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="in-app-keypad"
+      onClick={() => onSelectStage(25)}
+    >
+      {`${balance} ${tokenSymbol ?? ''}, ${maxDecimals ?? ''} decimals`}
+    </button>
+  ),
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Swap/pages/components/SwapReviewDialog',
@@ -664,6 +691,8 @@ beforeEach(() => {
   mockUseEarnWays.mockClear();
   mockEarnSheetOn = true;
   mockKeyboardShown = false;
+  mockActionInline = false;
+  mockAmountAnswer = undefined;
   mockWaysPhase = 'idle';
   mockWaysLanded = undefined;
   mockUseFeeShortfall.mockClear();
@@ -2298,23 +2327,63 @@ it('requests separate summaries for quotes with the same displayed deposit', asy
   ]);
 });
 
-// Android's keyboard came up without them on this form (OK-70031)
-it('has the percentages on the keyboard while the amount is typed, unless the form is locked', async () => {
-  mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
-  const { rerender } = render(<EarnRouterSwapDepositForm {...props} />);
-  await act(async () => jest.advanceTimersByTimeAsync(500));
-  const percentages = () => screen.queryByTestId('keyboard-percentages');
-  expect(percentages()).toBeNull();
+// Pay with changed the token and, with it, the keypad: this form kept the
+// system keyboard, which hid its button from the start (OK-70031)
+describe('the keypad under the amount', () => {
+  const initialNative = platformEnv.isNative;
+  const keypad = () => screen.queryByTestId('in-app-keypad');
+  const amount = () => screen.getByTestId<HTMLInputElement>('amount');
+  const renderForm = async (isNative: boolean) => {
+    platformEnv.isNative = isNative;
+    mockIsDesktopDesign = !isNative;
+    mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
+    const view = render(<EarnRouterSwapDepositForm {...props} />);
+    await act(async () => jest.advanceTimersByTimeAsync(500));
+    return view;
+  };
+  afterEach(() => {
+    platformEnv.isNative = initialNative;
+    mockIsDesktopDesign = true;
+  });
 
-  fireEvent.focus(screen.getByTestId('amount'));
-  expect(percentages()).not.toBeNull();
-  rerender(<EarnRouterSwapDepositForm {...props} isDisabled />);
-  expect(percentages()).toBeNull();
-  rerender(<EarnRouterSwapDepositForm {...props} />);
-  expect(percentages()).not.toBeNull();
+  it("is the in-app one on native, up from a tap on the amount until it's locked", async () => {
+    const { rerender } = await renderForm(true);
+    expect(amount().dataset.inAppKeypad).toBe('true');
+    expect(keypad()).toBeNull();
 
-  fireEvent.blur(screen.getByTestId('amount'));
-  expect(percentages()).toBeNull();
+    fireEvent.focus(amount());
+    expect(keypad()?.textContent).toBe('10 PAY, 18 decimals');
+    fireEvent.click(screen.getByTestId('in-app-keypad'));
+    expect(amount().value).toBe('2.5');
+
+    rerender(<EarnRouterSwapDepositForm {...props} isDisabled />);
+    expect(keypad()).toBeNull();
+    rerender(<EarnRouterSwapDepositForm {...props} />);
+    expect(keypad()).not.toBeNull();
+    fireEvent.blur(amount());
+    expect(keypad()).toBeNull();
+  });
+
+  // Unanswered, the keypad moves its caret past a digit the amount never got
+  it('hears of an amount the form refuses', async () => {
+    await renderForm(true);
+    fireEvent.change(amount(), { target: { value: '1.5' } });
+    expect(mockAmountAnswer).toBe(true);
+    fireEvent.change(amount(), { target: { value: `0.${'1'.repeat(19)}` } });
+    expect(mockAmountAnswer).toBe(false);
+    expect(amount().value).toBe('1.5');
+  });
+
+  it.each([
+    { place: 'off native', isNative: false, isInline: false },
+    { place: 'where the button stands inline', isNative: true, isInline: true },
+  ])('is the system keyboard $place', async ({ isNative, isInline }) => {
+    mockActionInline = isInline;
+    await renderForm(isNative);
+    expect(amount().dataset.inAppKeypad).toBeUndefined();
+    fireEvent.focus(amount());
+    expect(keypad()).toBeNull();
+  });
 });
 
 describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {

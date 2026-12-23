@@ -4,9 +4,14 @@ import type { ComponentProps, ReactNode } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { ArbitrumUSDC } from '@onekeyhq/shared/src/consts/addresses';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { DEFAULT_USD_AI_ROUTE_LOGOS as mockLogos } from './usdAiFundingStore';
 import { USDaiUsdcDepositForm } from './USDaiUsdcDepositForm';
+
+let mockActionInline = false;
+// What the form answered to the last amount typed
+let mockAmountAnswer: boolean | void;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -31,13 +36,30 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
 }));
-// As on Android: drawn only while the form says its amount has the focus
-jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: ({
-    isAmountFocused,
+// The in-app keypad's own suites cover its keys: here, what it types into
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountRejectShake: ({ children }: { children?: ReactNode }) => children,
+}));
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad', () => ({
+  EarnAmountKeypad: ({
+    balance,
+    maxDecimals,
+    tokenSymbol,
+    onSelectStage,
   }: {
-    isAmountFocused?: boolean;
-  }) => (isAmountFocused ? <div data-testid="keyboard-percentages" /> : null),
+    balance: string;
+    maxDecimals?: number;
+    tokenSymbol?: string;
+    onSelectStage: (stage: number) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="in-app-keypad"
+      onClick={() => onSelectStage(25)}
+    >
+      {`${balance} ${tokenSymbol ?? ''}, ${maxDecimals ?? ''} decimals`}
+    </button>
+  ),
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
@@ -66,9 +88,14 @@ jest.mock('../../Earn/pages/EarnRouter/earnFormRunning', () => ({
   useReportEarnFormRunning: () => undefined,
 }));
 jest.mock('../components/EarnFormFooter', () => ({
-  EarnFormFooter: ({ keyboardStage }: { keyboardStage?: ReactNode }) => (
-    <div>{keyboardStage}</div>
-  ),
+  useIsEarnActionInline: () => mockActionInline,
+  EarnFormFooter: ({
+    keypad,
+    keypadRaised,
+  }: {
+    keypad?: ReactNode;
+    keypadRaised?: boolean;
+  }) => <div>{keypadRaised ? keypad : null}</div>,
 }));
 jest.mock('../components/ManagePageV2ReceiveInput', () => ({
   ManagePageV2ReceiveInput: () => null,
@@ -82,14 +109,25 @@ jest.mock('../components/StakeProgress', () => ({
 jest.mock('../components/StakingAmountInput', () => ({
   useOnBlurAmountValue: () => () => undefined,
   StakingAmountInput: ({
-    onAmountFocusChange,
+    value,
+    onChange,
+    onKeypadFocusChange,
+    inAppKeypad,
   }: {
-    onAmountFocusChange?: (inputId: string, focused: boolean) => void;
+    value: string;
+    onChange: (value: string) => boolean | void;
+    onKeypadFocusChange?: (focused: boolean) => void;
+    inAppKeypad?: boolean;
   }) => (
     <input
       data-testid="amount"
-      onFocus={() => onAmountFocusChange?.('amount', true)}
-      onBlur={() => onAmountFocusChange?.('amount', false)}
+      data-in-app-keypad={inAppKeypad}
+      value={value}
+      onChange={(e) => {
+        mockAmountAnswer = onChange(e.target.value);
+      }}
+      onFocus={() => onKeypadFocusChange?.(true)}
+      onBlur={() => onKeypadFocusChange?.(false)}
     />
   ),
 }));
@@ -141,19 +179,57 @@ const props: ComponentProps<typeof USDaiUsdcDepositForm> = {
   isInModalContext: true,
 };
 
-// Android's keyboard came up without them on this form (OK-70031)
-it('has the percentages on the keyboard while the amount is typed, unless the form is locked', () => {
-  const { rerender } = render(<USDaiUsdcDepositForm {...props} />);
-  const percentages = () => screen.queryByTestId('keyboard-percentages');
-  expect(percentages()).toBeNull();
+// This form kept the system keyboard, which hid its button from the start
+// (OK-70031)
+describe('the keypad under the amount', () => {
+  const initialNative = platformEnv.isNative;
+  const keypad = () => screen.queryByTestId('in-app-keypad');
+  const amount = () => screen.getByTestId<HTMLInputElement>('amount');
+  afterEach(() => {
+    platformEnv.isNative = initialNative;
+    mockActionInline = false;
+    mockAmountAnswer = undefined;
+  });
 
-  fireEvent.focus(screen.getByTestId('amount'));
-  expect(percentages()).not.toBeNull();
-  rerender(<USDaiUsdcDepositForm {...props} isDisabled />);
-  expect(percentages()).toBeNull();
-  rerender(<USDaiUsdcDepositForm {...props} />);
-  expect(percentages()).not.toBeNull();
+  it("is the in-app one on native, up from a tap on the amount until it's locked", () => {
+    platformEnv.isNative = true;
+    const { rerender } = render(<USDaiUsdcDepositForm {...props} />);
+    expect(amount().dataset.inAppKeypad).toBe('true');
+    expect(keypad()).toBeNull();
 
-  fireEvent.blur(screen.getByTestId('amount'));
-  expect(percentages()).toBeNull();
+    fireEvent.focus(amount());
+    expect(keypad()?.textContent).toBe('10 USDC, 6 decimals');
+    fireEvent.click(screen.getByTestId('in-app-keypad'));
+    expect(amount().value).toBe('2.5');
+
+    rerender(<USDaiUsdcDepositForm {...props} isDisabled />);
+    expect(keypad()).toBeNull();
+    rerender(<USDaiUsdcDepositForm {...props} />);
+    expect(keypad()).not.toBeNull();
+    fireEvent.blur(amount());
+    expect(keypad()).toBeNull();
+  });
+
+  // Unanswered, the keypad moves its caret past a digit the amount never got
+  it('hears of an amount the form refuses', () => {
+    platformEnv.isNative = true;
+    render(<USDaiUsdcDepositForm {...props} />);
+    fireEvent.change(amount(), { target: { value: '1.5' } });
+    expect(mockAmountAnswer).toBe(true);
+    fireEvent.change(amount(), { target: { value: '1.1234567' } });
+    expect(mockAmountAnswer).toBe(false);
+    expect(amount().value).toBe('1.5');
+  });
+
+  it.each([
+    { place: 'off native', isNative: false, isInline: false },
+    { place: 'where the button stands inline', isNative: true, isInline: true },
+  ])('is the system keyboard $place', ({ isNative, isInline }) => {
+    platformEnv.isNative = isNative;
+    mockActionInline = isInline;
+    render(<USDaiUsdcDepositForm {...props} />);
+    expect(amount().dataset.inAppKeypad).toBeUndefined();
+    fireEvent.focus(amount());
+    expect(keypad()).toBeNull();
+  });
 });
