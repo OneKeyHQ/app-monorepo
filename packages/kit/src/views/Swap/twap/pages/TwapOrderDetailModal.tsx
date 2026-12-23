@@ -7,6 +7,7 @@ import { useIntl } from 'react-intl';
 import {
   Badge,
   Button,
+  DialogContainer,
   Divider,
   Icon,
   Notice,
@@ -22,7 +23,10 @@ import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/Acco
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import { useSwapNetworksAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import {
+  useSwapNetworksAtom,
+  useSwapTwapOrdersAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -34,6 +38,8 @@ import {
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import {
   getSwapTwapOrderRetainedAllowance,
+  getTwapExplorerUrl,
+  isSwapTwapCancelling,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { isSwapTwapSupportedNetwork } from '@onekeyhq/shared/src/utils/swapTypeUtils';
@@ -68,7 +74,7 @@ import { buildSwapTwapTopUpRequest } from '../../utils/swapStockFundingEntryUtil
 import { TwapOrderExplorerButton } from '../components/TwapOrderExplorerButton';
 import { TwapOrderStatsCard } from '../components/TwapOrderStatsCard';
 import { TwapOrderSummary } from '../components/TwapOrderSummary';
-import { showTwapCancelDialog } from '../dialogs/TwapCancelDialog';
+import { TwapCancelDialog } from '../dialogs/TwapCancelDialog';
 import {
   fetchTwapOrderFunding,
   getTwapOrderSpender,
@@ -109,7 +115,7 @@ function TwapOrderDetailContent({
   initialOrder,
   analyticsSource,
   initialFunding,
-  storeName,
+  onViewHistory,
   onTradeAgain,
   canTradeAgain,
 }: {
@@ -117,7 +123,7 @@ function TwapOrderDetailContent({
   initialOrder?: ISwapTwapLocalOrder;
   analyticsSource: IModalSwapParamList[EModalSwapRoutes.TwapOrderDetail]['analyticsSource'];
   initialFunding?: ISwapTwapOrderFunding;
-  storeName: EJotaiContextStoreNames;
+  onViewHistory?: () => void;
   onTradeAgain?: (order: ISwapTwapLocalOrder) => void;
   canTradeAgain: boolean;
 }) {
@@ -126,10 +132,22 @@ function TwapOrderDetailContent({
   const routeNavigation = useNavigation();
   const isFocused = useRouteIsFocused();
   const [swapNetworks] = useSwapNetworksAtom();
-
+  const [, setListOrders] = useSwapTwapOrdersAtom();
+  const [cancelOpen, setCancelOpen] = useState(false);
   const [order, setOrder] = useState<ISwapTwapLocalOrder | undefined>(
     initialOrder,
   );
+  const applyOrder = useCallback(
+    (updated: ISwapTwapLocalOrder) => {
+      setOrder((prev) => (isEqual(prev, updated) ? prev : updated));
+      // The list may resume offline after Done. Only update the opened row.
+      setListOrders((rows) =>
+        rows.map((row) => (row.id === updated.id ? updated : row)),
+      );
+    },
+    [setListOrders],
+  );
+
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM, {
     twapOrder: order,
   });
@@ -187,8 +205,7 @@ function TwapOrderDetailContent({
       // The bounded cache can omit other orders sharing this allowance.
       const matchedLocal = localOrders.find((item) => item.id === orderId);
       if (matchedLocal) {
-        // Avoid estimating the same cancellation twice on each cache + server poll.
-        setOrder((prev) => (isEqual(prev, matchedLocal) ? prev : matchedLocal));
+        applyOrder(matchedLocal);
         setLoadPhase('ready');
       }
 
@@ -200,8 +217,9 @@ function TwapOrderDetailContent({
       const currentOrder = refreshedOrders.find((item) => item.id === orderId);
       if (currentOrder) {
         setAllOrders(refreshedOrders);
-        setOrder(currentOrder);
+        applyOrder(currentOrder);
         setLoadPhase('ready');
+        if (isSwapTwapCancelling(currentOrder)) return true;
         const [tokenRes, allowanceRes] = await fetchTwapOrderFunding(
           currentOrder,
           resolvedAccountId || undefined,
@@ -239,7 +257,13 @@ function TwapOrderDetailContent({
       }
       return false;
     }
-  }, [fromAddressInfo.address, order?.userAddress, orderId, resolvedAccountId]);
+  }, [
+    applyOrder,
+    fromAddressInfo.address,
+    order?.userAddress,
+    orderId,
+    resolvedAccountId,
+  ]);
 
   useEffect(() => {
     void loadOrderData();
@@ -255,25 +279,29 @@ function TwapOrderDetailContent({
       Boolean(effectiveState && isSwapTwapOrderEnded(effectiveState.status)),
     [effectiveState],
   );
-  const isCancelPending = Boolean(order?.cancelTxId && !isEnded);
+  const isCancelPending = Boolean(order && isSwapTwapCancelling(order));
 
+  const waitingForCancel = Boolean(
+    order?.cancelTxId && !order.manualCancel && (!isEnded || order.swapOrderId),
+  );
   useEffect(() => {
-    if (!isFocused || isEnded) return;
+    if (!isFocused || (isEnded && !waitingForCancel)) return;
+    const delay = waitingForCancel && !isEnded ? 3000 : DETAIL_POLL_MS;
     let cancelled = false;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     const scheduleNext = (delayMs: number) => {
       if (cancelled) return;
       pollTimer = setTimeout(async () => {
         const ok = await loadOrderData();
-        scheduleNext(ok ? DETAIL_POLL_MS : DETAIL_POLL_MS * 2);
+        scheduleNext(ok ? delay : DETAIL_POLL_MS * 2);
       }, delayMs);
     };
-    scheduleNext(DETAIL_POLL_MS);
+    scheduleNext(delay);
     return () => {
       cancelled = true;
       if (pollTimer) clearTimeout(pollTimer);
     };
-  }, [isEnded, isFocused, loadOrderData]);
+  }, [isEnded, isFocused, loadOrderData, waitingForCancel]);
 
   useEffect(() => {
     if (!isFocused || isEnded || !order) return;
@@ -355,7 +383,7 @@ function TwapOrderDetailContent({
       logTwapOrderAction({
         action: 'detail',
         source: analyticsSource ?? 'unknown',
-        tab: isEnded ? 'history' : 'open',
+        tab: isEnded || order.manualCancel ? 'history' : 'open',
         networkId,
         orderStatus: effectiveState.status,
       });
@@ -383,7 +411,7 @@ function TwapOrderDetailContent({
   ]);
 
   const { funds, onOpen } = useSwapStockIncomingFunds({
-    token: isEnded ? undefined : order?.fromToken,
+    token: isEnded || isCancelPending ? undefined : order?.fromToken,
     receiverAddress: order?.userAddress,
   });
   const arrivals = funds?.arrivedKeys;
@@ -537,32 +565,9 @@ function TwapOrderDetailContent({
 
   const handleOpenCancelDialog = useCallback(() => {
     if (!canCancel || !order) return;
-    showTwapCancelDialog({
-      title: intl.formatMessage({
-        id: ETranslations.swap_twap_cancel_order__title,
-      }),
-      storeName,
-      accountId: resolvedAccountId,
-      order,
-      onOrderUpdated: () => {
-        void loadOrderData();
-      },
-      onSubmitted: () => {
-        if (routeNavigation.isFocused()) {
-          navigation.pop();
-        }
-      },
-    });
-  }, [
-    canCancel,
-    intl,
-    loadOrderData,
-    navigation,
-    order,
-    resolvedAccountId,
-    routeNavigation,
-    storeName,
-  ]);
+    setCancelOpen(true);
+    logTwapOrderAction({ action: 'cancelOpen', networkId: order.networkId });
+  }, [canCancel, order]);
 
   const handleTradeAgain = useCallback(() => {
     if (!order) return;
@@ -734,6 +739,13 @@ function TwapOrderDetailContent({
       return `${partSellText} → ${partBuyText}`;
     }
 
+    if (
+      isCancelPending &&
+      (status === ESwapTwapPartStatus.PENDING ||
+        status === ESwapTwapPartStatus.OPEN)
+    )
+      return partSellText;
+
     if (status === ESwapTwapPartStatus.SKIPPED) {
       // CoW Protocol reports `not_posted` or `not_filled_in_window` without
       // distinguishing balance/allowance/price-cap sub-causes; both map to
@@ -764,93 +776,9 @@ function TwapOrderDetailContent({
     return partSellText;
   };
 
-  return (
-    <Page scrollEnabled>
-      <Page.Header
-        title={intl.formatMessage({
-          id: ETranslations.swap_twap_order__title,
-        })}
-      />
-      <Page.Body px="$5" pt="$2" pb="$5" gap="$5">
-        <YStack minHeight={44} py="$1" justifyContent="center">
-          <TwapOrderSummary
-            order={order}
-            state={effectiveState}
-            variant="detail"
-            networkAction={<TwapOrderExplorerButton order={order} />}
-          />
-        </YStack>
-
-        {renderNextPartWarning()}
-        {renderCancelledNotice()}
-
-        <TwapOrderStatsCard
-          order={order}
-          state={effectiveState}
-          progress={progress}
-          isEnded={isEnded}
-        />
-
-        <YStack gap="$3">
-          <SizableText size="$bodyMdMedium" color="$text">
-            {intl.formatMessage({ id: ETranslations.swap_twap_parts__title })}
-          </SizableText>
-
-          <YStack
-            borderRadius="$3"
-            borderWidth={1}
-            borderColor="$borderSubdued"
-            overflow="hidden"
-          >
-            {effectiveState.parts.map((part, idx) => {
-              const effectivePartStatus = isEnded
-                ? part.status
-                : getTwapPartDisplayStatus(part, nowMs);
-              const hasPartWarning = nextPartWarning?.partNumber === part.index;
-              const partBadge = getTwapPartStatusBadgeConfig(
-                effectivePartStatus,
-                hasPartWarning,
-              );
-              const partTitle = `${intl.formatMessage(
-                { id: ETranslations.swap_twap_part_number__title },
-                { number: part.index },
-              )} · ${partTimes[idx]}`;
-
-              return (
-                <YStack key={part.index}>
-                  <XStack
-                    px="$4"
-                    py="$3"
-                    alignItems="center"
-                    justifyContent="space-between"
-                    gap="$3"
-                  >
-                    <YStack gap="$0.5" flex={1}>
-                      <SizableText size="$bodyMdMedium" color="$text">
-                        {partTitle}
-                      </SizableText>
-                      <SizableText
-                        size="$bodySm"
-                        color="$textSubdued"
-                        numberOfLines={2}
-                      >
-                        {renderPartSubtitle(part, effectivePartStatus)}
-                      </SizableText>
-                    </YStack>
-                    <TwapOrderExplorerButton order={order} part={part} />
-                    <Badge badgeSize="sm" badgeType={partBadge.badgeType}>
-                      {intl.formatMessage({ id: partBadge.labelKey })}
-                    </Badge>
-                  </XStack>
-                  {idx < effectiveState.parts.length - 1 ? <Divider /> : null}
-                </YStack>
-              );
-            })}
-          </YStack>
-        </YStack>
-      </Page.Body>
-
-      {isEnded ? (
+  const renderFooter = () => {
+    if (isEnded)
+      return (
         <SwapHistoryFooter
           canTradeAgain={
             canTradeAgain &&
@@ -871,27 +799,174 @@ function TwapOrderDetailContent({
             void showIntercom();
           }}
         />
-      ) : (
+      );
+    if (order.manualCancel) {
+      if (!getTwapExplorerUrl(order.twapSupportUrl)) return null;
+      return (
         <Page.Footer>
-          <YStack px="$5" pt="$3" pb="$5" gap="$2" width="100%">
-            <Button
-              testID="swap-twap-detail-cancel-btn"
-              variant="destructive"
-              size="large"
-              borderRadius="$full"
-              loading={isCancelPending}
-              disabled={!canCancel}
-              onPress={handleOpenCancelDialog}
-            >
-              {intl.formatMessage(
-                { id: ETranslations.swap_twap_cancel_remaining_parts__action },
-                { count: Math.max(1, progress.remainingParts) },
-              )}
-            </Button>
+          <YStack px="$5" pt="$3" pb="$5">
+            <TwapOrderExplorerButton
+              order={order}
+              label={
+                intl.locale?.startsWith('zh')
+                  ? '查看订单状态'
+                  : intl.formatMessage({
+                      id: ETranslations.buy_view_order__action,
+                    })
+              }
+            />
           </YStack>
         </Page.Footer>
-      )}
-    </Page>
+      );
+    }
+    return (
+      <Page.Footer>
+        <YStack px="$5" pt="$3" pb="$5" gap="$2" width="100%">
+          <Button
+            testID="swap-twap-detail-cancel-btn"
+            variant="destructive"
+            size="large"
+            borderRadius="$full"
+            loading={isCancelPending}
+            disabled={!canCancel}
+            onPress={handleOpenCancelDialog}
+          >
+            {isCancelPending
+              ? intl.formatMessage({
+                  id: ETranslations.swap_history_status_cancelling,
+                })
+              : intl.formatMessage(
+                  {
+                    id: ETranslations.swap_twap_cancel_remaining_parts__action,
+                  },
+                  { count: Math.max(1, progress.remainingParts) },
+                )}
+          </Button>
+        </YStack>
+      </Page.Footer>
+    );
+  };
+
+  return (
+    <>
+      <Page scrollEnabled>
+        <Page.Header
+          title={intl.formatMessage({
+            id: ETranslations.swap_twap_order__title,
+          })}
+        />
+        <Page.Body px="$5" pt="$2" pb="$5" gap="$5">
+          <YStack minHeight={44} py="$1" justifyContent="center">
+            <TwapOrderSummary
+              order={order}
+              state={effectiveState}
+              variant="detail"
+              networkAction={<TwapOrderExplorerButton order={order} />}
+            />
+          </YStack>
+
+          {renderNextPartWarning()}
+          {renderCancelledNotice()}
+
+          <TwapOrderStatsCard
+            order={order}
+            state={effectiveState}
+            progress={progress}
+            isEnded={isEnded}
+          />
+
+          <YStack gap="$3">
+            <SizableText size="$bodyMdMedium" color="$text">
+              {intl.formatMessage({ id: ETranslations.swap_twap_parts__title })}
+            </SizableText>
+
+            <YStack
+              borderRadius="$3"
+              borderWidth={1}
+              borderColor="$borderSubdued"
+              overflow="hidden"
+            >
+              {effectiveState.parts.map((part, idx) => {
+                const effectivePartStatus = isEnded
+                  ? part.status
+                  : getTwapPartDisplayStatus(part, nowMs);
+                const hasPartWarning =
+                  nextPartWarning?.partNumber === part.index;
+                const partBadge = getTwapPartStatusBadgeConfig(
+                  effectivePartStatus,
+                  hasPartWarning,
+                  isCancelPending,
+                );
+                const partTitle = `${intl.formatMessage(
+                  { id: ETranslations.swap_twap_part_number__title },
+                  { number: part.index },
+                )} · ${partTimes[idx]}`;
+
+                return (
+                  <YStack key={part.index}>
+                    <XStack
+                      px="$4"
+                      py="$3"
+                      alignItems="center"
+                      justifyContent="space-between"
+                      gap="$3"
+                    >
+                      <YStack gap="$0.5" flex={1}>
+                        <SizableText size="$bodyMdMedium" color="$text">
+                          {partTitle}
+                        </SizableText>
+                        <SizableText
+                          size="$bodySm"
+                          color="$textSubdued"
+                          numberOfLines={2}
+                        >
+                          {renderPartSubtitle(part, effectivePartStatus)}
+                        </SizableText>
+                      </YStack>
+                      <TwapOrderExplorerButton order={order} part={part} />
+                      <Badge badgeSize="sm" badgeType={partBadge.badgeType}>
+                        {intl.formatMessage({ id: partBadge.labelKey })}
+                      </Badge>
+                    </XStack>
+                    {idx < effectiveState.parts.length - 1 ? <Divider /> : null}
+                  </YStack>
+                );
+              })}
+            </YStack>
+          </YStack>
+        </Page.Body>
+
+        {renderFooter()}
+      </Page>
+      <DialogContainer
+        open={cancelOpen}
+        title={intl.formatMessage({
+          id: ETranslations.swap_twap_cancel_order__title,
+        })}
+        disableDrag
+        showFooter={false}
+        showConfirmButton={false}
+        showCancelButton={false}
+        onClose={async () => setCancelOpen(false)}
+        renderContent={
+          cancelOpen ? (
+            <TwapCancelDialog
+              order={order}
+              accountId={resolvedAccountId}
+              canCancel={canCancel}
+              onOrderUpdated={loadOrderData}
+              onDone={() => {
+                setCancelOpen(false);
+                if (routeNavigation.isFocused()) {
+                  onViewHistory?.();
+                  navigation.pop();
+                }
+              }}
+            />
+          ) : null
+        }
+      />
+    </>
   );
 }
 
@@ -924,7 +999,7 @@ export default function TwapOrderDetailModal() {
           initialOrder={orderItem}
           analyticsSource={route.params.analyticsSource}
           initialFunding={initialFunding}
-          storeName={storeName}
+          onViewHistory={route.params.onViewHistory}
           onTradeAgain={onTradeAgain}
           canTradeAgain={canTradeAgain}
         />

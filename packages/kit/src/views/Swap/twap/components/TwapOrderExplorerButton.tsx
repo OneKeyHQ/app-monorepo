@@ -1,6 +1,6 @@
 import { useIntl } from 'react-intl';
 
-import { IconButton } from '@onekeyhq/components';
+import { Button, IconButton } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { getTwapExplorerUrl } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -14,9 +14,11 @@ import { logTwapOrderAction } from '../utils/twapAnalytics';
 export function TwapOrderExplorerButton({
   order,
   part,
+  label,
 }: {
   order: Pick<ISwapTwapLocalOrder, 'networkId' | 'twapSupportUrl'>;
   part?: ISwapTwapOrderPart;
+  label?: string;
 }) {
   const intl = useIntl();
   const url = getTwapExplorerUrl(
@@ -24,6 +26,23 @@ export function TwapOrderExplorerButton({
     part,
   );
   if (!url) return null;
+  const open = () => {
+    logTwapOrderAction({ action: 'explorer', networkId: order.networkId });
+    openUrlExternal(url);
+  };
+  if (label)
+    return (
+      <Button
+        testID="swap-twap-view-status"
+        variant="secondary"
+        size="large"
+        borderRadius="$full"
+        iconAfter="OpenOutline"
+        onPress={open}
+      >
+        {label}
+      </Button>
+    );
   const title = intl.formatMessage({
     id: ETranslations.global_view_in_blockchain_explorer,
   });
@@ -42,10 +61,7 @@ export function TwapOrderExplorerButton({
       icon="OpenOutline"
       iconSize="$4"
       size="small"
-      onPress={() => {
-        logTwapOrderAction({ action: 'explorer', networkId: order.networkId });
-        openUrlExternal(url);
-      }}
+      onPress={open}
     />
   );
 }

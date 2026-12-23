@@ -309,9 +309,24 @@ export function isSwapTwapOrderEnded(status?: ESwapTwapOrderStatus) {
   return Boolean(status && status !== ESwapTwapOrderStatus.OPEN);
 }
 
+// A successful cancellation is independent of the indexed fill outcome.
+export function isSwapTwapCancelling(order: ISwapTwapLocalOrder) {
+  return (
+    !isSwapTwapOrderEnded(order.lastState?.status) &&
+    (order.manualCancel === true || Boolean(order.cancelTxId))
+  );
+}
+
+export function isSwapTwapHistoryOrder(order: ISwapTwapLocalOrder) {
+  return (
+    order.manualCancel === true || isSwapTwapOrderEnded(order.lastState?.status)
+  );
+}
+
 // An indexed order may end before its first part is posted. Only prune stale
 // open records with no evidence of activity.
 export function shouldListSwapTwapOrder(order: ISwapTwapLocalOrder) {
+  if (isSwapTwapCancelling(order)) return true;
   const state = order.lastState;
   if (
     state?.status !== ESwapTwapOrderStatus.OPEN ||
@@ -408,8 +423,8 @@ function getOrderUnsoldDecimalAmount(order: ISwapTwapLocalOrder): BigNumber {
 export function getSwapTwapTopUpAmount(
   order: ISwapTwapLocalOrder,
 ): string | undefined {
-  const { lastState: state, cancelTxId } = order;
-  if (!state || isSwapTwapOrderEnded(state.status) || cancelTxId) {
+  const { lastState: state } = order;
+  if (!state || isSwapTwapHistoryOrder(order) || order.cancelTxId) {
     return undefined;
   }
   const { unsoldSellAmount } = getSwapTwapOrderProgress(state);
@@ -448,7 +463,7 @@ export function getSwapTwapRetainedAllowance({
       item.isBroadcasted === false ||
       item.createTxStatus === ESwapTxHistoryStatus.FAILED ||
       item.fromToken.contractAddress.toLowerCase() !== normalizedToken ||
-      isSwapTwapOrderEnded(item.lastState?.status)
+      isSwapTwapHistoryOrder(item)
     ) {
       return sum;
     }

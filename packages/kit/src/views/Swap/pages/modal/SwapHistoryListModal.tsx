@@ -569,8 +569,9 @@ const SwapHistoryListModal = ({
   // Same stack as the history list, as for Limit, so Trade again can close
   // both and land on the prefilled form.
   const handleOpenTwapOrderDetail = useCallback(
-    (order: ISwapTwapLocalOrder) => {
+    (order: ISwapTwapLocalOrder, onViewHistory: () => void) => {
       navigation.push(EModalSwapRoutes.TwapOrderDetail, {
+        onViewHistory,
         orderId: order.id,
         orderItem: order,
         initialFunding: getTwapOrderFunding(order),

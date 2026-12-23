@@ -116,6 +116,7 @@ export interface ISwapTwapBuildTxResult {
   twapStaticInput: string;
   singleOrderHash: string;
   orderId: string;
+  swapOrderId?: string;
 }
 
 export interface ISwapTwapPreparedPlan {
@@ -213,7 +214,10 @@ export interface ISwapTwapLocalOrder {
   createTxConfirmedAt?: number;
   isBroadcasted?: boolean;
   everActiveOnChain?: boolean;
+  // The service's build-tx ID is distinct from the local schedule key.
+  swapOrderId?: string;
   twapSupportUrl?: string;
+  manualCancel?: boolean;
   cancelTxId?: string;
   lastState?: ISwapTwapOrderState;
   lastStateUpdatedAt?: number;
