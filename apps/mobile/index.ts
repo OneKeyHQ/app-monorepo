@@ -62,6 +62,13 @@ if (process.env.STORYBOOK_ENABLED === 'true') {
   require('@onekeyhq/shared/src/performance/init');
   require('./jsReady');
 
+  const reactNative = require('react-native') as typeof import('react-native');
+  if (reactNative.Platform.OS === 'ios' && reactNative.AppState.isAvailable) {
+    const { installSkanAppStateListener } =
+      require('@onekeyhq/shared/src/modules/SkanConversion') as typeof import('@onekeyhq/shared/src/modules/SkanConversion');
+    installSkanAppStateListener(reactNative.AppState);
+  }
+
   // Install production split bundle loader before any async imports execute.
   // In dev mode __SEGMENT_MANIFEST__ is undefined so this is a no-op.
   // In production, if the native module fails to load, we crash early (#37)
@@ -147,8 +154,6 @@ if (process.env.STORYBOOK_ENABLED === 'true') {
   const _transportStart = Date.now();
   require('./src/backgroundThread/setupMainThreadBackgroundRunner');
 
-  const { I18nManager } =
-    require('react-native') as typeof import('react-native');
   const { registerRootComponent } = require('expo') as IExpoModule;
   const { initSentry } =
     require('@onekeyhq/shared/src/modules3rdParty/sentry') as ISentryModule;
@@ -214,7 +219,6 @@ if (process.env.STORYBOOK_ENABLED === 'true') {
     }
   }
 
-  I18nManager.allowRTL(true);
-
+  reactNative.I18nManager.allowRTL(true);
   registerRootComponent(NativeStorageBootstrapRoot);
 }

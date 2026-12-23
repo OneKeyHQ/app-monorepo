@@ -110,6 +110,10 @@ import { projectLegacyDeviceFeaturesFromState } from '@onekeyhq/shared/src/hardw
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import {
+  ESkanMilestone,
+  markSkanMilestones,
+} from '@onekeyhq/shared/src/modules/SkanConversion';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { subscribeNativeStorageRecoveryInvalidation } from '@onekeyhq/shared/src/storage/nativeStorageRecoveryInvalidation';
@@ -4109,6 +4113,13 @@ class ServiceAccount extends ServiceBase {
     );
   }
 
+  private markSkanHardwareWalletConnected() {
+    void markSkanMilestones(
+      ESkanMilestone.WalletActivated,
+      ESkanMilestone.HardwareWalletConnected,
+    );
+  }
+
   @backgroundMethod()
   @toastIfError()
   async createQrWallet(params: IDBCreateQRWalletParams) {
@@ -4118,6 +4129,13 @@ class ServiceAccount extends ServiceBase {
     });
     // const { name, deviceId, xfp, version } = qrDevice;
     const result = await localDb.createQrWallet({ ...params, fullXfp });
+    if (
+      !params.isMockedStandardHwWallet &&
+      !result.wallet.isMocked &&
+      !result.isOverrideWallet
+    ) {
+      this.markSkanHardwareWalletConnected();
+    }
     appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
     return result;
   }
@@ -4290,8 +4308,10 @@ class ServiceAccount extends ServiceBase {
       params.features = { ...params.features, deviceId: liveDeviceId };
     }
 
+    const isInteractiveHardwareConnection =
+      fillingXfpByCallingSdk && !isMockedStandardHwWallet;
     let xfp: string | undefined;
-    if (fillingXfpByCallingSdk && !isMockedStandardHwWallet) {
+    if (isInteractiveHardwareConnection) {
       xfp = await this.backgroundApi.serviceHardware.buildHwWalletXfp({
         connectId: hardwareCallConnectId,
         deviceId,
@@ -4393,6 +4413,9 @@ class ServiceAccount extends ServiceBase {
       }
     }
 
+    if (isInteractiveHardwareConnection) {
+      this.markSkanHardwareWalletConnected();
+    }
     appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
     return result;
   }
@@ -4888,6 +4911,7 @@ class ServiceAccount extends ServiceBase {
       walletId: result.wallet.id,
       isFreshlyGeneratedMnemonic: !!isFreshlyGeneratedMnemonic,
     });
+    void markSkanMilestones(ESkanMilestone.WalletActivated);
 
     return result;
   }
@@ -8330,15 +8354,13 @@ class ServiceAccount extends ServiceBase {
     });
     appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
 
-    // Fire backup-completion analytics here so every code path that flips
-    // wallet.backuped (manual recovery-phrase verify, future cloud / KeyTag
-    // / Lite confirmations, etc.) is covered without each caller having
-    // to remember.
+    // A wallet already marked by cloud backup needs no second submission.
     if (isBackedUp && !wallet.backuped) {
       defaultLogger.account.wallet.backupCompleted({
         walletId,
         walletType: wallet.type,
       });
+      void markSkanMilestones(ESkanMilestone.BackupCompleted);
     }
   }
 
@@ -8377,6 +8399,7 @@ class ServiceAccount extends ServiceBase {
 
     if (Object.keys(walletsBackedUpStatusMap).length > 0) {
       appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
+      void markSkanMilestones(ESkanMilestone.BackupCompleted);
     }
   }
 
