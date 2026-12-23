@@ -1,0 +1,156 @@
+// cspell:ignore Postback
+const mockPlatform = {
+  isNativeMainThread: true,
+  isNativeIOS: true,
+  isDev: false,
+};
+const mockFreshInstall = jest.fn(() => true);
+const mockMasking = jest.fn(() => false);
+const mockInitialize = jest.fn(async (_config: unknown) => ({ success: true }));
+const mockTrackEvent = jest.fn(async (_event: string) => undefined);
+const mockFlush = jest.fn(async () => undefined);
+const mockGetItem = jest.fn(
+  async (_key: string): Promise<string | null> => null,
+);
+const mockSetItem = jest.fn(async (_key: string, _value: string) => undefined);
+const mockFetch = jest.fn();
+
+jest.mock('../../platformEnv', () => ({
+  __esModule: true,
+  default: mockPlatform,
+}));
+jest.mock('../../utils/freshInstallDetector', () => ({
+  isFreshInstallSync: () => mockFreshInstall(),
+}));
+jest.mock('../../travelMode', () => ({
+  travelModeManager: { isMaskingDataSync: () => mockMasking() },
+}));
+jest.mock('../../storage/appStorage', () => ({
+  __esModule: true,
+  default: { getItem: mockGetItem, setItem: mockSetItem },
+}));
+jest.mock('../../modules3rdParty/react-native-file-logger', () => ({
+  NativeLogger: { write: jest.fn() },
+  LogLevel: { Info: 1, Warning: 2 },
+}));
+jest.mock('../../modules3rdParty/react-native-fs', () => ({
+  __esModule: true,
+  default: {},
+}));
+jest.mock('@tiktok-for-business/react-native-sdk', () => ({
+  __esModule: true,
+  default: {
+    initialize: mockInitialize,
+    trackEvent: mockTrackEvent,
+    flush: mockFlush,
+  },
+}));
+
+const config = () => ({
+  version: 1,
+  enabled: true,
+  revision: 1,
+  expiresAt: Date.now() + 10_000,
+  measurementMode: 'nonTrackingInstall',
+  ios: { appIds: ['123', '456'], sdkAccessToken: 'test-only' },
+});
+
+let originalFetch: typeof globalThis.fetch;
+
+beforeEach(() => {
+  jest.resetModules();
+  jest.clearAllMocks();
+  mockFreshInstall.mockReturnValue(true);
+  mockMasking.mockReturnValue(false);
+  mockPlatform.isNativeMainThread = true;
+  mockPlatform.isNativeIOS = true;
+  mockGetItem.mockResolvedValue(null);
+  mockFetch.mockResolvedValue({ ok: true, json: async () => config() });
+  originalFetch = globalThis.fetch;
+  globalThis.fetch = mockFetch;
+});
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+async function start() {
+  const { startTikTokInstallAttribution } = await import('./index.native');
+  await Promise.all([
+    startTikTokInstallAttribution(),
+    startTikTokInstallAttribution(),
+  ]);
+}
+
+it('initializes once with multiple accounts and emits only InstallApp', async () => {
+  await start();
+  expect(mockInitialize).toHaveBeenCalledTimes(1);
+  expect(mockInitialize).toHaveBeenCalledWith(
+    expect.objectContaining({
+      tiktokAppId: ['123', '456'],
+      disableAutoTrack: true,
+      disablePayTrack: true,
+      disableEnhancedDataPostbackTrack: true,
+      ios: { disableSKAdNetworkSupport: true },
+    }),
+  );
+  expect(mockTrackEvent).toHaveBeenCalledTimes(1);
+  expect(mockTrackEvent).toHaveBeenCalledWith('InstallApp');
+  expect(mockSetItem).toHaveBeenCalledTimes(1);
+  expect(mockFlush).toHaveBeenCalledTimes(1);
+});
+
+it('does not initialize on an existing installation, including upgrades', async () => {
+  mockFreshInstall.mockReturnValue(false);
+  await start();
+  expect(mockFetch).not.toHaveBeenCalled();
+  expect(mockInitialize).not.toHaveBeenCalled();
+});
+
+it('does not initialize Android before its native privacy audit', async () => {
+  mockPlatform.isNativeIOS = false;
+  await start();
+  expect(mockInitialize).not.toHaveBeenCalled();
+});
+
+it('does not initialize in the background JS runtime', async () => {
+  mockPlatform.isNativeMainThread = false;
+  await start();
+  expect(mockInitialize).not.toHaveBeenCalled();
+});
+
+it('fails closed when remote config is absent or disabled', async () => {
+  mockFetch.mockResolvedValue({ ok: false });
+  await start();
+  expect(mockInitialize).not.toHaveBeenCalled();
+});
+
+it('does not submit a second event when the SDK retries the original account list', async () => {
+  mockFreshInstall.mockReturnValue(false);
+  mockGetItem.mockResolvedValue(
+    JSON.stringify({
+      revision: 1,
+      appIds: ['123', '456'],
+      retryUntil: Date.now() + 1000,
+      testMode: false,
+    }),
+  );
+  await start();
+  expect(mockInitialize).toHaveBeenCalledTimes(1);
+  expect(mockTrackEvent).not.toHaveBeenCalled();
+  expect(mockFlush).toHaveBeenCalledTimes(1);
+});
+
+it('never replays an existing install queue into changed accounts', async () => {
+  mockFreshInstall.mockReturnValue(false);
+  mockGetItem.mockResolvedValue(
+    JSON.stringify({
+      revision: 1,
+      appIds: ['789'],
+      retryUntil: Date.now() + 1000,
+      testMode: false,
+    }),
+  );
+  await start();
+  expect(mockInitialize).not.toHaveBeenCalled();
+});

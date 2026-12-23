@@ -11177,6 +11177,7 @@ __metadata:
     "@storybook/addon-ondevice-actions": "npm:10.4.7"
     "@storybook/addon-ondevice-controls": "npm:10.4.7"
     "@storybook/react-native": "npm:10.4.7"
+    "@tiktok-for-business/react-native-sdk": "npm:0.1.4"
     "@types/react-native-canvas": "npm:^0.1.13"
     "@walletconnect/react-native-compat": "npm:2.23.10"
     bip39: "npm:^3.1.2"
@@ -20602,6 +20603,16 @@ __metadata:
   peerDependencies:
     "@testing-library/dom": ">=7.21.4"
   checksum: 10/34b74fff56a0447731a94b40d4cf246deb8dbc1c1e3aec93acd1c3377a760bb062e979f1572bb34ec164ad28ee2a391744b42d0d6d6cc16c4ce527e5e09610e1
+  languageName: node
+  linkType: hard
+
+"@tiktok-for-business/react-native-sdk@npm:0.1.4":
+  version: 0.1.4
+  resolution: "@tiktok-for-business/react-native-sdk@npm:0.1.4"
+  peerDependencies:
+    react: "*"
+    react-native: "*"
+  checksum: 10/e1c4b07ccbba8a40b7f25aec5c627fc0e4b76694d1c2c5f119a75ce62aec6ba26315b102ff6b301244555636b7ee3e2123d91aa200839d4de820c76e5f43d485
   languageName: node
   linkType: hard
 

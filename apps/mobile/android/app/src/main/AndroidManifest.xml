@@ -17,6 +17,8 @@
         android:maxSdkVersion="30"
         tools:node="replace" />
 
+  <!-- The attribution SDK must not add the advertising ID permission. -->
+  <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
   <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" tools:node="remove" />
   <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove" />

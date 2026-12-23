@@ -13,6 +13,7 @@ import {
 import { analytics } from '@onekeyhq/shared/src/analytics';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import LaunchOptionsManager from '@onekeyhq/shared/src/modules/LaunchOptionsManager';
+import { startTikTokInstallAttribution } from '@onekeyhq/shared/src/modules/TikTokAttribution';
 import { initPosthog } from '@onekeyhq/shared/src/modules3rdParty/posthog';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
@@ -41,6 +42,7 @@ const LastActivityTracker = () => {
     // effect does — see the FIRST-LAUNCH CONTRACT in
     // `installInviteCodeCapture.ts`.
     void prefetchInstallInviteCode();
+    void startTikTokInstallAttribution();
     const timer = setTimeout(async () => {
       const instanceId =
         await backgroundApiProxy.serviceSetting.getInstanceId();

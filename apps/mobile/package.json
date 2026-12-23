@@ -133,6 +133,7 @@
     "@sentry/react-native": "8.2.0",
     "@shopify/flash-list": "2.3.2",
     "@shopify/react-native-skia": "2.14.0",
+    "@tiktok-for-business/react-native-sdk": "0.1.4",
     "@types/react-native-canvas": "^0.1.13",
     "@walletconnect/react-native-compat": "2.23.10",
     "bip39": "^3.1.2",
