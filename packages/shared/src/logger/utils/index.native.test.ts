@@ -1,3 +1,4 @@
+import { NativeLogger } from '@onekeyhq/shared/src/modules3rdParty/react-native-file-logger';
 import RNFS from '@onekeyhq/shared/src/modules3rdParty/react-native-fs';
 import { zip } from '@onekeyhq/shared/src/modules3rdParty/react-native-zip-archive';
 
@@ -44,6 +45,9 @@ jest.mock('../../platformEnv', () => ({
 type IEntry = { isDirectory: boolean; mtime: Date };
 const root = '/cache/logs_zip';
 const entries = new Map<string, IEntry>();
+const mockNativeLogger = NativeLogger as unknown as {
+  write: jest.Mock<void, [number, string]>;
+};
 const mockFs = RNFS as unknown as {
   exists: jest.Mock;
   mkdir: jest.Mock;
@@ -162,4 +166,20 @@ test('cleanup reports a native unlink that resolves without removing the owned a
     'Failed to remove native log archive',
   );
   expect(entries.has(normalize(archive))).toBe(true);
+});
+
+test('failed ZIP creation reports fallback and any cleanup failure without a source path', async () => {
+  jest.mocked(zip).mockRejectedValueOnce(new Error('Synthetic ZIP error'));
+  mockFs.unlink.mockResolvedValueOnce(undefined);
+
+  await expect(utils.getLogFilePath('onekey_logs')).resolves.toBe(
+    'file:///native-logs/raw.log',
+  );
+
+  expect(
+    mockNativeLogger.write.mock.calls.map(([, message]) => message),
+  ).toEqual([
+    '[Log Export] Temporary archive cleanup failed',
+    '[Log Export] ZIP creation failed; falling back to latest log file',
+  ]);
 });

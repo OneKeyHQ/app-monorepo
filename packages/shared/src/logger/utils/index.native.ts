@@ -120,12 +120,12 @@ const getLogFilePath = async (filename: string) => {
       IOS_FILE_PROTECTION_OPTIONS,
     );
     archivePath = finalArchivePath;
-  } catch (error) {
-    await RNFS.unlink(archiveDirectory).catch(() => {});
-    // If zip fails, return the latest log file from NATIVE_LOG_DIR_PATH
-    console.error(
-      'Failed to zip logs, falling back to latest log file:',
-      error,
+  } catch {
+    await removeLogFilePath(finalArchivePath).catch(() => {
+      consoleFunc('[Log Export] Temporary archive cleanup failed');
+    });
+    consoleFunc(
+      '[Log Export] ZIP creation failed; falling back to latest log file',
     );
 
     const dirExists = await RNFS.exists(NATIVE_LOG_DIR_PATH);
@@ -158,7 +158,7 @@ const getLogFilePath = async (filename: string) => {
   return platformEnv.isNativeAndroid ? `file://${archivePath}` : archivePath;
 };
 
-const removeLogFilePath = async (filePath: string) => {
+async function removeLogFilePath(filePath: string) {
   if (!RNFS) {
     return;
   }
@@ -192,7 +192,7 @@ const removeLogFilePath = async (filePath: string) => {
       throw new OneKeyLocalError('Failed to remove native log archive');
     }
   }
-};
+}
 
 const getDeviceInfo = () =>
   [
