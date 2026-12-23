@@ -14,6 +14,7 @@ import {
   EUpdateFileType,
   getUpdateFileType,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EAppUpdateRoutes } from '@onekeyhq/shared/src/routes/appUpdate';
@@ -42,40 +43,38 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
     jsBundleVersion: appUpdateInfo.data?.jsBundleVersion,
   });
 
-  const shouldOpenStore =
-    updateFileType === EUpdateFileType.appShell &&
-    !!appUpdateInfo.data?.storeUrl?.startsWith('https://');
-
+  const previewAction = Machine.rules.PreviewAction({
+    shell: updateFileType === EUpdateFileType.appShell,
+    store: !!appUpdateInfo.data?.storeUrl?.startsWith('https://'),
+    source: !!(
+      appUpdateInfo.data?.downloadUrl ||
+      appUpdateInfo.data?.jsBundle?.downloadUrl
+    ),
+  });
+  const shouldOpenStore = previewAction === 'Store';
   const handleToUpdate: IPageFooterProps['onConfirm'] = useCallback(() => {
-    if (appUpdateInfo.data) {
-      defaultLogger.app.appUpdate.changelogUpdateClicked({
-        action: shouldOpenStore ? 'store' : 'download',
-      });
-      if (
-        shouldOpenStore &&
-        appUpdateInfo.data.storeUrl?.startsWith('https://')
-      ) {
-        // Server-driven store URL must reach the store app via the system
-        // browser; in-app browsers never trigger universal links.
-        openUrlExternal(appUpdateInfo.data.storeUrl, {
-          useSystemBrowser: true,
-        });
-      } else if (
-        appUpdateInfo.data.downloadUrl ||
-        appUpdateInfo.data.jsBundle?.downloadUrl
-      ) {
-        void requestTransfer(appUpdateInfo.data.status);
-        navigation.push(EAppUpdateRoutes.DownloadVerify, {
-          isForceUpdate,
-        });
-      }
-    }
+    const data = appUpdateInfo.data;
+    if (!data) return;
+    defaultLogger.app.appUpdate.changelogUpdateClicked({
+      action: previewAction === 'Store' ? 'store' : 'download',
+    });
+    Machine.act(previewAction, {
+      Store: () => {
+        if (data.storeUrl?.startsWith('https://'))
+          openUrlExternal(data.storeUrl, { useSystemBrowser: true });
+      },
+      Transfer: () => {
+        void requestTransfer(data.status);
+        navigation.push(EAppUpdateRoutes.DownloadVerify, { isForceUpdate });
+      },
+      Ignore: () => {},
+    });
   }, [
     appUpdateInfo.data,
     requestTransfer,
     isForceUpdate,
     navigation,
-    shouldOpenStore,
+    previewAction,
   ]);
   const handleContactSupport = useCallback(() => {
     if (onContactSupport) {

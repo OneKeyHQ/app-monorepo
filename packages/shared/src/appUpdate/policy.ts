@@ -4,6 +4,7 @@ import {
 } from '../modules3rdParty/auto-update/error';
 
 import {
+  Machine,
   Event as PolicyEvent,
   State as PolicyState,
   actionFor,
@@ -48,25 +49,19 @@ export function releaseAction({
   store,
   autoEnabled,
 }: IReleaseInput) {
-  if (decision === 'jsBundleRollback') {
-    return actionFor(PolicyState.Compare, PolicyEvent.BundleOlder);
-  }
-  if (decision !== 'appShellUpdate' && decision !== 'jsBundleUpgrade')
-    return null;
+  const input = Machine.rules.ReleaseInput({ decision });
+  if (input === 'Ignore') return null;
   const mode = modes[strategy];
-  if (mode === undefined) return null;
-  const shell = decision === 'appShellUpdate';
-  let action = actionFor(
-    PolicyState.Compare,
-    shell ? PolicyEvent.ShellNewer : PolicyEvent.BundleNewer,
-  );
+  if (mode === undefined && input !== 'BundleOlder') return null;
+  let action = actionFor(PolicyState.Compare, PolicyEvent[input]);
   if (action === 'ReadChannel') {
-    let channel: IResult<'onReadChannel'> = PolicyEvent.Direct;
-    if (store)
-      channel =
-        strategy === EUpdateStrategy.force
-          ? PolicyEvent.ForcedStore
-          : PolicyEvent.Store;
+    const channel: IResult<'onReadChannel'> =
+      PolicyEvent[
+        Machine.rules.ChannelInput({
+          store: !!store,
+          forced: strategy === EUpdateStrategy.force,
+        })
+      ];
     action = actionFor(PolicyState.Channel, channel);
   }
   if (action === 'ReadMode') action = actionFor(PolicyState.Mode, mode);
@@ -109,10 +104,13 @@ export function completionAction({
   desktopPackage: boolean;
   alreadySeen: boolean;
 }) {
-  let result: IResult<'onFinalize'> = modes[strategy];
-  if (rollback) result = PolicyEvent.Rollback;
-  else if (desktopPackage) result = PolicyEvent.DesktopPackage;
-  else if (alreadySeen) result = PolicyEvent.AlreadySeen;
+  const input = Machine.rules.FinalInput({
+    rollback: !!rollback,
+    desktopPackage: !!desktopPackage,
+    alreadySeen: !!alreadySeen,
+  });
+  const result: IResult<'onFinalize'> =
+    input === 'Mode' ? modes[strategy] : PolicyEvent[input];
   return result === undefined
     ? null
     : actionFor(PolicyState.Completion, result);
@@ -127,20 +125,14 @@ export function shouldQueuePreparedUpdate({
   strategy: EUpdateStrategy;
   manualDesktop: boolean;
 }) {
-  if (
-    decision !== 'jsBundleRollback' &&
-    decision !== 'jsBundleUpgrade' &&
-    decision !== 'appShellUpdate'
-  )
-    return false;
-  let mode: IResult<'onReadReadyMode'> = modes[strategy];
-  if (decision === 'jsBundleRollback') mode = PolicyEvent.Rollback;
-  else if (
-    decision === 'appShellUpdate' &&
-    manualDesktop &&
-    strategy === EUpdateStrategy.manual
-  )
-    mode = PolicyEvent.ManualDesktop;
+  const input = Machine.rules.QueueInput({
+    decision,
+    manualDesktop: !!manualDesktop,
+    manual: strategy === EUpdateStrategy.manual,
+  });
+  if (input === 'Ignore') return false;
+  const mode: IResult<'onReadReadyMode'> =
+    input === 'Mode' ? modes[strategy] : PolicyEvent[input];
   if (mode === undefined) return false;
   const next = destination(PolicyState.Ready, mode);
   return next === PolicyState.Queue || next === PolicyState.Cold;
@@ -176,6 +168,15 @@ export function isMatchingDownloadedRelease({
   );
 }
 
+// Generated numeric ordinals stay local. The same names key finite decisions.
+type ILabel<T, E> = { [K in keyof T]: T[K] extends E ? K : never }[keyof T];
+export function eventName<E extends PolicyEvent>(event: E) {
+  return PolicyEvent[event] as ILabel<typeof PolicyEvent, E>;
+}
+export function stateName<T extends PolicyState>(state: T) {
+  return PolicyState[state] as ILabel<typeof PolicyState, T>;
+}
+
 // Only classify persisted evidence here. Transfer selects the next action.
 export function retryEvidence(
   info: IAppUpdateInfo,
@@ -186,16 +187,12 @@ export function retryEvidence(
   | PolicyEvent.RetryFetchOnly
   | PolicyEvent.RetrySignature
   | PolicyEvent.RetryArchive {
+  return PolicyEvent[Machine.rules.Receipt(receiptFacts(info, isJsBundle))];
+}
+
+export function receiptFacts(info: IAppUpdateInfo, isJsBundle: boolean) {
   const { status, downloadedEvent: receipt, updateError: error } = info;
-  if (
-    ![
-      EAppUpdateStatus.downloadASCFailed,
-      EAppUpdateStatus.verifyASCFailed,
-      EAppUpdateStatus.verifyPackageFailed,
-    ].includes(status)
-  )
-    return PolicyEvent.BeginDownload;
-  if (
+  const valid = !(
     !receipt ||
     !isMatchingDownloadedRelease({
       event: receipt,
@@ -213,24 +210,16 @@ export function retryEvidence(
       info.jsBundle?.diffSha256?.toLowerCase() !==
         receipt.diffSha256.toLowerCase()) ||
     (receipt.diffSignature &&
-      info.jsBundle?.diffSignature !== receipt.diffSignature) ||
-    (error &&
-      [
-        EUpdateErrorCode.integrityFailed,
-        EUpdateErrorCode.securityRejected,
-        EUpdateErrorCode.incompatible,
-        EUpdateErrorCode.packageMissing,
-        EUpdateErrorCode.invalidArgument,
-      ].includes(error.code))
-  )
-    return PolicyEvent.InvalidReceipt;
-  if (status === EAppUpdateStatus.downloadASCFailed)
-    return PolicyEvent.RetryFetchOnly;
-  if (status === EAppUpdateStatus.verifyASCFailed)
-    return PolicyEvent.RetrySignature;
-  return error && isRetryableUpdateError(error)
-    ? PolicyEvent.RetryArchive
-    : PolicyEvent.InvalidReceipt;
+      info.jsBundle?.diffSignature !== receipt.diffSignature)
+  );
+  return {
+    status,
+    valid,
+    unsafe: Machine.rules.UnsafeReceipt({
+      code: error?.code ?? EUpdateErrorCode.unknown,
+    }),
+    retryable: !!error && isRetryableUpdateError(error),
+  };
 }
 
 export function reconcileStartup(
@@ -238,10 +227,14 @@ export function reconcileStartup(
   sameBuild: boolean,
   retryDue: boolean,
 ) {
-  let result: IResult<'onReadStartup'> = PolicyEvent.PendingValid;
-  if (aligned) result = PolicyEvent.Aligned;
-  else if (!sameBuild) result = PolicyEvent.BuildChanged;
-  else if (!retryDue) result = PolicyEvent.NotDue;
+  const result: IResult<'onReadStartup'> =
+    PolicyEvent[
+      Machine.rules.StartupInput({
+        aligned: !!aligned,
+        sameBuild: !!sameBuild,
+        retryDue: !!retryDue,
+      })
+    ];
   switch (destination(PolicyState.StartupCheck, result)) {
     case PolicyState.Completion:
       return 'complete';
@@ -255,11 +248,13 @@ export function reconcileStartup(
 }
 
 export function missingBundleRecovery(older: boolean, alreadyBuiltin: boolean) {
-  let result: IResult<'onReadRollback'> = PolicyEvent.OtherTarget;
-  if (older)
-    result = alreadyBuiltin
-      ? PolicyEvent.AlreadyBuiltin
-      : PolicyEvent.OlderCustom;
+  const result: IResult<'onReadRollback'> =
+    PolicyEvent[
+      Machine.rules.RollbackInput({
+        older: !!older,
+        alreadyBuiltin: !!alreadyBuiltin,
+      })
+    ];
   switch (destination(PolicyState.Missing, result)) {
     case PolicyState.Confirm:
       return 'restore';
@@ -277,9 +272,13 @@ export function canHandOffUpdate({
   expired: boolean;
   quarantined: boolean;
 }) {
-  let result: IResult<'onCheckGate'> = PolicyEvent.Allowed;
-  if (expired) result = PolicyEvent.Expired;
-  else if (quarantined) result = PolicyEvent.BootFailed;
+  const result: IResult<'onCheckGate'> =
+    PolicyEvent[
+      Machine.rules.GateInput({
+        expired: !!expired,
+        quarantined: !!quarantined,
+      })
+    ];
   return actionFor(PolicyState.Gate, result) === 'RevalidateAndApply';
 }
 
@@ -296,11 +295,12 @@ export function canInstallBundleFromUi(
     !receipt ||
     !latestVersion ||
     !jsBundleVersion ||
-    live.isRollbackTarget ||
-    captured.isRollbackTarget ||
     !Number.isSafeInteger(Number(jsBundleVersion)) ||
     !Number.isSafeInteger(Number(currentBundle)) ||
-    Number(jsBundleVersion) <= Number(currentBundle) ||
+    !Machine.rules.CanApplyBundle({
+      rollback: !!(live.isRollbackTarget || captured.isRollbackTarget),
+      newer: Number(jsBundleVersion) > Number(currentBundle),
+    }) ||
     captured.latestVersion !== latestVersion ||
     captured.jsBundleVersion !== jsBundleVersion ||
     captured.currentUpdateAttemptId !== live.currentUpdateAttemptId ||

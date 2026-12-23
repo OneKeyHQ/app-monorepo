@@ -2,13 +2,13 @@ import { useCallback, useMemo } from 'react';
 
 import { useAppUpdatePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
-  EAppUpdateStatus,
   EUpdateFileType,
   EUpdateStrategy,
   getUpdateFileType,
   isNeedUpdate,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -151,28 +151,27 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
     (snapshot?: IAppUpdateInfo) => {
       const current = snapshot ?? appUpdateInfo;
       const force = isForceUpdateStrategy(current.updateStrategy);
-      switch (current.status) {
-        case EAppUpdateStatus.done:
-        case EAppUpdateStatus.notify:
+      Machine.act(Machine.rules.OpenUpdate({ status: current.status }), {
+        Preview: () => {
           toUpdatePreviewPage(
             isFullModal || (snapshot !== undefined && force),
             snapshot
               ? { latestVersion: current.latestVersion, isForceUpdate: force }
               : undefined,
           );
-          break;
-        case EAppUpdateStatus.updateIncomplete:
+        },
+        Incomplete: () => {
           showUpdateInCompleteDialog({});
-          break;
-        case EAppUpdateStatus.manualInstall:
+        },
+        Manual: () => {
           navigation.pushModal(EModalRoutes.AppUpdateModal, {
             screen: EAppUpdateRoutes.ManualInstall,
           });
-          break;
-        default:
+        },
+        Details: () => {
           toDownloadAndVerifyPage(force);
-          break;
-      }
+        },
+      });
     },
     [
       appUpdateInfo,
@@ -195,55 +194,51 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
   // updates jump straight into the download/verify modal. The changelog still
   // auto-pops after the update via the featured changelog path.
   const onUpdateActionDirect = useCallback(() => {
-    if (appUpdateInfo.status === EAppUpdateStatus.updateIncomplete) {
-      showUpdateInCompleteDialog({});
-      return;
-    }
-    if (appUpdateInfo.status === EAppUpdateStatus.manualInstall) {
-      navigation.pushModal(EModalRoutes.AppUpdateModal, {
-        screen: EAppUpdateRoutes.ManualInstall,
-      });
-      return;
-    }
     const fileType = getUpdateFileType({
       latestVersion: appUpdateInfo.latestVersion,
       jsBundleVersion: appUpdateInfo.jsBundleVersion,
     });
-    function startTransfer() {
-      void requestTransfer(appUpdateInfo.status);
-      toDownloadAndVerifyPage();
-    }
-    if (fileType === EUpdateFileType.jsBundle) {
-      // Hot update only surfaces once the bundle is silently downloaded
-      // (status === ready); clicking applies it and restarts. For any other
-      // status (e.g. a manual hot update not yet downloaded, or a re-update),
-      // fall back to the download/verify flow — preserving the re-update path.
-      if (appUpdateInfo.status === EAppUpdateStatus.ready) {
-        void installPackage(
-          () => {},
-          () => {
-            if (!isAutoUpdateStrategy(appUpdateInfo.updateStrategy)) {
-              showUpdateInCompleteDialog({});
-            }
-          },
-          { userInitiated: true, installSource: 'legacy' },
-        );
-        return;
-      }
-      startTransfer();
-      return;
-    }
-    // Major version (appShell). App Store builds open the store; direct-channel
-    // builds start the download (when still at notify) and open the modal.
-    if (appUpdateInfo.storeUrl?.startsWith('https://')) {
-      // Server-driven store URL must reach the store app via the system
-      // browser; in-app browsers never trigger universal links.
-      openUrlExternal(appUpdateInfo.storeUrl, { useSystemBrowser: true });
-      return;
-    }
-    if (appUpdateInfo.downloadUrl || appUpdateInfo.jsBundle?.downloadUrl) {
-      startTransfer();
-    }
+    const storeUrl = appUpdateInfo.storeUrl;
+    Machine.act(
+      Machine.rules.DirectUpdate({
+        status: appUpdateInfo.status,
+        bundle: fileType === EUpdateFileType.jsBundle,
+        store: !!storeUrl?.startsWith('https://'),
+        source: !!(
+          appUpdateInfo.downloadUrl || appUpdateInfo.jsBundle?.downloadUrl
+        ),
+      }),
+      {
+        Incomplete: () => {
+          showUpdateInCompleteDialog({});
+        },
+        Manual: () => {
+          navigation.pushModal(EModalRoutes.AppUpdateModal, {
+            screen: EAppUpdateRoutes.ManualInstall,
+          });
+        },
+        Transfer: () => {
+          void requestTransfer(appUpdateInfo.status);
+          toDownloadAndVerifyPage();
+        },
+        Restart: () => {
+          void installPackage(
+            () => {},
+            () => {
+              if (!isAutoUpdateStrategy(appUpdateInfo.updateStrategy)) {
+                showUpdateInCompleteDialog({});
+              }
+            },
+            { userInitiated: true, installSource: 'legacy' },
+          );
+        },
+        Store: () => {
+          if (storeUrl?.startsWith('https://'))
+            openUrlExternal(storeUrl, { useSystemBrowser: true });
+        },
+        Ignore: () => {},
+      },
+    );
   }, [
     appUpdateInfo.status,
     appUpdateInfo.updateStrategy,

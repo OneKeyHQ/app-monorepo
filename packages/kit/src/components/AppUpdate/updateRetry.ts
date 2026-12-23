@@ -1,10 +1,12 @@
 // cspell:ignore OCDS
 import { globalNetInfo } from '@onekeyhq/components/src/hooks/useNetInfo';
 import {
+  Machine,
   Event as Result,
   runCommandResult,
   subcommand,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import { eventName } from '@onekeyhq/shared/src/appUpdate/policy';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EUpdateErrorCode,
@@ -17,22 +19,24 @@ import {
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
-const DOWNLOAD_RETRY_BASE_DELAY_MS = 1500;
-const DOWNLOAD_RETRY_MAX_DELAY_MS = 60_000;
+const DOWNLOAD_RETRY_BASE_DELAY_MS = Machine.rules.Timing({ kind: 'Base' });
+const DOWNLOAD_RETRY_MAX_DELAY_MS = Machine.rules.Timing({ kind: 'Max' });
 // Cap on how long we'll camp on the NetInfo listener before falling back to
 // the regular backoff. 5 minutes is long enough to cover Wi-Fi → cellular
 // handover, captive-portal re-auth, and most train-tunnel blackouts without
 // leaving the retry loop wedged forever on a user who just put the phone down.
-const DOWNLOAD_RETRY_OFFLINE_WAIT_MS = 5 * 60 * 1000;
+const DOWNLOAD_RETRY_OFFLINE_WAIT_MS = Machine.rules.Timing({
+  kind: 'Offline',
+});
 // Brief grace after the network is reported back so we don't fire the next
 // request while the OS is still negotiating DNS / probing the captive portal.
-const DOWNLOAD_RETRY_ONLINE_GRACE_MS = 1500;
+const DOWNLOAD_RETRY_ONLINE_GRACE_MS = Machine.rules.Timing({ kind: 'Grace' });
 
 // Visible for testing; main callers go through runDownloadWithRetry.
 export function computeDownloadRetryDelayMs(attempt: number): number {
   const exp =
     DOWNLOAD_RETRY_BASE_DELAY_MS * 2 ** attempt +
-    Math.floor(Math.random() * 500);
+    Math.floor(Math.random() * Machine.rules.Timing({ kind: 'Jitter' }));
   return Math.min(exp, DOWNLOAD_RETRY_MAX_DELAY_MS);
 }
 
@@ -92,7 +96,11 @@ async function waitBeforeRetry(
   signal?: AbortSignal,
 ): Promise<void> {
   const delay = computeDownloadRetryDelayMs(attempt);
-  if (globalNetInfo.currentState().isInternetReachable !== false) {
+  if (
+    Machine.rules.Wait({
+      offline: globalNetInfo.currentState().isInternetReachable === false,
+    }) === 'Backoff'
+  ) {
     await waitWithSignal(delay, signal);
     return;
   }
@@ -250,14 +258,16 @@ export async function runDownloadWithRetry<T>(
           const error = getUpdateError(e, step);
           cause = e;
           last = createUpdateError(error);
-          if (error.code === EUpdateErrorCode.cancelled)
-            return Result.Cancelled;
-          throwIfAborted(signal, step);
-          if (options.refreshUrl && shouldRefreshUpdateUrl(error))
-            return Result.UrlExpired;
-          return isRetryableUpdateError(error)
-            ? Result.Transient
-            : Result.Rejected;
+          const cancelled = error.code === EUpdateErrorCode.cancelled;
+          if (!cancelled) throwIfAborted(signal, step);
+          return Result[
+            Machine.rules.RetryLink({
+              cancelled,
+              enabled: !!options.refreshUrl,
+              expired: shouldRefreshUpdateUrl(error),
+              retryable: isRetryableUpdateError(error),
+            })
+          ];
         }
       },
       onWaitNetwork: () => wait(attempt),
@@ -300,28 +310,41 @@ export async function runDownloadWithRetry<T>(
           },
         },
         {
-          [Result.Renewed]: Result.Renewed,
-          [Result.Rechecked]: Result.Renewed,
-          [Result.Cancelled]: Result.Cancelled,
-          [Result.TargetChanged]: Result.Superseded,
-          [Result.Superseded]: Result.Superseded,
-          [Result.ActionFailed]: Result.ActionFailed,
-          [Result.Transient]: Result.ActionFailed,
+          [Result.Renewed]:
+            Result[Machine.rules.RenewExit({ exit: 'Renewed' })],
+          [Result.Rechecked]:
+            Result[Machine.rules.RenewExit({ exit: 'Rechecked' })],
+          [Result.Cancelled]:
+            Result[Machine.rules.RenewExit({ exit: 'Cancelled' })],
+          [Result.TargetChanged]:
+            Result[Machine.rules.RenewExit({ exit: 'TargetChanged' })],
+          [Result.Superseded]:
+            Result[Machine.rules.RenewExit({ exit: 'Superseded' })],
+          [Result.ActionFailed]:
+            Result[Machine.rules.RenewExit({ exit: 'ActionFailed' })],
+          [Result.Transient]:
+            Result[Machine.rules.RenewExit({ exit: 'Transient' })],
         },
         onError,
       ),
     },
     onError,
   );
-  if (event === Result.Superseded) throw TRANSFER_SUPERSEDED;
-  if (value && event === Result.Succeeded) return value.data;
-  if (
-    (event === Result.Rejected ||
-      event === Result.Transient ||
-      event === Result.UrlExpired) &&
-    options.isFallbackFailure?.(cause)
-  ) {
-    throw new DownloadGaveUpError({ reason: 'fallbackFailed', cause, step });
-  }
-  throw last ?? createUpdateError({ code: EUpdateErrorCode.unknown, step });
+  const exit = eventName(event);
+  const fallback =
+    Machine.rules.CheckFallback({ exit }) &&
+    !!options.isFallbackFailure?.(cause);
+  const fail = (): never => {
+    throw last ?? createUpdateError({ code: EUpdateErrorCode.unknown, step });
+  };
+  return Machine.act(Machine.rules.TransportExit({ exit, fallback }), {
+    Discard: (): never => {
+      throw TRANSFER_SUPERSEDED;
+    },
+    Return: () => (value ? value.data : fail()),
+    GaveUp: (): never => {
+      throw new DownloadGaveUpError({ reason: 'fallbackFailed', cause, step });
+    },
+    Fail: fail,
+  });
 }

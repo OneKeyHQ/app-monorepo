@@ -42,6 +42,7 @@ import type {
   IFeaturedChangelog,
   IFeaturedItem,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -160,8 +161,12 @@ function useFeaturedCta({
       }),
     [latestVersion, jsBundleVersion],
   );
-  const shouldOpenStore =
-    isPreInstall && updateFileType === EUpdateFileType.appShell && !!storeUrl;
+  const previewAction = Machine.rules.PreviewAction({
+    shell: updateFileType === EUpdateFileType.appShell,
+    store: !!storeUrl,
+    source: !!(downloadUrl || jsBundle?.downloadUrl),
+  });
+  const shouldOpenStore = isPreInstall && previewAction === 'Store';
 
   let ctaText =
     activeFeature?.ctaText ??
@@ -207,35 +212,35 @@ function useFeaturedCta({
     const closeIfUnlocked = isLocked ? () => undefined : closeDialog;
 
     if (isPreInstall) {
-      if (shouldOpenStore && storeUrl) {
-        // Server-driven store URL must reach the store app via the system
-        // browser; in-app browsers never trigger universal links.
-        openUrlExternal(storeUrl, { useSystemBrowser: true });
-        await closeIfUnlocked();
-        return;
-      }
-      if (downloadUrl || jsBundle?.downloadUrl) {
-        void requestTransfer(status);
-        const release = acquireDeferredGuideBlocker();
-        try {
-          await closeDialog();
-        } catch (error) {
-          release();
-          throw error;
-        }
-        setTimeout(() => {
+      await Machine.act(previewAction, {
+        Store: async () => {
+          if (storeUrl) openUrlExternal(storeUrl, { useSystemBrowser: true });
+          await closeIfUnlocked();
+        },
+        Ignore: async () => {
+          await closeIfUnlocked();
+        },
+        Transfer: async () => {
+          void requestTransfer(status);
+          const release = acquireDeferredGuideBlocker();
           try {
-            navigation.pushModal(EModalRoutes.AppUpdateModal, {
-              screen: EAppUpdateRoutes.DownloadVerify,
-              params: { isForceUpdate: isLocked },
-            });
-          } finally {
+            await closeDialog();
+          } catch (error) {
             release();
+            throw error;
           }
-        }, 300);
-        return;
-      }
-      await closeIfUnlocked();
+          setTimeout(() => {
+            try {
+              navigation.pushModal(EModalRoutes.AppUpdateModal, {
+                screen: EAppUpdateRoutes.DownloadVerify,
+                params: { isForceUpdate: isLocked },
+              });
+            } finally {
+              release();
+            }
+          }, 300);
+        },
+      });
       return;
     }
 
@@ -245,10 +250,8 @@ function useFeaturedCta({
     preview,
     isPreInstall,
     isLocked,
-    shouldOpenStore,
+    previewAction,
     storeUrl,
-    downloadUrl,
-    jsBundle?.downloadUrl,
     status,
     requestTransfer,
     navigation,

@@ -118,9 +118,25 @@ return even if the host reports success.
 | Confirm → Restart / Deferred / Completion | A switch can terminate the process. An installer return, a prepared quit handler and a five-second healthy signal do not prove activation. Inspect the next launch. A failed restart can require only a restart. A confirmed rollback quarantines the failed target. |
 | Completion → AwaitUnlock / Completed | Keep an unconsumed receipt while locked. Auto and rollback flows skip the changelog. An eligible desktop shell uses its banner. Show a manual or forced changelog at most once. |
 
+## Decisions and actions
+
+The command graph orders effects and consumes their outcomes. MachineRules
+takes finite observations for decisions needed between commands and by UI
+readers. The generated TypeScript Machine exposes these as typed, synchronous
+rules. Pass observations such as the persisted status, receipt validity and
+target identity. Keep retry, fallback, checkpoint admission and action selection
+in UpdatePolicy.tla. Use Machine.act to bind each selected label to a callback.
+Keep the latest attempt and target checks inside the lock that performs the
+write. A successful rule evaluation does not reserve a write.
+
+The offline review lists the combinations under 决策条件. Verification replays
+each generated rule against its TLC table. This checks translation. Regression
+tests in ../policy.test.ts assert independent expectations for high-risk cases.
+Only the App TypeScript target uses these rules.
+
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/03871971d577dc7a4ac25618ccf362ba7dbf28e1/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/6d088f4b2c82e768a427556c95f2cf296a1d8f81/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.

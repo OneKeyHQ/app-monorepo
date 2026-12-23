@@ -34,6 +34,7 @@ import {
   getUpdateFileType,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -126,47 +127,16 @@ function DownloadCircle({ percent }: { percent: number }) {
   );
 }
 
-type ICapsuleMode = 'download' | 'verify' | 'ready' | 'securityError' | 'error';
-
-function getCapsuleMode(data: IAppUpdateInfo): ICapsuleMode {
-  if (data.status === EAppUpdateStatus.ready) return 'ready';
-  if (
-    data.status === EAppUpdateStatus.downloadASC ||
-    data.status === EAppUpdateStatus.verifyASC ||
-    data.status === EAppUpdateStatus.verifyPackage
-  )
-    return 'verify';
-  if (
-    data.status === EAppUpdateStatus.failed ||
-    data.status === EAppUpdateStatus.downloadASCFailed ||
-    data.status === EAppUpdateStatus.verifyASCFailed ||
-    data.status === EAppUpdateStatus.verifyPackageFailed ||
-    data.status === EAppUpdateStatus.downloadPackageFailed ||
-    data.status === EAppUpdateStatus.updateIncomplete
-  ) {
-    if (
-      (data.updateError?.code === EUpdateErrorCode.integrityFailed ||
-        data.updateError?.code === EUpdateErrorCode.securityRejected) &&
-      getUpdateFileType(data) === EUpdateFileType.appShell
-    ) {
-      return 'securityError';
-    }
-    if (
-      (data.status === EAppUpdateStatus.downloadPackageFailed ||
-        data.status === EAppUpdateStatus.downloadASCFailed ||
-        data.status === EAppUpdateStatus.verifyASCFailed ||
-        data.status === EAppUpdateStatus.verifyPackageFailed) &&
-      !data.downloadRetryExhausted &&
-      data.updateError &&
-      isRetryableUpdateError(data.updateError)
-    ) {
-      return data.status === EAppUpdateStatus.downloadPackageFailed
-        ? 'download'
-        : 'verify';
-    }
-    return 'error';
-  }
-  return 'download';
+function getCapsuleMode(data: IAppUpdateInfo) {
+  return Machine.rules.Capsule({
+    status: data.status,
+    shell: getUpdateFileType(data) === EUpdateFileType.appShell,
+    integrity:
+      data.updateError?.code === EUpdateErrorCode.integrityFailed ||
+      data.updateError?.code === EUpdateErrorCode.securityRejected,
+    exhausted: !!data.downloadRetryExhausted,
+    retryable: !!data.updateError && isRetryableUpdateError(data.updateError),
+  });
 }
 
 export function UpdateCapsule({
@@ -214,7 +184,17 @@ export function UpdateCapsule({
   );
   const progress = useDownloadProgressDetails(progressScope);
   const { percent } = progress;
-  const mode = getCapsuleMode(data);
+  const capsule = getCapsuleMode(data);
+  const mode = {
+    Offer: 'download',
+    Download: 'download',
+    Verify: 'verify',
+    Ready: 'ready',
+    SecurityError: 'securityError',
+    Error: 'error',
+    RetryDownload: 'download',
+    RetryVerify: 'verify',
+  }[capsule];
 
   const isVisibleHost = useCallback(() => {
     const host = document.getElementById(anchorId);
@@ -432,15 +412,7 @@ export function UpdateCapsule({
 
   const isReady = mode === 'ready';
   const isError = mode === 'error' || mode === 'securityError';
-  const isRetrying =
-    !isError &&
-    Boolean(data.updateError && isRetryableUpdateError(data.updateError)) &&
-    [
-      EAppUpdateStatus.downloadPackageFailed,
-      EAppUpdateStatus.downloadASCFailed,
-      EAppUpdateStatus.verifyASCFailed,
-      EAppUpdateStatus.verifyPackageFailed,
-    ].includes(data.status);
+  const isRetrying = capsule === 'RetryDownload' || capsule === 'RetryVerify';
   const detailsLabel = intl.formatMessage({
     id: ETranslations.app_update_details__title,
   });
@@ -701,7 +673,7 @@ export function UpdateCapsule({
       />
     );
 
-  if (data.status === EAppUpdateStatus.notify) {
+  if (capsule === 'Offer') {
     const updateLabel = intl.formatMessage({ id: ETranslations.global_update });
     const triggerProps = {
       id: anchorId,

@@ -251,6 +251,301 @@ Checks == [DownloadFull |-> "InspectFull", DownloadDiff |-> "InspectDownload",
            RestoreBuiltin |-> "InspectActivation", RestartOnly |-> "InspectActivation",
            RevalidateAndApply |-> "InspectActivation", OpenStore |-> "InspectStore"]
 Recovery == [a \in Reads \cup NoResult \cup DOMAIN Checks |-> IF a \in DOMAIN Checks THEN Checks[a] ELSE a]
+\* The UI checkpoint is coarser than the in-memory graph. Check each guarded
+\* write against its wire status, including re-entry by an older app binary.
+Transfers == {"downloadPackage","downloadASC","verifyASC","verifyPackage"}
+Broken == {"downloadPackageFailed","downloadASCFailed","verifyASCFailed","verifyPackageFailed"}
+Failures == Broken \cup {"failed","updateIncomplete"}
+Wire == Transfers \cup Failures \cup {"done","notify","manualInstall","ready"}
+Entry == Failures \cup {"done","notify","downloadPackage"}
+CheckpointEdges == [
+  done |-> {"downloadPackage"}, notify |-> {"downloadPackage"},
+  downloadPackage |-> {"downloadPackageFailed","downloadASC"},
+  downloadPackageFailed |-> {"downloadPackage"},
+  downloadASC |-> {"downloadASCFailed","verifyASC"},
+  downloadASCFailed |-> {"downloadASC","downloadPackage"},
+  verifyASC |-> {"verifyASCFailed","verifyPackage"},
+  verifyASCFailed |-> {"verifyASC","downloadPackage"},
+  verifyPackage |-> {"verifyPackageFailed","failed","ready"},
+  verifyPackageFailed |-> {"verifyPackage","downloadPackage"},
+  ready |-> {"verifyPackageFailed","failed"}, manualInstall |-> {"verifyPackageFailed"},
+  failed |-> {"downloadPackage"}, updateIncomplete |-> {"downloadPackage"}]
+MayCommit(a,b) == b \in {a,"notify","done","manualInstall","updateIncomplete"} \cup CheckpointEdges[a]
+ChecksOnly == Transfers \ {"downloadPackage"}
+Checkpoints == {"ready","manualInstall"}
+Recoverable == {"downloadASCFailed","verifyASCFailed","verifyPackageFailed"}
+Codes == {"NETWORK_ERROR","TIMEOUT","HTTP_ERROR","PACKAGE_MISSING","STORAGE_ERROR","INTEGRITY_FAILED",
+  "INCOMPATIBLE","INSTALL_FAILED","INSTALL_LOCATION","CANCELLED","UNKNOWN","INVALID_ARGUMENT","SECURITY_REJECTED"}
+InvalidBytes == {"INTEGRITY_FAILED","SECURITY_REJECTED","INCOMPATIBLE"}
+Unsafe == InvalidBytes \cup {"PACKAGE_MISSING","INVALID_ARGUMENT"}
+Http == {"ordinary","unauthorized","forbidden","timeout","range","rate","server","notImplemented","unsupported"}
+TransientCode(c,h) == c \in {"TIMEOUT","NETWORK_ERROR"} \/ (c = "HTTP_ERROR" /\ h \in {"timeout","range","rate","server"})
+ReceiptChoice(f) ==
+  IF f.status \notin Recoverable THEN "BeginDownload"
+  ELSE IF ~f.valid \/ f.unsafe THEN "InvalidReceipt"
+  ELSE CASE f.status = "downloadASCFailed" -> "RetryFetchOnly"
+         [] f.status = "verifyASCFailed" -> "RetrySignature"
+         [] OTHER -> IF f.retryable THEN "RetryArchive" ELSE "InvalidReceipt"
+RecoveryChoice(f) ==
+  IF f.status \notin Failures \/ (~f.timer /\ f.status \notin Broken) \/ ~f.retryable THEN "Rejected"
+  ELSE IF f.timer /\ f.exhausted THEN "Exhausted"
+  ELSE "ReadControl"
+\* Keep control reads lazy. An exhausted timer must freeze even when the target is blocked.
+VersionReasons == [
+  invalid_current_app_version |-> "invalidLocal", invalid_remote_app_version |-> "invalidRemote",
+  invalid_current_bundle_version |-> "invalidLocal", remote_app_version_newer |-> "appShellUpdate",
+  remote_app_version_older |-> "staleRemote", remote_bundle_version_not_available |-> "none",
+  remote_bundle_not_available_rollback_to_builtin |-> "jsBundleRollbackToBuiltin",
+  remote_bundle_version_newer |-> "jsBundleUpgrade", remote_bundle_version_older_with_rollback |-> "jsBundleRollback",
+  remote_bundle_version_older_without_rollback |-> "staleRemote", remote_matches_current |-> "none"]
+ReleaseKinds == {VersionReasons[r]: r \in DOMAIN VersionReasons}
+Rollbacks == {"jsBundleRollback","jsBundleRollbackToBuiltin"}
+Upgrades == {"appShellUpdate","jsBundleUpgrade"}
+MachineRules == [
+  CompareRelease |-> [f \in [app:{"InvalidLocal","InvalidRemote","Older","Newer","Equal"},
+    bundle:{"InvalidLocal","InvalidRemote","Absent","Newer","Older","Equal"},rollback:BOOLEAN,custom:BOOLEAN] |->
+    CASE f.app = "InvalidLocal" -> "invalid_current_app_version"
+      [] f.app = "InvalidRemote" -> "invalid_remote_app_version"
+      [] f.app = "Newer" -> "remote_app_version_newer"
+      [] f.app = "Older" -> "remote_app_version_older"
+      [] OTHER -> CASE f.bundle = "InvalidLocal" -> "invalid_current_bundle_version"
+        [] f.bundle = "Newer" -> "remote_bundle_version_newer"
+        [] f.bundle = "Older" -> IF f.rollback THEN "remote_bundle_version_older_with_rollback"
+                                 ELSE "remote_bundle_version_older_without_rollback"
+        [] f.bundle = "Equal" -> "remote_matches_current"
+        [] OTHER -> IF f.bundle = "Absent" /\ f.custom /\ f.rollback THEN "remote_bundle_not_available_rollback_to_builtin"
+                    ELSE "remote_bundle_version_not_available"],
+  ReleaseKind |-> [f \in [reason:DOMAIN VersionReasons] |-> VersionReasons[f.reason]],
+  ValidRelease |-> [f \in [decision:ReleaseKinds] |-> f.decision \notin {"invalidLocal","invalidRemote"}],
+  FileType |-> [f \in [decision:ReleaseKinds] |-> IF f.decision \in Rollbacks \cup {"jsBundleUpgrade"} THEN "jsBundle" ELSE "appShell"],
+  Rollback |-> [f \in [decision:ReleaseKinds] |-> f.decision \in Rollbacks],
+  NewTarget |-> [f \in [decision:ReleaseKinds] |-> f.decision \in Rollbacks \cup Upgrades],
+  Upgrade |-> [f \in [decision:ReleaseKinds,done:BOOLEAN] |-> ~f.done /\ f.decision \in Upgrades],
+  ReleaseInput |-> [f \in [decision:ReleaseKinds] |->
+    CASE f.decision = "jsBundleRollback" -> "BundleOlder" [] f.decision = "jsBundleUpgrade" -> "BundleNewer"
+      [] f.decision = "appShellUpdate" -> "ShellNewer" [] OTHER -> "Ignore"],
+  ChannelInput |-> [f \in [store:BOOLEAN,forced:BOOLEAN] |-> IF ~f.store THEN "Direct" ELSE IF f.forced THEN "ForcedStore" ELSE "Store"],
+  FinalInput |-> [f \in [rollback:BOOLEAN,desktopPackage:BOOLEAN,alreadySeen:BOOLEAN] |->
+    IF f.rollback THEN "Rollback" ELSE IF f.desktopPackage THEN "DesktopPackage" ELSE IF f.alreadySeen THEN "AlreadySeen" ELSE "Mode"],
+  QueueInput |-> [f \in [decision:ReleaseKinds,manualDesktop:BOOLEAN,manual:BOOLEAN] |->
+    IF f.decision = "jsBundleRollback" THEN "Rollback" ELSE IF f.decision \notin Upgrades THEN "Ignore"
+    ELSE IF f.decision = "appShellUpdate" /\ f.manualDesktop /\ f.manual THEN "ManualDesktop" ELSE "Mode"],
+  StartupInput |-> [f \in [aligned:BOOLEAN,sameBuild:BOOLEAN,retryDue:BOOLEAN] |->
+    IF f.aligned THEN "Aligned" ELSE IF ~f.sameBuild THEN "BuildChanged" ELSE IF ~f.retryDue THEN "NotDue" ELSE "PendingValid"],
+  RollbackInput |-> [f \in [older:BOOLEAN,alreadyBuiltin:BOOLEAN] |->
+    IF ~f.older THEN "OtherTarget" ELSE IF f.alreadyBuiltin THEN "AlreadyBuiltin" ELSE "OlderCustom"],
+  GateInput |-> [f \in [expired:BOOLEAN,quarantined:BOOLEAN] |->
+    IF f.expired THEN "Expired" ELSE IF f.quarantined THEN "BootFailed" ELSE "Allowed"],
+  CanApplyBundle |-> [f \in [rollback:BOOLEAN,newer:BOOLEAN] |-> ~f.rollback /\ f.newer],
+  Cancel |-> [f \in [status:Wire] |->
+    IF f.status \notin Transfers THEN "Ignore" ELSE IF f.status = "downloadPackage" THEN "Clear" ELSE "Retain"],
+  RecordError |-> [f \in [stage:Transfers,cancelled:BOOLEAN] |->
+    IF f.cancelled THEN "Ignore" ELSE IF f.stage = "downloadASC" THEN "Record" ELSE "CheckQuarantine"],
+  KeepReadyTime |-> [f \in [desktopShell:BOOLEAN,manual:BOOLEAN,ready:BOOLEAN] |-> f.desktopShell /\ f.manual /\ f.ready],
+  QuitSource |-> [f \in [desktopShell:BOOLEAN,forced:BOOLEAN] |-> f.desktopShell /\ ~f.forced],
+  UndoPrepare |-> [f \in [published:BOOLEAN,desktop:BOOLEAN,source:BOOLEAN] |-> ~f.published /\ f.desktop /\ f.source],
+  SyncPrompt |-> [f \in [status:Wire,forced:BOOLEAN,auto:BOOLEAN,update:BOOLEAN,host:BOOLEAN] |->
+    IF f.status \notin {"ready","done"} /\ f.forced THEN "Force"
+    ELSE IF f.update /\ f.status = "notify" /\ ~f.auto /\ f.host THEN "Offer" ELSE "Ignore"],
+  RollbackDownload |-> [f \in [rollback:BOOLEAN,notify:BOOLEAN] |-> f.rollback /\ f.notify],
+  Reminder |-> [f \in [ready:BOOLEAN,bundle:BOOLEAN] |-> f.ready /\ f.bundle],
+  HideIndicator |-> [f \in [desktop:BOOLEAN,bundle:BOOLEAN] |-> f.desktop /\ f.bundle],
+
+  InspectStage |-> [f \in [same:BOOLEAN,done:BOOLEAN,ready:BOOLEAN,notify:BOOLEAN] |->
+    f.same /\ ~f.done /\ ~f.ready /\ ~f.notify],
+  RetainReceipt |-> [f \in [status:Wire] |-> f.status = "downloadPackageFailed"],
+  SignatureTarget |-> [f \in [status:Wire] |-> f.status \in {"verifyASC","verifyASCFailed"}],
+  ResumeDesktop |-> [f \in [desktop:BOOLEAN,mac:BOOLEAN,ready:BOOLEAN,shell:BOOLEAN,forced:BOOLEAN,store:BOOLEAN,installed:BOOLEAN] |->
+    f.desktop /\ ~f.mac /\ f.ready /\ f.shell /\ ~f.forced /\ ~f.store /\ ~f.installed],
+  ConfirmDialog |-> [f \in [extension:BOOLEAN,shell:BOOLEAN,store:BOOLEAN] |->
+    IF ~f.extension /\ f.shell /\ f.store THEN "Store" ELSE "CheckLive"],
+  LivePage |-> [f \in [status:Wire] |-> IF f.status = "ready" THEN "Verified" ELSE "Preview"],
+  ReadPreference |-> [f \in [shell:BOOLEAN,desktop:BOOLEAN,auto:BOOLEAN] |-> f.shell /\ f.desktop /\ f.auto],
+  RetryRefresh |-> [f \in [desktopShell:BOOLEAN,preserve:BOOLEAN] |-> ~f.desktopShell \/ f.preserve],
+  ArchiveResult |-> [f \in [bundle:BOOLEAN,diff:BOOLEAN,allowed:BOOLEAN] |->
+    IF ~f.bundle \/ ~f.diff THEN "FullDownloaded" ELSE IF f.allowed THEN "DiffDownloaded" ELSE "Rejected"],
+  ColdReady |-> [f \in [prompted:BOOLEAN,silent:BOOLEAN,seamless:BOOLEAN,bundle:BOOLEAN,receipt:BOOLEAN] |->
+    IF f.prompted THEN "Ignore"
+    ELSE IF f.seamless THEN IF ~f.bundle THEN "InstallShell" ELSE IF f.receipt THEN "InstallBundle" ELSE "Reset"
+    ELSE IF f.silent THEN "Ignore" ELSE "Prompt"],
+  ReadyError |-> [f \in [code:Codes] |->
+    IF f.code = "PACKAGE_MISSING" THEN "Reconcile" ELSE IF f.code \in InvalidBytes THEN "Invalidate" ELSE "Ignore"],
+  MissingSource |-> [f \in [desktop:BOOLEAN,shell:BOOLEAN,bundle:BOOLEAN,native:BOOLEAN,missing:BOOLEAN] |->
+    IF ~f.missing THEN "Ignore" ELSE IF f.native THEN "Force"
+    ELSE IF f.desktop /\ (f.shell \/ f.bundle) THEN "Probe" ELSE "Ignore"],
+  RepeatProbe |-> [f \in [status:Wire] |-> f.status \in Checkpoints],
+  Recovered |-> [f \in [status:Wire,corrupt:BOOLEAN] |->
+    f.status = "notify" \/ (IF f.corrupt THEN f.status = "verifyPackageFailed" ELSE f.status = "updateIncomplete")],
+  PromptIncomplete |-> [f \in [status:Wire,enabled:BOOLEAN] |-> f.enabled /\ f.status = "updateIncomplete"],
+  DownloadPage |-> [f \in [status:Wire] |->
+    CASE f.status \in {"failed","done"} -> "Hidden"
+      [] f.status = "notify" -> "Offer"
+      [] f.status \in {"downloadPackage","downloadPackageFailed"} -> "Archive"
+      [] f.status \in {"downloadASC","downloadASCFailed"} -> "Signature"
+      [] f.status \in {"verifyASC","verifyASCFailed"} -> "CheckSignature"
+      [] f.status \in {"verifyPackage","verifyPackageFailed"} -> "CheckArchive"
+      [] f.status = "ready" -> "Ready" [] OTHER -> "Finished"],
+  StepError |-> [f \in [status:Wire] |-> f.status \in Broken],
+  Heartbeat |-> [f \in [status:Wire,progress:BOOLEAN] |-> f.progress /\ f.status = "downloadPackageFailed"],
+  FooterHelp |-> [f \in [status:Wire,forced:BOOLEAN] |->
+    f.forced /\ f.status \notin {"verifyASCFailed","verifyPackageFailed"}],
+  Footer |-> [f \in [status:Wire] |->
+    CASE f.status = "manualInstall" -> "Manual" [] f.status = "ready" -> "Install"
+      [] f.status \in Failures \cup {"notify"} -> "Retry" [] OTHER -> "Disabled"],
+  DownloadMessage |-> [f \in [status:Wire,location:BOOLEAN] |->
+    IF f.status \notin {"failed","updateIncomplete"} THEN "Hidden"
+    ELSE IF f.location THEN "Location" ELSE IF f.status = "updateIncomplete" THEN "Missing" ELSE "Failure"],
+  Capsule |-> [f \in [status:Wire,shell:BOOLEAN,integrity:BOOLEAN,exhausted:BOOLEAN,retryable:BOOLEAN] |->
+    IF f.status = "notify" THEN "Offer" ELSE IF f.status = "ready" THEN "Ready"
+    ELSE IF f.status \in ChecksOnly THEN "Verify"
+    ELSE IF f.status \notin Failures THEN "Download"
+    ELSE IF f.shell /\ f.integrity THEN "SecurityError"
+    ELSE IF f.status \in Broken /\ ~f.exhausted /\ f.retryable
+      THEN IF f.status = "downloadPackageFailed" THEN "RetryDownload" ELSE "RetryVerify"
+    ELSE "Error"],
+  PreviewAction |-> [f \in [shell:BOOLEAN,store:BOOLEAN,source:BOOLEAN] |->
+    IF f.shell /\ f.store THEN "Store" ELSE IF f.source THEN "Transfer" ELSE "Ignore"],
+  OpenUpdate |-> [f \in [status:Wire] |->
+    CASE f.status \in {"done","notify"} -> "Preview" [] f.status = "updateIncomplete" -> "Incomplete"
+      [] f.status = "manualInstall" -> "Manual" [] OTHER -> "Details"],
+  DirectUpdate |-> [f \in [status:Wire,bundle:BOOLEAN,store:BOOLEAN,source:BOOLEAN] |->
+    IF f.status = "updateIncomplete" THEN "Incomplete" ELSE IF f.status = "manualInstall" THEN "Manual"
+    ELSE IF f.bundle THEN IF f.status = "ready" THEN "Restart" ELSE "Transfer"
+    ELSE IF f.store THEN "Store" ELSE IF f.source THEN "Transfer" ELSE "Ignore"],
+  ColdUI |-> [f \in [status:Wire,forced:BOOLEAN,auto:BOOLEAN,bundle:BOOLEAN,desktop:BOOLEAN] |->
+    IF f.status = "updateIncomplete" /\ ~f.forced /\ ~f.auto /\ (f.bundle \/ f.desktop) THEN "Incomplete"
+    ELSE IF f.status # "done" /\ f.forced THEN "Force" ELSE "Continue"],
+  ResumeAction |-> [f \in [entry:{"downloadPackage","downloadASC","verifyASC","verifyPackage"}] |->
+    IF f.entry = "downloadPackage" THEN "download" ELSE f.entry],
+  RetryLink |-> [f \in [enabled:BOOLEAN,expired:BOOLEAN,retryable:BOOLEAN,cancelled:BOOLEAN] |->
+    IF f.cancelled THEN "Cancelled" ELSE IF f.enabled /\ f.expired THEN "UrlExpired"
+    ELSE IF f.retryable THEN "Transient" ELSE "Rejected"],
+  RenewExit |-> [f \in [exit:{"Renewed","Rechecked","Cancelled","TargetChanged","Superseded","ActionFailed","Transient"}] |->
+    CASE f.exit \in {"Renewed","Rechecked"} -> "Renewed"
+      [] f.exit \in {"TargetChanged","Superseded"} -> "Superseded"
+      [] f.exit = "Cancelled" -> "Cancelled" [] OTHER -> "ActionFailed"],
+  TransportExit |-> [f \in [exit:{"Rejected","Succeeded","Superseded","ActionFailed","Cancelled","Transient","UrlExpired"},fallback:BOOLEAN] |->
+    IF f.exit = "Superseded" THEN "Discard" ELSE IF f.exit = "Succeeded" THEN "Return"
+    ELSE IF f.fallback /\ f.exit \in {"Rejected","Transient","UrlExpired"} THEN "GaveUp" ELSE "Fail"],
+  CheckFallback |-> [f \in [exit:{"Rejected","Succeeded","Superseded","ActionFailed","Cancelled","Transient","UrlExpired"}] |->
+    f.exit \in {"Rejected","Transient","UrlExpired"}],
+  OnBlocked |-> [f \in [manual:BOOLEAN,verify:BOOLEAN] |->
+    IF f.manual THEN "download" ELSE IF f.verify THEN "verifyASC" ELSE "Ignore"],
+  Defer |-> [f \in [pending:BOOLEAN] |-> IF f.pending THEN "Queue" ELSE "Inline"],
+  Wait |-> [f \in [offline:BOOLEAN] |-> IF f.offline THEN "Network" ELSE "Backoff"],
+  Timing |-> [f \in [kind:{"Base","Max","Offline","Grace","Jitter","NativeWait","CancelGrace","Display","FullRetries"}] |->
+    [Base |-> 1500,Max |-> 60000,Offline |-> 300000,Grace |-> 1500,Jitter |-> 500,NativeWait |-> 5000,
+     CancelGrace |-> 5000,Display |-> 3000,FullRetries |-> 2][f.kind]],
+  DesktopRefresh |-> [f \in [latest:BOOLEAN,usable:BOOLEAN,eligible:BOOLEAN,versionChanged:BOOLEAN,manual:BOOLEAN,strategyChanged:BOOLEAN] |->
+    IF ~f.latest /\ f.usable THEN "Keep" ELSE IF ~f.latest \/ ~f.eligible THEN "Withdraw"
+    ELSE IF f.versionChanged \/ (~f.manual /\ f.strategyChanged) THEN "Replace" ELSE "Update"],
+  PromptForce |-> [f \in [forced:BOOLEAN,notify:BOOLEAN,nowForced:BOOLEAN] |-> ~f.forced /\ f.notify /\ f.nowForced],
+  RevalidateLinux |-> [f \in [linux:BOOLEAN,bundle:BOOLEAN,done:BOOLEAN,installed:BOOLEAN,source:BOOLEAN,store:BOOLEAN,compatible:BOOLEAN] |->
+    f.linux /\ ~f.bundle /\ ~f.done /\ ~f.installed /\ f.source /\ ~f.store /\ ~f.compatible],
+  PublishLoss |-> [f \in [state:{"Stopped","RetryDownload","Incomplete"}] |->
+    [Stopped |-> "verifyPackageFailed",RetryDownload |-> "notify",Incomplete |-> "updateIncomplete"][f.state]],
+  LossCharge |-> [f \in [result:{"Available","LimitReached","Manual","DamagedShell"}] |-> f.result \in {"Available","LimitReached"}],
+  RecoveryAction |-> [f \in [step:Transfers] |-> IF f.step = "downloadPackage" THEN "Publish" ELSE "Offer"],
+  NotifyRetry |-> [f \in [status:Wire] |-> IF f.status \in Entry THEN f.status ELSE "notify"],
+  WriteFailure |-> [f \in [stage:Transfers] |->
+    [downloadASC |-> "downloadASCFailed",downloadPackage |-> "downloadPackageFailed",
+     verifyASC |-> "verifyASCFailed",verifyPackage |-> "verifyPackageFailed"][f.stage]],
+  DownloadFailure |-> [f \in [stage:Transfers] |-> f.stage \in {"downloadPackage","downloadASC"}],
+  ResumeToast |-> [f \in [manual:BOOLEAN,cancelled:BOOLEAN] |-> f.manual /\ ~f.cancelled],
+  ReadyMismatch |-> [f \in [published:BOOLEAN,target:BOOLEAN,auto:BOOLEAN] |-> f.published /\ f.target /\ f.auto],
+  FullRetry |-> [f \in [terminal:BOOLEAN,reason:{"ActionFailed","Cancelled","Transient","Rejected"}] |->
+    IF f.terminal /\ f.reason = "Transient" THEN "ActionFailed" ELSE f.reason],
+  InFlight |-> [f \in [status:Wire] |-> f.status \in Transfers],
+  Failed |-> [f \in [status:Wire] |-> f.status \in Failures],
+  DownloadEntry |-> [f \in [status:Wire] |-> f.status \in Entry],
+  TerminalStatus |-> [f \in [status:Wire] |-> f.status \in Failures \cup Checkpoints \cup {"done"}],
+  MayCommit |-> [f \in [previous:Wire, next:Wire] |-> MayCommit(f.previous,f.next)],
+  AdmitCheck |-> [f \in [status:Wire, step:ChecksOnly, resume:BOOLEAN] |->
+    MayCommit(f.status,f.step) /\ (~f.resume \/ f.status \in {f.step, f.step \o "Failed"})],
+  Retryable |-> [f \in [code:Codes,http:Http] |-> TransientCode(f.code,f.http)],
+  Expired |-> [f \in [code:Codes,http:Http] |-> f.code = "HTTP_ERROR" /\ f.http \in {"unauthorized","forbidden"}],
+  Failure |-> [f \in [code:Codes,retryable:BOOLEAN] |->
+    CASE f.code = "CANCELLED" -> "Cancelled"
+      [] f.code \in InvalidBytes \cup {"INVALID_ARGUMENT"} -> "Rejected"
+      [] OTHER -> IF f.retryable THEN "Transient" ELSE "ActionFailed"],
+  UnsafeReceipt |-> [f \in [code:Codes] |-> f.code \in Unsafe],
+  Corrupt |-> [f \in [code:Codes] |-> f.code \in InvalidBytes],
+  Receipt |-> [f \in [status:Wire,valid:BOOLEAN,unsafe:BOOLEAN,retryable:BOOLEAN] |-> ReceiptChoice(f)],
+  Manual |-> [f \in [status:Wire] |-> IF f.status = "notify" THEN "Start"
+    ELSE IF f.status \in Failures \cup {"done"} THEN "Retry" ELSE "Ignore"],
+  TransferEntry |-> [f \in [status:Wire,manual:BOOLEAN,valid:BOOLEAN,unsafe:BOOLEAN,retryable:BOOLEAN,entry:ChecksOnly \cup {"download"}] |->
+    IF f.manual /\ f.status = "verifyASC" THEN "ResumeVerify"
+    ELSE CASE f.entry = "verifyASC" -> "ResumeVerify" [] f.entry = "downloadASC" -> "ResumeFetch"
+      [] f.entry = "verifyPackage" -> "ResumePackage"
+      [] OTHER -> IF ~f.manual \/ f.status = "notify" THEN "BeginDownload"
+        ELSE IF ReceiptChoice(f) = "BeginDownload" THEN "InvalidReceipt" ELSE ReceiptChoice(f)],
+  Artifact |-> [f \in [bundle:BOOLEAN,advertised:BOOLEAN,disabled:BOOLEAN] |->
+    IF f.bundle /\ f.advertised /\ ~f.disabled THEN "DiffEligible" ELSE "FullOnly"],
+  DiffLoss |-> [f \in [missing:BOOLEAN,sameStep:BOOLEAN,bundle:BOOLEAN,diff:BOOLEAN] |->
+    f.missing /\ f.sameStep /\ f.bundle /\ f.diff],
+  RefreshDiff |-> [f \in [complete:BOOLEAN,same:BOOLEAN] |->
+    IF ~f.complete THEN "DiffWithdrawn" ELSE IF f.same THEN "Unchanged" ELSE "DiffChanged"],
+  Limits |-> [f \in [kind:{"Attempts","Recovery","Cooldown","FreezeHours","IgnoreDays","WakeHours"}] |->
+    [Attempts |-> 8,Recovery |-> 3,Cooldown |-> 30000,FreezeHours |-> 24,IgnoreDays |-> 30,WakeHours |-> 2][f.kind]],
+  Watchdog |-> [f \in [step:ChecksOnly \cup {"download"}] |-> IF f.step = "download" THEN 30 ELSE 60],
+  Attempt |-> [f \in [recorded:BOOLEAN,atLimit:BOOLEAN,aboveLimit:BOOLEAN] |-> f.aboveLimit \/ (f.atLimit /\ ~f.recorded)],
+  Recovery |-> [f \in [status:Wire,timer:BOOLEAN,retryable:BOOLEAN,exhausted:BOOLEAN] |-> RecoveryChoice(f)],
+  RecoveryControl |-> [f \in [blocked:BOOLEAN] |-> IF f.blocked THEN "NotDue" ELSE "Available"],
+  Control |-> [f \in [forced:BOOLEAN,frozen:BOOLEAN,ignored:BOOLEAN,boot:BOOLEAN] |->
+    IF ~f.forced /\ f.frozen THEN "Freeze" ELSE IF f.ignored /\ (~f.forced \/ f.boot) THEN "Ignore" ELSE "Allow"],
+  MissingBudget |-> [f \in [auto:BOOLEAN,exhausted:BOOLEAN] |->
+    IF ~f.auto THEN "Manual" ELSE IF f.exhausted THEN "LimitReached" ELSE "Available"],
+  Loss |-> [f \in [corrupt:BOOLEAN,bundle:BOOLEAN] |->
+    IF ~f.corrupt THEN "Missing" ELSE IF f.bundle THEN "Corrupt" ELSE "DamagedShell"],
+  Claim |-> [f \in [cooling:BOOLEAN,requested:BOOLEAN,matching:BOOLEAN,offered:BOOLEAN] |->
+    IF f.cooling \/ (f.requested /\ (~f.matching \/ ~f.offered)) THEN "Decline"
+    ELSE IF f.offered THEN "Claim" ELSE "Evaluate"],
+  Heal |-> [f \in [status:Wire,retryable:BOOLEAN] |-> f.status = "downloadPackageFailed" /\ f.retryable],
+  Reconcile |-> [f \in [status:Wire,bundle:BOOLEAN,missing:BOOLEAN,installed:BOOLEAN,store:BOOLEAN] |->
+    ~f.installed /\ (f.missing \/ (f.status \in Checkpoints /\ (f.bundle \/ ~f.store))
+    \/ (~f.bundle /\ ~f.store /\ f.status \in ChecksOnly \cup Recoverable))],
+  Absent |-> [f \in [availability:{"available","missing","notPrepared","unavailable","notApplicable"}] |->
+    f.availability \in {"missing","unavailable","notPrepared"}],
+  CleanRetry |-> [f \in [status:Wire,preserve:BOOLEAN,expected:BOOLEAN,bundle:BOOLEAN,retryable:BOOLEAN,corrupt:BOOLEAN] |->
+    ~f.preserve /\ (f.expected \/ ~(f.bundle /\ f.status = "verifyASCFailed" /\ f.retryable))
+    /\ (f.corrupt \/ f.status \in {"verifyASCFailed","verifyPackageFailed","updateIncomplete","failed"})],
+  Refetch |-> [f \in [preserve:BOOLEAN,enabled:BOOLEAN,source:BOOLEAN,code:Codes] |->
+    ~f.preserve /\ f.enabled /\ (~f.source \/ f.code \in {"INTEGRITY_FAILED","SECURITY_REJECTED","HTTP_ERROR"})],
+  Desktop |-> [f \in [desktopShell:BOOLEAN,store:BOOLEAN,version:BOOLEAN,compatible:BOOLEAN,blocked:BOOLEAN] |->
+    IF ~f.desktopShell THEN "Allow" ELSE IF f.store \/ ~f.version \/ ~f.compatible \/ f.blocked THEN "Reject" ELSE "Control"],
+  Prepare |-> [f \in [desktop:BOOLEAN,mac:BOOLEAN,bundle:BOOLEAN,forced:BOOLEAN,store:BOOLEAN] |->
+    IF f.bundle \/ f.forced \/ f.store THEN "Skip" ELSE IF f.mac THEN "Mac" ELSE IF f.desktop THEN "Quit" ELSE "Skip"],
+  Quarantine |-> [f \in [desktopShell:BOOLEAN,code:Codes] |-> f.desktopShell /\ f.code = "INTEGRITY_FAILED"],
+  DiffRepair |-> [f \in [failed:BOOLEAN,same:BOOLEAN,changed:BOOLEAN,ignored:BOOLEAN,other:BOOLEAN,frozen:BOOLEAN,exhausted:BOOLEAN] |->
+    f.failed /\ f.same /\ f.changed /\ ~(f.ignored /\ f.other) /\ (~f.frozen \/ f.exhausted)],
+  RecoverInstall |-> [f \in [install:BOOLEAN,location:BOOLEAN] |-> ~f.install /\ ~f.location],
+  Wake |-> [f \in [status:Wire,retryable:BOOLEAN,missing:BOOLEAN,exhausted:BOOLEAN] |->
+    ~f.missing /\ f.status \in Failures /\ f.retryable /\ ~f.exhausted],
+  Foreground |-> [f \in [status:Wire,retryable:BOOLEAN,forced:BOOLEAN] |->
+    IF f.status \in Transfers THEN f.status ELSE IF f.status \in Failures /\ f.retryable THEN "Recover"
+    ELSE IF f.status = "ready" THEN "Ready" ELSE IF f.status = "updateIncomplete" /\ ~f.forced THEN "Idle" ELSE "Fetch"],
+  AutoStart |-> [f \in [notify:BOOLEAN,desktopShell:BOOLEAN,auto:BOOLEAN] |->
+    IF ~f.notify THEN "Ignore" ELSE IF ~f.desktopShell THEN "Start" ELSE IF f.auto THEN "CheckPreference" ELSE "Ignore"],
+  ShowError |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN] |-> ~f.silent /\ ~f.seamless],
+  Visible |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN,ready:BOOLEAN] |-> ~f.seamless /\ (~f.silent \/ f.ready)]
+]
+ASSUME \A s \in Wire : MayCommit(s,"ready") => s \in {"verifyPackage","ready"}
+ASSUME \A f \in DOMAIN MachineRules.Receipt :
+  MachineRules.Receipt[f] \in DOMAIN ReceiptStages => f.valid /\ ~f.unsafe
+ASSUME \A f \in DOMAIN MachineRules.Control : f.ignored /\ f.boot => MachineRules.Control[f] # "Allow"
+ASSUME \A f \in DOMAIN MachineRules.AdmitCheck :
+  f.resume /\ MachineRules.AdmitCheck[f] => f.status \in {f.step, f.step \o "Failed"}
+
+ASSUME \A f \in DOMAIN MachineRules.ArchiveResult :
+  MachineRules.ArchiveResult[f] = "DiffDownloaded" => f.bundle /\ f.allowed /\ f.diff
+ASSUME \A f \in DOMAIN MachineRules.DirectUpdate :
+  MachineRules.DirectUpdate[f] = "Restart" => f.bundle /\ f.status = "ready"
+ASSUME \A f \in DOMAIN MachineRules.ColdReady :
+  MachineRules.ColdReady[f] = "InstallBundle" => f.receipt /\ f.seamless /\ ~f.prompted
+ASSUME \A f \in DOMAIN MachineRules.CompareRelease :
+  MachineRules.ReleaseKind[[reason |-> MachineRules.CompareRelease[f]]] \in Rollbacks =>
+    f.app = "Equal" /\ f.rollback /\ (f.bundle = "Older" \/ (f.bundle = "Absent" /\ f.custom))
+
 INSTANCE DecisionGraph
 
 Terminal(s) == s \in {"Completed","Stopped","TransportDone"}

@@ -16,7 +16,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import { getAppUpdateProgressScope } from '@onekeyhq/shared/src/appUpdate';
-import { EAppUpdateStatus } from '@onekeyhq/shared/src/appUpdate/type';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { useDownloadProgress } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
 import { EUpdateErrorCode } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
@@ -32,30 +32,16 @@ import { HyperlinkText } from '../../../components/HyperlinkText';
 import { useForceUpdateContactSupport } from '../hooks/useForceUpdateContactSupport';
 import { AppUpdateTestIDs } from '../testIDs';
 
-const STEP_INDEX_MAP: Record<EAppUpdateStatus, number> = {
-  [EAppUpdateStatus.failed]: -2,
-  [EAppUpdateStatus.done]: -2,
-  [EAppUpdateStatus.notify]: -1,
-  [EAppUpdateStatus.downloadPackage]: 0,
-  [EAppUpdateStatus.downloadPackageFailed]: 0,
-  [EAppUpdateStatus.downloadASC]: 1,
-  [EAppUpdateStatus.downloadASCFailed]: 1,
-  [EAppUpdateStatus.verifyASC]: 2,
-  [EAppUpdateStatus.verifyASCFailed]: 2,
-  [EAppUpdateStatus.verifyPackage]: 3,
-  [EAppUpdateStatus.verifyPackageFailed]: 3,
-  [EAppUpdateStatus.ready]: 4,
-  [EAppUpdateStatus.updateIncomplete]: 6,
-  [EAppUpdateStatus.manualInstall]: 6,
+const STEP_INDEX_MAP = {
+  Hidden: -2,
+  Offer: -1,
+  Archive: 0,
+  Signature: 1,
+  CheckSignature: 2,
+  CheckArchive: 3,
+  Ready: 4,
+  Finished: 6,
 };
-
-const checkIsError = (status: EAppUpdateStatus) =>
-  [
-    EAppUpdateStatus.downloadPackageFailed,
-    EAppUpdateStatus.downloadASCFailed,
-    EAppUpdateStatus.verifyASCFailed,
-    EAppUpdateStatus.verifyPackageFailed,
-  ].includes(status);
 
 function RetryButton({ onPress }: IButtonProps) {
   const intl = useIntl();
@@ -141,8 +127,9 @@ function DownloadVerify({
       setIsInstalling(false);
     }
   }, [installPackage, showInCompleteDialog]);
-  const stepIndex = STEP_INDEX_MAP[data.status];
-  const hasError = checkIsError(data.status);
+  const stepIndex =
+    STEP_INDEX_MAP[Machine.rules.DownloadPage({ status: data.status })];
+  const hasError = Machine.rules.StepError({ status: data.status });
 
   const percent = useDownloadProgress(getAppUpdateProgressScope(data));
 
@@ -154,7 +141,9 @@ function DownloadVerify({
   // 1% change — the bg method is cheap and a no-op outside the failed
   // status.
   useEffect(() => {
-    if (percent > 0 && data.status === EAppUpdateStatus.downloadPackageFailed) {
+    if (
+      Machine.rules.Heartbeat({ status: data.status, progress: percent > 0 })
+    ) {
       void backgroundApiProxy.serviceAppUpdate.onDownloadProgressHeartbeat();
     }
   }, [percent, data.status]);
@@ -207,53 +196,40 @@ function DownloadVerify({
     };
   }, [intl, isForceUpdate, headerLeft]);
 
-  const isShowingInlineContactUs =
-    data.status === EAppUpdateStatus.verifyASCFailed ||
-    data.status === EAppUpdateStatus.verifyPackageFailed;
-  const showFooterContactUs = Boolean(
-    isForceUpdate && !isShowingInlineContactUs,
-  );
-  const canRetryFromFooter = [
-    EAppUpdateStatus.downloadPackageFailed,
-    EAppUpdateStatus.downloadASCFailed,
-    EAppUpdateStatus.verifyASCFailed,
-    EAppUpdateStatus.verifyPackageFailed,
-    EAppUpdateStatus.failed,
-    EAppUpdateStatus.updateIncomplete,
-    EAppUpdateStatus.notify,
-  ].includes(data.status);
-  const isConfirmActionable =
-    data.status === EAppUpdateStatus.ready ||
-    data.status === EAppUpdateStatus.manualInstall ||
-    canRetryFromFooter;
+  const showFooterContactUs = Machine.rules.FooterHelp({
+    status: data.status,
+    forced: !!isForceUpdate,
+  });
+  const footer = Machine.rules.Footer({ status: data.status });
+  const isConfirmActionable = footer !== 'Disabled';
 
   const handleRetry = useCallback(() => {
     void downloadPackage({ userInitiated: true });
   }, [downloadPackage]);
 
-  let confirmButtonTextId = ETranslations.global_install;
-  if (data.status === EAppUpdateStatus.manualInstall) {
-    confirmButtonTextId = ETranslations.update_manual_update;
-  } else if (canRetryFromFooter) {
-    confirmButtonTextId = ETranslations.global_retry;
-  }
-
-  let handleFooterConfirm: () => void | Promise<void> = handleToUpdate;
-  if (data.status === EAppUpdateStatus.manualInstall) {
-    handleFooterConfirm = handleToManualInstall;
-  } else if (canRetryFromFooter) {
-    handleFooterConfirm = handleRetry;
-  }
-
-  let postDownloadErrorTextId =
-    data.errorText ?? ETranslations.global_update_failed;
-  if (data.updateError?.code === EUpdateErrorCode.installLocation) {
-    postDownloadErrorTextId =
-      ETranslations.app_update_move_to_applications__desc;
-  } else if (data.status === EAppUpdateStatus.updateIncomplete) {
-    postDownloadErrorTextId =
-      ETranslations.update_update_incomplete_package_missing_desc;
-  }
+  const confirmButtonTextId = {
+    Manual: ETranslations.update_manual_update,
+    Retry: ETranslations.global_retry,
+    Install: ETranslations.global_install,
+    Disabled: ETranslations.global_install,
+  }[footer];
+  const handleFooterConfirm = () =>
+    Machine.act<typeof footer, void | Promise<void>>(footer, {
+      Manual: handleToManualInstall,
+      Retry: handleRetry,
+      Install: handleToUpdate,
+      Disabled: () => {},
+    });
+  const message = Machine.rules.DownloadMessage({
+    status: data.status,
+    location: data.updateError?.code === EUpdateErrorCode.installLocation,
+  });
+  const postDownloadErrorTextId = {
+    Location: ETranslations.app_update_move_to_applications__desc,
+    Missing: ETranslations.update_update_incomplete_package_missing_desc,
+    Failure: data.errorText ?? ETranslations.global_update_failed,
+    Hidden: ETranslations.global_update_failed,
+  }[message];
 
   return (
     <Page scrollEnabled>
@@ -479,8 +455,7 @@ function DownloadVerify({
             }}
           />
         </Stepper>
-        {data.status === EAppUpdateStatus.failed ||
-        data.status === EAppUpdateStatus.updateIncomplete ? (
+        {message !== 'Hidden' ? (
           <XStack
             pt="$4"
             gap="$3"
@@ -522,10 +497,7 @@ function DownloadVerify({
         })}
         confirmButtonProps={{
           loading: installing,
-          icon:
-            data.status === EAppUpdateStatus.ready
-              ? 'BadgeVerifiedSolid'
-              : undefined,
+          icon: footer === 'Install' ? 'BadgeVerifiedSolid' : undefined,
           disabled: !isConfirmActionable || installing,
         }}
         onConfirm={handleFooterConfirm}

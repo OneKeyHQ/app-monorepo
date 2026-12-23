@@ -15,6 +15,7 @@ import {
   isAutoUpdateStrategy,
   resolveUpdateDecision,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   canHandOffUpdate,
   isMatchingDownloadedRelease,
@@ -56,7 +57,9 @@ import { appUpdatePersistAtom } from '../states/jotai/atoms';
 export const PLACEHOLDER_SIGNATURE = 'dev-no-signature';
 
 const MAX_TASK_RETRY = 3;
-export const MAX_FULL_FLOW_RETRY = 2;
+export const MAX_FULL_FLOW_RETRY = Machine.rules.Timing({
+  kind: 'FullRetries',
+});
 export const APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX = 'recovery:';
 const MAX_RETRY_DELAY_MS = 10 * 60 * 1000;
 const RETRY_BASE_DELAY_MS = 30 * 1000;
@@ -726,37 +729,25 @@ class ServicePendingInstallTask {
   ) {
     const now = Date.now();
     const appInfo = await appUpdatePersistAtom.get();
-    if (!options?.isForceUpdate && (appInfo.freezeUntil || 0) > now) {
-      if (emitLog) {
-        defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
-          traceId,
-          requestSeq,
-          upsertAction: 'drop',
-          reason: 'frozen',
-          freezeUntil: appInfo.freezeUntil,
-          target: targetKey,
-        });
-      }
-      return true;
-    }
     const ignored = appInfo.ignoredTargets?.[targetKey];
-    if (
-      ignored &&
-      ignored.expiresAt > now &&
-      (!options?.isForceUpdate || ignored.reason === 'BOOT_FAILED')
-    ) {
-      if (emitLog) {
-        defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
-          traceId,
-          requestSeq,
-          upsertAction: 'drop',
-          reason: 'ignored_target',
-          target: targetKey,
-        });
-      }
-      return true;
-    }
-    return false;
+    const control = Machine.rules.Control({
+      forced: !!options?.isForceUpdate,
+      frozen: (appInfo.freezeUntil ?? 0) > now,
+      ignored: !!ignored && ignored.expiresAt > now,
+      boot: ignored?.reason === 'BOOT_FAILED',
+    });
+    if (control === 'Allow') return false;
+    if (emitLog)
+      defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
+        traceId,
+        requestSeq,
+        upsertAction: 'drop',
+        target: targetKey,
+        ...(control === 'Freeze'
+          ? { reason: 'frozen' as const, freezeUntil: appInfo.freezeUntil }
+          : { reason: 'ignored_target' as const }),
+      });
+    return true;
   }
 
   @backgroundMethod()

@@ -4,6 +4,7 @@ import platformEnv from '../platformEnv';
 import { syncStorage } from '../storage/instance/syncStorageInstance';
 import { EAppSyncStorageKeys } from '../storage/syncStorageKeys';
 
+import { Machine } from './formal/generated/UpdatePolicyDecisions';
 import { EAppUpdateStatus, EUpdateFileType } from './type';
 
 import type { IAppUpdateInfo, IResolvedUpdateDecision } from './type';
@@ -12,174 +13,42 @@ import type { IDownloadProgressScope } from '../modules3rdParty/auto-update/type
 export * from './utils';
 export * from './type';
 
-export const APP_UPDATE_IN_FLIGHT_STATUSES: ReadonlySet<EAppUpdateStatus> =
-  new Set([
-    EAppUpdateStatus.downloadPackage,
-    EAppUpdateStatus.downloadASC,
-    EAppUpdateStatus.verifyASC,
-    EAppUpdateStatus.verifyPackage,
-  ]);
-
-export const APP_UPDATE_FAILED_STATUSES: ReadonlySet<EAppUpdateStatus> =
-  new Set([
-    EAppUpdateStatus.downloadPackageFailed,
-    EAppUpdateStatus.downloadASCFailed,
-    EAppUpdateStatus.verifyASCFailed,
-    EAppUpdateStatus.verifyPackageFailed,
-    EAppUpdateStatus.failed,
-    EAppUpdateStatus.updateIncomplete,
-  ]);
-
-export const APP_UPDATE_DOWNLOAD_ENTRY_STATUSES: ReadonlySet<EAppUpdateStatus> =
-  new Set([
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.downloadPackage,
-    ...APP_UPDATE_FAILED_STATUSES,
-  ]);
-
-export const APP_UPDATE_TERMINAL_STATUSES: ReadonlySet<EAppUpdateStatus> =
-  new Set([
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.ready,
-    EAppUpdateStatus.manualInstall,
-    ...APP_UPDATE_FAILED_STATUSES,
-  ]);
-
-/**
- * Explicit legal transition graph for EAppUpdateStatus.
- * Guarantees that `ready` is only reachable after `verifyPackage`,
- * `verifyPackage` is only reachable after `verifyASC` (or retry),
- * and `verifyASC` is only reachable after `downloadASC` (or retry).
- */
+// Preserve the public wire API for existing readers, including older persisted statuses.
+const statuses = Object.values(EAppUpdateStatus);
+function statusSet(
+  accept: (facts: { status: EAppUpdateStatus }) => boolean,
+): ReadonlySet<EAppUpdateStatus> {
+  return new Set(statuses.filter((status) => accept({ status })));
+}
+export const APP_UPDATE_IN_FLIGHT_STATUSES = statusSet(Machine.rules.InFlight);
+export const APP_UPDATE_FAILED_STATUSES = statusSet(Machine.rules.Failed);
+export const APP_UPDATE_DOWNLOAD_ENTRY_STATUSES = statusSet(
+  Machine.rules.DownloadEntry,
+);
+export const APP_UPDATE_TERMINAL_STATUSES = statusSet(
+  Machine.rules.TerminalStatus,
+);
 export const APP_UPDATE_ALLOWED_TRANSITIONS: Readonly<
   Record<EAppUpdateStatus, ReadonlySet<EAppUpdateStatus>>
-> = {
-  [EAppUpdateStatus.done]: new Set([
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.downloadPackage,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.notify]: new Set([
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.downloadPackage,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.downloadPackage]: new Set([
-    EAppUpdateStatus.downloadPackage,
-    EAppUpdateStatus.downloadPackageFailed,
-    EAppUpdateStatus.downloadASC,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.downloadPackageFailed]: new Set([
-    EAppUpdateStatus.downloadPackageFailed,
-    EAppUpdateStatus.downloadPackage,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.downloadASC]: new Set([
-    EAppUpdateStatus.downloadASC,
-    EAppUpdateStatus.downloadASCFailed,
-    EAppUpdateStatus.verifyASC,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.downloadASCFailed]: new Set([
-    EAppUpdateStatus.downloadASCFailed,
-    EAppUpdateStatus.downloadASC,
-    EAppUpdateStatus.downloadPackage,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.verifyASC]: new Set([
-    EAppUpdateStatus.verifyASC,
-    EAppUpdateStatus.verifyASCFailed,
-    EAppUpdateStatus.verifyPackage,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.verifyASCFailed]: new Set([
-    EAppUpdateStatus.verifyASCFailed,
-    EAppUpdateStatus.verifyASC,
-    EAppUpdateStatus.downloadPackage,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.verifyPackage]: new Set([
-    EAppUpdateStatus.verifyPackage,
-    EAppUpdateStatus.verifyPackageFailed,
-    EAppUpdateStatus.failed,
-    EAppUpdateStatus.ready,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.verifyPackageFailed]: new Set([
-    EAppUpdateStatus.verifyPackageFailed,
-    EAppUpdateStatus.verifyPackage,
-    EAppUpdateStatus.downloadPackage,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.ready]: new Set([
-    EAppUpdateStatus.ready,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.verifyPackageFailed,
-    EAppUpdateStatus.failed,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.failed]: new Set([
-    EAppUpdateStatus.failed,
-    EAppUpdateStatus.downloadPackage,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.updateIncomplete,
-  ]),
-  [EAppUpdateStatus.manualInstall]: new Set([
-    EAppUpdateStatus.manualInstall,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.verifyPackageFailed,
-    EAppUpdateStatus.updateIncomplete,
-    EAppUpdateStatus.done,
-  ]),
-  [EAppUpdateStatus.updateIncomplete]: new Set([
-    EAppUpdateStatus.updateIncomplete,
-    EAppUpdateStatus.downloadPackage,
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.manualInstall,
-  ]),
-};
+> = statuses.reduce(
+  (table, previous) => {
+    table[previous] = statusSet(({ status: next }) =>
+      Machine.rules.MayCommit({ previous, next }),
+    );
+    return table;
+  },
+  {} as Record<EAppUpdateStatus, ReadonlySet<EAppUpdateStatus>>,
+);
 
 export function isLegalAppUpdateTransition(
   from: EAppUpdateStatus,
   to: EAppUpdateStatus,
 ): boolean {
-  const allowed = APP_UPDATE_ALLOWED_TRANSITIONS[from];
-  return allowed ? allowed.has(to) : false;
+  return (
+    statuses.includes(from) &&
+    statuses.includes(to) &&
+    Machine.rules.MayCommit({ previous: from, next: to })
+  );
 }
 
 export function transitionAppUpdateStatus(
@@ -255,97 +124,44 @@ export function resolveUpdateDecision({
   allowRollback = true,
   hasActiveCustomBundle = false,
 }: IResolveUpdateDecisionParams): IResolvedUpdateDecision {
-  const currentValid = semver.valid(currentAppVersion || '');
-  if (!currentValid) {
-    return {
-      decision: 'invalidLocal',
-      isValid: false,
-      reason: 'invalid_current_app_version',
-    };
+  function compareApp() {
+    const current = semver.valid(currentAppVersion || '');
+    if (!current) return 'InvalidLocal';
+    const remote = semver.valid(remoteAppVersion || '');
+    if (!remote) return 'InvalidRemote';
+    if (semver.gt(remote, current)) return 'Newer';
+    if (semver.lt(remote, current)) return 'Older';
+    return 'Equal';
   }
-  const remoteValid = semver.valid(remoteAppVersion || '');
-  if (!remoteValid) {
-    return {
-      decision: 'invalidRemote',
-      isValid: false,
-      reason: 'invalid_remote_app_version',
-    };
-  }
-
-  // App version comparisons first — bundle versions only matter when app
-  // versions are equal.
-  if (semver.gt(remoteValid, currentValid)) {
-    return {
-      decision: 'appShellUpdate',
-      isValid: true,
-      reason: 'remote_app_version_newer',
-    };
-  }
-  if (semver.lt(remoteValid, currentValid)) {
-    return {
-      decision: 'staleRemote',
-      isValid: true,
-      reason: 'remote_app_version_older',
-    };
-  }
-
-  // App versions are equal — compare bundle versions.
-  const currentBundle = parseBundleVersion(currentBundleVersion || '0');
-  // Do NOT default remoteBundleVersion to '0' — undefined means the server
-  // did not provide a bundle version.  Defaulting to '0' would falsely
-  // trigger jsBundleRollback when the current bundle is >= 1.
-  const remoteBundle = remoteBundleVersion
-    ? parseBundleVersion(remoteBundleVersion)
-    : undefined;
-  if (currentBundle === undefined) {
-    return {
-      decision: 'invalidLocal',
-      isValid: false,
-      reason: 'invalid_current_bundle_version',
-    };
-  }
-  if (remoteBundle === undefined) {
-    // Distinguish "server omitted jsBundleVersion" from "server sent a
-    // malformed value like 'abc'".  Only trigger rollback-to-builtin when
-    // the field was genuinely absent or empty — not on parse failures.
-    const remoteWasAbsent =
+  function compareBundle() {
+    const current = parseBundleVersion(currentBundleVersion || '0');
+    if (current === undefined) return 'InvalidLocal';
+    // An absent field and a malformed bundle version are distinct observations.
+    if (
       remoteBundleVersion === undefined ||
       remoteBundleVersion === null ||
-      remoteBundleVersion === '';
-    if (remoteWasAbsent && hasActiveCustomBundle && allowRollback) {
-      return {
-        decision: 'jsBundleRollbackToBuiltin',
-        isValid: true,
-        reason: 'remote_bundle_not_available_rollback_to_builtin',
-      };
-    }
-    return {
-      decision: 'none',
-      isValid: true,
-      reason: 'remote_bundle_version_not_available',
-    };
+      remoteBundleVersion === ''
+    )
+      return 'Absent';
+    const remote = remoteBundleVersion
+      ? parseBundleVersion(remoteBundleVersion)
+      : undefined;
+    if (remote === undefined) return 'InvalidRemote';
+    if (remote > current) return 'Newer';
+    if (remote < current) return 'Older';
+    return 'Equal';
   }
-  if (remoteBundle > currentBundle) {
-    return {
-      decision: 'jsBundleUpgrade',
-      isValid: true,
-      reason: 'remote_bundle_version_newer',
-    };
-  }
-  if (remoteBundle < currentBundle) {
-    return {
-      decision: allowRollback ? 'jsBundleRollback' : 'staleRemote',
-      isValid: true,
-      reason: allowRollback
-        ? 'remote_bundle_version_older_with_rollback'
-        : 'remote_bundle_version_older_without_rollback',
-    };
-  }
-
+  const reason = Machine.rules.CompareRelease({
+    app: compareApp(),
+    bundle: compareBundle(),
+    rollback: !!allowRollback,
+    custom: !!hasActiveCustomBundle,
+  });
+  const decision = Machine.rules.ReleaseKind({ reason });
   return {
-    decision: 'none',
-    isValid: true,
-    reason: 'remote_matches_current',
+    reason,
+    decision,
+    isValid: Machine.rules.ValidRelease({ decision }),
   };
 }
 
@@ -362,14 +178,9 @@ export const getUpdateFileType: (
     remoteBundleVersion: jsBundleVersion,
     allowRollback: true,
   });
-  if (
-    decision.decision === 'jsBundleUpgrade' ||
-    decision.decision === 'jsBundleRollback' ||
-    decision.decision === 'jsBundleRollbackToBuiltin'
-  ) {
-    return EUpdateFileType.jsBundle;
-  }
-  return EUpdateFileType.appShell;
+  return EUpdateFileType[
+    Machine.rules.FileType({ decision: decision.decision })
+  ];
 };
 
 /**
@@ -397,12 +208,7 @@ export const gtVersion = (appVersion?: string, bundleVersion?: string) => {
     remoteBundleVersion: bundleVersion,
     allowRollback: true,
   });
-  return (
-    decision.decision === 'appShellUpdate' ||
-    decision.decision === 'jsBundleUpgrade' ||
-    decision.decision === 'jsBundleRollback' ||
-    decision.decision === 'jsBundleRollbackToBuiltin'
-  );
+  return Machine.rules.NewTarget({ decision: decision.decision });
 };
 
 export const isNeedUpdate: (params: IIsNeedUpdateParams) => {
@@ -417,19 +223,13 @@ export const isNeedUpdate: (params: IIsNeedUpdateParams) => {
     remoteBundleVersion: jsBundleVersion,
     allowRollback: true,
   });
-  const fileType =
-    decision.decision === 'jsBundleUpgrade' ||
-    decision.decision === 'jsBundleRollback' ||
-    decision.decision === 'jsBundleRollbackToBuiltin'
-      ? EUpdateFileType.jsBundle
-      : EUpdateFileType.appShell;
-  const shouldUpdate =
-    status !== EAppUpdateStatus.done &&
-    (decision.decision === 'appShellUpdate' ||
-      decision.decision === 'jsBundleUpgrade');
-  const isRollback =
-    decision.decision === 'jsBundleRollback' ||
-    decision.decision === 'jsBundleRollbackToBuiltin';
+  const facts = { decision: decision.decision };
+  const fileType = EUpdateFileType[Machine.rules.FileType(facts)];
+  const shouldUpdate = Machine.rules.Upgrade({
+    ...facts,
+    done: status === EAppUpdateStatus.done,
+  });
+  const isRollback = Machine.rules.Rollback(facts);
   return {
     shouldUpdate,
     fileType,

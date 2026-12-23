@@ -1,4 +1,7 @@
-import { Event as PolicyEvent } from './formal/generated/UpdatePolicyDecisions';
+import {
+  Machine,
+  Event as PolicyEvent,
+} from './formal/generated/UpdatePolicyDecisions';
 import {
   canHandOffUpdate,
   completionAction,
@@ -190,5 +193,94 @@ describe('App-owned update policy', () => {
     expect(retryEvidence({ ...info, sha512: 'old' })).toBe(
       PolicyEvent.RetrySignature,
     );
+  });
+});
+
+describe('update checkpoints and action dispatch', () => {
+  const states = Object.values(EAppUpdateStatus);
+  test('only verification or an idempotent write may publish ready', () => {
+    expect(
+      states.filter((previous) =>
+        Machine.rules.MayCommit({ previous, next: 'ready' }),
+      ),
+    ).toEqual([EAppUpdateStatus.verifyPackage, EAppUpdateStatus.ready]);
+    for (const step of ['downloadASC', 'verifyASC', 'verifyPackage'] as const) {
+      expect(
+        states.filter((status) =>
+          Machine.rules.AdmitCheck({ status, step, resume: true }),
+        ),
+      ).toEqual([step, `${step}Failed`]);
+    }
+  });
+  test('manual retries never reuse missing or unsafe evidence', () => {
+    for (const status of [
+      EAppUpdateStatus.downloadASCFailed,
+      EAppUpdateStatus.verifyASCFailed,
+      EAppUpdateStatus.verifyPackageFailed,
+    ]) {
+      for (const facts of [
+        { valid: false, unsafe: false },
+        { valid: true, unsafe: true },
+      ]) {
+        const evidence = { status, ...facts, retryable: true };
+        expect(Machine.rules.Receipt(evidence)).toBe('InvalidReceipt');
+        expect(
+          Machine.rules.TransferEntry({
+            ...evidence,
+            manual: true,
+            entry: 'download',
+          }),
+        ).toBe('InvalidReceipt');
+      }
+    }
+  });
+  test('forced offers cannot bypass boot quarantine', () => {
+    const forced = { forced: true, frozen: true, ignored: true };
+    expect(Machine.rules.Control({ ...forced, boot: true })).toBe('Ignore');
+    expect(Machine.rules.Control({ ...forced, boot: false })).toBe('Allow');
+  });
+  test('a single click cannot both open a store and start a transfer', () => {
+    const actions = {
+      Store: jest.fn(),
+      Transfer: jest.fn(),
+      Ignore: jest.fn(),
+    };
+    Machine.act(
+      Machine.rules.PreviewAction({ shell: true, store: true, source: true }),
+      actions,
+    );
+    expect(actions.Store).toHaveBeenCalledTimes(1);
+    expect(actions.Transfer).not.toHaveBeenCalled();
+    expect(actions.Ignore).not.toHaveBeenCalled();
+  });
+  test('only verified bundles expose a direct restart', () => {
+    expect(
+      states.filter(
+        (status) =>
+          Machine.rules.DirectUpdate({
+            status,
+            bundle: true,
+            store: false,
+            source: true,
+          }) === 'Restart',
+      ),
+    ).toEqual([EAppUpdateStatus.ready]);
+    expect(
+      states.filter((status) => Machine.rules.Footer({ status }) === 'Install'),
+    ).toEqual([EAppUpdateStatus.ready]);
+    const failed = {
+      status: EAppUpdateStatus.verifyASCFailed,
+      shell: true,
+      integrity: true,
+      exhausted: false,
+      retryable: true,
+    };
+    expect(Machine.rules.Capsule(failed)).toBe('SecurityError');
+    expect(Machine.rules.Capsule({ ...failed, integrity: false })).toBe(
+      'RetryVerify',
+    );
+    expect(
+      Machine.rules.Capsule({ ...failed, integrity: false, exhausted: true }),
+    ).toBe('Error');
   });
 });

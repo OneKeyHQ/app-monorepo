@@ -12,18 +12,21 @@ import { useIntl } from 'react-intl';
 
 import { Dialog, Toast } from '@onekeyhq/components';
 import {
-  APP_UPDATE_FAILED_STATUSES,
   EAppUpdateStatus,
   EUpdateFileType,
   EUpdateStrategy,
   getUpdateFileType,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
-import { Event as Outcome } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import {
+  Machine,
+  Event as Outcome,
+} from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   type IRecoveryStep,
   canInstallBundleFromUi,
-  retryEvidence,
+  eventName,
+  receiptFacts,
 } from '@onekeyhq/shared/src/appUpdate/policy';
 import {
   EAppEventBusNames,
@@ -75,14 +78,16 @@ import {
 } from './updateRetry';
 import { isShowToastError } from './updateStrategy';
 
-const MIN_EXECUTION_DURATION = 3000; // 3 seconds minimum execution time
+const MIN_EXECUTION_DURATION = Machine.rules.Timing({ kind: 'Display' }); // 3 seconds minimum execution time
 
 const BUNDLE_RESTART_LOCK_TIMEOUT_MS = 15_000;
 const FOREGROUND_VERIFY_STAGE_TIMEOUT_MS = timerUtils.getTimeDurationMs({
-  minute: 60,
+  minute: Machine.rules.Watchdog({ step: 'verifyPackage' }),
 });
 
-const FOREGROUND_STAGE_TIMEOUT_CANCEL_GRACE_MS = 5000;
+const FOREGROUND_STAGE_TIMEOUT_CANCEL_GRACE_MS = Machine.rules.Timing({
+  kind: 'CancelGrace',
+});
 
 export function withForegroundStageTimeout<T>(
   operation: Promise<T>,
@@ -303,8 +308,8 @@ async function readPendingSignatureTarget() {
   const receipt = await service.getDownloadEvent();
   if (
     !receipt ||
-    (info?.status !== EAppUpdateStatus.verifyASC &&
-      info?.status !== EAppUpdateStatus.verifyASCFailed)
+    !info?.status ||
+    !Machine.rules.SignatureTarget({ status: info.status })
   )
     return undefined;
   return getVerifyASCTargetIdentity(info, receipt);
@@ -467,14 +472,15 @@ async function downloadArtifact(
             refreshed.jsBundleDiffSha256 &&
             refreshed.jsBundleDiffSignature,
           );
-          if (
-            !complete ||
-            refreshed.jsBundleDiffSha256 !== activeDownloadParams.diffSha256 ||
-            refreshed.jsBundleDiffSignature !==
-              activeDownloadParams.diffSignature
-          ) {
-            change = complete ? Outcome.DiffChanged : Outcome.DiffWithdrawn;
-          }
+          const revision = Machine.rules.RefreshDiff({
+            complete,
+            same:
+              refreshed.jsBundleDiffSha256 ===
+                activeDownloadParams.diffSha256 &&
+              refreshed.jsBundleDiffSignature ===
+                activeDownloadParams.diffSignature,
+          });
+          if (revision !== 'Unchanged') change = Outcome[revision];
           const diff = complete
             ? {
                 diffDownloadUrl: refreshed.jsBundleDiffDownloadUrl,
@@ -530,11 +536,7 @@ async function downloadArtifact(
 }
 
 function isCorruptedPackageError(error: IUpdateErrorDTO): boolean {
-  return (
-    error.code === EUpdateErrorCode.integrityFailed ||
-    error.code === EUpdateErrorCode.securityRejected ||
-    error.code === EUpdateErrorCode.incompatible
-  );
+  return Machine.rules.Corrupt({ code: error.code });
 }
 
 const useDownloadPackageImpl = () => {
@@ -562,29 +564,25 @@ const useDownloadPackageImpl = () => {
       error: IUpdateErrorDTO;
       showIncompleteDialog: boolean;
     }): Promise<EAppUpdateStatus | undefined> => {
-      const isDesktopAppShellInvalid =
-        platformEnv.isDesktop &&
-        (fileType === EUpdateFileType.appShell ||
-          fileType === EUpdateFileType.jsBundle) &&
-        error.code === EUpdateErrorCode.packageMissing;
-      const isNativeMissingFile =
-        Boolean(platformEnv.isNative) &&
-        error.code === EUpdateErrorCode.packageMissing;
-
-      if (!isDesktopAppShellInvalid && !isNativeMissingFile) {
-        return undefined;
-      }
+      const source = Machine.rules.MissingSource({
+        desktop: !!platformEnv.isDesktop,
+        native: !!platformEnv.isNative,
+        shell: fileType === EUpdateFileType.appShell,
+        bundle: fileType === EUpdateFileType.jsBundle,
+        missing: error.code === EUpdateErrorCode.packageMissing,
+      });
+      if (source === 'Ignore') return undefined;
       try {
         let info =
           await backgroundApiProxy.serviceAppUpdate.reconcileAppShellPackage(
-            isNativeMissingFile
+            source === 'Force'
               ? { forceMissing: true, allowJsBundle: true }
               : undefined,
           );
         if (
-          isDesktopAppShellInvalid &&
-          (info?.status === EAppUpdateStatus.ready ||
-            info?.status === EAppUpdateStatus.manualInstall)
+          source === 'Probe' &&
+          info?.status &&
+          Machine.rules.RepeatProbe({ status: info.status })
         ) {
           info =
             await backgroundApiProxy.serviceAppUpdate.reconcileAppShellPackage({
@@ -592,14 +590,17 @@ const useDownloadPackageImpl = () => {
               allowJsBundle: true,
             });
         }
-        const recoveredStatus =
-          info?.status === EAppUpdateStatus.updateIncomplete ||
-          info?.status === EAppUpdateStatus.notify
-            ? info.status
-            : undefined;
         if (
-          showIncompleteDialog &&
-          recoveredStatus === EAppUpdateStatus.updateIncomplete
+          !info?.status ||
+          !Machine.rules.Recovered({ status: info.status, corrupt: false })
+        )
+          return undefined;
+        const recoveredStatus = info.status;
+        if (
+          Machine.rules.PromptIncomplete({
+            status: recoveredStatus,
+            enabled: showIncompleteDialog,
+          })
         ) {
           appEventBus.emit(
             EAppEventBusNames.ShowAppUpdateIncompleteDialog,
@@ -637,8 +638,8 @@ const useDownloadPackageImpl = () => {
           : await backgroundApiProxy.serviceAppUpdate.invalidateCorruptedReadyPackage?.(
               error,
             );
-        return info?.status === EAppUpdateStatus.verifyPackageFailed ||
-          info?.status === EAppUpdateStatus.notify
+        return info?.status &&
+          Machine.rules.Recovered({ status: info.status, corrupt: true })
           ? info.status
           : undefined;
       } catch {
@@ -838,10 +839,11 @@ const useDownloadPackageImpl = () => {
       function admit(step: ICheckStep) {
         const resume = resuming;
         resuming = false;
-        if (step === 'downloadASC')
-          return service.downloadASC(resume, attemptId);
-        if (step === 'verifyASC') return service.verifyASC(resume, attemptId);
-        return service.verifyPackage(resume, attemptId);
+        return Machine.act(step, {
+          downloadASC: () => service.downloadASC(resume, attemptId),
+          verifyASC: () => service.verifyASC(resume, attemptId),
+          verifyPackage: () => service.verifyPackage(resume, attemptId),
+        });
       }
 
       async function check(step: ICheckStep) {
@@ -850,12 +852,15 @@ const useDownloadPackageImpl = () => {
         try {
           if (!resuming) stageInfo = await service.getUpdateInfo();
           if (
-            getUpdateFileType(stageInfo) !== fileType ||
-            stageInfo.latestVersion !== params.latestVersion ||
-            stageInfo.jsBundleVersion !== params.jsBundleVersion ||
-            stageInfo.status === EAppUpdateStatus.done ||
-            stageInfo.status === EAppUpdateStatus.ready ||
-            stageInfo.status === EAppUpdateStatus.notify
+            !Machine.rules.InspectStage({
+              ready: stageInfo.status === EAppUpdateStatus.ready,
+              done: stageInfo.status === EAppUpdateStatus.done,
+              notify: stageInfo.status === EAppUpdateStatus.notify,
+              same:
+                getUpdateFileType(stageInfo) === fileType &&
+                stageInfo.latestVersion === params.latestVersion &&
+                stageInfo.jsBundleVersion === params.jsBundleVersion,
+            })
           )
             return Outcome.Superseded;
           ensureUpdateAttemptId();
@@ -920,13 +925,14 @@ const useDownloadPackageImpl = () => {
       async function verify(step: 'verifyASC' | 'verifyPackage') {
         const result = await check(step);
         if (
-          result === Outcome.Missing &&
-          failure?.error.step === step &&
-          isJsBundle &&
-          (receipt?.diffDownloadUrl || receipt?.diffSha256)
-        ) {
+          Machine.rules.DiffLoss({
+            missing: result === Outcome.Missing,
+            sameStep: failure?.error.step === step,
+            bundle: isJsBundle,
+            diff: Boolean(receipt?.diffDownloadUrl || receipt?.diffSha256),
+          })
+        )
           return Outcome.DiffMissing;
-        }
         return result;
       }
 
@@ -957,9 +963,13 @@ const useDownloadPackageImpl = () => {
             attemptId,
           );
           if (!recorded) return Outcome.Superseded;
-          return isJsBundle && result.diffDownloadUrl
-            ? Outcome.DiffDownloaded
-            : Outcome.FullDownloaded;
+          return Outcome[
+            Machine.rules.ArchiveResult({
+              bundle: isJsBundle,
+              diff: !!result.diffDownloadUrl,
+              allowed: allowDiff,
+            })
+          ];
         } catch (e) {
           if (e === TRANSFER_SUPERSEDED) return Outcome.Superseded;
           const failureSource =
@@ -974,9 +984,9 @@ const useDownloadPackageImpl = () => {
           const terminal = e instanceof DownloadGaveUpError;
           failure = { step: 'download', error, terminal };
           const outcome = failureOutcome(error);
-          return terminal && outcome === Outcome.Transient
-            ? Outcome.ActionFailed
-            : outcome;
+          return Outcome[
+            Machine.rules.FullRetry({ terminal, reason: eventName(outcome) })
+          ];
         }
       }
 
@@ -987,16 +997,20 @@ const useDownloadPackageImpl = () => {
           getUpdateFileType(params) === EUpdateFileType.appShell;
         fileType = getUpdateFileType(params);
         isJsBundle = fileType === EUpdateFileType.jsBundle;
-        desktopPrepare =
-          isDesktopAppShell && params.updateStrategy !== EUpdateStrategy.force;
+        desktopPrepare = Machine.rules.QuitSource({
+          desktopShell: isDesktopAppShell,
+          forced: params.updateStrategy === EUpdateStrategy.force,
+        });
         attemptId = params.currentUpdateAttemptId;
       }
       async function prepareRetry(preserveArtifact: boolean) {
         const updated = await service.prepareUserUpdateRetry({
           expected: params,
           preserveArtifact,
-          ...(isDesktopAppShell &&
-            !preserveArtifact && { refreshRelease: false }),
+          ...(!Machine.rules.RetryRefresh({
+            desktopShell: isDesktopAppShell,
+            preserve: preserveArtifact,
+          }) && { refreshRelease: false }),
         });
         if (
           !updated ||
@@ -1021,28 +1035,14 @@ const useDownloadPackageImpl = () => {
         {
           async onReadTransfer() {
             setTarget(snapshot ?? (await service.getUpdateInfo()));
-            if (
-              options?.userInitiated &&
-              params.status === EAppUpdateStatus.verifyASC
-            )
-              return Outcome.ResumeVerify;
-            if (entry !== 'download')
-              return (
-                {
-                  downloadASC: Outcome.ResumeFetch,
-                  verifyASC: Outcome.ResumeVerify,
-                  verifyPackage: Outcome.ResumePackage,
-                } as const
-              )[entry];
-            if (
-              !options?.userInitiated ||
-              params.status === EAppUpdateStatus.notify
-            )
-              return Outcome.BeginDownload;
-            const evidence = retryEvidence(params, isJsBundle);
-            return evidence === Outcome.BeginDownload
-              ? Outcome.InvalidReceipt
-              : evidence;
+            return Outcome[
+              Machine.rules.TransferEntry({
+                ...receiptFacts(params, isJsBundle),
+                status: params.status ?? EAppUpdateStatus.notify,
+                entry,
+                manual: !!options?.userInitiated,
+              })
+            ];
           },
           onKeepRetry: () => prepareRetry(true),
           onResetRetry: () => prepareRetry(false),
@@ -1070,12 +1070,13 @@ const useDownloadPackageImpl = () => {
               bundle?.diffSha256,
               bundle?.diffSignature,
             );
-            const allowDiff = Boolean(
-              isJsBundle &&
-              bundle?.diffDownloadUrl &&
-              !diffFallbackTargets.has(key),
-            );
-            return allowDiff ? Outcome.DiffEligible : Outcome.FullOnly;
+            return Outcome[
+              Machine.rules.Artifact({
+                bundle: isJsBundle,
+                advertised: !!bundle?.diffDownloadUrl,
+                disabled: diffFallbackTargets.has(key),
+              })
+            ];
           },
           async onDownloadFull() {
             const result = await download(false);
@@ -1127,7 +1128,13 @@ const useDownloadPackageImpl = () => {
                   receipt.diffSignature ?? stageInfo.jsBundle?.diffSignature,
                 ),
               );
-              if (restored.status === EAppUpdateStatus.updateIncomplete)
+              if (
+                restored.status &&
+                Machine.rules.PromptIncomplete({
+                  status: restored.status,
+                  enabled: true,
+                })
+              )
                 appEventBus.emit(
                   EAppEventBusNames.ShowAppUpdateIncompleteDialog,
                   undefined,
@@ -1197,12 +1204,12 @@ const useDownloadPackageImpl = () => {
               else if (error.step !== 'install')
                 log.endVerifyPackage(false, reason);
             }
-            let recorded: boolean;
-            if (step === 'downloadASC')
-              recorded = await service.downloadASCFailed(error, attemptId);
-            else if (step === 'verifyASC')
-              recorded = await service.verifyASCFailed(error, attemptId);
-            else recorded = await service.verifyPackageFailed(error, attemptId);
+            const recorded = await Machine.act(step, {
+              downloadASC: () => service.downloadASCFailed(error, attemptId),
+              verifyASC: () => service.verifyASCFailed(error, attemptId),
+              verifyPackage: () =>
+                service.verifyPackageFailed(error, attemptId),
+            });
             return recorded ? Outcome.Recorded : Outcome.Rejected;
           },
           async onPrepareTarget() {
@@ -1222,8 +1229,10 @@ const useDownloadPackageImpl = () => {
         (error, method) => {
           log.log(`Transfer ${method} failed: ${error.code}`);
           if (
-            options?.userInitiated &&
-            error.code !== EUpdateErrorCode.cancelled
+            Machine.rules.ResumeToast({
+              manual: !!options?.userInitiated,
+              cancelled: error.code === EUpdateErrorCode.cancelled,
+            })
           )
             showUpdateError(error);
         },
@@ -1239,30 +1248,39 @@ const useDownloadPackageImpl = () => {
       );
       if (options?.userInitiated)
         showUpdateError({ code: EUpdateErrorCode.timeout, step: entry });
-      if (entry !== 'verifyASC' && !options?.userInitiated) return;
+      const next = Machine.rules.OnBlocked({
+        manual: !!options?.userInitiated,
+        verify: entry === 'verifyASC',
+      });
+      if (next === 'Ignore') return;
       const target = await readPendingSignatureTarget();
       if (!target) return;
-      const resume = () =>
-        runTransfer(options?.userInitiated ? 'download' : 'verifyASC', options);
-      if (!hasPendingNativeOperation()) {
-        claimQueuedSettlementCallbackForCurrentSlot();
-        await resume();
-        return;
-      }
-      scheduleAfterPendingNativeOperation(() => {
-        void (async () => {
-          if ((await readPendingSignatureTarget()) !== target) return;
-          await withDownloadMutex(
-            async () => {
-              if ((await readPendingSignatureTarget()) !== target)
-                return 'skipped';
-              await resume();
-              return 'executed';
-            },
-            { isDeferredRecovery: true },
-          );
-        })();
-      });
+      const resume = () => runTransfer(next, options);
+      await Machine.act(
+        Machine.rules.Defer({ pending: hasPendingNativeOperation() }),
+        {
+          Inline: async () => {
+            claimQueuedSettlementCallbackForCurrentSlot();
+            await resume();
+          },
+          Queue: async () => {
+            scheduleAfterPendingNativeOperation(() => {
+              void (async () => {
+                if ((await readPendingSignatureTarget()) !== target) return;
+                await withDownloadMutex(
+                  async () => {
+                    if ((await readPendingSignatureTarget()) !== target)
+                      return 'skipped';
+                    await resume();
+                    return 'executed';
+                  },
+                  { isDeferredRecovery: true },
+                );
+              })();
+            });
+          },
+        },
+      );
     },
     [showUpdateError, runTransfer],
   );
@@ -1305,7 +1323,7 @@ const useDownloadPackageImpl = () => {
             // The foreground owns the operation once the background grants the claim.
             if (step)
               await runTransfer(
-                step === 'downloadPackage' ? 'download' : step,
+                Machine.rules.ResumeAction({ entry: step }),
                 { onForceUpdate },
                 expected,
               );
@@ -1317,14 +1335,12 @@ const useDownloadPackageImpl = () => {
 
   const requestTransfer = useCallback(
     (status?: EAppUpdateStatus) => {
-      if (status === EAppUpdateStatus.notify) return downloadPackage();
-      if (
-        status &&
-        (status === EAppUpdateStatus.done ||
-          APP_UPDATE_FAILED_STATUSES.has(status))
-      )
-        return downloadPackage({ userInitiated: true });
-      return undefined;
+      if (!status) return undefined;
+      return Machine.act(Machine.rules.Manual({ status }), {
+        Start: () => downloadPackage(),
+        Retry: () => downloadPackage({ userInitiated: true }),
+        Ignore: () => undefined,
+      });
     },
     [downloadPackage],
   );
