@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { CommonActions, useNavigation } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
@@ -30,6 +31,7 @@ import type {
   IRedemptionRecordItem,
 } from '@onekeyhq/shared/src/referralCode/type';
 import { EModalReferFriendsRoutes } from '@onekeyhq/shared/src/routes';
+import type { IModalReferFriendsParamList } from '@onekeyhq/shared/src/routes';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import { PrizeImage } from '../prize/components/PrizeCard';
@@ -236,6 +238,32 @@ function useRecordSource<T>({
   };
 }
 
+/**
+ * A detail page shows the claim it was opened with. When the list below it
+ * finishes a refresh, hand that page the refreshed claim too.
+ */
+function useSyncOpenedPrizeClaim(claims: IPrizeClaimRecord[]) {
+  const navigation = useNavigation();
+  useEffect(() => {
+    const detail = navigation
+      .getState()
+      ?.routes.find(
+        ({ name }) => name === EModalReferFriendsRoutes.PrizeClaimDetail,
+      );
+    if (!detail) return;
+    const opened =
+      detail.params as IModalReferFriendsParamList[EModalReferFriendsRoutes.PrizeClaimDetail];
+    const record = claims.find(
+      ({ claimId }) => claimId === opened.record.claimId,
+    );
+    if (!record) return;
+    navigation.dispatch({
+      ...CommonActions.setParams({ record }),
+      source: detail.key,
+    });
+  }, [claims, navigation]);
+}
+
 function RedemptionHistoryContent() {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -295,6 +323,8 @@ function RedemptionHistoryContent() {
       },
     ),
   );
+
+  useSyncOpenedPrizeClaim(prize.items);
 
   const unifiedRecords = useMemo<IUnifiedRecord[]>(() => {
     const legacyRecords = legacy.items.map<IUnifiedRecord>((item) => ({

@@ -17,6 +17,7 @@ import {
   Toast,
   XStack,
   YStack,
+  useMedia,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
@@ -128,6 +129,7 @@ function TwapOrderDetailContent({
   canTradeAgain: boolean;
 }) {
   const intl = useIntl();
+  const { sm } = useMedia();
   const navigation = useAppNavigation();
   const routeNavigation = useNavigation();
   const isFocused = useRouteIsFocused();
@@ -861,6 +863,7 @@ function TwapOrderDetailContent({
               order={order}
               state={effectiveState}
               variant="detail"
+              compact={sm && !isEnded && !order.manualCancel}
               networkAction={<TwapOrderExplorerButton order={order} />}
             />
           </YStack>
@@ -923,7 +926,6 @@ function TwapOrderDetailContent({
                           {renderPartSubtitle(part, effectivePartStatus)}
                         </SizableText>
                       </YStack>
-                      <TwapOrderExplorerButton order={order} part={part} />
                       <Badge badgeSize="sm" badgeType={partBadge.badgeType}>
                         {intl.formatMessage({ id: partBadge.labelKey })}
                       </Badge>
