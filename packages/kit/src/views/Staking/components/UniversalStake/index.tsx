@@ -36,7 +36,6 @@ import {
   useIsKeyboardShown,
 } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
-import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import {
   ANIMATE_ONLY_HEIGHT,
   ANIMATE_ONLY_OPACITY,
@@ -44,9 +43,7 @@ import {
 } from '@onekeyhq/components/src/utils/animationConstants';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
-import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { EarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad';
-import { useAmountKeypadRaise } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import {
   PercentageStageOnKeyboard,
   calcPercentBalance,
@@ -2350,12 +2347,6 @@ export function UniversalStake({
     },
     [balance, decimals, onUserChangeAmountValue, onMax],
   );
-
-  // Bumped to shake the amount when the keypad refuses a key
-  const [amountRejectTick, setAmountRejectTick] = useState(0);
-  const handleAmountReject = useCallback(() => {
-    setAmountRejectTick((tick) => tick + 1);
-  }, []);
 
   const currentValue = useMemo<string | undefined>(() => {
     if (Number(amountValue) > 0 && Number(tokenInfo?.price) > 0) {
@@ -5516,17 +5507,18 @@ export function UniversalStake({
   // On native the modal's form types its amount on the in-app keypad instead
   // of the system keyboard; a form whose button stands inline keeps the
   // system keyboard. The keypad comes up over the steps and the button only
-  // while the amount is being typed (OK-70031)
-  const editor = useAmountEditor(typedAmountValue ?? '');
+  // while the amount is being typed (OK-70031). 100% is Max
   const isInAppKeypad = platformEnv.isNative && !isActionInline;
-  const {
-    keypadRaised,
-    onKeypadFocusChange,
-    markAmountTouch,
-    onFormTouchStart,
-  } = useAmountKeypadRaise({
-    blurAmount: editor.blur,
-    isLocked: amountInputDisabled,
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad,
+    testIDPrefix: 'earn-amount',
+    value: typedAmountValue ?? '',
+    onChange: onUserChangeAmountValue,
+    maxDecimals: decimals ?? 6,
+    balance,
+    onSelectStage: onSelectPercentageStage,
+    tokenSymbol,
+    disabled: amountInputDisabled,
   });
   const showsWaysRow = canUseWays && ways.visible;
   const confirmText = waysButton?.label ?? effectiveOnConfirmText;
@@ -6199,7 +6191,6 @@ export function UniversalStake({
     <Stack
       position="relative"
       opacity={amountInputDisabled && !holdsAmountBoxLook ? 0.7 : 1}
-      onTouchStart={isInAppKeypad ? markAmountTouch : undefined}
     >
       <StakingAmountInput
         title={amountBoxTitle}
@@ -6245,11 +6236,7 @@ export function UniversalStake({
         bottomContent={amountBoxBottom}
         boxTestID={amountBoxTestID}
         onRefreshBalance={onRefreshBalance}
-        keypad={
-          isInAppKeypad ? { editor, maxDecimals: decimals ?? 6 } : undefined
-        }
-        inAppKeypad={isInAppKeypad}
-        onKeypadFocusChange={isInAppKeypad ? onKeypadFocusChange : undefined}
+        {...amountKeypad.inputProps}
       />
       {amountInputDisabled ? (
         <Stack position="absolute" w="100%" h="100%" zIndex={1} />
@@ -6257,33 +6244,11 @@ export function UniversalStake({
     </Stack>
   );
 
-  // 100% is Max
-  const amountKeypad = isInAppKeypad ? (
-    <EarnAmountKeypad
-      testIDPrefix="earn-amount"
-      editor={editor}
-      value={typedAmountValue ?? ''}
-      onChange={onUserChangeAmountValue}
-      maxDecimals={decimals ?? 6}
-      onReject={handleAmountReject}
-      balance={balance}
-      onSelectStage={onSelectPercentageStage}
-      tokenSymbol={tokenSymbol}
-      disabled={amountInputDisabled}
-    />
-  ) : undefined;
-
   return (
-    <StakingFormWrapper onTouchStart={onFormTouchStart}>
+    <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
       <Stack position="relative">
         <YStack gap="$2">
-          {isInAppKeypad ? (
-            <AmountRejectShake trigger={amountRejectTick}>
-              {amountBox}
-            </AmountRejectShake>
-          ) : (
-            amountBox
-          )}
+          {amountKeypad.renderAmountBox(amountBox)}
           {showInlineCheckAmountError ||
           showInlineBalanceError ||
           showInlinePrecisionError ? (
@@ -6683,8 +6648,8 @@ export function UniversalStake({
           progress={isShowStakeProgress && !waysButton ? stakeProgress : null}
           confirmText={confirmText}
           confirmButtonProps={confirmButtonProps}
-          keypad={amountKeypad}
-          keypadRaised={keypadRaised}
+          keypad={amountKeypad.keypad}
+          keypadRaised={amountKeypad.keypadRaised}
           keyboardStage={
             isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
               <PercentageStageOnKeyboard
