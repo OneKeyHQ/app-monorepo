@@ -181,6 +181,17 @@ export default function HardwareThemeDemoModal({
   if (stage === 'reconnecting')
     processingLabel = zh ? '正在重新连接设备' : 'Reconnecting to device';
 
+  let applyHint: string;
+  if (isRealDevice) {
+    applyHint = zh
+      ? '确认后主题将在设备上即时生效。'
+      : 'The new theme takes effect immediately after confirmation.';
+  } else {
+    applyHint = zh
+      ? '设备将重启以加载新主题。'
+      : 'Your device will restart to load the new theme.';
+  }
+
   return (
     <Page scrollEnabled safeAreaEnabled>
       <Page.Header title={zh ? '设备主题' : 'Device theme'} />
@@ -243,12 +254,13 @@ export default function HardwareThemeDemoModal({
               disabled={stage !== 'idle'}
             />
             {stage === 'error' ? (
-              <HardwareThemeDemoError errorKind={errorKind} />
+              <HardwareThemeDemoError
+                errorKind={errorKind}
+                isRealDevice={isRealDevice}
+              />
             ) : (
               <SizableText size="$bodySm" color="$textSubdued">
-                {zh
-                  ? '设备将重启以加载新主题。'
-                  : 'Your device will restart to load the new theme.'}
+                {applyHint}
               </SizableText>
             )}
           </YStack>

@@ -45,7 +45,12 @@ const mockResetDeviceTheme = jest.fn<
   [unknown]
 >();
 const mockReadBackDeviceTheme = jest.fn<
-  Promise<{ activeThemePath: string | null }>,
+  Promise<{
+    verified?: boolean;
+    activeThemePath: string | null;
+    themeId?: string | null;
+    unlocked?: boolean;
+  }>,
   [unknown]
 >();
 const mockDeviceStageUserClose = jest.fn<Promise<void>, []>(
@@ -148,6 +153,13 @@ describe('HardwareThemeDemoError', () => {
     expect(screen.getByText('Theme status unknown')).toBeTruthy();
     expect(
       screen.getByText('Reconnect your device to check which theme is active.'),
+    ).toBeTruthy();
+
+    rerender(<HardwareThemeDemoError errorKind="readback" isRealDevice />);
+    expect(
+      screen.getByText(
+        'Theme update was sent. Select Retry to read the active theme from your device without uploading again.',
+      ),
     ).toBeTruthy();
   });
 });
@@ -385,9 +397,21 @@ describe('useThemeDemoTransfer', () => {
       activeThemePath: null,
       themeId: 'orange',
     });
-    mockReadBackDeviceTheme.mockResolvedValueOnce({
-      activeThemePath: 'vol1:/theme/orange',
-    });
+    mockReadBackDeviceTheme
+      .mockResolvedValueOnce({
+        verified: false,
+        activeThemePath: null,
+      })
+      .mockResolvedValueOnce({
+        verified: true,
+        activeThemePath: 'vol1:/theme/theme.json',
+        themeId: 'green',
+      })
+      .mockResolvedValueOnce({
+        verified: true,
+        activeThemePath: 'vol1:/theme/theme.json',
+        themeId: 'orange',
+      });
 
     const { result } = renderHook(() => useThemeDemoTransfer({ device }));
 
@@ -405,9 +429,32 @@ describe('useThemeDemoTransfer', () => {
       await Promise.resolve();
     });
 
+    expect(result.current.stage).toBe('error');
+    expect(result.current.errorKind).toBe('readback');
+    expect(mockReadBackDeviceTheme).toHaveBeenCalledTimes(1);
+    expect(mockSetDeviceTheme).toHaveBeenCalledTimes(1);
+
+    // Mismatched themeId in theme.json is rejected instead of falsely confirming.
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+
+    expect(result.current.stage).toBe('error');
+    expect(result.current.errorKind).toBe('readback');
+    expect(mockReadBackDeviceTheme).toHaveBeenCalledTimes(2);
+    expect(mockSetDeviceTheme).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+
     expect(mockReadBackDeviceTheme).toHaveBeenCalledWith({
       dbDeviceId: device.id,
+      unlockOnLocked: true,
     });
+    expect(mockReadBackDeviceTheme).toHaveBeenCalledTimes(3);
     expect(mockSetDeviceTheme).toHaveBeenCalledTimes(1);
     expect(result.current.stage).toBe('success');
   });
@@ -468,6 +515,36 @@ describe('useCurrentDeviceTheme', () => {
     });
     expect(result.current.id).toBe('green');
     expect(result.current.activeThemePath).toBe('vol1:/theme/green');
+  });
+
+  it('resolves active preset from theme.json readback on mount when themePath is shared', async () => {
+    const device = {
+      ...buildRealDevice('shared-manifest-readback'),
+      deviceStateInfo: {
+        status: { unlocked: true },
+        settings: { themePath: 'vol1:/theme/theme.json' },
+      },
+    } as unknown as IDBDevice;
+    mockReadBackDeviceTheme.mockResolvedValueOnce({
+      verified: true,
+      activeThemePath: 'vol1:/theme/theme.json',
+      themeId: 'softies',
+      unlocked: true,
+    });
+
+    const { result } = renderHook(() => useCurrentDeviceTheme(device));
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockReadBackDeviceTheme).toHaveBeenCalledWith({
+      dbDeviceId: device.id,
+    });
+    expect(result.current.id).toBe('softies');
+    expect(result.current.label).toBe('Softies');
+    expect(result.current.activeThemePath).toBe('vol1:/theme/theme.json');
   });
 
   it('updates on HardwareDeviceStateUpdate and distinguishes unknown custom paths', () => {

@@ -187,14 +187,21 @@ export function useThemeDemoTransfer({
         const res =
           await backgroundApiProxy.serviceHardware.readBackDeviceTheme({
             dbDeviceId: device.id,
+            unlockOnLocked: true,
           });
         if (attempt.controller.signal.aborted || active.current !== attempt) {
+          return;
+        }
+        if (res.verified === false) {
+          attempt.errorKind = 'readback';
+          attempt.stage = 'error';
+          setState({ stage: 'error', progress: 100 });
           return;
         }
         const { verified } = confirmDeviceThemeReadback({
           device,
           activeThemePath: res.activeThemePath,
-          themeId: attempt.themeId,
+          themeId: res.themeId,
         });
         if (!verified) {
           attempt.errorKind = 'readback';
@@ -413,8 +420,10 @@ export function useThemeDemoTransfer({
 
 export default function HardwareThemeDemoError({
   errorKind,
+  isRealDevice,
 }: {
   errorKind?: 'apply' | 'readback' | null;
+  isRealDevice?: boolean;
 }) {
   const { locale } = useIntl();
   const zh = locale.startsWith('zh');
@@ -424,9 +433,15 @@ export default function HardwareThemeDemoError({
     : 'Your previous theme is unchanged. Select Retry and approve again on your device.';
   if (errorKind === 'readback') {
     title = zh ? '主题状态待确认' : 'Theme status unknown';
-    message = zh
-      ? '请重新连接设备，以确认当前使用的主题。'
-      : 'Reconnect your device to check which theme is active.';
+    if (isRealDevice) {
+      message = zh
+        ? '主题已下发。点击「重试」从设备重新读取当前主题状态，无需重新上传。'
+        : 'Theme update was sent. Select Retry to read the active theme from your device without uploading again.';
+    } else {
+      message = zh
+        ? '请重新连接设备，以确认当前使用的主题。'
+        : 'Reconnect your device to check which theme is active.';
+    }
   }
   return (
     <YStack gap="$1.5" testID="hardware-theme-transfer-error">

@@ -43,18 +43,34 @@ export type IDeviceUploadThemeParams = {
   timeoutMs?: number;
 };
 
+export type IPro2ThemeManifest = {
+  v: 1;
+  id?: string;
+  portfolioColors?: [number, number, number, number, number];
+  portfolioOtherColor?: number;
+  portfolioGradient?: boolean;
+};
+
+export type IDeviceGetThemeParams = {
+  unlockOnLocked?: boolean;
+  timeoutMs?: number;
+};
+
+export type IDeviceGetThemeResponse = {
+  active: boolean;
+  themePath: string | null;
+  themeId: string | null;
+  manifest: IPro2ThemeManifest | null;
+  manifestPresent: boolean;
+  unlocked: boolean;
+};
+
 export type IDeviceUploadThemeResponse = {
   path: string;
   themePath: string | null;
   size: number;
   entries: string[];
-  manifest?: {
-    v: 1;
-    id?: string;
-    portfolioColors?: [number, number, number, number, number];
-    portfolioOtherColor?: number;
-    portfolioGradient?: boolean;
-  };
+  manifest?: IPro2ThemeManifest;
   message?: string;
 };
 
@@ -68,6 +84,10 @@ export type IDeviceResetThemeResponse = {
 };
 
 export type ICoreApiWithTheme = CoreApi & {
+  deviceGetTheme?: (
+    connectId: string,
+    params?: CommonParams & IDeviceGetThemeParams,
+  ) => Response<IDeviceGetThemeResponse>;
   deviceUploadTheme?: (
     connectId: string,
     params: CommonParams & IDeviceUploadThemeParams,

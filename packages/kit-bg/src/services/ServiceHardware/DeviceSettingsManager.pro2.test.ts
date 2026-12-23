@@ -838,13 +838,15 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
     updatedDevice,
     sdk,
     syncImpl,
-    snapshot,
+    liveState,
+    liveStateImpl,
   }: {
     device: IDBDevice;
     updatedDevice?: IDBDevice;
     sdk: Record<string, unknown>;
     syncImpl?: () => Promise<void>;
-    snapshot?: { state?: Record<string, unknown> } | null;
+    liveState?: Record<string, unknown> | null;
+    liveStateImpl?: () => Promise<Record<string, unknown> | null>;
   }) {
     // oxlint-disable-next-line typescript/unbound-method -- Jest mock does not depend on a bound this
     const mockGetDevice = jest.mocked(localDb.getDevice);
@@ -857,13 +859,15 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
       Parameters<IWithHardwareProcessing>
     >(async (action) => action());
     const getCompatibleConnectId = jest.fn(async () => device.connectId);
-    const getDeviceManagementSnapshot = jest.fn(async () => snapshot ?? null);
+    const getDeviceState = jest.fn(
+      liveStateImpl ?? (async () => liveState ?? null),
+    );
 
     const manager = new DeviceSettingsManager({
       backgroundApi: {
         serviceHardware: {
           getCompatibleConnectId,
-          getDeviceManagementSnapshot,
+          getDeviceState,
         },
         serviceHardwareUI: {
           withHardwareProcessing,
@@ -887,7 +891,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
       manager,
       withHardwareProcessing,
       getCompatibleConnectId,
-      getDeviceManagementSnapshot,
+      getDeviceState,
       waitForSync,
     };
   }
@@ -959,27 +963,65 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
     );
   });
 
-  test('marks readbackConfirmed false when readback sync rejects and themePath is absent', async () => {
-    const device = buildDevice(EDeviceType.Neo);
+  test('retries live settings readback once when uploadResponse lacks themePath and marks unconfirmed if readback still fails', async () => {
+    const staleDevice = {
+      ...buildDevice(EDeviceType.Neo),
+      deviceStateInfo: { settings: { themePath: 'vol1:/theme/stale.json' } },
+    } as unknown as IDBDevice;
     const deviceUploadTheme = jest.fn(async () => ({
       success: true as const,
       payload: {
-        path: 'vol1:/theme/green/theme.okpkg',
+        path: 'vol1:/theme/theme.okpkg',
+        themePath: null,
         size: 512,
         entries: 1,
       },
     }));
 
-    const { manager } = buildThemeManager({
-      device,
+    const { manager: retryOkManager, getDeviceState: okRead } =
+      buildThemeManager({
+        device: staleDevice,
+        sdk: { deviceUploadTheme },
+        liveState: {
+          revision: 9,
+          settings: { themePath: 'vol1:/theme/theme.json' },
+        },
+      });
+
+    const retryResult = await retryOkManager.setDeviceTheme({
+      dbDeviceId: staleDevice.id,
+      themeParams: {
+        id: 'green',
+        portfolioColors: [
+          '#34B46A',
+          '#9DE2B7',
+          '#1E8348',
+          '#D7F5E3',
+          '#165E34',
+        ],
+      },
+    });
+    expect(deviceUploadTheme).toHaveBeenCalledTimes(1);
+    expect(okRead).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectId: 'PRO2_CONNECT_ID',
+        params: { scope: 'settings' },
+      }),
+    );
+    expect(retryResult.readbackConfirmed).toBe(true);
+    expect(retryResult.activeThemePath).toBe('vol1:/theme/theme.json');
+
+    const { manager: failReadManager } = buildThemeManager({
+      device: staleDevice,
+      updatedDevice: staleDevice,
       sdk: { deviceUploadTheme },
-      syncImpl: async () => {
+      liveStateImpl: async () => {
         throw new OneKeyLocalError('reconnect timeout');
       },
     });
 
-    const result = await manager.setDeviceTheme({
-      dbDeviceId: device.id,
+    const failedResult = await failReadManager.setDeviceTheme({
+      dbDeviceId: staleDevice.id,
       themeParams: {
         id: 'green',
         portfolioColors: [
@@ -992,9 +1034,74 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
       },
     });
 
-    expect(result.applied).toBe(true);
-    expect(result.readbackConfirmed).toBe(false);
-    expect(result.activeThemePath).toBeNull();
+    expect(failedResult.applied).toBe(true);
+    expect(failedResult.readbackConfirmed).toBe(false);
+    expect(failedResult.activeThemePath).toBeNull();
+  });
+
+  test('verifies fallback themeId via deviceGetTheme and rejects mismatched theme.json ids', async () => {
+    const device = buildDevice(EDeviceType.Pro2);
+    const deviceUploadTheme = jest.fn(async () => ({
+      success: true as const,
+      payload: {
+        path: 'vol1:/theme/theme.okpkg',
+        themePath: null,
+        size: 512,
+        entries: 1,
+        manifest: { v: 1 as const, id: 'green' },
+      },
+    }));
+    const deviceGetTheme = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: true as const,
+        payload: {
+          active: true,
+          themePath: 'vol1:/theme/theme.json',
+          themeId: 'green',
+          manifest: { v: 1, id: 'green' },
+          manifestPresent: true,
+          unlocked: true,
+        },
+      })
+      .mockResolvedValueOnce({
+        success: true as const,
+        payload: {
+          active: true,
+          themePath: 'vol1:/theme/theme.json',
+          themeId: 'orange',
+          manifest: { v: 1, id: 'orange' },
+          manifestPresent: true,
+          unlocked: true,
+        },
+      });
+
+    const { manager, getDeviceState } = buildThemeManager({
+      device,
+      sdk: { deviceUploadTheme, deviceGetTheme },
+    });
+
+    const matched = await manager.setDeviceTheme({
+      dbDeviceId: device.id,
+      themeParams: { id: 'green', portfolioGradient: true },
+    });
+    expect(deviceGetTheme).toHaveBeenCalledWith('PRO2_CONNECT_ID', {
+      unlockOnLocked: false,
+    });
+    expect(getDeviceState).not.toHaveBeenCalled();
+    expect(matched.readbackConfirmed).toBe(true);
+    expect(matched.themeId).toBe('green');
+
+    const { manager: mismatchManager } = buildThemeManager({
+      device,
+      sdk: { deviceUploadTheme, deviceGetTheme },
+    });
+    const mismatched = await mismatchManager.setDeviceTheme({
+      dbDeviceId: device.id,
+      themeParams: { id: 'green', portfolioGradient: true },
+    });
+    expect(mismatched.readbackConfirmed).toBe(false);
+    expect(mismatched.themeId).toBe('orange');
   });
 
   test('rejects unsupported devices and empty theme overrides before calling SDK', async () => {
@@ -1098,6 +1205,9 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
       device,
       updatedDevice,
       sdk: { deviceResetTheme },
+      syncImpl: async () => {
+        throw new OneKeyLocalError('sync event timeout');
+      },
     });
 
     const result = await manager.resetDeviceTheme({
@@ -1123,22 +1233,27 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
     );
   });
 
-  test('readBackDeviceTheme syncs device state without withHardwareProcessing', async () => {
+  test('readBackDeviceTheme syncs live settings state without withHardwareProcessing and detects missing themePath readback', async () => {
     const device = buildDevice(EDeviceType.Pro2);
-    const { manager, withHardwareProcessing, waitForSync } = buildThemeManager({
-      device,
-      sdk: {},
-      snapshot: {
-        state: {
+    const { manager, withHardwareProcessing, waitForSync, getDeviceState } =
+      buildThemeManager({
+        device,
+        sdk: {},
+        liveState: {
           revision: 7,
           settings: { themePath: '' },
         },
-      },
-    });
+      });
 
     const res = await manager.readBackDeviceTheme({ dbDeviceId: device.id });
 
     expect(withHardwareProcessing).not.toHaveBeenCalled();
+    expect(getDeviceState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectId: 'PRO2_CONNECT_ID',
+        params: { scope: 'settings' },
+      }),
+    );
     expect(waitForSync).toHaveBeenCalledTimes(1);
     // oxlint-disable-next-line typescript/unbound-method -- Jest mock does not depend on a bound this
     expect(localDb.updateDeviceState).toHaveBeenCalledWith(
@@ -1149,6 +1264,111 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
         source: 'settings-read',
       }),
     );
-    expect(res).toEqual({ activeThemePath: null });
+    expect(res).toEqual({ verified: true, activeThemePath: null });
+
+    const { manager: unverifiedManager } = buildThemeManager({
+      device,
+      sdk: {},
+      liveStateImpl: async () => {
+        throw new OneKeyLocalError('read failed');
+      },
+    });
+    const failedRes = await unverifiedManager.readBackDeviceTheme({
+      dbDeviceId: device.id,
+    });
+    expect(failedRes).toEqual({ verified: false, activeThemePath: null });
+
+    const deviceGetTheme = jest
+      .fn()
+      .mockResolvedValueOnce({
+        success: true as const,
+        payload: {
+          active: true,
+          themePath: 'vol1:/theme/theme.json',
+          themeId: 'softies',
+          manifest: { v: 1, id: 'softies' },
+          manifestPresent: true,
+          unlocked: true,
+        },
+      })
+      .mockResolvedValueOnce({
+        success: true as const,
+        payload: {
+          active: true,
+          themePath: 'vol1:/theme/theme.json',
+          themeId: null,
+          manifest: null,
+          manifestPresent: false,
+          unlocked: false,
+        },
+      })
+      .mockResolvedValueOnce({
+        success: true as const,
+        payload: {
+          active: true,
+          themePath: 'vol1:/theme/theme.json',
+          themeId: 'softies',
+          manifest: { v: 1, id: 'softies' },
+          manifestPresent: true,
+          unlocked: true,
+        },
+      });
+    const {
+      manager: themeIdManager,
+      withHardwareProcessing: themeIdProc,
+      getCompatibleConnectId,
+    } = buildThemeManager({
+      device,
+      sdk: { deviceGetTheme },
+    });
+
+    await expect(
+      themeIdManager.readBackDeviceTheme({ dbDeviceId: device.id }),
+    ).resolves.toEqual({
+      verified: true,
+      activeThemePath: 'vol1:/theme/theme.json',
+      themeId: 'softies',
+      unlocked: true,
+    });
+    expect(themeIdProc).not.toHaveBeenCalled();
+
+    const { manager: lockedManager } = buildThemeManager({
+      device,
+      sdk: { deviceGetTheme },
+    });
+    await expect(
+      lockedManager.readBackDeviceTheme({ dbDeviceId: device.id }),
+    ).resolves.toEqual({
+      verified: true,
+      activeThemePath: 'vol1:/theme/theme.json',
+      themeId: undefined,
+      unlocked: false,
+    });
+
+    const { manager: unlockManager, withHardwareProcessing: unlockProc } =
+      buildThemeManager({
+        device,
+        sdk: { deviceGetTheme },
+      });
+    await expect(
+      unlockManager.readBackDeviceTheme({
+        dbDeviceId: device.id,
+        unlockOnLocked: true,
+      }),
+    ).resolves.toEqual({
+      verified: true,
+      activeThemePath: 'vol1:/theme/theme.json',
+      themeId: 'softies',
+      unlocked: true,
+    });
+    expect(unlockProc).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({
+        deviceParams: { dbDevice: device },
+        debugMethodName: 'deviceSettings.readBackDeviceTheme',
+        skipPortfolioSync: true,
+      }),
+    );
+    expect(getCompatibleConnectId).toHaveBeenCalled();
   });
 });
