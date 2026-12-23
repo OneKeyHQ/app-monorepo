@@ -1,12 +1,12 @@
-import { isAvailableAsync, shareAsync } from 'expo-sharing';
+import { isAvailableAsync, shareAsync } from '@onekeyfe/react-native-sharing';
 
-import type { SharingOptions } from 'expo-sharing';
+import type { SharingOptions } from '@onekeyfe/react-native-sharing';
 
-const mock = {
+const sharing = {
   shareAsync: async (url: string, options: SharingOptions = {}) =>
     shareAsync(url, options),
   isAvailableAsync: async () => isAvailableAsync(),
 };
 
 // only native modules available, please check index.native.ts
-export default mock;
+export default sharing;
