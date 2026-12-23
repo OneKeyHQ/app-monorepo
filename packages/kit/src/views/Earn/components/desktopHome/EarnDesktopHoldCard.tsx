@@ -16,7 +16,6 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import { Currency } from '@onekeyhq/kit/src/components/Currency';
-import { EarnFormFold } from '@onekeyhq/kit/src/components/EarnFormFold';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
 import {
@@ -30,13 +29,12 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
 import { getEarnYearlyEstimate } from '../../utils/availableAssetsUtils';
-import { getListFoldTiming } from '../../utils/earnListFoldTiming';
-import { getListRowMotion } from '../../utils/earnListMotion';
 import { AprText } from '../AprText';
 import { EarnAprSuffixText } from '../EarnAprSuffixText';
 import { EarnPhoneSectionTitle } from '../EarnPhoneSectionTitle';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
+import { EarnDesktopColumnLabel } from './EarnDesktopColumnLabel';
 import { getHoldRowImageUri, getHoldRowTarget } from './earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import {
@@ -46,7 +44,7 @@ import {
   buildKeyboardPressProps,
   usePressableSurface,
 } from './earnDesktopPressable';
-import { EarnMoreToggle } from './EarnMoreToggle';
+import { EarnMoreRows } from './EarnMoreRows';
 import { renderEarnBonusMark } from './renderEarnBonusMark';
 import { useEarnDesktopSurfaces } from './useEarnDesktopSurfaces';
 
@@ -465,25 +463,6 @@ function BasicHoldRow({
 // modal opening or closing); the rows keep their render
 const HoldRow = memo(BasicHoldRow);
 
-function HeaderLabel({
-  children,
-  align = 'left',
-}: {
-  children: string;
-  align?: 'left' | 'right';
-}) {
-  return (
-    <SizableText
-      size="$bodySmMedium"
-      color="$textSubdued"
-      textAlign={align}
-      numberOfLines={1}
-    >
-      {children}
-    </SizableText>
-  );
-}
-
 // The column labels, on the page over the tiles' content. The token's
 // column has none: the symbols name themselves (D100)
 function HoldLabels() {
@@ -492,19 +471,19 @@ function HoldLabels() {
     <XStack h="$8" ai="center" gap={ROW_GAP} px={TILE_PX} mt="$3">
       <Stack {...COLUMNS.asset} />
       <Stack {...COLUMNS.network}>
-        <HeaderLabel>
+        <EarnDesktopColumnLabel>
           {intl.formatMessage({ id: ETranslations.global_network })}
-        </HeaderLabel>
+        </EarnDesktopColumnLabel>
       </Stack>
       <Stack {...COLUMNS.balance}>
-        <HeaderLabel align="right">
+        <EarnDesktopColumnLabel align="right">
           {intl.formatMessage({ id: ETranslations.global_wallet_balance })}
-        </HeaderLabel>
+        </EarnDesktopColumnLabel>
       </Stack>
       <Stack {...COLUMNS.apr}>
-        <HeaderLabel align="right">
+        <EarnDesktopColumnLabel align="right">
           {intl.formatMessage({ id: ETranslations.defi_apr_apy })}
-        </HeaderLabel>
+        </EarnDesktopColumnLabel>
       </Stack>
       <Stack w={ACTION_WIDTH} flexShrink={0} />
     </XStack>
@@ -544,7 +523,6 @@ function BasicEarnDesktopHoldCard({
 }) {
   const intl = useIntl();
   const media = useMedia();
-  const reduceMotion = useReducedMotion();
   const isWide = media.gtMd && variant !== 'phone';
   const [isExpanded, setIsExpanded] = useState(false);
   let shown = isExpanded ? rows : rows.slice(0, ROW_LIMIT);
@@ -591,7 +569,6 @@ function BasicEarnDesktopHoldCard({
     timer = setTimeout(readNext, READ_AHEAD_DELAY_MS);
     return () => clearTimeout(timer);
   }, [shownKey, warm]);
-  const moreCount = rows.length - ROW_LIMIT;
   const renderRow = (row: IEarnDesktopHoldRow) => (
     <HoldRow
       key={row.key}
@@ -639,31 +616,13 @@ function BasicEarnDesktopHoldCard({
       <YStack gap="$2" mt={isWide ? '$1' : '$3'}>
         {rows.slice(0, ROW_LIMIT).map(renderRow)}
       </YStack>
-      {/* The rest unfold under the first rows, and fade as they fold */}
-      {moreCount > 0 ? (
-        <EarnFormFold
-          shows={isExpanded}
-          {...getListFoldTiming(isExpanded, reduceMotion)}
-        >
-          <YStack gap="$2" pt="$2">
-            {rows.slice(ROW_LIMIT).map((row, index) => (
-              <YStack key={row.key} {...getListRowMotion(index, reduceMotion)}>
-                {renderRow(row)}
-              </YStack>
-            ))}
-          </YStack>
-        </EarnFormFold>
-      ) : null}
-      {moreCount > 0 ? (
-        // On the tiles' content edge, under the token icons
-        <XStack pl="$4">
-          <EarnMoreToggle
-            testID="earn-desktop-hold-more"
-            count={moreCount}
-            isExpanded={isExpanded}
-            onPress={() => setIsExpanded((prev) => !prev)}
-          />
-        </XStack>
+      {rows.length > ROW_LIMIT ? (
+        <EarnMoreRows
+          testID="earn-desktop-hold-more"
+          rows={rows.slice(ROW_LIMIT).map(renderRow)}
+          isExpanded={isExpanded}
+          onToggle={() => setIsExpanded((prev) => !prev)}
+        />
       ) : (
         // The room the "N more" line leaves under its text, so the next
         // section starts as far below a short list

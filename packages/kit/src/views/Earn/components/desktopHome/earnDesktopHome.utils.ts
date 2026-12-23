@@ -498,6 +498,22 @@ export const toLoanPositionNetApy = ({
 }) => (netValue > 0 ? (annualNet / netValue) * 100 : undefined);
 
 /**
+ * A loan position's Net APY as its card on My portfolio and its row in Your
+ * loans write it: worked out as the Loans window and the market page do, or
+ * the server's own where the position is worth nothing. None for a dash
+ */
+export function formatLoanPositionNetApy(
+  reserves?: IBorrowReserveItem,
+): string | undefined {
+  const netApy = toLoanPositionNetApy(summarizeLoanPositionYield(reserves));
+  if (netApy !== undefined) {
+    return `${new BigNumber(netApy).toFixed(2)}%`;
+  }
+  const serverNetApy = reserves?.overview?.netApy?.text?.trim();
+  return serverNetApy && /\d/.test(serverNetApy) ? serverNetApy : undefined;
+}
+
+/**
  * A market position's health factor as the server reads it, the Borrow
  * page's: its risk detail (color and status), its figure, and the figure as
  * a number to order by

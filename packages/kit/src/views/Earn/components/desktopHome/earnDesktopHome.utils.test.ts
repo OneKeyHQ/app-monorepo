@@ -28,6 +28,7 @@ import {
   dropWrappedTwins,
   filterEarnHomeListRows,
   findPositionDeposit,
+  formatLoanPositionNetApy,
   formatSharePercent,
   getAssetSortApr,
   getEarnHomeListCategories,
@@ -812,6 +813,50 @@ describe("a position's collateral", () => {
         asset({ usageAsCollateral: false, canBeCollateral: true }),
       ),
     ).toBe(false);
+  });
+});
+
+describe("a loan position's Net APY", () => {
+  const position = (
+    supplied: [fiatValue: string, apy: string][],
+    borrowed: [fiatValue: string, apy: string][],
+    serverNetApy?: string,
+  ) =>
+    ({
+      overview: serverNetApy ? { netApy: { text: serverNetApy } } : undefined,
+      supplied: {
+        assets: supplied.map(([fiatValue, apy]) => ({
+          suppliedAmount: { fiatValue },
+          apyDetail: { apy },
+        })),
+      },
+      borrowed: {
+        assets: borrowed.map(([fiatValue, apy]) => ({
+          borrowedAmount: { fiatValue },
+          apyDetail: { apy },
+        })),
+      },
+    }) as unknown as IBorrowReserveItem;
+
+  it("nets every supply's interest against every loan's, over what the position is worth", () => {
+    // 1,000 at 3% less 400 at 5%, over the 600 it is worth
+    expect(
+      formatLoanPositionNetApy(position([['1000', '3']], [['400', '5']])),
+    ).toBe('1.67%');
+    // 1,000 at 1% less 400 at 6.5%
+    expect(
+      formatLoanPositionNetApy(position([['1000', '1']], [['400', '6.5']])),
+    ).toBe('-2.67%');
+  });
+
+  it("takes the server's figure where the position is worth nothing, and none for a dash", () => {
+    expect(
+      formatLoanPositionNetApy(position([], [['400', '5']], '-3.10%')),
+    ).toBe('-3.10%');
+    expect(
+      formatLoanPositionNetApy(position([], [['400', '5']], '-')),
+    ).toBeUndefined();
+    expect(formatLoanPositionNetApy(undefined)).toBeUndefined();
   });
 });
 
