@@ -27211,6 +27211,7 @@
     "packages/kit/src/views/Perp/hooks/useAggressiveLimitPriceWarning.ts": 24317,
     "packages/kit/src/views/Perp/hooks/useCoinOrderBookTop.ts": 371,
     "packages/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback.ts": 6421,
+    "packages/kit/src/views/Perp/hooks/useFocusFrozenValue.ts": 22434,
     "packages/kit/src/views/Perp/hooks/useFundingCountdown.ts": 2431,
     "packages/kit/src/views/Perp/hooks/useLiquidationPrice.ts": 12388,
     "packages/kit/src/views/Perp/hooks/useOrderConfirm.ts": 6390,
