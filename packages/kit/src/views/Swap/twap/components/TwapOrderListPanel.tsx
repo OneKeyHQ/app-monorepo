@@ -176,7 +176,7 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
   historyOrders: ISwapTwapLocalOrder[];
   loading: boolean;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
-  onOrderPress: (order: ISwapTwapLocalOrder) => void;
+  onOrderPress: (order: ISwapTwapLocalOrder, onViewHistory: () => void) => void;
 }) {
   const intl = useIntl();
   const [activeTab, setActiveTab] = useState<ITwapOrderPanelTab>('open');
@@ -224,7 +224,9 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
             orders={orders}
             loading={loading}
             warningsByOrderId={warningsByOrderId}
-            onOrderPress={onOrderPress}
+            onOrderPress={(order) =>
+              onOrderPress(order, () => setActiveTab('history'))
+            }
           />
         </ScrollView>
       ) : (

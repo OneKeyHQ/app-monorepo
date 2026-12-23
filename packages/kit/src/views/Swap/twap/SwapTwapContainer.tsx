@@ -169,6 +169,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const [rateChartOpen, setRateChartOpen] = useState(false);
+  const mobileHistoryRef = useRef<() => void>(null);
   const [desktopTab, setDesktopTab] = useState<ISwapRatePanelTab>('rate');
 
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
@@ -279,6 +280,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           analyticsSource: platformEnv.isNative ? 'native' : 'desktop',
           storeName,
           onTradeAgain: handleApplyTradeAgain,
+          onViewHistory: () => {
+            setDesktopTab('history');
+            mobileHistoryRef.current?.();
+          },
         },
       });
     },
@@ -651,6 +656,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         {platformEnv.isNative && (pane || !hasPositiveAmount) ? (
           <YStack pt="$2">
             <SwapProTabListContainer
+              orderHistoryRef={mobileHistoryRef}
               onTokenPress={pane ? handlePositionPress : onTokenPress}
               supportNetworksList={supportNetworksList}
               supportNetworksReady={supportNetworksReady}
