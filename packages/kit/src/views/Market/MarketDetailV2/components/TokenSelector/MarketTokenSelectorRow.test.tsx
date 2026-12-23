@@ -22,12 +22,18 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Badge: Object.assign(StackComponent, { Text: StackComponent }),
     Button: ({
+      children,
       testID,
       onPress,
     }: {
+      children?: ReactNode;
       testID?: string;
       onPress?: () => void;
-    }) => <button type="button" data-testid={testID} onClick={onPress} />,
+    }) => (
+      <button type="button" data-testid={testID} onClick={onPress}>
+        {children}
+      </button>
+    ),
     Icon: ({
       name,
       accessibilityLabel,
