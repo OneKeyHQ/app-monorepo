@@ -36,10 +36,11 @@ function toFiniteNumber(value?: string | number) {
 }
 
 // Keep live quote mirroring in a leaf so price ticks do not render the page.
-export function useSyncMarketCurrentTokenLiveData() {
+export function useSyncMarketCurrentTokenLiveData(enabled = true) {
   const { tokenDetail, networkId } = useTokenDetail();
 
   useEffect(() => {
+    if (!enabled) return;
     if (!tokenDetail || tokenDetail.address === undefined || !networkId) {
       setCurrentTokenLiveData(undefined);
       return;
@@ -62,7 +63,7 @@ export function useSyncMarketCurrentTokenLiveData() {
           ? { buy: buy ?? 0, sell: sell ?? 0 }
           : undefined,
     });
-  }, [tokenDetail, networkId]);
+  }, [enabled, tokenDetail, networkId]);
 
   useEffect(
     () => () => {
