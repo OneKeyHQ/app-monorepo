@@ -3674,6 +3674,22 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@dagrejs/dagre@npm:3.1.5":
+  version: 3.1.5
+  resolution: "@dagrejs/dagre@npm:3.1.5"
+  dependencies:
+    "@dagrejs/graphlib": "npm:4.1.0"
+  checksum: 10/a4e4d4675ee3ae65415ff056ccba9c7603aa55af3d36ac01e3a4dd39cdc81b70a524815d0f6aea78f2ecfd00ee791e2a9fdf3ae56a4b2606f5ac3812135edea4
+  languageName: node
+  linkType: hard
+
+"@dagrejs/graphlib@npm:4.1.0":
+  version: 4.1.0
+  resolution: "@dagrejs/graphlib@npm:4.1.0"
+  checksum: 10/e0ab7c82806fc078ba49dde54a87e2f565e392555f452ceeff49f846af9bb16d811f57cbd66c38879551b28edf2a9296dd44a3b786e5d2d889958edd0ccc0861
+  languageName: node
+  linkType: hard
+
 "@develar/schema-utils@npm:~2.6.5":
   version: 2.6.5
   resolution: "@develar/schema-utils@npm:2.6.5"
@@ -10606,6 +10622,7 @@ __metadata:
     "@benfen/bfc.js": "npm:0.2.7"
     "@cityofzion/neon-core": "npm:^5.7.0"
     "@cowprotocol/contracts": "npm:^1.7.0"
+    "@dagrejs/dagre": "npm:3.1.5"
     "@emurgo/cardano-message-signing-nodejs": "npm:^1.0.1"
     "@emurgo/cardano-serialization-lib-nodejs": "npm:13.2.0"
     "@expo/plist": "npm:^0.3.0"

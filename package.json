@@ -326,6 +326,7 @@
     "@babel/plugin-transform-optional-chaining": "^7.25.9",
     "@babel/preset-env": "7.28.6",
     "@babel/preset-typescript": "^7.27.1",
+    "@dagrejs/dagre": "3.1.5",
     "@emurgo/cardano-message-signing-nodejs": "^1.0.1",
     "@emurgo/cardano-serialization-lib-nodejs": "13.2.0",
     "@expo/webpack-config": "~19.0.1",

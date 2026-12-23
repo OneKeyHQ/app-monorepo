@@ -29,9 +29,12 @@ until a released dev dependency supports target selection. For offline work,
 set `TLA_DECISIONS_CLI` to a prebuilt lib/cli.js and `TLA2TOOLS_JAR` to
 the pinned v1.7.4 jar. No SDK upgrade or native build is needed.
 
-Start with the graph. Select a state and follow a branch in 推演. Try
-different results and interruptions. Use the action view for the allowed
-results and recovery operation. The command matrix distinguishes explicit
+The graph uses green 状态 labels for states and purple lightning bolts for
+actions. A looping arrow means the action commits the same state. Select a
+bolt to inspect every trigger on that connection. Open 流转规则 to see the
+evaluated decision, allowed action results and recovery behavior. Select
+a result to follow it in the committed state. Use 推演 to explore a reachable
+history with interruptions. The command matrix distinguishes explicit
 waits from undeclared inputs. An amber cell means the model waits by
 default. Check whether a caller can actually send the command and what
 product behavior is intended. Do not turn all amber cells into explicit
@@ -60,7 +63,7 @@ A numeric generated ordinal must never enter storage or an IPC payload.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/b993bce7cd0ad651f42c0458d47818bfe3c9c8c7/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/722183a00aace4fd16fb81ee8d8a37163dbc918b/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.
