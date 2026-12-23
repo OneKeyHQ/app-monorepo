@@ -45,6 +45,7 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Wrapper,
     Icon: () => null,
     isLiquidGlassAvailable: () => true,
+    useOnRouterChange: jest.fn(),
     useSafeAreaInsets: () => ({ top: 0 }),
   };
 });

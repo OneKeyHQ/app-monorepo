@@ -368,11 +368,58 @@ describe('marketDetailNavigation', () => {
     it('does not pop a detail in another stack', () => {
       getRootStateMock.mockReturnValue({
         ...marketStack,
-        routes: [{ key: 'list', name: 'TabHome' }, marketStack.routes[1]],
+        routes: [{ key: 'list', name: 'TabSwap' }, marketStack.routes[1]],
       });
       void dismissDiscoveryMarketDetailForTrade();
       expect(dispatchMock).not.toHaveBeenCalled();
     });
+
+    it.each([
+      [ETabRoutes.Home, 'TabHome'],
+      [ETabRoutes.Discovery, 'TabDiscovery'],
+    ])(
+      'pops a detail that search opened on the %s tab',
+      (tabName, homePage) => {
+        getRootStateMock.mockReturnValue({
+          index: 0,
+          routes: [
+            {
+              name: 'main',
+              state: {
+                key: 'tabs',
+                index: 0,
+                routes: [
+                  {
+                    key: 'shown-tab',
+                    name: tabName,
+                    state: {
+                      ...marketStack,
+                      key: 'shown-stack',
+                      routes: [
+                        { key: 'home', name: homePage },
+                        marketStack.routes[1],
+                      ],
+                    },
+                  },
+                  {
+                    key: 'market-tab',
+                    name: ETabRoutes.Market,
+                    state: marketStack,
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        void dismissDiscoveryMarketDetailForTrade('detail');
+        expect(dispatchMock).toHaveBeenCalledWith({
+          type: 'POP',
+          payload: { count: 1 },
+          source: 'detail',
+          target: 'shown-stack',
+        });
+      },
+    );
 
     it('preserves desktop and web detail navigation', () => {
       platformEnv.isNative = false;
@@ -862,7 +909,7 @@ describe('marketDetailNavigation', () => {
           name: 'main',
           state: {
             key: 'tabs',
-            index: 1,
+            index: 0,
             routes: [
               {
                 key: 'market-tab',
@@ -1750,16 +1797,19 @@ describe('marketDetailNavigation', () => {
     ).toEqual({ type: 'reset' });
   });
 
-  it('keeps search-entry native back switching to Market', () => {
-    expect(
-      resolveMarketDetailBackAction({
-        isNative: true,
-        from: EEnterWay.Search,
-        routes: [{ name: 'TabMarket' }, { name: 'MarketDetailV2' }],
-        index: 1,
-      }),
-    ).toEqual({ type: 'popAndSwitchMarket' });
-  });
+  it.each(['TabHome', 'TabDiscovery', 'TabMarket'])(
+    'returns from a native search entry to %s below it',
+    (homePage) => {
+      expect(
+        resolveMarketDetailBackAction({
+          isNative: true,
+          from: EEnterWay.Search,
+          routes: [{ name: homePage }, { name: 'MarketDetailV2' }],
+          index: 1,
+        }),
+      ).toEqual({ type: 'pop' });
+    },
+  );
 
   it('resets native search empty history onto the Market tab', () => {
     expect(
