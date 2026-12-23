@@ -1,8 +1,15 @@
 /** @jest-environment jsdom */
 
+import { act } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -33,6 +40,8 @@ const mockHelpCenterSearch = jest.fn<
   Promise<{ items: IUniversalSearchResultItem[] }>,
   []
 >(async () => ({ items: [] }));
+const mockLookUp = jest.fn<Promise<unknown>, [unknown]>();
+const mockToastError = jest.fn<void, [unknown]>();
 const mockFetchAssetDetail = jest.fn<
   Promise<unknown>,
   [{ assetId: string; autoHandleError: boolean }]
@@ -96,6 +105,7 @@ jest.mock('@onekeyhq/components', () => {
     Skeleton: () => null,
     Icon: () => null,
     Spinner: () => <div data-testid="spinner" />,
+    Toast: { error: (props: unknown) => mockToastError(props) },
     Button: ({
       children,
       onPress,
@@ -181,6 +191,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   default: {
     serviceUniversalSearch: {
       universalSearch: () => mockSearch(),
+      searchUrlAccount: (params: unknown) => mockLookUp(params),
       universalSearchOfHelpCenter: () => mockHelpCenterSearch(),
       universalSearchRecommend: async () => ({}),
     },
@@ -296,6 +307,18 @@ jest.mock('../components/UniversalSearchTokenCard', () => ({
   }: {
     item: IUniversalSearchV2MarketToken;
   }) => <span data-testid="token-card">{item.payload.network}</span>,
+}));
+jest.mock('../components/UniversalSearchAddressLookup', () => ({
+  UniversalSearchAddressLookup: (props: {
+    address: string;
+    isLookingUp: boolean;
+    onLookUp: () => void;
+  }) => (
+    <button type="button" disabled={props.isLookingUp} onClick={props.onLookUp}>
+      {`look up ${props.address}`}
+    </button>
+  ),
+  UniversalSearchNotSearchedLine: () => <p>may be a private key</p>,
 }));
 jest.mock('../components/UniversalSearchMarketResults', () => ({
   useUniversalSearchSelectorTokens: (items: IUniversalSearchV2MarketToken[]) =>
@@ -1105,6 +1128,141 @@ describe.each([
   it('shows no card in a DApp-only search', async () => {
     mockResults = {};
     await searchFor(address, { filterTypes: [EUniversalSearchType.Dapp] });
+    expect(getResultOrder()).toEqual([]);
+  });
+});
+
+describe('look up by address', () => {
+  // secp256k1 private key 1: public, and the shape of an Aptos address.
+  const HEX = `0x${'0'.repeat(63)}1`;
+  const found = {
+    type: EUniversalSearchType.Address,
+    payload: { name: 'Found' },
+  } as unknown as IUniversalSearchAddress;
+  const row = () =>
+    screen.queryByRole<HTMLButtonElement>('button', { name: /^look up / });
+  const press = async () => {
+    await searchFor(HEX);
+    fireEvent.click(row()!);
+  };
+  beforeEach(() => {
+    mockLookUp.mockReset();
+    mockToastError.mockReset();
+  });
+
+  it.each([HEX, HEX.slice(2), ` 0X${'A'.repeat(64)} `])(
+    'offers the row for %s and sends nothing before a press',
+    async (text) => {
+      await searchFor(text);
+      expect(row()?.textContent).toBe(`look up ${text.trim()}`);
+      expect(mockLookUp).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([`${HEX} note`, `key=${HEX}`, HEX.slice(0, -1)])(
+    'offers no row for %s',
+    async (text) => {
+      await searchFor(text);
+      expect(row()).toBeNull();
+      expect(screen.queryByText(ETranslations.global_no_results)).toBeTruthy();
+    },
+  );
+
+  it('offers no row when an account on the device has the address', async () => {
+    mockResults = { [EUniversalSearchType.Address]: { items: [found] } };
+    await searchFor(HEX);
+    expect(getResultOrder()).toEqual(['Found']);
+    expect(row()).toBeNull();
+  });
+
+  it('shows what the check of a press finds', async () => {
+    mockLookUp.mockResolvedValue({ items: [found] });
+    await press();
+    await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
+    expect(mockLookUp.mock.calls).toEqual([
+      [{ input: HEX, networkId: undefined, isHex64AddressLookup: true }],
+    ]);
+    expect(mockUniversalSearchQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the line about a private key above the accounts of a press, and only there', async () => {
+    const line = () => screen.queryByText('may be a private key');
+    mockLookUp.mockResolvedValue({ items: [found] });
+    await press();
+    await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
+    expect(
+      line()?.compareDocumentPosition(screen.getByTestId('result-row')),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // The rows of a search for other text come without the line.
+    mockResults = { [EUniversalSearchType.Address]: { items: [found] } };
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), {
+      target: { value: `${HEX.slice(0, -1)}2` },
+    });
+    await waitFor(() =>
+      expect(mockUniversalSearchQuery).toHaveBeenCalledTimes(2),
+    );
+    expect(getResultOrder()).toEqual(['Found']);
+    expect(line()).toBeNull();
+  });
+
+  it('prints nothing with the text while it is typed and after a press', async () => {
+    const written: unknown[][] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
+      (method) =>
+        jest.spyOn(console, method).mockImplementation((...args) => {
+          written.push(args);
+        }),
+    );
+    mockLookUp.mockResolvedValue({ items: [found] });
+    await press();
+    await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
+    spies.forEach((spy) => spy.mockRestore());
+    expect(written.flat().map(String).join('\n')).not.toContain(HEX.slice(2));
+  });
+
+  it('shows the empty state when a press finds nothing', async () => {
+    mockLookUp.mockResolvedValue({ items: [] });
+    await press();
+    await screen.findByText(ETranslations.global_no_results);
+    expect(row()).toBeNull();
+  });
+
+  it('shows one error and the row again when the check fails', async () => {
+    // An error the shared layer would show a toast of its own for.
+    const error = Object.assign(new Error('chunk'), { autoToast: true });
+    mockLookUp.mockRejectedValue(error);
+    await press();
+    expect(row()?.disabled).toBe(true);
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
+    // The check runs on the device: the toast names no network request.
+    expect(mockToastError).toHaveBeenCalledWith({
+      title: ETranslations.token_selector_search_failed__title,
+    });
+    expect(row()?.disabled).toBe(false);
+    expect(error.autoToast).toBe(false);
+  });
+
+  it('shows no error for a check that fails after the search is closed', async () => {
+    let fail = (_: Error) => {};
+    mockLookUp.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    await press();
+    cleanup();
+    await act(async () => fail(new Error('chunk')));
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
+
+  it('drops a late answer and starts changed text without a lookup', async () => {
+    let answer = (_: unknown) => {};
+    mockLookUp.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await press();
+    const changed = `${HEX.slice(0, -1)}2`;
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), {
+      target: { value: changed },
+    });
+    await waitFor(() => expect(row()?.disabled).toBe(false));
+    await act(async () => answer({ items: [found] }));
+    expect(row()?.textContent).toBe(`look up ${changed}`);
     expect(getResultOrder()).toEqual([]);
   });
 });
