@@ -1059,6 +1059,14 @@ describe.each([
     expect(screen.queryByText('show more tokens')).toBeNull();
   });
 
+  it('leaves the tokens out when every match is a blank record', async () => {
+    mockResults[EUniversalSearchType.V2MarketToken] = {
+      items: [tokenOn('evm--1', '--', ''), tokenOn('evm--56', '--', '')],
+    };
+    await searchFor(address);
+    expect(getResultOrder()).toEqual(['Wallet result']);
+  });
+
   it('keeps the usual order and rows for a name search', async () => {
     await searchFor('PEPE');
     expect(getResultOrder()).toEqual(['Wallet result', 'tokens']);

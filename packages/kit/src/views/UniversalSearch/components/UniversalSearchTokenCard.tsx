@@ -17,6 +17,7 @@ import {
   TOKEN_SELECTOR_TABLE_PADDING,
 } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/constants';
 import { SelectorAmountCell } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/selectorTable';
+import { parseMarketStockNumber } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   formatTokenSymbolForDisplay,
@@ -34,12 +35,6 @@ const FIGURE_LABEL_MAX_WIDTH = 96;
 // The symbol's line height. Figures are centred in it, whatever their own (a
 // price with a subscript is shorter), so the second lines align.
 const TITLE_LINE_HEIGHT = 24;
-
-// The feed sends '-', an empty string or nothing where it has no figure.
-function parseFigure(value?: string) {
-  const figure = value ? Number(value) : NaN;
-  return Number.isFinite(figure) ? figure : undefined;
-}
 
 /**
  * The token a searched contract address belongs to, with its key figures and
@@ -60,9 +55,9 @@ export function UniversalSearchTokenCard({
   const { payload } = item;
   const symbol = formatTokenSymbolForDisplay(payload.symbol);
   const name = payload.name?.trim();
-  const price = parseFigure(payload.price);
-  const priceChange = parseFigure(payload.priceChange24hPercent);
-  const liquidity = parseFigure(payload.liquidity);
+  const price = parseMarketStockNumber(payload.price);
+  const priceChange = parseMarketStockNumber(payload.priceChange24hPercent);
+  const liquidity = parseMarketStockNumber(payload.liquidity);
   const { changeColor, showPlusMinusSigns } = getTokenPriceChangeStyle({
     priceChange: priceChange ?? 0,
   });
@@ -72,7 +67,7 @@ export function UniversalSearchTokenCard({
     {
       key: 'marketCap',
       label: intl.formatMessage({ id: ETranslations.global_market_cap }),
-      value: parseFigure(payload.marketCap),
+      value: parseMarketStockNumber(payload.marketCap),
     },
     {
       key: 'liquidity',
@@ -85,7 +80,9 @@ export function UniversalSearchTokenCard({
         { id: ETranslations.market_volume_in_range },
         { range: '24h' },
       ),
-      value: parseFigure(payload.volume24h) ?? parseFigure(payload.volume_24h),
+      value:
+        parseMarketStockNumber(payload.volume24h) ??
+        parseMarketStockNumber(payload.volume_24h),
     },
   ];
 

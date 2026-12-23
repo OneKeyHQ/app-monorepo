@@ -119,7 +119,10 @@ import {
   useUniversalSearchSelectorTokens,
 } from '../components/UniversalSearchMarketResults';
 import { UniversalSearchTokenCard } from '../components/UniversalSearchTokenCard';
-import { findContractAddressToken } from '../contractAddressToken';
+import {
+  findContractAddressToken,
+  matchContractAddress,
+} from '../contractAddressToken';
 import { isCustomerSupportSearchQuery } from '../customerSupportSearch';
 import { useSettingsSearch } from '../hooks/useSettingsSearch';
 import { useUniversalSearchMarketPress } from '../hooks/useUniversalSearchMarketPress';
@@ -462,14 +465,19 @@ export function UniversalSearch({
     [searchValue, tokenSectionItems],
   );
   const cardToken = useMobileListOwner ? addressToken : undefined;
+  // Holds without a token to lead with too, when every match is a blank record.
+  const isAddressMatched = useMemo(
+    () => matchContractAddress(tokenSectionItems, searchValue).length > 0,
+    [searchValue, tokenSectionItems],
+  );
   // The rows leave out the card's token, and the records without a symbol the
   // search adds for other chains it has no token data on.
   const isListedInAll = useCallback(
     (item: IUniversalSearchResultItem) =>
-      !addressToken ||
+      !isAddressMatched ||
       item.type !== EUniversalSearchType.V2MarketToken ||
       (item !== cardToken && Boolean(item.payload.symbol?.trim())),
-    [addressToken, cardToken],
+    [cardToken, isAddressMatched],
   );
   const allTabTokens = useMemo(() => {
     const listed = selectorTokens.entries.filter(({ raw }) =>
@@ -1120,17 +1128,22 @@ export function UniversalSearch({
 
   const filterSections = useMemo(() => {
     if (isInAllTab) {
-      const sectionsWithSliceData = displaySections.map((i) => {
-        if (addressToken && isMarketSection(i.tabIndex)) {
+      const sectionsWithSliceData = displaySections.flatMap((i) => {
+        if (isAddressMatched && isMarketSection(i.tabIndex)) {
           // Previewed after filtering, so rows left out take no slot.
           const rows = i.data.filter(isListedInAll);
-          return {
-            ...i,
-            data: rows.slice(0, MARKET_PREVIEW_LIMIT),
-            showMore: rows.length > MARKET_PREVIEW_LIMIT,
-          };
+          if (!rows.length && !cardToken) {
+            return [];
+          }
+          return [
+            {
+              ...i,
+              data: rows.slice(0, MARKET_PREVIEW_LIMIT),
+              showMore: rows.length > MARKET_PREVIEW_LIMIT,
+            },
+          ];
         }
-        return { ...i, data: i.sliceData ?? i.data };
+        return [{ ...i, data: i.sliceData ?? i.data }];
       });
 
       // When focused in Market tab, prioritize Stocks, then Tokens, then Perps.
@@ -1157,8 +1170,10 @@ export function UniversalSearch({
   }, [
     activeTab,
     addressToken,
+    cardToken,
     customerSupportSection,
     displaySections,
+    isAddressMatched,
     isFocusInMarketTab,
     isInAllTab,
     isListedInAll,
