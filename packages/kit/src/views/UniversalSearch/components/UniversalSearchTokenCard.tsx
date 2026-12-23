@@ -12,6 +12,10 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { TokenTagsPopover } from '@onekeyhq/kit/src/views/Market/components/TokenTagsPopover';
+import {
+  TOKEN_SELECTOR_COLUMN_PADDING,
+  TOKEN_SELECTOR_TABLE_PADDING,
+} from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/constants';
 import { SelectorAmountCell } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/selectorTable';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
@@ -23,6 +27,13 @@ import type { IUniversalSearchV2MarketToken } from '@onekeyhq/shared/types/searc
 import { UniversalSearchTestIDs } from '../testIDs';
 
 import { formatContractAddress } from './SearchResultItems/utils/contractAddress';
+
+// Long labels give way to the token's name, as in the table below the card.
+const FIGURE_LABEL_MAX_WIDTH = 96;
+
+// The symbol's line height. Figures are centred in it, whatever their own (a
+// price with a subscript is shorter), so the second lines align.
+const TITLE_LINE_HEIGHT = 24;
 
 // The feed sends '-', an empty string or nothing where it has no figure.
 function parseFigure(value?: string) {
@@ -93,12 +104,13 @@ export function UniversalSearchTokenCard({
   return (
     <YStack
       testID={UniversalSearchTestIDs.tokenCard}
-      mx="$5"
-      mt="$1"
-      mb="$2"
-      p="$4"
+      // Lands the content on the page gutter, with the logo and the text on
+      // the same lines as the wallet and dApp rows below.
+      mx={TOKEN_SELECTOR_TABLE_PADDING}
+      mb={tableLayout ? '$2' : undefined}
+      px={TOKEN_SELECTOR_COLUMN_PADDING}
+      py="$2"
       gap="$4"
-      bg="$bgSubdued"
       borderRadius="$3"
       borderCurve="continuous"
       cursor="default"
@@ -137,32 +149,53 @@ export function UniversalSearchTokenCard({
                 {name}
               </SizableText>
             ) : null}
-            <SizableText size="$bodySm" color="$textDisabled" flexShrink={0}>
+            <SizableText size="$bodySm" color="$textSubdued" flexShrink={0}>
               {formatContractAddress(payload.address)}
             </SizableText>
           </XStack>
         </YStack>
+        {tableLayout ? (
+          <XStack gap="$6" mr="$3">
+            {figures.map(({ key, label, value }) => (
+              <YStack key={key} alignItems="flex-end">
+                <Stack height={TITLE_LINE_HEIGHT} justifyContent="center">
+                  <SelectorAmountCell value={value} />
+                </Stack>
+                <SizableText
+                  size="$bodySm"
+                  color="$textSubdued"
+                  numberOfLines={1}
+                  maxWidth={FIGURE_LABEL_MAX_WIDTH}
+                >
+                  {label}
+                </SizableText>
+              </YStack>
+            ))}
+          </XStack>
+        ) : null}
         <YStack alignItems="flex-end" flexShrink={0}>
-          {price === undefined ? (
-            <SizableText size="$bodyLgMedium" color="$textSubdued">
-              --
-            </SizableText>
-          ) : (
-            <NumberSizeableText
-              size="$bodyLgMedium"
-              formatter="price"
-              formatterOptions={{ currency: '$' }}
-            >
-              {payload.price}
-            </NumberSizeableText>
-          )}
+          <Stack height={TITLE_LINE_HEIGHT} justifyContent="center">
+            {price === undefined ? (
+              <SizableText size="$bodyLgMedium" color="$textSubdued">
+                --
+              </SizableText>
+            ) : (
+              <NumberSizeableText
+                size="$bodyLgMedium"
+                formatter="price"
+                formatterOptions={{ currency: '$' }}
+              >
+                {payload.price}
+              </NumberSizeableText>
+            )}
+          </Stack>
           {priceChange === undefined ? (
-            <SizableText size="$bodySmMedium" color="$textSubdued">
+            <SizableText size="$bodySm" color="$textSubdued">
               --
             </SizableText>
           ) : (
             <NumberSizeableText
-              size="$bodySmMedium"
+              size="$bodySm"
               color={changeColor}
               formatter="priceChangeCapped"
               formatterOptions={{ showPlusMinusSigns }}
@@ -173,18 +206,7 @@ export function UniversalSearchTokenCard({
         </YStack>
         {tableLayout ? <Stack ml="$3">{button}</Stack> : null}
       </XStack>
-      {tableLayout ? (
-        <XStack gap="$4">
-          {figures.map(({ key, label, value }) => (
-            <YStack key={key} flex={1} flexBasis={0} minWidth={0}>
-              <SizableText size="$bodySm" color="$textSubdued">
-                {label}
-              </SizableText>
-              <SelectorAmountCell value={value} />
-            </YStack>
-          ))}
-        </XStack>
-      ) : (
+      {tableLayout ? null : (
         <>
           <YStack gap="$2">
             {figures.map(({ key, label, value }) => (
