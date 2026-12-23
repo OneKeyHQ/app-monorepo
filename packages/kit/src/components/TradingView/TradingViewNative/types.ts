@@ -146,8 +146,6 @@ export interface ITradingViewNativeReferenceLineComponent {
       priceBadgeBackgroundColor?: string;
       /** Offset from the chart's left edge; numbers are pixels. */
       offset: number | { type: 'chartWidthPercentage'; value: number };
-      /** Pixels at the chart's left edge that are covered, e.g. by a rail. */
-      inset?: number;
       /**
        * What `title` shrinks to in a label too narrow for it, longest first.
        * The first text that fits whole is shown and no label where none
@@ -464,6 +462,12 @@ export interface ITradingViewNativeProps {
   isChartSwitchDisabled?: boolean;
   onChartSwitch?: () => void;
   onDataStateChange?: (state: ITradingViewNativeDataState) => void;
+  /**
+   * Native only: once the first frame with candles is drawn, at `shownAt`.
+   * `isKeptData`: they are the ones kept from an earlier open, shown until this
+   * open's history arrives.
+   */
+  onChartShown?: (chart: { isKeptData: boolean; shownAt: number }) => void;
   onIntervalChange?: (data: ITradingViewNativeIntervalChangeData) => void;
   // Only an interval the user picks in the chart controls, never a synced,
   // restored or calendar-driven change.

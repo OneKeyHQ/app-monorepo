@@ -206,6 +206,10 @@ import { useSwapXmrPaymentCheck } from '../../hooks/useSwapXmrPaymentCheck';
 import { SwapTestIDs } from '../../testIDs';
 import SwapTwapContainer from '../../twap/SwapTwapContainer';
 import {
+  createTwapEntry,
+  createTwapVisit,
+} from '../../twap/utils/twapAnalytics';
+import {
   type ISwapReviewTokens,
   buildSwapReviewState,
   resolveSwapReviewTokenAmounts,
@@ -496,6 +500,17 @@ const SwapMainLoad = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [alerts] = useSwapAlertsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
+  // Match SwapPageContainer's visit boundary. Pushing a selector/detail
+  // above the trade or locking the app keeps the same visit.
+  const keepTwapVisit =
+    swapTypeSwitch === ESwapTabSwitchType.TWAP &&
+    (isFocused ||
+      isAppLocked ||
+      getRootRoutersLength() > initialRootRouterCountRef.current);
+  const twapVisit = useMemo(
+    () => (keepTwapVisit ? createTwapVisit() : undefined),
+    [keepTwapVisit],
+  );
   const hideOrderTypeSelect = !shouldShowSwapOrderTypeSelect({
     pageType,
     swapType: swapTypeSwitch,
@@ -2487,7 +2502,7 @@ const SwapMainLoad = ({
                 }
                 showSwapPro={platformEnv.isNative}
                 hideRightActions
-                enterFrom={swapInitParams?.swapSource}
+                enterFrom={analyticsSwapSource}
               />
             ) : undefined
           }
@@ -2525,6 +2540,14 @@ const SwapMainLoad = ({
     if (swapTypeSwitch === ESwapTabSwitchType.TWAP) {
       return (
         <SwapTwapContainer
+          visit={twapVisit}
+          visible={isFocused && !isAppLocked}
+          tradeAgain={swapInitParams?.tradeAgainFromHistory}
+          entryRequestId={
+            swapInitParams?.tradeAgainRequestId ??
+            swapInitParams?.swapTabNavigationId
+          }
+          swapSource={analyticsSwapSource}
           captureReviewInput={captureTwapReviewInput}
           pageType={pageType}
           storeName={storeName}
@@ -2554,7 +2577,7 @@ const SwapMainLoad = ({
                 }
                 showSwapPro={platformEnv.isNative}
                 hideRightActions
-                enterFrom={swapInitParams?.swapSource}
+                enterFrom={analyticsSwapSource}
               />
             ) : undefined
           }
@@ -2611,7 +2634,7 @@ const SwapMainLoad = ({
                 }
                 showSwapPro={platformEnv.isNative}
                 hideRightActions
-                enterFrom={swapInitParams?.swapSource}
+                enterFrom={analyticsSwapSource}
               />
             ) : undefined
           }
@@ -2655,6 +2678,9 @@ const SwapMainLoad = ({
     );
   }, [
     captureTwapReviewInput,
+    twapVisit,
+    isFocused,
+    isAppLocked,
     showThirdPartyNotice,
     swapTypeSwitch,
     marketStockTrade,
@@ -2692,7 +2718,9 @@ const SwapMainLoad = ({
     isWrapped,
     hideOrderTypeSelect,
     swapInitParams?.swapTabSwitchType,
-    swapInitParams?.swapSource,
+    analyticsSwapSource,
+    swapInitParams?.swapTabNavigationId,
+    swapInitParams?.tradeAgainRequestId,
     swapInitParams?.tradeAgainFromHistory,
     gtLg,
     isMarketEmbeddedSwap,
@@ -2785,7 +2813,7 @@ const SwapMainLoad = ({
         hideRightActions={showDesktopProviderPanel}
         hideStockAndProTabs={marketNonStockTrade}
         swapBridgeOnly={swapBridgeOnly}
-        enterFrom={swapInitParams?.swapSource}
+        enterFrom={analyticsSwapSource}
         singleSwapBridgeTab={singleSwapBridgeHeader}
         singleSwapBridgeTitle={singleSwapBridgeTitle}
         marketPresetSettings={
@@ -3115,6 +3143,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   const tradeAgainHandler = useMemo(
     () => ({
       storeName: providedStoreName,
+      twapEntry: createTwapEntry(),
       isAllowed: isTradeAgainAllowed,
       refreshEligibility: (params: ISwapInitParams) =>
         refreshMarketStockTradeAgainEligibility(

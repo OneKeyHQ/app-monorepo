@@ -23,10 +23,14 @@ import { getTotalSecurityDisplayInfo } from './utils/utils';
 function TokenSecurityAlert({
   showLeadingDivider = false,
   variant = 'default',
+  hidden = false,
 }: {
   showLeadingDivider?: boolean;
   // `badge`: the mobile price header. `overview`: the mobile overview links.
   variant?: 'default' | 'badge' | 'overview';
+  // Mounted without drawing: the security request starts with the page while
+  // the row this belongs to still waits for the token detail.
+  hidden?: boolean;
 }) {
   const intl = useIntl();
   const { tokenAddress, networkId, tokenDetail } = useTokenDetail();
@@ -35,6 +39,7 @@ function TokenSecurityAlert({
     useTokenSecurity({
       tokenAddress,
       networkId,
+      isDetailReady: Boolean(tokenDetail),
     });
 
   const handlePress = () => {
@@ -62,7 +67,7 @@ function TokenSecurityAlert({
   };
 
   // Always execute the status check, but don't render UI if no security data
-  if (!securityData) {
+  if (!securityData || hidden) {
     return null;
   }
 

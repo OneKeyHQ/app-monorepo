@@ -95,7 +95,8 @@ function JotaiContextRootProviderRendererCmp({
           }
           case EJotaiContextStoreNames.swapTokenSelector:
           case EJotaiContextStoreNames.marketSwap:
-          case EJotaiContextStoreNames.marketSwapReview: {
+          case EJotaiContextStoreNames.marketSwapReview:
+          case EJotaiContextStoreNames.earnSwapReview: {
             return null;
           }
           case EJotaiContextStoreNames.earn: {

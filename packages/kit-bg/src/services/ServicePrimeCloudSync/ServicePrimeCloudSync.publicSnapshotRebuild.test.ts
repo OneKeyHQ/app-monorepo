@@ -880,7 +880,7 @@ describe('ServicePrimeCloudSync reserved public snapshot rebuilding', () => {
     const { service, writePool, upload } = harness([original]);
     const publish = jest
       .spyOn(service, 'publishPublicAccountSnapshotStatus')
-      .mockResolvedValue(undefined);
+      .mockResolvedValue(true);
     const encrypt = jest.spyOn(cloudSyncItemBuilder, 'encryptSyncItem');
     await service.fillingSyncItemsMissingDataFromRawData({
       skipUploadToServer: true,

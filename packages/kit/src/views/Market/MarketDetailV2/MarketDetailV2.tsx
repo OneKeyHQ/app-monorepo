@@ -38,9 +38,12 @@ import {
   useRouteIsFocused,
 } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
+  createTokenDetailStore,
+  tokenDetailPreviewAtom,
   useTokenDetailActions,
   useTokenDetailPreviewAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { jotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore';
 import {
   EJotaiContextStoreNames,
   useMarketDetailChartDisplayModePersistAtom,
@@ -109,6 +112,7 @@ import { useMarketDetailTabBarVisibility } from './hooks/useMarketDetailTabBarVi
 import { usePendingMarketAsset } from './hooks/usePendingMarketAsset';
 import { useSyncMarketWidgetQuote } from './hooks/useSyncMarketWidgetQuote';
 import { MarketDetailResponsiveLayout } from './layouts/MarketDetailResponsiveLayout';
+import { useMarketDetailChartOpenVisit } from './utils/marketDetailChartOpenTiming';
 import { shouldReplayFullscreenNavigationAction } from './utils/marketDetailFullscreenNavigation';
 import { preloadMarketDetailV2BodyModules } from './utils/marketDetailPagePreload';
 import {
@@ -132,6 +136,20 @@ function normalizeRouteBooleanParam(
     return value === 'true';
   }
   return value ?? defaultValue;
+}
+
+// Lists and the token selector leave a preview here for the page they open.
+function getOpenerStore() {
+  return jotaiContextStore.getStore({
+    storeName: EJotaiContextStoreNames.marketWatchListV2,
+  });
+}
+
+function getOpenerPreview(tokenAddress?: string, networkId?: string) {
+  const preview = getOpenerStore()?.get(tokenDetailPreviewAtom());
+  return preview?.address === tokenAddress && preview?.networkId === networkId
+    ? preview
+    : undefined;
 }
 
 function LegacyTokenPreviewInitializer({
@@ -165,10 +183,20 @@ function LegacyTokenPreviewInitializer({
       // for the same variant. The action clears only when the identity changes.
       tokenDetailActions.current.prepareStockTokenDetail(stockTarget);
     } else if (retainedTokenTarget || preview) {
+      const openerPreview = platformEnv.isNative
+        ? getOpenerPreview(
+            retainedTokenTarget?.tokenAddress,
+            retainedTokenTarget?.networkId,
+          )
+        : undefined;
       tokenDetailActions.current.prepareTokenDetailPreview(
-        preview,
+        preview ?? openerPreview,
         retainedTokenTarget,
       );
+      if (openerPreview) {
+        // Taken once, so a later visit never starts from these old figures.
+        getOpenerStore()?.set(tokenDetailPreviewAtom(), undefined);
+      }
     } else if (!platformEnv.isNative) {
       tokenDetailActions.current.clearTokenDetail();
     }
@@ -177,8 +205,12 @@ function LegacyTokenPreviewInitializer({
   return null;
 }
 
-function MarketCurrentTokenLiveDataSync(target: IMarketWidgetQuoteTarget) {
-  useSyncMarketCurrentTokenLiveData();
+function MarketCurrentTokenLiveDataSync({
+  isPageInFront,
+  ...target
+}: IMarketWidgetQuoteTarget & { isPageInFront: boolean }) {
+  // One slot for all pages: only the page in front of the others writes it.
+  useSyncMarketCurrentTokenLiveData(!platformEnv.isNative || isPageInFront);
   useSyncMarketWidgetQuote(target);
   return null;
 }
@@ -306,6 +338,11 @@ function MarketDetail({
   const networkId = selectedTokenVariant?.networkId ?? routeNetworkId;
   const isNativeBoolean = routeIsNative;
   const disableTrade = params.disableTrade;
+  const handleChartShown = useMarketDetailChartOpenVisit({
+    isFocused: isVisitFocused,
+    networkId: routeNetworkId,
+    tokenAddress: routeTokenAddress,
+  });
   const routeMarketTokenId =
     'marketTokenId' in params ? params.marketTokenId : undefined;
   const routeMarketVariantId =
@@ -542,6 +579,8 @@ function MarketDetail({
     });
   const bodyPaddingTop =
     usesTranslucentHeader && !usesInPageHeader ? settledHeaderHeight : 0;
+  // Hidden only while the session's first header measurement settles.
+  const isBodyVisible = usesInPageHeader || isHeaderHeightSettled;
 
   useEffect(() => {
     const preload = () =>
@@ -565,6 +604,7 @@ function MarketDetail({
       {isMarketAssetResolving ? null : (
         <MarketCurrentTokenLiveDataSync
           active={shouldOwnSharedMarketDetailState}
+          isPageInFront={isRouteFocused || shouldKeepEmbeddedSwapMounted}
           marketWidgetToken={
             'marketWidgetToken' in params ? params.marketWidgetToken : undefined
           }
@@ -598,8 +638,7 @@ function MarketDetail({
 
         <Page.Body
           pt={isChartFullscreen && !platformEnv.isNative ? 0 : bodyPaddingTop}
-          // Hidden only while the session's first header measurement settles.
-          opacity={usesInPageHeader || isHeaderHeightSettled ? 1 : 0}
+          opacity={isBodyVisible ? 1 : 0}
           testID={MarketTestIDs.detailPage}
         >
           {isResolvingSwapAsset && lookupError === lookupScope ? (
@@ -642,6 +681,8 @@ function MarketDetail({
               isTradingViewNative={isTradingViewNative}
               onChartSwitch={onChartSwitch}
               onChartFullscreenChange={onChartFullscreenChange}
+              // A chart that drew while hidden reports once it can be seen.
+              onChartShown={isBodyVisible ? handleChartShown : undefined}
               isNative={isNativeBoolean}
               networkId={networkId}
               tokenAddress={tokenAddress}
@@ -735,6 +776,15 @@ function MarketDetailV2Content({
     ? networkUtils.getNetworkIdFromShortCode({ shortCode: initialNetwork }) ||
       initialNetwork
     : undefined;
+  // Native keeps every token page of a stack mounted and refreshing. Each has
+  // its own detail and request, so none can drop or replace another's.
+  const [detailStore] = useState(() =>
+    platformEnv.isNative
+      ? createTokenDetailStore(
+          getOpenerPreview(initialTokenAddress, initialNetworkId),
+        )
+      : undefined,
+  );
   const media = useMedia();
   const { setChartFullscreen: setTwoColumnChartFullscreen } =
     useMarketTwoColumn();
@@ -861,6 +911,7 @@ function MarketDetailV2Content({
       >
         <MarketWatchListProviderMirrorV2
           storeName={EJotaiContextStoreNames.marketWatchListV2}
+          detailStore={detailStore}
         >
           <StockDetailProvider
             stockId={stockId}
