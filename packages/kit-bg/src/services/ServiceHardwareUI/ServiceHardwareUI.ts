@@ -89,6 +89,7 @@ export type IWithHardwareProcessingControlParams = {
   skipCloseHardwareUiStateDialog?: boolean; // close state dialog at end
   skipDeviceCancelAtFirst?: boolean;
   skipWaitingAnimationAtFirst?: boolean;
+  skipPortfolioSync?: boolean;
 };
 
 export type IWithHardwareProcessingOptions = {
@@ -1347,6 +1348,7 @@ class ServiceHardwareUI extends ServiceBase {
     // Nested calls reuse the active OneKey operation lease. Only the lease
     // owner represents a complete interaction and may resume Portfolio sync.
     const shouldNotifyPortfolioInteraction =
+      !params.skipPortfolioSync &&
       !params.oneKeyOperationLease &&
       !isThirdPartyVendor &&
       supportsPortfolioSync;

@@ -1,8 +1,25 @@
-import { useEffect, useSyncExternalStore } from 'react';
+// cspell:words Readback readback
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { themeIds, themeOptions } from './hardwareThemeDemoPresets';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import type { IDBDevice } from '@onekeyhq/kit-bg/src/dbs/local/types';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import {
+  getDeviceActiveThemePath,
+  hasThemePathCapability,
+} from '@onekeyhq/shared/src/hardware/themeSdkTypes';
+
+import {
+  resolveThemeDemoId,
+  themeIds,
+  themeOptions,
+} from './hardwareThemeDemoPresets';
 
 import type { IThemeDemoId } from './hardwareThemeDemoPresets';
 
@@ -11,7 +28,31 @@ export type { IThemeDemoId };
 
 const storageKey = 'onekey.demo.hardware-theme.pro2-theme-demo';
 const resourceKey = `${storageKey}.device-resources`;
+const deviceThemeStoragePrefix = 'onekey.hardware-theme.device.';
 const listeners = new Set<() => void>();
+
+type IPersistedDeviceThemeRecord = {
+  id: IThemeDemoId;
+  activeThemePath: string | null;
+  custom?: boolean;
+  liveSession?: boolean;
+  pending?: {
+    id: IThemeDemoId;
+    expectedActive: boolean;
+  };
+};
+
+const memoryDeviceThemeRecords = new Map<string, IPersistedDeviceThemeRecord>();
+
+function notifyListeners() {
+  listeners.forEach((listener) => listener());
+}
+
+function getDeviceThemeKey(
+  device?: Pick<IDBDevice, 'id' | 'uuid' | 'deviceId'>,
+) {
+  return device?.uuid || device?.deviceId || device?.id || '';
+}
 
 function readDeviceTheme(): IThemeDemoId {
   try {
@@ -22,10 +63,229 @@ function readDeviceTheme(): IThemeDemoId {
   }
 }
 
+function readDeviceThemeRecord(
+  deviceKey: string,
+): IPersistedDeviceThemeRecord | undefined {
+  if (!deviceKey) {
+    return undefined;
+  }
+  const inMemory = memoryDeviceThemeRecords.get(deviceKey);
+  if (inMemory) {
+    return inMemory;
+  }
+  try {
+    const raw = globalThis.localStorage?.getItem(
+      `${deviceThemeStoragePrefix}${deviceKey}`,
+    );
+    if (!raw) {
+      return undefined;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return undefined;
+    }
+    const candidate = parsed as Partial<IPersistedDeviceThemeRecord>;
+    const resolvedId = resolveThemeDemoId(candidate.id) ?? 'default';
+    const record: IPersistedDeviceThemeRecord = {
+      id: resolvedId,
+      activeThemePath:
+        typeof candidate.activeThemePath === 'string'
+          ? candidate.activeThemePath
+          : null,
+      ...(candidate.custom ? { custom: true } : {}),
+      ...(candidate.pending &&
+      resolveThemeDemoId(candidate.pending.id) !== undefined
+        ? {
+            pending: {
+              id: resolveThemeDemoId(candidate.pending.id)!,
+              expectedActive: Boolean(candidate.pending.expectedActive),
+            },
+          }
+        : {}),
+    };
+    memoryDeviceThemeRecords.set(deviceKey, record);
+    return record;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeDeviceThemeRecord(
+  deviceKey: string,
+  record: IPersistedDeviceThemeRecord,
+  liveSession = false,
+) {
+  if (!deviceKey) {
+    return;
+  }
+  const cleanRecord: IPersistedDeviceThemeRecord = {
+    id: record.id,
+    activeThemePath: record.activeThemePath,
+    ...(record.custom ? { custom: true } : {}),
+    ...(record.pending ? { pending: record.pending } : {}),
+  };
+  memoryDeviceThemeRecords.set(
+    deviceKey,
+    liveSession ? { ...cleanRecord, liveSession: true } : cleanRecord,
+  );
+  try {
+    globalThis.localStorage?.setItem(
+      `${deviceThemeStoragePrefix}${deviceKey}`,
+      JSON.stringify(cleanRecord),
+    );
+  } catch {
+    // Native/non-DOM runtimes use memoryDeviceThemeRecords + deviceStateInfo.
+  }
+  notifyListeners();
+}
+
+export function stagePendingDeviceTheme(
+  device: Pick<IDBDevice, 'id' | 'uuid' | 'deviceId'>,
+  themeId: IThemeDemoId,
+) {
+  const deviceKey = getDeviceThemeKey(device);
+  if (!deviceKey) {
+    return;
+  }
+  const current = readDeviceThemeRecord(deviceKey);
+  writeDeviceThemeRecord(deviceKey, {
+    id: current?.id ?? 'default',
+    activeThemePath: current?.activeThemePath ?? null,
+    pending: {
+      id: themeId,
+      expectedActive: themeId !== 'default',
+    },
+  });
+}
+
+export function clearPendingDeviceTheme(
+  device: Pick<IDBDevice, 'id' | 'uuid' | 'deviceId'>,
+) {
+  const deviceKey = getDeviceThemeKey(device);
+  if (!deviceKey) {
+    return;
+  }
+  const current = readDeviceThemeRecord(deviceKey);
+  if (!current?.pending) {
+    return;
+  }
+  writeDeviceThemeRecord(deviceKey, {
+    id: current.id,
+    activeThemePath: current.activeThemePath,
+  });
+}
+
+export function confirmDeviceThemeReadback({
+  device,
+  activeThemePath,
+  themeId,
+}: {
+  device: Pick<IDBDevice, 'id' | 'uuid' | 'deviceId'>;
+  activeThemePath: string | null;
+  themeId?: IThemeDemoId;
+}): { verified: boolean; activeId: IThemeDemoId } {
+  const deviceKey = getDeviceThemeKey(device);
+  const existing = deviceKey ? readDeviceThemeRecord(deviceKey) : undefined;
+  const normalizedPath =
+    activeThemePath && activeThemePath.length > 0 ? activeThemePath : null;
+
+  if (existing?.pending) {
+    const { id: expectedId, expectedActive } = existing.pending;
+    if (expectedActive && !normalizedPath) {
+      return { verified: false, activeId: existing.id };
+    }
+    if (!expectedActive && normalizedPath) {
+      return { verified: false, activeId: existing.id };
+    }
+    writeDeviceThemeRecord(
+      deviceKey,
+      {
+        id: expectedActive ? expectedId : 'default',
+        activeThemePath: normalizedPath,
+      },
+      true,
+    );
+    return {
+      verified: true,
+      activeId: expectedActive ? expectedId : 'default',
+    };
+  }
+
+  if (!normalizedPath) {
+    if (deviceKey) {
+      writeDeviceThemeRecord(
+        deviceKey,
+        {
+          id: 'default',
+          activeThemePath: null,
+        },
+        true,
+      );
+    }
+    return { verified: true, activeId: 'default' };
+  }
+
+  const matchesKnownCustom =
+    !themeId &&
+    Boolean(
+      existing &&
+      !existing.custom &&
+      existing.activeThemePath === normalizedPath,
+    );
+  let nextId: IThemeDemoId = 'default';
+  let isCustom = false;
+  if (themeId) {
+    nextId = themeId;
+  } else if (matchesKnownCustom && existing) {
+    nextId = resolveThemeDemoId(existing.id) ?? 'default';
+  } else {
+    isCustom = true;
+  }
+  if (deviceKey) {
+    writeDeviceThemeRecord(
+      deviceKey,
+      {
+        id: nextId,
+        activeThemePath: normalizedPath,
+        ...(isCustom ? { custom: true } : {}),
+      },
+      true,
+    );
+  }
+  return { verified: true, activeId: nextId };
+}
+
+function getDeviceThemeSnapshotKey(device?: IDBDevice) {
+  const deviceKey = getDeviceThemeKey(device);
+  const stored = deviceKey ? readDeviceThemeRecord(deviceKey) : undefined;
+  const deviceHasPath = hasThemePathCapability(device);
+  const deviceActivePath = getDeviceActiveThemePath(device);
+  let activePath: string | null;
+  if (stored?.liveSession || !deviceHasPath) {
+    activePath = stored?.activeThemePath ?? deviceActivePath;
+  } else if (stored?.pending) {
+    activePath = stored.activeThemePath;
+  } else {
+    activePath = deviceActivePath;
+  }
+  const id = !activePath
+    ? 'default'
+    : (stored?.id ?? ('orange' as IThemeDemoId));
+  return `${id}|${activePath ?? ''}|${stored?.pending?.id ?? ''}|${
+    stored?.custom ? '1' : '0'
+  }`;
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   const onStorage = (event: StorageEvent) => {
-    if (event.key === storageKey || event.key === null) listener();
+    if (
+      event.key === storageKey ||
+      event.key === null ||
+      event.key?.startsWith(deviceThemeStoragePrefix)
+    ) {
+      listener();
+    }
   };
   globalThis.addEventListener?.('storage', onStorage);
   return () => {
@@ -67,6 +327,125 @@ export function useCurrentDemoTheme() {
   return { id, label };
 }
 
+export function useCurrentDeviceTheme(device?: IDBDevice) {
+  const { locale } = useIntl();
+  const snapshotKey = useSyncExternalStore(
+    subscribe,
+    () => getDeviceThemeSnapshotKey(device),
+    () => 'default|||0',
+  );
+  const deviceKey = getDeviceThemeKey(device);
+  const observedDbPathRef = useRef<{
+    deviceKey: string;
+    initialized: boolean;
+    path: string | null;
+  }>({ deviceKey: '', initialized: false, path: null });
+
+  useEffect(() => {
+    if (!device?.id || !deviceKey || !hasThemePathCapability(device)) {
+      return;
+    }
+    const normalizedDbPath = getDeviceActiveThemePath(device) || null;
+    const prev = observedDbPathRef.current;
+    if (!prev.initialized || prev.deviceKey !== deviceKey) {
+      observedDbPathRef.current = {
+        deviceKey,
+        initialized: true,
+        path: normalizedDbPath,
+      };
+      return;
+    }
+    if (prev.path !== normalizedDbPath) {
+      observedDbPathRef.current.path = normalizedDbPath;
+      confirmDeviceThemeReadback({
+        device,
+        activeThemePath: normalizedDbPath,
+      });
+    }
+  }, [device, deviceKey]);
+
+  useEffect(() => {
+    if (!device?.id) {
+      return undefined;
+    }
+    const handleDeviceStateUpdate = (
+      event: IAppEventBusPayload[EAppEventBusNames.HardwareDeviceStateUpdate],
+    ) => {
+      const matches =
+        (device.uuid && event.state?.identity?.serialNo === device.uuid) ||
+        (device.deviceId &&
+          event.state?.identity?.deviceId === device.deviceId) ||
+        (device.connectId && event.connectId === device.connectId);
+      if (!matches) {
+        return;
+      }
+      const nextPath = getDeviceActiveThemePath({
+        deviceStateInfo: event.state,
+      });
+      confirmDeviceThemeReadback({ device, activeThemePath: nextPath });
+    };
+    appEventBus.on(
+      EAppEventBusNames.HardwareDeviceStateUpdate,
+      handleDeviceStateUpdate,
+    );
+    return () => {
+      appEventBus.off(
+        EAppEventBusNames.HardwareDeviceStateUpdate,
+        handleDeviceStateUpdate,
+      );
+    };
+  }, [device]);
+
+  useEffect(() => {
+    if (!device?.id || !deviceKey) {
+      return undefined;
+    }
+    const record = readDeviceThemeRecord(deviceKey);
+    if (!record?.pending) {
+      return undefined;
+    }
+    let cancelled = false;
+    void backgroundApiProxy.serviceHardware
+      .readBackDeviceTheme({ dbDeviceId: device.id })
+      .then((res) => {
+        if (!cancelled) {
+          confirmDeviceThemeReadback({
+            device,
+            activeThemePath: res.activeThemePath,
+          });
+        }
+      })
+      .catch(() => {
+        // Keep the last confirmed setting until the device can be read back.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [device, deviceKey]);
+
+  return useMemo(() => {
+    const [rawId, rawPath, , customFlag] = snapshotKey.split('|');
+    const resolvedId = resolveThemeDemoId(rawId) ?? 'default';
+    const zh = locale.startsWith('zh');
+    const stored = deviceKey ? readDeviceThemeRecord(deviceKey) : undefined;
+    const isUnknownCustom =
+      Boolean(rawPath) &&
+      (customFlag === '1' ||
+        !stored ||
+        stored.custom ||
+        stored.activeThemePath !== rawPath);
+    let label: string = themeOptions[resolvedId][zh ? 'zh' : 'en'];
+    if (isUnknownCustom) {
+      label = zh ? '自定义' : 'Custom';
+    }
+    return {
+      id: resolvedId,
+      label,
+      activeThemePath: rawPath || null,
+    };
+  }, [deviceKey, locale, snapshotKey]);
+}
+
 function readDemoResource(): { id: IThemeDemoId; bootsAt: number } | undefined {
   const raw = globalThis.localStorage.getItem(resourceKey);
   if (!raw) return undefined;
@@ -95,6 +474,6 @@ export function readBackDemoTheme(expected: IThemeDemoId) {
     return false;
   const storage = globalThis.localStorage;
   storage.setItem(storageKey, resource.id);
-  listeners.forEach((notify) => notify());
+  notifyListeners();
   return true;
 }

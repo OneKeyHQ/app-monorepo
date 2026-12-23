@@ -56,7 +56,11 @@ export type IAccountManagerStacksParamList = {
     from: string;
     count: string;
   };
-  [EAccountManagerStacksRoutes.HardwareThemeDemoModal]: undefined;
+  [EAccountManagerStacksRoutes.HardwareThemeDemoModal]:
+    | {
+        device?: IDBDevice;
+      }
+    | undefined;
   [EAccountManagerStacksRoutes.HardwareHomeScreenModal]: {
     device: IDBDevice;
   };

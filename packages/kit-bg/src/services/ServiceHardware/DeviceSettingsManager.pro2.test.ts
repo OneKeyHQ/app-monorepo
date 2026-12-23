@@ -1,3 +1,4 @@
+// cspell:words readback
 import { EDeviceType } from '@onekeyfe/hd-shared';
 import { DeviceSessionPinType } from '@onekeyfe/hd-transport';
 
@@ -47,6 +48,7 @@ jest.mock('../../dbs/local/localDb', () => ({
     getDeviceByQuery: jest.fn(),
     getDevice: jest.fn(),
     updateDevice: jest.fn(),
+    updateDeviceState: jest.fn(async () => undefined),
     clearTrezorDeviceThpState: jest.fn(),
   },
 }));
@@ -818,5 +820,335 @@ describe('DeviceSettingsManager device adapters', () => {
       'TREZOR_CONNECT_ID',
       operationContext,
     );
+  });
+});
+
+describe('DeviceSettingsManager Pro2 theme management', () => {
+  type IWithHardwareProcessing = (
+    action: () => Promise<unknown>,
+    options: {
+      deviceParams: { dbDevice: IDBDevice };
+      debugMethodName?: string;
+      skipPortfolioSync?: boolean;
+    },
+  ) => Promise<unknown>;
+
+  function buildThemeManager({
+    device,
+    updatedDevice,
+    sdk,
+    syncImpl,
+    snapshot,
+  }: {
+    device: IDBDevice;
+    updatedDevice?: IDBDevice;
+    sdk: Record<string, unknown>;
+    syncImpl?: () => Promise<void>;
+    snapshot?: { state?: Record<string, unknown> } | null;
+  }) {
+    // oxlint-disable-next-line typescript/unbound-method -- Jest mock does not depend on a bound this
+    const mockGetDevice = jest.mocked(localDb.getDevice);
+    mockGetDevice
+      .mockResolvedValueOnce(device)
+      .mockResolvedValue(updatedDevice ?? device);
+
+    const withHardwareProcessing = jest.fn<
+      ReturnType<IWithHardwareProcessing>,
+      Parameters<IWithHardwareProcessing>
+    >(async (action) => action());
+    const getCompatibleConnectId = jest.fn(async () => device.connectId);
+    const getDeviceManagementSnapshot = jest.fn(async () => snapshot ?? null);
+
+    const manager = new DeviceSettingsManager({
+      backgroundApi: {
+        serviceHardware: {
+          getCompatibleConnectId,
+          getDeviceManagementSnapshot,
+        },
+        serviceHardwareUI: {
+          withHardwareProcessing,
+        },
+      } as unknown as IBackgroundApi,
+    });
+
+    jest
+      .spyOn(manager, 'getSDKInstance')
+      .mockResolvedValue(sdk as unknown as CoreApi);
+    const waitForSync = jest
+      .spyOn(
+        manager as unknown as {
+          _waitForProtocolV2SettingsSync: () => Promise<void>;
+        },
+        '_waitForProtocolV2SettingsSync',
+      )
+      .mockImplementation(syncImpl ?? (async () => undefined));
+
+    return {
+      manager,
+      withHardwareProcessing,
+      getCompatibleConnectId,
+      getDeviceManagementSnapshot,
+      waitForSync,
+    };
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('uploads theme with skipPortfolioSync enabled and confirms readback', async () => {
+    const device = buildDevice(EDeviceType.Pro2);
+    const updatedDevice = {
+      ...device,
+      deviceStateInfo: { settings: { themePath: 'vol1:/theme/orange' } },
+    } as unknown as IDBDevice;
+    const deviceUploadTheme = jest.fn(async () => ({
+      success: true as const,
+      payload: {
+        path: 'vol1:/theme/orange/theme.okpkg',
+        themePath: 'vol1:/theme/orange',
+        size: 1234,
+        entries: 1,
+        manifest: { id: 'orange' },
+      },
+    }));
+
+    const { manager, withHardwareProcessing, waitForSync } = buildThemeManager({
+      device,
+      updatedDevice,
+      sdk: { deviceUploadTheme },
+    });
+
+    const result = await manager.setDeviceTheme({
+      dbDeviceId: device.id,
+      themeParams: {
+        id: 'orange',
+        portfolioColors: [
+          '#FF852F',
+          '#FFCC91',
+          '#D65D20',
+          '#FFE9C9',
+          '#A34418',
+        ],
+      },
+    });
+
+    expect(withHardwareProcessing).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({
+        deviceParams: { dbDevice: device },
+        debugMethodName: 'deviceSettings.applyThemeToDevice',
+        skipPortfolioSync: true,
+      }),
+    );
+    expect(deviceUploadTheme).toHaveBeenCalledWith('PRO2_CONNECT_ID', {
+      id: 'orange',
+      portfolioColors: ['#FF852F', '#FFCC91', '#D65D20', '#FFE9C9', '#A34418'],
+    });
+    expect(waitForSync).toHaveBeenCalledTimes(1);
+    expect(result).toEqual(
+      expect.objectContaining({
+        applied: true,
+        readbackConfirmed: true,
+        activeThemePath: 'vol1:/theme/orange',
+        themeId: 'orange',
+        path: 'vol1:/theme/orange/theme.okpkg',
+        size: 1234,
+        entries: 1,
+      }),
+    );
+  });
+
+  test('marks readbackConfirmed false when readback sync rejects and themePath is absent', async () => {
+    const device = buildDevice(EDeviceType.Neo);
+    const deviceUploadTheme = jest.fn(async () => ({
+      success: true as const,
+      payload: {
+        path: 'vol1:/theme/green/theme.okpkg',
+        size: 512,
+        entries: 1,
+      },
+    }));
+
+    const { manager } = buildThemeManager({
+      device,
+      sdk: { deviceUploadTheme },
+      syncImpl: async () => {
+        throw new OneKeyLocalError('reconnect timeout');
+      },
+    });
+
+    const result = await manager.setDeviceTheme({
+      dbDeviceId: device.id,
+      themeParams: {
+        id: 'green',
+        portfolioColors: [
+          '#34B46A',
+          '#9DE2B7',
+          '#1E8348',
+          '#D7F5E3',
+          '#165E34',
+        ],
+      },
+    });
+
+    expect(result.applied).toBe(true);
+    expect(result.readbackConfirmed).toBe(false);
+    expect(result.activeThemePath).toBeNull();
+  });
+
+  test('rejects unsupported devices and empty theme overrides before calling SDK', async () => {
+    const classicDevice = buildDevice(EDeviceType.Classic);
+    const pro2Device = buildDevice(EDeviceType.Pro2);
+    const deviceUploadTheme = jest.fn();
+
+    const { manager: classicManager, withHardwareProcessing: classicProc } =
+      buildThemeManager({
+        device: classicDevice,
+        sdk: { deviceUploadTheme },
+      });
+
+    await expect(
+      classicManager.setDeviceTheme({
+        dbDeviceId: classicDevice.id,
+        themeParams: {
+          id: 'orange',
+          portfolioColors: [
+            '#FF852F',
+            '#FFCC91',
+            '#D65D20',
+            '#FFE9C9',
+            '#A34418',
+          ],
+        },
+      }),
+    ).rejects.toThrow(
+      'Custom homescreen themes are only supported on Protocol V2 devices.',
+    );
+    expect(classicProc).not.toHaveBeenCalled();
+
+    const { manager: pro2Manager, withHardwareProcessing: pro2Proc } =
+      buildThemeManager({
+        device: pro2Device,
+        sdk: { deviceUploadTheme },
+      });
+
+    await expect(
+      pro2Manager.setDeviceTheme({
+        dbDeviceId: pro2Device.id,
+        themeParams: { id: 'empty' },
+      }),
+    ).rejects.toThrow(
+      'Theme configuration must include at least one hero icon or portfolio style override.',
+    );
+    expect(pro2Proc).not.toHaveBeenCalled();
+  });
+
+  test('throws a clear local error when SDK theme methods are unavailable', async () => {
+    const device = buildDevice(EDeviceType.Pro2);
+    const { manager } = buildThemeManager({
+      device,
+      sdk: {},
+    });
+
+    await expect(
+      manager.setDeviceTheme({
+        dbDeviceId: device.id,
+        themeParams: {
+          id: 'orange',
+          portfolioColors: [
+            '#FF852F',
+            '#FFCC91',
+            '#D65D20',
+            '#FFE9C9',
+            '#A34418',
+          ],
+        },
+      }),
+    ).rejects.toThrow(
+      'Current hardware SDK does not support deviceUploadTheme.',
+    );
+
+    const { manager: resetManager } = buildThemeManager({
+      device,
+      sdk: {},
+    });
+
+    await expect(
+      resetManager.resetDeviceTheme({
+        dbDeviceId: device.id,
+      }),
+    ).rejects.toThrow(
+      'Current hardware SDK does not support deviceResetTheme.',
+    );
+  });
+
+  test('resets theme via deviceResetTheme with skipPortfolioSync enabled', async () => {
+    const device = buildDevice(EDeviceType.Pro2);
+    const updatedDevice = {
+      ...device,
+      deviceStateInfo: { settings: { themePath: '' } },
+    } as unknown as IDBDevice;
+    const deviceResetTheme = jest.fn(async () => ({
+      success: true as const,
+      payload: { themePath: '', message: 'Reset ok' },
+    }));
+
+    const { manager, withHardwareProcessing } = buildThemeManager({
+      device,
+      updatedDevice,
+      sdk: { deviceResetTheme },
+    });
+
+    const result = await manager.resetDeviceTheme({
+      dbDeviceId: device.id,
+    });
+
+    expect(withHardwareProcessing).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({
+        deviceParams: { dbDevice: device },
+        debugMethodName: 'deviceSettings.resetThemeToDefault',
+        skipPortfolioSync: true,
+      }),
+    );
+    expect(deviceResetTheme).toHaveBeenCalledWith('PRO2_CONNECT_ID', {});
+    expect(result).toEqual(
+      expect.objectContaining({
+        applied: true,
+        readbackConfirmed: true,
+        activeThemePath: null,
+        themeId: 'default',
+      }),
+    );
+  });
+
+  test('readBackDeviceTheme syncs device state without withHardwareProcessing', async () => {
+    const device = buildDevice(EDeviceType.Pro2);
+    const { manager, withHardwareProcessing, waitForSync } = buildThemeManager({
+      device,
+      sdk: {},
+      snapshot: {
+        state: {
+          revision: 7,
+          settings: { themePath: '' },
+        },
+      },
+    });
+
+    const res = await manager.readBackDeviceTheme({ dbDeviceId: device.id });
+
+    expect(withHardwareProcessing).not.toHaveBeenCalled();
+    expect(waitForSync).toHaveBeenCalledTimes(1);
+    // oxlint-disable-next-line typescript/unbound-method -- Jest mock does not depend on a bound this
+    expect(localDb.updateDeviceState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        changedKeys: ['settings'],
+        connectId: 'PRO2_CONNECT_ID',
+        revision: 7,
+        source: 'settings-read',
+      }),
+    );
+    expect(res).toEqual({ activeThemePath: null });
   });
 });

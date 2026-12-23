@@ -133,3 +133,68 @@ describe('deviceHomeScreenUtils.buildCustomScreenHex', () => {
     });
   });
 });
+
+describe('deviceHomeScreenUtils.buildCustomThemeIconBase64', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('resizes a theme hero icon without corner radius and strips any data URI prefix', async () => {
+    mockedImageUtils.getBase64FromRequiredImageSource.mockResolvedValue(
+      'data:image/png;base64,BBBB',
+    );
+    mockedImageUtils.resizeImage.mockResolvedValue({
+      hex: '',
+      uri: 'resized-icon-uri',
+      width: 255,
+      height: 255,
+      base64: 'data:image/jpeg;base64,Q1VTVE9NX0lDT04=',
+    });
+
+    await expect(
+      deviceHomeScreenUtils.buildCustomThemeIconBase64({
+        url: 'data:image/png;base64,BBBB',
+        sizeInfo: { width: 255, height: 255 },
+      }),
+    ).resolves.toBe('Q1VTVE9NX0lDT04=');
+
+    expect(mockedImageUtils.resizeImage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        width: 255,
+        height: 255,
+        originW: 0,
+        originH: 0,
+        isMonochrome: false,
+        cornerRadius: 0,
+        includeHex: false,
+      }),
+    );
+    expect(mockedImageUtils.processImageBlur).not.toHaveBeenCalled();
+  });
+
+  it('throws when theme icon image data or resized JPEG base64 is missing', async () => {
+    mockedImageUtils.getBase64FromRequiredImageSource.mockResolvedValue('');
+    await expect(
+      deviceHomeScreenUtils.buildCustomThemeIconBase64({
+        url: 'https://example.com/missing.png',
+        sizeInfo: { width: 255, height: 255 },
+      }),
+    ).rejects.toThrow('Error theme icon image data is missing');
+
+    mockedImageUtils.getBase64FromRequiredImageSource.mockResolvedValue(
+      'data:image/png;base64,BBBB',
+    );
+    mockedImageUtils.resizeImage.mockResolvedValue({
+      hex: '',
+      uri: '',
+      width: 255,
+      height: 255,
+    });
+    await expect(
+      deviceHomeScreenUtils.buildCustomThemeIconBase64({
+        url: 'https://example.com/empty-base64.png',
+        sizeInfo: { width: 255, height: 255 },
+      }),
+    ).rejects.toThrow('Pro2 theme icon JPEG data is missing');
+  });
+});

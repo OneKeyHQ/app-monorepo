@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import { Select, XStack } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -20,6 +21,7 @@ import {
   useDeviceMetaStaticAtom,
   useDeviceTypeAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/deviceDetails';
+import { useCurrentDeviceTheme } from '@onekeyhq/kit/src/views/AccountManagerStacks/pages/HardwareHomeScreen/hardwareThemeDemo';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EAccountManagerStacksRoutes,
@@ -430,6 +432,7 @@ type IDeviceGeneralOptions = {
   languageOptions: Array<{ label: string; value: string }>;
   autoLockOptions: IDeviceDelaySelectOption[];
   autoShutDownOptions: IDeviceDelaySelectOption[];
+  supportsTheme?: boolean;
 };
 
 // A list that fails to load hides its row instead of holding the page.
@@ -464,7 +467,7 @@ export function useDeviceGeneralOptions() {
   }, [device?.connectProtocol, device?.deviceStateInfo?.protocol]);
   const builtFor = `${deviceType ?? ''}|${settingsProtocol ?? ''}|${
     isTrezor ? 'trezor' : ''
-  }`;
+  }|${device?.id ?? ''}`;
 
   const { result: options } =
     usePromiseResult<IDeviceGeneralOptions>(async () => {
@@ -479,48 +482,71 @@ export function useDeviceGeneralOptions() {
         }),
         value: option.valueMs,
       });
-      const [languageOptions, autoLockOptions, autoShutDownOptions] =
-        await Promise.all([
-          settleList(async () => {
-            if (isTrezor || !deviceType) return [];
-            const list = (await deviceUtils.getLanguageConfig({
-              deviceType,
-            })) as IDeviceLanguageOption[];
-            return list.map((option) => ({
-              label: option.label,
-              value: option.code,
+      const [
+        languageOptions,
+        autoLockOptions,
+        autoShutDownOptions,
+        themeConfig,
+      ] = await Promise.all([
+        settleList(async () => {
+          if (isTrezor || !deviceType) return [];
+          const list = (await deviceUtils.getLanguageConfig({
+            deviceType,
+          })) as IDeviceLanguageOption[];
+          return list.map((option) => ({
+            label: option.label,
+            value: option.code,
+          }));
+        }),
+        settleList(async () => {
+          if (isTrezor) {
+            return TREZOR_AUTO_LOCK_OPTIONS.map((option) => ({
+              label: getDurationLabel({ intl, option }),
+              value: timerUtils.getTimeDurationMs(option),
             }));
-          }),
-          settleList(async () => {
-            if (isTrezor) {
-              return TREZOR_AUTO_LOCK_OPTIONS.map((option) => ({
-                label: getDurationLabel({ intl, option }),
-                value: timerUtils.getTimeDurationMs(option),
-              }));
-            }
-            if (!deviceType || !settingsProtocol) return [];
-            const list = (await deviceUtils.getAutoLockOptions({
-              deviceType,
-              protocol: settingsProtocol,
-            })) as IDeviceDelayOption[];
-            return list.map(toDelaySelectOption);
-          }),
-          settleList(async () => {
-            if (isTrezor || !deviceType || !settingsProtocol) return [];
-            const list = (await deviceUtils.getAutoShutDownOptions({
-              deviceType,
-              protocol: settingsProtocol,
-            })) as IDeviceDelayOption[];
-            return list.map(toDelaySelectOption);
-          }),
-        ]);
+          }
+          if (!deviceType || !settingsProtocol) return [];
+          const list = (await deviceUtils.getAutoLockOptions({
+            deviceType,
+            protocol: settingsProtocol,
+          })) as IDeviceDelayOption[];
+          return list.map(toDelaySelectOption);
+        }),
+        settleList(async () => {
+          if (isTrezor || !deviceType || !settingsProtocol) return [];
+          const list = (await deviceUtils.getAutoShutDownOptions({
+            deviceType,
+            protocol: settingsProtocol,
+          })) as IDeviceDelayOption[];
+          return list.map(toDelaySelectOption);
+        }),
+        (async () => {
+          if (
+            isTrezor ||
+            !device?.id ||
+            !deviceType ||
+            settingsProtocol !== 'V2' ||
+            !isProtocolV2ProductType(deviceType)
+          ) {
+            return undefined;
+          }
+          try {
+            return await backgroundApiProxy.serviceHardware.getDeviceThemeConfig(
+              { dbDeviceId: device.id },
+            );
+          } catch {
+            return undefined;
+          }
+        })(),
+      ]);
       return {
         builtFor,
         languageOptions,
         autoLockOptions,
         autoShutDownOptions,
+        supportsTheme: Boolean(themeConfig?.supported),
       };
-    }, [builtFor, deviceType, intl, isTrezor, settingsProtocol]);
+    }, [builtFor, device?.id, deviceType, intl, isTrezor, settingsProtocol]);
   return { options, isCurrent: options?.builtFor === builtFor };
 }
 
@@ -538,12 +564,18 @@ function DeviceSectionGeneral({
   const [deviceMeta] = useDeviceMetaStaticAtom();
   const [deviceType] = useDeviceTypeAtom();
   const [device] = useDeviceAtom();
+  const realDeviceTheme = useCurrentDeviceTheme(themeDemo ? undefined : device);
   const isTrezor = device?.vendor === EHardwareVendor.trezor;
   const trezorFeatures = useMemo(
     () => (device?.featuresInfo ?? {}) as Record<string, unknown>,
     [device?.featuresInfo],
   );
-  const { languageOptions, autoLockOptions, autoShutDownOptions } = options;
+  const {
+    languageOptions,
+    autoLockOptions,
+    autoShutDownOptions,
+    supportsTheme,
+  } = options;
 
   const {
     showLanguage,
@@ -552,6 +584,7 @@ function DeviceSectionGeneral({
     showHapticFeedback,
     showBrightness,
     showWallpaper,
+    showTheme,
   } = useMemo(() => {
     if (isTrezor) {
       return {
@@ -564,6 +597,7 @@ function DeviceSectionGeneral({
         showBrightness:
           thirdPartyDeviceUtils.isTrezorBrightnessSupportedDevice(device),
         showWallpaper: false,
+        showTheme: false,
       };
     }
 
@@ -575,6 +609,7 @@ function DeviceSectionGeneral({
         showHapticFeedback: false,
         showBrightness: false,
         showWallpaper: false,
+        showTheme: false,
       };
 
     const supportLanguage = deviceUtils.supportSettings({
@@ -615,6 +650,10 @@ function DeviceSectionGeneral({
       showHapticFeedback: supportHapticFeedback,
       showBrightness: supportBrightness,
       showWallpaper: true,
+      showTheme:
+        !themeDemo &&
+        isProtocolV2ProductType(deviceType) &&
+        Boolean(supportsTheme),
     };
   }, [
     deviceMeta.firmwareVersion,
@@ -624,6 +663,8 @@ function DeviceSectionGeneral({
     autoShutDownOptions,
     device,
     isTrezor,
+    supportsTheme,
+    themeDemo,
     trezorFeatures,
   ]);
 
@@ -632,6 +673,17 @@ function DeviceSectionGeneral({
     if (!deviceData?.device) return;
     navigation.pushModal(EModalRoutes.AccountManagerStacks, {
       screen: EAccountManagerStacksRoutes.HardwareHomeScreenModal,
+      params: {
+        device: resolveDeviceWithCurrentType(deviceData.device, deviceType),
+      },
+    });
+  }, [navigation, actions, deviceType]);
+
+  const onPressTheme = useCallback(async () => {
+    const deviceData = await actions.getWalletWithDevice();
+    if (!deviceData?.device) return;
+    navigation.pushModal(EModalRoutes.AccountManagerStacks, {
+      screen: EAccountManagerStacksRoutes.HardwareThemeDemoModal,
       params: {
         device: resolveDeviceWithCurrentType(deviceData.device, deviceType),
       },
@@ -647,6 +699,8 @@ function DeviceSectionGeneral({
   const hasVisibleItem =
     showLanguage ||
     showWallpaper ||
+    showTheme ||
+    Boolean(themeDemo) ||
     showBrightness ||
     showAutoLock ||
     showAutoShutDown ||
@@ -707,6 +761,25 @@ function DeviceSectionGeneral({
         >
           <ListItem.Text
             primary={themeDemo.current}
+            align="right"
+            primaryTextProps={{
+              size: LIST_ITEM_VALUE_SIZE,
+              color: '$textSubdued',
+            }}
+          />
+        </ListItem>
+      ) : null}
+      {showTheme ? (
+        <ListItem
+          key="deviceTheme"
+          title={intl.locale.startsWith('zh') ? '设备主题' : 'Device theme'}
+          titleProps={{ size: LIST_ITEM_TITLE_SIZE, color: '$text' }}
+          onPress={onPressTheme}
+          testID={DeviceManagementTestIDs.themeItem}
+          drillIn
+        >
+          <ListItem.Text
+            primary={realDeviceTheme.label}
             align="right"
             primaryTextProps={{
               size: LIST_ITEM_VALUE_SIZE,

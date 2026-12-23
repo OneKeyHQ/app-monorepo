@@ -8,6 +8,7 @@ import imageUtils from './imageUtils';
 
 import type { IResizeImageResult } from './imageUtils';
 import type { IDeviceType } from '@onekeyfe/hd-core';
+import type { ImageSourcePropType } from 'react-native';
 
 const HAS_MONOCHROME_SCREEN: Partial<Record<IDeviceType, boolean>> = {
   [EDeviceType.Classic]: true,
@@ -294,8 +295,49 @@ async function buildCustomScreenHex({
   };
 }
 
+async function buildCustomThemeIconBase64({
+  url,
+  sizeInfo,
+  compress,
+}: {
+  url: ImageSourcePropType | string | undefined;
+  sizeInfo: IDeviceHomeScreenSizeInfo;
+  compress?: number;
+}): Promise<string> {
+  const base64Uri =
+    (await imageUtils.getBase64FromRequiredImageSource(url, (...args) => {
+      defaultLogger.hardware.homescreen.getBase64FromRequiredImageSource(
+        ...args,
+      );
+    })) || '';
+  if (!base64Uri) {
+    throw new OneKeyLocalError('Error theme icon image data is missing');
+  }
+
+  const resized = await imageUtils.resizeImage({
+    uri: base64Uri,
+    width: sizeInfo.width,
+    height: sizeInfo.height,
+    originW: 0,
+    originH: 0,
+    isMonochrome: false,
+    compress,
+    // Firmware display engine requires raw 255x255 RGB565 without alpha; corner radius
+    // rounding is applied by the device at render time.
+    cornerRadius: 0,
+    includeHex: false,
+  });
+
+  if (!resized.base64) {
+    throw new OneKeyLocalError('Pro2 theme icon JPEG data is missing');
+  }
+
+  return imageUtils.stripBase64UriPrefix(resized.base64);
+}
+
 export default {
   imagePathToHex,
   isMonochromeScreen,
   buildCustomScreenHex,
+  buildCustomThemeIconBase64,
 };

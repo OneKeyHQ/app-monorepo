@@ -60,6 +60,13 @@ import {
   resetHardwareSDKInstance,
 } from '@onekeyhq/shared/src/hardware/instance';
 import { probeUsbDeviceIdentities as probeDesktopUsbDeviceIdentities } from '@onekeyhq/shared/src/hardware/sdk-loader';
+import {
+  type ICoreSdkModuleWithTheme,
+  PRO2_THEME_HERO_ICON_RADIUS,
+  PRO2_THEME_HERO_ICON_SIZE,
+  getDeviceActiveThemePath,
+  hasThemePathCapability,
+} from '@onekeyhq/shared/src/hardware/themeSdkTypes';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   LogLevel,
@@ -75,7 +82,10 @@ import deviceHomeScreenUtils, {
 } from '@onekeyhq/shared/src/utils/deviceHomeScreenUtils';
 import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
 import { devOnlyData } from '@onekeyhq/shared/src/utils/devModeUtils';
-import { NEO_DEVICE_TYPE } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
+import {
+  NEO_DEVICE_TYPE,
+  isProtocolV2ProductType,
+} from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import numberUtils from '@onekeyhq/shared/src/utils/numberUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -136,11 +146,14 @@ import type {
   IGetDeviceAdvanceSettingsParams,
   IGetDeviceLabelParams,
   IHardwareHomeScreenData,
+  IReadBackDeviceThemeParams,
+  IResetDeviceThemeParams,
   ISetAutoLockDelayMsParams,
   ISetAutoShutDownDelayMsParams,
   ISetBrightnessParams,
   ISetDeviceHomeScreenParams,
   ISetDeviceLabelParams,
+  ISetDeviceThemeParams,
   ISetHapticFeedbackParams,
   ISetInputPinOnSoftwareParams,
   ISetLanguageParams,
@@ -3893,6 +3906,24 @@ class ServiceHardware extends ServiceBase {
   }
 
   @backgroundMethod()
+  @toastIfError()
+  async setDeviceTheme(p: ISetDeviceThemeParams) {
+    return this.deviceSettingsManager.setDeviceTheme(p);
+  }
+
+  @backgroundMethod()
+  @toastIfError()
+  async resetDeviceTheme(p: IResetDeviceThemeParams) {
+    return this.deviceSettingsManager.resetDeviceTheme(p);
+  }
+
+  @backgroundMethod()
+  @toastIfError()
+  async readBackDeviceTheme(p: IReadBackDeviceThemeParams) {
+    return this.deviceSettingsManager.readBackDeviceTheme(p);
+  }
+
+  @backgroundMethod()
   async getDeviceHomeScreen({ deviceId }: { deviceId: string }) {
     return localDb.getHardwareHomeScreen({ deviceId });
   }
@@ -4025,6 +4056,43 @@ class ServiceHardware extends ServiceBase {
     });
 
     return { names: [], size, thumbnailSize };
+  }
+
+  @backgroundMethod()
+  async getDeviceThemeConfig({
+    dbDeviceId,
+  }: {
+    dbDeviceId: string | undefined;
+  }): Promise<{
+    supported: boolean;
+    iconSize: { width: number; height: number; radius?: number } | undefined;
+    activeThemePath: string | null;
+  }> {
+    const sdkModule = (await CoreSDKLoader()) as ICoreSdkModuleWithTheme;
+    const device = await localDb.getDevice(checkIsDefined(dbDeviceId));
+    const sdkIconSize = sdkModule.getThemeIconSize?.({
+      deviceType: device.deviceType,
+    });
+    const isV2Product =
+      isProtocolV2ProductType(device.deviceType) &&
+      (device.vendor ?? EHardwareVendor.onekey) === EHardwareVendor.onekey;
+    const supported =
+      isV2Product && (Boolean(sdkIconSize) || hasThemePathCapability(device));
+    const iconSize =
+      sdkIconSize ??
+      (isV2Product
+        ? {
+            width: PRO2_THEME_HERO_ICON_SIZE,
+            height: PRO2_THEME_HERO_ICON_SIZE,
+            radius: PRO2_THEME_HERO_ICON_RADIUS,
+          }
+        : undefined);
+
+    return {
+      supported,
+      iconSize,
+      activeThemePath: getDeviceActiveThemePath(device),
+    };
   }
 
   @backgroundMethod()

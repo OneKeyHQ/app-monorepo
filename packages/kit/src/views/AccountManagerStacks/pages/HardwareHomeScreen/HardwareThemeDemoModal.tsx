@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
+import type { IPageScreenProps } from '@onekeyhq/components';
 import {
   Image,
   Page,
@@ -17,9 +18,19 @@ import {
   useDeviceStageEscapeOwner,
   useDeviceStageExitPolicy,
 } from '@onekeyhq/components/src/composite/DeviceStage/useDeviceStageExitPolicy';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type {
+  EAccountManagerStacksRoutes,
+  IAccountManagerStacksParamList,
+} from '@onekeyhq/shared/src/routes';
 
-import { themeOptions, useCurrentDemoTheme } from './hardwareThemeDemo';
+import {
+  themeOptions,
+  useCurrentDemoTheme,
+  useCurrentDeviceTheme,
+} from './hardwareThemeDemo';
 import HardwareThemeDemoPicker from './HardwareThemeDemoPicker';
 import {
   themeDemoHomeImages,
@@ -30,11 +41,26 @@ import HardwareThemeDemoError, {
 } from './HardwareThemeDemoTransfer';
 import { useThemeDemoBridge } from './themeDemoBridge';
 
-export default function HardwareThemeDemoModal() {
+import type { IThemeDemoId } from './hardwareThemeDemo';
+
+export default function HardwareThemeDemoModal({
+  route,
+}: Partial<
+  IPageScreenProps<
+    IAccountManagerStacksParamList,
+    EAccountManagerStacksRoutes.HardwareThemeDemoModal
+  >
+>) {
+  const device = route?.params?.device;
+  const isRealDevice = Boolean(device?.id);
   const intl = useIntl();
   const zh = intl.locale.startsWith('zh');
-  const current = useCurrentDemoTheme();
-  const [selected, setSelected] = useState(current.id);
+  const simCurrent = useCurrentDemoTheme();
+  const devCurrent = useCurrentDeviceTheme(device);
+  const current = isRealDevice ? devCurrent : simCurrent;
+
+  const [selected, setSelected] = useState<IThemeDemoId>(current.id);
+  const userTouchedSelection = useRef(false);
   const [showHome, setShowHome] = useState(false);
   const images = showHome ? themeDemoHomeImages : themeDemoPortfolioImages;
   const previewLabel = zh
@@ -44,29 +70,63 @@ export default function HardwareThemeDemoModal() {
   const previewWidth = gtMd ? 170 : 136;
   const requestId = useRef<string | null>(null);
   const { pop } = usePageNavigation();
-  const transfer = useThemeDemoTransfer();
+
+  const { result: themeConfig } = usePromiseResult(async () => {
+    if (!device?.id) {
+      return undefined;
+    }
+    return backgroundApiProxy.serviceHardware.getDeviceThemeConfig({
+      dbDeviceId: device.id,
+    });
+  }, [device?.id]);
+
+  const handleTransferCancelled = useCallback(() => {
+    requestId.current = null;
+    userTouchedSelection.current = false;
+    setSelected(current.id);
+  }, [current.id]);
+
+  const transfer = useThemeDemoTransfer({
+    device,
+    iconSize: themeConfig?.iconSize,
+    onCancelled: handleTransferCancelled,
+  });
   const { stage, progress, busy, cancel, reject, confirm, errorKind } =
     transfer;
+
+  useEffect(() => {
+    if (stage === 'idle' && !userTouchedSelection.current) {
+      setSelected(current.id);
+    }
+  }, [current.id, stage]);
+
+  const handleSelectTheme = useCallback((id: IThemeDemoId) => {
+    userTouchedSelection.current = true;
+    setSelected(id);
+  }, []);
 
   const cancelRequest = useCallback(() => {
     if (busy) return;
     requestId.current = null;
+    userTouchedSelection.current = false;
     cancel();
     setSelected(current.id);
   }, [busy, cancel, current.id]);
 
   const decide = useCallback(
     (allow: boolean) => {
-      if (stage !== 'confirming' || requestId.current === null) return;
+      if (isRealDevice || stage !== 'confirming' || requestId.current === null)
+        return;
       if (allow) {
         confirm();
       } else {
         requestId.current = null;
+        userTouchedSelection.current = false;
         reject();
         setSelected(current.id);
       }
     },
-    [confirm, current.id, reject, stage],
+    [confirm, current.id, isRealDevice, reject, stage],
   );
 
   useThemeDemoBridge(
@@ -82,25 +142,33 @@ export default function HardwareThemeDemoModal() {
       errorKind,
     },
     decide,
+    { enabled: !isRealDevice },
   );
 
   let step: IDeviceStageStep = 'off';
-  if (stage === 'confirming') step = 'confirm';
-  if (
-    stage === 'sending' ||
-    stage === 'saving' ||
-    stage === 'restarting' ||
-    stage === 'reconnecting'
-  )
-    step = 'processing';
+  if (!isRealDevice) {
+    if (stage === 'confirming') step = 'confirm';
+    if (
+      stage === 'sending' ||
+      stage === 'saving' ||
+      stage === 'restarting' ||
+      stage === 'reconnecting'
+    )
+      step = 'processing';
+  }
   const { closable, exitAllowed, stalled } = useDeviceStageExitPolicy({ step });
   const onEscape = useCallback(() => {
     if (exitAllowed) cancelRequest();
   }, [cancelRequest, exitAllowed]);
-  useDeviceStageEscapeOwner({ stageOn: step !== 'off', onEscape });
+  useDeviceStageEscapeOwner({
+    stageOn: !isRealDevice && step !== 'off',
+    onEscape,
+  });
 
   useEffect(() => {
     if (stage !== 'success') return undefined;
+    userTouchedSelection.current = false;
+    requestId.current = null;
     const timer = setTimeout(() => pop(), 1000);
     return () => clearTimeout(timer);
   }, [pop, stage]);
@@ -116,21 +184,23 @@ export default function HardwareThemeDemoModal() {
   return (
     <Page scrollEnabled safeAreaEnabled>
       <Page.Header title={zh ? '设备主题' : 'Device theme'} />
-      <DeviceStage
-        step={step}
-        deviceType="pro2"
-        deviceName="OneKey Pro 2"
-        connectionType="usb"
-        transferProgress={stage === 'sending' ? progress : undefined}
-        transferLabel={
-          stage === 'sending'
-            ? `${intl.formatMessage({ id: ETranslations.hardware_transferring_data })} ${progress}%`
-            : undefined
-        }
-        processingLabel={processingLabel}
-        onClose={closable && !busy ? cancelRequest : undefined}
-        waitStalled={stalled}
-      />
+      {!isRealDevice ? (
+        <DeviceStage
+          step={step}
+          deviceType="pro2"
+          deviceName="OneKey Pro 2"
+          connectionType="usb"
+          transferProgress={stage === 'sending' ? progress : undefined}
+          transferLabel={
+            stage === 'sending'
+              ? `${intl.formatMessage({ id: ETranslations.hardware_transferring_data })} ${progress}%`
+              : undefined
+          }
+          processingLabel={processingLabel}
+          onClose={closable && !busy ? cancelRequest : undefined}
+          waitStalled={stalled}
+        />
+      ) : null}
       <Page.Body px="$4" py="$3" testID="hardware-theme-page">
         <XStack
           flexDirection="column"
@@ -169,7 +239,7 @@ export default function HardwareThemeDemoModal() {
             <HardwareThemeDemoPicker
               current={current.id}
               selected={selected}
-              onSelect={setSelected}
+              onSelect={handleSelectTheme}
               disabled={stage !== 'idle'}
             />
             {stage === 'error' ? (

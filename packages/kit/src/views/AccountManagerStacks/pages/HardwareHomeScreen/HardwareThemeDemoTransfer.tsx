@@ -1,16 +1,35 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+// cspell:words readback
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
+import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import { useIntl } from 'react-intl';
 
 import { SizableText, YStack, usePreventRemove } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import type { IDBDevice } from '@onekeyhq/kit-bg/src/dbs/local/types';
+import { useDeviceStageAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { UserCancelFromOutside } from '@onekeyhq/shared/src/errors';
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import { isHardwareErrorByCode } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import {
+  clearPendingDeviceTheme,
+  confirmDeviceThemeReadback,
   readBackDemoTheme,
   stageDemoResources,
+  stagePendingDeviceTheme,
   themeOptions,
 } from './hardwareThemeDemo';
+import { buildThemeUploadParamsForPreset } from './hardwareThemeDemoPresets';
 
 import type { IThemeDemoId } from './hardwareThemeDemo';
 
@@ -23,19 +42,48 @@ export type IThemeDemoStage =
   | 'reconnecting'
   | 'success'
   | 'error';
+
 type IAttempt = {
   themeId: IThemeDemoId;
   stage: Exclude<IThemeDemoStage, 'idle'>;
   controller: AbortController;
   errorKind?: 'apply' | 'readback';
+  sawProgress?: boolean;
 };
 
+const USER_CANCEL_HARDWARE_CODES = [
+  HardwareErrorCode.ActionCancelled,
+  HardwareErrorCode.PinCancelled,
+  HardwareErrorCode.DeviceInterruptedFromUser,
+  HardwareErrorCode.CallQueueActionCancelled,
+];
+
+function isThemeUserCancellation(error: unknown): boolean {
+  return (
+    error instanceof UserCancelFromOutside ||
+    errorToastUtils.isUserCancelStyleError(error) ||
+    Boolean(
+      isHardwareErrorByCode({
+        error: error as IOneKeyError | undefined,
+        code: USER_CANCEL_HARDWARE_CODES,
+      }),
+    )
+  );
+}
+
 export function useThemeDemoTransfer({
+  device,
+  iconSize,
   onConfirmed,
+  onCancelled,
 }: {
+  device?: IDBDevice;
+  iconSize?: { width: number; height: number; radius?: number };
   onConfirmed?: () => void;
+  onCancelled?: () => void;
 } = {}) {
   const navigation = useAppNavigation();
+  const [globalStage] = useDeviceStageAtom();
   const active = useRef<IAttempt | null>(null);
   const [state, setState] = useState<{
     stage: IThemeDemoStage;
@@ -58,15 +106,65 @@ export function useThemeDemoTransfer({
     return stop;
   }, [stop]);
 
+  useEffect(() => {
+    if (!device || !active.current) {
+      return;
+    }
+    const attempt = active.current;
+    if (
+      attempt.stage === 'success' ||
+      attempt.stage === 'error' ||
+      attempt.stage === 'reconnecting'
+    ) {
+      return;
+    }
+    const deviceProgress = globalStage?.payload?.deviceProgress;
+    if (globalStage?.step === 'confirm') {
+      attempt.stage = 'confirming';
+      setState((prev) => ({ ...prev, stage: 'confirming' }));
+      return;
+    }
+    if (
+      deviceProgress &&
+      typeof deviceProgress.totalBytes === 'number' &&
+      deviceProgress.totalBytes > 0 &&
+      typeof deviceProgress.progress === 'number'
+    ) {
+      const nextProgress = Math.max(
+        0,
+        Math.min(100, Math.round(deviceProgress.progress)),
+      );
+      attempt.sawProgress = true;
+      attempt.stage = 'sending';
+      setState({ stage: 'sending', progress: nextProgress });
+      return;
+    }
+    if (globalStage?.step === 'processing') {
+      const nextStage: Exclude<IThemeDemoStage, 'idle'> = attempt.sawProgress
+        ? 'saving'
+        : 'confirming';
+      attempt.stage = nextStage;
+      setState((prev) => ({ ...prev, stage: nextStage }));
+    }
+  }, [device, globalStage]);
+
   const cancel = useCallback(() => {
     if (
       !active.current ||
       !['error', 'confirming', 'sending'].includes(active.current.stage)
     )
       return;
+    if (device?.connectId && active.current.stage !== 'error') {
+      void backgroundApiProxy.serviceHardwareUI
+        .deviceStageUserClose({ connectId: device.connectId })
+        .catch(() => undefined);
+    }
+    if (device) {
+      clearPendingDeviceTheme(device);
+    }
     stop();
     setState({ stage: 'idle', progress: 0 });
-  }, [stop]);
+  }, [device, stop]);
 
   usePreventRemove(state.stage !== 'idle', ({ data }) => {
     if (
@@ -78,20 +176,124 @@ export function useThemeDemoTransfer({
     navigation.dispatch(data.action);
   });
 
-  const start = useCallback((themeId: IThemeDemoId) => {
-    if (active.current) return;
-    active.current = {
-      themeId,
-      stage: 'confirming',
-      controller: new AbortController(),
-    };
-    setState({ stage: 'confirming', progress: 0 });
-  }, []);
+  const reconnectRealDevice = useCallback(
+    async (attempt: IAttempt) => {
+      if (!device?.id) {
+        return;
+      }
+      attempt.stage = 'reconnecting';
+      setState({ stage: 'reconnecting', progress: 100 });
+      try {
+        const res =
+          await backgroundApiProxy.serviceHardware.readBackDeviceTheme({
+            dbDeviceId: device.id,
+          });
+        if (attempt.controller.signal.aborted || active.current !== attempt) {
+          return;
+        }
+        const { verified } = confirmDeviceThemeReadback({
+          device,
+          activeThemePath: res.activeThemePath,
+          themeId: attempt.themeId,
+        });
+        if (!verified) {
+          attempt.errorKind = 'readback';
+          attempt.stage = 'error';
+          setState({ stage: 'error', progress: 100 });
+          return;
+        }
+        attempt.stage = 'success';
+        setState({ stage: 'success', progress: 100 });
+        onConfirmed?.();
+      } catch {
+        if (attempt.controller.signal.aborted || active.current !== attempt) {
+          return;
+        }
+        attempt.errorKind = 'readback';
+        attempt.stage = 'error';
+        setState({ stage: 'error', progress: 100 });
+      }
+    },
+    [device, onConfirmed],
+  );
+
+  const runRealDeviceTransfer = useCallback(
+    async (attempt: IAttempt) => {
+      if (!device?.id) {
+        return;
+      }
+      const { signal } = attempt.controller;
+      stagePendingDeviceTheme(device, attempt.themeId);
+      try {
+        const result =
+          attempt.themeId === 'default'
+            ? await backgroundApiProxy.serviceHardware.resetDeviceTheme({
+                dbDeviceId: device.id,
+              })
+            : await backgroundApiProxy.serviceHardware.setDeviceTheme({
+                dbDeviceId: device.id,
+                themeParams: await buildThemeUploadParamsForPreset(
+                  attempt.themeId,
+                  iconSize,
+                ),
+              });
+        if (signal.aborted || active.current !== attempt) {
+          return;
+        }
+        if (!result.readbackConfirmed) {
+          attempt.errorKind = 'readback';
+          attempt.stage = 'error';
+          setState({ stage: 'error', progress: 100 });
+          return;
+        }
+        confirmDeviceThemeReadback({
+          device,
+          activeThemePath: result.activeThemePath,
+          themeId: attempt.themeId,
+        });
+        attempt.stage = 'success';
+        setState({ stage: 'success', progress: 100 });
+        onConfirmed?.();
+      } catch (error) {
+        clearPendingDeviceTheme(device);
+        if (signal.aborted || active.current !== attempt) {
+          return;
+        }
+        if (isThemeUserCancellation(error)) {
+          stop();
+          setState({ stage: 'idle', progress: 0 });
+          onCancelled?.();
+          return;
+        }
+        attempt.errorKind = 'apply';
+        attempt.stage = 'error';
+        setState({ stage: 'error', progress: 0 });
+      }
+    },
+    [device, iconSize, onCancelled, onConfirmed, stop],
+  );
+
+  const start = useCallback(
+    (themeId: IThemeDemoId) => {
+      if (active.current) return;
+      const attempt: IAttempt = {
+        themeId,
+        stage: 'confirming',
+        controller: new AbortController(),
+      };
+      active.current = attempt;
+      setState({ stage: 'confirming', progress: 0 });
+      if (device) {
+        void runRealDeviceTransfer(attempt);
+      }
+    },
+    [device, runRealDeviceTransfer],
+  );
 
   const reject = useCallback(() => {
-    if (active.current?.stage !== 'confirming') return;
+    if (device || active.current?.stage !== 'confirming') return;
     cancel();
-  }, [cancel]);
+  }, [cancel, device]);
 
   const reconnect = useCallback(
     async (attempt: IAttempt) => {
@@ -144,6 +346,9 @@ export function useThemeDemoTransfer({
   );
 
   const confirm = useCallback(() => {
+    if (device) {
+      return;
+    }
     const attempt = active.current;
     if (!attempt || attempt.stage !== 'confirming') return;
     attempt.stage = 'sending';
@@ -176,18 +381,22 @@ export function useThemeDemoTransfer({
       () => clearInterval(timer),
       { once: true },
     );
-  }, [commit]);
+  }, [commit, device]);
 
   const retry = useCallback(() => {
     const attempt = active.current;
     if (attempt?.stage !== 'error') return;
     if (attempt.errorKind === 'readback') {
+      if (device) {
+        void reconnectRealDevice(attempt);
+        return;
+      }
       void reconnect(attempt);
       return;
     }
     stop();
     start(attempt.themeId);
-  }, [reconnect, start, stop]);
+  }, [device, reconnect, reconnectRealDevice, start, stop]);
 
   return {
     ...state,

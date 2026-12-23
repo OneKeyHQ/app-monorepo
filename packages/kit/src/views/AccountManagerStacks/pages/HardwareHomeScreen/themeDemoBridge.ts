@@ -50,7 +50,9 @@ export function useThemeDemoBridge(
   scope: 'details' | 'modal',
   state: IThemeWorkbenchState,
   decide?: (allow: boolean) => void,
+  options?: { enabled?: boolean },
 ) {
+  const enabled = options?.enabled ?? true;
   const endpoint = useRef<IEndpoint>({ state, decide, accepted: null });
 
   useLayoutEffect(() => {
@@ -59,7 +61,7 @@ export function useThemeDemoBridge(
   });
 
   useLayoutEffect(() => {
-    if (!globalThis.parent || globalThis.parent === globalThis.self)
+    if (!enabled || !globalThis.parent || globalThis.parent === globalThis.self)
       return undefined;
     const owner = endpoint.current;
     endpoints[scope] = owner;
@@ -111,12 +113,12 @@ export function useThemeDemoBridge(
       if (wasActive)
         postState(activeEndpoint()?.state ?? idleState(owner.state));
     };
-  }, [scope]);
+  }, [enabled, scope]);
 
   const { stage, progress, current, selected, lang, requestId, errorKind } =
     state;
   useLayoutEffect(() => {
-    if (activeEndpoint() === endpoint.current)
+    if (enabled && activeEndpoint() === endpoint.current)
       postState(endpoint.current.state);
-  }, [current, errorKind, lang, progress, requestId, selected, stage]);
+  }, [current, enabled, errorKind, lang, progress, requestId, selected, stage]);
 }

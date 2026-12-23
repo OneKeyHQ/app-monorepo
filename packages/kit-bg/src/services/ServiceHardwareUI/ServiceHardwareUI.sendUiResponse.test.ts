@@ -1428,6 +1428,34 @@ describe('ServiceHardwareUI Portfolio BLE resume notification', () => {
 
     expect(notifyInteractiveHardwareOperationSucceeded).not.toHaveBeenCalled();
   });
+
+  it('skips Portfolio sync notifications completely when skipPortfolioSync is true', async () => {
+    Object.assign(platformEnv, { isDesktop: true, isNative: false });
+    const {
+      notifyInteractiveHardwareOperationStarted,
+      notifyInteractiveHardwareOperationSucceeded,
+      service,
+    } = prepareService();
+
+    await expect(
+      service.withHardwareProcessing(async () => 'theme-applied', {
+        deviceParams: {
+          dbDevice: {
+            connectId: 'PRO2_USB_ID',
+            connectProtocol: 'V2',
+            deviceType: EDeviceType.Pro2,
+            id: 'db-device-1',
+            vendor: EHardwareVendor.onekey,
+          },
+        } as never,
+        skipPortfolioSync: true,
+      }),
+    ).resolves.toBe('theme-applied');
+    await Promise.resolve();
+
+    expect(notifyInteractiveHardwareOperationStarted).not.toHaveBeenCalled();
+    expect(notifyInteractiveHardwareOperationSucceeded).not.toHaveBeenCalled();
+  });
 });
 
 describe('ServiceHardwareUI.deviceStageWaitForOff', () => {
