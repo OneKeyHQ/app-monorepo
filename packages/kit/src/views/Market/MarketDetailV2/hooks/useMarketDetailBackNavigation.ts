@@ -128,11 +128,6 @@ export function useMarketDetailBackNavigation() {
       navigation.pop();
       return;
     }
-    if (action.type === 'popAndSwitchMarket') {
-      navigation.pop();
-      navigation.switchTab(ETabRoutes.Market);
-      return;
-    }
     if (action.type === 'resetAndSwitchSwap') {
       // Switch first so the Market list never shows for a frame.
       navigation.switchTab(ETabRoutes.Swap);

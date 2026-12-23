@@ -41,6 +41,7 @@ const mockSwitchTab = jest.fn();
 const mockPushModal = jest.fn();
 const mockNavigate = jest.fn<void, unknown[]>();
 let mockIsTwoColumn = false;
+let mockIsTablet = false;
 const mockCaptureGuard = jest.fn(() => () => true);
 const mockPreloadModal = jest
   .fn<Promise<unknown>, []>()
@@ -180,8 +181,10 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   EAppEventBusNames: {},
 }));
 jest.mock('@onekeyhq/shared/src/logger/scopes/perp/perpPageSource', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/shared/src/logger/scopes/perp/perpPageSource')
+  >('@onekeyhq/shared/src/logger/scopes/perp/perpPageSource'),
   setPerpPageEnterSource: (...args: unknown[]) => mockPageEnterSource(...args),
-  EPerpPageEnterSource: {},
 }));
 jest.mock('../../../utils/marketDetailNavigation', () => ({
   dismissDiscoveryMarketDetailForTrade: (...args: unknown[]) =>
@@ -191,6 +194,7 @@ jest.mock('@onekeyhq/components', () => ({
   switchTabAsync: (...args: unknown[]) => mockSwitchTabAsync(...args),
   useMedia: () => ({ gtMd: false }),
   getIsInPageTwoColumn: () => mockIsTwoColumn,
+  isNativeTablet: () => mockIsTablet,
   rootNavigationRef: {
     current: {
       navigate: (...args: unknown[]) => mockNavigate(...args),
@@ -247,6 +251,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockProxyUnavailable = false;
   mockIsTwoColumn = false;
+  mockIsTablet = false;
   mockSwitchTabAsync.mockReset().mockResolvedValue(undefined);
   mockTicker = undefined;
   mockDismissed = false;
@@ -395,8 +400,36 @@ it.each([false, true])(
   },
 );
 
+it('opens a pair over the detail on a phone, which stays for the way back', async () => {
+  jest.useFakeTimers();
+  mockSimpleMode.mockResolvedValueOnce(true);
+  mockTicker = 'xyz:AAPL';
+  mockRouteKey = 'market-detail';
+  setTabState(ETabRoutes.Market);
+  render(<PerpetualTradingBanner />);
+  await act(async () => {
+    mockPress?.();
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  expect(mockSwitchTab).not.toHaveBeenCalled();
+  expect(mockDismissDiscoveryDetail).not.toHaveBeenCalled();
+  expect(mockPendingInstrument).toHaveBeenCalledTimes(1);
+  expect(mockClearPendingInstrument).not.toHaveBeenCalled();
+  expect(mockPageEnterSource).toHaveBeenCalledWith('marketBanner');
+  expect(mockPushModal.mock.calls).toEqual([
+    [
+      EModalRoutes.PerpModal,
+      {
+        screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+        params: { coin: 'xyz:AAPL' },
+      },
+    ],
+  ]);
+});
+
 it('lets the focused Simple detail switch the contract without a background round trip after the tab switch', async () => {
   jest.useFakeTimers();
+  mockIsTablet = true;
   mockSimpleMode.mockResolvedValueOnce(true);
   mockPreloadSimpleMarket.mockReturnValueOnce(new Promise(() => {}));
   mockTicker = 'xyz:AAPL';
@@ -434,6 +467,7 @@ it.each([
   'waits for a delayed Easy tab switch and cleans up on $outcome',
   async ({ outcome, tab, modal, noEvent }) => {
     jest.useFakeTimers();
+    mockIsTablet = true;
     mockSimpleMode.mockResolvedValueOnce(true);
     mockIsTwoColumn = outcome === 'timeout';
     mockTicker = 'BTC';
@@ -485,6 +519,7 @@ it.each([true, false])(
   'opens Easy in the current layout after resizing during preparation (two columns at open: %s)',
   async (isTwoColumnAtOpen) => {
     jest.useFakeTimers();
+    mockIsTablet = true;
     mockSimpleMode.mockResolvedValueOnce(true);
     mockIsTwoColumn = !isTwoColumnAtOpen;
     mockRouteKey = 'market-list';
@@ -505,6 +540,7 @@ it.each([true, false])(
 
 it('opens Easy on the Perp stack on iPad landscape without preparing Pro actions', async () => {
   jest.useFakeTimers();
+  mockIsTablet = true;
   mockSimpleMode.mockResolvedValueOnce(true);
   mockIsTwoColumn = true;
   mockTicker = 'BTC';

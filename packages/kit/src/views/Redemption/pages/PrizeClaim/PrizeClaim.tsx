@@ -235,6 +235,7 @@ function PrizeClaimPage() {
   const isMounted = useIsMounted();
   // A retry of the same payload reuses its key, so the server stores it once.
   const idempotencyRef = useRef<{ payload: string; key: string } | null>(null);
+  const failureToastRef = useRef<ReturnType<typeof Toast.error>>(undefined);
 
   const form = useForm<IPrizeAnswers>({
     defaultValues: Object.fromEntries(
@@ -314,6 +315,15 @@ function PrizeClaimPage() {
     return true;
   }, [isMounted, loadCampaign, navigation]);
 
+  const showFailure = useCallback((title: string) => {
+    failureToastRef.current = Toast.error({
+      title,
+      // Plain toasts with the same title share one card. With an onClose this
+      // one keeps its own, so closing it never takes another caller's away.
+      onClose: () => undefined,
+    });
+  }, []);
+
   const submit = useCallback(
     // Runs after the confirm dialog has closed: the page owns the request,
     // and the form stays locked until it settles, so what was confirmed is
@@ -322,6 +332,9 @@ function PrizeClaimPage() {
       if (submittingRef.current) return;
       submittingRef.current = true;
       setIsSubmitting(true);
+      // The last attempt's failure no longer holds; left alone, it would still
+      // be on screen over the success page.
+      failureToastRef.current?.close();
       let done = false;
       try {
         const payload = {
@@ -360,15 +373,14 @@ function PrizeClaimPage() {
             return;
           }
           if (!isMounted.current) return;
-          Toast.error({
-            title:
-              result.error.code === EBtcRewardErrorCode.Unknown ||
+          showFailure(
+            result.error.code === EBtcRewardErrorCode.Unknown ||
               !result.error.message
-                ? intl.formatMessage({
-                    id: ETranslations.redemption_prize_submit_failed__msg,
-                  })
-                : result.error.message,
-          });
+              ? intl.formatMessage({
+                  id: ETranslations.redemption_prize_submit_failed__msg,
+                })
+              : result.error.message,
+          );
           return;
         }
         done = true;
@@ -379,11 +391,11 @@ function PrizeClaimPage() {
         });
       } catch {
         if (!isMounted.current) return;
-        Toast.error({
-          title: intl.formatMessage({
+        showFailure(
+          intl.formatMessage({
             id: ETranslations.redemption_prize_submit_failed__msg,
           }),
-        });
+        );
       } finally {
         // A finished claim stays locked so a late tap cannot send it again.
         submittingRef.current = done;
@@ -399,6 +411,7 @@ function PrizeClaimPage() {
       navigation,
       openExistingClaim,
       reloadConfig,
+      showFailure,
     ],
   );
 

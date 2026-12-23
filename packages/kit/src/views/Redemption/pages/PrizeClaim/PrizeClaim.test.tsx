@@ -4,6 +4,7 @@ import type { ReactElement, ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { Toast } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   IPrizeClaimConfig,
@@ -16,6 +17,9 @@ const mockResolve = jest.fn();
 const mockSubmit = jest.fn();
 const mockReplace = jest.fn();
 const mockToast = jest.fn();
+// The error toasts on screen.
+let mockVisibleToasts: { title: string; onClose?: () => void }[] = [];
+const visibleTitles = () => mockVisibleToasts.map(({ title }) => title);
 let mockConfig: IPrizeClaimConfig;
 let mockDialog:
   | {
@@ -29,7 +33,8 @@ let mockDialog:
 jest.mock('react-intl', () => {
   const intl = {
     locale: 'en-US',
-    formatMessage: ({ id }: { id: string }) => id,
+    formatMessage: ({ id }: { id: string }, values?: { count: number }) =>
+      values ? `${id} ${values.count}` : id,
   };
   return { useIntl: () => intl };
 });
@@ -56,6 +61,7 @@ jest.mock('@onekeyhq/components', () => {
             {React.cloneElement(children, {
               value: field.value,
               onChange: field.onChange,
+              hasError: Boolean(fieldState.error),
             })}
             <p>{fieldState.error?.message}</p>
           </>
@@ -66,17 +72,20 @@ jest.mock('@onekeyhq/components', () => {
   const Input = ({
     testID,
     value,
+    error,
     onChange,
     onChangeText,
   }: {
     testID: string;
     value: string;
+    error?: boolean;
     onChange?: (text: string) => void;
     onChangeText?: (text: string) => void;
   }) => (
     <input
       data-testid={testID}
       value={value}
+      aria-invalid={error}
       onChange={(e) => (onChangeText ?? onChange)?.(e.target.value)}
     />
   );
@@ -108,7 +117,25 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: Box,
     Stack: Box,
     TextAreaInput: Input,
-    Toast: { error: (params: unknown) => mockToast(params) as unknown },
+    Toast: {
+      error: (params: { title: string; onClose?: () => void }) => {
+        mockToast({ title: params.title });
+        // Like the real one: plain toasts with the same title share a card.
+        const shared = mockVisibleToasts.find(
+          (item) =>
+            item.title === params.title && !item.onClose && !params.onClose,
+        );
+        const toast = shared ?? params;
+        if (!shared) mockVisibleToasts.push(toast);
+        return {
+          close: () => {
+            mockVisibleToasts = mockVisibleToasts.filter(
+              (item) => item !== toast,
+            );
+          },
+        };
+      },
+    },
     XStack: Box,
     YStack: Box,
   };
@@ -183,6 +210,7 @@ const confirm = () =>
 beforeEach(() => {
   jest.clearAllMocks();
   mockDialog = undefined;
+  mockVisibleToasts = [];
 });
 
 describe('confirm dialog title', () => {
@@ -247,6 +275,72 @@ it('blocks an email whose domain has an empty part', async () => {
   expect(mockDialog).toBeDefined();
 });
 
+describe('answers longer than the server accepts', () => {
+  const MAX = ETranslations.redemption_prize_field_max_length__msg;
+  const invalid = (part: string) =>
+    inputOf(`address-${part}`).getAttribute('aria-invalid');
+
+  it('names every address part that is too long and submits once shortened', async () => {
+    mockSubmit.mockResolvedValue({ success: true, data: {} });
+    open([ADDRESS]);
+    type('address-city', 'Testville');
+    type('address-line1', 'a'.repeat(201));
+    type('address-postalCode', '1'.repeat(65));
+    await submitForm();
+    expect(mockDialog).toBeUndefined();
+    expect(document.body.textContent).toContain(
+      `${ETranslations.redemption_prize_address_street__title}: ${MAX} 200\n` +
+        `${ETranslations.redemption_prize_address_postal_code__title}: ${MAX} 64`,
+    );
+    expect(invalid('line1')).toBe('true');
+    expect(invalid('postalCode')).toBe('true');
+    expect(invalid('city')).toBe('false');
+    // Nothing is cut or cleared.
+    expect(inputOf('address-line1')).toHaveProperty('value', 'a'.repeat(201));
+    expect(inputOf('address-city')).toHaveProperty('value', 'Testville');
+
+    await act(async () => {
+      type('address-line1', 'a'.repeat(200));
+      type('address-postalCode', '1'.repeat(64));
+    });
+    await submitForm();
+    await confirm();
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(mockSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'CODE',
+        answers: {
+          address: expect.objectContaining({
+            city: 'Testville',
+            line1: 'a'.repeat(200),
+            postalCode: '1'.repeat(64),
+          }) as unknown,
+        },
+      }),
+    );
+  });
+
+  it.each([
+    ['text', undefined, 200],
+    ['textarea', undefined, 2000],
+    // The configured limit wins over the default, in both directions.
+    ['text', 500, 500],
+    ['textarea', 100, 100],
+  ] as const)('limits a %s set to %s to %d', async (kind, maxLength, max) => {
+    open([{ ...field('note', kind), maxLength }], 'infoOnly');
+    type('note', 'a'.repeat(max + 1));
+    await submitForm();
+    expect(mockDialog).toBeUndefined();
+    expect(screen.getByText(`${MAX} ${max}`)).toBeTruthy();
+
+    await act(async () => {
+      type('note', ` ${'a'.repeat(max)} `);
+    });
+    await submitForm();
+    expect(mockDialog).toBeDefined();
+  });
+});
+
 describe('form changed on the server', () => {
   const CHANGED = {
     success: false,
@@ -303,6 +397,64 @@ it.each([
   await submitForm();
   await confirm();
   expect(mockToast.mock.calls).toEqual([[{ title: 'Server reason.' }]]);
+});
+
+describe('retrying while the failure message is still visible', () => {
+  const GENERIC = ETranslations.redemption_prize_submit_failed__msg;
+
+  async function failOnce(otherTitle = 'other') {
+    mockSubmit.mockResolvedValueOnce(TIMEOUT);
+    open([]);
+    await submitForm();
+    await confirm();
+    expect(visibleTitles()).toEqual([GENERIC]);
+    // Something else reports an error meanwhile.
+    Toast.error({ title: otherTitle });
+    await submitForm();
+  }
+
+  it('removes it, and only it, when the retry succeeds', async () => {
+    await failOnce();
+    mockSubmit.mockResolvedValueOnce({ success: true, data: {} });
+    await confirm();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(visibleTitles()).toEqual(['other']);
+  });
+
+  it('keeps the same message reported by something else', async () => {
+    await failOnce(GENERIC);
+    mockSubmit.mockResolvedValueOnce({ success: true, data: {} });
+    await confirm();
+    expect(visibleTitles()).toEqual([GENERIC]);
+  });
+
+  it('removes it when the retry finds the stored claim', async () => {
+    await failOnce();
+    mockSubmit.mockResolvedValueOnce({
+      success: false,
+      error: { code: 100_703, message: 'Used.' },
+    });
+    mockResolve.mockResolvedValue({
+      success: true,
+      data: { prizeCampaign: { ...mockConfig, myClaim: { claimId: 'x' } } },
+    });
+    await confirm();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(visibleTitles()).toEqual(['other']);
+  });
+
+  it.each([
+    ['another reason', { code: 100_705, message: 'Ended.' }, 'Ended.'],
+    ['the same reason', TIMEOUT.error, GENERIC],
+  ])(
+    'shows only the latest failure when the retry fails for %s',
+    async (_name, error, latest) => {
+      await failOnce();
+      mockSubmit.mockResolvedValueOnce({ success: false, error });
+      await confirm();
+      expect(visibleTitles()).toEqual(['other', latest]);
+    },
+  );
 });
 
 it('shows the generic message when the submit itself times out', async () => {

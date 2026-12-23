@@ -324,10 +324,12 @@ export function StockPriceLineChart({
   priceZone,
   priceFormatBase: customPriceFormatBase,
   priceScaleMinimumWidth = 0,
+  monospaceAxis,
   compactPriceAxis,
   onPlotWidthChange,
   onChartDrawn,
   valueFormatter,
+  axisValueFormatter = valueFormatter,
   showCurrentPriceLabel,
   priceScaleFormat,
   testID,
@@ -364,6 +366,7 @@ export function StockPriceLineChart({
   priceZone?: ILightweightChartPriceZone;
   priceFormatBase?: number;
   priceScaleMinimumWidth?: number;
+  monospaceAxis?: boolean;
   compactPriceAxis?: boolean;
   onPlotWidthChange?: (width: number) => void;
   // Native only: the first frame with a line is drawn, with its time. A
@@ -372,6 +375,8 @@ export function StockPriceLineChart({
   onChartDrawn?: (drawnAt: number) => void;
   // A pair is denominated in its quote asset on both the axis and the tooltip.
   valueFormatter?: (value: number) => string;
+  // Compact price badges must not truncate the hover or native scrub price.
+  axisValueFormatter?: (value: number) => string;
   // Pins the latest price to the price axis on the line's full-strength color,
   // without the dashed price line lightweight-charts pairs it with.
   showCurrentPriceLabel?: boolean;
@@ -482,15 +487,15 @@ export function StockPriceLineChart({
   toUtcTimestampRef.current = localTimeScale?.toUtcTimestamp;
   const priceFormatter = useCallback(
     (price: number) => {
-      if (valueFormatter) return valueFormatter(price);
+      if (axisValueFormatter) return axisValueFormatter(price);
       if (priceScaleFormat === 'full') return formatChartPriceFull(price);
       if (priceScaleFormat === 'stock') return formatStockChartPrice(price);
       return formatChartPrice(price, PRICE_SCALE_MAX_CHARACTERS);
     },
-    [priceScaleFormat, valueFormatter],
+    [priceScaleFormat, axisValueFormatter],
   );
   const priceTickFormatter =
-    !valueFormatter && priceScaleFormat === 'full'
+    !axisValueFormatter && priceScaleFormat === 'full'
       ? formatChartPriceFullTicks
       : undefined;
   const priceFormatBase = useMemo(
@@ -928,6 +933,7 @@ export function StockPriceLineChart({
         priceScaleMargins={PRICE_SCALE_MARGINS}
         priceScaleEntireTextOnly
         priceScaleMinimumWidth={priceScaleMinimumWidth}
+        monospaceAxis={monospaceAxis}
         compactPriceAxis={compactPriceAxis}
         hideCrosshairPriceLabel={
           compactPriceAxis && useNativeScrub && hoverLabelShowsPrice

@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
+import { useIntl } from 'react-intl';
 import {
   BackHandler,
   StyleSheet,
@@ -18,7 +19,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
-import { YStack, useKeyboardHeight } from '@onekeyhq/components';
+import { Button, YStack, useKeyboardHeight } from '@onekeyhq/components';
 import { ImperativeOverlayMountBody } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import {
   AmountKeypadKeys,
@@ -26,6 +27,7 @@ import {
   AmountKeypadShortcut,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type { ITradingKeypad } from './tradingKeypad';
@@ -143,12 +145,30 @@ function PageKeypadOverlay({
   );
 }
 
+function KeypadDoneButton({ onPress }: { onPress: () => void }) {
+  const intl = useIntl();
+  return (
+    <YStack px="$5">
+      <Button
+        testID="perp-trading-keypad-done"
+        size="large"
+        variant="primary"
+        onPress={onPress}
+      >
+        {intl.formatMessage({ id: ETranslations.global_done })}
+      </Button>
+    </YStack>
+  );
+}
+
 export function TradingFormKeypad({
   keypad,
   inline = false,
+  action,
 }: {
   keypad: ITradingKeypad;
   inline?: boolean;
+  action?: ReactNode;
 }) {
   const field = useSyncExternalStore(
     keypad.subscribe,
@@ -179,15 +199,22 @@ export function TradingFormKeypad({
       onClear={field.onClear}
     />
   );
+  if (inline && action) {
+    return (
+      <YStack px="$5" pt="$3" gap="$2">
+        {action}
+        {keys}
+      </YStack>
+    );
+  }
+
   const panel = shortcuts?.length ? (
     <AmountKeypadPanel
-      compact
-      showAction={false}
-      action={null}
+      showAction={!field.isEmpty}
+      action={<KeypadDoneButton onPress={keypad.dismiss} />}
       shortcuts={shortcuts.map((shortcut) => (
         <AmountKeypadShortcut
           key={shortcut.testID}
-          compact
           testID={shortcut.testID}
           disabled={shortcut.disabled}
           onPress={shortcut.onPress}

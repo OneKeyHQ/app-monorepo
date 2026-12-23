@@ -17,7 +17,10 @@ import {
 } from '@onekeyhq/components';
 import type { ILottieViewHandle } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import {
+  opensSupportInPanel,
+  showIntercom,
+} from '@onekeyhq/kit/src/views/Intercom/client';
 import { SUPPORT_URL } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -253,7 +256,7 @@ const PreSwapConfirmResult = ({
               if (supportUrl?.includes(SUPPORT_URL)) {
                 // The review dialog is a full-window overlay on native and
                 // would cover the support page pushed underneath it.
-                await dialogInstance.close();
+                if (!opensSupportInPanel()) await dialogInstance.close();
                 await showIntercom();
               } else {
                 openUrlExternal(supportUrl ?? '');

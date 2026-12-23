@@ -11,7 +11,7 @@ import type { TOKEN_SIMPLE_CHART_RANGES } from '@onekeyhq/kit/src/views/Market/M
 import { divideMarketKLineCloses } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import { getTwapTokenKey } from '../utils/twapDisplayUtils';
+import { getTwapTokenKey } from '../utils/twapTokenKey';
 
 type ITwapPairRateToken = Pick<
   ISwapToken,
