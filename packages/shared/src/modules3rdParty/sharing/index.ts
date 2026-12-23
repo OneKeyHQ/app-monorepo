@@ -1,15 +1,18 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
-import type { SharingOptions } from 'expo-sharing';
+import type { SharingOptions } from '@onekeyfe/react-native-sharing';
 
-const mock = {
-  shareAsync: async (_url: string, _options: SharingOptions = {}) => {
+const sharing = {
+  shareAsync: async (
+    _url: string,
+    _options: SharingOptions = {},
+  ): Promise<void> => {
     throw new OneKeyLocalError('Function not implemented.');
   },
-  isAvailableAsync: async () => {
+  isAvailableAsync: async (): Promise<boolean> => {
     throw new OneKeyLocalError('Function not implemented.');
   },
 };
 
 // only native modules available, please check index.native.ts
-export default mock;
+export default sharing;
