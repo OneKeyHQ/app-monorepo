@@ -75,6 +75,9 @@ export default {
     'packages/kit/src/views/Prime/pages/PrimeFeatures/PrimeFeatureVideo(?:Player\\.native)?\\.test\\.tsx',
     // Needs jest.isolateModules to give each case a fresh cache singleton.
     'packages/kit/src/views/Prime/pages/PrimeFeatures/primeFeatureVideoCache\\.test\\.ts',
+    'packages/kit/src/views/Redemption/components/RedemptionCenterDialog\\.test\\.tsx',
+    'packages/kit/src/views/Redemption/pages/PrizeClaim/PrizeClaim\\.test\\.tsx',
+    'packages/kit/src/views/Redemption/pages/RedemptionHistory\\.test\\.tsx',
     'packages/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus\\.test\\.tsx',
     'packages/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/useWalletBoundReferralCode\\.test\\.tsx',
     'packages/kit/src/views/ReferFriends/pages/RewardDistributionHistory/hooks/usePayoutAddressRow\\.test\\.tsx',
