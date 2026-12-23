@@ -24,9 +24,26 @@ import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
 import { RedemptionTestIDs } from '../../testIDs';
 import { isValidPrizePhone, parsePrizePhone } from '../phone';
-import { isCityOptional, isLargeToSmallAddress } from '../utils';
+import {
+  PRIZE_ADDRESS_MAX_LENGTH,
+  checkPrizeAddress,
+  isCityOptional,
+  isLargeToSmallAddress,
+} from '../utils';
 
+import type { IPrizeAddressPart } from '../utils';
 import type { IntlShape } from 'react-intl';
+
+const ADDRESS_PART_LABELS: Record<IPrizeAddressPart, ETranslations> = {
+  region: ETranslations.redemption_prize_address_region__title,
+  city: ETranslations.redemption_prize_address_city__title,
+  line1: ETranslations.redemption_prize_address_street__title,
+  line2: ETranslations.redemption_prize_address_unit__title,
+  postalCode: ETranslations.redemption_prize_address_postal_code__title,
+};
+
+// What the claim server allows when the config sets no maxLength.
+const DEFAULT_MAX_LENGTH = { text: 200, textarea: 2000 };
 
 const blankText = (text?: string) => !text?.trim();
 
@@ -128,19 +145,26 @@ export function validatePrizeField(
     }
     case 'address': {
       const address = value as IPrizeAddressValue;
-      const cityOptional = isCityOptional(address.country);
-      return (
-        Boolean(
-          address.country &&
-          (address.city.trim() || cityOptional) &&
-          address.line1.trim(),
-        ) ||
-        intl.formatMessage({
-          id: cityOptional
+      const { missing, tooLong } = checkPrizeAddress(address);
+      if (!address.country || missing.length) {
+        return intl.formatMessage({
+          id: isCityOptional(address.country)
             ? ETranslations.redemption_prize_address_incomplete_no_city__msg
             : ETranslations.redemption_prize_address_incomplete__msg,
+        });
+      }
+      if (!tooLong.length) return true;
+      // The parts share one message slot, so each line names its part.
+      return tooLong
+        .map((part) => {
+          const label = intl.formatMessage({ id: ADDRESS_PART_LABELS[part] });
+          const limit = intl.formatMessage(
+            { id: ETranslations.redemption_prize_field_max_length__msg },
+            { count: PRIZE_ADDRESS_MAX_LENGTH[part] },
+          );
+          return `${label}: ${limit}`;
         })
-      );
+        .join('\n');
     }
     case 'select':
       // An option removed by a config change no longer counts as chosen.
@@ -152,7 +176,14 @@ export function validatePrizeField(
       );
     case 'text':
     case 'textarea':
-      return validateLength(field, String(value).trim(), intl);
+      return validateLength(
+        {
+          ...field,
+          maxLength: field.maxLength ?? DEFAULT_MAX_LENGTH[field.type],
+        },
+        String(value).trim(),
+        intl,
+      );
     default:
       return true;
   }
@@ -301,46 +332,24 @@ function AddressInput({
     latest.current = next;
     onChange?.(next);
   };
-  // Mark the required parts still empty when the field has an error.
-  const isMissing = (
-    key: 'region' | 'city' | 'line1' | 'line2' | 'postalCode',
-  ) =>
-    Boolean(hasError) &&
-    !current[key]?.trim() &&
-    (key === 'line1' || (key === 'city' && !isCityOptional(current.country)));
-  const input = (
-    key: 'region' | 'city' | 'line1' | 'line2' | 'postalCode',
-    placeholder: ETranslations,
-  ) => (
+  // Mark the parts the error message is about: empty ones come first.
+  const { missing, tooLong } = checkPrizeAddress(current);
+  const invalidParts = missing.length ? missing : tooLong;
+  const input = (key: IPrizeAddressPart) => (
     <Input
       testID={`${testID}-${key}`}
       size="large"
-      placeholder={intl.formatMessage({ id: placeholder })}
+      placeholder={intl.formatMessage({ id: ADDRESS_PART_LABELS[key] })}
       value={current[key] ?? ''}
-      error={isMissing(key)}
+      error={Boolean(hasError) && invalidParts.includes(key)}
       onChangeText={(text) => set({ [key]: text })}
     />
   );
-  const region = input(
-    'region',
-    ETranslations.redemption_prize_address_region__title,
-  );
-  const city = input(
-    'city',
-    ETranslations.redemption_prize_address_city__title,
-  );
-  const line1 = input(
-    'line1',
-    ETranslations.redemption_prize_address_street__title,
-  );
-  const line2 = input(
-    'line2',
-    ETranslations.redemption_prize_address_unit__title,
-  );
-  const postalCode = input(
-    'postalCode',
-    ETranslations.redemption_prize_address_postal_code__title,
-  );
+  const region = input('region');
+  const city = input('city');
+  const line1 = input('line1');
+  const line2 = input('line2');
+  const postalCode = input('postalCode');
   return (
     <YStack gap="$2">
       <Select

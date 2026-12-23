@@ -74,7 +74,7 @@ export function TwapOrderSummary({
   const subtitleSize = isDetail ? '$bodyMd' : '$bodySm';
   const badgeConfig = isDetail
     ? undefined
-    : getTwapOrderStatusBadgeConfig(state.status);
+    : getTwapOrderStatusBadgeConfig(state.status, order);
   const networkName =
     networkUtils.getLocalNetworkInfo(order.networkId)?.name ?? order.networkId;
   const statusBadge = badgeConfig ? (
