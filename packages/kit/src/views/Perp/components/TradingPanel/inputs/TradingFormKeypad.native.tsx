@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
@@ -12,6 +12,7 @@ import {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
+  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -19,9 +20,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
-import { Button, YStack, useKeyboardHeight } from '@onekeyhq/components';
+import { Button, Icon, YStack, useKeyboardHeight } from '@onekeyhq/components';
 import { ImperativeOverlayMountBody } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import {
+  AMOUNT_KEYPAD_RAISED_EDGE,
   AmountKeypadKeys,
   AmountKeypadPanel,
   AmountKeypadShortcut,
@@ -32,8 +34,16 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type { ITradingKeypad } from './tradingKeypad';
 
+type IField = NonNullable<ReturnType<ITradingKeypad['getField']>>;
+
 const NO_ANIMATION = { enter: { type: 'none' } } as const;
-const RISE_EASING = Easing.bezier(0.32, 0.72, 0, 1);
+// As the system keyboard: a quick ease-out up, a little quicker down
+const RISE_MS = 250;
+const FALL_MS = 200;
+const EASE = Easing.bezier(0.32, 0.72, 0, 1);
+// From one field to another, the first loses its focus just before the next
+// takes it: the keypad waits for that, or it would dip in between
+const HANDOVER_MS = 50;
 // Android mounts the overlay outside the app's root view, where no gesture
 // handler root reaches: the keys' tap gestures (react-native-gesture-handler)
 // then never fire (OK-69771), so the panel brings its own root there, as the
@@ -55,15 +65,18 @@ function KeypadGestureRoot({ children }: { children: ReactNode }) {
 function PageKeypadOverlay({
   keypad,
   id,
-  hasShortcut,
+  raised,
+  onLowered,
   children,
 }: {
   keypad: ITradingKeypad;
   id: string;
-  hasShortcut: boolean;
+  raised: boolean;
+  onLowered: () => void;
   children: ReactNode;
 }) {
   const focused = useRouteIsFocused();
+  const visible = raised && focused;
   const { height } = useWindowDimensions();
   const keyboardHeight = useKeyboardHeight();
   // iPadOS can keep its shortcut bar above the home indicator.
@@ -71,24 +84,34 @@ function PageKeypadOverlay({
     initialWindowMetrics?.insets.bottom ?? 0,
     platformEnv.isNativeIOSPad && keyboardHeight <= 120 ? keyboardHeight : 0,
   );
-  const [layout, setLayout] = useState<{
-    height: number;
-    hasShortcut: boolean;
-  }>();
-  const panelHeight = layout?.height ?? 0;
+  const [panelHeight, setPanelHeight] = useState(0);
   const measured = panelHeight > 0;
   // As on Swap, slide only the measured panel. The full-screen overlay's
   // spring would carry the keys past their resting position.
   const reduceMotion = useReducedMotion();
   const progress = useSharedValue(0);
   useEffect(() => {
-    if (measured) {
-      progress.value = withTiming(1, {
-        duration: reduceMotion ? 0 : 250,
-        easing: RISE_EASING,
-      });
+    if (!measured) return;
+    const slide = () => {
+      let duration = visible ? RISE_MS : FALL_MS;
+      if (reduceMotion) duration = 0;
+      progress.value = withTiming(
+        visible ? 1 : 0,
+        { duration, easing: EASE },
+        (finished) => {
+          if (finished && !visible) runOnJS(onLowered)();
+        },
+      );
+    };
+    if (visible) {
+      slide();
+      return;
     }
-  }, [measured, progress, reduceMotion]);
+    // A timer here, not a delay on the animation: however busy this thread is,
+    // the next field's focus is already in line ahead of it
+    const timer = setTimeout(slide, HANDOVER_MS);
+    return () => clearTimeout(timer);
+  }, [measured, onLowered, progress, reduceMotion, visible]);
   const panelStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: (1 - progress.value) * (panelHeight || height) }],
   }));
@@ -98,14 +121,9 @@ function PageKeypadOverlay({
   }, [focused, keypad]);
 
   useEffect(() => {
-    // Switching fields can remove the entire shortcuts row. Wait for its
-    // new layout before checking whether the input would be covered.
-    if (layout?.hasShortcut === hasShortcut && layout.height > 0) {
-      keypad.reveal(id, height - layout.height);
-    }
-  }, [hasShortcut, height, id, keypad, layout]);
+    if (visible && measured) keypad.reveal(id, height - panelHeight);
+  }, [height, id, keypad, measured, panelHeight, visible]);
 
-  if (!focused) return null;
   return (
     <ImperativeOverlayMountBody target="global">
       <OverlayView
@@ -124,17 +142,20 @@ function PageKeypadOverlay({
         >
           <Animated.View
             testID="perp-trading-keypad-panel"
+            // On its way down it still takes the taps on it, and its keys type
+            // nothing: let through, one could land on Buy or Sell
             collapsable={false}
             style={[styles.panel, panelStyle]}
             onLayout={(event) =>
-              setLayout({
-                height: event.nativeEvent.layout.height,
-                hasShortcut,
-              })
+              setPanelHeight(event.nativeEvent.layout.height)
             }
           >
             <KeypadGestureRoot>
-              <YStack bg="$bgApp" pb={bottomInset}>
+              <YStack
+                bg="$bgApp"
+                {...AMOUNT_KEYPAD_RAISED_EDGE}
+                pb={bottomInset}
+              >
                 {children}
               </YStack>
             </KeypadGestureRoot>
@@ -158,6 +179,109 @@ function KeypadDoneButton({ onPress }: { onPress: () => void }) {
         {intl.formatMessage({ id: ETranslations.global_done })}
       </Button>
     </YStack>
+  );
+}
+
+// Beside the quick amounts, where Done has no room. As tall as they are, and
+// round, so it doesn't read as one of them.
+function KeypadCollapseButton({ onPress }: { onPress: () => void }) {
+  const intl = useIntl();
+  return (
+    <Button
+      testID="perp-trading-keypad-collapse"
+      aria-label={intl.formatMessage({ id: ETranslations.global_collapse })}
+      size="large"
+      variant="secondary"
+      w={50}
+      pl={0}
+      pr={0}
+      childrenAsText={false}
+      onPress={onPress}
+    >
+      <Icon name="KeyboardDownOutline" size="$6" color="$icon" />
+    </Button>
+  );
+}
+
+function KeypadKeys({ field }: { field: IField }) {
+  return (
+    <AmountKeypadKeys
+      key={field.id}
+      testID="perp-trading-keypad"
+      size="default"
+      showDecimal={field.showDecimal}
+      hasDecimal={field.hasDecimal}
+      isEmpty={field.isEmpty}
+      onKeyPress={field.onKeyPress}
+      onClear={field.onClear}
+    />
+  );
+}
+
+function KeypadPanel({
+  keypad,
+  field,
+  inline = false,
+}: {
+  keypad: ITradingKeypad;
+  field: IField;
+  inline?: boolean;
+}) {
+  const { shortcuts } = field;
+  const hasShortcuts = Boolean(shortcuts?.length);
+  const keys = <KeypadKeys field={field} />;
+  if (inline && !hasShortcuts) return <YStack px="$5">{keys}</YStack>;
+  // Over the page, the row above the keys always holds a way to put them
+  // down; a dialog has its own buttons
+  return (
+    <AmountKeypadPanel
+      showAction={!hasShortcuts || !field.isEmpty}
+      action={<KeypadDoneButton onPress={keypad.dismiss} />}
+      shortcuts={
+        <>
+          {shortcuts?.map((shortcut) => (
+            <AmountKeypadShortcut
+              key={shortcut.testID}
+              testID={shortcut.testID}
+              disabled={shortcut.disabled}
+              onPress={shortcut.onPress}
+              // Four in the row: the large button's 20pt sides would break
+              // "100%" in two on narrow phones
+              {...(!inline && { pl: 0, pr: 0 })}
+            >
+              {shortcut.label}
+            </AmountKeypadShortcut>
+          ))}
+          {inline ? null : <KeypadCollapseButton onPress={keypad.dismiss} />}
+        </>
+      }
+    >
+      {keys}
+    </AmountKeypadPanel>
+  );
+}
+
+function PageKeypad({
+  keypad,
+  field,
+}: {
+  keypad: ITradingKeypad;
+  field: IField | undefined;
+}) {
+  // The last field's keys stay on the panel until it has slid away
+  const [shown, setShown] = useState(field);
+  if (field && field !== shown) setShown(field);
+  const handleLowered = useCallback(() => setShown(undefined), []);
+  if (!shown) return null;
+  return (
+    <PageKeypadOverlay
+      keypad={keypad}
+      id={shown.id}
+      raised={Boolean(field)}
+      onLowered={handleLowered}
+    >
+      <KeypadPanel keypad={keypad} field={shown} />
+    </PageKeypadOverlay>
   );
 }
 
@@ -185,59 +309,15 @@ export function TradingFormKeypad({
     return () => back.remove();
   }, [id, keypad]);
 
+  if (!inline) return <PageKeypad keypad={keypad} field={field} />;
   if (!field) return null;
-  const { shortcuts } = field;
-  const keys = (
-    <AmountKeypadKeys
-      key={field.id}
-      testID="perp-trading-keypad"
-      size="default"
-      showDecimal={field.showDecimal}
-      hasDecimal={field.hasDecimal}
-      isEmpty={field.isEmpty}
-      onKeyPress={field.onKeyPress}
-      onClear={field.onClear}
-    />
-  );
-  if (inline && action) {
+  if (action) {
     return (
       <YStack px="$5" pt="$3" gap="$2">
         {action}
-        {keys}
+        <KeypadKeys field={field} />
       </YStack>
     );
   }
-
-  const panel = shortcuts?.length ? (
-    <AmountKeypadPanel
-      showAction={!field.isEmpty}
-      action={<KeypadDoneButton onPress={keypad.dismiss} />}
-      shortcuts={shortcuts.map((shortcut) => (
-        <AmountKeypadShortcut
-          key={shortcut.testID}
-          testID={shortcut.testID}
-          disabled={shortcut.disabled}
-          onPress={shortcut.onPress}
-        >
-          {shortcut.label}
-        </AmountKeypadShortcut>
-      ))}
-    >
-      {keys}
-    </AmountKeypadPanel>
-  ) : (
-    <YStack px="$5">{keys}</YStack>
-  );
-  if (inline) {
-    return panel;
-  }
-  return (
-    <PageKeypadOverlay
-      keypad={keypad}
-      id={field.id}
-      hasShortcut={Boolean(shortcuts?.length)}
-    >
-      {panel}
-    </PageKeypadOverlay>
-  );
+  return <KeypadPanel keypad={keypad} field={field} inline />;
 }

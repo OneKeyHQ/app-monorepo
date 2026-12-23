@@ -114,6 +114,14 @@ export const AMOUNT_KEYPAD_SLOT_ROOM = {
   compact: COMPACT_SLOT_HEIGHT + KEYS_PULL_UP,
 } as const;
 
+// A keypad raised over a page (Perps, Swap, Bulk Send) is the page's own color:
+// this line marks where it starts. One that belongs to its page covers nothing
+// and goes without.
+export const AMOUNT_KEYPAD_RAISED_EDGE = {
+  borderTopWidth: 0.5,
+  borderTopColor: '$borderSubdued',
+} as const;
+
 type IAmountKeypadPanelProps = {
   // Quick amounts (AmountKeypadShortcut), shown while there's no amount
   shortcuts: ReactNode;

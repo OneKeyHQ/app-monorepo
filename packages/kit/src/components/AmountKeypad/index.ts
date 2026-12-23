@@ -14,6 +14,7 @@ export type {
   IAmountKeypadSize,
 } from './AmountKeypadKey.types';
 export {
+  AMOUNT_KEYPAD_RAISED_EDGE,
   AMOUNT_KEYPAD_SLOT_ROOM,
   AmountKeypadPanel,
   AmountKeypadShortcut,

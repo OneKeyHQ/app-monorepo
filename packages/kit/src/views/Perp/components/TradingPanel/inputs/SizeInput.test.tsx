@@ -43,6 +43,7 @@ import type { GestureResponderEvent, ScrollViewInstance } from 'react-native';
 const mockSetTradingPreferences = jest.fn();
 let mockWindowHeight = 800;
 let mockNarrowScreen = true;
+let mockRouteFocused = true;
 let mockSheetBodyHeight = 0;
 let mockSizeInputUnit: 'usd' | 'token' | 'margin' = 'usd';
 
@@ -133,12 +134,18 @@ jest.mock('react-native-reanimated', () => ({
   default: { View: 'View' },
   LayoutAnimationConfig: 'View',
   Easing: { bezier: (...points: number[]) => points },
+  runOnJS: (fn: unknown) => fn,
   useAnimatedStyle: (style: () => unknown) => style(),
   useReducedMotion: () => false,
   useSharedValue: (value: number) =>
     jest.requireActual<typeof import('react')>('react').useRef({ value })
       .current,
-  withTiming: jest.fn((value: number) => value),
+  withTiming: jest.fn(
+    (value: number, _config: unknown, onEnd?: (finished: boolean) => void) => {
+      onEnd?.(true);
+      return value;
+    },
+  ),
 }));
 
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
@@ -151,7 +158,7 @@ jest.mock('react-native-safe-area-context', () => ({
   initialWindowMetrics: null,
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
-  useRouteIsFocused: () => true,
+  useRouteIsFocused: () => mockRouteFocused,
 }));
 jest.mock('@onekeyhq/kit/src/utils/motionTokens', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
@@ -334,8 +341,10 @@ function touch(timestamp: number, pageY = 100) {
 
 describe('Perps professional order keypad', () => {
   afterEach(() => {
+    jest.useRealTimers();
     mockWindowHeight = 800;
     mockSheetBodyHeight = 0;
+    mockRouteFocused = true;
   });
 
   it('keeps the add-position TP field focused while the sheet fits the keypad', () => {
@@ -875,6 +884,7 @@ describe('Perps professional order keypad', () => {
       '50%',
       '100%',
     ]);
+    expect(view.queryByTestId('perp-trading-keypad-collapse')).toBeNull();
     fireEvent.press(view.getByText('50%'));
     expect(onPercent).toHaveBeenCalledWith(50);
     fireEvent.press(minimum);
@@ -887,6 +897,7 @@ describe('Perps professional order keypad', () => {
   });
 
   it('shows the minimum and two percentage buttons only on the active size field', () => {
+    jest.useFakeTimers();
     mockSizeInputUnit = 'usd';
     const keypad = createTradingKeypad({ current: null });
     const onChange = jest.fn();
@@ -926,10 +937,11 @@ describe('Perps professional order keypad', () => {
     const panel = view.getByTestId('perp-trading-keypad-panel');
     expect(withTiming).not.toHaveBeenCalled();
     fireEvent(panel, 'layout', { nativeEvent: { layout: { height: 320 } } });
-    expect(withTiming).toHaveBeenCalledWith(1, {
-      duration: 250,
-      easing: [0.32, 0.72, 0, 1],
-    });
+    expect(withTiming).toHaveBeenCalledWith(
+      1,
+      { duration: 250, easing: [0.32, 0.72, 0, 1] },
+      expect.any(Function),
+    );
     expect(reveal).toHaveBeenCalledWith(keypad.getActiveId(), 480);
     const minimum = view.getByTestId('perp-size-input-minimum-action');
     expect(minimum.props.children).toContain('dexmarket.custom_filters_min');
@@ -953,9 +965,15 @@ describe('Perps professional order keypad', () => {
     expect(view.queryByText('25%')).toBeNull();
     expect(view.queryByTestId('perp-is-keyboard-shown-btn')).toBeNull();
     expect(view.getByTestId('perp-trading-keypad')).toBeTruthy();
-    expect(reveal).toHaveBeenCalledTimes(1);
-    fireEvent(panel, 'layout', { nativeEvent: { layout: { height: 256 } } });
-    expect(reveal).toHaveBeenLastCalledWith(keypad.getActiveId(), 544);
+    // Done takes the quick amounts' row, so the panel is as tall as before.
+    // It answers a moment later, so a double tap can't press it.
+    expect(
+      view.getByTestId('perp-trading-keypad-done', {
+        includeHiddenElements: true,
+      }),
+    ).toBeTruthy();
+    expect(reveal).toHaveBeenCalledTimes(2);
+    expect(reveal).toHaveBeenLastCalledWith(keypad.getActiveId(), 480);
     expect(withTiming).toHaveBeenCalledTimes(1);
     fireEvent(view.getByTestId('size'), 'focus', {
       currentTarget: { blur: jest.fn(), measureInWindow: jest.fn() },
@@ -969,8 +987,9 @@ describe('Perps professional order keypad', () => {
     act(() => keypad.scrollProps.onTouchStart(touch(3)));
     expect(view.getByTestId('perp-trading-keypad')).toBeTruthy();
     act(() => keypad.scrollProps.onTouchEnd(touch(4)));
-    expect(view.queryByTestId('perp-trading-keypad')).toBeNull();
     expect(keypad.getField()).toBeUndefined();
+    act(() => jest.advanceTimersByTime(50));
+    expect(view.queryByTestId('perp-trading-keypad')).toBeNull();
   });
 
   it('switches from shortcuts to Done on input, restores them on clear and dismisses without changing the size', async () => {
@@ -1007,7 +1026,12 @@ describe('Perps professional order keypad', () => {
       </TradingKeypadContext.Provider>,
     );
     const input = view.getByTestId('size');
-    fireEvent(input, 'focus', { currentTarget: { blur } });
+    fireEvent(input, 'focus', {
+      currentTarget: { blur, measureInWindow: jest.fn() },
+    });
+    fireEvent(view.getByTestId('perp-trading-keypad-panel'), 'layout', {
+      nativeEvent: { layout: { height: 364 } },
+    });
     expect(view.getByText('50%').props.size).toBe('large');
     expect(view.queryByText('25%')).toBeNull();
     act(() => keypad.getField()?.onKeyPress('7'));
@@ -1020,8 +1044,172 @@ describe('Perps professional order keypad', () => {
     expect(input.props.value).toBe('100%');
     fireEvent.press(await view.findByText('global.done:'));
     expect(blur).toHaveBeenCalledTimes(1);
-    expect(view.queryByTestId('perp-trading-keypad')).toBeNull();
+    await waitFor(() =>
+      expect(view.queryByTestId('perp-trading-keypad')).toBeNull(),
+    );
     expect(input.props.value).toBe('100%');
+  });
+
+  it('puts the page keypad down from a field that is still empty', () => {
+    jest.useFakeTimers();
+    mockSizeInputUnit = 'usd';
+    const keypad = createTradingKeypad({ current: null });
+    const onChange = jest.fn();
+    const blur = jest.fn();
+    const view = render(
+      <TradingKeypadContext.Provider value={keypad}>
+        <TradingFormKeypad keypad={keypad} />
+        <SizeInput
+          testID="size"
+          isMobile
+          value=""
+          side="long"
+          symbol="HYPE"
+          onChange={onChange}
+          activeAsset={{ universe: { szDecimals: 2 } } as IPerpsActiveAssetAtom}
+          isAssetCtxReady
+          referencePrice="79.905"
+          sizeInputMode={EPerpsSizeInputMode.MANUAL}
+          sliderPercent={0}
+          onSliderPercentChange={onChange}
+          leverage={20}
+        />
+        <TradingFormInput
+          isMobile
+          testID="price"
+          label="Price"
+          value=""
+          onChange={onChange}
+        />
+      </TradingKeypadContext.Provider>,
+    );
+    // The size keeps its quick amounts and gets a button beside them; a price
+    // has none, so Done is there from the start
+    for (const [field, exit, other] of [
+      ['size', 'perp-trading-keypad-collapse', 'perp-trading-keypad-done'],
+      ['price', 'perp-trading-keypad-done', 'perp-trading-keypad-collapse'],
+    ]) {
+      blur.mockClear();
+      fireEvent(view.getByTestId(field), 'focus', {
+        currentTarget: { blur, measureInWindow: jest.fn() },
+      });
+      fireEvent(view.getByTestId('perp-trading-keypad-panel'), 'layout', {
+        nativeEvent: { layout: { height: 364 } },
+      });
+      expect(view.queryByTestId(other)).toBeNull();
+      fireEvent.press(view.getByTestId(exit));
+      expect(blur).toHaveBeenCalledTimes(1);
+      expect(keypad.getField()).toBeUndefined();
+      act(() => jest.advanceTimersByTime(50));
+      expect(view.queryByTestId('perp-trading-keypad-panel')).toBeNull();
+    }
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('slides the page keypad away with its last keys, which type nothing on the way', () => {
+    jest.useFakeTimers();
+    const keypad = createTradingKeypad({ current: null });
+    const onChange = jest.fn();
+    const form = () => (
+      <TradingKeypadContext.Provider value={keypad}>
+        <TradingFormKeypad keypad={keypad} />
+        <TradingFormInput
+          isMobile
+          testID="price"
+          label="Price"
+          value="42"
+          onChange={onChange}
+        />
+      </TradingKeypadContext.Provider>
+    );
+    const view = render(form());
+    const panel = () => view.queryByTestId('perp-trading-keypad-panel');
+    const pressKey = () =>
+      fireEvent(view.getByTestId('perp-trading-keypad'), 'keyPress', '1');
+    const raise = () => {
+      fireEvent(view.getByTestId('price'), 'focus', {
+        currentTarget: { blur: jest.fn(), measureInWindow: jest.fn() },
+      });
+      fireEvent(view.getByTestId('perp-trading-keypad-panel'), 'layout', {
+        nativeEvent: { layout: { height: 364 } },
+      });
+    };
+    raise();
+
+    let endSlide: ((finished?: boolean) => void) | undefined;
+    jest.mocked(withTiming).mockImplementationOnce((value, _config, onEnd) => {
+      endSlide = onEnd;
+      return value;
+    });
+    fireEvent.press(view.getByTestId('perp-trading-keypad-done'));
+    act(() => jest.advanceTimersByTime(50));
+    expect(withTiming).toHaveBeenLastCalledWith(
+      0,
+      { duration: 200, easing: [0.32, 0.72, 0, 1] },
+      expect.any(Function),
+    );
+    // Buy and Sell are under it: it keeps the taps on it, and drops them
+    expect(panel()?.props.pointerEvents).toBeUndefined();
+    pressKey();
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Back in the field before it is down: it comes up again
+    raise();
+    act(() => endSlide?.(false));
+    pressKey();
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    // Another page over this one puts it down too
+    mockRouteFocused = false;
+    view.rerender(form());
+    act(() => jest.advanceTimersByTime(50));
+    expect(keypad.getField()).toBeUndefined();
+    expect(panel()).toBeNull();
+  });
+
+  it('keeps the page keypad up while the focus moves to another field', () => {
+    jest.useFakeTimers();
+    const keypad = createTradingKeypad({ current: null });
+    const view = render(
+      <TradingKeypadContext.Provider value={keypad}>
+        <TradingFormKeypad keypad={keypad} />
+        {['price', 'trigger'].map((id) => (
+          <TradingFormInput
+            key={id}
+            isMobile
+            testID={id}
+            label={id}
+            value="42"
+            onChange={jest.fn()}
+          />
+        ))}
+      </TradingKeypadContext.Provider>,
+    );
+    const focus = (id: string) =>
+      fireEvent(view.getByTestId(id), 'focus', {
+        currentTarget: { blur: jest.fn(), measureInWindow: jest.fn() },
+      });
+    focus('price');
+    fireEvent(view.getByTestId('perp-trading-keypad-panel'), 'layout', {
+      nativeEvent: { layout: { height: 364 } },
+    });
+    const lowered = () =>
+      jest.mocked(withTiming).mock.calls.some(([to]) => to === 0);
+
+    // The device blurs one field before it focuses the next
+    jest.mocked(withTiming).mockClear();
+    fireEvent(view.getByTestId('price'), 'blur');
+    expect(keypad.getField()).toBeUndefined();
+    focus('trigger');
+    act(() => jest.advanceTimersByTime(1000));
+    expect(lowered()).toBe(false);
+    expect(view.getByTestId('perp-trading-keypad-panel')).toBeTruthy();
+
+    // With none to take over, it goes down
+    fireEvent(view.getByTestId('trigger'), 'blur');
+    act(() => jest.advanceTimersByTime(50));
+    expect(lowered()).toBe(true);
+    expect(view.queryByTestId('perp-trading-keypad-panel')).toBeNull();
   });
 
   it('replaces a percentage on the first manual key and respects disabled shortcuts', () => {
@@ -1250,6 +1438,7 @@ describe('Perps professional order keypad', () => {
     expect(view.getByTestId('perp-trading-keypad').props.size).toBe('default');
     expect(view.queryByTestId('perp-is-keyboard-shown-btn')).toBeNull();
     expect(view.queryByTestId('perp-keypad-mid')).toBeNull();
+    expect(view.queryByTestId('perp-trading-keypad-done')).toBeNull();
     expect(keypad.getField()?.shortcuts).toBeUndefined();
 
     const page = view.getByTestId('page');
