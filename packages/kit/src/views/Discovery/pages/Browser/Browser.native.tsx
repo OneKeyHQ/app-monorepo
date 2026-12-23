@@ -77,6 +77,7 @@ import {
 import { dismissWebviewKeyboard, webviewRefs } from '../../utils/explorerUtils';
 import { checkAndCreateFolder } from '../../utils/screenshot';
 import { showTabBar, useNotifyTabBarDisplay } from '../../utils/tabBarUtils';
+import { closeWebPage, useWebPageTripEnd } from '../../utils/webPageTrip';
 import DashboardContent from '../Dashboard/DashboardContent';
 
 import {
@@ -377,14 +378,19 @@ function MobileBrowser() {
     void checkAndCreateFolder();
   }, []);
 
-  const closeCurrentWebTab = useCallback(async () => {
-    showTabBar();
-    if (activeTabId) {
-      closeWebTab({ tabId: activeTabId, entry: 'Menu' });
-      setDisplayHomePage(true);
-    }
-    return Promise.resolve();
-  }, [activeTabId, closeWebTab, setDisplayHomePage]);
+  useWebPageTripEnd({ webTabId: activeTabId, isPageShown: !displayHomePage });
+
+  const closeCurrentWebTab = useCallback(
+    () =>
+      closeWebPage(() => {
+        showTabBar();
+        if (activeTabId) {
+          closeWebTab({ tabId: activeTabId, entry: 'Menu' });
+          setDisplayHomePage(true);
+        }
+      }),
+    [activeTabId, closeWebTab, setDisplayHomePage],
+  );
 
   useEffect(() => {
     const listener = async (event: {
@@ -509,8 +515,10 @@ function MobileBrowser() {
       timerUtils.setTimeoutPromised(undefined, 2000),
     ]);
     setTimeout(() => {
-      setDisplayHomePage(true);
-      showTabBar();
+      void closeWebPage(() => {
+        setDisplayHomePage(true);
+        showTabBar();
+      });
     });
   }, [takeScreenshot, setDisplayHomePage, activeTabId]);
 
