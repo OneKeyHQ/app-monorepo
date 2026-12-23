@@ -152,22 +152,13 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
     expect(op).not.toHaveBeenCalled();
   });
 
-  test('preserves a terminal fallback result from the transport without a test classifier', async () => {
-    const op = jest.fn(async () => {
-      throw new DownloadGaveUpError({
-        reason: 'fallbackFailed',
-        cause: transientError(),
-      });
-    });
-    let caught: unknown;
-    try {
-      await runDownloadWithRetry(op, 'ctx');
-    } catch (e) {
-      caught = e;
-    }
-    expect(caught).toBeInstanceOf(DownloadGaveUpError);
-    expect((caught as DownloadGaveUpError).reason).toBe('fallbackFailed');
-    expect(op).toHaveBeenCalledTimes(1);
+  test('a transient transport error can recover on the next attempt', async () => {
+    const op = jest
+      .fn()
+      .mockRejectedValueOnce(transientError())
+      .mockResolvedValueOnce('ok');
+    await expect(runDownloadWithRetry(op, 'ctx')).resolves.toBe('ok');
+    expect(op).toHaveBeenCalledTimes(2);
   });
 
   test('without budget hooks the bounded loop returns the classified error after its in-memory attempts', async () => {

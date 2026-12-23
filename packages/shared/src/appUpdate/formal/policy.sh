@@ -13,7 +13,7 @@ esac
 
 # Build the pinned CLI in isolation until a released dev dependency supports
 # single-target verification. Do not install or execute a workspace lifecycle.
-revision=c75b86df6942f1f4c06ed6287f9a969c231b619b
+revision=38da712c2576e994547be4c80ce0accd31d70aff
 cli="${TLA_DECISIONS_CLI:-}"
 if [[ -z "$cli" ]]; then
   mkdir -p "$root/node_modules/.cache"
@@ -36,7 +36,7 @@ if [[ "$command" = inspect ]]; then
 else
   args+=(--targets ts --out "$here/generated")
   if [[ "$command" = verify ]]; then
-    args+=(--report "$report")
+    args+=(--strict-commands --report "$report")
   fi
 fi
 if [[ -n "${UPDATE_POLICY_BASELINE:-}" && ( "$command" = verify || "$command" = inspect ) ]]; then

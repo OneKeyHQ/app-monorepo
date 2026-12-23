@@ -820,18 +820,15 @@ describe('runDownloadWithRetry', () => {
     expect(op).not.toHaveBeenCalled();
   });
 
-  test('explicit fallback signal preserves only a controlled cause', async () => {
-    const op = jest.fn().mockRejectedValue(
-      new DownloadGaveUpError({
-        reason: 'fallbackFailed',
-        cause: updateFailure(EUpdateErrorCode.integrityFailed),
-      }),
-    );
+  test('integrity failure stops the transport without consuming retries', async () => {
+    const op = jest
+      .fn()
+      .mockRejectedValue(updateFailure(EUpdateErrorCode.integrityFailed));
     const error = await runDownloadWithRetry(op, 'test').catch(
       (e: unknown) => e,
     );
-    expect(error).toBeInstanceOf(DownloadGaveUpError);
-    expect((error as DownloadGaveUpError).reason).toBe('fallbackFailed');
+    expect(op).toHaveBeenCalledTimes(1);
+    expect(error).not.toBeInstanceOf(DownloadGaveUpError);
     expect(getUpdateError(error, 'download').code).toBe(
       EUpdateErrorCode.integrityFailed,
     );

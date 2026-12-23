@@ -122,16 +122,9 @@ async function waitBeforeRetry(
 
 /**
  * OCDS v1.1 §5.11 — definitive terminal "gave up" outcome. Thrown when the
- * configured attempt budget or deadline is exhausted, OR when a single-stream
- * fallback failure is treated as the download's terminal failure. Distinct from
- * the underlying transport error so the caller can surface "we have stopped
- * retrying" rather than a transient network blip.
+ * configured attempt budget or deadline is exhausted or the URL is dead.
  */
-export type IDownloadGaveUpReason =
-  | 'maxAttempts'
-  | 'deadline'
-  | 'fallbackFailed'
-  | 'urlDead';
+export type IDownloadGaveUpReason = 'maxAttempts' | 'deadline' | 'urlDead';
 
 export class DownloadGaveUpError extends Error {
   // Why we gave up — surfaced for analytics / UI copy. (`name` stays the
@@ -217,7 +210,6 @@ export async function runDownloadWithRetry<T>(
   let value: { data: T } | undefined;
   let last: Error | undefined;
   let cause: unknown;
-  let fallback = false;
   let attempt = -1;
   let refreshAttempt = -1;
 
@@ -271,19 +263,11 @@ export async function runDownloadWithRetry<T>(
               } catch (e) {
                 const error = getUpdateError(e, step);
                 cause = e;
-                // Only an explicit terminal signal proves the platform already
-                // attempted single-stream fallback.
-                fallback =
-                  typeof e === 'object' &&
-                  e !== null &&
-                  'reason' in e &&
-                  e.reason === 'fallbackFailed';
                 last = createUpdateError(error);
                 const cancelled = error.code === EUpdateErrorCode.cancelled;
                 if (!cancelled) throwIfAborted(signal, step);
                 return Result[
                   Machine.rules.RetryLink({
-                    fallback,
                     cancelled,
                     enabled: !!options.refreshUrl,
                     expired: shouldRefreshUpdateUrl(error),
@@ -370,19 +354,12 @@ export async function runDownloadWithRetry<T>(
   };
   return Machine.flow(
     'TransportExit',
-    { exit, fallback },
+    { exit },
     {
       Discard: (): never => {
         throw TRANSFER_SUPERSEDED;
       },
       Return: () => (value ? value.data : fail()),
-      GaveUp: (): never => {
-        throw new DownloadGaveUpError({
-          reason: 'fallbackFailed',
-          cause,
-          step,
-        });
-      },
       Fail: fail,
     },
   );

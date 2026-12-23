@@ -117,7 +117,7 @@ export function getUpdateError(
       const decoded = decodeUpdateErrorWire(error.message, step);
       if (decoded.code !== EUpdateErrorCode.unknown) return decoded;
       if (
-        ['maxAttempts', 'deadline', 'fallbackFailed', 'urlDead'].includes(
+        ['maxAttempts', 'deadline', 'urlDead'].includes(
           error.reason as string,
         ) &&
         error.downloadCause !== error

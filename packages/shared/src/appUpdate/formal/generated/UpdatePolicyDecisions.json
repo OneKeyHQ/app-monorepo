@@ -9763,10 +9763,6 @@
           false,
           true
         ],
-        "fallback": [
-          false,
-          true
-        ],
         "retryable": [
           false,
           true
@@ -9776,27 +9772,11 @@
         "Rejected",
         "Transient",
         "Rejected",
-        "Rejected",
-        "Rejected",
         "Transient",
         "Rejected",
-        "Rejected",
-        "Rejected",
         "Transient",
-        "Rejected",
-        "Rejected",
         "UrlExpired",
         "UrlExpired",
-        "Rejected",
-        "Rejected",
-        "Cancelled",
-        "Cancelled",
-        "Cancelled",
-        "Cancelled",
-        "Cancelled",
-        "Cancelled",
-        "Cancelled",
-        "Cancelled",
         "Cancelled",
         "Cancelled",
         "Cancelled",
@@ -12531,27 +12511,16 @@
           "Superseded",
           "Transient",
           "UrlExpired"
-        ],
-        "fallback": [
-          false,
-          true
         ]
       },
       "results": [
         "Fail",
         "Fail",
         "Fail",
-        "Fail",
-        "Fail",
-        "GaveUp",
-        "Return",
         "Return",
         "Discard",
-        "Discard",
         "Fail",
-        "GaveUp",
-        "Fail",
-        "GaveUp"
+        "Fail"
       ]
     },
     "UndoPrepare": {

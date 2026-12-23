@@ -39,9 +39,20 @@ results still determine whether anything may be committed.
   background runtime. This is a single-writer protocol within that runtime.
   When a builtin reset succeeds, a durable checkpoint allows a restart retry
   without another reset. The desktop capsule always checks for busy activity.
-- A transport can supply `reason: 'fallbackFailed'`. Without this explicit
-  evidence the adapter classifies the reported cause and applies ordinary
-  retry limits. It never infers an internal SDK fallback from network errors.
+- Retry decisions use the transport error code, URL refresh and attempt/deadline
+  budgets. The SDK does not signal exhaustion of a single-stream fallback.
+  Diff reconstruction and recovery to a full package remain separate paths.
+
+### Command coverage
+
+The policy script runs `verify --strict-commands`. TLC checks each reachable
+idle, nonterminal state against every external command. `Rules` supplies
+transitions and explicit waits. `CommandBoundaries` groups the remaining cases
+as rejected in this state or owned by a named independent entry. For example,
+`Accept` at a transfer retry is owned by `Assess:Transfer`. This documents the
+independent invocation without forwarding a stale command or resetting a live
+machine. Review new states and inputs in the HTML matrix. Unclassified pairs,
+conflicting classifications and invalid entry points fail verification.
 
 ## Generate and review
 
@@ -75,11 +86,10 @@ action to its branches, or use 拓扑图 for a global state map.
 Open 流转规则 to see the
 evaluated decision, allowed action results and recovery behavior. Select
 a result to follow it in the committed state. Use 推演 to explore a reachable
-history with interruptions. The command matrix distinguishes explicit
-waits from undeclared inputs. An amber cell means the model waits by
-default. Check whether a caller can actually send the command and what
-product behavior is intended. Do not turn all amber cells into explicit
-ignores. Labels at the end of the TLA+ file are display-only comments.
+history with interruptions. In 命令矩阵, `⊘` identifies a declared wait, `×` a rejected
+command and `↗` an independent entry. Select the entry to inspect its starting
+rule. Amber cells in `inspect` need a decision before `verify` can pass.
+Labels at the end of the TLA+ file are display-only comments.
 
 ## Runtime ownership
 
@@ -174,7 +184,7 @@ Only the App TypeScript target uses these rules.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/c75b86df6942f1f4c06ed6287f9a969c231b619b/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/38da712c2576e994547be4c80ce0accd31d70aff/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.

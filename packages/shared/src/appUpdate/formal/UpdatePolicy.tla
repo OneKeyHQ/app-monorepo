@@ -323,6 +323,34 @@ ReleasePlan(f) ==
     IF f.status \in VerifyFailures THEN "Replace" ELSE "Reset"
   ELSE IF f.status = "done" THEN "Publish" ELSE "Keep"
 INSTANCE DecisionGraph
+
+\* Reviewed idle families. Never default new commands or states to rejection.
+Reviewed == Reviewable \cup {Start,"Confirm","AwaitUnlock"}
+TransferRetries == (DOMAIN Retries) \ {"RetryTask"}
+Prompts == {"OptIn","Offer","Forced","Store","ForcedStore","CheckLater","Incomplete"}
+DeliveryWaits == {"Ready","Pending","Cold","Gate","Deferred","RetryTask","Restart"}
+LossIgnored == {"RetryDownload","Paused","Incomplete"}
+CommandBoundaries ==
+  \* The caller must start an independent transaction. No redispatch here.
+  UNION {SeparateCommand(Reviewed \ {Start}, e, Start, e) : e \in {"Check","Transfer","Transport","Renew"}}
+  \cup SeparateCommand(TransferRetries, "Accept", Start, "Transfer")
+  \cup SeparateCommand(Reviewed \ (LossIgnored \cup {"Recovery"}), "PackageLost", "Recovery", "PackageLost")
+  \cup SeparateCommand(TransferRetries \cup {"CheckLater","Forced","Offer","OptIn","Recovery","Paused","Incomplete","Ready"},
+                       "Startup", Start, "Startup")
+  \* Reject stale callbacks and commands outside their UI or task phase.
+  \cup RejectCommands(LossIgnored, {"PackageLost"})
+  \cup RejectCommands({Start,"AwaitUnlock"}, {"Refresh","Withdraw"})
+  \cup RejectCommands({"Confirm"}, {"Withdraw"})
+  \cup RejectCommands(Reviewed \ {"Ready"}, {"DispatchReady"})
+  \cup RejectCommands(Reviewed \ {"AwaitUnlock"}, {"Unlocked"})
+  \cup RejectCommands(Reviewed \ {"Confirm"}, {"RestartError"})
+  \cup RejectCommands(Reviewed \ {"CheckLater","OptIn","Paused"}, {"AutoEnabled"})
+  \cup RejectCommands(Reviewed \ Prompts, {"Cancel"})
+  \cup RejectCommands(Reviewed \ DeliveryWaits, {"InstallNow"})
+  \cup RejectCommands(DeliveryWaits \cup {Start,"Confirm","AwaitUnlock"}, {"Accept"})
+  \cup RejectCommands((Prompts \ {"CheckLater"}) \cup {Start,"Paused","Ready","Pending","Cold","Deferred","AwaitUnlock"},
+                      {"RetryDue"})
+
 WireModes == {"Manual","Force","Silent","Seamless","Unknown"}
 ReleaseFacts == [decision:ReleaseKinds,mode:WireModes,store:BOOLEAN,enabled:BOOLEAN]
 ReleasePath(f) ==
@@ -605,16 +633,16 @@ MachineRules == [
     ELSE IF f.status # "done" /\ f.forced THEN "Force" ELSE "Continue"],
   ResumeAction |-> [f \in [entry:{"downloadPackage","downloadASC","verifyASC","verifyPackage"}] |->
     IF f.entry = "downloadPackage" THEN "download" ELSE f.entry],
-  RetryLink |-> [f \in [enabled:BOOLEAN,expired:BOOLEAN,retryable:BOOLEAN,cancelled:BOOLEAN,fallback:BOOLEAN] |->
-    IF f.cancelled THEN "Cancelled" ELSE IF f.fallback THEN "Rejected" ELSE IF f.enabled /\ f.expired THEN "UrlExpired"
+  RetryLink |-> [f \in [enabled:BOOLEAN,expired:BOOLEAN,retryable:BOOLEAN,cancelled:BOOLEAN] |->
+    IF f.cancelled THEN "Cancelled" ELSE IF f.enabled /\ f.expired THEN "UrlExpired"
     ELSE IF f.retryable THEN "Transient" ELSE "Rejected"],
   RenewExit |-> [f \in [exit:{"Renewed","Rechecked","Cancelled","TargetChanged","Superseded","ActionFailed","Transient"}] |->
     CASE f.exit \in {"Renewed","Rechecked"} -> "Renewed"
       [] f.exit \in {"TargetChanged","Superseded"} -> "Superseded"
       [] f.exit = "Cancelled" -> "Cancelled" [] OTHER -> "ActionFailed"],
-  TransportExit |-> [f \in [exit:{"Rejected","Succeeded","Superseded","ActionFailed","Cancelled","Transient","UrlExpired"},fallback:BOOLEAN] |->
+  TransportExit |-> [f \in [exit:{"Rejected","Succeeded","Superseded","ActionFailed","Cancelled","Transient","UrlExpired"}] |->
     IF f.exit = "Superseded" THEN "Discard" ELSE IF f.exit = "Succeeded" THEN "Return"
-    ELSE IF f.fallback /\ f.exit \in {"Rejected","Transient","UrlExpired"} THEN "GaveUp" ELSE "Fail"],
+    ELSE "Fail"],
   OnBlocked |-> [f \in [manual:BOOLEAN,verify:BOOLEAN] |->
     IF f.manual THEN "download" ELSE IF f.verify THEN "verifyASC" ELSE "Ignore"],
   Defer |-> [f \in [pending:BOOLEAN] |-> IF f.pending THEN "Queue" ELSE "Inline"],
