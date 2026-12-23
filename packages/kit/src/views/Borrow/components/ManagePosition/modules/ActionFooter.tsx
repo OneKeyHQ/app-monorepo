@@ -14,7 +14,6 @@ import { Keyboard } from 'react-native';
 
 import { Stack, YStack } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
-import { EarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import {
@@ -84,7 +83,8 @@ export function ActionFooter({
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
   const isCompact = useContext(EarnFormCompactContext);
-  const { state, actions, actionResult, approval } = useManagePositionContext();
+  const { state, actions, actionResult, approval, amountKeypad } =
+    useManagePositionContext();
   const {
     action,
     actionLabel: actionLabelProp,
@@ -95,10 +95,6 @@ export function ActionFooter({
     isAmountInvalid,
     isInModalContext: isInModalContextState,
     isEarnForm,
-    balance,
-    decimals,
-    tokenSelectorTriggerProps,
-    keypadRaised = false,
   } = state;
 
   const {
@@ -111,14 +107,7 @@ export function ActionFooter({
     transactionConfirmationLoading,
   } = actionResult;
 
-  const {
-    onSubmit,
-    onSelectPercentageStage,
-    setSubmitting,
-    onChangeAmountValue,
-    onMax,
-    onAmountReject,
-  } = actions;
+  const { onSubmit, onSelectPercentageStage, setSubmitting } = actions;
   const {
     approving,
     isFormInteractionLocked,
@@ -355,11 +344,11 @@ export function ActionFooter({
     return showLiquidationRiskDialog(intl);
   }, [action, intl, riskOfLiquidationAlert]);
 
-  const blurAmount = state.amountInputEditor?.blur;
+  const { blurAmount } = amountKeypad;
   // Handle submit with liquidation risk check for borrow
   const handleSubmit = useCallback(async () => {
     try {
-      blurAmount?.();
+      blurAmount();
       Keyboard.dismiss();
 
       const confirmed = await confirmBorrowLiquidationRisk();
@@ -392,7 +381,7 @@ export function ActionFooter({
       return;
     }
     if (shouldApprove) {
-      blurAmount?.();
+      blurAmount();
       Keyboard.dismiss();
       const confirmed = await confirmBorrowLiquidationRisk();
       if (!confirmed) {
@@ -618,30 +607,6 @@ export function ActionFooter({
         disabled: isButtonDisabled || isFeeShort,
       };
 
-  // The in-app keypad over the modal's footer on native (the amount box drops
-  // its system keyboard to match, AmountInputSection), up only while the
-  // amount is being typed: the rows under the amount, the steps and the
-  // button stay in view until it's tapped (OK-69465). 100% is Max, as the
-  // balance's tap
-  const isInAppKeypad = platformEnv.isNative && !isActionInline;
-  const amountKeypad = isInAppKeypad ? (
-    <EarnAmountKeypad
-      testIDPrefix="borrow-amount"
-      editor={state.amountInputEditor}
-      value={amountValue}
-      onChange={onChangeAmountValue}
-      maxDecimals={decimals ?? 6}
-      onReject={onAmountReject}
-      balance={balance}
-      onSelectStage={(stage) =>
-        stage === 100 ? onMax() : onSelectPercentageStage(stage)
-      }
-      tokenSymbol={tokenSelectorTriggerProps?.selectedTokenSymbol}
-      // The keys are still there as the form locks and they go down
-      disabled={isDisabled || isFormInteractionLocked || submitting}
-    />
-  ) : undefined;
-
   return (
     <>
       {beforeFooter ?? state.beforeFooter}
@@ -667,10 +632,10 @@ export function ActionFooter({
         progress={waysProgress}
         confirmText={confirmText}
         confirmButtonProps={confirmButtonProps}
-        keypad={amountKeypad}
-        keypadRaised={keypadRaised}
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
         keyboardStage={
-          isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
+          amountKeypad.keypad || platformEnv.isNativeIOSPhone ? null : (
             <PercentageStageOnKeyboard
               isAmountFocused={
                 Boolean(isAmountFocused) &&

@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -61,17 +61,6 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
 }));
 
 let mockInAppKeypad: boolean | undefined;
-let mockAutoFocus: boolean | undefined;
-let mockKeypadFocusChange: ((focused: boolean) => void) | undefined;
-let mockActionInline = false;
-jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
-  useIsEarnActionInline: () => mockActionInline,
-}));
-jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
-  AmountRejectShake: ({ children }: { children?: ReactNode }) => (
-    <div data-testid="amount-reject-shake">{children}</div>
-  ),
-}));
 
 jest.mock('@onekeyhq/kit/src/components/EarnAlertContent', () => ({
   EarnText: () => null,
@@ -86,19 +75,13 @@ jest.mock(
       onAmountFocusChange,
       usePercentageKeyboardAccessory,
       inAppKeypad,
-      inputProps,
-      onKeypadFocusChange,
     }: {
       onSelectPercentageStage: (percentage: number) => void;
       onAmountFocusChange: (inputId: string, focused: boolean) => void;
       usePercentageKeyboardAccessory?: boolean;
       inAppKeypad?: boolean;
-      inputProps?: { autoFocus?: boolean };
-      onKeypadFocusChange?: (focused: boolean) => void;
     }) => {
       mockInAppKeypad = inAppKeypad;
-      mockAutoFocus = inputProps?.autoFocus;
-      mockKeypadFocusChange = onKeypadFocusChange;
       return (
         <div data-accessory={String(usePercentageKeyboardAccessory)}>
           <input
@@ -121,7 +104,10 @@ jest.mock(
   }),
 );
 
+// The form's own (ManagePosition): off native it leaves the box as it is
+const amountKeypad = { renderAmountBox: (box: ReactNode) => box };
 const earnErrorContext = {
+  amountKeypad,
   state: {
     action: 'supply',
     amountValue: '500',
@@ -135,7 +121,6 @@ const earnErrorContext = {
     onMax: jest.fn(),
     onSelectPercentageStage: jest.fn(),
     onBlurAmountValue: jest.fn(),
-    onKeypadFocusChange: jest.fn(),
   },
   actionResult: { checkAmountAlerts: [] },
   approval: { isFormInteractionLocked: false },
@@ -154,7 +139,6 @@ const initialIsNative = platformEnv.isNative;
 
 afterEach(() => {
   mockGtMd = false;
-  mockActionInline = false;
   mockInAppKeypad = undefined;
   platformEnv.isNative = initialIsNative;
 });
@@ -257,6 +241,7 @@ describe('Borrow percentage input', () => {
     });
     const context = (isFormInteractionLocked: boolean) =>
       ({
+        amountKeypad,
         state: {
           action: 'supply',
           amountValue: '',
@@ -315,47 +300,26 @@ describe('Borrow percentage input', () => {
   });
 });
 
+const nativeKeypadContext = {
+  ...earnReadyContext,
+  amountKeypad: {
+    inputProps: { inAppKeypad: true },
+    renderAmountBox: (box: ReactNode) => (
+      <div data-testid="keypad-box">{box}</div>
+    ),
+  },
+} as unknown as IManagePositionContextValue;
+
 // OK-69465: on native the modal's form types its amount on the in-app keypad
 // (in the footer), as the Earn forms do; the box keeps no system keyboard
-describe('the in-app keypad', () => {
-  const renderSection = () =>
-    render(
-      <ManagePositionContext.Provider value={earnReadyContext}>
-        <AmountInputSection onAmountFocusChange={jest.fn()} />
-      </ManagePositionContext.Provider>,
-    );
-
-  it('types the amount on the keypad in a native modal', () => {
-    platformEnv.isNative = true;
-    renderSection();
-    expect(mockInAppKeypad).toBe(true);
-    expect(screen.getByTestId('amount-reject-shake')).toBeTruthy();
-  });
-
-  // OK-69465: the form opens with the keys down, and the amount's focus
-  // raises and lowers them
-  it('opens with the keys down and raises them with the amount', () => {
-    platformEnv.isNative = true;
-    renderSection();
-    expect(mockAutoFocus).toBe(false);
-    expect(mockKeypadFocusChange).toBe(
-      earnReadyContext.actions.onKeypadFocusChange,
-    );
-  });
-
-  it('keeps the system keyboard where the button stands inline', () => {
-    platformEnv.isNative = true;
-    mockActionInline = true;
-    renderSection();
-    expect(mockInAppKeypad).toBe(false);
-    expect(screen.queryByTestId('amount-reject-shake')).toBeNull();
-  });
-
-  it('keeps no keypad off native', () => {
-    platformEnv.isNative = false;
-    renderSection();
-    expect(mockInAppKeypad).toBe(false);
-    expect(mockAutoFocus).toBe(true);
-    expect(mockKeypadFocusChange).toBeUndefined();
-  });
+it("draws the amount on the form's in-app keypad", () => {
+  render(
+    <ManagePositionContext.Provider value={nativeKeypadContext}>
+      <AmountInputSection onAmountFocusChange={jest.fn()} />
+    </ManagePositionContext.Provider>,
+  );
+  expect(mockInAppKeypad).toBe(true);
+  expect(
+    within(screen.getByTestId('keypad-box')).getByRole('textbox'),
+  ).toBeTruthy();
 });

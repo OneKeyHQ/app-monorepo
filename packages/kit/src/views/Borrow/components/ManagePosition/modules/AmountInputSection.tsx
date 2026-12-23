@@ -11,17 +11,14 @@ import {
   Stack,
   YStack,
 } from '@onekeyhq/components';
-import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { getCheckAmountAlertProps } from '@onekeyhq/kit/src/components/EarnAlertContent';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
-import { useIsEarnActionInline } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
 import {
   StakingAmountInput,
   useEarnAmountBoxCarry,
 } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useManagePositionContext } from '../ManagePositionContext';
 
@@ -39,7 +36,8 @@ export function AmountInputSection({
   afterInput,
   onAmountFocusChange,
 }: IAmountInputSectionProps) {
-  const { state, actions, actionResult, approval } = useManagePositionContext();
+  const { state, actions, actionResult, approval, amountKeypad } =
+    useManagePositionContext();
   const intl = useIntl();
   const navigation = useAppNavigation();
   const { handleOpenWebSite } = useBrowserAction().current;
@@ -59,9 +57,6 @@ export function AmountInputSection({
     amountBoxBottom,
     amountBoxTestID,
     onRefreshBalance,
-    isInModalContext,
-    amountInputEditor,
-    amountRejectTick = 0,
   } = state;
 
   const { checkAmountMessage, checkAmountAlerts, isCheckAmountMessageError } =
@@ -72,8 +67,6 @@ export function AmountInputSection({
     onMax,
     onSelectPercentageStage,
     onBlurAmountValue,
-    onKeypadFocusChange,
-    markAmountTouch,
   } = actions;
 
   // Action label
@@ -86,11 +79,6 @@ export function AmountInputSection({
   );
 
   const amountInputDisabled = isDisabled || approval.isFormInteractionLocked;
-  // As the Earn forms' (UniversalStake): on native the modal's form types its
-  // amount on the in-app keypad in its footer (ActionFooter), not the system
-  // keyboard; a form whose button stands inline keeps the system keyboard
-  const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
-  const isInAppKeypad = platformEnv.isNative && !isActionInline;
   // The Earn window keeps what a supply's box shows for the next protocol's
   // loading form (QA 054)
   useEarnAmountBoxCarry(
@@ -135,14 +123,13 @@ export function AmountInputSection({
   const showOverlayMask =
     amountInputDisabled && (action === 'withdraw' || action === 'repay');
 
-  // Input props. With the in-app keypad the form opens with it down, so the
-  // rows under the amount are in view; a tap on the amount brings it up
+  // Input props
   const inputProps = useMemo(
     () => ({
       placeholder: '0',
-      autoFocus: !amountInputDisabled && !isInAppKeypad,
+      autoFocus: !amountInputDisabled,
     }),
-    [amountInputDisabled, isInAppKeypad],
+    [amountInputDisabled],
   );
 
   // Balance props
@@ -204,12 +191,8 @@ export function AmountInputSection({
     [intl],
   );
 
-  const amountField = (
-    <Stack
-      position="relative"
-      opacity={amountInputDisabled ? 0.7 : 1}
-      onTouchStart={isInAppKeypad ? markAmountTouch : undefined}
-    >
+  const amountBox = amountKeypad.renderAmountBox(
+    <Stack position="relative" opacity={amountInputDisabled ? 0.7 : 1}>
       <StakingAmountInput
         title={actionLabel}
         disabled={amountInputDisabled}
@@ -229,25 +212,12 @@ export function AmountInputSection({
         bottomContent={amountBoxBottom}
         boxTestID={amountBoxTestID}
         onRefreshBalance={onRefreshBalance}
-        keypad={
-          isInAppKeypad && amountInputEditor
-            ? { editor: amountInputEditor, maxDecimals: state.decimals ?? 6 }
-            : undefined
-        }
-        inAppKeypad={isInAppKeypad}
-        onKeypadFocusChange={isInAppKeypad ? onKeypadFocusChange : undefined}
+        {...amountKeypad.inputProps}
       />
       {showOverlayMask ? (
         <Stack position="absolute" w="100%" h="100%" zIndex={1} />
       ) : null}
-    </Stack>
-  );
-  const amountBox = isInAppKeypad ? (
-    <AmountRejectShake trigger={amountRejectTick}>
-      {amountField}
-    </AmountRejectShake>
-  ) : (
-    amountField
+    </Stack>,
   );
 
   // The line brings its own space, so no line leaves no gap. Its 14 px inset

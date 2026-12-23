@@ -42,6 +42,8 @@ export function useEarnAmountKeypad({
 
   return {
     keypadRaised,
+    // Puts the keypad away
+    blurAmount: editor.blur,
     onFormTouchStart,
     inputProps: isInAppKeypad
       ? {
@@ -67,3 +69,5 @@ export function useEarnAmountKeypad({
     ) : undefined,
   };
 }
+
+export type IEarnAmountKeypad = ReturnType<typeof useEarnAmountKeypad>;

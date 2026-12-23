@@ -512,6 +512,9 @@ export function StakingAmountInput({
         borderWidth="$0"
         inputProps={{
           ...inputProps,
+          // The in-app keypad waits for a tap on the amount, so a form opens
+          // with its rows, its steps and its button in view (OK-70031)
+          ...(inAppKeypad ? { autoFocus: false } : null),
           ...(usePercentageAccessory
             ? { ref: inputRef, autoFocus: false }
             : {}),

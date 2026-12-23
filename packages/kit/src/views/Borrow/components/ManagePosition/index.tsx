@@ -11,12 +11,12 @@ import {
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
-import { useAmountKeypadRaise } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useReportEarnFormRunning } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFormRunning';
+import { useIsEarnActionInline } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
 import StakingFormWrapper from '@onekeyhq/kit/src/views/Staking/components/StakingFormWrapper';
 import {
   EarnFormCompactContext,
@@ -25,6 +25,7 @@ import {
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { getTypedAmountValue } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useUniversalBorrowAction } from '../UniversalBorrowAction';
 
@@ -461,25 +462,24 @@ export function ManagePosition(props: IManagePositionProps) {
     tokenSelectorTriggerProps,
   ]);
 
-  // Bumped to shake the amount when the in-app keypad refuses a key
-  const amountInputEditor = useAmountEditor(amountValue);
-  const { blur: blurAmount } = amountInputEditor;
-  const [amountRejectTick, setAmountRejectTick] = useState(0);
-  const onAmountReject = useCallback(() => {
-    setAmountRejectTick((tick) => tick + 1);
-  }, []);
-
-  // The in-app keypad comes up only while the amount is being typed, so the
-  // rows under the amount (the health factor) and the button stay in view
-  // until it's tapped (OK-69465)
-  const {
-    keypadRaised,
-    onKeypadFocusChange,
-    markAmountTouch,
-    onFormTouchStart,
-  } = useAmountKeypadRaise({
-    blurAmount,
-    isLocked:
+  // As the Earn forms' (UniversalStake): on native the modal's form types its
+  // amount on the in-app keypad, not the system keyboard; a form whose button
+  // stands inline keeps the system keyboard. The keypad comes up only while
+  // the amount is being typed, so the rows under it (the health factor) and
+  // the button stay in view until it's tapped (OK-69465). 100% is Max, as the
+  // balance's tap
+  const isActionInline = useIsEarnActionInline(baseState.isInModalContext);
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad: platformEnv.isNative && !isActionInline,
+    testIDPrefix: 'borrow-amount',
+    value: amountValue,
+    onChange: onUserChangeAmountValue,
+    maxDecimals: decimals ?? 6,
+    balance,
+    onSelectStage: (stage) =>
+      stage === 100 ? onUserMax() : onUserSelectPercentageStage(stage),
+    tokenSymbol: effectiveTokenSelectorTriggerProps.selectedTokenSymbol,
+    disabled:
       Boolean(isDisabled) || approval.isFormInteractionLocked || submitting,
   });
 
@@ -494,9 +494,6 @@ export function ManagePosition(props: IManagePositionProps) {
       amountBoxBottom,
       amountBoxTestID,
       onRefreshBalance,
-      amountInputEditor,
-      amountRejectTick,
-      keypadRaised,
     }),
     [
       baseState,
@@ -507,9 +504,6 @@ export function ManagePosition(props: IManagePositionProps) {
       amountBoxBottom,
       amountBoxTestID,
       onRefreshBalance,
-      amountInputEditor,
-      amountRejectTick,
-      keypadRaised,
     ],
   );
 
@@ -525,9 +519,6 @@ export function ManagePosition(props: IManagePositionProps) {
       onTokenSelect,
       handleOpenTokenSelector: onUserOpenTokenSelector,
       onSubmit: submitBorrowAction,
-      onAmountReject,
-      onKeypadFocusChange,
-      markAmountTouch,
     }),
     [
       setAmountValue,
@@ -539,9 +530,6 @@ export function ManagePosition(props: IManagePositionProps) {
       onTokenSelect,
       onUserOpenTokenSelector,
       submitBorrowAction,
-      onAmountReject,
-      onKeypadFocusChange,
-      markAmountTouch,
     ],
   );
 
@@ -552,15 +540,16 @@ export function ManagePosition(props: IManagePositionProps) {
       actions,
       actionResult,
       approval,
+      amountKeypad,
     }),
-    [state, actions, actionResult, approval],
+    [state, actions, actionResult, approval, amountKeypad],
   );
 
   const splitsSummary = isCompact && Boolean(state.isEarnForm);
 
   return (
     <ManagePositionContext.Provider value={contextValue}>
-      <StakingFormWrapper onTouchStart={onFormTouchStart}>
+      <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
         {/* Desktop amount errors appear above the protocol; phone errors
             stay below it. */}
         <AmountInputSection

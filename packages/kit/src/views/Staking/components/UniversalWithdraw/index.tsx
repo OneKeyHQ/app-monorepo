@@ -3704,8 +3704,7 @@ export function UniversalWithdraw({
         }}
         inputProps={{
           placeholder: '0',
-          // The in-app keypad waits for a tap on the amount
-          autoFocus: !amountInputDisabled && !isInAppKeypad,
+          autoFocus: !amountInputDisabled,
         }}
         balanceProps={{
           value: balance,

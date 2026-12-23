@@ -701,20 +701,20 @@ jest.mock('../StakingAmountInput', () => ({
     onChange,
     onBlur,
     balanceProps,
-    inputProps,
+    inAppKeypad,
     onKeypadFocusChange,
   }: {
     value: string;
     onChange: (value: string) => void;
     onBlur?: () => void;
     balanceProps?: { onPress?: () => void };
-    inputProps?: { autoFocus?: boolean };
+    inAppKeypad?: boolean;
     onKeypadFocusChange?: (focused: boolean) => void;
   }) => (
     <>
       <input
         aria-label="amount"
-        data-auto-focus={inputProps?.autoFocus}
+        data-in-app-keypad={inAppKeypad}
         value={value}
         onFocus={() => onKeypadFocusChange?.(true)}
         onBlur={() => {
@@ -5979,7 +5979,7 @@ describe('UniversalWithdraw share approval continuation', () => {
       );
       const amount = screen.getByLabelText('amount');
       const footer = screen.getByTestId('form-footer');
-      expect(amount.dataset.autoFocus).toBe('false');
+      expect(amount.dataset.inAppKeypad).toBe('true');
       expect(footer.dataset.keypadRaised).toBe('false');
       fireEvent.focus(amount);
       expect(footer.dataset.keypadRaised).toBe('true');

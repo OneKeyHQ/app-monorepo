@@ -645,7 +645,7 @@ jest.mock('../StakingAmountInput', () => ({
     holdsLook,
     tokenSelectorTriggerProps,
     balanceProps,
-    inputProps,
+    inAppKeypad,
     onKeypadFocusChange,
   }: {
     value: string;
@@ -654,7 +654,7 @@ jest.mock('../StakingAmountInput', () => ({
     holdsLook?: boolean;
     tokenSelectorTriggerProps?: { disabled?: boolean; onPress?: () => void };
     balanceProps?: { value?: string; loading?: boolean; onPress?: () => void };
-    inputProps?: { autoFocus?: boolean };
+    inAppKeypad?: boolean;
     onKeypadFocusChange?: (focused: boolean) => void;
   }) => {
     mockAmountInputChange.current = onChange;
@@ -665,7 +665,7 @@ jest.mock('../StakingAmountInput', () => ({
           disabled={disabled}
           data-holds-look={holdsLook ? 'true' : undefined}
           data-balance={balanceProps?.loading ? 'loading' : balanceProps?.value}
-          data-auto-focus={inputProps?.autoFocus}
+          data-in-app-keypad={inAppKeypad}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onFocus={() => onKeypadFocusChange?.(true)}
@@ -7801,7 +7801,7 @@ describe('EtherFi USDT approval reset', () => {
       );
       const amount = screen.getByLabelText('amount');
       const cover = screen.getByTestId('keypad-cover');
-      expect(amount.dataset.autoFocus).toBe('false');
+      expect(amount.dataset.inAppKeypad).toBe('true');
       expect(cover.dataset.raised).toBe('false');
       fireEvent.focus(amount);
       expect(cover.dataset.raised).toBe('true');

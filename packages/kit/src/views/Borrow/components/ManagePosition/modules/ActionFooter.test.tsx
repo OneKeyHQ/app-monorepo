@@ -14,15 +14,11 @@ const mockApprove = jest.fn();
 let mockFooterOnPress: (() => void) | undefined;
 let mockFooterExtraContent: ReactNode;
 let mockKeypadRaised: boolean | undefined;
-type IMockKeypadProps = {
-  value: string;
-  onChange: (value: string) => void;
-  maxDecimals?: number;
-  disabled?: boolean;
-  balance: string;
-  onSelectStage: (stage: number) => void;
+const mockAmountKeypad = {
+  keypad: undefined as ReactNode,
+  keypadRaised: false,
+  blurAmount: jest.fn(),
 };
-let mockKeypadProps: IMockKeypadProps | undefined;
 const mockApproval = {
   ensureReadyToSubmit: async () => true,
   onApprove: mockApprove,
@@ -40,7 +36,6 @@ const mockState = {
   borrowReserveAddress: 'reserve',
   action: 'supply',
   amountValue: '1',
-  keypadRaised: false,
   isEarnForm: true,
   isWithdrawAll: false,
   isRepayAll: false,
@@ -93,9 +88,6 @@ let mockFeeShortfall: {
 let mockSponsored = false;
 const mockExternalParams = jest.fn<void, [Record<string, unknown>]>();
 let mockExternalBalance: string | undefined;
-const mockChangeAmount = jest.fn();
-const mockMax = jest.fn();
-const mockSelectPercentageStage = jest.fn();
 const mockExternalIsCurrent = () => true;
 const mockExternalVerify = async () => true;
 
@@ -106,11 +98,10 @@ jest.mock('../ManagePositionContext', () => ({
     actions: {
       onSubmit: mockSubmit,
       setSubmitting: jest.fn(),
-      onChangeAmountValue: mockChangeAmount,
-      onMax: mockMax,
-      onSelectPercentageStage: mockSelectPercentageStage,
+      onSelectPercentageStage: jest.fn(),
     },
     approval: mockApproval,
+    amountKeypad: mockAmountKeypad,
   }),
 }));
 jest.mock('react-intl', () => ({
@@ -246,12 +237,6 @@ jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
     );
   },
 }));
-jest.mock('@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad', () => ({
-  EarnAmountKeypad: (props: IMockKeypadProps) => {
-    mockKeypadProps = props;
-    return <div data-testid="borrow-keys" />;
-  },
-}));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
 }));
@@ -324,10 +309,8 @@ beforeEach(() => {
   mockFooterOnPress = undefined;
   mockFooterExtraContent = undefined;
   mockKeypadRaised = undefined;
-  mockKeypadProps = undefined;
-  mockMax.mockClear();
-  mockSelectPercentageStage.mockClear();
-  mockState.keypadRaised = false;
+  Object.assign(mockAmountKeypad, { keypad: undefined, keypadRaised: false });
+  mockAmountKeypad.blurAmount.mockClear();
   mockWaysParams.mockClear();
   mockWaysRun.mockClear();
   mockWaysAvailable = true;
@@ -876,63 +859,23 @@ it('does not submit twice when a manual press and a handoff wait for the same ch
 
 // OK-69465: the Borrow page types its amount on the in-app keypad on native,
 // as the Earn forms do
-describe('the in-app keypad', () => {
-  it('uses the form default while token precision is unresolved', () => {
-    Object.assign(platformEnv, NATIVE);
-    const { decimals } = mockState;
-    try {
-      Object.assign(mockState, { decimals: undefined });
-      renderModalFooter();
-      expect(mockKeypadProps?.maxDecimals).toBe(6);
-    } finally {
-      mockState.decimals = decimals;
-    }
-  });
-
-  it('types the amount on the keypad over the modal footer on native', () => {
-    Object.assign(platformEnv, NATIVE);
-    mockState.amountValue = '';
+describe("the form's in-app keypad", () => {
+  it('stands in the footer, up as the form says', () => {
+    Object.assign(mockAmountKeypad, {
+      keypad: <div data-testid="borrow-keys" />,
+      keypadRaised: true,
+    });
     const view = renderModalFooter();
     expect(view.getByTestId('borrow-keys')).toBeTruthy();
-    expect(mockKeypadProps?.value).toBe('');
-    mockKeypadProps?.onChange('5');
-    expect(mockChangeAmount).toHaveBeenCalledWith('5');
-  });
-
-  // OK-69465: down until the amount is tapped, so the rows under it (the
-  // health factor) and the button stay in view
-  it('keeps the keypad down until the amount is tapped', () => {
-    Object.assign(platformEnv, NATIVE);
-    const view = renderModalFooter();
-    expect(mockKeypadRaised).toBe(false);
-    mockState.keypadRaised = true;
-    view.rerender(<ActionFooter isAmountFocused={false} isInModalContext />);
     expect(mockKeypadRaised).toBe(true);
   });
 
-  it('fills a share of the balance, 100% being Max', () => {
-    Object.assign(platformEnv, NATIVE);
-    renderModalFooter();
-    expect(mockKeypadProps?.balance).toBe('10');
-    mockKeypadProps?.onSelectStage(25);
-    expect(mockSelectPercentageStage).toHaveBeenCalledWith(25);
-    expect(mockMax).not.toHaveBeenCalled();
-    mockSelectPercentageStage.mockClear();
-    mockKeypadProps?.onSelectStage(100);
-    expect(mockMax).toHaveBeenCalledTimes(1);
-    expect(mockSelectPercentageStage).not.toHaveBeenCalled();
-  });
-
-  it('stops the keys while the form is locked for an approval', () => {
-    Object.assign(platformEnv, NATIVE);
-    mockApproval.isFormInteractionLocked = true;
-    renderModalFooter();
-    expect(mockKeypadProps?.disabled).toBe(true);
-  });
-
-  it.each(DESKTOP_DESIGN_PLATFORMS)('keeps no keypad on %s', (_name, flags) => {
-    Object.assign(platformEnv, flags);
+  it('goes away as the action is submitted', async () => {
+    mockResult.checkAmountLoading = false;
+    mockResult.checkAmountResult = true;
     const view = renderModalFooter();
-    expect(view.queryByTestId('borrow-keys')).toBeNull();
+    fireEvent.click(view.getByRole('button'));
+    await waitFor(() => expect(mockSubmit).toHaveBeenCalled());
+    expect(mockAmountKeypad.blurAmount).toHaveBeenCalled();
   });
 });
