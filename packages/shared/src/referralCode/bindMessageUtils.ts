@@ -1,4 +1,5 @@
-import { isHexString, toBuffer } from '@ethereumjs/util';
+import bufferUtils from '../utils/bufferUtils';
+import hexUtils from '../utils/hexUtils';
 
 export type IReferralBindMessageMismatch = 'format' | 'address' | 'code';
 
@@ -31,8 +32,8 @@ export function getReferralBindMessageMismatch({
   referralCode: string;
 }): IReferralBindMessageMismatch | undefined {
   // Read the message as personal_sign does: 0x hex stands for its bytes.
-  const text = isHexString(message)
-    ? toBuffer(message).toString('utf8')
+  const text = hexUtils.isHexBytesString(message)
+    ? bufferUtils.hexToText(message)
     : message;
   const match = BIND_MESSAGE_PATTERN.exec(text);
   if (!match) {

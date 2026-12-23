@@ -508,7 +508,9 @@ describe('useWalletBoundReferralCode.confirmBindReferralCode', () => {
     return { error };
   }
 
-  it('asks the user to confirm a message that is not signed automatically', async () => {
+  async function bindOnConfirmationPage(
+    wallet?: Partial<ReturnType<typeof createWalletInfo>>,
+  ) {
     bg().autoSignBoundReferralCodeMessageByHDWallet.mockResolvedValue(null);
     bg().boundReferralCodeWithSignedMessage.mockResolvedValue(false);
     const navigationToMessageConfirmAsync = jest.fn(async () => '0xconfirmed');
@@ -517,10 +519,15 @@ describe('useWalletBoundReferralCode.confirmBindReferralCode', () => {
     await act(async () => {
       await result.current.confirmBindReferralCode({
         referralCode: 'R7EKUT',
-        walletInfo: createWalletInfo(),
+        walletInfo: { ...createWalletInfo(), ...wallet },
         navigationToMessageConfirmAsync,
       });
     });
+    return navigationToMessageConfirmAsync;
+  }
+
+  it('asks the user to confirm a message that is not signed automatically', async () => {
+    const navigationToMessageConfirmAsync = await bindOnConfirmationPage();
 
     expect(
       bg().autoSignBoundReferralCodeMessageByHDWallet,
@@ -534,6 +541,36 @@ describe('useWalletBoundReferralCode.confirmBindReferralCode', () => {
       expect.objectContaining({ signature: '0xconfirmed' }),
     );
   });
+
+  const code = 'R7EKUT';
+  const address = '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf';
+  const bindText = `
+Onekey wants you to sign in with your account:
+${address}
+
+Bind current wallet to invite code: ${code}
+
+Nonce: 49d2e008900e33585c255346de1ee9e4
+Issued At: 2026-12-23T02:28:52.731Z
+`;
+  const btcOnly = { networkId: 'btc--0', isBtcOnlyWallet: true };
+
+  // The page hides its findings about an internal message.
+  it.each([
+    ['the expected text', true, bindText, { address }],
+    ['the expected text and more', false, `${bindText}Hello`, { address }],
+    ['the text for another wallet', false, bindText, {}],
+    ['a message for a BTC-only wallet', true, 'bind message', btcOnly],
+  ])(
+    'opens the page for %s with walletInternalSign: %s',
+    async (_name, walletInternalSign, message, wallet) => {
+      bg().getBoundReferralCodeUnsignedMessage.mockResolvedValue(message);
+
+      expect(await bindOnConfirmationPage(wallet)).toHaveBeenCalledWith(
+        expect.objectContaining({ walletInternalSign }),
+      );
+    },
+  );
 
   it('runs onBound before the local bookkeeping, even when a local write fails', async () => {
     const calls: string[] = [];
