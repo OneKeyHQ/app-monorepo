@@ -283,7 +283,6 @@ export interface IActionTabBarProps {
 
 export interface IAmountInputSectionProps {
   title?: string;
-  onAmountFocusChange: (inputId: string, focused: boolean) => void;
   // Right under the amount box, above the alerts typing brings up (the Earn
   // deposit modal's protocol)
   afterInput?: ReactNode;
@@ -297,7 +296,6 @@ export interface IInfoDisplaySectionProps {
 export interface IActionFooterProps {
   isInModalContext?: boolean;
   beforeFooter?: ReactElement | null;
-  isAmountFocused: boolean;
   ownerCapability?: IManagePositionOwnerCapability;
   autoSubmitKey?: number;
   autoSubmitAmount?: string;

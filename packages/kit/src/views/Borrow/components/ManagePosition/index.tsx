@@ -12,7 +12,6 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
-import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useReportEarnFormRunning } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFormRunning';
@@ -50,7 +49,6 @@ import type { IBorrowWorkflowHandoff } from '../../hooks/borrowConfirmationTask'
 
 export function ManagePosition(props: IManagePositionProps) {
   const intl = useIntl();
-  const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const isCompact = useContext(EarnFormCompactContext);
   const {
     accountId,
@@ -555,7 +553,6 @@ export function ManagePosition(props: IManagePositionProps) {
         <AmountInputSection
           title={props.inputTitle}
           afterInput={props.offerSwitch}
-          onAmountFocusChange={onAmountFocusChange}
         />
         {/* In a compact window the result stands over the button and the
             rows fold under it, so the button keeps its place */}
@@ -573,7 +570,6 @@ export function ManagePosition(props: IManagePositionProps) {
           isAutoSubmitCurrent={isAutoSubmitCurrent}
           ownerCapability={ownerCapability}
           onAutoSubmit={consumeAutoSubmit}
-          isAmountFocused={isAmountFocused}
         />
         {splitsSummary ? (
           <EarnFormSummaryPart part="details">

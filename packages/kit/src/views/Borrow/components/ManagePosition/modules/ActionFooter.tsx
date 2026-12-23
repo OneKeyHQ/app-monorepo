@@ -14,7 +14,6 @@ import { Keyboard } from 'react-native';
 
 import { Stack, YStack } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
-import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import {
   EarnFeeShortReason,
@@ -52,7 +51,6 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { BorrowTestIDs } from '../../../testIDs';
@@ -72,7 +70,6 @@ const ACTION_LABEL_MAP: Record<IBorrowActionType, ETranslations> = {
 export function ActionFooter({
   isInModalContext: isInModalContextProp,
   beforeFooter,
-  isAmountFocused,
   ownerCapability,
   autoSubmitKey,
   autoSubmitAmount,
@@ -107,7 +104,7 @@ export function ActionFooter({
     transactionConfirmationLoading,
   } = actionResult;
 
-  const { onSubmit, onSelectPercentageStage, setSubmitting } = actions;
+  const { onSubmit, setSubmitting } = actions;
   const {
     approving,
     isFormInteractionLocked,
@@ -634,20 +631,6 @@ export function ActionFooter({
         confirmButtonProps={confirmButtonProps}
         keypad={amountKeypad.keypad}
         keypadRaised={amountKeypad.keypadRaised}
-        keyboardStage={
-          amountKeypad.keypad || platformEnv.isNativeIOSPhone ? null : (
-            <PercentageStageOnKeyboard
-              isAmountFocused={
-                Boolean(isAmountFocused) &&
-                !isDisabled &&
-                !isFormInteractionLocked
-              }
-              onSelectPercentageStage={
-                isFormInteractionLocked ? undefined : onSelectPercentageStage
-              }
-            />
-          )
-        }
       />
     </>
   );

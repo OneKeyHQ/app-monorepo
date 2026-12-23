@@ -107,8 +107,8 @@ function FooterPath({
  * with the steps it runs above it whenever it names more than one. On a page
  * (the details page) and in a wide window it ends the form; elsewhere in a
  * modal it is the modal's footer. On native the footer stays at the page's
- * bottom and the keyboard, or the in-app keypad, comes up over it, bringing
- * only the amount's percentages (OK-70031)
+ * bottom and the in-app keypad, or the system keyboard, comes up over it
+ * (OK-70031)
  */
 export function EarnFormFooter({
   isInModalContext,
@@ -117,7 +117,6 @@ export function EarnFormFooter({
   confirmText,
   confirmButtonProps,
   secondaryAction,
-  keyboardStage,
   extraContent,
   keypad,
   keypadRaised = false,
@@ -134,8 +133,6 @@ export function EarnFormFooter({
     disabled?: boolean;
     loading?: boolean;
   };
-  // The amount's percentages on the system keyboard
-  keyboardStage?: ReactNode;
   extraContent?: ReactNode;
   // The in-app keypad (EarnAmountKeypad) that types the amount in place of
   // the system keyboard, up while it's being typed
@@ -247,7 +244,6 @@ export function EarnFormFooter({
       )}
     </YStack>
   );
-  const coveredByKeyboard = Boolean(platformEnv.isNative) && !keypad;
   const actions = (
     <EarnFooterFade>
       {keypad ? (
@@ -257,19 +253,9 @@ export function EarnFormFooter({
       ) : (
         content
       )}
-      {coveredByKeyboard ? null : keyboardStage}
     </EarnFooterFade>
   );
-  // On a wide native screen the footer keeps to the phone design's column
-  const inColumn = (node: ReactNode) =>
-    maxContentWidth ? (
-      <YStack w="100%" maxWidth={maxContentWidth} alignSelf="center">
-        {node}
-      </YStack>
-    ) : (
-      node
-    );
-  let footer = inColumn(actions);
+  let footer = actions;
   if (isWide) {
     footer = (
       <XStack>
@@ -290,16 +276,19 @@ export function EarnFormFooter({
         </Stack>
       </XStack>
     );
+  } else if (maxContentWidth) {
+    footer = (
+      <YStack w="100%" maxWidth={maxContentWidth} alignSelf="center">
+        {actions}
+      </YStack>
+    );
   }
   return (
     <Page.Footer
       // The keypad never raises the system keyboard, yet iOS reports one for
       // a focused field the page has typed into; it must not move the footer
       disableKeyboardAnimation={Boolean(keypad)}
-      coveredByKeyboard={coveredByKeyboard}
-      keyboardAccessory={
-        coveredByKeyboard && keyboardStage ? inColumn(keyboardStage) : undefined
-      }
+      coveredByKeyboard={Boolean(platformEnv.isNative) && !keypad}
     >
       {footer}
     </Page.Footer>

@@ -96,18 +96,8 @@ jest.mock('@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad', () => ({
   ),
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: () => null,
   calcPercentBalance: () => '5',
 }));
-jest.mock(
-  '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus',
-  () => ({
-    useAmountInputFocus: () => ({
-      isAmountFocused: false,
-      onAmountFocusChange: jest.fn(),
-    }),
-  }),
-);
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},

@@ -14,50 +14,38 @@ import type { IPageFooterRef } from './PageContext';
 import type { IPageFooterProps } from './type';
 
 // The library reports the height as a negative offset
-const mockKeyboard = { height: 0, progress: 0 };
-const mockAccessoryHeight = 40;
+const mockKeyboard = { height: 0 };
 const mockSafeBottom = 34;
 let mockGtMd = false;
 
 jest.mock('react-native-reanimated', () => {
-  const React = jest.requireActual<typeof import('react')>('react');
-  // Runs the worklets on render, so a rerender reads the shared values as
-  // they are by then
+  // Runs the worklets on render, so they read the shared values as they are
+  // by then
   const View = ({
     children,
     style,
     pointerEvents,
-    onLayout,
   }: {
     children?: ReactNode;
     style?: unknown;
     pointerEvents?: string;
-    onLayout?: (event: unknown) => void;
-  }) => {
-    React.useLayoutEffect(() => {
-      onLayout?.({ nativeEvent: { layout: { height: mockAccessoryHeight } } });
-    });
-    let testID = 'footer-zone';
-    if (onLayout) testID = 'accessory-zone';
-    else if (pointerEvents === 'none') testID = 'keyboard-backdrop';
-    return (
-      <div
-        data-testid={testID}
-        data-style={JSON.stringify(
-          Object.assign({}, ...[style].flat().filter(Boolean)),
-        )}
-      >
-        {children}
-      </div>
-    );
-  };
+  }) => (
+    <div
+      data-testid={
+        pointerEvents === 'none' ? 'keyboard-backdrop' : 'footer-zone'
+      }
+      data-style={JSON.stringify(
+        Object.assign({}, ...[style].flat().filter(Boolean)),
+      )}
+    >
+      {children}
+    </div>
+  );
   return {
     __esModule: true,
     default: { View },
     useAnimatedStyle: (updater: () => object) => updater(),
     useDerivedValue: (updater: () => unknown) => ({ value: updater() }),
-    useSharedValue: (initial: unknown) =>
-      React.useRef({ value: initial }).current,
   };
 });
 jest.mock('@onekeyhq/components/src/hooks/useStyle', () => ({
@@ -70,7 +58,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 jest.mock('../../hooks/useKeyboardController', () => ({
   useReanimatedKeyboardAnimation: () => ({
     height: { value: mockKeyboard.height },
-    progress: { value: mockKeyboard.progress },
+    progress: { value: mockKeyboard.height ? 1 : 0 },
   }),
 }));
 jest.mock('../../optimization', () => ({ OptimizationView: () => null }));
@@ -100,21 +88,16 @@ function TestPage(props: IPageFooterProps) {
 }
 
 const content = <button type="button">Supply</button>;
-const percentages = <div>percentages</div>;
 const styleOf = (testID: string) =>
   JSON.parse(screen.getByTestId(testID).dataset.style ?? '{}') as Record<
     string,
     unknown
   >;
-// Rendered again, the zone reads the accessory's measured height
-const renderFooter = (props: IPageFooterProps) => {
-  const view = render(<TestPage {...props} />);
-  view.rerender(<TestPage {...props} />);
-  return view;
-};
+const renderFooter = (props: IPageFooterProps) =>
+  render(<TestPage {...props} />);
 
 beforeEach(() => {
-  Object.assign(mockKeyboard, { height: 0, progress: 0 });
+  mockKeyboard.height = 0;
   mockGtMd = false;
   platformEnv.isNative = true;
   platformEnv.isNativeIOS = false;
@@ -123,8 +106,9 @@ beforeEach(() => {
 
 // OK-70031
 describe('a footer the keyboard covers', () => {
-  const openKeyboard = () =>
-    Object.assign(mockKeyboard, { height: -300, progress: 1 });
+  const openKeyboard = () => {
+    mockKeyboard.height = -300;
+  };
 
   it('leaves its content at the bottom of the page, the zone growing to the keyboard', () => {
     const closed = renderFooter({ coveredByKeyboard: true, children: content });
@@ -147,24 +131,6 @@ describe('a footer the keyboard covers', () => {
     expect(onKeyboardLiftChange).toHaveBeenLastCalledWith(true);
   });
 
-  it('keeps the accessory on the keyboard, and the page above it', () => {
-    openKeyboard();
-    renderFooter({
-      coveredByKeyboard: true,
-      keyboardAccessory: percentages,
-      children: content,
-    });
-    expect(styleOf('accessory-zone')).toEqual({
-      position: 'absolute',
-      left: 0,
-      right: 0,
-      bottom: 300,
-      opacity: 1,
-      pointerEvents: 'box-none',
-    });
-    expect(styleOf('footer-zone').minHeight).toBe(300 + mockAccessoryHeight);
-  });
-
   // The keyboard of iOS 26 is see-through: a black button showed as a dark bar
   // behind its keys
   it('shows none of its content through the iOS keyboard', () => {
@@ -174,11 +140,7 @@ describe('a footer the keyboard covers', () => {
     closed.unmount();
 
     openKeyboard();
-    renderFooter({
-      coveredByKeyboard: true,
-      keyboardAccessory: percentages,
-      children: content,
-    });
+    renderFooter({ coveredByKeyboard: true, children: content });
     const backdrop = screen.getByTestId('keyboard-backdrop');
     expect(styleOf('keyboard-backdrop')).toEqual({
       position: 'absolute',
@@ -188,9 +150,8 @@ describe('a footer the keyboard covers', () => {
       height: 300,
     });
     expect(backdrop.querySelector('[data-bg="$bgApp"]')).not.toBeNull();
-    // Drawn over the content and under the accessory
+    // Drawn over the content
     expect(backdrop.previousSibling?.textContent).toBe('Supply');
-    expect(backdrop.nextSibling).toBe(screen.getByTestId('accessory-zone'));
   });
 
   it('puts nothing behind the Android keyboard, which is opaque', () => {
@@ -199,81 +160,29 @@ describe('a footer the keyboard covers', () => {
     expect(screen.queryByTestId('keyboard-backdrop')).toBeNull();
   });
 
-  it('shows no accessory over the footer once the keyboard is gone, nor lets it take a press', () => {
-    renderFooter({
-      coveredByKeyboard: true,
-      keyboardAccessory: percentages,
-      children: content,
-    });
-    expect(styleOf('accessory-zone')).toMatchObject({
-      position: 'absolute',
-      opacity: 0,
-      pointerEvents: 'none',
-    });
-    expect(styleOf('footer-zone').minHeight).toBe(0);
-  });
-
-  // Android's floating keyboard is shown, and covers nothing of the page
-  it('gives the accessory its own place under the content while the keyboard takes no height', () => {
-    Object.assign(mockKeyboard, { height: -0, progress: 1 });
-    renderFooter({
-      coveredByKeyboard: true,
-      keyboardAccessory: percentages,
-      children: content,
-    });
-    expect(styleOf('accessory-zone')).toMatchObject({
-      position: 'relative',
-      bottom: 0,
-      opacity: 1,
-      pointerEvents: 'box-none',
-    });
-    expect(styleOf('footer-zone')).toMatchObject({
-      paddingBottom: mockSafeBottom,
-      minHeight: 0,
-    });
-    expect(screen.getByTestId('footer-zone').textContent).toBe(
-      'Supplypercentages',
-    );
-  });
-
   it('keeps the padding of the default actions', () => {
     openKeyboard();
     renderFooter({ coveredByKeyboard: true, onConfirmText: 'Confirm' });
     expect(styleOf('footer-zone').paddingBottom).toBe(mockSafeBottom - 10);
   });
 
-  it('stands still on a wide screen, the accessory under its content', () => {
+  it('stands still on a wide screen', () => {
     mockGtMd = true;
     openKeyboard();
-    renderFooter({
-      coveredByKeyboard: true,
-      keyboardAccessory: percentages,
-      children: content,
-    });
+    renderFooter({ coveredByKeyboard: true, children: content });
     expect(styleOf('footer-zone')).toMatchObject({
       paddingBottom: mockSafeBottom,
       minHeight: 0,
-    });
-    expect(styleOf('accessory-zone')).toMatchObject({
-      position: 'relative',
-      bottom: 0,
-      opacity: 1,
-      pointerEvents: 'box-none',
     });
     expect(onKeyboardLiftChange).toHaveBeenLastCalledWith(false);
   });
 
   it('is an ordinary footer off native', () => {
     platformEnv.isNative = false;
-    const view = renderFooter({
-      coveredByKeyboard: true,
-      keyboardAccessory: percentages,
-      children: content,
-    });
-    expect(view.queryByTestId('accessory-zone')).toBeNull();
-    expect(screen.getByTestId('footer-zone').textContent).toBe(
-      'Supplypercentages',
-    );
+    openKeyboard();
+    renderFooter({ coveredByKeyboard: true, children: content });
+    expect(styleOf('footer-zone')).toEqual({});
+    expect(screen.getByTestId('footer-zone').textContent).toBe('Supply');
   });
 
   it('leaves the other footers riding the keyboard', () => {

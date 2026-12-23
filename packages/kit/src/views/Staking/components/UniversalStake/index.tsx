@@ -6649,17 +6649,6 @@ export function UniversalStake({
           confirmButtonProps={confirmButtonProps}
           keypad={amountKeypad.keypad}
           keypadRaised={amountKeypad.keypadRaised}
-          keyboardStage={
-            isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
-              <PercentageStageOnKeyboard
-                isAmountFocused={isAmountFocused && !amountInputDisabled}
-                onSelectPercentageStage={
-                  amountInputDisabled ? undefined : onSelectPercentageStage
-                }
-                reserveSpaceUntilKeyboardShown={!amountInputDisabled}
-              />
-            )
-          }
         />
       ) : (
         <>

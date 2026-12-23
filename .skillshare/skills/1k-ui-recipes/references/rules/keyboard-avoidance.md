@@ -48,21 +48,16 @@ const animatedStyle = useAnimatedStyle(() => ({
 }));
 ```
 
-A tall footer (steps, fee rows) riding the keyboard leaves little of the page in view. Pass `coveredByKeyboard` to keep it at the page's bottom under the keyboard instead, and `keyboardAccessory` for what stays on top of the keyboard. The page still ends at the keyboard's top. The Loans window does this through `EarnFormFooter` (OK-70031).
+A tall footer (steps, fee rows) riding the keyboard leaves little of the page in view. Pass `coveredByKeyboard` to keep it at the page's bottom under the keyboard instead. The page still ends at the keyboard's top. The Loans window does this through `EarnFormFooter` (OK-70031).
 
 ```typescript
-<Page.Footer
-  coveredByKeyboard
-  keyboardAccessory={<PercentageStageOnKeyboard {...percentageProps} />}
->
-  {stepsAndButton}
-</Page.Footer>
+<Page.Footer coveredByKeyboard>{stepsAndButton}</Page.Footer>
 ```
 
 Two things such a form needs, or the keyboard gets in its way:
 
-- **A page that scrolls** (`<Page scrollEnabled scrollProps={{ keyboardShouldPersistTaps: 'handled' }}>`). Without the scroll, a tap beside the form leaves the keyboard over the button. Without `'handled'`, a press on a percentage in an `InputAccessoryView` only closes the keyboard.
-- **No empty `InputAccessoryView` on the input.** From the second focus on, iOS counts its safe area as keyboard height (34pt), and `keyboardAccessory` floats above the keys by that much.
+- **A page that scrolls** (`<Page scrollEnabled scrollProps={{ keyboardShouldPersistTaps: 'handled' }}>`). Without the scroll, a tap beside the form leaves the keyboard over the button. Without `'handled'`, the first press on anything else only closes the keyboard.
+- **No empty `InputAccessoryView` on the input.** From the second focus on, iOS counts its safe area as keyboard height (34pt), and the page ends above the keys by that much.
 
 An in-app keypad does the same with `AmountKeypadCover` (`packages/kit/src/components/AmountKeypad/`), raised only while the amount has the focus. The Earn and Borrow forms type their amounts on one: a new form takes it from `useEarnAmountKeypad`, and its `onChange` answers `false` to an amount it refuses, or the caret moves on without it.
 

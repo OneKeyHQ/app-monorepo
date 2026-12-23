@@ -39,21 +39,14 @@ jest.mock('@onekeyhq/components', () => {
   const Page = Object.assign(Box, {
     Footer: ({
       children,
-      keyboardAccessory,
       ...props
     }: {
       children?: ReactNode;
-      keyboardAccessory?: ReactNode;
       disableKeyboardAnimation?: boolean;
       coveredByKeyboard?: boolean;
     }) => {
       mockFooterProps = props;
-      return (
-        <div>
-          <div data-testid="page-footer">{children}</div>
-          <div data-testid="on-keyboard">{keyboardAccessory}</div>
-        </div>
-      );
+      return <div data-testid="page-footer">{children}</div>;
     },
     FooterActions: ({
       onConfirmText,
@@ -352,64 +345,38 @@ describe('a second button beside it (12-10)', () => {
 });
 
 // OK-70031: the steps and the button keep to the page's bottom, and a keyboard
-// brings up only the amount's percentages over them
+// comes up over them
 describe('the keyboard', () => {
   const initialNative = platformEnv.isNative;
   afterEach(() => {
     platformEnv.isNative = initialNative;
     mockPressHaptic = undefined;
   });
-  const renderForm = (
-    props?: Partial<ComponentProps<typeof EarnFormFooter>>,
-    node: (form: ReactNode) => ReactNode = (form) => form,
-  ) =>
+  const renderForm = (props?: Partial<ComponentProps<typeof EarnFormFooter>>) =>
     render(
-      node(
-        <EarnFormFooter
-          isInModalContext
-          progress={<span>Approve, Supply</span>}
-          confirmText="Supply"
-          confirmButtonProps={{}}
-          {...props}
-        />,
-      ),
+      <EarnFormFooter
+        isInModalContext
+        progress={<span>Approve, Supply</span>}
+        confirmText="Supply"
+        confirmButtonProps={{}}
+        {...props}
+      />,
     );
-  const keyboardStage = <span>percentages</span>;
 
-  it('covers the steps and the button on native, the percentages staying on it', () => {
-    platformEnv.isNative = true;
-    const view = renderForm({ keyboardStage });
-    expect(mockFooterProps).toEqual({
-      disableKeyboardAnimation: false,
-      coveredByKeyboard: true,
-    });
-    expect(view.getByTestId('on-keyboard').textContent).toBe('percentages');
-    expect(view.getByTestId('page-footer').textContent).toBe(
-      'Approve, SupplySupply',
-    );
-  });
-
-  it("keeps the percentages to the phone design's column on a wide screen", () => {
-    platformEnv.isNative = true;
-    const view = renderForm({ keyboardStage }, (form) => (
-      <EarnPhoneContentWidthContext.Provider value={640}>
-        {form}
-      </EarnPhoneContentWidthContext.Provider>
-    ));
-    expect(
-      view.getByText('percentages').closest('[data-max-width="640"]'),
-    ).not.toBeNull();
-  });
-
-  it('leaves the footer as it was off native', () => {
-    platformEnv.isNative = false;
-    const view = renderForm({ keyboardStage });
-    expect(mockFooterProps?.coveredByKeyboard).toBe(false);
-    expect(view.getByTestId('on-keyboard').textContent).toBe('');
-    expect(view.getByTestId('page-footer').textContent).toBe(
-      'Approve, SupplySupplypercentages',
-    );
-  });
+  it.each([true, false])(
+    'covers the steps and the button only on native (%s)',
+    (isNative) => {
+      platformEnv.isNative = isNative;
+      const view = renderForm();
+      expect(mockFooterProps).toEqual({
+        disableKeyboardAnimation: false,
+        coveredByKeyboard: isNative,
+      });
+      expect(view.getByTestId('page-footer').textContent).toBe(
+        'Approve, SupplySupply',
+      );
+    },
+  );
 
   it.each([false, true])(
     'has the in-app keypad (raised: %s) cover the same steps and button',

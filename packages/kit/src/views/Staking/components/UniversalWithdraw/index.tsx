@@ -30,11 +30,7 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
-import {
-  PercentageStageOnKeyboard,
-  calcPercentBalance,
-} from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
-import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
+import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
@@ -445,7 +441,6 @@ export function UniversalWithdraw({
     }),
     [copy],
   );
-  const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const navigation = useAppNavigation();
   const isEarnDesktopDesign = useIsEarnWideDesktop();
   // The phone design's withdraw sheet, once Phase 2 ships (P251-P270)
@@ -3720,7 +3715,6 @@ export function UniversalWithdraw({
         enableMaxAmount
         usePercentageKeyboardAccessory
         {...amountKeypad.inputProps}
-        onAmountFocusChange={onAmountFocusChange}
         onSelectPercentageStage={onSelectPercentageStage}
       />
       {amountInputDisabled ? (
@@ -4415,15 +4409,6 @@ export function UniversalWithdraw({
         confirmButtonProps={confirmButtonProps}
         keypad={amountKeypad.keypad}
         keypadRaised={amountKeypad.keypadRaised}
-        keyboardStage={
-          isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
-            <PercentageStageOnKeyboard
-              isAmountFocused={isAmountFocused && !amountInputDisabled}
-              onSelectPercentageStage={onSelectPercentageStage}
-              reserveSpaceUntilKeyboardShown={!amountInputDisabled}
-            />
-          )
-        }
       />
     </StakingFormWrapper>
   );

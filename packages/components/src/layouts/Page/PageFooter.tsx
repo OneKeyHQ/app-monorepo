@@ -1,7 +1,6 @@
-import type { PropsWithChildren, ReactNode } from 'react';
+import type { PropsWithChildren } from 'react';
 import {
   memo,
-  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -12,7 +11,6 @@ import {
 import Animated, {
   useAnimatedStyle,
   useDerivedValue,
-  useSharedValue,
 } from 'react-native-reanimated';
 
 import { useMedia } from '@onekeyhq/components/src/hooks/useStyle';
@@ -35,7 +33,6 @@ import type {
   IPageFooterProps,
   IPageFooterSafeAreaBottomMode,
 } from './type';
-import type { LayoutChangeEvent } from 'react-native';
 
 // The default FooterActions already adds $5 (20) of bottom padding. Subtracting
 // 10 preserves its existing visual gap above native system UI.
@@ -100,7 +97,6 @@ const PageFooterContainer = ({
 };
 
 const COVERED_FOOTER_STYLE = { justifyContent: 'flex-end' } as const;
-const KEYBOARD_ACCESSORY_STYLE = { left: 0, right: 0 } as const;
 const KEYBOARD_BACKDROP_STYLE = {
   position: 'absolute',
   left: 0,
@@ -109,26 +105,20 @@ const KEYBOARD_BACKDROP_STYLE = {
 } as const;
 
 // A footer the keyboard covers. Its content keeps to the page's bottom while
-// its zone grows to the top of the keyboard and the accessory on it, so the
-// page above ends there.
+// its zone grows to the top of the keyboard, so the page above ends there.
 const CoveredPageFooterContainer = ({
   children,
-  keyboardAccessory,
   keyboardAnimationDisabled,
   hasDefaultFooterActions,
   safeAreaBottomMode,
 }: PropsWithChildren & {
-  keyboardAccessory: ReactNode;
   keyboardAnimationDisabled: boolean;
   hasDefaultFooterActions: boolean;
   safeAreaBottomMode: IPageFooterSafeAreaBottomMode;
 }) => {
   const footerSafeBottomHeight = usePageFooterSafeAreaBottom();
   const tabBarHeight = usePageFooterTabBarHeight();
-  const { height: keyboardHeight, progress: keyboardProgress } =
-    useReanimatedKeyboardAnimation();
-  const accessoryHeight = useSharedValue(0);
-  const hasAccessory = !!keyboardAccessory;
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
 
   // The bottom padding PageFooterContainer has without a keyboard
   const safeBottomHeight =
@@ -144,42 +134,13 @@ const CoveredPageFooterContainer = ({
       ? 0
       : Math.max(Math.abs(keyboardHeight.value) - tabBarHeight, 0),
   );
-  const zoneStyle = useAnimatedStyle(() => {
-    const keyboardZone =
-      keyboardOffset.value + (hasAccessory ? accessoryHeight.value : 0);
-    return {
-      paddingBottom,
-      minHeight: keyboardOffset.value > 0 ? keyboardZone : 0,
-    };
-  });
+  const zoneStyle = useAnimatedStyle(() => ({
+    paddingBottom,
+    minHeight: keyboardOffset.value,
+  }));
   const backdropStyle = useAnimatedStyle(() => ({
     height: keyboardOffset.value,
   }));
-  const accessoryStyle = useAnimatedStyle(() => {
-    // With no keyboard under it, it stands under the content: on a wide
-    // screen, and on Android's floating keyboard, up without taking any height
-    const isUnderContent =
-      keyboardAnimationDisabled ||
-      (keyboardProgress.value > 0 && keyboardHeight.value === 0);
-    if (isUnderContent) {
-      return {
-        position: 'relative',
-        bottom: 0,
-        opacity: 1,
-        pointerEvents: 'box-none',
-      };
-    }
-    // It leaves with the keyboard. It can be there without one, before the
-    // keyboard is up and on Android for a moment after, and would then lie
-    // over the footer's button: unseen, it must not take its presses
-    const isOnKeyboard = keyboardOffset.value > 0;
-    return {
-      position: 'absolute',
-      bottom: keyboardOffset.value,
-      opacity: isOnKeyboard ? 1 : 0,
-      pointerEvents: isOnKeyboard ? 'box-none' : 'none',
-    };
-  });
   const zoneStyles = useMemo(
     () => [COVERED_FOOTER_STYLE, zoneStyle],
     [zoneStyle],
@@ -187,16 +148,6 @@ const CoveredPageFooterContainer = ({
   const backdropStyles = useMemo(
     () => [KEYBOARD_BACKDROP_STYLE, backdropStyle],
     [backdropStyle],
-  );
-  const accessoryStyles = useMemo(
-    () => [KEYBOARD_ACCESSORY_STYLE, accessoryStyle],
-    [accessoryStyle],
-  );
-  const handleAccessoryLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      accessoryHeight.value = event.nativeEvent.layout.height;
-    },
-    [accessoryHeight],
   );
 
   return (
@@ -207,16 +158,6 @@ const CoveredPageFooterContainer = ({
         // between them the content, its button above all, shows through the keys
         <Animated.View pointerEvents="none" style={backdropStyles}>
           <Stack flex={1} bg="$bgApp" />
-        </Animated.View>
-      ) : null}
-      {hasAccessory ? (
-        <Animated.View
-          // Android reports its layout only unflattened
-          collapsable={false}
-          onLayout={handleAccessoryLayout}
-          style={accessoryStyles}
-        >
-          {keyboardAccessory}
         </Animated.View>
       ) : null}
     </Animated.View>
@@ -307,7 +248,6 @@ export function BasicPageFooter({
     disableKeyboardAnimation: _disableKeyboardAnimation,
     safeAreaBottomMode = 'container',
     coveredByKeyboard = false,
-    keyboardAccessory,
     ...footerActionsProps
   } = footerProps;
   const hasDefaultFooterActions = !children;
@@ -316,7 +256,6 @@ export function BasicPageFooter({
   if (platformEnv.isNative && coveredByKeyboard) {
     return (
       <CoveredPageFooterContainer
-        keyboardAccessory={keyboardAccessory}
         keyboardAnimationDisabled={keyboardAnimationDisabled}
         hasDefaultFooterActions={hasDefaultFooterActions}
         safeAreaBottomMode={safeAreaBottomMode}
@@ -333,7 +272,6 @@ export function BasicPageFooter({
       safeAreaBottomMode={safeAreaBottomMode}
     >
       {content}
-      {keyboardAccessory}
     </PageFooterContainer>
   );
 }

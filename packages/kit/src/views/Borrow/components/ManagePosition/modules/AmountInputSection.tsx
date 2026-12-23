@@ -34,7 +34,6 @@ const ACTION_LABEL_MAP: Record<IBorrowActionType, ETranslations> = {
 export function AmountInputSection({
   title,
   afterInput,
-  onAmountFocusChange,
 }: IAmountInputSectionProps) {
   const { state, actions, actionResult, approval, amountKeypad } =
     useManagePositionContext();
@@ -207,7 +206,6 @@ export function AmountInputSection({
         enableMaxAmount
         maxAmountText={maxAmountText}
         usePercentageKeyboardAccessory
-        onAmountFocusChange={onAmountFocusChange}
         onSelectPercentageStage={handleSelectPercentageStage}
         bottomContent={amountBoxBottom}
         boxTestID={amountBoxTestID}

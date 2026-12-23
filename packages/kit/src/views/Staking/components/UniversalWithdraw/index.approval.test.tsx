@@ -120,7 +120,6 @@ jest.mock('../EarnFormFooter', () => ({
     confirmText,
     confirmButtonProps,
     progress,
-    keyboardStage,
     extraContent,
     keypad,
     keypadRaised,
@@ -132,7 +131,6 @@ jest.mock('../EarnFormFooter', () => ({
       loading?: boolean;
     };
     progress?: ReactNode;
-    keyboardStage?: ReactNode;
     extraContent?: ReactNode;
     keypad?: ReactNode;
     keypadRaised?: boolean;
@@ -153,7 +151,6 @@ jest.mock('../EarnFormFooter', () => ({
         >
           {confirmText}
         </button>
-        {keyboardStage}
       </div>
     );
   },
@@ -499,18 +496,8 @@ jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
   AmountRejectShake: ({ children }: { children?: ReactNode }) => children,
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: () => null,
   calcPercentBalance: jest.fn(),
 }));
-jest.mock(
-  '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus',
-  () => ({
-    useAmountInputFocus: () => ({
-      isAmountFocused: false,
-      onAmountFocusChange: jest.fn(),
-    }),
-  }),
-);
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/EarnRiskWarningDialog',
   () => ({ useEarnRiskWarningGate: () => mockRiskAccepted }),

@@ -234,18 +234,8 @@ jest.mock('@onekeyhq/shared/src/errors/utils/errorToastUtils', () => ({
   default: { toastIfError: () => undefined, showToastOfError: () => undefined },
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: () => null,
   calcPercentBalance: () => '0',
 }));
-jest.mock(
-  '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus',
-  () => ({
-    useAmountInputFocus: () => ({
-      isAmountFocused: false,
-      onAmountFocusChange: () => undefined,
-    }),
-  }),
-);
 jest.mock(
   '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable',
   () => ({ buildKeyboardPressProps: () => undefined }),
