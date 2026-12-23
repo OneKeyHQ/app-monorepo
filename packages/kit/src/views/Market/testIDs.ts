@@ -31,6 +31,7 @@ export const MarketTestIDs = {
   tokenListItem: (symbol: string) => `market-token-item-${symbol}`,
   tokenStarButton: (symbol: string) => `market-token-star-${symbol}`,
   tokenRow: (symbol: string) => `market-token-row-${symbol}`,
+  tokenRowTradeBtn: (symbol: string) => `market-token-row-trade-btn-${symbol}`,
 
   // Stock list
   stockList: 'market-stock-list',
