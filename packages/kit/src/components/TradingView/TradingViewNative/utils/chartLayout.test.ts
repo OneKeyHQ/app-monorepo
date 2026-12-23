@@ -557,6 +557,13 @@ describe('TradingViewNative chart layout', () => {
     ).toEqual({ lineEndX: 8, textX: 11 });
     expect(
       getTradingViewNativePriceExtremumHorizontalLayout({
+        anchorX: -7.5,
+        canvasWidth: 320,
+        textWidth: 40,
+      }),
+    ).toEqual({ lineEndX: 8, textX: 11 });
+    expect(
+      getTradingViewNativePriceExtremumHorizontalLayout({
         anchorX: 320,
         canvasWidth: 320,
         textWidth: 40,
