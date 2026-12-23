@@ -139,21 +139,16 @@ const LazyExtPrimeSubscriptionHandoffOnMount =
       })
     : null;
 
-// The Perps tab the sidebar shows for the current config, read when the
-// shortcut acts; undefined when Perps is disabled. Same rule as
-// usePerpTabConfig and the Perps app link.
+// The Perps tab the sidebar shows in this launch, read when the shortcut
+// acts. Same snapshot as usePerpTabConfig and the Perps app link.
 async function getPerpTabRoute() {
   // Loaded on demand: a static import would move the Perps atoms into
   // Bootstrap's startup path on every platform.
-  const { perpsCommonConfigPersistAtom } =
-    await import('@onekeyhq/kit-bg/src/states/jotai/atoms/perps');
-  const { perpConfigCommon, perpConfigLoaded } =
-    await perpsCommonConfigPersistAtom.get();
-  // Same rule as usePerpTabConfig: the sidebar shows the web Perps tab only
-  // when Perps is enabled and set to web. Otherwise keep the original target.
-  const isPerpDisabled =
-    (perpConfigLoaded ?? false) && perpConfigCommon?.disablePerp;
-  return !isPerpDisabled && perpConfigCommon?.usePerpWeb
+  const { getSessionPerpTabConfig } = await import('../hooks/usePerpTabConfig');
+  const { disablePerp, usePerpWeb } = await getSessionPerpTabConfig();
+  // The sidebar shows the web Perps tab only when Perps is enabled and set to
+  // web. Otherwise keep the original target.
+  return !disablePerp && usePerpWeb
     ? ETabRoutes.WebviewPerpTrade
     : ETabRoutes.Perp;
 }

@@ -1,5 +1,6 @@
 /* cspell:ignore Infini */
 import { reportInstallAttribution } from '@onekeyhq/kit/src/components/LastActivityTracker/installAttribution';
+import { __resetSessionPerpTabConfigForTests } from '@onekeyhq/kit/src/hooks/usePerpTabConfig';
 import {
   closeWcPayDialog,
   getWcPayDialogState,
@@ -158,6 +159,7 @@ const mockedPerpsCommonConfigGet =
   >;
 
 async function flushAsyncTasks() {
+  await Promise.resolve();
   await Promise.resolve();
   await Promise.resolve();
   await Promise.resolve();
@@ -386,6 +388,8 @@ describe('stocks / perps universal links', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // Each case models a fresh launch with its own tab config snapshot.
+    __resetSessionPerpTabConfigForTests();
     appGlobals.$rootAppNavigation = {
       navigate,
       switchTabAsync,
@@ -840,6 +844,23 @@ describe('stocks / perps universal links', () => {
     await flushAsyncTasks();
 
     expect(switchTabAsync).toHaveBeenCalledWith(ETabRoutes.WebviewPerpTrade);
+  });
+
+  it('keeps the perps route of this launch after usePerpWeb changes', async () => {
+    handleDeepLinkUrl({ url: 'https://perps.onekey.so/?refresh=before' });
+    await flushAsyncTasks();
+    mockedPerpsCommonConfigGet.mockResolvedValue({
+      perpConfigCommon: { usePerpWeb: true },
+      perpConfigLoaded: true,
+    });
+
+    handleDeepLinkUrl({ url: 'https://perps.onekey.so/?refresh=after' });
+    await flushAsyncTasks();
+
+    expect(switchTabAsync.mock.calls).toEqual([
+      [ETabRoutes.Perp],
+      [ETabRoutes.Perp],
+    ]);
   });
 
   it('skips perps navigation when the loaded config disables perps', async () => {

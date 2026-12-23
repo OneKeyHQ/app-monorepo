@@ -17,7 +17,6 @@ import type {
   IDBWallet,
 } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import {
-  perpsCommonConfigPersistAtom,
   useActiveAccountValueAtom,
   useAppIsLockedAtom,
   useCurrencyPersistAtom,
@@ -99,6 +98,7 @@ import {
   getTrayTokenValueInTargetCurrency,
   getTrayWatchlistNativeInfo,
 } from './trayDataProviderUtils';
+import { getSessionPerpTabConfig } from './usePerpTabConfig';
 
 const TRAY_ROUTE_HOME = '/main/tab-home';
 const TRAY_ROUTE_MARKET = '/main/tab-market';
@@ -378,11 +378,8 @@ async function getTrayPerpsNetWorthUsd({
 }): Promise<string> {
   if (!accountId && !indexedAccountId) return '0';
   try {
-    const { perpConfigCommon, perpConfigLoaded } =
-      await perpsCommonConfigPersistAtom.get();
-    const perpDisabled =
-      (perpConfigLoaded ?? false) ? !!perpConfigCommon?.disablePerp : false;
-    if (perpDisabled) return '0';
+    const { disablePerp } = await getSessionPerpTabConfig();
+    if (disablePerp) return '0';
 
     const [allNetworksState, { networks }, deFiEnabledNetworksMap] =
       await Promise.all([
