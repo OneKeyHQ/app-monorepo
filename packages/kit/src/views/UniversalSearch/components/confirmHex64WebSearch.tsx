@@ -16,6 +16,7 @@ export function confirmHex64WebSearch({
   text: string;
 }): Promise<boolean> {
   return new Promise((resolve) => {
+    let openedAt = Infinity;
     Dialog.show({
       icon: 'ErrorOutline',
       tone: 'warning',
@@ -49,6 +50,16 @@ export function confirmHex64WebSearch({
       cancelButtonProps: {
         testID: 'hex64-web-search-cancel-btn',
         variant: 'primary',
+      },
+      onOpen: () => {
+        openedAt = Date.now();
+      },
+      // In a low window Continue can lie where the pressed row is, so the
+      // second press of a double click would hit it: too early for an answer.
+      onConfirm: ({ preventClose }) => {
+        if (Date.now() - openedAt < 500) {
+          preventClose();
+        }
       },
       // After the exit animation: the first press counts, not one during it.
       onClose: (extra) => resolve(extra?.flag === 'confirm'),

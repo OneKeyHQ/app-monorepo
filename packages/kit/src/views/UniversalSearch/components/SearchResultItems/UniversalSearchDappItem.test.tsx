@@ -2,7 +2,13 @@
 
 import type { ReactElement } from 'react';
 
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 
 import { SEARCH_ITEM_ID } from '@onekeyhq/shared/src/consts/discovery';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -28,6 +34,8 @@ const TEST_MNEMONIC =
 
 type IShownDialog = {
   renderContent: ReactElement;
+  onOpen: () => void;
+  onConfirm: (dialog: { preventClose: () => void }) => void;
   onClose: (extra?: { flag?: string }) => void;
 };
 
@@ -448,6 +456,34 @@ describe('UniversalSearchDappItem web search of 32-byte hex', () => {
       expectNothingDone();
     },
   );
+
+  it('opens one dialog for two quick presses, and a new one after the answer', async () => {
+    await press(HEX);
+    fireEvent.click(screen.getByTestId('dapp-result'));
+    await settle();
+    expect(mockShowDialog).toHaveBeenCalledTimes(1);
+
+    await answer('cancel');
+    fireEvent.click(screen.getByTestId('dapp-result'));
+    await settle();
+    expect(mockShowDialog).toHaveBeenCalledTimes(2);
+    expectNothingDone();
+  });
+
+  it('takes no Continue in the first half second, where a double click can land', async () => {
+    await press(HEX);
+    const { onOpen, onConfirm } = mockShowDialog.mock.calls[0][0];
+    const preventClose = jest.fn();
+    onConfirm({ preventClose });
+    onOpen();
+    jest.advanceTimersByTime(499);
+    onConfirm({ preventClose });
+    expect(preventClose).toHaveBeenCalledTimes(2);
+
+    jest.advanceTimersByTime(1);
+    onConfirm({ preventClose });
+    expect(preventClose).toHaveBeenCalledTimes(2);
+  });
 
   it.each([
     ['desktop', 'isDesktop', mockOpenUrlExternal],

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
@@ -56,6 +56,7 @@ export function UniversalSearchDappItem({
   const isGoogle = isGoogleSearchItem(dappId);
   const handleWebSite = useWebSiteHandler();
   const universalSearchActions = useUniversalSearchActions();
+  const isAskingRef = useRef(false);
 
   // Format text content based on display rules
   const formatDisplayText = useCallback((text: string): string => {
@@ -122,7 +123,17 @@ export function UniversalSearchDappItem({
     // credential the press does nothing: no step below runs. Bare 32-byte hex
     // may be one, so there the user decides.
     if (isHex64WebSearch) {
-      if (!(await confirmHex64WebSearch({ intl, text: searchInput }))) {
+      // A second press can come before the dialog covers the row.
+      if (isAskingRef.current) {
+        return;
+      }
+      isAskingRef.current = true;
+      const isConfirmed = await confirmHex64WebSearch({
+        intl,
+        text: searchInput,
+      });
+      isAskingRef.current = false;
+      if (!isConfirmed) {
         return;
       }
     } else if (

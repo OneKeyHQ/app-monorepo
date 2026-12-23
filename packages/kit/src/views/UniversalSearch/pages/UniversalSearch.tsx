@@ -1798,8 +1798,8 @@ export function UniversalSearch({
               isLookingUp={isAddressLookupRun}
               onLookUp={handleAddressLookUp}
             >
-              {/* The text may be a transaction hash, which the app cannot
-                  look up: the web search row opens it on a press. */}
+              {/* The text may be a transaction hash, which the app cannot look
+                  up: a press on this row asks, and then searches the web. */}
               {effectiveDeferredTypes.includes(EUniversalSearchType.Dapp) ? (
                 <UniversalSearchDappItem
                   item={{
