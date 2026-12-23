@@ -10547,14 +10547,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-sharing@npm:6.9.0-alpha.626":
-  version: 6.9.0-alpha.626
-  resolution: "@onekeyfe/react-native-sharing@npm:6.9.0-alpha.626"
+"@onekeyfe/react-native-sharing@npm:6.9.0-24":
+  version: 6.9.0-24
+  resolution: "@onekeyfe/react-native-sharing@npm:6.9.0-24"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/1927fd293eb37617448b1249b2fb9263cf13cdb7cdf955c1fd2f577bafd39c97d709256778112fe1369f28b90d6d5b71f2e6407b2e4f1802dde5c32de6c68058
+  checksum: 10/f8c645a10cfed3df2c73c5087ac3cfadb69a1179a953d4f49c4be09c2d8b93a3c31a42ae542e9748d3172de1ae9f8979c0a310f9a1d3e122ec0b6cde7f959be0
   languageName: node
   linkType: hard
 
@@ -11200,7 +11200,7 @@ __metadata:
     "@onekeyfe/react-native-range-downloader": "npm:6.9.0-22"
     "@onekeyfe/react-native-scroll-guard": "npm:6.9.0-22"
     "@onekeyfe/react-native-segment-slider": "npm:6.9.0-22"
-    "@onekeyfe/react-native-sharing": "npm:6.9.0-alpha.626"
+    "@onekeyfe/react-native-sharing": "npm:6.9.0-24"
     "@onekeyfe/react-native-skeleton": "npm:6.9.0-22"
     "@onekeyfe/react-native-sni-connect": "npm:6.9.0-22"
     "@onekeyfe/react-native-splash-screen": "npm:6.9.0-22"

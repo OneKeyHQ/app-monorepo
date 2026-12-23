@@ -3449,7 +3449,7 @@ PODS:
     - ReactNativeNativeLogger
     - SSZipArchive (= 2.5.5)
     - Yoga
-  - ReactNativeSharing (6.9.0-alpha.626):
+  - ReactNativeSharing (6.9.0-24):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -4965,7 +4965,7 @@ SPEC CHECKSUMS:
   ReactNativePerfStats: 36f0e0013a0ca817f38f84954fc7010508d456f9
   ReactNativePhotoLibrary: 0d9cd1b50cf106cade474ccb3573fc277ada9182
   ReactNativeRangeDownloader: dca7dde65582aa33302afceab7fb58097839edd1
-  ReactNativeSharing: 3abdc86caa7ba78479fe2073ac5d2fc691103d5d
+  ReactNativeSharing: 14fe736a93c148d1d10026cc3f23e0e1d5972fc0
   ReactNativeSplashScreen: 4cc9e7a6636d8a863e8514d4511cbff4973cb673
   ReactNativeVideo: ee48d1215824c90c1e4e0b12f807ee09e8e38a5e
   ReactNativeZipArchive: f7da31b31a0aabc06841cb9ce8155181d06bd447
