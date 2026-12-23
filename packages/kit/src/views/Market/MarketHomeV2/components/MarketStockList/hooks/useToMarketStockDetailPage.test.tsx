@@ -99,6 +99,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 
 jest.mock('@onekeyhq/components', () => ({
   getIsInPageTwoColumn: () => false,
+  isNativeTablet: () => false,
   rootNavigationRef: {
     current: {
       getRootState: (): unknown => mockGetRootState() as unknown,
