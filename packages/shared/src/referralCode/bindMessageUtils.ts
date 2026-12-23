@@ -31,6 +31,10 @@ export function getReferralBindMessageMismatch({
   address: string;
   referralCode: string;
 }): IReferralBindMessageMismatch | undefined {
+  // The type comes from the service unchecked. Only a string is signed as text.
+  if (typeof message !== 'string') {
+    return 'format';
+  }
   // Read the message as personal_sign does: 0x hex stands for its bytes.
   const text = hexUtils.isHexBytesString(message)
     ? bufferUtils.hexToText(message)

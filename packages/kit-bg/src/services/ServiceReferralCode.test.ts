@@ -1467,7 +1467,7 @@ Issued At: 2026-12-23T02:28:52.731Z
   });
 
   async function autoSign({
-    message = text,
+    message = text as string | string[],
     type = EMessageTypesEth.PERSONAL_SIGN,
     networkId = 'evm--1',
     cachedPassword = 'cached',
@@ -1484,7 +1484,10 @@ Issued At: 2026-12-23T02:28:52.731Z
     backgroundApi.serviceSend = { signMessage };
     const unsignedMessage = {
       type,
-      message: `0x${Buffer.from(message).toString('hex')}`,
+      message:
+        typeof message === 'string'
+          ? `0x${Buffer.from(message).toString('hex')}`
+          : message,
     } as IUnsignedMessage;
     const result = await service.autoSignBoundReferralCodeMessageByHDWallet({
       unsignedMessage,
@@ -1517,6 +1520,7 @@ Issued At: 2026-12-23T02:28:52.731Z
       'address',
     ],
     ['another code', { message: text.replace('R7EKUT', 'VIP999') }, 'code'],
+    ['a list with the text in it', { message: [text] }, 'format'],
     ['another type', { type: EMessageTypesEth.ETH_SIGN }, 'format'],
     ['another network', { networkId: 'evm--137' }, 'format'],
   ])(

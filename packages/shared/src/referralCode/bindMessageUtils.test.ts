@@ -66,6 +66,8 @@ describe('getReferralBindMessageMismatch', () => {
     ['hex without 0x', SERVICE_MESSAGE.slice(2)],
     // Signed with a leading 0, so every byte differs.
     ['hex with half a byte more', `${SERVICE_MESSAGE}0`],
+    // Reads as the text, but is signed as a single byte.
+    ['a list with the text in it', [TEXT] as unknown as string],
   ])('reports %s', (_name, message) => {
     expect(getMismatch(message)).toBe('format');
   });
