@@ -30,6 +30,7 @@ import {
   formatTwapNumber,
   formatTwapPartTimes,
   formatTwapPriceBound,
+  formatTwapRemainingParts,
   formatTwapScheduleSummary,
   formatTwapSurplusPercent,
   getNextTwapWindowTime,
@@ -100,6 +101,15 @@ describe('twapDisplayUtils', () => {
       ).toBe(expected);
     },
   );
+
+  it('shows only the localized remaining count in the cancel dialog', () => {
+    const en = createIntl({ locale: 'en', messages: enMessages });
+    const zh = createIntl({ locale: 'zh-CN', messages: zhMessages });
+
+    expect(formatTwapRemainingParts(zh, 1)).toBe('剩余 1 份');
+    expect(formatTwapRemainingParts(en, 1)).toBe('1 part left');
+    expect(formatTwapRemainingParts(en, 3)).toBe('3 parts left');
+  });
 
   it('localizes durations with each language spacing', () => {
     const en = createIntl({ locale: 'en', messages: enMessages });

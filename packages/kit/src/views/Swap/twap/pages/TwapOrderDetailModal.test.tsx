@@ -556,7 +556,13 @@ describe('TWAP order details', () => {
       expect(
         screen.queryByText(ETranslations.swap_twap_received__title),
       ).toBeNull();
-      const stats = progress.nextElementSibling;
+      if (isOpen) {
+        expect(progress.nextElementSibling).toBe(screen.getByText('50%'));
+      } else {
+        expect(screen.queryByText('50%')).toBeNull();
+      }
+      const stats = (isOpen ? progress.parentElement : progress)
+        ?.nextElementSibling;
       expect(stats?.textContent).toContain(
         `${ETranslations.swap_twap_avg_price__title}1 WETH = 1,510.007 USDC`,
       );
@@ -579,8 +585,12 @@ describe('TWAP order details', () => {
       ).toBeTruthy();
       fireEvent.click(info);
       expect(stats?.contains(screen.getByText('+0.66%'))).toBe(true);
-      expect(stats?.textContent).toContain(
-        `${ETranslations.tx_confirm_order_valid_until__title}${formatDate(new Date(state.endTime * 1000))}`,
+      const expiry = screen.getByText(
+        ETranslations.tx_confirm_order_valid_until__title,
+      );
+      expect(stats?.contains(expiry)).toBe(true);
+      expect(expiry.nextElementSibling?.textContent).toBe(
+        formatDate(new Date(state.endTime * 1000), { hideSeconds: true }),
       );
       expect(stats?.textContent).not.toContain(
         formatDate(new Date(order.createdAt)),

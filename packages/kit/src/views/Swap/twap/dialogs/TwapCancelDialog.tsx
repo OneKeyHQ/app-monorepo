@@ -51,6 +51,7 @@ import {
 } from '../utils/twapDirectSendTx';
 import {
   formatTwapAtomAmount,
+  formatTwapRemainingParts,
   getTwapOrderStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
@@ -417,16 +418,14 @@ export function TwapCancelDialog({
             {unsoldDecimal}
           </NumberSizeableText>
           <SizableText size="$bodyMd" color="$textSubdued">
-            {intl.formatMessage(
-              { id: ETranslations.swap_twap_parts_left_stay__desc },
-              {
-                count: ended
-                  ? Math.max(
-                      0,
-                      effectiveState.numberOfParts - effectiveState.filledParts,
-                    )
-                  : progress.remainingParts,
-              },
+            {formatTwapRemainingParts(
+              intl,
+              ended
+                ? Math.max(
+                    0,
+                    effectiveState.numberOfParts - effectiveState.filledParts,
+                  )
+                : progress.remainingParts,
             )}
           </SizableText>
         </YStack>

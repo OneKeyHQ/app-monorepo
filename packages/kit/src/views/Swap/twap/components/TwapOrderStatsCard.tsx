@@ -26,6 +26,8 @@ import {
   getTwapOrderStatusBadgeConfig,
 } from '../utils/twapDisplayUtils';
 
+import { TwapOpenOrderProgress } from './TwapOpenOrderProgress';
+
 import type { getTwapDisplayProgress } from '../utils/twapDisplayUtils';
 
 function TwapAveragePriceCell({
@@ -134,11 +136,15 @@ export function TwapOrderStatsCard({
         ) : null}
       </XStack>
 
-      <Progress
-        value={progress.progressPercent}
-        size="small"
-        animated={false}
-      />
+      {isEnded ? (
+        <Progress
+          value={progress.progressPercent}
+          size="small"
+          animated={false}
+        />
+      ) : (
+        <TwapOpenOrderProgress value={progress.progressPercent} />
+      )}
 
       <XStack flexWrap="wrap" columnGap="$5" rowGap="$3">
         <YStack flexBasis={244} flexGrow={1} minWidth={0} gap="$3">
@@ -210,7 +216,9 @@ export function TwapOrderStatsCard({
             </SizableText>
             <SizableText size="$bodyMdMedium" color="$text">
               {state.endTime > 0
-                ? formatDate(new Date(state.endTime * 1000))
+                ? formatDate(new Date(state.endTime * 1000), {
+                    hideSeconds: true,
+                  })
                 : '–'}
             </SizableText>
           </YStack>

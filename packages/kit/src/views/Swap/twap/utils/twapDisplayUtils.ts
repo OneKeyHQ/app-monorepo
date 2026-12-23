@@ -649,6 +649,20 @@ export function formatTwapDuration(intl: IntlShape, seconds: number): string {
   return `${prefix}${count}${suffix}`;
 }
 
+export function formatTwapRemainingParts(
+  intl: IntlShape,
+  count: number,
+): string {
+  // All locales put the count before the wallet notice used by cancelled orders.
+  const [remaining] = intl
+    .formatMessage(
+      { id: ETranslations.swap_twap_parts_left_stay__desc },
+      { count },
+    )
+    .split(' · ');
+  return remaining;
+}
+
 export function formatTwapScheduleSummary(
   intl: IntlShape,
   {

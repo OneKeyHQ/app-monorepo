@@ -3,8 +3,12 @@ import type { ReactElement } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Badge, SizableText, XStack, YStack } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import { sanitizeSwapTwapLogoUri } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  isSwapTwapCancelling,
+  sanitizeSwapTwapLogoUri,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type {
   ISwapTwapLocalOrder,
   ISwapTwapOrderState,
@@ -17,6 +21,12 @@ import {
   isTwapOrderAtomAmount,
 } from '../utils/twapDisplayUtils';
 
+function formatOrderAmount(atoms: string, decimals: number) {
+  return isTwapOrderAtomAmount(atoms)
+    ? formatTwapAtomAmount(atoms, decimals)
+    : undefined;
+}
+
 function TwapOrderAmount({
   atoms,
   token,
@@ -28,9 +38,7 @@ function TwapOrderAmount({
   size: '$bodySm' | '$bodyMd' | '$bodyMdMedium' | '$bodyLgMedium';
   received?: boolean;
 }) {
-  const amount = isTwapOrderAtomAmount(atoms)
-    ? formatTwapAtomAmount(atoms, token.decimals)
-    : undefined;
+  const amount = formatOrderAmount(atoms, token.decimals);
   const showSign = amount !== undefined && amount !== '0';
   const sign = received ? '+' : '-';
   const textProps = {
@@ -57,31 +65,78 @@ function TwapOrderAmount({
   );
 }
 
+function TwapOpenOrderAmounts({
+  order,
+  state,
+}: {
+  order: ISwapTwapLocalOrder;
+  state: ISwapTwapOrderState;
+}) {
+  const intl = useIntl();
+  const { decimals, symbol } = order.fromToken;
+  const sold = formatOrderAmount(state.executedSellAmount, decimals);
+  const total = formatOrderAmount(state.totalSellAmount, decimals);
+  const planned = `${total ?? '–'} ${symbol}`;
+  const hasSold = sold !== undefined && sold !== '0';
+
+  return (
+    <YStack gap="$0.5" alignItems="flex-end" maxWidth="50%">
+      {hasSold ? (
+        <TwapOrderAmount
+          atoms={state.executedBuyAmount}
+          token={order.toToken}
+          size="$bodyMdMedium"
+          received
+        />
+      ) : null}
+      <SizableText
+        size="$bodySm"
+        color="$textSubdued"
+        textAlign="right"
+        numberOfLines={2}
+      >
+        {hasSold
+          ? intl.formatMessage(
+              { id: ETranslations.swap_twap_history_sold_none__desc },
+              { sold, total: planned },
+            )
+          : intl.formatMessage(
+              { id: ETranslations.swap_twap_planned_sell__desc },
+              { amount: planned },
+            )}
+      </SizableText>
+    </YStack>
+  );
+}
+
 export function TwapOrderSummary({
   order,
   state,
   variant,
+  skippedParts = 0,
   networkAction,
 }: {
   order: ISwapTwapLocalOrder;
   state: ISwapTwapOrderState;
   variant: 'open' | 'history' | 'detail';
+  skippedParts?: number;
   networkAction?: ReactElement;
 }) {
   const intl = useIntl();
   const isDetail = variant === 'detail';
   const titleSize = isDetail ? '$bodyLgMedium' : '$bodyMdMedium';
   const subtitleSize = isDetail ? '$bodyMd' : '$bodySm';
-  const badgeConfig = isDetail
-    ? undefined
-    : getTwapOrderStatusBadgeConfig(state.status, order);
+  const badgeConfig =
+    variant === 'history' || (variant === 'open' && isSwapTwapCancelling(order))
+      ? getTwapOrderStatusBadgeConfig(state.status, order)
+      : undefined;
   const networkName =
     networkUtils.getLocalNetworkInfo(order.networkId)?.name ?? order.networkId;
   const statusBadge = badgeConfig ? (
     <Badge
       badgeSize="sm"
       badgeType={badgeConfig.badgeType}
-      px={variant === 'open' ? '$2' : '$1.5'}
+      px="$1.5"
       flexShrink={0}
       maxWidth="50%"
     >
@@ -125,7 +180,7 @@ export function TwapOrderSummary({
                 {order.toToken.symbol}
               </SizableText>
             </XStack>
-            {variant === 'history' ? statusBadge : null}
+            {statusBadge}
           </XStack>
           <XStack alignItems="center" gap="$1.5">
             <SizableText
@@ -134,14 +189,19 @@ export function TwapOrderSummary({
               numberOfLines={1}
               flexShrink={1}
             >
-              {networkName}
+              {skippedParts > 0
+                ? `${networkName} · ${intl.formatMessage(
+                    { id: ETranslations.swap_twap_skipped_count__desc },
+                    { count: skippedParts },
+                  )}`
+                : networkName}
             </SizableText>
             {networkAction}
           </XStack>
         </YStack>
       </XStack>
       {variant === 'open' ? (
-        statusBadge
+        <TwapOpenOrderAmounts order={order} state={state} />
       ) : (
         <YStack
           gap="$0.5"

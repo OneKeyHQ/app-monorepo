@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 import {
   Heading,
   Notice,
-  Progress,
   ScrollView,
   SegmentControl,
   Spinner,
@@ -13,7 +12,6 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { getSwapTwapProgressPercent } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
@@ -21,10 +19,12 @@ import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
 import { logTwapOrderAction } from '../utils/twapAnalytics';
 import {
   formatTwapNextPartWarning,
+  getTwapDisplayProgress,
   groupTwapOrdersByDay,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
 
+import { TwapOpenOrderProgress } from './TwapOpenOrderProgress';
 import { TwapOrderSummary } from './TwapOrderSummary';
 
 import type { ISwapRateTab } from '../../components/SwapOrderTabsPanel';
@@ -43,8 +43,8 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
 }) {
   const intl = useIntl();
   const state = useMemo(() => resolveTwapEffectiveOrderState(order), [order]);
-  const progressPercent = useMemo(
-    () => getSwapTwapProgressPercent(state),
+  const { progressPercent, skippedParts } = useMemo(
+    () => getTwapDisplayProgress(state),
     [state],
   );
 
@@ -62,9 +62,14 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
       pressStyle={{ bg: '$bgStrongActive' }}
       onPress={() => onPress(order)}
     >
-      <TwapOrderSummary order={order} state={state} variant="open" />
+      <TwapOrderSummary
+        order={order}
+        state={state}
+        variant="open"
+        skippedParts={skippedParts}
+      />
 
-      <Progress value={progressPercent} size="small" animated={false} />
+      <TwapOpenOrderProgress value={progressPercent} />
 
       {warning ? (
         <Notice
