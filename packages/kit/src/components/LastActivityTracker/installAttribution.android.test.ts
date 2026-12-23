@@ -52,7 +52,7 @@ const { prefetchInstallInviteCode, reportInstallAttribution } =
 describe('Google Play install attribution startup', () => {
   it('shares one capture and one referrer source between prefetch and report', async () => {
     const prefetch = prefetchInstallInviteCode();
-    await reportInstallAttribution();
+    await reportInstallAttribution(undefined, 'install-1');
     await prefetch;
 
     expect(mockCaptureInstallInviteCode).toHaveBeenCalledTimes(1);
@@ -63,7 +63,7 @@ describe('Google Play install attribution startup', () => {
     const source = mockCreateSource.mock.results[0]?.value as ReturnType<
       typeof mockCreateSource
     >;
-    expect(mockReport).toHaveBeenCalledWith(source);
+    expect(mockReport).toHaveBeenCalledWith(source, 'install-1');
     expect(mockReadInviteCode).toHaveBeenCalledWith(source, {
       isKnownFreshInstall: false,
       onFreshInstall: mockMarkFresh,
