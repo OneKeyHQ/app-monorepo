@@ -12,7 +12,6 @@ import {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
-  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -44,6 +43,10 @@ const EASE = Easing.bezier(0.32, 0.72, 0, 1);
 // From one field to another, the first loses its focus just before the next
 // takes it: the keypad waits for that, or it would dip in between
 const HANDOVER_MS = 50;
+// Going down, the keys leave Done's place at once, and Buy or Sell can be right
+// under it: that place goes on taking the taps for a double tap's length, which
+// outlasts the slide
+const GUARD_MS = 300;
 // Android mounts the overlay outside the app's root view, where no gesture
 // handler root reaches: the keys' tap gestures (react-native-gesture-handler)
 // then never fire (OK-69771), so the panel brings its own root there, as the
@@ -95,22 +98,20 @@ function PageKeypadOverlay({
     const slide = () => {
       let duration = visible ? RISE_MS : FALL_MS;
       if (reduceMotion) duration = 0;
-      progress.value = withTiming(
-        visible ? 1 : 0,
-        { duration, easing: EASE },
-        (finished) => {
-          if (finished && !visible) runOnJS(onLowered)();
-        },
-      );
+      progress.value = withTiming(visible ? 1 : 0, { duration, easing: EASE });
     };
     if (visible) {
       slide();
       return;
     }
-    // A timer here, not a delay on the animation: however busy this thread is,
-    // the next field's focus is already in line ahead of it
-    const timer = setTimeout(slide, HANDOVER_MS);
-    return () => clearTimeout(timer);
+    // Timers here, not a delay on the animation: however busy this thread is,
+    // the next field's focus is already in line ahead of them
+    const slideTimer = setTimeout(slide, HANDOVER_MS);
+    const guardTimer = setTimeout(onLowered, GUARD_MS);
+    return () => {
+      clearTimeout(slideTimer);
+      clearTimeout(guardTimer);
+    };
   }, [measured, onLowered, progress, reduceMotion, visible]);
   const panelStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: (1 - progress.value) * (panelHeight || height) }],
@@ -140,26 +141,28 @@ function PageKeypadOverlay({
           pointerEvents="box-none"
           style={StyleSheet.absoluteFill}
         >
-          <Animated.View
+          {/* This one stays put and takes the taps; the keys slide inside it,
+              and type nothing on their way down */}
+          <View
             testID="perp-trading-keypad-panel"
-            // On its way down it still takes the taps on it, and its keys type
-            // nothing: let through, one could land on Buy or Sell
             collapsable={false}
-            style={[styles.panel, panelStyle]}
+            style={styles.panel}
             onLayout={(event) =>
               setPanelHeight(event.nativeEvent.layout.height)
             }
           >
-            <KeypadGestureRoot>
-              <YStack
-                bg="$bgApp"
-                {...AMOUNT_KEYPAD_RAISED_EDGE}
-                pb={bottomInset}
-              >
-                {children}
-              </YStack>
-            </KeypadGestureRoot>
-          </Animated.View>
+            <Animated.View collapsable={false} style={panelStyle}>
+              <KeypadGestureRoot>
+                <YStack
+                  bg="$bgApp"
+                  {...AMOUNT_KEYPAD_RAISED_EDGE}
+                  pb={bottomInset}
+                >
+                  {children}
+                </YStack>
+              </KeypadGestureRoot>
+            </Animated.View>
+          </View>
         </View>
       </OverlayView>
     </ImperativeOverlayMountBody>
