@@ -286,9 +286,8 @@ describe('order of the local and the server address check', () => {
     return answer === 'accepts';
   };
 
-  // Resolves to the status and the number of server requests. The local
-  // answers are given one after the other, the last one from then on.
-  const checkAddress = async (
+  // The local answers are given one after the other, the last one from then on.
+  const runAddressCheck = async (
     localAnswers: IAnswer[],
     serverAnswer: IAnswer,
     {
@@ -299,11 +298,11 @@ describe('order of the local and the server address check', () => {
   ) => {
     const answers = [...localAnswers];
     const context = {
-      localValidateAddress: async () => ({
+      localValidateAddress: jest.fn(async () => ({
         isValid: toIsValid(
           (answers.length > 1 ? answers.shift() : answers[0]) as IAnswer,
         ),
-      }),
+      })),
       serverValidateAddress: jest.fn(async () => ({
         data: { data: { isValid: toIsValid(serverAnswer) } },
       })),
@@ -315,7 +314,17 @@ describe('order of the local and the server address check', () => {
       context as unknown as ServiceValidator,
       { networkId, address },
     );
-    return [status, context.serverValidateAddress.mock.calls.length];
+    return {
+      status,
+      requests: context.serverValidateAddress.mock.calls.length,
+      localChecks: context.localValidateAddress.mock.calls.length,
+    };
+  };
+
+  // Resolves to the status and the number of server requests.
+  const checkAddress = async (...args: Parameters<typeof runAddressCheck>) => {
+    const { status, requests } = await runAddressCheck(...args);
+    return [status, requests];
   };
 
   beforeEach(() => {
@@ -354,6 +363,38 @@ describe('order of the local and the server address check', () => {
   it('does not accept 32-byte hex that the server was not asked about', async () => {
     await expect(
       checkAddress(['fails', 'accepts'], 'rejects', { address: TEST_HEX_KEY }),
+    ).resolves.toEqual(['unknown', 0]);
+  });
+
+  // The local Lightning check asks the decoder server. A decoder that does not
+  // answer must not hold up a "no" of the address server, so that one is first.
+  it.each<[IAnswer, IAnswer, string, number]>([
+    ['accepts', 'accepts', 'valid', 1],
+    ['accepts', 'rejects', 'invalid', 0],
+    ['accepts', 'fails', 'valid', 1],
+    ['rejects', 'accepts', 'invalid', 1],
+    ['rejects', 'rejects', 'invalid', 0],
+    ['rejects', 'fails', 'invalid', 1],
+    ['fails', 'accepts', 'unknown', 2],
+    ['fails', 'rejects', 'invalid', 0],
+    ['fails', 'fails', 'unknown', 1],
+  ])(
+    'Lightning, local check %s, server %s: %s, local checks: %i',
+    async (local, server, status, localChecks) => {
+      for (const networkId of ['lightning--0', 'tlightning--0']) {
+        await expect(
+          runAddressCheck([local], server, { networkId }),
+        ).resolves.toEqual({ status, requests: 1, localChecks });
+      }
+    },
+  );
+
+  it('Lightning, text that the batch check answers locally: local check first', async () => {
+    await expect(
+      checkAddress(['fails'], 'accepts', {
+        networkId: 'lightning--0',
+        address: TEST_HEX_KEY,
+      }),
     ).resolves.toEqual(['unknown', 0]);
   });
 
