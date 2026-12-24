@@ -1376,11 +1376,10 @@ function handleBackgroundThreadBridgeSend(value: string | number | boolean) {
     return;
   }
 
-  const bridgeOrigin = bridge.remoteInfo?.origin;
+  // The bridge has the origin of its page from the first message on.
   if (
     payload.targetOrigin &&
-    bridgeOrigin &&
-    payload.targetOrigin !== bridgeOrigin
+    payload.targetOrigin !== bridge.remoteInfo?.origin
   ) {
     return;
   }

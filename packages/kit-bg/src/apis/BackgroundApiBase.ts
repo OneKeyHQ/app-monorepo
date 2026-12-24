@@ -1255,15 +1255,15 @@ class BackgroundApiBase implements IBackgroundApiBridge {
         return false;
       }
 
-      data = await this.resolveBridgeMessageData({
-        data,
-        origin: bridgeState.origin || targetOrigin,
-      });
+      // The bridge state keeps the origin of the last connect, so the message
+      // is made for the site it is sent to.
+      const origin = targetOrigin || bridgeState.origin || '';
+      data = await this.resolveBridgeMessageData({ data, origin });
       const delivered = bridgeRelay.sendBridgeMessageToUi({
         channel: bridgeState.channel,
         scope,
         data,
-        targetOrigin,
+        targetOrigin: origin,
       });
       return delivered;
     }
