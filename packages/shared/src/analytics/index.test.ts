@@ -2,6 +2,8 @@ import { Analytics } from '.';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
+import platformEnv from '../platformEnv';
+
 const mockPost = jest.fn(() => Promise.resolve());
 const mockGetDeviceCpuTier = jest.fn(() => 'high');
 const mockGetDeviceInfo = jest.fn(() =>
@@ -320,6 +322,7 @@ describe('Analytics page address', () => {
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
 
   afterEach(() => {
+    platformEnv.isWeb = true;
     for (const [key, descriptor] of [
       ['location', originalLocation],
       ['window', originalWindow],
@@ -338,7 +341,7 @@ describe('Analytics page address', () => {
       'https://app.onekey.so/prime/redeem',
     ],
     [
-      'https://app.onekey.so/prime/redeem/?code=REDEEM-CODE',
+      'https://app.onekey.so/prime/redeem/?code=REDEEM-CODE#/REDEEM-HASH',
       'https://app.onekey.so/prime/redeem/',
     ],
     [
@@ -384,6 +387,7 @@ describe('Analytics page address', () => {
     ],
   ])('sends the route of %s', async (href, expected) => {
     const location = new URL(href);
+    platformEnv.isWeb = location.protocol === 'https:';
     Object.defineProperty(globalThis, 'location', {
       configurable: true,
       value: location,

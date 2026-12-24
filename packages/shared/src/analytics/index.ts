@@ -26,10 +26,11 @@ type IAnalyticsDeviceInfo = Record<string, unknown> & {
 };
 
 // Names the page by its route alone: no query, no fragment that is not a route,
-// no account address, and for a file only its name.
+// no account address, and for a file only its name. The web app has its routes
+// in the path, never in the fragment.
 function getPageRoute({ protocol, host, pathname, hash }: Location) {
   const path = pathname.replace(/^.*(\/[^/]+\.html)$/, '$1');
-  const route = /^#\/[^?#]*/.exec(hash)?.[0] ?? '';
+  const route = platformEnv.isWeb ? '' : (/^#\/[^?#]*/.exec(hash)?.[0] ?? '');
   return `${protocol}//${host}${path}${route}`.replace(
     /(\/url-account\/[^/]+)\/.*$/,
     '$1',
