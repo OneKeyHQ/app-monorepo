@@ -660,6 +660,7 @@ export interface IAppEventBusPayload {
   [EAppEventBusNames.RequestHardwareUIDialog]: {
     uiRequestType: EHardwareUiStateAction;
   };
+  [EAppEventBusNames.DesktopBluetoothAvailabilityChanged]: EThirdPartyDevicePermissionDeniedReason | null;
   [EAppEventBusNames.ShowThirdPartyHardwarePermissionDialog]: {
     vendor: EHardwareVendor;
     reason: EThirdPartyDevicePermissionDeniedReason;

@@ -13,6 +13,7 @@ import {
   FirmwareVersionTooLow,
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
+import { ThirdPartyUserAborted } from '@onekeyhq/shared/src/errors/errors/thirdPartyHardwareErrors';
 import { convertDeviceResponse } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
 import { convertThirdPartyDeviceError } from '@onekeyhq/shared/src/errors/utils/thirdPartyDeviceErrorUtils';
 import {
@@ -21,6 +22,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import deviceHomeScreenUtils from '@onekeyhq/shared/src/utils/deviceHomeScreenUtils';
 import { devOnlyData } from '@onekeyhq/shared/src/utils/devModeUtils';
 import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
@@ -112,7 +114,7 @@ export function isDeviceSettingsAlreadyMatched(result: unknown): boolean {
 export type IWipeDeviceParams = IBaseDeviceProcessingParams;
 
 export type IGetDeviceAdvanceSettingsParams = { walletId: string };
-export type IGetDeviceLabelParams = { walletId: string };
+export type IGetDeviceLabelParams = { walletId: string; refresh?: boolean };
 export type IChangePinParams = IBaseDeviceProcessingParams & {
   remove: boolean;
 };
@@ -675,10 +677,74 @@ export class DeviceSettingsManager extends ServiceHardwareManagerBase {
     );
   }
 
+  private async _readTrezorDeviceLabel(device: IDBDevice): Promise<string> {
+    return this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+      async () => {
+        const response = await callTrezorWithDevice(
+          device,
+          async (connectId) => {
+            const { hw } = await getTrezorAdapterFromBackgroundApi(
+              this.backgroundApi,
+            );
+            if (!hw.getFeatures) {
+              throw new OneKeyLocalError(
+                'Trezor device features not available',
+              );
+            }
+            return hw.getFeatures(connectId, {
+              ...thirdPartyConnectionContextFromDevice(device),
+              expectedDeviceIdentity: {
+                vendor: 'trezor',
+                type: 'deviceId',
+                value: device.deviceId,
+              },
+              allowDeviceSelection: false,
+              refresh: true,
+            });
+          },
+        );
+        if (!response.success) {
+          throw convertThirdPartyDeviceError(response.payload, {
+            vendor: EHardwareVendor.trezor,
+          });
+        }
+        // The extension bridge does not forward features events. Use the
+        // verified response for this edit and keep the normal event sync elsewhere.
+        if (platformEnv.isExtension) {
+          await localDb.updateThirdPartyDeviceFeatures({
+            vendor: EHardwareVendor.trezor,
+            features: response.payload as unknown as IOneKeyDeviceFeatures,
+          });
+        }
+        const { label } = response.payload;
+        return typeof label === 'string' ? label : '';
+      },
+      {
+        deviceParams: { dbDevice: device },
+        debugMethodName: 'deviceSettings.getDeviceLabel.trezor',
+        stageDismissalError: () => new ThirdPartyUserAborted(),
+      },
+    );
+  }
+
   @backgroundMethod()
-  async getDeviceLabel({ walletId }: IGetDeviceLabelParams) {
-    const device = await localDb.getWalletDevice({ walletId });
+  async getDeviceLabel({ walletId, refresh }: IGetDeviceLabelParams) {
+    // Resolve the bound device without syncing wallet metadata before the read.
+    const device = await localDb.getWalletDevice({
+      walletId,
+      ...(refresh
+        ? {
+            dbWallet: await localDb.getWallet({
+              walletId,
+              withoutRefill: true,
+            }),
+          }
+        : {}),
+    });
     if (this._isTrezorDevice(device)) {
+      if (refresh) {
+        return this._readTrezorDeviceLabel(device);
+      }
       return device.featuresInfo?.label || device.name || 'Unknown';
     }
     return this.backgroundApi.serviceHardwareUI.withHardwareProcessing(

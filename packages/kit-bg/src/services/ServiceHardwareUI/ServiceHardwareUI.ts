@@ -97,6 +97,8 @@ export type IWithHardwareProcessingOptions = {
   oneKeyOperationLease?: IOneKeyHardwareOperationLease;
   onFinally?: () => void;
   onCancel?: () => void;
+  /** Discard a successful result if the user closed this call's stage. */
+  stageDismissalError?: () => Error;
   /** DeviceStage confirm channel (OK-59934): what the confirm card shows
    * when this operation asks for a device confirmation. */
   stageConfirmContent?: IDeviceStageConfirmContent;
@@ -1494,8 +1496,12 @@ class ServiceHardwareUI extends ServiceBase {
     params: IWithHardwareProcessingOptions,
   ): Promise<T> {
     const signal = params.oneKeyOperationLease?.signal;
+    const { stageDismissalError } = params;
+    let wasStageDismissed: (() => boolean) | undefined;
     const assertActive = () => {
       if (signal?.aborted) throw new UserCancelFromOutside();
+      if (stageDismissalError && wasStageDismissed?.())
+        throw stageDismissalError();
     };
     assertActive();
     clearTimeout(this.closeHardwareUiStateDialogTimer);
@@ -1536,6 +1542,7 @@ class ServiceHardwareUI extends ServiceBase {
     ).isThirdParty;
     let deviceResetToHome = true;
     let isBusy = false;
+    let result: T;
     if (params.onCancel)
       signal?.addEventListener('abort', params.onCancel, { once: true });
     try {
@@ -1571,28 +1578,35 @@ class ServiceHardwareUI extends ServiceBase {
 
       // Non-hardware callers share this wrapper; QR flows own their stage.
       if (device) {
-        stageBurstOpened = await this.deviceStageBurst.begin({
-          connectId,
-          deviceType: device.deviceType,
-          deviceColor: deviceUtils.getDeviceColorFromFeatures({
+        stageBurstOpened = await this.deviceStageBurst.begin(
+          {
+            connectId,
             deviceType: device.deviceType,
-            features: device.featuresInfo,
-          }),
-          deviceName: deviceUtils.buildDeviceStageName({
-            features: device.featuresInfo,
-            fallbackName: device.name,
-          }),
-          vendor: isThirdPartyVendor
-            ? (device.vendor ?? device.settings?.vendor)
+            deviceColor: deviceUtils.getDeviceColorFromFeatures({
+              deviceType: device.deviceType,
+              features: device.featuresInfo,
+            }),
+            deviceName: deviceUtils.buildDeviceStageName({
+              features: device.featuresInfo,
+              fallbackName: device.name,
+            }),
+            vendor: isThirdPartyVendor
+              ? (device.vendor ?? device.settings?.vendor)
+              : undefined,
+            vendorModel: isThirdPartyVendor
+              ? device.settings?.vendorModel
+              : undefined,
+            vendorModelName: isThirdPartyVendor
+              ? device.settings?.vendorModelName
+              : undefined,
+            confirmContent: params.stageConfirmContent,
+          },
+          stageDismissalError
+            ? (wasDismissed) => {
+                wasStageDismissed = wasDismissed;
+              }
             : undefined,
-          vendorModel: isThirdPartyVendor
-            ? device.settings?.vendorModel
-            : undefined,
-          vendorModelName: isThirdPartyVendor
-            ? device.settings?.vendorModelName
-            : undefined,
-          confirmContent: params.stageConfirmContent,
-        });
+        );
       }
 
       if (this.isOuterProcessing()) {
@@ -1683,13 +1697,12 @@ class ServiceHardwareUI extends ServiceBase {
 
       defaultLogger.account.accountCreatePerf.withHardwareProcessingRunFn();
       assertActive();
-      const r = await fn();
+      result = await fn();
       assertActive();
       defaultLogger.account.accountCreatePerf.withHardwareProcessingRunFnDone();
 
       deviceResetToHome = false;
-      console.log('withHardwareProcessing done: ', r);
-      return r;
+      console.log('withHardwareProcessing done: ', result);
     } catch (error) {
       stageBurstError = error;
       console.error('withHardwareProcessing ERROR: ', error);
@@ -1811,7 +1824,7 @@ class ServiceHardwareUI extends ServiceBase {
       });
       // Third-party vendors may have empty connectId (e.g. USB Ledger),
       // but still need to clear their loading UI state.
-      if (isOuterCall) {
+      if (isOuterCall && !wasStageDismissed?.()) {
         if (isThirdPartyVendor) {
           if (!skipCloseHardwareUiStateDialog) {
             void thirdPartyHardwareUiStateAtom.set(undefined);
@@ -1846,9 +1859,12 @@ class ServiceHardwareUI extends ServiceBase {
           );
         }
       }
-      if (stageBurstOpened) {
+      if (stageBurstOpened && !wasStageDismissed?.()) {
         try {
-          await this.deviceStageBurst.end({ error: stageBurstError });
+          await this.deviceStageBurst.end(
+            { error: stageBurstError },
+            wasStageDismissed,
+          );
         } catch (stageError) {
           // The stage is presentation: its failure to land an exit must
           // not replace the error riding out of this finally, nor skip the
@@ -1862,6 +1878,8 @@ class ServiceHardwareUI extends ServiceBase {
       this.processingNestedNum -= 1;
       onFinally?.();
     }
+    if (stageDismissalError) assertActive();
+    return result;
   }
 }
 
