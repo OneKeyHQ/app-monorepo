@@ -226,6 +226,50 @@ function dedupeMarketTokens(items: IMarketToken[]) {
   });
 }
 
+function mergeRefreshedFirstPageTokens({
+  prevData,
+  transformed,
+  firstPageRowCount,
+  preserveInitialRanking,
+  preservePaginatedTail,
+}: {
+  prevData: IMarketToken[];
+  transformed: IMarketToken[];
+  firstPageRowCount: number;
+  preserveInitialRanking: boolean;
+  preservePaginatedTail: boolean;
+}) {
+  if (preserveInitialRanking && transformed.length > 0) {
+    const nextByKey = new Map(
+      transformed.map((item) => [marketTokenKey(item), item]),
+    );
+    return {
+      rows: prevData.map((item) => nextByKey.get(marketTokenKey(item)) ?? item),
+      preservedTail: false,
+    };
+  }
+
+  if (preservePaginatedTail && prevData.length > firstPageRowCount) {
+    const transformedKeys = new Set(
+      transformed.map((item) => marketTokenKey(item)),
+    );
+    const tailRows = prevData
+      .slice(firstPageRowCount)
+      .filter((item) => !transformedKeys.has(marketTokenKey(item)));
+    if (tailRows.length > 0) {
+      return {
+        rows: [...transformed, ...tailRows],
+        preservedTail: true,
+      };
+    }
+  }
+
+  return {
+    rows: transformed,
+    preservedTail: false,
+  };
+}
+
 function refreshMarketTokenNetworkLogos({
   data,
   networkId,
@@ -294,14 +338,11 @@ export function useMarketTokenList({
 
   // Pagination states
   const [currentPage, setCurrentPage] = useState(1);
-  const currentPageRef = useRef(currentPage);
-  currentPageRef.current = currentPage;
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [isLoadMoreError, setIsLoadMoreError] = useState(false);
   const [isNetworkSwitching, setIsNetworkSwitching] = useState(false);
   const [errorQueryKey, setErrorQueryKey] = useState<string>();
   const forceRemoteFirstPageRef = useRef(false);
-  const shouldResetPaginationOnNextApiResultRef = useRef(false);
   const lastRemoteFirstPageFetchAtRef = useRef(0);
   const firstPageRequestSequenceRef = useRef(0);
   const loadMoreRequestRef = useRef<object | undefined>(undefined);
@@ -648,9 +689,16 @@ export function useMarketTokenList({
     }),
     queryKey: currentQueryKey,
   }));
-  const transformedDataStateRef = useRef(transformedDataState);
-  transformedDataStateRef.current = transformedDataState;
-  const firstPageRowCountRef = useRef(transformedDataState.data.length);
+  const paginationStateRef = useRef({
+    currentPage,
+    firstPageRowCount: transformedDataState.data.length,
+    shouldResetOnNextApiResult: false,
+    queryKey: transformedDataState.queryKey,
+    data: transformedDataState.data,
+  });
+  paginationStateRef.current.currentPage = currentPage;
+  paginationStateRef.current.queryKey = transformedDataState.queryKey;
+  paginationStateRef.current.data = transformedDataState.data;
   const hasCurrentQueryState =
     transformedDataState.queryKey === currentQueryKey;
   const hasCurrentQueryData =
@@ -826,70 +874,56 @@ export function useMarketTokenList({
     // receives an automatic first-page refresh (e.g. tab switch or focus
     // revalidation), keep already-loaded pages 2..N (never displaced page-1
     // rows) so `loadedPageCount` does not inflate and skip unloaded pages.
-    const shouldResetPagination =
-      shouldResetPaginationOnNextApiResultRef.current;
-    shouldResetPaginationOnNextApiResultRef.current = false;
-    const prevState = transformedDataStateRef.current;
-    const prevFirstPageRowCount = firstPageRowCountRef.current;
-    const shouldPreservePaginatedRows =
-      !shouldResetPagination &&
-      currentPageRef.current > 1 &&
-      prevState.queryKey === currentQueryKey &&
-      prevState.data.length > prevFirstPageRowCount;
-    const transformedKeys = shouldPreservePaginatedRows
-      ? new Set(transformed.map((item) => marketTokenKey(item)))
-      : undefined;
-    const preservedTailCount =
-      shouldPreservePaginatedRows && transformedKeys
-        ? prevState.data
-            .slice(prevFirstPageRowCount)
-            .filter((item) => !transformedKeys.has(marketTokenKey(item))).length
-        : 0;
-    const didPreserveTail = preservedTailCount > 0;
-    const nextRowCount = transformed.length + preservedTailCount;
-    const nextTotal = apiResult.total || 0;
-    const isAuthoritativeRefresh =
-      !apiResult.__fromSeed && !apiResult.__fromColdCacheFallback;
+    const paginationSnapshot = paginationStateRef.current;
+    const shouldResetPagination = paginationSnapshot.shouldResetOnNextApiResult;
+    paginationSnapshot.shouldResetOnNextApiResult = false;
+    const prevFirstPageRowCount = paginationSnapshot.firstPageRowCount;
+    const preserveInitialRanking =
+      apiResult === preservedInitialRankingResultRef.current;
+    const preservePaginatedTail =
+      !shouldResetPagination && paginationSnapshot.currentPage > 1;
+    const previewMerged =
+      paginationSnapshot.queryKey === currentQueryKey
+        ? mergeRefreshedFirstPageTokens({
+            prevData: paginationSnapshot.data,
+            transformed,
+            firstPageRowCount: prevFirstPageRowCount,
+            preserveInitialRanking,
+            preservePaginatedTail,
+          })
+        : { rows: transformed, preservedTail: false };
 
-    firstPageRowCountRef.current = transformed.length;
+    paginationSnapshot.firstPageRowCount = transformed.length;
 
     setTransformedDataState((prev) => {
       const isSameQuery = prev.queryKey === currentQueryKey;
-      const nextByKey =
-        apiResult === preservedInitialRankingResultRef.current && isSameQuery
-          ? new Map(transformed.map((item) => [marketTokenKey(item), item]))
-          : undefined;
-      let next: IMarketToken[];
-      if (nextByKey?.size) {
-        next = prev.data.map(
-          (item) => nextByKey.get(marketTokenKey(item)) ?? item,
-        );
-      } else if (
-        shouldPreservePaginatedRows &&
-        transformedKeys &&
-        isSameQuery &&
-        prev.data.length > prevFirstPageRowCount
-      ) {
-        const tailRows = prev.data
-          .slice(prevFirstPageRowCount)
-          .filter((item) => !transformedKeys.has(marketTokenKey(item)));
-        next =
-          tailRows.length > 0 ? [...transformed, ...tailRows] : transformed;
-      } else {
-        next = transformed;
-      }
+      const merged = isSameQuery
+        ? mergeRefreshedFirstPageTokens({
+            prevData: prev.data,
+            transformed,
+            firstPageRowCount: prevFirstPageRowCount,
+            preserveInitialRanking,
+            preservePaginatedTail,
+          })
+        : { rows: transformed, preservedTail: false };
       return {
         data: reuseStableMarketTokenRows({
           prev: isSameQuery ? prev.data : [],
-          next,
+          next: merged.rows,
         }),
         queryKey: currentQueryKey,
       };
     });
-    if (!didPreserveTail) {
+    const nextTotal = apiResult.total || 0;
+    const isAuthoritativeRefresh =
+      !apiResult.__fromSeed && !apiResult.__fromColdCacheFallback;
+    if (!previewMerged.preservedTail) {
       setCurrentPage(1);
       setHasReachedEnd(false);
-    } else if (isAuthoritativeRefresh && nextTotal > nextRowCount) {
+    } else if (
+      isAuthoritativeRefresh &&
+      nextTotal > previewMerged.rows.length
+    ) {
       setHasReachedEnd(false);
     }
     setIsLoadMoreError(false);
@@ -1124,7 +1158,7 @@ export function useMarketTokenList({
   const refetch = useCallback(() => {
     // A user refresh or Retry must reach the server even if a cached request failed.
     forceRemoteFirstPageRef.current = true;
-    shouldResetPaginationOnNextApiResultRef.current = true;
+    paginationStateRef.current.shouldResetOnNextApiResult = true;
     return fetchMarketTokenList();
   }, [fetchMarketTokenList]);
 
