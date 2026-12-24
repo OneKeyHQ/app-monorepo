@@ -30,13 +30,25 @@ import { ESwapStepStatus } from '@onekeyhq/shared/types/swap/types';
 
 import { truncateMiddle } from '../utils/utils';
 
+export interface IPreSwapConfirmSecondaryAction {
+  label: string;
+  onPress: () => void;
+  testID?: string;
+}
+
 interface IPreSwapConfirmResultProps {
   lastStep: ISwapStep;
   fromToken?: ISwapToken;
   supportUrl?: string;
   onConfirm?: () => void;
+  confirmText?: string;
+  confirmButtonTestID?: string;
+  secondaryAction?: IPreSwapConfirmSecondaryAction;
+  actionsLayout?: 'row' | 'column';
   pendingTitle?: string;
+  successTitle?: string;
   showPendingHistoryHint?: boolean;
+  showSuccessHistoryHint?: boolean;
   allowRetry?: boolean;
   children?: ReactNode;
 }
@@ -98,8 +110,14 @@ const PreSwapConfirmResult = ({
   fromToken,
   supportUrl,
   onConfirm,
+  confirmText,
+  confirmButtonTestID = 'swap-btn',
+  secondaryAction,
+  actionsLayout = 'row',
   pendingTitle,
+  successTitle,
   showPendingHistoryHint = true,
+  showSuccessHistoryHint = true,
   allowRetry = true,
   children,
 }: IPreSwapConfirmResultProps) => {
@@ -161,9 +179,12 @@ const PreSwapConfirmResult = ({
 
   const statusText = useMemo(() => {
     if (lastStep.status === ESwapStepStatus.SUCCESS) {
-      return intl.formatMessage({
-        id: ETranslations.swap_review_transaction_succeeded,
-      });
+      return (
+        successTitle ??
+        intl.formatMessage({
+          id: ETranslations.swap_review_transaction_succeeded,
+        })
+      );
     }
     if (submitResultUnknown) {
       return intl.formatMessage({
@@ -181,10 +202,47 @@ const PreSwapConfirmResult = ({
         id: ETranslations.feedback_transaction_submitted,
       })
     );
-  }, [lastStep.status, submitResultUnknown, pendingTitle, intl]);
+  }, [lastStep.status, submitResultUnknown, pendingTitle, successTitle, intl]);
+
+  const isStackedActions = actionsLayout === 'column';
+  const showFailedSupportButton = Boolean(
+    supportUrl && lastStep.status === ESwapStepStatus.FAILED,
+  );
+  const showSecondaryActionButton = Boolean(
+    secondaryAction && !hasFailed && !showFailedSupportButton,
+  );
+  const primaryButtonLabel =
+    hasFailed && allowRetry
+      ? intl.formatMessage({ id: ETranslations.global_retry })
+      : (confirmText ?? intl.formatMessage({ id: ETranslations.global_done }));
+
+  const handleSupportPress = useCallback(async () => {
+    if (supportUrl?.includes(SUPPORT_URL)) {
+      // The review dialog is a full-window overlay on native and
+      // would cover the support page pushed underneath it.
+      if (!opensSupportInPanel()) await dialogInstance.close();
+      await showIntercom();
+    } else {
+      openUrlExternal(supportUrl ?? '');
+    }
+  }, [dialogInstance, supportUrl]);
+
   return (
-    <YStack alignItems="center" justifyContent="flex-end" h={300} flex={1}>
-      <YStack justifyContent="center" alignItems="center" gap="$4" flex={1}>
+    <YStack
+      alignItems="center"
+      justifyContent="flex-end"
+      h={isStackedActions ? undefined : 300}
+      minHeight={isStackedActions ? 300 : undefined}
+      gap={isStackedActions ? '$5' : undefined}
+      flex={1}
+    >
+      <YStack
+        justifyContent="center"
+        alignItems="center"
+        gap="$4"
+        w="100%"
+        flex={1}
+      >
         <AnimatePresence>
           {lastStep.status === ESwapStepStatus.SUCCESS ? (
             <SwapTransactionResultStatus
@@ -206,7 +264,7 @@ const PreSwapConfirmResult = ({
             )}
           </>
         ) : null}
-        <YStack gap="$2" alignItems="center" justifyContent="center">
+        <YStack gap="$2" alignItems="center" justifyContent="center" w="100%">
           <SizableText size="$headingLg" color="$text" textAlign="center">
             {statusText}
           </SizableText>
@@ -244,44 +302,87 @@ const PreSwapConfirmResult = ({
         </YStack>
       </YStack>
 
-      <XStack alignItems="center" justifyContent="center" gap="$2" w="100%">
-        {supportUrl && lastStep.status === ESwapStepStatus.FAILED ? (
+      {isStackedActions ? (
+        <YStack
+          alignItems="stretch"
+          justifyContent="center"
+          gap="$2.5"
+          w="100%"
+        >
           <Button
-            testID="swap-btn"
+            testID={confirmButtonTestID}
+            w="100%"
+            variant="primary"
+            onPress={onConfirm}
+            size={buttonSize}
+          >
+            {primaryButtonLabel}
+          </Button>
+          {showFailedSupportButton ? (
+            <Button
+              testID="swap-btn"
+              w="100%"
+              variant="secondary"
+              size={buttonSize}
+              onPress={handleSupportPress}
+            >
+              {intl.formatMessage({
+                id: ETranslations.swap_review_tx_failed_2,
+              })}
+            </Button>
+          ) : null}
+          {showSecondaryActionButton && secondaryAction ? (
+            <Button
+              testID={secondaryAction.testID}
+              w="100%"
+              variant="secondary"
+              size={buttonSize}
+              onPress={secondaryAction.onPress}
+            >
+              {secondaryAction.label}
+            </Button>
+          ) : null}
+        </YStack>
+      ) : (
+        <XStack alignItems="center" justifyContent="center" gap="$2" w="100%">
+          {showFailedSupportButton ? (
+            <Button
+              testID="swap-btn"
+              flexGrow={1}
+              flexBasis={0}
+              variant="secondary"
+              size={buttonSize}
+              onPress={handleSupportPress}
+            >
+              {intl.formatMessage({
+                id: ETranslations.swap_review_tx_failed_2,
+              })}
+            </Button>
+          ) : null}
+          {showSecondaryActionButton && secondaryAction ? (
+            <Button
+              testID={secondaryAction.testID}
+              flexGrow={1}
+              flexBasis={0}
+              variant="secondary"
+              size={buttonSize}
+              onPress={secondaryAction.onPress}
+            >
+              {secondaryAction.label}
+            </Button>
+          ) : null}
+          <Button
+            testID={confirmButtonTestID}
             flexGrow={1}
             flexBasis={0}
-            variant="secondary"
+            variant="primary"
+            onPress={onConfirm}
             size={buttonSize}
-            onPress={async () => {
-              if (supportUrl?.includes(SUPPORT_URL)) {
-                // The review dialog is a full-window overlay on native and
-                // would cover the support page pushed underneath it.
-                if (!opensSupportInPanel()) await dialogInstance.close();
-                await showIntercom();
-              } else {
-                openUrlExternal(supportUrl ?? '');
-              }
-            }}
           >
-            {intl.formatMessage({ id: ETranslations.swap_review_tx_failed_2 })}
+            {primaryButtonLabel}
           </Button>
-        ) : null}
-        <Button
-          testID="swap-btn"
-          flexGrow={1}
-          flexBasis={0}
-          variant="primary"
-          onPress={onConfirm}
-          size={buttonSize}
-        >
-          {intl.formatMessage({
-            id:
-              hasFailed && allowRetry
-                ? ETranslations.global_retry
-                : ETranslations.global_done,
-          })}
-        </Button>
-      </XStack>
+        </XStack>
+      )}
       {lastStep.status === ESwapStepStatus.FAILED ? (
         <XStack alignItems="center" justifyContent="flex-start" mt="$3">
           <SizableText size="$bodySm" color="$textSubdued">
@@ -310,7 +411,11 @@ const PreSwapConfirmResult = ({
         </XStack>
       ) : null}
       {lastStep.status === ESwapStepStatus.PENDING && showPendingHistoryHint ? (
-        <XStack alignItems="center" justifyContent="center" mt="$3">
+        <XStack
+          alignItems="center"
+          justifyContent="center"
+          mt={isStackedActions ? '$-2' : '$3'}
+        >
           <SizableText size="$bodySm" textAlign="center" color="$textSubdued">
             {intl.formatMessage({
               id: ETranslations.swap_review_tx_pending,
@@ -319,8 +424,12 @@ const PreSwapConfirmResult = ({
         </XStack>
       ) : null}
 
-      {lastStep.status === ESwapStepStatus.SUCCESS ? (
-        <XStack alignItems="center" justifyContent="center" mt="$3">
+      {lastStep.status === ESwapStepStatus.SUCCESS && showSuccessHistoryHint ? (
+        <XStack
+          alignItems="center"
+          justifyContent="center"
+          mt={isStackedActions ? '$-2' : '$3'}
+        >
           <SizableText size="$bodySm" textAlign="center" color="$textSubdued">
             {intl.formatMessage({
               id: ETranslations.swap_review_tx_success,

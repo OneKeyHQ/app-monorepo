@@ -234,6 +234,48 @@ describe('PreSwapConfirmResult', () => {
     ).toBeNull();
     expect(screen.queryByText(ETranslations.swap_review_tx_pending)).toBeNull();
   });
+
+  it('stacks primary and secondary actions vertically when actionsLayout is column', () => {
+    const onConfirm = jest.fn();
+    const onSecondary = jest.fn();
+    render(
+      <PreSwapConfirmResult
+        lastStep={{
+          type: ESwapStepType.SEND_TX,
+          status: ESwapStepStatus.SUCCESS,
+        }}
+        actionsLayout="column"
+        confirmButtonTestID="earn-deposit-done"
+        successTitle={ETranslations.feedback_transaction_submitted}
+        showSuccessHistoryHint={false}
+        onConfirm={onConfirm}
+        secondaryAction={{
+          label: ETranslations.earn_my_portfolio__title,
+          onPress: onSecondary,
+          testID: 'earn-deposit-done-portfolio',
+        }}
+      >
+        <div>Unitas USDu Vault</div>
+      </PreSwapConfirmResult>,
+    );
+
+    expect(
+      screen.getByText(ETranslations.feedback_transaction_submitted),
+    ).toBeTruthy();
+    expect(screen.queryByText(ETranslations.swap_review_tx_success)).toBeNull();
+    expect(screen.getByText('Unitas USDu Vault')).toBeTruthy();
+
+    const buttons = screen.getAllByRole('button');
+    expect(buttons[0]?.getAttribute('data-testid')).toBe('earn-deposit-done');
+    expect(buttons[1]?.getAttribute('data-testid')).toBe(
+      'earn-deposit-done-portfolio',
+    );
+
+    fireEvent.click(buttons[0]);
+    fireEvent.click(buttons[1]);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onSecondary).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('SwapTransactionResultStatus', () => {
