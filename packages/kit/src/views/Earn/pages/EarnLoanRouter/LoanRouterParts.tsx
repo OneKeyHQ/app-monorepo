@@ -872,8 +872,7 @@ function RouteRow({
   // reason line start under the market's name past them
   const isPair = Boolean(item.pairLabel);
   const indent = isPair ? PAIR_FIGURES_INDENT : FIGURES_INDENT;
-  // The position's Net APY there after the plan; where none holds (it would
-  // owe more than it holds), what the plan makes or costs a year
+  // Show the plan's own Net APY, or its annual amount without positive net value.
   const yearly = metrics.netApy === undefined ? metrics.annualNet : undefined;
   // Why the market can't take the loan. An exceeded limit is said by the
   // limit itself, in red: nothing repeats it (11-12)
