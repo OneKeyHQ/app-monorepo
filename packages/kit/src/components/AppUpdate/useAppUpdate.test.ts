@@ -3431,6 +3431,35 @@ describe('useAppUpdateInfo useEffect', () => {
       expect(svc.reset).toHaveBeenCalled();
     });
 
+    test('Windows/Linux cold-start manual ready outside 7-day window shows manual prompt and runs background update check', async () => {
+      mockPlatformEnv.isDesktop = true;
+      mockPlatformEnv.isDesktopMac = false;
+      setAtom({
+        status: EAppUpdateStatus.ready,
+        updateStrategy: EUpdateStrategy.manual,
+        latestVersion: '2.0.0',
+        readyAt: Date.now() - 8 * 24 * 60 * 60 * 1000,
+        downloadedEvent: shellReceipt,
+      });
+      svc.readyToInstall.mockResolvedValueOnce('Published');
+      svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
+
+      const hooks = requireFreshHooks();
+      renderHook(() => hooks.useAppUpdateInfo(false, true));
+
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+
+      expect(svc.readyToInstall).toHaveBeenCalledWith(
+        undefined,
+        mockAtomHolder.value,
+      );
+      expect(mockDialogShow).toHaveBeenCalledTimes(1);
+      expect(svc.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
+      expect(appUpd.installPackage).not.toHaveBeenCalled();
+    });
+
     test.each(['Rejected', 'Superseded'])(
       'desktop preparation %s blocks cold auto install',
       async (result) => {
@@ -3654,8 +3683,109 @@ describe('useAppUpdateInfo useEffect', () => {
         });
         expect(nav.pushModal).toHaveBeenCalledTimes(replaced ? 0 : 1);
         expect(svc.refreshUpdateStatus).toHaveBeenCalledTimes(replaced ? 0 : 1);
+        expect(svc.fetchAppUpdateInfo).toHaveBeenCalled();
       },
     );
+
+    test('withCurrentRelease reads live update info after isAppLocked resolves and schedules background sync on supersession', async () => {
+      await clearWhatsNewShown();
+      setAtom({
+        status: EAppUpdateStatus.notify,
+        latestVersion: '1.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      svc.isAppLocked
+        .mockResolvedValueOnce(false)
+        .mockImplementationOnce(async () => {
+          // Simulate a newer release arriving while isAppLocked() IPC is in flight.
+          setAtom({
+            status: EAppUpdateStatus.notify,
+            latestVersion: '2.0.0',
+            updateStrategy: EUpdateStrategy.manual,
+          });
+          return false;
+        });
+
+      const hooks = requireFreshHooks();
+      renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+
+      expect(nav.pushModal).not.toHaveBeenCalled();
+      expect(svc.refreshUpdateStatus).not.toHaveBeenCalled();
+      expect(svc.recordCompletion).toHaveBeenCalledWith(
+        expect.any(String),
+        'test',
+        false,
+      );
+      expect(svc.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
+    });
+
+    test('re-lock outliving completion claim lease retries after unlock and commits post-update changelog', async () => {
+      await clearWhatsNewShown();
+      setAtom({
+        status: EAppUpdateStatus.notify,
+        latestVersion: '1.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      let locked = false;
+      svc.isAppLocked.mockImplementation(async () => locked);
+      svc.refreshCurrentFeaturedChangelog.mockImplementationOnce(async () => {
+        locked = true;
+      });
+      let unlock!: () => void;
+      mockWhenAppUnlocked.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            unlock = () => {
+              locked = false;
+              resolve();
+            };
+          }),
+      );
+      svc.claimCompletion
+        .mockResolvedValueOnce({
+          result: 'Claimed',
+          id: 'expired-lease',
+          expires: Date.now() - 1,
+        })
+        .mockResolvedValueOnce({
+          result: 'Claimed',
+          id: 'fresh-lease',
+          expires: Date.now() + 30_000,
+        });
+
+      const hooks = requireFreshHooks();
+      renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+
+      expect(mockWhenAppUnlocked).toHaveBeenCalledTimes(1);
+      expect(nav.pushModal).not.toHaveBeenCalled();
+
+      await act(async () => {
+        unlock();
+        await jest.runAllTimersAsync();
+      });
+
+      expect(svc.recordCompletion).toHaveBeenCalledWith(
+        expect.any(String),
+        'expired-lease',
+        false,
+      );
+      expect(svc.recordCompletion).toHaveBeenCalledWith(
+        expect.any(String),
+        'fresh-lease',
+        true,
+      );
+      expect(nav.pushModal).toHaveBeenCalledWith('AppUpdateModal', {
+        params: { bundle: false },
+        screen: 'WhatsNew',
+      });
+      expect(svc.refreshUpdateStatus).toHaveBeenCalledTimes(1);
+    });
 
     test('first manual launch waits for current-version featured refresh before showing WhatsNew', async () => {
       await clearWhatsNewShown();

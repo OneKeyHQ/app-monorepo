@@ -495,10 +495,16 @@ describe('DownloadVerify self-healing UI retry flows', () => {
       status: EAppUpdateStatus.ready,
       readyAt: 123,
       currentUpdateAttemptId: 'installed',
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.zip',
+        sha256: 'a'.repeat(64),
+      },
     };
     const incomplete = {
       ...mockState.data,
       status: EAppUpdateStatus.updateIncomplete,
+      downloadedEvent: undefined,
       readyAt: undefined,
     };
     mockGetUpdateInfo.mockResolvedValueOnce(incomplete);

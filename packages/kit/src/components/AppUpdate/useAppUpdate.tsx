@@ -244,6 +244,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
                     showUpdateInCompleteDialog({
                       intent: updateIntent({
                         ...appUpdateInfo,
+                        downloadedEvent: undefined,
                         readyAt: undefined,
                       }),
                     }),

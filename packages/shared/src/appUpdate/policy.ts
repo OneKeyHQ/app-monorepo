@@ -302,7 +302,7 @@ export function canInstallBundleFromUi(
   if (
     stored &&
     (receipt.signature !== stored.signature ||
-      receipt.sha256 !== stored.sha256 ||
+      !sameSha256(receipt.sha256, stored.sha256) ||
       receipt.downloadUrl !== stored.downloadUrl ||
       receipt.bundleVersion !== stored.bundleVersion ||
       receipt.latestVersion !== stored.latestVersion)

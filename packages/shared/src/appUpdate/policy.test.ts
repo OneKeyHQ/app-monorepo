@@ -1,9 +1,13 @@
+import * as appUpdateBarrel from '.';
+
 import {
   Machine,
   Event as PolicyEvent,
 } from './formal/generated/UpdatePolicyDecisions';
+import * as appUpdateWebOnlyBarrel from './index.web-only';
 import {
   canHandOffUpdate,
+  canInstallBundleFromUi,
   completionAction,
   isAutoUpdateStrategy,
   missingBundleRecovery,
@@ -346,5 +350,33 @@ describe('update checkpoints and action dispatch', () => {
     expect(
       Machine.rules.Capsule({ ...failed, integrity: false, exhausted: true }),
     ).toBe('Error');
+  });
+
+  test('canInstallBundleFromUi compares SHA-256 hex digests case-insensitively and web-only barrel preserves all exports', () => {
+    const receipt = {
+      latestVersion: '1.0.0',
+      bundleVersion: '20',
+      downloadUrl: 'https://cdn.onekey.so/full.zip',
+      sha256: 'a'.repeat(64),
+      signature: 'sig',
+    };
+    const captured = {
+      latestVersion: '1.0.0',
+      jsBundleVersion: '20',
+      updateAt: 0,
+      updateStrategy: EUpdateStrategy.manual,
+      status: EAppUpdateStatus.ready,
+      readyAt: 100,
+      currentUpdateAttemptId: 'attempt-1',
+      downloadedEvent: receipt,
+    };
+    const live = {
+      ...captured,
+      downloadedEvent: { ...receipt, sha256: 'A'.repeat(64) },
+    };
+    expect(canInstallBundleFromUi(captured, live, '10', receipt)).toBe(true);
+    expect(Object.keys(appUpdateWebOnlyBarrel).toSorted()).toEqual(
+      Object.keys(appUpdateBarrel).toSorted(),
+    );
   });
 });

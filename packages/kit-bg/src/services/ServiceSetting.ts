@@ -8,13 +8,6 @@ import {
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
 // oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { IAccountSelectorAvailableNetworksMap } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { reentryFacts, updateIntent } from '@onekeyhq/shared/src/appUpdate';
-import {
-  Machine,
-  Event as PolicyEvent,
-  State as PolicyState,
-  runFromSnapshot,
-} from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   backgroundClass,
   backgroundMethod,
@@ -1225,6 +1218,14 @@ class ServiceSetting extends ServiceBase {
       ...prev,
       enableAutoDownloadAppUpdate: value,
     }));
+    if (platformEnv.isWeb) return;
+    const [
+      { reentryFacts, updateIntent },
+      { Machine, Event: PolicyEvent, State: PolicyState, runFromSnapshot },
+    ] = await Promise.all([
+      import('@onekeyhq/shared/src/appUpdate'),
+      import('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions'),
+    ]);
     await Machine.flow(
       'CheckSetting',
       {

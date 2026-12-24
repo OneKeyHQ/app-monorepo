@@ -98,8 +98,8 @@ function DownloadVerify({
     };
   }, []);
   const showInCompleteDialog = useCallback(async () => {
-    // Losing the package clears readyAt. Compare the remaining release and
-    // attempt identity before binding the prompt to the new checkpoint.
+    // Losing the package clears downloadedEvent and readyAt. Compare the remaining
+    // release and attempt identity before binding the prompt to the new checkpoint.
     const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
     const locked = await backgroundApiProxy.serviceApp.isAppLocked();
     if (!mounted.current) return;
@@ -107,7 +107,12 @@ function DownloadVerify({
       'IncompleteDialog',
       {
         same:
-          updateIntent(live) === updateIntent({ ...data, readyAt: undefined }),
+          updateIntent(live) ===
+          updateIntent({
+            ...data,
+            downloadedEvent: undefined,
+            readyAt: undefined,
+          }),
         status: live.status,
         locked,
       },

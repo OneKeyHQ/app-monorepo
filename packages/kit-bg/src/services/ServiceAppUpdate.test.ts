@@ -9452,6 +9452,49 @@ describe('update self-healing and startup self-check', () => {
     }
   });
 
+  test('2-hour failed recovery timer on downloadPackageFailed publishes notify, charges budget, and emits StartAutoDownloadUpdate intent', async () => {
+    jest.useFakeTimers();
+    const emitSpy = jest.spyOn(appEventBus, 'emit');
+    try {
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '27',
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full.zip',
+          fileSize: 1024,
+          sha256: 'a'.repeat(64),
+          signature: 'full-sig',
+        },
+        status: EAppUpdateStatus.downloadPackage,
+        updateStrategy: EUpdateStrategy.seamless,
+        currentUpdateAttemptId: 'attempt-dl-1',
+      });
+
+      await service.downloadPackageFailed(
+        {
+          code: EUpdateErrorCode.networkError,
+          step: 'download',
+        },
+        { attemptId: 'attempt-dl-1' },
+      );
+      emitSpy.mockClear();
+      await jest.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+      const infoAfterTimer = await service.getUpdateInfo();
+      expect(infoAfterTimer.status).toBe(EAppUpdateStatus.notify);
+      expect(infoAfterTimer.updateError).toBeUndefined();
+      expect(emitSpy).toHaveBeenCalledWith(
+        EAppEventBusNames.StartAutoDownloadUpdate,
+        {
+          decision: 'transferRecovery',
+          intent: updateIntent(infoAfterTimer),
+        },
+      );
+    } finally {
+      emitSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
   test('devFetchBundlesForVersion and devSearchBundleByCommit preserve diff metadata returned by utility API', async () => {
     const diffSha = 'd'.repeat(64);
     const fullSha = 'e'.repeat(64);

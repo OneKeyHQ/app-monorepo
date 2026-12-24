@@ -525,9 +525,12 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         .finally(releaseStartup);
     };
 
-    const scheduleFetchUpdateInfo = (backgroundSyncOnly = false) => {
+    const scheduleFetchUpdateInfo = (
+      backgroundSyncOnly = false,
+      holdGuides = true,
+    ) => {
       if (cancelled || hasTriggeredUpdateCheck || cleanupUpdateCheck) return;
-      awaitingUpdateCheck = true;
+      if (holdGuides) awaitingUpdateCheck = true;
       const triggerFetch = (trigger: string) => {
         if (cancelled || hasTriggeredUpdateCheck) return;
         hasTriggeredUpdateCheck = true;
@@ -584,7 +587,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 `cold-start background sync failed while paused: code=${classified.code}${httpPart}`,
               );
             })
-            .finally(releaseStartup);
+            .finally(() => {
+              if (holdGuides) releaseStartup();
+            });
           return;
         }
         fetchUpdateInfo(trigger);
@@ -614,14 +619,18 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         const fileType = info.jsBundleVersion
           ? EUpdateFileType.jsBundle
           : EUpdateFileType.appShell;
+        let completionCommitted = false;
+        let deferredBySurface = false;
+        let expiredClaim = false;
         // A bridge call can outlive the activation that requested it. Consume
         // markers only after rechecking the live release and foreground owner.
         const withCurrentRelease = async <T,>(
           proceed: (live: NonNullable<typeof info>) => Promise<T>,
         ): Promise<T | PolicyEvent.Superseded | PolicyEvent.Deferred> => {
           const defer = await shouldDeferPostUpdateUi();
+          const locked =
+            !defer && (await backgroundApiProxy.serviceApp.isAppLocked());
           const live = await service.getUpdateInfo();
-          const locked = await backgroundApiProxy.serviceApp.isAppLocked();
           if (cancelled) return PolicyEvent.Deferred;
           return Machine.flow(
             'CompletionCommit',
@@ -632,7 +641,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               defer,
             },
             {
-              Wait: () => PolicyEvent.Deferred as const,
+              Wait: () => {
+                deferredBySurface = true;
+                return PolicyEvent.Deferred as const;
+              },
               Superseded: () => PolicyEvent.Superseded as const,
               Unlock: async () => {
                 await whenAppUnlocked(completion.signal);
@@ -668,6 +680,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
             );
             const finish = () => {
               if (cancelled) return PolicyEvent.Deferred as const;
+              completionCommitted = true;
               awaitingUpdateCheck = true;
               setTimeout(() => {
                 if (cancelled) return;
@@ -693,16 +706,21 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                   let presented = false;
                   try {
                     return await withCurrentRelease<ICommit>(async (live) => {
+                      const approval =
+                        !!platformEnv.isExtensionUiSidePanel &&
+                        sidePanelUiState.hasReceivedPushedModal;
                       return Machine.flow(
                         'NoticeDisplay',
                         {
                           expired: Date.now() >= claim.expires,
-                          approval:
-                            !!platformEnv.isExtensionUiSidePanel &&
-                            sidePanelUiState.hasReceivedPushedModal,
+                          approval,
                         },
                         {
-                          Wait: () => PolicyEvent.Deferred as const,
+                          Wait: () => {
+                            if (approval) deferredBySurface = true;
+                            else expiredClaim = true;
+                            return PolicyEvent.Deferred as const;
+                          },
                           Present: async () => {
                             present();
                             presented = true;
@@ -796,8 +814,23 @@ export function useAppUpdateForegroundEffects(enabled = true) {
             'CompletionGate',
             { defer, locked },
             {
-              Defer: () => undefined,
-              Finalize: () => finalize(PolicyEvent.Startup),
+              Defer: () => {
+                deferredBySurface = true;
+              },
+              Finalize: async () => {
+                await finalize(PolicyEvent.Startup);
+                if (
+                  expiredClaim &&
+                  !cancelled &&
+                  !completionCommitted &&
+                  !deferredBySurface
+                ) {
+                  expiredClaim = false;
+                  await withCurrentRelease(() =>
+                    finalize(PolicyEvent.Unlocked),
+                  );
+                }
+              },
               Locked: async () => {
                 await whenAppUnlocked(completion.signal);
                 if (cancelled) return;
@@ -811,6 +844,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               getUpdateError(error, 'install').code
             }`,
           );
+        } finally {
+          if (!cancelled && !completionCommitted && !deferredBySurface) {
+            scheduleFetchUpdateInfo(true);
+          }
         }
       };
 
@@ -867,8 +904,11 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                     receipt: !!(receipt?.signature && receipt.sha256),
                   },
                   {
-                    Ignore: () => {},
+                    Ignore: () => {
+                      scheduleFetchUpdateInfo(true, false);
+                    },
                     Prompt: () => {
+                      scheduleFetchUpdateInfo(true, false);
                       showUpdateDialog(false, info);
                     },
                     InstallBundle: () => {

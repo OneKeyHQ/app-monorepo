@@ -49,20 +49,32 @@ jest.mock('../states/jotai/atoms/devSettings', () => ({
 }));
 
 const queueJournal = new Map<string, string>();
+const extraSyncObjects = new Map<string, unknown>();
 const appStorageMock = {
   getItem: async (key: string) => queueJournal.get(key) ?? null,
   setItem: async (key: string, value: string) => {
     queueJournal.set(key, value);
   },
   syncStorage: {
-    getObject: jest.fn((key: string) =>
-      key === 'onekey_failed_ota_bundle' ? failedOtaTarget : pendingTaskValue,
-    ),
-    setObject: jest.fn(async (_key: string, task: any) => {
+    getObject: jest.fn((key: string) => {
+      if (key === 'onekey_failed_ota_bundle') return failedOtaTarget;
+      if (key === 'onekey_update_launch')
+        return extraSyncObjects.get(key) ?? null;
+      return pendingTaskValue;
+    }),
+    setObject: jest.fn(async (key: string, task: any) => {
+      if (key === 'onekey_update_launch') {
+        extraSyncObjects.set(key, task);
+        return task;
+      }
       pendingTaskValue = task;
       return pendingTaskValue;
     }),
-    delete: jest.fn(async () => {
+    delete: jest.fn(async (key?: string) => {
+      if (key === 'onekey_update_launch') {
+        extraSyncObjects.delete(key);
+        return;
+      }
       pendingTaskValue = undefined;
     }),
   },
@@ -1517,7 +1529,7 @@ describe('syncPendingInstallTaskWithReleaseInfo', () => {
 
       await service.processPendingInstallTask();
       expect(pendingTaskValue).toBeUndefined();
-      await service.readyToInstall();
+      await expect(service.readyToInstall()).resolves.toBe('Published');
       expect(pendingTaskValue).toBeUndefined();
       expect(appUpdateState.readyAt).toBe(readyAt);
       expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
@@ -1532,6 +1544,69 @@ describe('syncPendingInstallTaskWithReleaseInfo', () => {
       );
     },
   );
+
+  test('Windows/Linux manual ready older than 7-day queue window retires startup task without blocking reconcileForeground', async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const readyAt = Date.now() - 8 * day;
+    setReadyState({
+      status: EAppUpdateStatus.ready,
+      latestVersion: '2.0.0',
+      jsBundleVersion: undefined,
+      updateStrategy: EUpdateStrategy.manual,
+      readyAt,
+      downloadUrl: 'feedUrl',
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      },
+    });
+    pendingTaskValue = {
+      taskId: 'appShell:2.0.0:direct',
+      revision: 1,
+      action: 'install-app-update',
+      type: 'app-install' as any,
+      targetAppVersion: '2.0.0',
+      targetBundleVersion: '1',
+      scheduledEnvAppVersion: '1.0.0',
+      scheduledEnvBundleVersion: '1',
+      scheduledEnvBuildNumber: '100',
+      createdAt: readyAt,
+      expiresAt: readyAt + 7 * day,
+      retryCount: 0,
+      status: 'pending' as any,
+      payload: {
+        latestVersion: '2.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+        channel: 'direct',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      },
+    };
+    jest
+      .spyOn(service, 'reconcileAppShellPackage')
+      .mockImplementation(async () => appUpdateState);
+
+    // First cold start after 7-day expiry: expires pending task and still returns ready snapshot.
+    const firstInfo = await service.reconcileForeground();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(firstInfo).toMatchObject({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.ready,
+      readyAt,
+    });
+
+    // Subsequent cold start with no pending task: still returns ready snapshot without manufacturing a task.
+    const secondService = createService();
+    jest
+      .spyOn(secondService, 'reconcileAppShellPackage')
+      .mockImplementation(async () => appUpdateState);
+    const secondInfo = await secondService.reconcileForeground();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(secondInfo).toMatchObject({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.ready,
+      readyAt,
+    });
+  });
 
   test('frozen target blocks app-install scheduling', async () => {
     setReadyState({

@@ -645,38 +645,63 @@ describe('servicePendingInstallTask', () => {
     },
   );
 
-  test.each(['revoked', 'replaced', 'quarantined', 'expired'])(
-    'never switches a bundle %s during verification',
-    async (change) => {
-      const {
-        BundleUpdate,
-      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
-      const replacement = makeSwitchTask({ revision: 2 });
-      pendingTaskValue = makeSwitchTask();
-      BundleUpdate.verifyExtractedBundle.mockImplementationOnce(async () => {
-        if (change === 'replaced') pendingTaskValue = replacement;
-        if (change === 'revoked') pendingTaskValue = undefined;
-        if (change === 'expired')
-          pendingTaskValue = { ...pendingTaskValue, expiresAt: Date.now() - 1 };
-        if (change === 'quarantined') {
-          setState({
-            ignoredTargets: {
-              '1.0.0:2': {
-                reason: 'BOOT_FAILED',
-                createdAt: Date.now(),
-                expiresAt: Number.MAX_SAFE_INTEGER,
-              },
+  test.each([
+    'revoked',
+    'replaced',
+    'quarantined',
+    'expired',
+    'reset_done',
+    'reset_notify',
+  ])('never switches a bundle %s during verification', async (change) => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const replacement = makeSwitchTask({ revision: 2 });
+    pendingTaskValue = makeSwitchTask();
+    BundleUpdate.verifyExtractedBundle.mockImplementationOnce(async () => {
+      if (change === 'replaced') pendingTaskValue = replacement;
+      if (change === 'revoked') pendingTaskValue = undefined;
+      if (change === 'expired')
+        pendingTaskValue = { ...pendingTaskValue, expiresAt: Date.now() - 1 };
+      if (change === 'quarantined') {
+        setState({
+          ignoredTargets: {
+            '1.0.0:2': {
+              reason: 'BOOT_FAILED',
+              createdAt: Date.now(),
+              expiresAt: Number.MAX_SAFE_INTEGER,
             },
-          });
-        }
-      });
-      await createService().processPendingInstallTask();
-      expect(BundleUpdate.verifyExtractedBundle).toHaveBeenCalledTimes(1);
-      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
-      if (change === 'replaced') expect(pendingTaskValue).toEqual(replacement);
-      else expect(pendingTaskValue).toBeUndefined();
-    },
-  );
+          },
+        });
+      }
+      if (change === 'reset_done') {
+        setState({
+          latestVersion: '1.0.0',
+          jsBundleVersion: '1',
+          status: EAppUpdateStatus.done,
+        });
+      }
+      if (change === 'reset_notify') {
+        setState({
+          latestVersion: '1.0.0',
+          jsBundleVersion: '2',
+          status: EAppUpdateStatus.notify,
+          jsBundle: {
+            downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
+            fileSize: 1024,
+            sha256: 'a'.repeat(64),
+            signature: 'sig-2',
+          },
+          downloadedEvent: undefined,
+        });
+      }
+    });
+    await createService().processPendingInstallTask();
+    expect(BundleUpdate.verifyExtractedBundle).toHaveBeenCalledTimes(1);
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    if (change === 'replaced') expect(pendingTaskValue).toEqual(replacement);
+    else expect(pendingTaskValue).toBeUndefined();
+  });
 
   test('a replacement during package lookup prevents the shell handoff', async () => {
     const {

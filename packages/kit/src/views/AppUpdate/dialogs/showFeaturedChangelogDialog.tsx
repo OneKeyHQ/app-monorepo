@@ -52,6 +52,7 @@ import { parseNotificationPayload } from '@onekeyhq/shared/src/utils/notificatio
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import { openUpdateStore } from '../../../components/AppUpdate/updateDialogs';
 import { isForceUpdateStrategy } from '../../../components/AppUpdate/updateStrategy';
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
@@ -165,7 +166,7 @@ function useFeaturedCta({
   );
   const previewAction = Machine.rules.PreviewAction({
     shell: updateFileType === EUpdateFileType.appShell,
-    store: !!storeUrl,
+    store: !!storeUrl?.startsWith('https://'),
     source: !!(downloadUrl || jsBundle?.downloadUrl),
   });
   const shouldOpenStore =
@@ -222,7 +223,9 @@ function useFeaturedCta({
     if (isPreInstall) {
       await Machine.act(previewAction, {
         Store: async () => {
-          if (storeUrl) openUrlExternal(storeUrl, { useSystemBrowser: true });
+          if (storeUrl?.startsWith('https://')) {
+            await openUpdateStore(storeUrl, isLocked);
+          }
           await closeIfUnlocked();
         },
         Ignore: async () => {

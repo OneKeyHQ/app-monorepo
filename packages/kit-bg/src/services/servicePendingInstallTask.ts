@@ -28,6 +28,7 @@ import {
 import {
   eventName,
   isMatchingDownloadedRelease,
+  sameSha256,
   sameUpdateArtifact,
   shellReceiptDigest,
   wireMode,
@@ -507,27 +508,43 @@ class ServicePendingInstallTask {
     return nextCount;
   }
 
+  private isBuiltinRollbackTask(task: IPendingInstallTask) {
+    return (
+      task.type === EPendingInstallTaskType.jsBundleSwitch &&
+      task.targetBundleVersion === '0'
+    );
+  }
+
   private targetConflict(
     control: IAppUpdateInfo,
     task: IPendingInstallTask,
     receipt?: IAppUpdateInfo['downloadedEvent'],
+    requireReady = false,
   ) {
+    const builtin = this.isBuiltinRollbackTask(task);
+    const resetOrCleared =
+      !builtin &&
+      (control.status === EAppUpdateStatus.done
+        ? !control.downloadedEvent
+        : requireReady && control.status !== EAppUpdateStatus.ready);
     return Machine.rules.HandoffTarget({
       active:
         !!control.latestVersion &&
         control.latestVersion !== '0.0.0' &&
-        control.status !== EAppUpdateStatus.done,
-      conflict: !sameUpdateArtifact(
-        control.latestVersion === task.targetAppVersion &&
-          (task.type === EPendingInstallTaskType.appInstall ||
-            !control.jsBundleVersion ||
-            control.jsBundleVersion === task.targetBundleVersion),
-        task.payload,
-        task.type === EPendingInstallTaskType.appInstall
-          ? control
-          : control.jsBundle,
-        control.downloadedEvent ?? receipt,
-      ),
+        (control.status !== EAppUpdateStatus.done || resetOrCleared),
+      conflict:
+        resetOrCleared ||
+        !sameUpdateArtifact(
+          control.latestVersion === task.targetAppVersion &&
+            (task.type === EPendingInstallTaskType.appInstall ||
+              !control.jsBundleVersion ||
+              control.jsBundleVersion === task.targetBundleVersion),
+          task.payload,
+          task.type === EPendingInstallTaskType.appInstall
+            ? control
+            : control.jsBundle,
+          control.downloadedEvent ?? receipt,
+        ),
     });
   }
 
@@ -922,6 +939,7 @@ class ServicePendingInstallTask {
       releaseInfo.updateStrategy === EUpdateStrategy.manual;
     let written: IPendingInstallTask | undefined;
     let stored = false;
+    let windowExpired = false;
     const store = (
       previous: IPendingInstallTask | undefined,
       task: IPendingInstallTask,
@@ -1019,14 +1037,19 @@ class ServicePendingInstallTask {
                 current.latestVersion === runtimeAppInfo.latestVersion &&
                 current.jsBundleVersion === runtimeAppInfo.jsBundleVersion &&
                 current.updateStrategy === runtimeAppInfo.updateStrategy &&
-                current.sha256 === runtimeAppInfo.sha256 &&
+                sameSha256(current.sha256, runtimeAppInfo.sha256) &&
                 current.sha512 === runtimeAppInfo.sha512 &&
                 current.jsBundle?.signature ===
                   runtimeAppInfo.jsBundle?.signature &&
-                current.downloadedEvent?.sha256 === downloadedEvent?.sha256 &&
+                sameSha256(
+                  current.downloadedEvent?.sha256,
+                  downloadedEvent?.sha256,
+                ) &&
                 current.downloadedEvent?.sha512 === downloadedEvent?.sha512 &&
-                current.jsBundle?.sha256?.toLowerCase() ===
-                  runtimeAppInfo.jsBundle?.sha256?.toLowerCase() &&
+                sameSha256(
+                  current.jsBundle?.sha256,
+                  runtimeAppInfo.jsBundle?.sha256,
+                ) &&
                 current.downloadedEvent?.downloadUrl ===
                   downloadedEvent?.downloadUrl &&
                 current.downloadedEvent?.signature ===
@@ -1216,26 +1239,7 @@ class ServicePendingInstallTask {
             async () => undefined,
           );
         };
-        const readyAt = runtimeAppInfo.readyAt;
-        return Machine.flow(
-          'QueueWindow',
-          {
-            manual: !!isManualDesktopAppUpdate,
-            ready: runtimeAppInfo.status === EAppUpdateStatus.ready,
-            valid:
-              typeof readyAt === 'number' &&
-              Number.isFinite(readyAt) &&
-              readyAt > 0 &&
-              readyAt <= Date.now(),
-            expired: task.expiresAt <= Date.now(),
-          },
-          {
-            Queue: commitTask,
-            Expired: () => {
-              drop('ready_window_expired');
-            },
-          },
-        );
+        return commitTask();
       };
       return Machine.flow(
         'QueueResource',
@@ -1278,7 +1282,7 @@ class ServicePendingInstallTask {
       return PolicyEvent[Machine.rules.QueueResult({ stored })];
     };
     const show = async () => {
-      await skip();
+      if (!windowExpired) await skip();
       return null;
     };
     const event = await dispatchReady(
@@ -1290,14 +1294,46 @@ class ServicePendingInstallTask {
         revision: requestSeq,
       },
       {
-        onReadReadyMode: async () =>
-          PolicyEvent[
+        onReadReadyMode: async () => {
+          const runtimeAppInfo = appInfo || (await updateStore.get());
+          const now = Date.now();
+          const readyAt = runtimeAppInfo.readyAt;
+          const valid =
+            typeof readyAt === 'number' &&
+            Number.isFinite(readyAt) &&
+            readyAt > 0 &&
+            readyAt <= now;
+          const manualDesktop = Machine.flow(
+            'QueueWindow',
+            {
+              manual: !!isManualDesktopAppUpdate,
+              ready: runtimeAppInfo.status === EAppUpdateStatus.ready,
+              valid,
+              expired: valid && readyAt + PENDING_INSTALL_TASK_TTL_MS <= now,
+            },
+            {
+              Queue: () => !!isManualDesktopAppUpdate,
+              Expired: () => {
+                windowExpired = true;
+                defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
+                  traceId,
+                  requestSeq,
+                  upsertAction: 'drop',
+                  reason: 'ready_window_expired',
+                  stage,
+                });
+                return false;
+              },
+            },
+          );
+          return PolicyEvent[
             Machine.rules.DispatchMode({
               decision: decision.decision,
               mode: wireMode(releaseInfo.updateStrategy),
-              manualDesktop: !!isManualDesktopAppUpdate,
+              manualDesktop,
             })
-          ],
+          ];
+        },
         onQueueTarget: enqueue,
         onQueueRollback: enqueue,
         onShowReady: show,
@@ -1866,7 +1902,7 @@ class ServicePendingInstallTask {
     return Machine.flow(
       'CanHandOff',
       {
-        conflict: this.targetConflict(control, task),
+        conflict: this.targetConflict(control, task, undefined, true),
         expired: Math.min(current.expiresAt, task.expiresAt) <= now,
         quarantined:
           ignored?.reason === 'BOOT_FAILED' && ignored.expiresAt > now,
@@ -1937,7 +1973,7 @@ class ServicePendingInstallTask {
                 current.revision !== task.revision ||
                 current.status !== task.status ||
                 current.runningStartedAt !== task.runningStartedAt ||
-                this.targetConflict(control, task),
+                this.targetConflict(control, task, undefined, true),
             })
           ];
         } catch (error) {
@@ -2178,11 +2214,10 @@ class ServicePendingInstallTask {
       if (
         !downloadUrl ||
         downloadUrl !== payload.downloadUrl ||
-        appInfo.downloadedEvent?.sha256 !== payload.sha256 ||
+        !sameSha256(appInfo.downloadedEvent?.sha256, payload.sha256) ||
         appInfo.downloadedEvent?.sha512 !== sha512 ||
         appInfo.downloadedEvent?.signature !== payload.signature ||
-        (appInfo.sha256 &&
-          appInfo.sha256.toLowerCase() !== payload.sha256?.toLowerCase()) ||
+        (appInfo.sha256 && !sameSha256(appInfo.sha256, payload.sha256)) ||
         (appInfo.sha512 && appInfo.sha512 !== sha512) ||
         appInfo.downloadedEvent?.latestVersion !== payload.latestVersion
       ) {

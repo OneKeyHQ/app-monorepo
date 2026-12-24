@@ -602,10 +602,12 @@ function IntercomSessionSync() {
   return null;
 }
 
-const AppUpdateForeground = lazy(async () => ({
-  default: (await import('../components/AppUpdate/AppUpdateForeground'))
-    .AppUpdateForeground,
-}));
+const AppUpdateForeground = platformEnv.isWeb
+  ? () => null
+  : lazy(async () => ({
+      default: (await import('../components/AppUpdate/AppUpdateForeground'))
+        .AppUpdateForeground,
+    }));
 
 export const useLaunchEvents = (): void => {
   const intl = useIntl();

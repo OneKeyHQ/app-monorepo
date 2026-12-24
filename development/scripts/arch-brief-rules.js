@@ -46,12 +46,15 @@ function filesMatching(files, regex) {
 const TEST_FILE_RE =
   /(?:^|\/)(?:__tests__|__mocks__|e2e|tests?)\/|\.(?:test|spec|node-test|e2e)\.[cm]?[jt]sx?$/i;
 
+const NON_RUNTIME_CLIENT_FILE_RE =
+  /(?:^|\/)(?:__fixtures__|__test-utils__|@tests|__generated__|formal|codegen|stories|storybook|harness|benchmarks?)\/|\.(?:stories|story|bench|harness|fixture)\.[cm]?[jt]sx?$|\.(?:mjs|cjs)$/i;
+
 // OBS-02 is a client logging policy. Build and release tools have their own output contracts.
 function isClientRuntimeFile(file) {
   if (
     typeof file !== 'string' ||
     TEST_FILE_RE.test(file) ||
-    /\/(?:__fixtures__|__test-utils__|@tests)\//.test(file)
+    NON_RUNTIME_CLIENT_FILE_RE.test(file)
   )
     return false;
   if (file === 'background.js') return true;

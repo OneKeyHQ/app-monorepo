@@ -167,7 +167,7 @@ function matchesExpectedUpdateSnapshot(
 ) {
   return (
     matchesFailedPackageSnapshot(current, expected) &&
-    current.readyAt === expected.readyAt &&
+    Object.is(current.readyAt, expected.readyAt) &&
     current.isRollbackTarget === expected.isRollbackTarget &&
     current.fileSize === expected.fileSize &&
     current.jsBundle?.signature === expected.jsBundle?.signature &&
@@ -1087,11 +1087,10 @@ class ServiceAppUpdate extends ServiceBase {
                 });
               },
               Publish: async () => {
-                let published = false;
+                let published: IAppUpdateInfo | undefined;
                 await updateStore.set((p) => {
                   if (!matchesRecoverySnapshot(p, info)) return p;
-                  published = true;
-                  return {
+                  published = {
                     ...p,
                     errorText: undefined,
                     updateError: undefined,
@@ -1104,8 +1103,15 @@ class ServiceAppUpdate extends ServiceBase {
                       { true: () => p.downloadedEvent, false: () => undefined },
                     ),
                   };
+                  return published;
                 });
-                if (published) await this.chargeRecovery(info);
+                if (!published) return;
+                await this.chargeRecovery(info);
+                const next = published;
+                appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
+                  decision: 'transferRecovery',
+                  intent: updateIntent(next),
+                });
               },
             });
           },
@@ -1170,6 +1176,11 @@ class ServiceAppUpdate extends ServiceBase {
         const target = this.computeUpdateTargetKey(info);
         const ignored = target ? info.ignoredTargets?.[target] : undefined;
         const now = Date.now();
+        const expiredManualWindow =
+          !bundle &&
+          info.updateStrategy === EUpdateStrategy.manual &&
+          typeof this.startupTask?.expiresAt === 'number' &&
+          this.startupTask.expiresAt <= now;
         return Machine.flow(
           'ForegroundOwner',
           {
@@ -1181,7 +1192,10 @@ class ServiceAppUpdate extends ServiceBase {
                 task?.status === EPendingInstallTaskStatus.running ||
                 task?.status ===
                   EPendingInstallTaskStatus.appliedWaitingVerify),
-            retired: matches(this.startupTask) && !matches(task),
+            retired:
+              !expiredManualWindow &&
+              matches(this.startupTask) &&
+              !matches(task),
             control: Machine.rules.Control({
               forced: info.updateStrategy === EUpdateStrategy.force,
               ignored: !!ignored && ignored.expiresAt > now,
@@ -1877,7 +1891,7 @@ class ServiceAppUpdate extends ServiceBase {
       for (const key of keys) failedRecoveryRetryCount.delete(key);
       await this.resetDownloadAttemptBudget();
 
-      await this.clearPendingForTarget(snapshot).catch(() => undefined);
+      await this.clearPendingForTarget(snapshot, true).catch(() => undefined);
 
       let prepared = false;
       await updateStore.set((prev) => {
@@ -3117,7 +3131,8 @@ class ServiceAppUpdate extends ServiceBase {
         !shell ||
         !task ||
         task.type !== EPendingInstallTaskType.appInstall ||
-        task.status !== EPendingInstallTaskStatus.pending ||
+        (task.status !== EPendingInstallTaskStatus.pending &&
+          task.status !== EPendingInstallTaskStatus.running) ||
         task.targetAppVersion !== snapshot.latestVersion
       )
         return true;
@@ -3126,7 +3141,10 @@ class ServiceAppUpdate extends ServiceBase {
         {
           current: sameUpdateArtifact(true, task.payload, snapshot, receipt),
         },
-        { Discard: () => false, Commit: () => replacePendingTask(task) },
+        {
+          Discard: () => false,
+          Commit: () => replacePendingTask(task, undefined, true),
+        },
       );
     };
     if (reset) await this.resetUnlocked(claim);
@@ -4038,6 +4056,7 @@ class ServiceAppUpdate extends ServiceBase {
       ) {
         await this.withdrawDesktopHandoff(snapshot, readTask(), true);
       } else {
+        await this.clearPendingForTarget(snapshot, true);
         await this.resetUnlocked();
       }
     });
