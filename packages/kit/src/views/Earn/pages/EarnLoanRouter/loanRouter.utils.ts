@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 
 import type { ColorTokens } from '@onekeyhq/components';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
+import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
@@ -793,6 +794,13 @@ export type ILoanPositionAsset = IEarnDesktopLoanAsset;
 export type ILoanRouteFacts = {
   // No account on the market's network: nothing can be sent there
   hasAccount: boolean;
+  // The exact missing address an indexed wallet can create for this market.
+  createAddress?: {
+    walletId: string;
+    indexedAccountId: string;
+    networkId: string;
+    deriveType: IAccountDeriveTypes;
+  };
   // The account the market's transactions go out from
   networkAccountId?: string;
   // The network address whose position was used to calculate these facts.

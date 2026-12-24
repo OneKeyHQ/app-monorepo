@@ -1069,6 +1069,7 @@ const ManagePositionPage = () => {
         assetPick={isRouter ? assetPick : undefined}
         networkAssets={isRouter ? networkAssets : undefined}
         onAssetPickChange={isRouter ? handlePickAsset : undefined}
+        onOpenAssetSelect={isRouter ? openReadyAssetSelect : undefined}
         pickPill={isPickInHeader ? undefined : pickPill}
         phoneNetworkField={phoneNetworkField}
         onOfferMissing={handleOfferMissing}
