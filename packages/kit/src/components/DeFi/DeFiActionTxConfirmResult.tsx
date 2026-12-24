@@ -1,7 +1,13 @@
+import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import { Dialog } from '@onekeyhq/components';
+import { getLastSignedTxid } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/components/StakeSection.utils';
 import PreSwapConfirmResult from '@onekeyhq/kit/src/views/Swap/components/PreSwapConfirmResult';
+import type { IPreSwapConfirmSecondaryAction } from '@onekeyhq/kit/src/views/Swap/components/PreSwapConfirmResult';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import type { ISwapStep, ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import {
@@ -12,39 +18,58 @@ import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { waitForTxFinalStatus } from '../../utils/waitForTxFinalStatus';
 
+export { getLastSignedTxid };
+
 export type IDeFiActionTxConfirmDialogResult =
   | EOnChainHistoryTxStatus
   | undefined;
 
+export interface IDeFiActionTxConfirmResultContentProps {
+  accountId?: string;
+  networkId?: string;
+  expectedAccountAddress?: string;
+  txid?: string;
+  onDone: (result: IDeFiActionTxConfirmDialogResult) => void;
+  onStatusChange?: (result: IDeFiActionTxConfirmDialogResult) => void;
+  secondaryAction?: IPreSwapConfirmSecondaryAction;
+  actionsLayout?: 'row' | 'column';
+  confirmButtonTestID?: string;
+  children?: ReactNode;
+}
+
 // A shared "confirming → result" sheet shown after a DeFi action tx is
-// broadcast. It polls the tx receipt (waitForTxFinalStatus) and drives the swap
-// Review Order result component (PreSwapConfirmResult) — the same dynamic
-// pending / success / failed animation the swap review sheet uses — so DeFi
-// actions (withdraw / repay / remove / claim) get an identical confirming
-// experience. `onDone` closes the dialog and returns the final status to the
-// caller so failed transactions do not trigger success-only refresh effects.
-function DeFiActionTxConfirmResult({
+// broadcast. When a trackable txid is available, it polls the tx receipt
+// (waitForTxFinalStatus) and drives the swap Review Order result component
+// (PreSwapConfirmResult) — the same dynamic pending / success / failed
+// animation the swap review sheet uses. When no single on-chain txid is
+// available (e.g., an already-submitted protocol order receipt), it renders the
+// settled submitted state using the same shared result layout.
+export function DeFiActionTxConfirmResultContent({
   accountId,
   networkId,
   expectedAccountAddress,
   txid,
   onDone,
   onStatusChange,
-}: {
-  accountId: string;
-  networkId: string;
-  expectedAccountAddress?: string;
-  txid: string;
-  onDone: (result: IDeFiActionTxConfirmDialogResult) => void;
-  onStatusChange: (result: IDeFiActionTxConfirmDialogResult) => void;
-}) {
+  secondaryAction,
+  actionsLayout,
+  confirmButtonTestID,
+  children,
+}: IDeFiActionTxConfirmResultContentProps) {
+  const intl = useIntl();
+  const canTrackOnChainStatus = Boolean(accountId && networkId && txid);
   const [stepStatus, setStepStatus] = useState<ESwapStepStatus>(
-    ESwapStepStatus.PENDING,
+    canTrackOnChainStatus ? ESwapStepStatus.PENDING : ESwapStepStatus.SUCCESS,
   );
   const [finalStatus, setFinalStatus] =
     useState<IDeFiActionTxConfirmDialogResult>();
 
   useEffect(() => {
+    if (!accountId || !networkId || !txid) {
+      setStepStatus(ESwapStepStatus.SUCCESS);
+      return undefined;
+    }
+    setStepStatus(ESwapStepStatus.PENDING);
     const controller = new AbortController();
     void (async () => {
       const result = await waitForTxFinalStatus({
@@ -59,11 +84,11 @@ function DeFiActionTxConfirmResult({
       }
       if (result === EOnChainHistoryTxStatus.Success) {
         setFinalStatus(result);
-        onStatusChange(result);
+        onStatusChange?.(result);
         setStepStatus(ESwapStepStatus.SUCCESS);
       } else if (result === EOnChainHistoryTxStatus.Failed) {
         setFinalStatus(result);
-        onStatusChange(result);
+        onStatusChange?.(result);
         setStepStatus(ESwapStepStatus.FAILED);
       }
       // Poll exhausted (undefined): keep it PENDING. PreSwapConfirmResult's
@@ -80,18 +105,21 @@ function DeFiActionTxConfirmResult({
   const lastStep = useMemo<ISwapStep>(
     () => ({
       type: ESwapStepType.SEND_TX,
-      status: stepStatus,
+      status: canTrackOnChainStatus ? stepStatus : ESwapStepStatus.SUCCESS,
       txHash: txid,
     }),
-    [stepStatus, txid],
+    [canTrackOnChainStatus, stepStatus, txid],
   );
-  const fromToken = useMemo<ISwapToken>(
-    () => ({
-      networkId,
-      contractAddress: '',
-      symbol: '',
-      decimals: 0,
-    }),
+  const fromToken = useMemo<ISwapToken | undefined>(
+    () =>
+      networkId
+        ? {
+            networkId,
+            contractAddress: '',
+            symbol: '',
+            decimals: 0,
+          }
+        : undefined,
     [networkId],
   );
 
@@ -100,23 +128,22 @@ function DeFiActionTxConfirmResult({
       lastStep={lastStep}
       fromToken={fromToken}
       onConfirm={() => onDone(finalStatus)}
-    />
+      confirmButtonTestID={confirmButtonTestID}
+      secondaryAction={secondaryAction}
+      actionsLayout={actionsLayout}
+      successTitle={
+        canTrackOnChainStatus
+          ? undefined
+          : intl.formatMessage({
+              id: ETranslations.feedback_transaction_submitted,
+            })
+      }
+      showSuccessHistoryHint={canTrackOnChainStatus}
+      allowRetry={false}
+    >
+      {children}
+    </PreSwapConfirmResult>
   );
-}
-
-export function getLastSignedTxid(
-  data: ISendTxOnSuccessData[] | undefined,
-): string | undefined {
-  if (!Array.isArray(data)) {
-    return undefined;
-  }
-  for (let i = data.length - 1; i >= 0; i -= 1) {
-    const txid = data[i]?.signedTx?.txid || data[i]?.decodedTx?.txid;
-    if (txid) {
-      return txid;
-    }
-  }
-  return undefined;
 }
 
 // Show the confirming sheet for the last broadcast tx in `data`. By default the
@@ -131,16 +158,30 @@ export function showDeFiActionTxConfirmDialog({
   networkId,
   expectedAccountAddress,
   data,
+  txid: explicitTxid,
+  allowWithoutTxid = false,
   resolveOnClose,
+  secondaryAction,
+  actionsLayout,
+  confirmButtonTestID,
+  children,
+  onDone,
 }: {
   accountId?: string;
-  networkId: string;
+  networkId?: string;
   expectedAccountAddress?: string;
-  data: ISendTxOnSuccessData[];
+  data?: ISendTxOnSuccessData[];
+  txid?: string;
+  allowWithoutTxid?: boolean;
   resolveOnClose?: boolean;
+  secondaryAction?: IPreSwapConfirmSecondaryAction;
+  actionsLayout?: 'row' | 'column';
+  confirmButtonTestID?: string;
+  children?: ReactNode;
+  onDone?: () => void;
 }): Promise<IDeFiActionTxConfirmDialogResult> {
-  const txid = getLastSignedTxid(data);
-  if (!accountId || !txid) {
+  const txid = explicitTxid ?? getLastSignedTxid(data);
+  if (!allowWithoutTxid && (!accountId || !networkId || !txid)) {
     return Promise.resolve(undefined);
   }
   return new Promise<IDeFiActionTxConfirmDialogResult>((resolve) => {
@@ -153,14 +194,29 @@ export function showDeFiActionTxConfirmDialog({
       }
     };
     const dialog = Dialog.show({
+      showExitButton: true,
       showFooter: false,
       onClose: () => finish(latestResult),
       renderContent: (
-        <DeFiActionTxConfirmResult
+        <DeFiActionTxConfirmResultContent
           accountId={accountId}
           networkId={networkId}
           expectedAccountAddress={expectedAccountAddress}
           txid={txid}
+          confirmButtonTestID={confirmButtonTestID}
+          actionsLayout={actionsLayout}
+          secondaryAction={
+            secondaryAction
+              ? {
+                  ...secondaryAction,
+                  onPress: () => {
+                    finish(latestResult);
+                    void dialog.close();
+                    secondaryAction.onPress();
+                  },
+                }
+              : undefined
+          }
           onStatusChange={(result) => {
             latestResult = result;
             if (!resolveOnClose) {
@@ -170,8 +226,11 @@ export function showDeFiActionTxConfirmDialog({
           onDone={(result) => {
             finish(result);
             void dialog.close();
+            onDone?.();
           }}
-        />
+        >
+          {children}
+        </DeFiActionTxConfirmResultContent>
       ),
     });
   });
