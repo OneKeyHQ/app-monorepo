@@ -249,12 +249,13 @@ export function useWebPointerReorder(options: IUseWebPointerReorderOptions) {
       const before = getScroll(el);
       const { rows, to } = session.drag;
       const last = delta < 0 ? rows[0] : rows[rows.length - 1];
-      // The lifted row has the last place, and that place is in view.
+      // The lifted row has the last place, and nothing of it is still ahead.
       const isGroupEndReached =
         isGroup &&
         to === last.index &&
-        last.start >= before &&
-        last.end <= before + getViewportSize(el);
+        (delta < 0
+          ? last.start >= before
+          : last.end <= before + getViewportSize(el));
       // Use the pre-drag content bounds even if the browser reports overflow from transforms.
       if (delta !== 0 && edge > 0 && !isGroupEndReached) {
         setScroll(
