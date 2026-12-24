@@ -35,6 +35,7 @@ const TEST_MNEMONIC =
 type IShownDialog = {
   renderContent: ReactElement;
   onOpen: () => void;
+  onCloseStart: () => void;
   onConfirm: (dialog: { preventClose: () => void }) => void;
   onClose: (extra?: { flag?: string }) => void;
 };
@@ -483,6 +484,63 @@ describe('UniversalSearchDappItem web search of 32-byte hex', () => {
     jest.advanceTimersByTime(1);
     onConfirm({ preventClose });
     expect(preventClose).toHaveBeenCalledTimes(2);
+  });
+
+  describe('on web, where Safari opens a tab only shortly after a press', () => {
+    let replaced: { restore: () => void };
+    // The dialog as it is once Continue takes a press.
+    const openDialog = async () => {
+      await press(HEX);
+      const dialog = mockShowDialog.mock.calls[0][0];
+      dialog.onOpen();
+      jest.advanceTimersByTime(500);
+      return dialog;
+    };
+    const preventClose = jest.fn();
+
+    beforeEach(() => {
+      replaced = jest.replaceProperty(platformEnv, 'isWeb', true);
+    });
+
+    afterEach(() => {
+      replaced.restore();
+    });
+
+    it('searches from the press on Continue, before the dialog has closed', async () => {
+      const dialog = await openDialog();
+      expectNothingDone();
+
+      dialog.onConfirm({ preventClose });
+      await settle();
+      expect(mockHandleWebSite).toHaveBeenCalledTimes(1);
+      expect(mockHandleWebSite.mock.calls[0][0]).toMatchObject({
+        webSite: { url: uriUtils.buildGoogleSearchUrl(HEX) },
+      });
+    });
+
+    it('opens one search for two quick presses on Continue', async () => {
+      const dialog = await openDialog();
+      dialog.onConfirm({ preventClose });
+      dialog.onCloseStart();
+      dialog.onConfirm({ preventClose });
+      await settle();
+      expect(mockHandleWebSite).toHaveBeenCalledTimes(1);
+
+      await answer('confirm');
+      expect(mockHandleWebSite).toHaveBeenCalledTimes(1);
+      expect(preventClose).not.toHaveBeenCalled();
+    });
+
+    it('takes no Continue while the dialog closes after a Cancel', async () => {
+      const dialog = await openDialog();
+      dialog.onCloseStart();
+      dialog.onConfirm({ preventClose });
+      await settle();
+      expectNothingDone();
+
+      await answer('cancel');
+      expectNothingDone();
+    });
   });
 
   it.each([

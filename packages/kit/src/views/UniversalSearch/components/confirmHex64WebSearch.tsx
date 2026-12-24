@@ -17,6 +17,7 @@ export function confirmHex64WebSearch({
 }): Promise<boolean> {
   return new Promise((resolve) => {
     let openedAt = Infinity;
+    let isClosing = false;
     Dialog.show({
       icon: 'ErrorOutline',
       tone: 'warning',
@@ -54,11 +55,18 @@ export function confirmHex64WebSearch({
       onOpen: () => {
         openedAt = Date.now();
       },
+      onCloseStart: () => {
+        isClosing = true;
+      },
       // In a low window Continue can lie where the pressed row is, so the
       // second press of a double click would hit it: too early for an answer.
       onConfirm: ({ preventClose }) => {
         if (Date.now() - openedAt < 500) {
           preventClose();
+        } else if (platformEnv.isWeb && !isClosing) {
+          // Safari opens a tab only shortly after a press, and a wait for the
+          // exit animation loses the press. So on web this is the answer.
+          resolve(true);
         }
       },
       // After the exit animation: the first press counts, not one during it.
