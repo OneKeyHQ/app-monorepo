@@ -19,6 +19,7 @@ import {
   EUpdateStrategy,
   getUpdateFileType,
   isUsableUpdateDownloadUrl,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
@@ -255,7 +256,10 @@ export function useDesktopUpdateMenu() {
             onUpdateActionWithInfo(response);
           },
           Transfer: () => {
-            void downloadPackage?.();
+            void downloadPackage?.({
+              intent: updateIntent(response),
+              expectedStatus: response.status,
+            });
           },
         },
       );

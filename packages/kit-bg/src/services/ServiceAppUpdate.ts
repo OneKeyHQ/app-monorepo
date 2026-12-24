@@ -100,6 +100,7 @@ import {
   MAX_FULL_FLOW_RETRY,
   PLACEHOLDER_SIGNATURE,
   getPendingInstallTask,
+  getTargetKey,
   pendingTaskMatches,
   replacePendingTask,
 } from './servicePendingInstallTask';
@@ -142,6 +143,7 @@ function matchesExpectedUpdateSnapshot(
 ) {
   return (
     matchesFailedPackageSnapshot(current, expected) &&
+    current.readyAt === expected.readyAt &&
     current.isRollbackTarget === expected.isRollbackTarget &&
     current.fileSize === expected.fileSize &&
     current.jsBundle?.signature === expected.jsBundle?.signature &&
@@ -394,6 +396,9 @@ function hasJsBundleDiffRepair(
 
 @backgroundClass()
 class ServiceAppUpdate extends ServiceBase {
+  private releaseGeneration = 0;
+  private configGeneration = 0;
+  private releaseCommitMutex = new Mutex();
   private appShellTargetMutex = new Mutex();
 
   constructor({ backgroundApi }: { backgroundApi: any }) {
@@ -645,13 +650,6 @@ class ServiceAppUpdate extends ServiceBase {
     return scheduled;
   }
 
-  private getTargetKey(taskOrTarget: {
-    targetAppVersion: string;
-    targetBundleVersion: string;
-  }) {
-    return this.pendingInstallTaskService.getTargetKey(taskOrTarget);
-  }
-
   private async nextRequestSeq() {
     return this.pendingInstallTaskService.nextRequestSeq();
   }
@@ -683,7 +681,7 @@ class ServiceAppUpdate extends ServiceBase {
     stage: 'fetch' | 'ready_to_install';
     appInfo?: Awaited<ReturnType<typeof appUpdatePersistAtom.get>>;
   }) {
-    await this.pendingInstallTaskService.syncPendingInstallTaskWithReleaseInfo(
+    return this.pendingInstallTaskService.syncPendingInstallTaskWithReleaseInfo(
       args,
     );
   }
@@ -717,7 +715,7 @@ class ServiceAppUpdate extends ServiceBase {
       // (resolveUpdateDecision requires remoteBundleVersion). Return null if
       // unexpectedly empty rather than using a mismatched fallback.
       if (!targetBundleVersion) return null;
-      return this.getTargetKey({
+      return getTargetKey({
         targetAppVersion: appInfo.latestVersion,
         targetBundleVersion,
       });
@@ -1005,11 +1003,16 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   async reconcileAppShellPackage(options?: {
+    expected?: IAppUpdateInfo;
     forceMissing?: boolean;
     allowJsBundle?: boolean;
   }) {
     await this.cleanupUpdateControlState();
     let snapshot = await appUpdatePersistAtom.get();
+    const stale = () =>
+      options?.expected &&
+      !matchesExpectedUpdateSnapshot(snapshot, options.expected);
+    if (stale()) return snapshot;
     Machine.flow(
       'Wake',
       {
@@ -1156,7 +1159,7 @@ class ServiceAppUpdate extends ServiceBase {
               latestVersion: snapshot.latestVersion,
             });
             snapshot = await appUpdatePersistAtom.get();
-            return result.allowed ? reconcile() : snapshot;
+            return result.allowed && !stale() ? reconcile() : snapshot;
           },
         },
       );
@@ -1423,7 +1426,7 @@ class ServiceAppUpdate extends ServiceBase {
 
       const computedTargetKey = this.computeUpdateTargetKey(snapshot);
       const appShellTargetKey = snapshot.latestVersion
-        ? this.getTargetKey({
+        ? getTargetKey({
             targetAppVersion: snapshot.latestVersion,
             targetBundleVersion: String(platformEnv.bundleVersion || ''),
           })
@@ -1519,6 +1522,8 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   async fetchConfig(options?: { isManualCheck?: boolean }) {
+    this.configGeneration += 1;
+    const generation = this.configGeneration;
     const client = await this.getClient(EServiceEndpointEnum.Utility);
     const params: { checkSource?: string; arch?: EDesktopUpdateArch } = {};
     if (options?.isManualCheck) {
@@ -1730,8 +1735,11 @@ class ServiceAppUpdate extends ServiceBase {
           normalizedData.jsBundle.diffSignature = undefined;
         }
       }
-      this.updateAt = Date.now();
-      this.cachedUpdateInfo = normalizedData;
+      if (generation === this.configGeneration) {
+        this.updateAt = Date.now();
+        this.cachedUpdateInfo = normalizedData;
+      }
+      return normalizedData;
     }
     return this.cachedUpdateInfo;
   }
@@ -2181,7 +2189,7 @@ class ServiceAppUpdate extends ServiceBase {
         Control: async () => {
           if (!info.latestVersion) return false;
           await this.cleanupUpdateControlState();
-          const targetKey = this.getTargetKey({
+          const targetKey = getTargetKey({
             targetAppVersion: info.latestVersion,
             targetBundleVersion: String(platformEnv.bundleVersion || ''),
           });
@@ -2606,6 +2614,15 @@ class ServiceAppUpdate extends ServiceBase {
     return appInfo;
   }
 
+  // Never take a release snapshot halfway through another response's commit.
+  // Network I/O runs outside the mutex and may complete out of order.
+  private async claimRelease() {
+    return this.releaseCommitMutex.runExclusive(() => {
+      this.releaseGeneration += 1;
+      return this.releaseGeneration;
+    });
+  }
+
   @backgroundMethod()
   public async verifyDesktopAppShellBeforeDownload(options?: {
     latestVersion?: string;
@@ -2625,8 +2642,10 @@ class ServiceAppUpdate extends ServiceBase {
     }
 
     await this.isNeedSyncAppUpdateInfo(true);
+    const generation = await this.claimRelease();
     const latest = await this.fetchConfig(options).catch(() => undefined);
     const matchesTarget = (prev: IAppUpdateInfo) =>
+      generation === this.releaseGeneration &&
       matchesFailedPackageSnapshot(prev, current) &&
       prev.updateStrategy === current.updateStrategy;
     const currentVersion = platformEnv.version;
@@ -2669,6 +2688,7 @@ class ServiceAppUpdate extends ServiceBase {
           // Publish the same release that superseded the old download. A second
           // request could see a different rollout or strategy.
           const replacement = await this.syncAppUpdateInfo(true, options, {
+            generation,
             release: {
               ...latest,
               updateStrategy: latest.updateStrategy ?? EUpdateStrategy.manual,
@@ -3031,12 +3051,16 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   @backgroundMethod()
-  public async installLocationFailed(error: IUpdateErrorDTO) {
+  public async installLocationFailed(
+    error: IUpdateErrorDTO,
+    expected?: IAppUpdateInfo,
+  ) {
     const safeError = normalizeUpdateErrorDTO(error, 'install');
     if (safeError.code !== EUpdateErrorCode.installLocation) return;
     await appUpdatePersistAtom.set((prev) =>
-      prev.status === EAppUpdateStatus.verifyPackage ||
-      prev.status === EAppUpdateStatus.ready
+      (!expected || matchesExpectedUpdateSnapshot(prev, expected)) &&
+      (prev.status === EAppUpdateStatus.verifyPackage ||
+        prev.status === EAppUpdateStatus.ready)
         ? {
             ...prev,
             status: EAppUpdateStatus.failed,
@@ -3095,15 +3119,17 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   @backgroundMethod()
-  public async readyToInstall(attemptId?: string) {
+  public async readyToInstall(attemptId?: string, expected?: IAppUpdateInfo) {
     return this.appShellTargetMutex.runExclusive(async () => {
       const appInfo = await appUpdatePersistAtom.get();
+      if (expected && !matchesExpectedUpdateSnapshot(appInfo, expected))
+        return 'Superseded' as const;
       // A desktop re-prepare of an already ready package has no transfer.
       if (
         attemptId !== undefined &&
         attemptId !== appInfo.currentUpdateAttemptId
       )
-        return false;
+        return 'Superseded' as const;
       const { status } = appInfo;
       return Machine.flow(
         'MayCommit',
@@ -3113,7 +3139,7 @@ class ServiceAppUpdate extends ServiceBase {
             defaultLogger.app.appUpdate.log(
               `readyToInstall: rejected, current status=${status}`,
             );
-            return false;
+            return 'Rejected' as const;
           },
           true: async () => {
             const latest = appInfo;
@@ -3137,6 +3163,7 @@ class ServiceAppUpdate extends ServiceBase {
                 return {
                   ...prev,
                   status: EAppUpdateStatus.notify,
+                  readyAt: undefined,
                   downloadedEvent: undefined,
                 };
               });
@@ -3167,98 +3194,132 @@ class ServiceAppUpdate extends ServiceBase {
                   },
                 );
               }
-              return false;
+              return 'Rejected' as const;
             }
             clearTimeout(downloadTimeoutId);
             clearTimeout(failedRecoveryTimerId);
             const traceId = generateUUID();
             const requestSeq = await this.nextRequestSeq();
             const publishReady = async () => {
-              await this.syncPendingInstallTaskWithReleaseInfo({
-                releaseInfo: {
-                  version: latest.latestVersion,
-                  jsBundleVersion: latest.jsBundleVersion,
-                  updateStrategy: latest.updateStrategy,
-                  jsBundle: latest.jsBundle,
-                  downloadUrl: latest.downloadUrl,
-                  storeUrl: latest.storeUrl,
-                  changeLog: latest.changeLog,
-                  fileSize: latest.fileSize,
-                  sha256: latest.sha256,
-                  sha512: latest.sha512,
-                  summary: latest.summary,
-                },
-                requestSeq,
-                traceId,
-                stage: 'ready_to_install',
-                appInfo: latest,
-              });
+              let written: IPendingInstallTask | undefined;
               let reachedReady = false;
-              await appUpdatePersistAtom.set((prev) => {
-                if (!matchesExpectedUpdateSnapshot(prev, latest)) return prev;
-                reachedReady = true;
-                const desktopShell =
-                  !!platformEnv.isDesktop &&
-                  getUpdateFileType(prev) === EUpdateFileType.appShell;
-                return {
-                  ...prev,
-                  status: EAppUpdateStatus.ready,
-                  readyAt: Machine.flow(
-                    'KeepReadyTime',
-                    {
-                      desktopShell,
-                      manual: prev.updateStrategy === EUpdateStrategy.manual,
-                      ready: status === EAppUpdateStatus.ready,
+              try {
+                const publication =
+                  await this.syncPendingInstallTaskWithReleaseInfo({
+                    releaseInfo: {
+                      version: latest.latestVersion,
+                      jsBundleVersion: latest.jsBundleVersion,
+                      updateStrategy: latest.updateStrategy,
+                      jsBundle: latest.jsBundle,
+                      downloadUrl: latest.downloadUrl,
+                      storeUrl: latest.storeUrl,
+                      changeLog: latest.changeLog,
+                      fileSize: latest.fileSize,
+                      sha256: latest.sha256,
+                      sha512: latest.sha512,
+                      summary: latest.summary,
                     },
-                    {
-                      true: () => prev.readyAt,
-                      false: () => prev.readyAt ?? Date.now(),
-                    },
-                  ),
-                  installSource: Machine.flow(
-                    'QuitSource',
-                    {
-                      desktopShell,
-                      forced: prev.updateStrategy === EUpdateStrategy.force,
-                    },
-                    {
-                      true: () => prev.installSource ?? ('quit' as const),
-                      false: () => prev.installSource,
-                    },
-                  ),
-                };
-              });
-              await Machine.flow(
-                'UndoPrepare',
-                {
-                  published: reachedReady,
-                  desktop: !!platformEnv.isDesktop,
-                  source: !!downloadedEvent?.downloadUrl,
-                },
-                {
-                  false: () => undefined,
-                  true: async () => {
-                    if (downloadedEvent?.downloadUrl)
-                      await AppUpdate.prepareQuitInstall?.(undefined, {
-                        latestVersion: latest.latestVersion,
-                        downloadUrl: downloadedEvent.downloadUrl,
-                      });
-                  },
-                },
-              );
-              if (reachedReady) {
-                this.reportOtaTelemetry({
-                  event: 'DOWNLOAD_SUCCESS',
-                  appInfo: latest,
-                });
-                if (status === EAppUpdateStatus.verifyPackage) {
-                  this.reportOtaTelemetry({
-                    event: 'VERIFY_SUCCESS',
+                    requestSeq,
+                    traceId,
+                    stage: 'ready_to_install',
                     appInfo: latest,
                   });
+                written = publication.written;
+                let accepted = false;
+                await Machine.flow(
+                  'QueueCommit',
+                  {
+                    result: publication.result,
+                    rollback: publication.rollback,
+                  },
+                  {
+                    Reject: () => undefined,
+                    Publish: () =>
+                      appUpdatePersistAtom.set((prev) => {
+                        if (
+                          publication.written &&
+                          !pendingTaskMatches(publication.written)
+                        )
+                          return prev;
+                        if (!matchesExpectedUpdateSnapshot(prev, latest))
+                          return prev;
+                        accepted = true;
+                        const desktopShell =
+                          !!platformEnv.isDesktop &&
+                          getUpdateFileType(prev) === EUpdateFileType.appShell;
+                        return {
+                          ...prev,
+                          status: EAppUpdateStatus.ready,
+                          readyAt: Machine.flow(
+                            'KeepReadyTime',
+                            {
+                              desktopShell,
+                              manual:
+                                prev.updateStrategy === EUpdateStrategy.manual,
+                              ready: status === EAppUpdateStatus.ready,
+                            },
+                            {
+                              true: () => prev.readyAt,
+                              false: () => prev.readyAt ?? Date.now(),
+                            },
+                          ),
+                          installSource: Machine.flow(
+                            'QuitSource',
+                            {
+                              desktopShell,
+                              forced:
+                                prev.updateStrategy === EUpdateStrategy.force,
+                            },
+                            {
+                              true: () =>
+                                prev.installSource ?? ('quit' as const),
+                              false: () => prev.installSource,
+                            },
+                          ),
+                        };
+                      }),
+                  },
+                );
+                reachedReady = accepted;
+                if (!reachedReady)
+                  return publication.result === 'Rejected'
+                    ? ('Rejected' as const)
+                    : ('Superseded' as const);
+              } finally {
+                try {
+                  if (!reachedReady && written) replacePendingTask(written);
+                } finally {
+                  await Machine.flow(
+                    'UndoPrepare',
+                    {
+                      published: reachedReady,
+                      desktop: !!platformEnv.isDesktop,
+                      source: !!downloadedEvent?.downloadUrl,
+                    },
+                    {
+                      false: () => undefined,
+                      true: async () => {
+                        if (downloadedEvent?.downloadUrl)
+                          await AppUpdate.prepareQuitInstall?.(undefined, {
+                            latestVersion: latest.latestVersion,
+                            downloadUrl: downloadedEvent.downloadUrl,
+                          });
+                      },
+                    },
+                  );
                 }
               }
-              return reachedReady;
+              this.reportOtaTelemetry({
+                event: 'DOWNLOAD_SUCCESS',
+                appInfo: latest,
+              });
+              if (status === EAppUpdateStatus.verifyPackage) {
+                this.reportOtaTelemetry({
+                  event: 'VERIFY_SUCCESS',
+                  appInfo: latest,
+                });
+              }
+              return 'Published' as const;
             };
             return Machine.flow(
               'Prepare',
@@ -3271,7 +3332,7 @@ class ServiceAppUpdate extends ServiceBase {
               },
               {
                 Mac: async () => {
-                  const targetKey = this.getTargetKey({
+                  const targetKey = getTargetKey({
                     targetAppVersion: latest.latestVersion || '',
                     targetBundleVersion: String(
                       platformEnv.bundleVersion || '',
@@ -3302,7 +3363,7 @@ class ServiceAppUpdate extends ServiceBase {
                               }
                             : prev,
                         );
-                        return false;
+                        return 'Rejected' as const;
                       },
                       true: async () => {
                         if (!AppUpdate.prepareMacInstall) {
@@ -3372,26 +3433,39 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   @backgroundMethod()
-  public async reset() {
+  public async reset(expected?: IAppUpdateInfo) {
     await this.appShellTargetMutex.runExclusive(async () => {
+      if (
+        expected &&
+        !matchesExpectedUpdateSnapshot(
+          await appUpdatePersistAtom.get(),
+          expected,
+        )
+      )
+        return;
       await this.resetUnlocked();
     });
   }
 
   @backgroundMethod()
-  public async resetToManualInstall() {
-    await appUpdatePersistAtom.set((prev) => ({
-      ...prev,
-      errorText: undefined,
-      updateError: undefined,
-      status: EAppUpdateStatus.manualInstall,
-    }));
+  public async resetToManualInstall(expected?: IAppUpdateInfo) {
+    await appUpdatePersistAtom.set((prev) =>
+      expected && !matchesExpectedUpdateSnapshot(prev, expected)
+        ? prev
+        : {
+            ...prev,
+            errorText: undefined,
+            updateError: undefined,
+            status: EAppUpdateStatus.manualInstall,
+          },
+    );
   }
 
   @backgroundMethod()
-  public async resetToInComplete(intent?: string) {
+  public async resetToInComplete(intent?: string, expected?: IAppUpdateInfo) {
     await appUpdatePersistAtom.set((prev) =>
-      intent !== undefined && updateIntent(prev) !== intent
+      (expected && !matchesExpectedUpdateSnapshot(prev, expected)) ||
+      (intent !== undefined && updateIntent(prev) !== intent)
         ? prev
         : {
             ...prev,
@@ -3576,6 +3650,7 @@ class ServiceAppUpdate extends ServiceBase {
       allowInFlightDiffMetadataRefresh?: boolean;
     },
     revalidation?: {
+      generation: number;
       release: IResponseAppUpdateInfo;
       matchesTarget: (info: IAppUpdateInfo) => boolean;
     },
@@ -3653,11 +3728,9 @@ class ServiceAppUpdate extends ServiceBase {
         });
         return latest;
       };
-      const fetch = async () => {
-        defaultLogger.app.appUpdate.isNeedSyncAppUpdateInfo(true);
-        const releaseInfo =
-          revalidation?.release ??
-          (await this.getAppLatestInfo(forceUpdate, options));
+      const commit = async (
+        releaseInfo: IResponseAppUpdateInfo | undefined,
+      ) => {
         defaultLogger.app.appUpdate.fetchConfig(releaseInfo);
         defaultLogger.app.appUpdate.appUpdateFetchResult(
           {
@@ -3799,7 +3872,7 @@ class ServiceAppUpdate extends ServiceBase {
               : effectiveJsBundleVersion;
             const targetKey =
               releaseInfo.version && (shell || (bundle && version))
-                ? this.getTargetKey({
+                ? getTargetKey({
                     targetAppVersion: releaseInfo.version,
                     targetBundleVersion: version ?? '',
                   })
@@ -4286,13 +4359,33 @@ class ServiceAppUpdate extends ServiceBase {
           { Schedule: schedule, Review: review, Missing: missing },
         );
       };
+      const fetch = async () => {
+        defaultLogger.app.appUpdate.isNeedSyncAppUpdateInfo(true);
+        const generation =
+          revalidation?.generation ?? (await this.claimRelease());
+        const releaseInfo =
+          revalidation?.release ??
+          (await this.getAppLatestInfo(forceUpdate, options));
+        return this.releaseCommitMutex.runExclusive(() =>
+          Machine.flow(
+            'ReleaseOwner',
+            { current: generation === this.releaseGeneration },
+            {
+              Discard: () => appUpdatePersistAtom.get(),
+              Commit: () => commit(releaseInfo),
+            },
+          ),
+        );
+      };
       return Machine.flow(
         'SyncRequest',
         { due, revalidate: !!revalidation },
         { Skip: skip, Fetch: fetch },
       );
     };
-    const task = await getPendingInstallTask();
+    const task = await this.releaseCommitMutex.runExclusive(() =>
+      getPendingInstallTask(),
+    );
     return Machine.flow(
       'RefreshOwner',
       {
@@ -4301,7 +4394,6 @@ class ServiceAppUpdate extends ServiceBase {
           task?.status === EPendingInstallTaskStatus.appliedWaitingVerify,
       },
       {
-        Wait: wait,
         Refresh: () => fetchRelease(task ?? undefined),
         InspectActivation: async () => {
           if (!task) return wait();

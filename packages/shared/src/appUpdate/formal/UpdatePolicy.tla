@@ -101,10 +101,10 @@ Delivery == {
   Preflight("Artifact", "ReadArtifact", [
     FullOnly |-> Download, DiffEligible |-> Delta]),
   TransferRow("Downloading", {"DownloadFull","InspectFull"}, "RetryDownload", [
-    FullDownloaded |-> <<"SignatureFile","FetchFullSignature">>, Missing |-> Reconcile, Superseded |-> Stop]),
+    FullDownloaded |-> <<"SignatureFile","FetchFullSignature">>, Superseded |-> Stop]),
   TransferRow("Downloading", {"DownloadDiff","InspectDownload"}, "RetryDownload", [
     FullDownloaded |-> <<"SignatureFile","FetchFullSignature">>, DiffDownloaded |-> Fetch,
-    Missing |-> Reconcile, Superseded |-> Stop]),
+    Superseded |-> Stop]),
   TransferRow("SignatureFile", {"FetchFullSignature"}, "RetryFetch", [
     FullFetched |-> <<"SignatureCheck","VerifyFullSignature">>, Missing |-> Reconcile, Superseded |-> Stop]),
   TransferRow("SignatureFile", {"FetchSignature"}, "RetryFetch", [
@@ -363,6 +363,22 @@ ReleasePath(f) ==
   IN IF f.mode = "Unknown" /\ source # "BundleOlder" THEN "None"
      ELSE IF mode = "ReadPreference" THEN Decide("Preference", IF f.enabled THEN "Enabled" ELSE "AutoOff")[2] ELSE mode
 MachineRules == [
+  ForegroundHost |-> [f \in [web:BOOLEAN] |-> ~f.web],
+  LaunchEvents |-> [f \in [ready:BOOLEAN] |-> IF f.ready THEN "Wait" ELSE "Launch"],
+  DesktopCheck |-> [f \in [done:BOOLEAN,shell:BOOLEAN] |-> IF f.done \/ f.shell THEN "Skip" ELSE "ReadBuild"],
+  DesktopRecovery |-> [f \in [known:BOOLEAN,advanced:BOOLEAN] |-> IF f.known /\ ~f.advanced THEN "Manual" ELSE "Skip"],
+  QueueCommit |-> [f \in [result:{"Stored","Rejected","Skipped"},rollback:BOOLEAN] |->
+    IF f.result = "Skipped" THEN "Publish"
+    ELSE IF Decide(IF f.rollback THEN "Cold" ELSE "Queue",f.result)[1] = "Stopped"
+         THEN "Reject" ELSE "Publish"],
+  Prepared |-> [f \in [result:{"Published","Rejected","Superseded"}] |->
+    IF Decide("Prepare",f.result)[1] = "Ready" THEN "Publish" ELSE "Stop"],
+  ReleaseOwner |-> [f \in [current:BOOLEAN] |-> IF f.current THEN "Commit" ELSE "Discard"],
+  InstallOwner |-> [f \in [same:BOOLEAN,ready:BOOLEAN,manual:BOOLEAN,manualPage:BOOLEAN] |->
+    f.same /\ IF f.manualPage THEN f.manual ELSE f.ready \/ f.manual],
+  ResumeClaim |-> [f \in [claimed:BOOLEAN,cancelled:BOOLEAN] |->
+    IF f.claimed /\ ~f.cancelled THEN "Execute" ELSE "Skip"],
+  HandoffTarget |-> [f \in [conflict:BOOLEAN,active:BOOLEAN] |-> f.conflict /\ f.active],
   ReleaseAdmission |-> [f \in [update:BOOLEAN,blocked:BOOLEAN,revalidate:BOOLEAN] |->
     IF f.update /\ ~f.blocked THEN "Update" ELSE IF f.revalidate THEN "Withdraw" ELSE "Keep"],
   FailureTimer |-> [f \in [retryable:BOOLEAN] |-> IF f.retryable THEN "Arm" ELSE "Stop"],
@@ -391,8 +407,8 @@ MachineRules == [
     IF f.installed THEN "Complete" ELSE IF f.expected THEN "Discard" ELSE "Recover"],
   LegacyQueue |-> [f \in [desktop:BOOLEAN,manual:BOOLEAN,shell:BOOLEAN,store:BOOLEAN,ready:BOOLEAN,validWindow:BOOLEAN] |->
     f.desktop /\ f.manual /\ f.shell /\ ~f.store /\ f.ready /\ f.validWindow],
-  TaskLoss |-> [f \in [bundle:BOOLEAN,invalidated:BOOLEAN,duplicate:BOOLEAN] |->
-    IF (~f.bundle /\ ~f.invalidated) \/ f.duplicate THEN "Skip" ELSE "Charge"],
+  TaskLoss |-> [f \in [bundle:BOOLEAN,invalidated:BOOLEAN,duplicate:BOOLEAN,conflict:BOOLEAN] |->
+    IF f.conflict \/ (~f.bundle /\ ~f.invalidated) \/ f.duplicate THEN "Skip" ELSE "Charge"],
   CorruptRetry |-> [f \in [same:BOOLEAN,ready:BOOLEAN,auto:BOOLEAN] |-> f.same /\ f.ready /\ f.auto],
   AutoConsent |-> [f \in [enabled:BOOLEAN,allowed:BOOLEAN] |-> IF f.enabled /\ f.allowed THEN "Start" ELSE "Ignore"],
   StartRelease |-> [f \in [update:BOOLEAN,ready:BOOLEAN,prompted:BOOLEAN] |->
@@ -420,21 +436,21 @@ MachineRules == [
   MissingBundle |-> [f \in [older:BOOLEAN,alreadyBuiltin:BOOLEAN] |->
     LET next == Decide("Missing",IF ~f.older THEN "OtherTarget" ELSE IF f.alreadyBuiltin THEN "AlreadyBuiltin" ELSE "OlderCustom")[1]
     IN CASE next = "Confirm" -> "restore" [] next = "Stopped" -> "clear" [] OTHER -> "recover"],
-  CanHandOff |-> [f \in [expired:BOOLEAN,quarantined:BOOLEAN] |->
-    Decide("Gate",IF f.expired THEN "Expired" ELSE IF f.quarantined THEN "BootFailed" ELSE "Allowed")[2] = "RevalidateAndApply"],
+  CanHandOff |-> [f \in [expired:BOOLEAN,quarantined:BOOLEAN,conflict:BOOLEAN] |->
+    ~f.conflict /\ Decide("Gate",IF f.expired THEN "Expired" ELSE IF f.quarantined THEN "BootFailed" ELSE "Allowed")[2] = "RevalidateAndApply"],
 
   Intent |-> [f \in [same:BOOLEAN,current:BOOLEAN,manual:BOOLEAN] |->
     IF ~f.same \/ ~f.current THEN "Discard" ELSE IF f.manual THEN "Accept" ELSE "AutoEnabled"],
   IncompleteDialog |-> [f \in [same:BOOLEAN,status:Wire,locked:BOOLEAN] |-> f.same /\ f.status \in {"updateIncomplete","verifyPackageFailed"} /\ ~f.locked],
   CompletionCommit |-> [f \in [same:BOOLEAN,installed:BOOLEAN,locked:BOOLEAN,defer:BOOLEAN] |->
-    IF ~f.same \/ ~f.installed THEN "Superseded" ELSE IF f.locked \/ f.defer THEN "Wait" ELSE "Commit"],
+    IF ~f.same \/ ~f.installed THEN "Superseded" ELSE IF f.defer THEN "Wait" ELSE IF f.locked THEN "Unlock" ELSE "Commit"],
   RevisionWrite |-> [f \in [same:BOOLEAN,busy:BOOLEAN,owner:BOOLEAN] |->
     IF ~f.same THEN "Stale" ELSE IF f.busy /\ ~f.owner THEN "InProgress" ELSE "Commit"],
   RestartCheckpoint |-> [f \in [retry:BOOLEAN,builtin:BOOLEAN] |->
     IF ~f.retry THEN "Apply" ELSE IF f.builtin THEN "Complete" ELSE "RestartOnly"],
   RestartGate |-> [f \in [desktop:BOOLEAN,forced:BOOLEAN,source:{"Install","Startup","Capsule"}] |->
     IF f.desktop /\ (~f.forced \/ f.source = "Capsule") THEN "Probe" ELSE "Allow"],
-  BundleAdmission |-> [f \in [eligible:BOOLEAN] |-> IF f.eligible THEN "Install" ELSE "Reject"],
+  BundleAdmission |-> [f \in [eligible:BOOLEAN,owner:BOOLEAN] |-> IF f.eligible /\ f.owner THEN "Install" ELSE "Reject"],
   Activated |-> [f \in [done:BOOLEAN,app:BOOLEAN,bundle:BOOLEAN,rollback:BOOLEAN,equal:BOOLEAN,newer:BOOLEAN] |->
     ~f.done /\ f.app /\ (~f.bundle \/ f.equal \/ (~f.rollback /\ f.newer))],
   ClaimTarget |-> [f \in [eligible:BOOLEAN,matching:BOOLEAN] |-> f.eligible /\ f.matching],
@@ -443,8 +459,8 @@ MachineRules == [
     ELSE IF f.refreshed THEN "Renewed" ELSE "Expired"],
   LinkUpdate |-> [f \in [url:BOOLEAN,same:BOOLEAN,owner:BOOLEAN] |->
     IF ~f.owner THEN "Superseded" ELSE IF ~f.url \/ f.same THEN "Expired" ELSE "Renewed"],
-  TaskScope |-> [f \in [inspect:BOOLEAN,same:BOOLEAN,applied:BOOLEAN] |->
-    IF ~f.inspect THEN "Startup" ELSE IF f.same /\ f.applied THEN "Inspect" ELSE "Discard"],
+  TaskScope |-> [f \in [inspect:BOOLEAN,same:BOOLEAN,applied:BOOLEAN,running:BOOLEAN] |->
+    IF ~f.inspect THEN "Startup" ELSE IF f.same /\ (f.applied \/ f.running) THEN "Inspect" ELSE "Discard"],
   Activation |-> [f \in [same:BOOLEAN,applied:BOOLEAN,running:BOOLEAN] |->
     IF f.running \/ f.applied \/ ~f.same THEN "Wait" ELSE "Refresh"],
   ReleaseView |-> [f \in [host:BOOLEAN,effect:{"ShowOffer","ShowStore","ShowForced","ShowForcedStore","ReadArtifact","ShowOptIn","None"}] |->
@@ -529,7 +545,7 @@ MachineRules == [
     f.desktop /\ f.shell /\ ~f.forced /\ f.version /\ f.url],
   CheckSetting |-> [f \in [desktop:BOOLEAN,enabled:BOOLEAN,previous:BOOLEAN] |-> f.desktop /\ f.enabled /\ ~f.previous],
   RefreshOwner |-> [f \in [running:BOOLEAN,applied:BOOLEAN] |->
-    IF f.applied THEN Decide("Confirm","Refresh")[2] ELSE IF f.running THEN "Wait" ELSE "Refresh"],
+    IF f.applied \/ f.running THEN Decide("Confirm","Refresh")[2] ELSE "Refresh"],
   CompletionGate |-> [f \in [defer:BOOLEAN,locked:BOOLEAN] |-> IF f.defer THEN "Defer" ELSE IF f.locked THEN "Locked" ELSE "Finalize"],
 
   CompareRelease |-> [f \in [app:{"InvalidLocal","InvalidRemote","Older","Newer","Equal"},
@@ -745,61 +761,70 @@ MachineRules == [
   ShowError |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN] |-> ~f.silent /\ ~f.seamless],
   Visible |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN,ready:BOOLEAN] |-> ~f.seamless /\ (~f.silent \/ f.ready)]
 ]
-ASSUME \A s \in Wire : MayCommit(s,"ready") => s \in {"verifyPackage","ready"}
-ASSUME \A f \in DOMAIN MachineRules.Receipt :
-  MachineRules.Receipt[f] \in DOMAIN ReceiptStages => f.valid /\ ~f.unsafe
-ASSUME \A f \in DOMAIN MachineRules.Control : f.ignored /\ f.boot => MachineRules.Control[f] # "Allow"
-ASSUME \A f \in DOMAIN MachineRules.AdmitCheck :
-  f.resume /\ MachineRules.AdmitCheck[f] => f.status \in {f.step, f.step \o "Failed"}
-
-ASSUME \A f \in DOMAIN MachineRules.ArchiveResult :
-  MachineRules.ArchiveResult[f] = "DiffDownloaded" => f.bundle /\ f.allowed /\ f.diff
-ASSUME \A f \in DOMAIN MachineRules.DirectUpdate :
-  MachineRules.DirectUpdate[f] = "Restart" => f.bundle /\ f.status = "ready"
-ASSUME \A f \in DOMAIN MachineRules.ColdReady :
-  MachineRules.ColdReady[f] = "InstallBundle" => f.receipt /\ f.seamless /\ ~f.prompted
-ASSUME \A f \in DOMAIN MachineRules.CompareRelease :
-  MachineRules.ReleaseKind[[reason |-> MachineRules.CompareRelease[f]]] \in Rollbacks =>
-    f.app = "Equal" /\ f.rollback /\ (f.bundle = "Older" \/ (f.bundle = "Absent" /\ f.custom))
-
-ASSUME \A f \in DOMAIN MachineRules.TaskWrite :
-  f.phase \in BusyPhase => MachineRules.TaskWrite[f] \notin {"Replace","Retain"}
-ASSUME \A f \in DOMAIN MachineRules.Reenter :
-  MachineRules.Reenter[f] = "Eligible" => f.target /\ ~(f.shell /\ f.store) /\ (f.manual \/ f.notified)
-ASSUME \A f \in DOMAIN MachineRules.Foreground :
-  MachineRules.Foreground[f] = "Recover" => RecoveryChoice([status |-> f.status, timer |-> FALSE, retryable |-> f.retryable, exhausted |-> FALSE]) = "ReadControl"
-ASSUME \A f \in DOMAIN MachineRules.TransferEntry :
-  MachineRules.TransferEntry[f] \in {"ResumeFetch","ResumeVerify","ResumePackage"} => f.valid /\ ~f.unsafe
-ASSUME \A f \in DOMAIN MachineRules.Discovery :
-  MachineRules.Discovery[f] = "Schedule" => f.custom /\ f.empty
-ASSUME \A f \in DOMAIN MachineRules.RestartGate :
-  f.desktop /\ f.source = "Capsule" => MachineRules.RestartGate[f] = "Probe"
-ASSUME \A f \in DOMAIN MachineRules.RetainTask :
-  f.same /\ ~f.empty /\ ~f.rollback /\ f.consent => MachineRules.RetainTask[f] = "Retire"
-ASSUME \A f \in DOMAIN MachineRules.CompletionCommit :
-  MachineRules.CompletionCommit[f] = "Commit" => f.same /\ f.installed /\ ~f.locked /\ ~f.defer
-ASSUME \A f \in DOMAIN MachineRules.Activated :
-  f.bundle /\ f.rollback /\ ~f.equal => ~MachineRules.Activated[f]
-ASSUME \A f \in DOMAIN MachineRules.RevisionWrite :
-  MachineRules.RevisionWrite[f] = "Commit" => f.same /\ (~f.busy \/ f.owner)
-ASSUME \A f \in DOMAIN MachineRules.AutoStart :
-  MachineRules.AutoStart[f] # "Ignore" => f.same /\ f.notify /\ ~f.store /\ (f.auto \/ f.rollback)
-ASSUME \A f \in DOMAIN MachineRules.CompletionCommit :
-  MachineRules.CompletionCommit[f] = "Commit" => f.same /\ f.installed /\ ~f.defer /\ ~f.locked
-ASSUME \A f \in DOMAIN MachineRules.RestartCheckpoint :
-  f.retry => MachineRules.RestartCheckpoint[f] # "Apply"
-ASSUME \A f \in DOMAIN MachineRules.InstallRequest :
-  MachineRules.InstallRequest[f] = "RestartOnly" => f.same /\ f.failed /\ f.pending /\ Decide("Restart","InstallNow")[2] = "RestartOnly"
-ASSUME \A f \in DOMAIN MachineRules.TaskClock :
-  (f.expired => MachineRules.TaskClock[f] = "Expired") /\
-  (MachineRules.TaskClock[f] = "Check" => f.phase = "pending" /\ ~f.expired)
-ASSUME \A f \in DOMAIN MachineRules.RefreshOwner :
-  f.applied => MachineRules.RefreshOwner[f] = "InspectActivation" /\ Decide("Confirm","Refresh")[2] = "InspectActivation"
-ASSUME \A f \in DOMAIN MachineRules.CompletionGate :
-  f.locked => MachineRules.CompletionGate[f] # "Finalize"
+\* The CLI instantiates the policy. Make every check reachable from
+\* ValidDecision even when the model checker skips imported assumptions.
+PolicyChecks ==
+  /\ (\A s \in Wire : MayCommit(s,"ready") => s \in {"verifyPackage","ready"})
+  /\ (\A f \in DOMAIN MachineRules.Receipt :
+        MachineRules.Receipt[f] \in DOMAIN ReceiptStages => f.valid /\ ~f.unsafe)
+  /\ (\A f \in DOMAIN MachineRules.Control : f.ignored /\ f.boot => MachineRules.Control[f] # "Allow")
+  /\ (\A f \in DOMAIN MachineRules.AdmitCheck :
+        f.resume /\ MachineRules.AdmitCheck[f] => f.status \in {f.step, f.step \o "Failed"})
+  /\ (\A f \in DOMAIN MachineRules.ArchiveResult :
+        MachineRules.ArchiveResult[f] = "DiffDownloaded" => f.bundle /\ f.allowed /\ f.diff)
+  /\ (\A f \in DOMAIN MachineRules.DirectUpdate :
+        MachineRules.DirectUpdate[f] = "Restart" => f.bundle /\ f.status = "ready")
+  /\ (\A f \in DOMAIN MachineRules.ColdReady :
+        MachineRules.ColdReady[f] = "InstallBundle" => f.receipt /\ f.seamless /\ ~f.prompted)
+  /\ (\A f \in DOMAIN MachineRules.CompareRelease :
+        MachineRules.ReleaseKind[[reason |-> MachineRules.CompareRelease[f]]] \in Rollbacks =>
+          f.app = "Equal" /\ f.rollback /\ (f.bundle = "Older" \/ (f.bundle = "Absent" /\ f.custom)))
+  /\ (\A f \in DOMAIN MachineRules.TaskWrite :
+        f.phase \in BusyPhase => MachineRules.TaskWrite[f] \notin {"Replace","Retain"})
+  /\ (\A f \in DOMAIN MachineRules.Reenter :
+        MachineRules.Reenter[f] = "Eligible" => f.target /\ ~(f.shell /\ f.store) /\ (f.manual \/ f.notified))
+  /\ (\A f \in DOMAIN MachineRules.Foreground :
+        MachineRules.Foreground[f] = "Recover" => RecoveryChoice([status |-> f.status, timer |-> FALSE, retryable |-> f.retryable, exhausted |-> FALSE]) = "ReadControl")
+  /\ (\A f \in DOMAIN MachineRules.TransferEntry :
+        MachineRules.TransferEntry[f] \in {"ResumeFetch","ResumeVerify","ResumePackage"} => f.valid /\ ~f.unsafe)
+  /\ (\A f \in DOMAIN MachineRules.Discovery :
+        MachineRules.Discovery[f] = "Schedule" => f.custom /\ f.empty)
+  /\ (\A f \in DOMAIN MachineRules.RestartGate :
+        f.desktop /\ f.source = "Capsule" => MachineRules.RestartGate[f] = "Probe")
+  /\ (\A f \in DOMAIN MachineRules.RetainTask :
+        f.same /\ ~f.empty /\ ~f.rollback /\ f.consent => MachineRules.RetainTask[f] = "Retire")
+  /\ (\A f \in DOMAIN MachineRules.CompletionCommit :
+        MachineRules.CompletionCommit[f] = "Commit" => f.same /\ f.installed /\ ~f.locked /\ ~f.defer)
+  /\ (\A f \in DOMAIN MachineRules.Activated :
+        f.bundle /\ f.rollback /\ ~f.equal => ~MachineRules.Activated[f])
+  /\ (\A f \in DOMAIN MachineRules.RevisionWrite :
+        MachineRules.RevisionWrite[f] = "Commit" => f.same /\ (~f.busy \/ f.owner))
+  /\ (\A f \in DOMAIN MachineRules.AutoStart :
+        MachineRules.AutoStart[f] # "Ignore" => f.same /\ f.notify /\ ~f.store /\ (f.auto \/ f.rollback))
+  /\ (\A f \in DOMAIN MachineRules.CompletionCommit :
+        MachineRules.CompletionCommit[f] = "Commit" => f.same /\ f.installed /\ ~f.defer /\ ~f.locked)
+  /\ (\A f \in DOMAIN MachineRules.RestartCheckpoint :
+        f.retry => MachineRules.RestartCheckpoint[f] # "Apply")
+  /\ (\A f \in DOMAIN MachineRules.InstallRequest :
+        MachineRules.InstallRequest[f] = "RestartOnly" => f.same /\ f.failed /\ f.pending /\ Decide("Restart","InstallNow")[2] = "RestartOnly")
+  /\ (\A b \in CommandBoundaries : b[3] = "separate" =>
+        /\ b[4] = (IF b[2] = "PackageLost" THEN "Recovery" ELSE Start)
+        /\ b[5] = (IF b[2] = "Accept" THEN "Transfer" ELSE b[2]))
+  /\ (\A f \in DOMAIN MachineRules.QueueCommit :
+        (MachineRules.QueueCommit[f] = "Publish") = (f.result # "Rejected"))
+  /\ (\A f \in DOMAIN MachineRules.TaskLoss :
+        f.conflict => MachineRules.TaskLoss[f] = "Skip")
+  /\ (\A f \in DOMAIN MachineRules.TaskClock :
+        (f.expired => MachineRules.TaskClock[f] = "Expired") /\
+        (MachineRules.TaskClock[f] = "Check" => f.phase = "pending" /\ ~f.expired))
+  /\ (\A f \in DOMAIN MachineRules.RefreshOwner :
+        (f.running \/ f.applied) => MachineRules.RefreshOwner[f] = "InspectActivation" /\ Decide("Confirm","Refresh")[2] = "InspectActivation")
+  /\ (\A f \in DOMAIN MachineRules.CompletionGate :
+        f.locked => MachineRules.CompletionGate[f] # "Finalize")
 
 Terminal(s) == s \in {"Completed","Stopped","TransportDone"}
 ValidDecision(s,e,r) ==
+  /\ (s = Start /\ e = "Transfer" => Assert(PolicyChecks, "Invalid policy or command entry"))
   /\ (s = "Prepare" /\ e = "Transient" => r = <<"RetryPackage","RecordFailure">>)
   /\ (s = "Refreshing" /\ e = "Superseded" => r = Stop)
   /\ (r[2] = "KeepRetry" => e \in DOMAIN ReceiptStages)

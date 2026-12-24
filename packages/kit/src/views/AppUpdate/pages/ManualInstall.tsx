@@ -1,14 +1,17 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { Image, Page, SizableText, YStack } from '@onekeyhq/components';
 import { useDownloadPackage } from '@onekeyhq/kit/src/components/AppUpdate';
+import { useAppUpdatePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 export default function ManualInstall() {
   const intl = useIntl();
+  const [update] = useAppUpdatePersistAtom();
+  const [captured] = useState(() => update);
 
   const { manualInstallPackage } = useDownloadPackage();
 
@@ -71,7 +74,7 @@ export default function ManualInstall() {
         onConfirmText={intl.formatMessage({
           id: ETranslations.update_manual_update,
         })}
-        onConfirm={manualInstallPackage}
+        onConfirm={() => manualInstallPackage(captured)}
       />
     </Page>
   );

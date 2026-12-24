@@ -208,6 +208,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     app: {
       appUpdate: {
+        pendingTaskLockState: jest.fn(),
         isNeedSyncAppUpdateInfo: jest.fn(),
         fetchConfig: jest.fn(),
         endInstallPackage: jest.fn(),
@@ -636,6 +637,7 @@ describe('ServiceAppUpdate state transitions', () => {
         .mockImplementationOnce(async () => {
           started();
           await schedulingHeld;
+          return { result: 'Skipped' as const, rollback: false };
         });
 
       const ready = service.readyToInstall();
@@ -1621,6 +1623,42 @@ describe('ServiceAppUpdate state transitions', () => {
       },
     );
 
+    test('a rejected queue write revokes the staged quit installer', async () => {
+      const {
+        AppUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      platform.isDesktop = true;
+      const receipt = {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/release.exe',
+      };
+      resetAtom({
+        ...receipt,
+        status: EAppUpdateStatus.verifyPackage,
+        downloadedEvent: receipt,
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      jest
+        .spyOn(
+          service.backgroundApi.servicePendingInstallTask,
+          'syncPendingInstallTaskWithReleaseInfo',
+        )
+        .mockRejectedValueOnce(new Error('queue unavailable'));
+      try {
+        await expect(service.readyToInstall()).rejects.toThrow(
+          'queue unavailable',
+        );
+        expect(atomValue.status).toBe(EAppUpdateStatus.verifyPackage);
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenLastCalledWith(
+          undefined,
+          receipt,
+        );
+      } finally {
+        platform.isDesktop = false;
+      }
+    });
+
     test('superseding a ready package revokes its actual prepared quit target', async () => {
       const {
         AppUpdate,
@@ -2250,9 +2288,9 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(await service.downloadASC(false, 'second')).toBe(true);
       expect(await service.verifyASC(false, 'second')).toBe(true);
       expect(await service.verifyPackage(false, 'second')).toBe(true);
-      expect(await service.readyToInstall('first')).toBe(false);
+      expect(await service.readyToInstall('first')).toBe('Superseded');
       expect(atomValue.status).toBe(EAppUpdateStatus.verifyPackage);
-      expect(await service.readyToInstall('second')).toBe(true);
+      expect(await service.readyToInstall('second')).toBe('Published');
     });
 
     test('a rejected download leaves the current attempt intact', async () => {
@@ -7101,6 +7139,44 @@ describe('update self-healing and startup self-check', () => {
     });
   });
 
+  test('an older desktop withdrawal cannot override a newer confirmation', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    const release = {
+      version: '2.0.0',
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      updateStrategy: EUpdateStrategy.manual,
+      sha512: `${'A'.repeat(86)}==`,
+    };
+    resetAtom({
+      ...release,
+      latestVersion: release.version,
+      status: EAppUpdateStatus.notify,
+    });
+    const started = Promise.withResolvers<void>();
+    const old = Promise.withResolvers<{
+      version: string;
+      updateStrategy: EUpdateStrategy;
+    }>();
+    jest
+      .spyOn(service, 'fetchConfig')
+      .mockImplementationOnce(async () => {
+        started.resolve();
+        return old.promise;
+      })
+      .mockResolvedValueOnce(release);
+    const read = () =>
+      service.verifyDesktopAppShellBeforeDownload({
+        latestVersion: release.version,
+        isManualCheck: true,
+      });
+    const first = read();
+    await started.promise;
+    expect((await read()).allowed).toBe(true);
+    old.resolve({ version: '1.0.0', updateStrategy: EUpdateStrategy.manual });
+    expect((await first).allowed).toBe(false);
+    expect(atomValue.latestVersion).toBe(release.version);
+    expect(atomValue.downloadUrl).toBe(release.downloadUrl);
+  });
   test('verifyDesktopAppShellBeforeDownload clears stale target and force strategy when recalled and refreshes metadata when eligible', async () => {
     Object.assign(platformEnv, { isDesktop: true });
     resetAtom({

@@ -224,6 +224,9 @@ describe('App-owned update policy', () => {
       downloadedEvent: receipt,
     };
     expect(retryEvidence(info)).toBe(PolicyEvent.RetrySignature);
+    expect(retryEvidence({ ...info, sha512: 'desktop-digest' })).toBe(
+      PolicyEvent.RetrySignature,
+    );
     for (const change of [
       { bundleVersion: undefined },
       { downloadUrl: ' ' },

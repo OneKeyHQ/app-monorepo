@@ -1309,6 +1309,61 @@ describe('servicePendingInstallTask', () => {
     expect(pendingTaskValue).toBeUndefined();
   });
 
+  test('refresh checks a running task again after the interruption window', async () => {
+    const service = createService();
+    const task = makeSwitchTask({
+      status: 'running',
+      runningStartedAt: Date.now(),
+    });
+    pendingTaskValue = task;
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toEqual(task);
+    const older = { ...task, runningStartedAt: Date.now() - 10 * 60_000 };
+    pendingTaskValue = older;
+    await service.inspectActivation(older);
+    expect(pendingTaskValue).toMatchObject({
+      status: 'pending',
+      retryCount: 1,
+    });
+  });
+
+  test('running task retry exhaustion cannot freeze a replacement', async () => {
+    const service = createService();
+    const task = makeSwitchTask({
+      status: 'running',
+      runningStartedAt: Date.now() - 10 * 60_000,
+      retryCount: 2,
+    });
+    pendingTaskValue = task;
+    setState({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '3',
+      status: EAppUpdateStatus.downloadPackage,
+    });
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toBeUndefined();
+    expect(appUpdateState.freezeUntil).toBeUndefined();
+    expect(appUpdateState.jsBundleVersion).toBe('3');
+  });
+
+  test('a reentrant pending task call leaves only its owner heartbeat', async () => {
+    const service = createService();
+    const start = jest.spyOn(globalThis, 'setInterval');
+    const stop = jest.spyOn(globalThis, 'clearInterval');
+    try {
+      await Promise.all([
+        service.processPendingInstallTask(),
+        service.processPendingInstallTask(),
+      ]);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledWith(expect.any(Function), 5000);
+      expect(stop).toHaveBeenCalledWith(start.mock.results[0].value);
+    } finally {
+      start.mockRestore();
+      stop.mockRestore();
+    }
+  });
+
   test('stale running task is recovered to pending with retry', async () => {
     const service = createService();
     pendingTaskValue = makeSwitchTask({
@@ -2314,6 +2369,9 @@ describe('servicePendingInstallTask', () => {
     expect(autoUpdate.BundleUpdate.clearDownload).not.toHaveBeenCalled();
     expect(appUpdateState.jsBundleVersion).toBe('3');
     expect(appUpdateState.status).toBe(EAppUpdateStatus.downloadPackage);
+
+    expect(appUpdateState.fullFlowRetryByTarget?.['1.0.0:2']).toBeUndefined();
+    expect(appUpdateState.freezeUntil).toBeUndefined();
 
     // Case B: integrityFailed on stale v2 while v3 is ready
     autoUpdate.BundleUpdate.isBundleExists.mockResolvedValueOnce(true);

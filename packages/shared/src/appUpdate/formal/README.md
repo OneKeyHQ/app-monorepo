@@ -45,7 +45,16 @@ results still determine whether anything may be committed.
 
 ### Command coverage
 
-The policy script runs `verify --strict-commands`. TLC checks each reachable
+The policy script runs `verify --strict-commands` and the App integration
+tests. The tests drive the actual transfer bindings with simulated native
+and storage responses, including stale attempts, a rejected queue and an
+interrupted handoff. A published receipt must still match the current attempt
+before install. A rejected queue revokes the prepared desktop installer.
+The App and pending-task services load on demand through the background
+service proxy. Web has no OTA host and skips automatic installer startup.
+Explicit checks and extension startup remain separate.
+
+TLC checks each reachable
 idle, nonterminal state against every external command. `Rules` supplies
 transitions and explicit waits. `CommandBoundaries` groups the remaining cases
 as rejected in this state or owned by a named independent entry. For example,
@@ -184,7 +193,7 @@ Only the App TypeScript target uses these rules.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/38da712c2576e994547be4c80ce0accd31d70aff/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/73d24ab8f4ea9245e8aac9c87dfee7677af7b70a/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.

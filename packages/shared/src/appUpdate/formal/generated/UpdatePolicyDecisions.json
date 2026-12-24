@@ -399,7 +399,6 @@
       "Cancelled",
       "DiffDownloaded",
       "FullDownloaded",
-      "Missing",
       "Rejected",
       "Superseded",
       "Transient"
@@ -408,7 +407,6 @@
       "ActionFailed",
       "Cancelled",
       "FullDownloaded",
-      "Missing",
       "Rejected",
       "Superseded",
       "Transient"
@@ -466,7 +464,6 @@
       "Cancelled",
       "DiffDownloaded",
       "FullDownloaded",
-      "Missing",
       "Rejected",
       "Superseded",
       "Transient"
@@ -475,7 +472,6 @@
       "ActionFailed",
       "Cancelled",
       "FullDownloaded",
-      "Missing",
       "Rejected",
       "Superseded",
       "Transient"
@@ -1364,9 +1360,15 @@
         "eligible": [
           false,
           true
+        ],
+        "owner": [
+          false,
+          true
         ]
       },
       "results": [
+        "Reject",
+        "Reject",
         "Reject",
         "Install"
       ]
@@ -1391,6 +1393,10 @@
     },
     "CanHandOff": {
       "axes": {
+        "conflict": [
+          false,
+          true
+        ],
         "expired": [
           false,
           true
@@ -1402,6 +1408,10 @@
       },
       "results": [
         true,
+        false,
+        false,
+        false,
+        false,
         false,
         false,
         false
@@ -2880,7 +2890,7 @@
         "Superseded",
         "Commit",
         "Superseded",
-        "Wait",
+        "Unlock",
         "Superseded",
         "Superseded",
         "Superseded",
@@ -3129,6 +3139,24 @@
         "Reject"
       ]
     },
+    "DesktopCheck": {
+      "axes": {
+        "done": [
+          false,
+          true
+        ],
+        "shell": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "ReadBuild",
+        "Skip",
+        "Skip",
+        "Skip"
+      ]
+    },
     "DesktopNotice": {
       "axes": {
         "desktop": [
@@ -3165,6 +3193,24 @@
         false,
         false,
         false
+      ]
+    },
+    "DesktopRecovery": {
+      "axes": {
+        "advanced": [
+          false,
+          true
+        ],
+        "known": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Skip",
+        "Manual",
+        "Skip",
+        "Skip"
       ]
     },
     "DesktopRefresh": {
@@ -4574,6 +4620,18 @@
         "Recover"
       ]
     },
+    "ForegroundHost": {
+      "axes": {
+        "web": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        true,
+        false
+      ]
+    },
     "FullRetry": {
       "axes": {
         "reason": [
@@ -4652,6 +4710,24 @@
         "Confirm",
         "Busy",
         "Busy"
+      ]
+    },
+    "HandoffTarget": {
+      "axes": {
+        "active": [
+          false,
+          true
+        ],
+        "conflict": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        true
       ]
     },
     "Heal": {
@@ -5151,6 +5227,44 @@
         "Report"
       ]
     },
+    "InstallOwner": {
+      "axes": {
+        "manual": [
+          false,
+          true
+        ],
+        "manualPage": [
+          false,
+          true
+        ],
+        "ready": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true
+      ]
+    },
     "InstallRecovery": {
       "axes": {
         "incomplete": [
@@ -5449,6 +5563,18 @@
         false,
         false,
         true
+      ]
+    },
+    "LaunchEvents": {
+      "axes": {
+        "ready": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Launch",
+        "Wait"
       ]
     },
     "LaunchRoute": {
@@ -6599,6 +6725,20 @@
         "Skip"
       ]
     },
+    "Prepared": {
+      "axes": {
+        "result": [
+          "Published",
+          "Rejected",
+          "Superseded"
+        ]
+      },
+      "results": [
+        "Publish",
+        "Stop",
+        "Stop"
+      ]
+    },
     "PreserveTransfer": {
       "axes": {
         "active": [
@@ -7194,6 +7334,27 @@
         false,
         false,
         false
+      ]
+    },
+    "QueueCommit": {
+      "axes": {
+        "result": [
+          "Rejected",
+          "Skipped",
+          "Stored"
+        ],
+        "rollback": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Reject",
+        "Reject",
+        "Publish",
+        "Publish",
+        "Publish",
+        "Publish"
       ]
     },
     "QueueResource": {
@@ -8819,7 +8980,7 @@
       },
       "results": [
         "Refresh",
-        "Wait",
+        "InspectActivation",
         "InspectActivation",
         "InspectActivation"
       ]
@@ -9163,6 +9324,18 @@
         "none"
       ]
     },
+    "ReleaseOwner": {
+      "axes": {
+        "current": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Discard",
+        "Commit"
+      ]
+    },
     "ReleaseView": {
       "axes": {
         "effect": [
@@ -9461,6 +9634,24 @@
         "download",
         "verifyASC",
         "verifyPackage"
+      ]
+    },
+    "ResumeClaim": {
+      "axes": {
+        "cancelled": [
+          false,
+          true
+        ],
+        "claimed": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Skip",
+        "Execute",
+        "Skip",
+        "Skip"
       ]
     },
     "ResumeDesktop": {
@@ -11251,6 +11442,10 @@
           false,
           true
         ],
+        "conflict": [
+          false,
+          true
+        ],
         "duplicate": [
           false,
           true
@@ -11265,8 +11460,16 @@
         "Charge",
         "Skip",
         "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
         "Charge",
         "Charge",
+        "Skip",
+        "Skip",
+        "Skip",
+        "Skip",
         "Skip",
         "Skip"
       ]
@@ -11281,6 +11484,10 @@
           false,
           true
         ],
+        "running": [
+          false,
+          true
+        ],
         "same": [
           false,
           true
@@ -11289,10 +11496,18 @@
       "results": [
         "Startup",
         "Startup",
-        "Discard",
-        "Discard",
         "Startup",
         "Startup",
+        "Discard",
+        "Discard",
+        "Discard",
+        "Inspect",
+        "Startup",
+        "Startup",
+        "Startup",
+        "Startup",
+        "Discard",
+        "Inspect",
         "Discard",
         "Inspect"
       ]
@@ -13282,10 +13497,6 @@
       "FullDownloaded": {
         "nextState": "SignatureFile",
         "effect": "FetchFullSignature"
-      },
-      "Missing": {
-        "nextState": "Reconciling",
-        "effect": "ReconcileMissing"
       },
       "Rejected": {
         "nextState": "Failing",

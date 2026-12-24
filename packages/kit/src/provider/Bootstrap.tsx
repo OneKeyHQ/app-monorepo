@@ -36,6 +36,7 @@ import {
   EUpdateFileType,
   getUpdateFileType,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   PERPS_CONFIG_FETCH_MAX_RETRIES,
   PERPS_CONFIG_FETCH_RETRY_INTERVAL_MS,
@@ -616,19 +617,25 @@ export const useLaunchEvents = (): void => {
       void backgroundApiProxy.serviceAppUpdate
         .getUpdateStatus()
         .then((updateStatus: EAppUpdateStatus) => {
-          if (updateStatus === EAppUpdateStatus.ready) {
-            return;
-          }
-          hasLaunchEventsExecutedRef.current = true;
-          setTimeout(async () => {
-            await backgroundApiProxy.serviceApp.updateLaunchTimes();
-            if (
-              platformEnv.isExtensionUiPopup ||
-              platformEnv.isExtensionUiSidePanel
-            ) {
-              await launchFloatingIconEvent(intl);
-            }
-          }, 250);
+          Machine.flow(
+            'LaunchEvents',
+            { ready: updateStatus === EAppUpdateStatus.ready },
+            {
+              Wait: () => undefined,
+              Launch: () => {
+                hasLaunchEventsExecutedRef.current = true;
+                setTimeout(async () => {
+                  await backgroundApiProxy.serviceApp.updateLaunchTimes();
+                  if (
+                    platformEnv.isExtensionUiPopup ||
+                    platformEnv.isExtensionUiSidePanel
+                  ) {
+                    await launchFloatingIconEvent(intl);
+                  }
+                }, 250);
+              },
+            },
+          );
         });
     };
     if (platformEnv.isWeb) {
@@ -652,25 +659,41 @@ export const useCheckUpdateOnDesktop =
             const updateInfo =
               await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
             const fileType = getUpdateFileType(updateInfo);
-            if (
-              updateInfo.status === EAppUpdateStatus.done ||
-              fileType === EUpdateFileType.appShell
-            ) {
-              return;
-            }
-            const previousBuildNumber =
-              await globalThis.desktopApiProxy.appUpdate.getPreviousUpdateBuildNumber();
-            defaultLogger.app.appUpdate.isInstallFailed(
-              previousBuildNumber,
-              platformEnv.buildNumber || '',
+            await Machine.flow(
+              'DesktopCheck',
+              {
+                done: updateInfo.status === EAppUpdateStatus.done,
+                shell: fileType === EUpdateFileType.appShell,
+              },
+              {
+                Skip: () => undefined,
+                ReadBuild: async () => {
+                  const previousBuildNumber =
+                    await globalThis.desktopApiProxy.appUpdate.getPreviousUpdateBuildNumber();
+                  defaultLogger.app.appUpdate.isInstallFailed(
+                    previousBuildNumber,
+                    platformEnv.buildNumber || '',
+                  );
+                  await Machine.flow(
+                    'DesktopRecovery',
+                    {
+                      known: !!previousBuildNumber,
+                      advanced: !(
+                        getBuilderNumber(previousBuildNumber) >=
+                        getBuilderNumber(platformEnv.buildNumber)
+                      ),
+                    },
+                    {
+                      Skip: () => undefined,
+                      Manual: () =>
+                        backgroundApiProxy.serviceAppUpdate.resetToManualInstall(
+                          updateInfo,
+                        ),
+                    },
+                  );
+                },
+              },
             );
-            if (
-              previousBuildNumber &&
-              getBuilderNumber(previousBuildNumber) >=
-                getBuilderNumber(platformEnv.buildNumber)
-            ) {
-              void backgroundApiProxy.serviceAppUpdate.resetToManualInstall();
-            }
           }, 0);
         }, []);
       }

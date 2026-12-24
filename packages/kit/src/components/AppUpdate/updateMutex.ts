@@ -210,7 +210,10 @@ export function withDownloadMutex(
       const deferred = inFlightDeferredOutcome;
       const currentSlot = inFlightDownloadPackage;
       return currentSlot
-        .then(() => deferred)
+        .then(
+          () => deferred,
+          () => deferred,
+        )
         .then((outcome) => {
           if (outcome === 'skipped') {
             return withDownloadMutex(run, options);

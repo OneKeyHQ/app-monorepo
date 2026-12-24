@@ -13,7 +13,7 @@ esac
 
 # Build the pinned CLI in isolation until a released dev dependency supports
 # single-target verification. Do not install or execute a workspace lifecycle.
-revision=38da712c2576e994547be4c80ce0accd31d70aff
+revision=73d24ab8f4ea9245e8aac9c87dfee7677af7b70a
 cli="${TLA_DECISIONS_CLI:-}"
 if [[ -z "$cli" ]]; then
   mkdir -p "$root/node_modules/.cache"
@@ -43,3 +43,12 @@ if [[ -n "${UPDATE_POLICY_BASELINE:-}" && ( "$command" = verify || "$command" = 
   args+=(--baseline "$UPDATE_POLICY_BASELINE")
 fi
 node "$cli" "$command" "$here/UpdatePolicy.tla" "${args[@]}"
+
+# Replay the actual application bindings as well as the generated table.
+if [[ "$command" = verify ]]; then
+  cd "$root"
+  yarn jest --runInBand --reporters=default --runTestsByPath \
+    packages/shared/src/appUpdate/{policy,machineDispatch,stateMachineContract}.test.ts \
+    packages/kit/src/components/AppUpdate/{transferMachine,useAppUpdate,updateRetry,updateMutex}.test.ts \
+    packages/kit-bg/src/services/{ServiceAppUpdate,ServiceAppUpdate.pendingInstallTask,servicePendingInstallTask,ServiceSetting.autoDownloadAppUpdate}.test.ts
+fi

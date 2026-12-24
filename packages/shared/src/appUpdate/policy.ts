@@ -190,7 +190,7 @@ export function receiptFacts(info: IAppUpdateInfo, isJsBundle: boolean) {
       info.sha256 &&
       info.sha256.toLowerCase() !== receipt.sha256?.toLowerCase()) ||
     (receipt.bundleVersion && receipt.bundleVersion !== info.jsBundleVersion) ||
-    (info.sha512 && info.sha512 !== receipt.sha512) ||
+    (!isJsBundle && info.sha512 && info.sha512 !== receipt.sha512) ||
     (receipt.diffSha256 &&
       info.jsBundle?.diffSha256?.toLowerCase() !==
         receipt.diffSha256.toLowerCase()) ||
@@ -230,7 +230,7 @@ export function canHandOffUpdate(facts: {
   expired: boolean;
   quarantined: boolean;
 }) {
-  return Machine.rules.CanHandOff(facts);
+  return Machine.rules.CanHandOff({ conflict: false, ...facts });
 }
 
 // Only the pending-task owner can downgrade. A UI callback may outlive

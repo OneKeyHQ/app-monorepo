@@ -532,7 +532,7 @@ function resetAllMocks() {
   svc.verifyASCFailed.mockResolvedValue(true);
   svc.verifyPackage.mockResolvedValue(true);
   svc.verifyPackageFailed.mockResolvedValue(true);
-  svc.readyToInstall.mockResolvedValue(true);
+  svc.readyToInstall.mockResolvedValue('Published');
   svc.processPendingInstallTask.mockResolvedValue(true);
   svc.updateDownloadedEvent.mockResolvedValue(true);
   // OCDS §5.11 attempt-budget hooks default to a fresh budget so download
@@ -846,6 +846,30 @@ describe('runDownloadWithRetry', () => {
 describe('useDownloadPackage', () => {
   // ----- B1. downloadPackage -----
   describe('downloadPackage', () => {
+    test.each([false, true])(
+      'manual transfer survives a concurrent recovery probe (failed=%s)',
+      async (failed) => {
+        svc.getUpdateInfo.mockResolvedValue({
+          ...shellReceipt,
+          status: EAppUpdateStatus.notify,
+        });
+        const claim = Promise.withResolvers<null>();
+        svc.shouldResumeStalledDownload.mockReturnValueOnce(claim.promise);
+        svc.downloadPackage.mockResolvedValueOnce(false);
+        const { result } = renderHook(() => useDownloadPackage());
+        await act(async () => {
+          const probe = result.current.resumeTransfer(undefined);
+          const manual = result.current.downloadPackage({
+            userInitiated: true,
+          });
+          if (failed) claim.reject(new Error('claim failed'));
+          else claim.resolve(null);
+          await Promise.all([probe, manual]);
+        });
+        expect(svc.shouldResumeStalledDownload).toHaveBeenCalledTimes(1);
+        expect(svc.downloadPackage).toHaveBeenCalledTimes(1);
+      },
+    );
     test('appShell happy path: download → chains to downloadASC', async () => {
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '2.0.0',
@@ -1214,6 +1238,9 @@ describe('useDownloadPackage', () => {
       });
 
       expect(svc.reconcileAppShellPackage).toHaveBeenCalledWith({
+        expected: expect.objectContaining({
+          status: EAppUpdateStatus.verifyPackage,
+        }),
         forceMissing: true,
         allowJsBundle: true,
       });
@@ -1691,6 +1718,48 @@ describe('useDownloadPackage', () => {
       expect(svc.verifyPackage).not.toHaveBeenCalled();
     });
 
+    test.each([
+      ['Published', PolicyState.Ready],
+      ['Rejected', PolicyState.Stopped],
+      ['Superseded', PolicyState.Stopped],
+    ] as const)(
+      'real PrepareTarget returns %s to Transfer',
+      async (outcome, state) => {
+        const send = jest.spyOn(Machine.prototype, 'send');
+        const flow = jest.spyOn(Machine, 'flow');
+        try {
+          svc.getUpdateInfo.mockResolvedValue({
+            ...shellReceipt,
+            downloadedEvent: shellReceipt,
+            status: EAppUpdateStatus.verifyPackage,
+          });
+          svc.getDownloadEvent.mockResolvedValue(shellReceipt);
+          svc.readyToInstall.mockResolvedValueOnce(outcome);
+          const { result } = renderHook(() => useDownloadPackage());
+          await act(async () => {
+            await result.current.verifyPackage();
+          });
+          expect(send).toHaveBeenCalledWith(PolicyEvent.Transfer);
+          expect(flow).toHaveBeenCalledWith(
+            'Prepared',
+            { result: outcome },
+            expect.any(Object),
+          );
+          const index = flow.mock.calls.findIndex(
+            ([rule]) => rule === 'Prepared',
+          );
+          expect(flow.mock.results[index].value).toBe(PolicyEvent[outcome]);
+          await expect(send.mock.results[0].value).resolves.toBe(state);
+          expect(svc.verifyPackageFailed).toHaveBeenCalledTimes(
+            outcome === 'Rejected' ? 1 : 0,
+          );
+        } finally {
+          flow.mockRestore();
+          send.mockRestore();
+        }
+      },
+    );
+
     test('appShell: calls AppUpdate.verifyPackage then readyToInstall', async () => {
       svc.getUpdateInfo.mockResolvedValue({
         ...shellReceipt,
@@ -1960,6 +2029,7 @@ describe('useDownloadPackage', () => {
       const onSuccess = jest.fn();
       const onFail = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
         latestVersion: '2.0.0',
         updateStrategy: EUpdateStrategy.manual,
       });
@@ -1980,6 +2050,7 @@ describe('useDownloadPackage', () => {
       const onSuccess = jest.fn();
       const onFail = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
         latestVersion: '2.0.0',
         downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
         installSource: 'quit',
@@ -2016,6 +2087,7 @@ describe('useDownloadPackage', () => {
       const onSuccess = jest.fn();
       const onFail = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
         latestVersion: '1.0.0',
         jsBundleVersion: '5',
         updateStrategy: EUpdateStrategy.manual,
@@ -2078,6 +2150,7 @@ describe('useDownloadPackage', () => {
       const onSuccess = jest.fn();
       const onFail = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
         latestVersion: '1.0.0',
         jsBundleVersion: '5',
         updateStrategy: EUpdateStrategy.manual,
@@ -2099,6 +2172,7 @@ describe('useDownloadPackage', () => {
       const onSuccess = jest.fn();
       const onFail = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
         latestVersion: '2.0.0',
         updateStrategy: EUpdateStrategy.manual,
       });
@@ -2120,6 +2194,7 @@ describe('useDownloadPackage', () => {
       const onFail = jest.fn();
       mockPlatformEnv.isDesktop = true;
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
         latestVersion: '2.0.0',
         updateStrategy: EUpdateStrategy.manual,
       });
@@ -2149,6 +2224,7 @@ describe('useDownloadPackage', () => {
       const onSuccess = jest.fn();
       const onFail = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
         latestVersion: '2.0.0',
         updateStrategy: EUpdateStrategy.silent,
       });
@@ -2169,6 +2245,7 @@ describe('useDownloadPackage', () => {
       const onFail = jest.fn();
       mockPlatformEnv.isDesktop = true;
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
         latestVersion: '2.0.0',
         updateStrategy: EUpdateStrategy.manual,
       });
@@ -2195,7 +2272,10 @@ describe('useDownloadPackage', () => {
     });
 
     test('a bundle restart failure does not unlock an in-flight app shell installation', async () => {
-      svc.getUpdateInfo.mockResolvedValue({ latestVersion: '2.0.0' });
+      svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
+        latestVersion: '2.0.0',
+      });
       let finishInstall: (started: boolean) => void = () => {};
       appUpd.installPackage.mockImplementationOnce(
         () =>
@@ -2224,6 +2304,7 @@ describe('useDownloadPackage', () => {
       const onSuccess = jest.fn();
       const onFail = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
         latestVersion: '1.0.0',
         jsBundleVersion: '24910529',
         updateStrategy: EUpdateStrategy.silent,
@@ -2248,6 +2329,7 @@ describe('useDownloadPackage', () => {
       const onFail = jest.fn();
       mockPlatformEnv.isDesktop = true;
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
         latestVersion: '1.0.0',
         jsBundleVersion: '24910529',
         updateStrategy: EUpdateStrategy.silent,
@@ -2273,7 +2355,9 @@ describe('useDownloadPackage', () => {
         await result.current.installPackage(onSuccess, onFail);
       });
 
-      expect(svc.reconcileAppShellPackage).toHaveBeenCalledWith(undefined);
+      expect(svc.reconcileAppShellPackage).toHaveBeenCalledWith({
+        expected: await svc.getUpdateInfo(),
+      });
       expect(onFail).not.toHaveBeenCalled();
       expect(mockToastError).not.toHaveBeenCalled();
 
@@ -2333,6 +2417,10 @@ describe('useDownloadPackage', () => {
       );
       const params = { downloadUrl: 'https://cdn.onekey.so/bundle.zip' };
       svc.getUpdateInfo.mockResolvedValue({
+        status:
+          method === 'installPackage'
+            ? EAppUpdateStatus.ready
+            : EAppUpdateStatus.manualInstall,
         latestVersion: '1.0.0',
         jsBundleVersion: '24910529',
         updateStrategy: EUpdateStrategy.silent,
@@ -2341,10 +2429,10 @@ describe('useDownloadPackage', () => {
       svc.getDownloadEvent.mockResolvedValue(params);
       const onSuccess = jest.fn();
       let hook = renderHook(() => useDownloadPackage());
-      const install = () =>
+      const install = async () =>
         method === 'installPackage'
           ? hook.result.current.installPackage(onSuccess, jest.fn())
-          : hook.result.current.manualInstallPackage();
+          : hook.result.current.manualInstallPackage(await svc.getUpdateInfo());
 
       try {
         const seamless = adapter.BundleUpdate.installBundle(params);
@@ -2397,18 +2485,40 @@ describe('useDownloadPackage', () => {
 
   // ----- B6. manualInstallPackage -----
   describe('manualInstallPackage', () => {
+    test.each([
+      { latestVersion: '3.0.0' },
+      { status: EAppUpdateStatus.ready },
+      { currentUpdateAttemptId: 'replaced' },
+      { downloadedEvent: { downloadUrl: 'different' } },
+    ])('manual page skips a superseded confirmation %j', async (change) => {
+      const captured = {
+        ...mockAtomHolder.value,
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.manualInstall,
+        downloadedEvent: shellReceipt,
+      };
+      svc.getUpdateInfo.mockResolvedValue({ ...captured, ...change });
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.manualInstallPackage(captured);
+      });
+      expect(appUpd.manualInstallPackage).not.toHaveBeenCalled();
+      expect(bundleUpd.installBundle).not.toHaveBeenCalled();
+      expect(svc.resetToInComplete).not.toHaveBeenCalled();
+    });
     test('appShell: success → calls AppUpdate.manualInstallPackage', async () => {
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.manualInstall,
         latestVersion: '2.0.0',
-      });
-      svc.getDownloadEvent.mockResolvedValue({
-        latestVersion: '2.0.0',
+        downloadedEvent: {
+          latestVersion: '2.0.0',
+        },
       });
 
       const { result } = renderHook(() => useDownloadPackage());
 
       await act(async () => {
-        await result.current.manualInstallPackage();
+        await result.current.manualInstallPackage(await svc.getUpdateInfo());
       });
 
       expect(appUpd.manualInstallPackage).toHaveBeenCalled();
@@ -2416,18 +2526,19 @@ describe('useDownloadPackage', () => {
 
     test('jsBundle: success → calls BundleUpdate.installBundle', async () => {
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.manualInstall,
         latestVersion: '1.0.0',
         jsBundleVersion: '5',
-      });
-      svc.getDownloadEvent.mockResolvedValue({
-        latestVersion: '1.0.0',
-        bundleVersion: '5',
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '5',
+        },
       });
 
       const { result } = renderHook(() => useDownloadPackage());
 
       await act(async () => {
-        await result.current.manualInstallPackage();
+        await result.current.manualInstallPackage(await svc.getUpdateInfo());
       });
 
       expect(bundleUpd.installBundle).toHaveBeenCalled();
@@ -2437,12 +2548,12 @@ describe('useDownloadPackage', () => {
     test('missing JS bundle download event uses package recovery and releases the install lock', async () => {
       mockPlatformEnv.isDesktop = true;
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.manualInstall,
         latestVersion: '1.0.0',
         jsBundleVersion: '24910529',
-        status: EAppUpdateStatus.ready,
+
         updateStrategy: EUpdateStrategy.silent,
       });
-      svc.getDownloadEvent.mockResolvedValueOnce(undefined);
       svc.reconcileAppShellPackage.mockResolvedValue({
         latestVersion: '1.0.0',
         jsBundleVersion: '24910529',
@@ -2451,30 +2562,35 @@ describe('useDownloadPackage', () => {
       const { result } = renderHook(() => useDownloadPackage());
 
       await act(async () => {
-        await result.current.manualInstallPackage();
+        await result.current.manualInstallPackage(await svc.getUpdateInfo());
       });
 
-      expect(svc.reconcileAppShellPackage).toHaveBeenCalledWith(undefined);
+      expect(svc.reconcileAppShellPackage).toHaveBeenCalledWith({
+        expected: await svc.getUpdateInfo(),
+      });
       expect(mockToastError).not.toHaveBeenCalled();
       expect(svc.resetToInComplete).not.toHaveBeenCalled();
       expect(bundleUpd.installBundle).not.toHaveBeenCalled();
 
-      svc.getDownloadEvent.mockResolvedValue({
-        downloadUrl: 'https://cdn.onekey.so/bundle.zip',
+      svc.getUpdateInfo.mockResolvedValue({
+        ...(await svc.getUpdateInfo()),
+        downloadedEvent: { downloadUrl: 'https://cdn.onekey.so/bundle.zip' },
       });
       await act(async () => {
-        await result.current.manualInstallPackage();
+        await result.current.manualInstallPackage(await svc.getUpdateInfo());
       });
       expect(bundleUpd.installBundle).toHaveBeenCalledTimes(1);
     });
 
     test('no downloadEvent → Toast + resetToInComplete', async () => {
-      svc.getDownloadEvent.mockResolvedValue(null);
+      svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.manualInstall,
+      });
 
       const { result } = renderHook(() => useDownloadPackage());
 
       await act(async () => {
-        await result.current.manualInstallPackage();
+        await result.current.manualInstallPackage(await svc.getUpdateInfo());
       });
 
       expect(mockToastError).toHaveBeenCalled();
@@ -2483,17 +2599,18 @@ describe('useDownloadPackage', () => {
 
     test('install throws → Toast + resetToInComplete + shows dialog', async () => {
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.manualInstall,
         latestVersion: '2.0.0',
-      });
-      svc.getDownloadEvent.mockResolvedValue({
-        latestVersion: '2.0.0',
+        downloadedEvent: {
+          latestVersion: '2.0.0',
+        },
       });
       appUpd.manualInstallPackage.mockRejectedValue(new Error('Install error'));
 
       const { result } = renderHook(() => useDownloadPackage());
 
       await act(async () => {
-        await result.current.manualInstallPackage();
+        await result.current.manualInstallPackage(await svc.getUpdateInfo());
       });
 
       expect(mockToastError).toHaveBeenCalled();
@@ -2504,12 +2621,13 @@ describe('useDownloadPackage', () => {
     test('jsBundle missing/corrupted error triggers recoverAppShellPackage with forceMissing and allowJsBundle', async () => {
       mockPlatformEnv.isNative = true;
       svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.manualInstall,
         latestVersion: '1.0.0',
         jsBundleVersion: '5',
-      });
-      svc.getDownloadEvent.mockResolvedValue({
-        latestVersion: '1.0.0',
-        bundleVersion: '5',
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '5',
+        },
       });
       svc.reconcileAppShellPackage.mockResolvedValue({
         latestVersion: '1.0.0',
@@ -2526,10 +2644,11 @@ describe('useDownloadPackage', () => {
       const { result } = renderHook(() => useDownloadPackage());
 
       await act(async () => {
-        await result.current.manualInstallPackage();
+        await result.current.manualInstallPackage(await svc.getUpdateInfo());
       });
 
       expect(svc.reconcileAppShellPackage).toHaveBeenCalledWith({
+        expected: await svc.getUpdateInfo(),
         forceMissing: true,
         allowJsBundle: true,
       });
@@ -2993,6 +3112,30 @@ describe('useAppUpdateInfo useEffect', () => {
       expect(svc.reset).toHaveBeenCalled();
     });
 
+    test.each(['Rejected', 'Superseded'])(
+      'desktop preparation %s blocks cold auto install',
+      async (result) => {
+        mockPlatformEnv.isDesktop = true;
+        setAtom({
+          status: EAppUpdateStatus.ready,
+          updateStrategy: EUpdateStrategy.seamless,
+          latestVersion: '2.0.0',
+          downloadedEvent: shellReceipt,
+        });
+        svc.readyToInstall.mockResolvedValueOnce(result);
+        const hooks = requireFreshHooks();
+        renderHook(() => hooks.useAppUpdateInfo(false, true));
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+        expect(svc.readyToInstall).toHaveBeenCalledWith(
+          undefined,
+          mockAtomHolder.value,
+        );
+        expect(appUpd.installPackage).not.toHaveBeenCalled();
+      },
+    );
+
     test('ready + appShell + seamless → auto-installs app package', async () => {
       setAtom({
         status: EAppUpdateStatus.ready,
@@ -3141,7 +3284,7 @@ describe('useAppUpdateInfo useEffect', () => {
     });
 
     test.each(['replacement', 'lock'])(
-      'discards the pending WhatsNew prompt after %s during refresh',
+      'rechecks WhatsNew after %s during refresh and resumes only after unlock',
       async (change) => {
         await clearWhatsNewShown();
         // isFirstLaunchAfterUpdated returns true when status !== done
@@ -3173,7 +3316,15 @@ describe('useAppUpdateInfo useEffect', () => {
 
         if (change === 'replacement')
           setAtom({ status: EAppUpdateStatus.notify, latestVersion: '2.0.0' });
-        else svc.isAppLocked.mockResolvedValue(true);
+        else {
+          svc.isAppLocked.mockResolvedValue(true);
+          mockWhenAppUnlocked.mockImplementationOnce(
+            () =>
+              new Promise<void>((resolve) => {
+                finishRefresh = resolve;
+              }),
+          );
+        }
         await act(async () => {
           finishRefresh();
           await jest.runAllTimersAsync();
@@ -3181,8 +3332,44 @@ describe('useAppUpdateInfo useEffect', () => {
 
         expect(nav.pushModal).not.toHaveBeenCalled();
         expect(svc.refreshUpdateStatus).not.toHaveBeenCalled();
+        if (change !== 'replacement') {
+          svc.isAppLocked.mockResolvedValue(false);
+          await act(async () => {
+            finishRefresh();
+            await jest.runAllTimersAsync();
+          });
+          expect(nav.pushModal).toHaveBeenCalledTimes(1);
+          expect(svc.refreshUpdateStatus).toHaveBeenCalledTimes(1);
+        }
       },
     );
+
+    test('unmount before the queued changelog leaves its activation available', async () => {
+      await clearWhatsNewShown();
+      setAtom({
+        status: EAppUpdateStatus.notify,
+        latestVersion: '1.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      const hooks = requireFreshHooks();
+      const owner = renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(svc.refreshCurrentFeaturedChangelog).toHaveBeenCalled();
+      owner.unmount();
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+      expect(svc.refreshUpdateStatus).not.toHaveBeenCalled();
+      expect(nav.pushModal).not.toHaveBeenCalled();
+      const next = requireFreshHooks();
+      renderHook(() => next.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushModal).toHaveBeenCalledTimes(1);
+    });
 
     test('first manual hot-update launch shows WhatsNew without refreshing full-release cards', async () => {
       await clearWhatsNewShown();
@@ -4774,8 +4961,11 @@ describe('install-time self-healing & cold-start self-check recovery', () => {
       });
     });
 
-    expect(svc.reconcileAppShellPackage).toHaveBeenNthCalledWith(1, undefined);
+    expect(svc.reconcileAppShellPackage).toHaveBeenNthCalledWith(1, {
+      expected: await svc.getUpdateInfo(),
+    });
     expect(svc.reconcileAppShellPackage).toHaveBeenNthCalledWith(2, {
+      expected: await svc.getUpdateInfo(),
       forceMissing: true,
       allowJsBundle: true,
     });
@@ -4787,10 +4977,10 @@ describe('install-time self-healing & cold-start self-check recovery', () => {
       latestVersion: '2.0.0',
       status: EAppUpdateStatus.manualInstall,
       updateStrategy: EUpdateStrategy.manual,
-    });
-    svc.getDownloadEvent.mockResolvedValue({
-      latestVersion: '2.0.0',
-      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.apk',
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.apk',
+      },
     });
     svc.invalidateCorruptedReadyPackage.mockResolvedValue({
       latestVersion: '2.0.0',
@@ -4805,7 +4995,7 @@ describe('install-time self-healing & cold-start self-check recovery', () => {
 
     const { result } = renderHook(() => useDownloadPackage());
     await act(async () => {
-      await result.current.manualInstallPackage();
+      await result.current.manualInstallPackage(await svc.getUpdateInfo());
     });
 
     expect(svc.invalidateCorruptedReadyPackage).toHaveBeenCalledWith(
@@ -5244,7 +5434,10 @@ describe('generated update transfer machine', () => {
       expect(stored).not.toHaveProperty('skipGPGVerification');
       expect(svc.downloadPackage).toHaveBeenCalledWith(target, id);
       expect(svc.verifyASC).toHaveBeenCalledWith(false, id);
-      expect(svc.readyToInstall).toHaveBeenCalledWith(id);
+      expect(svc.readyToInstall).toHaveBeenCalledWith(
+        id,
+        expect.objectContaining({ status: EAppUpdateStatus.verifyPackage }),
+      );
       const effects = [
         bundleUpd.downloadBundle,
         svc.updateDownloadedEvent,

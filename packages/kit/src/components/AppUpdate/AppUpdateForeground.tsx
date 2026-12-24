@@ -44,7 +44,10 @@ import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { runAfterTokensDone } from '../../hooks/useRunAfterTokensDone';
 import { whenAppUnlocked } from '../../utils/passwordUtils';
-import { tryShowFeaturedDialog } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
+import {
+  prepareFeaturedDialog,
+  tryShowFeaturedDialog,
+} from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
 import { buildSoftwareUpdateParams } from './updateAnalytics';
 // OK-55397: showSilentUpdateDialogUI no longer used — silent updates are
@@ -206,15 +209,18 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     [holdDeferredGuides, showUpdateInCompleteDialog],
   );
 
-  const onViewReleaseInfo = useCallback(() => {
-    if (platformEnv.isE2E) return;
-    scheduleUpdateUi(async () => {
-      if (await tryShowFeaturedDialog(false)) return;
-      navigation.pushModal(EModalRoutes.AppUpdateModal, {
-        screen: EAppUpdateRoutes.WhatsNew,
-      });
-    });
-  }, [navigation, scheduleUpdateUi]);
+  const prepareReleaseInfo = useCallback(async () => {
+    if (platformEnv.isE2E) return () => undefined;
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    return (
+      (await prepareFeaturedDialog(false)) ??
+      (() => {
+        navigation.pushModal(EModalRoutes.AppUpdateModal, {
+          screen: EAppUpdateRoutes.WhatsNew,
+        });
+      })
+    );
+  }, [navigation]);
 
   const toUpdatePreviewPage = useCallback(
     (
@@ -358,7 +364,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
 
   // First-launch dispatch — runs once per app lifecycle.
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) return undefined;
     if (didRunFirstLaunchDispatch) return;
     didRunFirstLaunchDispatch = true;
     const releaseStartup = holdDeferredGuides();
@@ -559,8 +565,15 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           false: () => snapshot,
           true: async () => {
             try {
-              await service.readyToInstall();
-              return snapshot;
+              const result = await service.readyToInstall(undefined, snapshot);
+              return Machine.flow(
+                'Prepared',
+                { result },
+                {
+                  Publish: () => service.getUpdateInfo(),
+                  Stop: () => undefined,
+                },
+              );
             } catch (readyError: unknown) {
               const classified = getUpdateError(readyError, 'install');
               defaultLogger.app.appUpdate.endInstallPackage(
@@ -575,20 +588,21 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                     service.reconcileAppShellPackage({
                       forceMissing: true,
                       allowJsBundle: false,
+                      expected: snapshot,
                     }),
                   Invalidate: async () =>
                     (await service.invalidateCorruptedReadyPackage?.(
                       classified,
                       snapshot,
                     )) ?? service.getUpdateInfo(),
-                  Ignore: () => service.getUpdateInfo(),
+                  Ignore: () => undefined,
                 },
               );
             }
           },
         },
       );
-      if (cancelled) return;
+      if (cancelled || !info) return;
 
       const complete = async () => {
         const intent = updateIntent(info);
@@ -598,8 +612,8 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         // A bridge call can outlive the activation that requested it. Consume
         // markers only after rechecking the live release and foreground owner.
         const withCurrentRelease = async (
-          proceed: (live: typeof info) => unknown,
-        ) => {
+          proceed: (live: NonNullable<typeof info>) => unknown,
+        ): Promise<void> => {
           const defer = await shouldDeferPostUpdateUi();
           const live = await service.getUpdateInfo();
           const locked = await backgroundApiProxy.serviceApp.isAppLocked();
@@ -615,14 +629,16 @@ export function useAppUpdateForegroundEffects(enabled = true) {
             {
               Wait: () => undefined,
               Superseded: () => undefined,
+              Unlock: async () => {
+                await whenAppUnlocked(completion.signal);
+                if (!cancelled) await withCurrentRelease(proceed);
+              },
               Commit: () => proceed(live),
             },
           );
         };
         const commit = (present: () => void) =>
           withCurrentRelease(async (live) => {
-            await markWhatsNewShown(Boolean(live.jsBundleVersion));
-            if (cancelled) return;
             defaultLogger.app.appUpdate.softwareUpdateResult({
               ...buildSoftwareUpdateParams(
                 fileType,
@@ -632,6 +648,8 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               status: 'success',
             });
             present();
+            await markWhatsNewShown(Boolean(live.jsBundleVersion));
+            if (cancelled) return;
             awaitingUpdateCheck = true;
             setTimeout(async () => {
               if (cancelled) return;
@@ -673,7 +691,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               ShowChangelog: async () => {
                 if (fileType === EUpdateFileType.appShell)
                   await service.refreshCurrentFeaturedChangelog();
-                await commit(onViewReleaseInfo);
+                await commit(await prepareReleaseInfo());
               },
             },
           );
@@ -787,8 +805,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                                       ? {
                                           forceMissing: true,
                                           allowJsBundle: true,
+                                          expected: info,
                                         }
-                                      : undefined,
+                                      : { expected: info },
                                   )
                                   .catch(() => undefined),
                               Invalidate: () =>
@@ -812,13 +831,16 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                           'Missing signature or sha256 for seamless install',
                         ),
                       );
-                      void backgroundApiProxy.serviceAppUpdate.reset();
+                      void backgroundApiProxy.serviceAppUpdate.reset(info);
                     },
                     InstallShell: () => {
                       void installPackage(
                         () => undefined,
                         () => {
-                          void service.resetToInComplete(updateIntent(info));
+                          void service.resetToInComplete(
+                            updateIntent(info),
+                            info,
+                          );
                         },
                         { intent: updateIntent(info) },
                       );
@@ -969,7 +991,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     if (!enabled) return undefined;
     const handler = () => {
       Toast.error({
-        title: intl.formatMessage({ id: ETranslations.global_update_failed }),
+        title: intl.formatMessage({
+          id: ETranslations.global_update_failed,
+        }),
       });
     };
     appEventBus.on(EAppEventBusNames.BundleUpdateRestartFailed, handler);
@@ -995,13 +1019,21 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   }, [enabled, onForceUpdate, resumeTransfer]);
 }
 
-/**
- * Mount-once foreground container for app-update side effects.
- * Renders nothing; just calls the hook with enabled=true.
- */
-export function AppUpdateForeground() {
+function AppUpdateListeners() {
   useAppUpdateForegroundEffects(true);
   return null;
+}
+
+// Web supports explicit checks but has no OTA host to reconcile at startup.
+export function AppUpdateForeground() {
+  return Machine.flow(
+    'ForegroundHost',
+    { web: !!platformEnv.isWeb },
+    {
+      true: () => <AppUpdateListeners />,
+      false: () => null,
+    },
+  );
 }
 
 // Test-only escape hatch so the once-per-app guard can be reset between

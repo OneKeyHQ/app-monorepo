@@ -341,6 +341,50 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
     expect(pendingTaskValue).toBeUndefined();
   });
 
+  test('a stale package loss cannot invalidate a later release', async () => {
+    setReadyState({ status: EAppUpdateStatus.ready });
+    const expected = appUpdateState;
+    setReadyState({
+      status: EAppUpdateStatus.ready,
+      currentUpdateAttemptId: 'new-attempt',
+    });
+    await service.reconcileAppShellPackage({
+      expected,
+      forceMissing: true,
+      allowJsBundle: true,
+    });
+    expect(appUpdateState.downloadedEvent?.bundleVersion).toBe('2');
+    expect(appUpdateState.currentUpdateAttemptId).toBe('new-attempt');
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
+  });
+
+  test('an older fetch cannot retire the newer pending release', async () => {
+    setReadyState();
+    expect(await service.readyToInstall()).toBe('Published');
+    const task = pendingTaskValue;
+    const latest = {
+      version: '1.0.0',
+      jsBundleVersion: '2',
+      updateStrategy: EUpdateStrategy.seamless,
+      jsBundle: appUpdateState.jsBundle,
+    };
+    mockReleaseInfoForFetch(latest);
+    const start = Promise.withResolvers<void>();
+    const late = Promise.withResolvers<typeof latest>();
+    jest.spyOn(service, 'getAppLatestInfo').mockImplementationOnce(async () => {
+      start.resolve();
+      return late.promise;
+    });
+    const first = service.fetchAppUpdateInfo(true);
+    await start.promise;
+    await service.fetchAppUpdateInfo(true);
+    late.resolve({ ...latest, jsBundleVersion: '1' });
+    await first;
+    expect(pendingTaskValue).toEqual(task);
+    expect(appUpdateState.jsBundleVersion).toBe('2');
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
+  });
+
   test('readyToInstall creates pending jsbundle task after download/verify completes', async () => {
     setReadyState();
 
@@ -507,7 +551,8 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
       },
     });
 
-    await service.readyToInstall();
+    expect(await service.readyToInstall()).toBe('Rejected');
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.verifyPackage);
 
     expect(pendingTaskValue).toMatchObject({
       taskId: 'jsbundle:1.0.0:2',

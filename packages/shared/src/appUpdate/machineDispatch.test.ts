@@ -118,6 +118,8 @@ test('rejects local control flow on rule values, including aliases', () => {
 
 test('update entry points dispatch through Machine', () => {
   const files = [
+    'kit/src/provider/Bootstrap.tsx',
+    'kit/src/views/AppUpdate/pages/ManualInstall.tsx',
     'shared/src/appUpdate/index.ts',
     'shared/src/appUpdate/policy.ts',
     'shared/src/modules3rdParty/auto-update/index.native.ts',
