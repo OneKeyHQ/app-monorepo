@@ -18,7 +18,10 @@ import type { IDeviceStageWaitEnd } from '@onekeyhq/components/src/composite/Dev
 import type { IHardwareDeviceType } from '@onekeyhq/components/src/content/HardwareDevice';
 import { useBackHandler } from '@onekeyhq/components/src/hooks';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import {
+  opensSupportInPanel,
+  showIntercom,
+} from '@onekeyhq/kit/src/views/Intercom/client';
 import {
   getDevSettingsNewConfirmLayout,
   useDevSettingsPersistAtom,
@@ -492,11 +495,12 @@ function DeviceStageContainerCmp() {
     void serviceHardwareUI.deviceStageNoteInputSubmitted();
   }, [sendVendorUiResponse, serviceHardwareUI]);
 
-  // Support now opens inside the app on every platform, below the hardware
-  // overlay. External troubleshooting articles only need this exit on native.
+  // Support opens inside the app: as a page it is below the hardware overlay,
+  // as a panel it is beside it and the stage stays. External troubleshooting
+  // articles only need this exit on native.
   const leaveStageForHelpPage = useCallback(
     (via: 'troubleshoot' | 'support') => {
-      if (via === 'support' || platformEnv.isNative) {
+      if (via === 'support' ? !opensSupportInPanel() : platformEnv.isNative) {
         handleExit(via);
       }
     },
@@ -585,10 +589,10 @@ function DeviceStageContainerCmp() {
     },
     [],
   );
-  // Support opens underneath the stage on every platform, so the card
-  // leaves with it. The check's owner opens Support first — the event is
-  // delivered synchronously — and then reads the exit as any other
-  // dismissal: the run ends with no verdict.
+  // The card leaves when Support opens underneath the stage. The check's
+  // owner opens Support first — the event is delivered synchronously — and
+  // then reads the exit as any other dismissal: the run ends with no
+  // verdict. Beside the support panel the card stays and the run waits.
   const handleAuthSupport = useCallback(() => {
     emitAuthAction('support');
     leaveStageForHelpPage('support');

@@ -1,7 +1,12 @@
 import { EModalRoutes, ERootRoutes } from '@onekeyhq/shared/src/routes';
 import { EIntercomRoutes } from '@onekeyhq/shared/src/routes/intercom';
 
-import { presentIntercomSupportUi } from './supportUi';
+import {
+  closeSupportPanel,
+  getSupportPanel,
+  removeSupportPanel,
+} from './supportPanel';
+import { opensSupportInPanel, presentIntercomSupportUi } from './supportUi';
 
 type IRoute = {
   name: string;
@@ -25,7 +30,24 @@ const mockNavigation = {
   },
 };
 let mockCurrent: typeof mockNavigation | null = mockNavigation;
+type IMockPlatform = {
+  isNative?: boolean;
+  isDesktop?: boolean;
+  isWeb?: boolean;
+  isWebMobile?: boolean;
+  isExtension?: boolean;
+  isExtensionUiPopup?: boolean;
+  isExtensionUiSidePanel?: boolean;
+  isExtensionUiExpandTab?: boolean;
+};
+let mockPlatform: IMockPlatform = {};
 
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  get default() {
+    return mockPlatform;
+  },
+}));
 jest.mock('@react-navigation/native', () => ({
   StackActions: {
     push: (name: string, params: unknown) => ({
@@ -56,6 +78,24 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 function stack(routes: IRoute[]) {
   mockRoot = { key: 'root-key', index: routes.length - 1, routes };
 }
+// React Native has no `matchMedia`.
+function openWindow(
+  platform: IMockPlatform,
+  width?: number,
+  pointer: 'fine' | 'coarse' = 'fine',
+) {
+  mockPlatform = platform;
+  Object.assign(globalThis, {
+    matchMedia:
+      width === undefined
+        ? undefined
+        : (query: string) => ({
+            matches:
+              query === `(pointer: ${pointer})` ||
+              width >= Number(/^\(min-width: (\d+)px\)$/.exec(query)?.[1]),
+          }),
+  });
+}
 function modalParams(screen: EIntercomRoutes, params: unknown) {
   return {
     screen: EModalRoutes.IntercomModal,
@@ -68,6 +108,11 @@ beforeEach(() => {
   mockReady = true;
   mockCurrent = mockNavigation;
   stack([{ name: ERootRoutes.Main }]);
+  openWindow({ isNative: true });
+});
+afterEach(() => {
+  closeSupportPanel();
+  removeSupportPanel(getSupportPanel()?.id ?? 0);
 });
 
 it('reports navigation as unavailable until the root container is ready', () => {
@@ -194,4 +239,144 @@ it('reads the last route of a partial modal state as focused', () => {
   expect(presentIntercomSupportUi({ userId: null })).toBe(true);
   expect(mockDispatch).toHaveBeenCalledTimes(1);
   expect(mockNavigate).not.toHaveBeenCalled();
+});
+
+describe('support beside the pages', () => {
+  const orderPage: IRoute = {
+    name: ERootRoutes.Modal,
+    params: { screen: EModalRoutes.SwapModal },
+    state: { index: 0, routes: [{ name: EModalRoutes.SwapModal }] },
+  };
+  const supportPage: IRoute = {
+    name: ERootRoutes.Modal,
+    params: { screen: EModalRoutes.IntercomModal },
+    state: { index: 0, routes: [{ name: EModalRoutes.IntercomModal }] },
+  };
+
+  it.each<[string, IMockPlatform, number | undefined, 'panel' | 'page']>([
+    ['the desktop app', { isDesktop: true }, 1200, 'panel'],
+    ['the desktop app', { isDesktop: true }, 767, 'page'],
+    ['the web app', { isWeb: true }, 768, 'panel'],
+    ['the web app', { isWeb: true }, 767, 'page'],
+    ['a phone browser', { isWeb: true, isWebMobile: true }, 900, 'page'],
+    [
+      'the extension in a full tab',
+      { isExtension: true, isExtensionUiExpandTab: true },
+      1280,
+      'panel',
+    ],
+    [
+      'the extension in a narrow tab',
+      { isExtension: true, isExtensionUiExpandTab: true },
+      600,
+      'page',
+    ],
+    [
+      'the extension popup',
+      { isExtension: true, isExtensionUiPopup: true },
+      800,
+      'page',
+    ],
+    [
+      'the extension side panel',
+      { isExtension: true, isExtensionUiSidePanel: true },
+      900,
+      'page',
+    ],
+    ['iOS and Android', { isNative: true }, undefined, 'page'],
+  ])('opens in %s (%j) at %s px as a %s', (_, platform, width, form) => {
+    openWindow(platform, width);
+    stack([{ name: ERootRoutes.Main }, orderPage]);
+    const params = { userId: 'A', requestId: 'r1' };
+    expect(opensSupportInPanel()).toBe(form === 'panel');
+    expect(presentIntercomSupportUi(params)).toBe(true);
+    expect(mockLogBranch).toHaveBeenCalledWith({
+      conversationId: undefined,
+      selectedBranch: 'rn-home',
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+    if (form === 'panel') {
+      expect(getSupportPanel()).toMatchObject({
+        open: true,
+        request: { screen: EIntercomRoutes.Home, params },
+      });
+      // The order page and its navigation are left alone.
+      expect(mockDispatch).not.toHaveBeenCalled();
+    } else {
+      expect(getSupportPanel()).toBeUndefined();
+      expect(mockDispatch).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('opens as a page on a tablet whose browser requests the desktop site', () => {
+    openWindow({ isWeb: true }, 1280, 'coarse');
+    expect(opensSupportInPanel()).toBe(false);
+    presentIntercomSupportUi({ userId: 'A' });
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    expect(getSupportPanel()).toBeUndefined();
+    // The desktop app runs on computers only, some with a touch screen.
+    openWindow({ isDesktop: true }, 1280, 'coarse');
+    expect(opensSupportInPanel()).toBe(true);
+  });
+
+  it('takes the form its caller went by, or the panel that is open by now', () => {
+    openWindow({ isWeb: true }, 700);
+    presentIntercomSupportUi({ userId: 'A' }, { inPanel: true });
+    expect(getSupportPanel()?.open).toBe(true);
+    expect(mockDispatch).not.toHaveBeenCalled();
+
+    const conversation = { userId: 'A', conversationId: '9' };
+    presentIntercomSupportUi(conversation, { inPanel: false });
+    expect(getSupportPanel()?.request.params).toBe(conversation);
+    expect(mockDispatch).not.toHaveBeenCalled();
+
+    closeSupportPanel();
+    openWindow({ isWeb: true }, 1280);
+    presentIntercomSupportUi({ userId: 'A' }, { inPanel: false });
+    expect(getSupportPanel()?.open).toBe(false);
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens once and goes to what is asked for next', () => {
+    openWindow({ isDesktop: true }, 1200);
+    presentIntercomSupportUi({ userId: 'A' });
+    const id = getSupportPanel()?.id;
+    const conversation = { userId: 'A', conversationId: '9' };
+    presentIntercomSupportUi(conversation, { hasUnread: true });
+    expect(getSupportPanel()).toEqual({
+      id,
+      open: true,
+      request: { screen: EIntercomRoutes.Conversation, params: conversation },
+    });
+    presentIntercomSupportUi({ userId: 'A' }, { hasUnread: true });
+    expect(getSupportPanel()).toMatchObject({
+      id,
+      request: { screen: EIntercomRoutes.Messages },
+    });
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('keeps its form when the width of the window changes', () => {
+    openWindow({ isWeb: true }, 1280);
+    presentIntercomSupportUi({ userId: 'A' });
+    const id = getSupportPanel()?.id;
+    openWindow({ isWeb: true }, 500);
+    expect(opensSupportInPanel()).toBe(true);
+    presentIntercomSupportUi({ userId: 'A', conversationId: '9' });
+    expect(getSupportPanel()?.id).toBe(id);
+    expect(mockDispatch).not.toHaveBeenCalled();
+    // Once closed, the next one is a page.
+    closeSupportPanel();
+    expect(opensSupportInPanel()).toBe(false);
+    presentIntercomSupportUi({ userId: 'A' });
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+
+    stack([{ name: ERootRoutes.Main }, supportPage]);
+    openWindow({ isWeb: true }, 1280);
+    expect(opensSupportInPanel()).toBe(false);
+    presentIntercomSupportUi({ userId: 'A', conversationId: '9' });
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(getSupportPanel()?.open).not.toBe(true);
+  });
 });
