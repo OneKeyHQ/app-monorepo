@@ -2,7 +2,13 @@
 
 import type { PropsWithChildren } from 'react';
 
-import { cleanup, render } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 
 import {
   resolveStockSimpleChartDisplayPoints,
@@ -12,6 +18,9 @@ import {
 import { AssetMarketSimpleChart } from './AssetMarketSimpleChart';
 
 type IChartProps = {
+  range: string;
+  allowAutoFallback?: boolean;
+  onRangeFallback?: (range: string) => void;
   priceMode: 'share' | 'token';
   tokenDetail?: { price?: string };
 };
@@ -27,7 +36,15 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
-    Button: Box,
+    Button: ({
+      children,
+      testID,
+      onPress,
+    }: PropsWithChildren<{ testID?: string; onPress: () => void }>) => (
+      <button data-testid={testID} onClick={onPress}>
+        {children}
+      </button>
+    ),
     ScrollView: Box,
     SizableText: Box,
     Stack: Box,
@@ -43,7 +60,7 @@ jest.mock('../../Market/components/PriceChangePercentage', () => ({
   PriceChangePercentage: () => null,
 }));
 jest.mock('../../Market/MarketDetailV2/components/StockSimpleChart', () => ({
-  TOKEN_SIMPLE_CHART_RANGES: ['1D'],
+  TOKEN_SIMPLE_CHART_RANGES: ['1D', '1W'],
 }));
 jest.mock(
   '../../Market/MarketDetailV2/hooks/MarketSimpleChartRangeChangeContext',
@@ -91,4 +108,14 @@ it.each(['1579.96', 1579.96])(
 it('passes no quote when the page has none', () => {
   render(<AssetMarketSimpleChart onRangeChange={jest.fn()} />);
   expect(mockChart.mock.calls[0][0].tokenDetail).toBeUndefined();
+});
+
+it('follows the chart to a range with trades until the user picks one', () => {
+  render(<AssetMarketSimpleChart onRangeChange={jest.fn()} />);
+  const last = () => mockChart.mock.calls.at(-1)?.[0];
+  expect(last()).toMatchObject({ range: '1D', allowAutoFallback: true });
+  act(() => last()?.onRangeFallback?.('1W'));
+  expect(last()).toMatchObject({ range: '1W', allowAutoFallback: true });
+  fireEvent.click(screen.getByTestId('asset-market-chart-range-1D'));
+  expect(last()).toMatchObject({ range: '1D', allowAutoFallback: false });
 });

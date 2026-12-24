@@ -2,15 +2,17 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Button, XStack } from '@onekeyhq/components';
+import { Button, XStack, resetAboveMainRoute } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { findMarketStockTokenVariant } from '@onekeyhq/kit/src/utils/findMarketStockTokenVariant';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { isStockTokenVariantTradable } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
   IMarketPreferredToken,
   IMarketTokenDetail,
@@ -20,6 +22,9 @@ import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
 import { useToDetailPage } from '../../Market/MarketHomeV2/components/MarketTokenList/hooks/useToMarketDetailPage';
 import { getLegacyMarketDetailV2RouteParams } from '../../Market/utils/legacyMarketNetwork';
 import { AssetDetailsTestIDs } from '../testIDs';
+
+// Lets UIKit finish the dismissal, as `switchTabAsync` does.
+const IOS_MODAL_DISMISS_WAIT_MS = 100;
 
 type IMarketDetailTarget = Parameters<ReturnType<typeof useToDetailPage>>[0];
 
@@ -135,9 +140,19 @@ export function ViewInMarketButton({
     switchToMarketTabFirst: true,
     from: EEnterWay.WalletTokenDetails,
   });
-  const handlePress = useCallback(() => {
-    popStack();
-    void toMarketDetailPage(stockId ? { ...target, stockId } : target);
+  const handlePress = useCallback(async () => {
+    const tappedAt = Date.now();
+    if (platformEnv.isNativeIOS) {
+      // Dismissing a modal while the tab changes can orphan native screen
+      // stacks on iOS and freeze navigation, so finish one before the other.
+      resetAboveMainRoute();
+      await timerUtils.wait(IOS_MODAL_DISMISS_WAIT_MS);
+    } else {
+      popStack();
+    }
+    await toMarketDetailPage(stockId ? { ...target, stockId } : target, {
+      tappedAt,
+    });
   }, [popStack, stockId, target, toMarketDetailPage]);
 
   // Market sends this asset back to its home page on web.

@@ -24,7 +24,10 @@ import {
   MARKET_SIMPLE_CHART_RANGE_MIN_WIDTH,
 } from '../../Market/MarketDetailV2/layouts/components/marketSimpleChartConstants';
 
-import type { IStockSimpleChartRangeChange } from '../../Market/MarketDetailV2/components/StockSimpleChart';
+import type {
+  IStockSimpleChartRange,
+  IStockSimpleChartRangeChange,
+} from '../../Market/MarketDetailV2/components/StockSimpleChart';
 
 const CHART_HEIGHT = 320;
 // Same pills as the range row of Market detail's mobile simple chart.
@@ -75,8 +78,8 @@ export function AssetMarketSimpleChart({
   onRangeChange: (change: IStockSimpleChartRangeChange | undefined) => void;
 }) {
   const intl = useIntl();
-  const [range, setRange] =
-    useState<(typeof TOKEN_SIMPLE_CHART_RANGES)[number]>('1D');
+  const [range, setRange] = useState<IStockSimpleChartRange>('1D');
+  const [isRangePicked, setIsRangePicked] = useState(false);
   const tokenDetail = useMemo(
     () =>
       livePrice === undefined || livePrice === null
@@ -109,7 +112,10 @@ export function AssetMarketSimpleChart({
               size="small"
               variant={range === item ? 'secondary' : 'tertiary'}
               borderRadius="$full"
-              onPress={() => setRange(item)}
+              onPress={() => {
+                setIsRangePicked(true);
+                setRange(item);
+              }}
             >
               {intl.formatMessage({
                 id: MARKET_SIMPLE_CHART_RANGE_LABEL_IDS[item],
@@ -129,6 +135,10 @@ export function AssetMarketSimpleChart({
           priceMode="token"
           priceScaleFormat="full"
           retainPreviousRange
+          // A quiet token has no trades in the first range, so open on one that
+          // has them. A range the user picked stays, even when empty.
+          allowAutoFallback={!isRangePicked}
+          onRangeFallback={setRange}
           onPriceUpdate={onPriceUpdate}
           onRangeChange={onRangeChange}
         />

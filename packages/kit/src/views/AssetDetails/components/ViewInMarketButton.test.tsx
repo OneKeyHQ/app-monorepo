@@ -10,6 +10,7 @@ import {
   screen,
 } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketTokenDetail } from '@onekeyhq/shared/types/market';
 
 import {
@@ -18,7 +19,7 @@ import {
 } from './ViewInMarketButton';
 
 const mockCalls: string[] = [];
-const mockToDetailPage = jest.fn((_target: unknown) => {
+const mockToDetailPage = jest.fn((_target: unknown, _options: unknown) => {
   mockCalls.push('open');
 });
 const mockUseToDetailPage = jest.fn((_options: unknown) => mockToDetailPage);
@@ -58,7 +59,12 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isNativeIOS: false },
+}));
 jest.mock('@onekeyhq/components', () => ({
+  resetAboveMainRoute: () => mockCalls.push('reset'),
   XStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
   Button: ({
     children,
@@ -107,6 +113,7 @@ afterEach(() => {
   jest.clearAllMocks();
   mockCalls.length = 0;
   mockXmrUnavailable = false;
+  platformEnv.isNativeIOS = false;
 });
 
 it('closes the asset modal before opening Market detail', async () => {
@@ -120,7 +127,27 @@ it('closes the asset modal before opening Market detail', async () => {
     await screen.findByTestId('asset-details-view-in-market-btn'),
   );
   expect(mockCalls).toEqual(['close', 'open']);
-  expect(mockToDetailPage).toHaveBeenCalledWith(target);
+  expect(mockToDetailPage).toHaveBeenCalledWith(target, expect.anything());
+});
+
+it('waits for the modal to be gone before opening Market on iOS', async () => {
+  platformEnv.isNativeIOS = true;
+  render(
+    <ViewInMarketButton
+      target={{ networkId: 'evm--1', tokenAddress: '0x1', symbol: 'ABC' }}
+    />,
+  );
+  const button = await screen.findByTestId('asset-details-view-in-market-btn');
+  jest.useFakeTimers();
+  try {
+    fireEvent.click(button);
+    await act(() => jest.advanceTimersByTimeAsync(99));
+    expect(mockCalls).toEqual(['reset']);
+    await act(() => jest.advanceTimersByTimeAsync(1));
+    expect(mockCalls).toEqual(['reset', 'open']);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 describe('a stock token', () => {
@@ -158,10 +185,10 @@ describe('a stock token', () => {
     mockFetchVariants.mockResolvedValue({ stockId: 'AAPL', items: [variant] });
     await press();
     expect(mockFetchVariants).toHaveBeenCalledWith({ stockId: 'AAPL' });
-    expect(mockToDetailPage).toHaveBeenCalledWith({
-      ...target,
-      stockId: 'AAPL',
-    });
+    expect(mockToDetailPage).toHaveBeenCalledWith(
+      { ...target, stockId: 'AAPL' },
+      expect.anything(),
+    );
   });
 
   it.each([
@@ -185,7 +212,7 @@ describe('a stock token', () => {
   ])('opens the token page when %s', async (_, answer) => {
     mockFetchVariants.mockImplementation(answer);
     await press();
-    expect(mockToDetailPage).toHaveBeenCalledWith(target);
+    expect(mockToDetailPage).toHaveBeenCalledWith(target, expect.anything());
   });
 });
 

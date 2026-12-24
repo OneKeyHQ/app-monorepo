@@ -52,6 +52,11 @@ function MarketChartContent() {
   const { network } = useAccountData({ networkId });
   const resolvedNetworkName = networkName || network?.name || '';
   const [price, setPrice] = useState<number>();
+  // The chart reports no price for a range without trades. Its last one is still
+  // the token's latest known price.
+  const handlePriceUpdate = useCallback((next: number | undefined) => {
+    if (next !== undefined) setPrice(next);
+  }, []);
   const [rangeChange, setRangeChange] =
     useState<IStockSimpleChartRangeChange>();
   const marketTarget = useMemo(
@@ -111,7 +116,7 @@ function MarketChartContent() {
             isNative={isNative}
             networkId={networkId}
             tokenAddress={tokenAddress}
-            onPriceUpdate={setPrice}
+            onPriceUpdate={handlePriceUpdate}
             onRangeChange={setRangeChange}
           />
           <ViewInMarketButton target={marketTarget} />
