@@ -1,7 +1,7 @@
 import {
-  getDeviceActiveThemePath,
+  getDeviceActiveThemeGuid,
+  hasThemeGuidCapability,
   hasThemeOverride,
-  hasThemePathCapability,
   isValidHexRgb888,
   normalizeHexRgb888,
 } from './themeSdkTypes';
@@ -16,44 +16,32 @@ describe('themeSdkTypes helpers', () => {
 
   it('requires at least one hero icon or portfolio style override', () => {
     expect(hasThemeOverride({})).toBe(false);
-    expect(hasThemeOverride({ id: 'only-id' })).toBe(false);
+    expect(hasThemeOverride({ guid: 'only-guid' })).toBe(false);
     expect(hasThemeOverride({ heroIcons: { settings: '' } })).toBe(false);
     expect(hasThemeOverride({ portfolioGradient: false })).toBe(true);
-    expect(hasThemeOverride({ portfolioOtherColor: '#a58470' })).toBe(true);
-    expect(
-      hasThemeOverride({
-        portfolioColors: [
-          '#ff852f',
-          '#ffcc91',
-          '#d65d20',
-          '#ffe9c9',
-          '#a34418',
-        ],
-      }),
-    ).toBe(true);
     expect(hasThemeOverride({ heroIcons: { scan: 'QUJD' } })).toBe(true);
   });
 
-  it('reads active themePath and capability from deviceStateInfo.settings', () => {
-    expect(getDeviceActiveThemePath(undefined)).toBeNull();
-    expect(hasThemePathCapability(undefined)).toBe(false);
-    expect(hasThemePathCapability({ deviceStateInfo: {} })).toBe(false);
+  it('reads active themeGuid and capability from deviceStateInfo.settings', () => {
+    expect(getDeviceActiveThemeGuid(undefined)).toBeNull();
+    expect(hasThemeGuidCapability(undefined)).toBe(false);
+    expect(hasThemeGuidCapability({ deviceStateInfo: {} })).toBe(false);
     expect(
-      hasThemePathCapability({
-        deviceStateInfo: { settings: { themePath: null } },
+      hasThemeGuidCapability({
+        deviceStateInfo: { settings: { themeGuid: null } },
       }),
     ).toBe(true);
     expect(
-      getDeviceActiveThemePath({
-        deviceStateInfo: { settings: { themePath: null } },
+      getDeviceActiveThemeGuid({
+        deviceStateInfo: { settings: { themeGuid: null } },
       }),
     ).toBeNull();
     expect(
-      getDeviceActiveThemePath({
+      getDeviceActiveThemeGuid({
         deviceStateInfo: {
-          settings: { themePath: 'vol1:/theme/theme.json' },
+          settings: { themeGuid: 'b86cc246-33e2-4c55-a56a-daedf8f0354f' },
         },
       }),
-    ).toBe('vol1:/theme/theme.json');
+    ).toBe('b86cc246-33e2-4c55-a56a-daedf8f0354f');
   });
 });

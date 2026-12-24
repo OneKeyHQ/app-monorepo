@@ -21,6 +21,7 @@ import {
   stagePendingDeviceTheme,
   useCurrentDeviceTheme,
 } from './hardwareThemeDemo';
+import { themeGuidById } from './hardwareThemeDemoPresets';
 import HardwareThemeDemoError, {
   useThemeDemoTransfer,
 } from './HardwareThemeDemoTransfer';
@@ -30,8 +31,7 @@ const mockSetDeviceTheme = jest.fn<
   Promise<{
     applied: boolean;
     readbackConfirmed: boolean;
-    activeThemePath: string | null;
-    themeId?: string;
+    activeThemeGuid: string | null;
   }>,
   [unknown]
 >();
@@ -39,16 +39,14 @@ const mockResetDeviceTheme = jest.fn<
   Promise<{
     applied: boolean;
     readbackConfirmed: boolean;
-    activeThemePath: string | null;
-    themeId?: string;
+    activeThemeGuid: string | null;
   }>,
   [unknown]
 >();
 const mockReadBackDeviceTheme = jest.fn<
   Promise<{
     verified?: boolean;
-    activeThemePath: string | null;
-    themeId?: string | null;
+    activeThemeGuid: string | null;
     unlocked?: boolean;
   }>,
   [unknown]
@@ -231,8 +229,7 @@ describe('useThemeDemoTransfer', () => {
     const deferred = createDeferred<{
       applied: boolean;
       readbackConfirmed: boolean;
-      activeThemePath: string | null;
-      themeId?: string;
+      activeThemeGuid: string | null;
     }>();
     mockSetDeviceTheme.mockReturnValueOnce(deferred.promise);
     const onConfirmed = jest.fn();
@@ -268,8 +265,7 @@ describe('useThemeDemoTransfer', () => {
       deferred.resolve({
         applied: true,
         readbackConfirmed: true,
-        activeThemePath: 'vol1:/theme/orange',
-        themeId: 'orange',
+        activeThemeGuid: themeGuidById.orange,
       });
       await Promise.resolve();
     });
@@ -277,16 +273,10 @@ describe('useThemeDemoTransfer', () => {
     expect(mockSetDeviceTheme).toHaveBeenCalledWith({
       dbDeviceId: device.id,
       themeParams: expect.objectContaining({
-        id: 'orange',
+        guid: themeGuidById.orange,
+        name: 'Horizon Orange',
+        version: '1.0',
         portfolioGradient: true,
-        portfolioColors: [
-          '#FF852F',
-          '#FFCC91',
-          '#D65D20',
-          '#FFE9C9',
-          '#A34418',
-        ],
-        portfolioOtherColor: '#A58470',
       }),
     });
     expect(result.current.stage).toBe('success');
@@ -299,8 +289,7 @@ describe('useThemeDemoTransfer', () => {
     mockSetDeviceTheme.mockResolvedValueOnce({
       applied: true,
       readbackConfirmed: true,
-      activeThemePath: 'vol1:/theme/softies',
-      themeId: 'softies',
+      activeThemeGuid: themeGuidById.softies,
     });
 
     const { result } = renderHook(() =>
@@ -320,7 +309,9 @@ describe('useThemeDemoTransfer', () => {
     expect(mockSetDeviceTheme).toHaveBeenCalledWith({
       dbDeviceId: device.id,
       themeParams: expect.objectContaining({
-        id: 'softies',
+        guid: themeGuidById.softies,
+        name: 'Softies',
+        version: '1.0',
         heroIcons: {
           scan: expect.stringContaining('base64:'),
           nftGallery: expect.stringContaining('base64:'),
@@ -335,8 +326,7 @@ describe('useThemeDemoTransfer', () => {
     mockResetDeviceTheme.mockResolvedValueOnce({
       applied: true,
       readbackConfirmed: true,
-      activeThemePath: null,
-      themeId: 'default',
+      activeThemeGuid: null,
     });
 
     const { result } = renderHook(() => useThemeDemoTransfer({ device }));
@@ -394,23 +384,20 @@ describe('useThemeDemoTransfer', () => {
     mockSetDeviceTheme.mockResolvedValueOnce({
       applied: true,
       readbackConfirmed: false,
-      activeThemePath: null,
-      themeId: 'orange',
+      activeThemeGuid: null,
     });
     mockReadBackDeviceTheme
       .mockResolvedValueOnce({
         verified: false,
-        activeThemePath: null,
+        activeThemeGuid: null,
       })
       .mockResolvedValueOnce({
         verified: true,
-        activeThemePath: 'vol1:/theme/theme.json',
-        themeId: 'green',
+        activeThemeGuid: themeGuidById.green,
       })
       .mockResolvedValueOnce({
         verified: true,
-        activeThemePath: 'vol1:/theme/theme.json',
-        themeId: 'orange',
+        activeThemeGuid: themeGuidById.orange,
       });
 
     const { result } = renderHook(() => useThemeDemoTransfer({ device }));
@@ -434,7 +421,7 @@ describe('useThemeDemoTransfer', () => {
     expect(mockReadBackDeviceTheme).toHaveBeenCalledTimes(1);
     expect(mockSetDeviceTheme).toHaveBeenCalledTimes(1);
 
-    // Mismatched themeId in theme.json is rejected instead of falsely confirming.
+    // Mismatched theme GUID is rejected instead of falsely confirming.
     await act(async () => {
       result.current.retry();
       await Promise.resolve();
@@ -466,8 +453,7 @@ describe('useThemeDemoTransfer', () => {
       .mockResolvedValueOnce({
         applied: true,
         readbackConfirmed: true,
-        activeThemePath: 'vol1:/theme/orange',
-        themeId: 'orange',
+        activeThemeGuid: themeGuidById.orange,
       });
 
     const { result } = renderHook(() => useThemeDemoTransfer({ device }));
@@ -500,7 +486,7 @@ describe('useCurrentDeviceTheme', () => {
     const device = buildRealDevice('mount-readback');
     stagePendingDeviceTheme(device, 'green');
     mockReadBackDeviceTheme.mockResolvedValueOnce({
-      activeThemePath: 'vol1:/theme/green',
+      activeThemeGuid: themeGuidById.green,
     });
 
     const { result } = renderHook(() => useCurrentDeviceTheme(device));
@@ -514,21 +500,20 @@ describe('useCurrentDeviceTheme', () => {
       dbDeviceId: device.id,
     });
     expect(result.current.id).toBe('green');
-    expect(result.current.activeThemePath).toBe('vol1:/theme/green');
+    expect(result.current.activeThemeGuid).toBe(themeGuidById.green);
   });
 
-  it('resolves active preset from theme.json readback on mount when themePath is shared', async () => {
+  it('resolves active preset from the live GUID on mount', async () => {
     const device = {
       ...buildRealDevice('shared-manifest-readback'),
       deviceStateInfo: {
         status: { unlocked: true },
-        settings: { themePath: 'vol1:/theme/theme.json' },
+        settings: { themeGuid: themeGuidById.softies },
       },
     } as unknown as IDBDevice;
     mockReadBackDeviceTheme.mockResolvedValueOnce({
       verified: true,
-      activeThemePath: 'vol1:/theme/theme.json',
-      themeId: 'softies',
+      activeThemeGuid: themeGuidById.softies,
       unlocked: true,
     });
 
@@ -544,15 +529,14 @@ describe('useCurrentDeviceTheme', () => {
     });
     expect(result.current.id).toBe('softies');
     expect(result.current.label).toBe('Softies');
-    expect(result.current.activeThemePath).toBe('vol1:/theme/theme.json');
+    expect(result.current.activeThemeGuid).toBe(themeGuidById.softies);
   });
 
-  it('updates on HardwareDeviceStateUpdate and distinguishes unknown custom paths', () => {
+  it('updates on HardwareDeviceStateUpdate and distinguishes unknown custom GUIDs', () => {
     const device = buildRealDevice('bus-sync');
     confirmDeviceThemeReadback({
       device,
-      activeThemePath: 'vol1:/theme/orange',
-      themeId: 'orange',
+      activeThemeGuid: themeGuidById.orange,
     });
 
     const { result } = renderHook(() => useCurrentDeviceTheme(device));
@@ -568,7 +552,7 @@ describe('useCurrentDeviceTheme', () => {
         state: {
           revision: 12,
           identity: { serialNo: device.uuid, deviceId: device.deviceId },
-          settings: { themePath: 'vol1:/theme/unknown-other' },
+          settings: { themeGuid: '2ce3b301-7001-4524-8bcd-5ae79c3de151' },
         } as never,
       });
     });
@@ -584,12 +568,12 @@ describe('useCurrentDeviceTheme', () => {
         state: {
           revision: 13,
           identity: { serialNo: device.uuid, deviceId: device.deviceId },
-          settings: { themePath: '' },
+          settings: { themeGuid: '' },
         } as never,
       });
     });
 
     expect(result.current.id).toBe('default');
-    expect(result.current.activeThemePath).toBeNull();
+    expect(result.current.activeThemeGuid).toBeNull();
   });
 });

@@ -34,12 +34,12 @@ const mockGetWalletWithDevice = jest.fn<
   []
 >();
 const mockUseCurrentDeviceTheme = jest.fn<
-  { id: string; label: string; activeThemePath: string | null },
+  { id: string; label: string; activeThemeGuid: string | null },
   []
 >(() => ({
   id: 'default',
   label: 'Default',
-  activeThemePath: null,
+  activeThemeGuid: null,
 }));
 
 let mockDeviceType: EDeviceType | undefined = EDeviceType.Pro2;
@@ -221,7 +221,7 @@ describe('useDeviceGeneralOptions & DeviceSectionGeneral theme entry', () => {
     mockUseCurrentDeviceTheme.mockReturnValue({
       id: 'orange',
       label: 'Orange',
-      activeThemePath: 'vol1:/theme/orange',
+      activeThemeGuid: 'b86cc246-33e2-4c55-a56a-daedf8f0354f',
     });
   });
 

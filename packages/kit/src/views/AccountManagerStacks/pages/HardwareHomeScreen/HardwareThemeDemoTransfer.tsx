@@ -29,7 +29,10 @@ import {
   stagePendingDeviceTheme,
   themeOptions,
 } from './hardwareThemeDemo';
-import { buildThemeUploadParamsForPreset } from './hardwareThemeDemoPresets';
+import {
+  buildThemeUploadParamsForPreset,
+  themeGuidById,
+} from './hardwareThemeDemoPresets';
 
 import type { IThemeDemoId } from './hardwareThemeDemo';
 
@@ -192,7 +195,10 @@ export function useThemeDemoTransfer({
         if (attempt.controller.signal.aborted || active.current !== attempt) {
           return;
         }
-        if (res.verified === false) {
+        if (
+          res.verified === false ||
+          (res.activeThemeGuid ?? '') !== themeGuidById[attempt.themeId]
+        ) {
           attempt.errorKind = 'readback';
           attempt.stage = 'error';
           setState({ stage: 'error', progress: 100 });
@@ -200,8 +206,7 @@ export function useThemeDemoTransfer({
         }
         const { verified } = confirmDeviceThemeReadback({
           device,
-          activeThemePath: res.activeThemePath,
-          themeId: res.themeId,
+          activeThemeGuid: res.activeThemeGuid,
         });
         if (!verified) {
           attempt.errorKind = 'readback';
@@ -247,7 +252,10 @@ export function useThemeDemoTransfer({
         if (signal.aborted || active.current !== attempt) {
           return;
         }
-        if (!result.readbackConfirmed) {
+        if (
+          !result.readbackConfirmed ||
+          (result.activeThemeGuid ?? '') !== themeGuidById[attempt.themeId]
+        ) {
           attempt.errorKind = 'readback';
           attempt.stage = 'error';
           setState({ stage: 'error', progress: 100 });
@@ -255,8 +263,7 @@ export function useThemeDemoTransfer({
         }
         confirmDeviceThemeReadback({
           device,
-          activeThemePath: result.activeThemePath,
-          themeId: attempt.themeId,
+          activeThemeGuid: result.activeThemeGuid,
         });
         attempt.stage = 'success';
         setState({ stage: 'success', progress: 100 });

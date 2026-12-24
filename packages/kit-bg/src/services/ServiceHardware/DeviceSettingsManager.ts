@@ -26,9 +26,9 @@ import {
   type IDeviceResetThemeResponse,
   type IDeviceUploadThemeParams,
   type IDeviceUploadThemeResponse,
-  getDeviceActiveThemePath,
+  getDeviceActiveThemeGuid,
+  hasThemeGuidCapability,
   hasThemeOverride,
-  hasThemePathCapability,
 } from '@onekeyhq/shared/src/hardware/themeSdkTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
@@ -171,16 +171,14 @@ export type IReadBackDeviceThemeParams = {
 
 export type IReadBackDeviceThemeResult = {
   verified: boolean;
-  activeThemePath: string | null;
-  themeId?: string | null;
+  activeThemeGuid: string | null;
   unlocked?: boolean;
 };
 
 export type IDeviceThemeMutationResult = {
   applied: boolean;
   readbackConfirmed: boolean;
-  activeThemePath: string | null;
-  themeId?: string;
+  activeThemeGuid: string | null;
   path?: string;
   size?: number;
   entries?: string[];
@@ -959,25 +957,16 @@ export class DeviceSettingsManager extends ServiceHardwareManagerBase {
         } catch {
           // Live theme response was already fetched directly below.
         }
-        if (!themeRes.active || !themeRes.themePath) {
-          return {
-            verified: true,
-            activeThemePath: null,
-            themeId: 'default',
-            unlocked: themeRes.unlocked,
-          };
+        if (themeRes.active !== Boolean(themeRes.themeGuid)) {
+          return { verified: false, activeThemeGuid: null };
         }
         return {
           verified: true,
-          activeThemePath: themeRes.themePath,
-          themeId:
-            themeRes.unlocked || unlockOnLocked
-              ? (themeRes.themeId ?? null)
-              : undefined,
+          activeThemeGuid: themeRes.themeGuid || null,
           unlocked: themeRes.unlocked,
         };
       } catch {
-        return { verified: false, activeThemePath: null };
+        return { verified: false, activeThemeGuid: null };
       }
     }
 
@@ -989,8 +978,8 @@ export class DeviceSettingsManager extends ServiceHardwareManagerBase {
           EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG,
         silentMode: true,
       });
-      if (!state || !hasThemePathCapability({ deviceStateInfo: state })) {
-        return { verified: false, activeThemePath: null };
+      if (!state || !hasThemeGuidCapability({ deviceStateInfo: state })) {
+        return { verified: false, activeThemeGuid: null };
       }
       await localDb
         .updateDeviceState({
@@ -1009,13 +998,13 @@ export class DeviceSettingsManager extends ServiceHardwareManagerBase {
       } catch {
         // Snapshot state was already persisted directly above.
       }
-      const rawPath = getDeviceActiveThemePath({ deviceStateInfo: state });
+      const rawGuid = getDeviceActiveThemeGuid({ deviceStateInfo: state });
       return {
         verified: true,
-        activeThemePath: rawPath || null,
+        activeThemeGuid: rawGuid || null,
       };
     } catch {
-      return { verified: false, activeThemePath: null };
+      return { verified: false, activeThemeGuid: null };
     }
   }
 
@@ -1058,23 +1047,19 @@ export class DeviceSettingsManager extends ServiceHardwareManagerBase {
             await convertDeviceResponse<IDeviceUploadThemeResponse>(() =>
               uploadTheme(compatibleConnectId, themeParams),
             );
-          if (
-            typeof uploadResponse.themePath === 'string' &&
-            uploadResponse.themePath.length > 0
-          ) {
+          if (uploadResponse.themeGuid === themeParams.guid) {
             try {
               await this._waitForProtocolV2SettingsSync({
                 device,
                 compatibleConnectId,
               });
             } catch {
-              // Live themePath was already confirmed by deviceUploadTheme.
+              // Live themeGuid was already confirmed by deviceUploadTheme.
             }
             return {
               applied: true,
               readbackConfirmed: true,
-              activeThemePath: uploadResponse.themePath,
-              themeId: uploadResponse.manifest?.id ?? themeParams.id,
+              activeThemeGuid: uploadResponse.themeGuid,
               path: uploadResponse.path,
               size: uploadResponse.size,
               entries: uploadResponse.entries,
@@ -1083,28 +1068,18 @@ export class DeviceSettingsManager extends ServiceHardwareManagerBase {
           }
 
           // Firmware applies theme changes live without rebooting; if SDK
-          // post-apply readback missed themePath, retry reading on the same device.
-          const expectedThemeId = uploadResponse.manifest?.id ?? themeParams.id;
+          // post-apply readback missed themeGuid, retry reading on the same device.
           const fallbackReadback = await this._readLiveDeviceTheme({
             device,
             compatibleConnectId,
           });
-          const activeThemePath = fallbackReadback.activeThemePath;
-          const matchesThemeId =
-            expectedThemeId === undefined ||
-            fallbackReadback.themeId === undefined ||
-            fallbackReadback.themeId === expectedThemeId;
+          const activeThemeGuid = fallbackReadback.activeThemeGuid;
           const readbackConfirmed =
-            fallbackReadback.verified &&
-            Boolean(activeThemePath) &&
-            matchesThemeId;
+            fallbackReadback.verified && activeThemeGuid === themeParams.guid;
           return {
             applied: true,
             readbackConfirmed,
-            activeThemePath,
-            themeId: readbackConfirmed
-              ? (fallbackReadback.themeId ?? expectedThemeId)
-              : (fallbackReadback.themeId ?? undefined),
+            activeThemeGuid,
             path: uploadResponse.path,
             size: uploadResponse.size,
             entries: uploadResponse.entries,
@@ -1155,39 +1130,18 @@ export class DeviceSettingsManager extends ServiceHardwareManagerBase {
             await convertDeviceResponse<IDeviceResetThemeResponse>(() =>
               resetTheme(compatibleConnectId, {}),
             );
-          if (
-            typeof resetResponse.themePath === 'string' &&
-            resetResponse.themePath.length === 0
-          ) {
-            try {
-              await this._waitForProtocolV2SettingsSync({
-                device,
-                compatibleConnectId,
-              });
-            } catch {
-              // Live empty themePath was already confirmed by deviceResetTheme.
-            }
-            return {
-              applied: true,
-              readbackConfirmed: true,
-              activeThemePath: null,
-              themeId: 'default',
-              message: resetResponse.message,
-            };
-          }
-
+          // A null SDK result can also mean the settings refresh failed.
           const fallbackReadback = await this._readLiveDeviceTheme({
             device,
             compatibleConnectId,
           });
-          const activeThemePath = fallbackReadback.activeThemePath;
+          const activeThemeGuid = fallbackReadback.activeThemeGuid;
           const readbackConfirmed =
-            fallbackReadback.verified && activeThemePath === null;
+            fallbackReadback.verified && activeThemeGuid === null;
           return {
             applied: true,
             readbackConfirmed,
-            activeThemePath,
-            themeId: 'default',
+            activeThemeGuid,
             message: resetResponse.message,
           };
         },

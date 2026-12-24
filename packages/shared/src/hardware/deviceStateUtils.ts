@@ -401,6 +401,7 @@ export function projectLegacyDeviceFeaturesFromState(
     displayRotation: settings.displayRotation,
     experimentalFeatures: settings.experimentalFeatures,
     wallpaperPath: settings.wallpaperPath,
+    themeGuid: settings.themeGuid,
     brightness: settings.brightness,
     animationEnabled: settings.animationEnabled,
     tapToWake: settings.tapToWake,

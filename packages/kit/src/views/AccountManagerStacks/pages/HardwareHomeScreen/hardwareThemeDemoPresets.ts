@@ -2,7 +2,6 @@
 import {
   type IDeviceUploadThemeParams,
   type IPro2ThemeHeroIcons,
-  type IPro2ThemePortfolioColors,
   PRO2_THEME_HERO_ICON_SIZE,
 } from '@onekeyhq/shared/src/hardware/themeSdkTypes';
 import deviceHomeScreenUtils from '@onekeyhq/shared/src/utils/deviceHomeScreenUtils';
@@ -105,92 +104,27 @@ export const featuredThemeIds = themeIds.filter(
   (id) => 'icons' in themeOptions[id],
 );
 
-type IPresetPortfolioPalette = {
-  portfolioColors: IPro2ThemePortfolioColors;
-  portfolioOtherColor: string;
-  portfolioGradient: boolean;
+// A preset keeps its package identity across reconnects and locked reads.
+export const themeGuidById: Record<IThemeDemoId, string> = {
+  default: '',
+  orange: 'b86cc246-33e2-4c55-a56a-daedf8f0354f',
+  green: 'fe7d80f9-6d12-4b26-b714-3ce88490a4b2',
+  pink: '741946e6-fe68-40f7-b7dd-ca243f001587',
+  aqua: '926f2c60-29cc-4527-b1e8-99c026d11547',
+  lilac: '80e8d665-c949-4f6a-ad83-69fcfac5260b',
+  butter: 'f8ecdf45-fae9-4ba7-ab88-3284921c6c4f',
+  cherry: 'be962615-2af4-4dc9-8de6-27e484e9e8b3',
+  softies: 'd6d6c0a7-9bcd-46bd-8f7a-19b2c046af82',
+  noir: '94a8cafb-2c87-4a01-9409-867c6b323513',
+  studio: 'cf32c9fa-ac57-4058-9698-5eec741dee6a',
+  kuro: '4a983733-21f0-4d85-9f66-24e65867c1ba',
+  pitlane: 'ae8191b9-e29e-425d-8c1d-5cb29073eb91',
+  binance: 'ed417da6-3b72-4df5-aadc-97a07bb7cd21',
 };
 
-const PRESET_PORTFOLIO_PALETTES: Record<
-  Exclude<IThemeDemoId, 'default'>,
-  IPresetPortfolioPalette
-> = {
-  orange: {
-    portfolioColors: ['#FF852F', '#FFCC91', '#D65D20', '#FFE9C9', '#A34418'],
-    portfolioOtherColor: '#A58470',
-    portfolioGradient: true,
-  },
-  green: {
-    portfolioColors: ['#B5E76B', '#DAF6AC', '#77B346', '#F0FBD8', '#4D853A'],
-    portfolioOtherColor: '#8A9A7A',
-    portfolioGradient: true,
-  },
-  pink: {
-    portfolioColors: ['#FF91B3', '#FFD0E1', '#DD588B', '#FFE9F0', '#A83C69'],
-    portfolioOtherColor: '#A58291',
-    portfolioGradient: true,
-  },
-  aqua: {
-    portfolioColors: ['#53D9D0', '#ACF2E8', '#27A9AB', '#DDFBF6', '#327C85'],
-    portfolioOtherColor: '#7C999C',
-    portfolioGradient: true,
-  },
-  lilac: {
-    portfolioColors: ['#B59AFB', '#D6C0FF', '#9870D2', '#F0E7FF', '#7358A6'],
-    portfolioOtherColor: '#968BA2',
-    portfolioGradient: true,
-  },
-  butter: {
-    portfolioColors: ['#F5DB7D', '#FFE9A0', '#D3AB48', '#FFF6D4', '#A48139'],
-    portfolioOtherColor: '#A39877',
-    portfolioGradient: true,
-  },
-  cherry: {
-    portfolioColors: ['#DF6D8B', '#F3A9BD', '#B74F71', '#FFE2E8', '#994762'],
-    portfolioOtherColor: '#9C808B',
-    portfolioGradient: true,
-  },
-  softies: {
-    portfolioColors: ['#F6AFC8', '#C0ADF9', '#E683AD', '#EEDFFE', '#9B82DB'],
-    portfolioOtherColor: '#9D93A8',
-    portfolioGradient: true,
-  },
-  noir: {
-    portfolioColors: ['#F3F3F5', '#B9BBC1', '#7A7D85', '#D6D8DE', '#52555D'],
-    portfolioOtherColor: '#6E717A',
-    portfolioGradient: false,
-  },
-  studio: {
-    portfolioColors: ['#FF6B0B', '#E4DBCF', '#D95300', '#F5EFE6', '#9C4212'],
-    portfolioOtherColor: '#9E9386',
-    portfolioGradient: false,
-  },
-  kuro: {
-    portfolioColors: ['#FFDF60', '#94CFF1', '#F0B928', '#CBE9FB', '#5B9BC2'],
-    portfolioOtherColor: '#8D98A3',
-    portfolioGradient: true,
-  },
-  pitlane: {
-    portfolioColors: ['#FF4329', '#FFF1D9', '#D62B16', '#FFD5CC', '#9E2114'],
-    portfolioOtherColor: '#9B8B82',
-    portfolioGradient: true,
-  },
-  binance: {
-    portfolioColors: ['#FCD535', '#F9E9A3', '#E0B418', '#FFF5C8', '#A68310'],
-    portfolioOtherColor: '#9D957A',
-    portfolioGradient: true,
-  },
-};
-
-const FIRMWARE_PRESET_ALIASES: Record<string, IThemeDemoId> = {
-  horizon_orange: 'orange',
-  moss_green: 'green',
-  blossom_pink: 'pink',
-  aqua_splash: 'aqua',
-  lavender_oil: 'lilac',
-  anise_flower: 'butter',
-  burgundy: 'cherry',
-};
+export function presetForGuid(guid: string | null | undefined) {
+  return themeIds.find((id) => themeGuidById[id] === guid);
+}
 
 export function resolveThemeDemoId(
   themeId?: string | null,
@@ -205,7 +139,7 @@ export function resolveThemeDemoId(
   if (trimmed in themeOptions) {
     return trimmed as IThemeDemoId;
   }
-  return FIRMWARE_PRESET_ALIASES[trimmed];
+  return presetForGuid(trimmed);
 }
 
 export async function buildThemeUploadParamsForPreset(
@@ -216,7 +150,6 @@ export async function buildThemeUploadParamsForPreset(
   },
 ): Promise<IDeviceUploadThemeParams> {
   const option = themeOptions[themeId];
-  const palette = PRESET_PORTFOLIO_PALETTES[themeId];
 
   let heroIcons: IPro2ThemeHeroIcons | undefined;
   if ('icons' in option) {
@@ -243,10 +176,10 @@ export async function buildThemeUploadParamsForPreset(
   }
 
   return {
-    id: themeId,
-    portfolioColors: palette.portfolioColors,
-    portfolioOtherColor: palette.portfolioOtherColor,
-    portfolioGradient: palette.portfolioGradient,
+    guid: themeGuidById[themeId],
+    name: option.en,
+    version: '1.0',
+    portfolioGradient: themeId !== 'noir' && themeId !== 'studio',
     ...(heroIcons ? { heroIcons } : {}),
   };
 }

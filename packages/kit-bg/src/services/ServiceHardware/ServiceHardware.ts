@@ -64,8 +64,8 @@ import {
   type ICoreSdkModuleWithTheme,
   PRO2_THEME_HERO_ICON_RADIUS,
   PRO2_THEME_HERO_ICON_SIZE,
-  getDeviceActiveThemePath,
-  hasThemePathCapability,
+  getDeviceActiveThemeGuid,
+  hasThemeGuidCapability,
 } from '@onekeyhq/shared/src/hardware/themeSdkTypes';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -4066,7 +4066,7 @@ class ServiceHardware extends ServiceBase {
   }): Promise<{
     supported: boolean;
     iconSize: { width: number; height: number; radius?: number } | undefined;
-    activeThemePath: string | null;
+    activeThemeGuid: string | null;
   }> {
     const sdkModule = (await CoreSDKLoader()) as ICoreSdkModuleWithTheme;
     const device = await localDb.getDevice(checkIsDefined(dbDeviceId));
@@ -4077,7 +4077,7 @@ class ServiceHardware extends ServiceBase {
       isProtocolV2ProductType(device.deviceType) &&
       (device.vendor ?? EHardwareVendor.onekey) === EHardwareVendor.onekey;
     const supported =
-      isV2Product && (Boolean(sdkIconSize) || hasThemePathCapability(device));
+      isV2Product && (Boolean(sdkIconSize) || hasThemeGuidCapability(device));
     const iconSize =
       sdkIconSize ??
       (isV2Product
@@ -4091,7 +4091,7 @@ class ServiceHardware extends ServiceBase {
     return {
       supported,
       iconSize,
-      activeThemePath: getDeviceActiveThemePath(device),
+      activeThemeGuid: getDeviceActiveThemeGuid(device),
     };
   }
 

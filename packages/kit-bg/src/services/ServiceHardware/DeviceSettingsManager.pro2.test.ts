@@ -824,6 +824,22 @@ describe('DeviceSettingsManager device adapters', () => {
 });
 
 describe('DeviceSettingsManager Pro2 theme management', () => {
+  const orangeGuid = 'b86cc246-33e2-4c55-a56a-daedf8f0354f';
+  const greenGuid = 'fe7d80f9-6d12-4b26-b714-3ce88490a4b2';
+  const softiesGuid = 'd6d6c0a7-9bcd-46bd-8f7a-19b2c046af82';
+  const orangeParams = {
+    guid: orangeGuid,
+    name: 'Horizon Orange',
+    version: '1.0',
+    portfolioGradient: true,
+  };
+  const greenParams = {
+    guid: greenGuid,
+    name: 'Moss Green',
+    version: '1.0',
+    portfolioGradient: true,
+  };
+
   type IWithHardwareProcessing = (
     action: () => Promise<unknown>,
     options: {
@@ -904,16 +920,21 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
     const device = buildDevice(EDeviceType.Pro2);
     const updatedDevice = {
       ...device,
-      deviceStateInfo: { settings: { themePath: 'vol1:/theme/orange' } },
+      deviceStateInfo: { settings: { themeGuid: orangeGuid } },
     } as unknown as IDBDevice;
     const deviceUploadTheme = jest.fn(async () => ({
       success: true as const,
       payload: {
         path: 'vol1:/theme/orange/theme.okpkg',
-        themePath: 'vol1:/theme/orange',
+        themeGuid: orangeGuid,
         size: 1234,
-        entries: 1,
-        manifest: { id: 'orange' },
+        entries: ['theme.json'],
+        manifest: {
+          guid: orangeGuid,
+          name: 'orange',
+          version: '1.0',
+          files: [],
+        },
       },
     }));
 
@@ -925,16 +946,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
 
     const result = await manager.setDeviceTheme({
       dbDeviceId: device.id,
-      themeParams: {
-        id: 'orange',
-        portfolioColors: [
-          '#FF852F',
-          '#FFCC91',
-          '#D65D20',
-          '#FFE9C9',
-          '#A34418',
-        ],
-      },
+      themeParams: orangeParams,
     });
 
     expect(withHardwareProcessing).toHaveBeenCalledWith(
@@ -945,36 +957,35 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
         skipPortfolioSync: true,
       }),
     );
-    expect(deviceUploadTheme).toHaveBeenCalledWith('PRO2_CONNECT_ID', {
-      id: 'orange',
-      portfolioColors: ['#FF852F', '#FFCC91', '#D65D20', '#FFE9C9', '#A34418'],
-    });
+    expect(deviceUploadTheme).toHaveBeenCalledWith(
+      'PRO2_CONNECT_ID',
+      orangeParams,
+    );
     expect(waitForSync).toHaveBeenCalledTimes(1);
     expect(result).toEqual(
       expect.objectContaining({
         applied: true,
         readbackConfirmed: true,
-        activeThemePath: 'vol1:/theme/orange',
-        themeId: 'orange',
+        activeThemeGuid: orangeGuid,
         path: 'vol1:/theme/orange/theme.okpkg',
         size: 1234,
-        entries: 1,
+        entries: ['theme.json'],
       }),
     );
   });
 
-  test('retries live settings readback once when uploadResponse lacks themePath and marks unconfirmed if readback still fails', async () => {
+  test('retries live settings readback once when uploadResponse lacks themeGuid and marks unconfirmed if readback still fails', async () => {
     const staleDevice = {
       ...buildDevice(EDeviceType.Neo),
-      deviceStateInfo: { settings: { themePath: 'vol1:/theme/stale.json' } },
+      deviceStateInfo: { settings: { themeGuid: orangeGuid } },
     } as unknown as IDBDevice;
     const deviceUploadTheme = jest.fn(async () => ({
       success: true as const,
       payload: {
         path: 'vol1:/theme/theme.okpkg',
-        themePath: null,
+        themeGuid: null,
         size: 512,
-        entries: 1,
+        entries: ['theme.json'],
       },
     }));
 
@@ -984,22 +995,13 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
         sdk: { deviceUploadTheme },
         liveState: {
           revision: 9,
-          settings: { themePath: 'vol1:/theme/theme.json' },
+          settings: { themeGuid: greenGuid },
         },
       });
 
     const retryResult = await retryOkManager.setDeviceTheme({
       dbDeviceId: staleDevice.id,
-      themeParams: {
-        id: 'green',
-        portfolioColors: [
-          '#34B46A',
-          '#9DE2B7',
-          '#1E8348',
-          '#D7F5E3',
-          '#165E34',
-        ],
-      },
+      themeParams: greenParams,
     });
     expect(deviceUploadTheme).toHaveBeenCalledTimes(1);
     expect(okRead).toHaveBeenCalledWith(
@@ -1009,7 +1011,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
       }),
     );
     expect(retryResult.readbackConfirmed).toBe(true);
-    expect(retryResult.activeThemePath).toBe('vol1:/theme/theme.json');
+    expect(retryResult.activeThemeGuid).toBe(greenGuid);
 
     const { manager: failReadManager } = buildThemeManager({
       device: staleDevice,
@@ -1022,33 +1024,24 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
 
     const failedResult = await failReadManager.setDeviceTheme({
       dbDeviceId: staleDevice.id,
-      themeParams: {
-        id: 'green',
-        portfolioColors: [
-          '#34B46A',
-          '#9DE2B7',
-          '#1E8348',
-          '#D7F5E3',
-          '#165E34',
-        ],
-      },
+      themeParams: greenParams,
     });
 
     expect(failedResult.applied).toBe(true);
     expect(failedResult.readbackConfirmed).toBe(false);
-    expect(failedResult.activeThemePath).toBeNull();
+    expect(failedResult.activeThemeGuid).toBeNull();
   });
 
-  test('verifies fallback themeId via deviceGetTheme and rejects mismatched theme.json ids', async () => {
+  test('verifies the live GUID via deviceGetTheme and rejects mismatched GUIDs', async () => {
     const device = buildDevice(EDeviceType.Pro2);
     const deviceUploadTheme = jest.fn(async () => ({
       success: true as const,
       payload: {
         path: 'vol1:/theme/theme.okpkg',
-        themePath: null,
+        themeGuid: null,
         size: 512,
-        entries: 1,
-        manifest: { v: 1 as const, id: 'green' },
+        entries: ['theme.json'],
+        manifest: { guid: greenGuid, name: 'green', version: '1.0', files: [] },
       },
     }));
     const deviceGetTheme = jest
@@ -1057,9 +1050,13 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
         success: true as const,
         payload: {
           active: true,
-          themePath: 'vol1:/theme/theme.json',
-          themeId: 'green',
-          manifest: { v: 1, id: 'green' },
+          themeGuid: greenGuid,
+          manifest: {
+            guid: greenGuid,
+            name: 'green',
+            version: '1.0',
+            files: [],
+          },
           manifestPresent: true,
           unlocked: true,
         },
@@ -1068,9 +1065,13 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
         success: true as const,
         payload: {
           active: true,
-          themePath: 'vol1:/theme/theme.json',
-          themeId: 'orange',
-          manifest: { v: 1, id: 'orange' },
+          themeGuid: orangeGuid,
+          manifest: {
+            guid: orangeGuid,
+            name: 'orange',
+            version: '1.0',
+            files: [],
+          },
           manifestPresent: true,
           unlocked: true,
         },
@@ -1083,14 +1084,14 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
 
     const matched = await manager.setDeviceTheme({
       dbDeviceId: device.id,
-      themeParams: { id: 'green', portfolioGradient: true },
+      themeParams: greenParams,
     });
     expect(deviceGetTheme).toHaveBeenCalledWith('PRO2_CONNECT_ID', {
       unlockOnLocked: false,
     });
     expect(getDeviceState).not.toHaveBeenCalled();
     expect(matched.readbackConfirmed).toBe(true);
-    expect(matched.themeId).toBe('green');
+    expect(matched.activeThemeGuid).toBe(greenGuid);
 
     const { manager: mismatchManager } = buildThemeManager({
       device,
@@ -1098,10 +1099,10 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
     });
     const mismatched = await mismatchManager.setDeviceTheme({
       dbDeviceId: device.id,
-      themeParams: { id: 'green', portfolioGradient: true },
+      themeParams: greenParams,
     });
     expect(mismatched.readbackConfirmed).toBe(false);
-    expect(mismatched.themeId).toBe('orange');
+    expect(mismatched.activeThemeGuid).toBe(orangeGuid);
   });
 
   test('rejects unsupported devices and empty theme overrides before calling SDK', async () => {
@@ -1118,16 +1119,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
     await expect(
       classicManager.setDeviceTheme({
         dbDeviceId: classicDevice.id,
-        themeParams: {
-          id: 'orange',
-          portfolioColors: [
-            '#FF852F',
-            '#FFCC91',
-            '#D65D20',
-            '#FFE9C9',
-            '#A34418',
-          ],
-        },
+        themeParams: orangeParams,
       }),
     ).rejects.toThrow(
       'Custom homescreen themes are only supported on Protocol V2 devices.',
@@ -1143,7 +1135,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
     await expect(
       pro2Manager.setDeviceTheme({
         dbDeviceId: pro2Device.id,
-        themeParams: { id: 'empty' },
+        themeParams: { guid: greenGuid, name: 'Empty', version: '1.0' },
       }),
     ).rejects.toThrow(
       'Theme configuration must include at least one hero icon or portfolio style override.',
@@ -1161,16 +1153,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
     await expect(
       manager.setDeviceTheme({
         dbDeviceId: device.id,
-        themeParams: {
-          id: 'orange',
-          portfolioColors: [
-            '#FF852F',
-            '#FFCC91',
-            '#D65D20',
-            '#FFE9C9',
-            '#A34418',
-          ],
-        },
+        themeParams: orangeParams,
       }),
     ).rejects.toThrow(
       'Current hardware SDK does not support deviceUploadTheme.',
@@ -1194,17 +1177,18 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
     const device = buildDevice(EDeviceType.Pro2);
     const updatedDevice = {
       ...device,
-      deviceStateInfo: { settings: { themePath: '' } },
+      deviceStateInfo: { settings: { themeGuid: '' } },
     } as unknown as IDBDevice;
     const deviceResetTheme = jest.fn(async () => ({
       success: true as const,
-      payload: { themePath: '', message: 'Reset ok' },
+      payload: { themeGuid: null, message: 'Reset ok' },
     }));
 
     const { manager, withHardwareProcessing } = buildThemeManager({
       device,
       updatedDevice,
       sdk: { deviceResetTheme },
+      liveState: { revision: 10, settings: { themeGuid: null } },
       syncImpl: async () => {
         throw new OneKeyLocalError('sync event timeout');
       },
@@ -1227,13 +1211,33 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
       expect.objectContaining({
         applied: true,
         readbackConfirmed: true,
-        activeThemePath: null,
-        themeId: 'default',
+        activeThemeGuid: null,
       }),
     );
   });
 
-  test('readBackDeviceTheme syncs live settings state without withHardwareProcessing and detects missing themePath readback', async () => {
+  test('does not confirm a reset when the device still reports a custom GUID', async () => {
+    const device = buildDevice(EDeviceType.Pro2);
+    const { manager } = buildThemeManager({
+      device,
+      sdk: {
+        deviceResetTheme: jest.fn(async () => ({
+          success: true,
+          payload: { themeGuid: null },
+        })),
+      },
+      liveState: { revision: 11, settings: { themeGuid: greenGuid } },
+    });
+
+    await expect(
+      manager.resetDeviceTheme({ dbDeviceId: device.id }),
+    ).resolves.toMatchObject({
+      readbackConfirmed: false,
+      activeThemeGuid: greenGuid,
+    });
+  });
+
+  test('readBackDeviceTheme syncs live settings state without withHardwareProcessing and detects missing themeGuid readback', async () => {
     const device = buildDevice(EDeviceType.Pro2);
     const { manager, withHardwareProcessing, waitForSync, getDeviceState } =
       buildThemeManager({
@@ -1241,7 +1245,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
         sdk: {},
         liveState: {
           revision: 7,
-          settings: { themePath: '' },
+          settings: { themeGuid: '' },
         },
       });
 
@@ -1264,7 +1268,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
         source: 'settings-read',
       }),
     );
-    expect(res).toEqual({ verified: true, activeThemePath: null });
+    expect(res).toEqual({ verified: true, activeThemeGuid: null });
 
     const { manager: unverifiedManager } = buildThemeManager({
       device,
@@ -1276,7 +1280,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
     const failedRes = await unverifiedManager.readBackDeviceTheme({
       dbDeviceId: device.id,
     });
-    expect(failedRes).toEqual({ verified: false, activeThemePath: null });
+    expect(failedRes).toEqual({ verified: false, activeThemeGuid: null });
 
     const deviceGetTheme = jest
       .fn()
@@ -1284,9 +1288,13 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
         success: true as const,
         payload: {
           active: true,
-          themePath: 'vol1:/theme/theme.json',
-          themeId: 'softies',
-          manifest: { v: 1, id: 'softies' },
+          themeGuid: softiesGuid,
+          manifest: {
+            guid: softiesGuid,
+            name: 'softies',
+            version: '1.0',
+            files: [],
+          },
           manifestPresent: true,
           unlocked: true,
         },
@@ -1295,8 +1303,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
         success: true as const,
         payload: {
           active: true,
-          themePath: 'vol1:/theme/theme.json',
-          themeId: null,
+          themeGuid: softiesGuid,
           manifest: null,
           manifestPresent: false,
           unlocked: false,
@@ -1306,16 +1313,20 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
         success: true as const,
         payload: {
           active: true,
-          themePath: 'vol1:/theme/theme.json',
-          themeId: 'softies',
-          manifest: { v: 1, id: 'softies' },
+          themeGuid: softiesGuid,
+          manifest: {
+            guid: softiesGuid,
+            name: 'softies',
+            version: '1.0',
+            files: [],
+          },
           manifestPresent: true,
           unlocked: true,
         },
       });
     const {
-      manager: themeIdManager,
-      withHardwareProcessing: themeIdProc,
+      manager: themeGuidManager,
+      withHardwareProcessing: themeGuidProc,
       getCompatibleConnectId,
     } = buildThemeManager({
       device,
@@ -1323,14 +1334,13 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
     });
 
     await expect(
-      themeIdManager.readBackDeviceTheme({ dbDeviceId: device.id }),
+      themeGuidManager.readBackDeviceTheme({ dbDeviceId: device.id }),
     ).resolves.toEqual({
       verified: true,
-      activeThemePath: 'vol1:/theme/theme.json',
-      themeId: 'softies',
+      activeThemeGuid: softiesGuid,
       unlocked: true,
     });
-    expect(themeIdProc).not.toHaveBeenCalled();
+    expect(themeGuidProc).not.toHaveBeenCalled();
 
     const { manager: lockedManager } = buildThemeManager({
       device,
@@ -1340,8 +1350,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
       lockedManager.readBackDeviceTheme({ dbDeviceId: device.id }),
     ).resolves.toEqual({
       verified: true,
-      activeThemePath: 'vol1:/theme/theme.json',
-      themeId: undefined,
+      activeThemeGuid: softiesGuid,
       unlocked: false,
     });
 
@@ -1357,8 +1366,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
       }),
     ).resolves.toEqual({
       verified: true,
-      activeThemePath: 'vol1:/theme/theme.json',
-      themeId: 'softies',
+      activeThemeGuid: softiesGuid,
       unlocked: true,
     });
     expect(unlockProc).toHaveBeenCalledWith(

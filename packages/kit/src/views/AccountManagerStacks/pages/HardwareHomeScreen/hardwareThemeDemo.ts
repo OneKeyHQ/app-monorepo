@@ -11,11 +11,12 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import {
-  getDeviceActiveThemePath,
-  hasThemePathCapability,
+  getDeviceActiveThemeGuid,
+  hasThemeGuidCapability,
 } from '@onekeyhq/shared/src/hardware/themeSdkTypes';
 
 import {
+  presetForGuid,
   resolveThemeDemoId,
   themeIds,
   themeOptions,
@@ -35,10 +36,9 @@ const inFlightDeviceQueries = new Map<string, Promise<unknown>>();
 
 type IPersistedDeviceThemeRecord = {
   id: IThemeDemoId;
-  activeThemePath: string | null;
+  activeThemeGuid: string | null;
   custom?: boolean;
   liveSession?: boolean;
-  manifestResolved?: boolean;
   pending?: {
     id: IThemeDemoId;
     expectedActive: boolean;
@@ -91,9 +91,9 @@ function readDeviceThemeRecord(
     const resolvedId = resolveThemeDemoId(candidate.id) ?? 'default';
     const record: IPersistedDeviceThemeRecord = {
       id: resolvedId,
-      activeThemePath:
-        typeof candidate.activeThemePath === 'string'
-          ? candidate.activeThemePath
+      activeThemeGuid:
+        typeof candidate.activeThemeGuid === 'string'
+          ? candidate.activeThemeGuid
           : null,
       ...(candidate.custom ? { custom: true } : {}),
       ...(candidate.pending &&
@@ -116,27 +116,20 @@ function readDeviceThemeRecord(
 function writeDeviceThemeRecord(
   deviceKey: string,
   record: IPersistedDeviceThemeRecord,
-  options:
-    | boolean
-    | { liveSession?: boolean; manifestResolved?: boolean } = false,
+  liveSession = false,
 ) {
   if (!deviceKey) {
     return;
   }
-  const liveSession =
-    typeof options === 'boolean' ? options : Boolean(options.liveSession);
-  const manifestResolved =
-    typeof options === 'boolean' ? false : Boolean(options.manifestResolved);
   const cleanRecord: IPersistedDeviceThemeRecord = {
     id: record.id,
-    activeThemePath: record.activeThemePath,
+    activeThemeGuid: record.activeThemeGuid,
     ...(record.custom ? { custom: true } : {}),
     ...(record.pending ? { pending: record.pending } : {}),
   };
   memoryDeviceThemeRecords.set(deviceKey, {
     ...cleanRecord,
     ...(liveSession ? { liveSession: true } : {}),
-    ...(manifestResolved ? { manifestResolved: true } : {}),
   });
   try {
     globalThis.localStorage?.setItem(
@@ -160,7 +153,7 @@ export function stagePendingDeviceTheme(
   const current = readDeviceThemeRecord(deviceKey);
   writeDeviceThemeRecord(deviceKey, {
     id: current?.id ?? 'default',
-    activeThemePath: current?.activeThemePath ?? null,
+    activeThemeGuid: current?.activeThemeGuid ?? null,
     pending: {
       id: themeId,
       expectedActive: themeId !== 'default',
@@ -181,121 +174,53 @@ export function clearPendingDeviceTheme(
   }
   writeDeviceThemeRecord(deviceKey, {
     id: current.id,
-    activeThemePath: current.activeThemePath,
+    activeThemeGuid: current.activeThemeGuid,
   });
 }
 
 export function confirmDeviceThemeReadback({
   device,
-  activeThemePath,
-  themeId,
+  activeThemeGuid,
 }: {
   device: Pick<IDBDevice, 'id' | 'uuid' | 'deviceId'>;
-  activeThemePath: string | null;
-  themeId?: string | null;
+  activeThemeGuid: string | null;
 }): { verified: boolean; activeId: IThemeDemoId } {
   const deviceKey = getDeviceThemeKey(device);
   const existing = deviceKey ? readDeviceThemeRecord(deviceKey) : undefined;
-  const normalizedPath =
-    activeThemePath && activeThemePath.length > 0 ? activeThemePath : null;
-  const resolvedThemeId = resolveThemeDemoId(themeId);
-
+  const resolvedThemeId = presetForGuid(activeThemeGuid);
   if (existing?.pending) {
     const { id: expectedId, expectedActive } = existing.pending;
-    if (expectedActive && !normalizedPath) {
-      return { verified: false, activeId: existing.id };
-    }
-    if (!expectedActive && normalizedPath) {
-      return { verified: false, activeId: existing.id };
-    }
     if (
-      expectedActive &&
-      themeId !== undefined &&
-      resolvedThemeId !== expectedId
+      expectedActive ? resolvedThemeId !== expectedId : Boolean(activeThemeGuid)
     ) {
       return { verified: false, activeId: existing.id };
     }
-    writeDeviceThemeRecord(
-      deviceKey,
-      {
-        id: expectedActive ? expectedId : 'default',
-        activeThemePath: normalizedPath,
-      },
-      {
-        liveSession: true,
-        manifestResolved: !expectedActive || themeId !== undefined,
-      },
-    );
-    return {
-      verified: true,
-      activeId: expectedActive ? expectedId : 'default',
-    };
   }
-
-  if (!normalizedPath) {
-    if (deviceKey) {
-      writeDeviceThemeRecord(
-        deviceKey,
-        {
-          id: 'default',
-          activeThemePath: null,
-        },
-        { liveSession: true, manifestResolved: true },
-      );
-    }
-    return { verified: true, activeId: 'default' };
-  }
-
-  const matchesKnownCustom =
-    themeId === undefined &&
-    Boolean(
-      existing &&
-      !existing.custom &&
-      existing.activeThemePath === normalizedPath,
-    );
-  let nextId: IThemeDemoId = 'default';
-  let isCustom = false;
-  if (resolvedThemeId) {
-    nextId = resolvedThemeId;
-  } else if (themeId !== undefined) {
-    isCustom = true;
-  } else if (matchesKnownCustom && existing) {
-    nextId = resolveThemeDemoId(existing.id) ?? 'default';
-  } else {
-    isCustom = true;
-  }
+  const activeId = resolvedThemeId ?? 'default';
   if (deviceKey) {
     writeDeviceThemeRecord(
       deviceKey,
       {
-        id: nextId,
-        activeThemePath: normalizedPath,
-        ...(isCustom ? { custom: true } : {}),
+        id: activeId,
+        activeThemeGuid: activeThemeGuid || null,
+        ...(activeThemeGuid && !resolvedThemeId ? { custom: true } : {}),
       },
-      { liveSession: true, manifestResolved: themeId !== undefined },
+      true,
     );
   }
-  return { verified: true, activeId: nextId };
+  return { verified: true, activeId };
 }
 
 function getDeviceThemeSnapshotKey(device?: IDBDevice) {
   const deviceKey = getDeviceThemeKey(device);
   const stored = deviceKey ? readDeviceThemeRecord(deviceKey) : undefined;
-  const deviceHasPath = hasThemePathCapability(device);
-  const deviceActivePath = getDeviceActiveThemePath(device);
-  let activePath: string | null;
-  if (stored?.liveSession || !deviceHasPath) {
-    activePath = stored?.activeThemePath ?? deviceActivePath;
-  } else if (stored?.pending) {
-    activePath = stored.activeThemePath;
-  } else {
-    activePath = deviceActivePath;
-  }
-  const id = !activePath
-    ? 'default'
-    : (stored?.id ?? ('orange' as IThemeDemoId));
-  return `${id}|${activePath ?? ''}|${stored?.pending?.id ?? ''}|${
-    stored?.custom ? '1' : '0'
+  const activeGuid =
+    stored?.liveSession || stored?.pending || !hasThemeGuidCapability(device)
+      ? stored?.activeThemeGuid
+      : getDeviceActiveThemeGuid(device);
+  const id = presetForGuid(activeGuid);
+  return `${id ?? 'default'}|${activeGuid ?? ''}|${stored?.pending?.id ?? ''}|${
+    activeGuid && !id ? '1' : '0'
   }`;
 }
 
@@ -358,31 +283,31 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
     () => 'default|||0',
   );
   const deviceKey = getDeviceThemeKey(device);
-  const observedDbPathRef = useRef<{
+  const observedDbGuidRef = useRef<{
     deviceKey: string;
     initialized: boolean;
-    path: string | null;
-  }>({ deviceKey: '', initialized: false, path: null });
+    guid: string | null;
+  }>({ deviceKey: '', initialized: false, guid: null });
 
   useEffect(() => {
-    if (!device?.id || !deviceKey || !hasThemePathCapability(device)) {
+    if (!device?.id || !deviceKey || !hasThemeGuidCapability(device)) {
       return;
     }
-    const normalizedDbPath = getDeviceActiveThemePath(device) || null;
-    const prev = observedDbPathRef.current;
+    const normalizedDbGuid = getDeviceActiveThemeGuid(device) || null;
+    const prev = observedDbGuidRef.current;
     if (!prev.initialized || prev.deviceKey !== deviceKey) {
-      observedDbPathRef.current = {
+      observedDbGuidRef.current = {
         deviceKey,
         initialized: true,
-        path: normalizedDbPath,
+        guid: normalizedDbGuid,
       };
       return;
     }
-    if (prev.path !== normalizedDbPath) {
-      observedDbPathRef.current.path = normalizedDbPath;
+    if (prev.guid !== normalizedDbGuid) {
+      observedDbGuidRef.current.guid = normalizedDbGuid;
       confirmDeviceThemeReadback({
         device,
-        activeThemePath: normalizedDbPath,
+        activeThemeGuid: normalizedDbGuid,
       });
     }
   }, [device, deviceKey]);
@@ -399,13 +324,16 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
         (device.deviceId &&
           event.state?.identity?.deviceId === device.deviceId) ||
         (device.connectId && event.connectId === device.connectId);
-      if (!matches) {
+      if (
+        !matches ||
+        !hasThemeGuidCapability({ deviceStateInfo: event.state })
+      ) {
         return;
       }
-      const nextPath = getDeviceActiveThemePath({
+      const nextGuid = getDeviceActiveThemeGuid({
         deviceStateInfo: event.state,
       });
-      confirmDeviceThemeReadback({ device, activeThemePath: nextPath });
+      confirmDeviceThemeReadback({ device, activeThemeGuid: nextGuid });
     };
     appEventBus.on(
       EAppEventBusNames.HardwareDeviceStateUpdate,
@@ -419,14 +347,7 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
     };
   }, [device]);
 
-  const deviceActivePath = getDeviceActiveThemePath(device) || null;
-  const deviceUnlocked = Boolean(
-    (
-      device?.deviceStateInfo as
-        | { status?: { unlocked?: boolean | null } }
-        | undefined
-    )?.status?.unlocked,
-  );
+  const deviceActiveGuid = getDeviceActiveThemeGuid(device) || null;
 
   useEffect(() => {
     if (!device?.id || !deviceKey) {
@@ -434,17 +355,13 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
     }
     const record = readDeviceThemeRecord(deviceKey);
     const hasPending = Boolean(record?.pending);
-    const attemptKey = `${deviceKey}|${deviceActivePath ?? ''}|${
-      deviceUnlocked ? '1' : '0'
-    }`;
-    const needsManifestRead =
-      Boolean(deviceActivePath) &&
-      (!record?.liveSession ||
-        record.activeThemePath !== deviceActivePath ||
-        (!record.manifestResolved && deviceUnlocked));
+    const attemptKey = `${deviceKey}|${deviceActiveGuid ?? ''}`;
+    const needsLiveRead =
+      Boolean(deviceActiveGuid) &&
+      (!record?.liveSession || record.activeThemeGuid !== deviceActiveGuid);
     if (
       !hasPending &&
-      (!needsManifestRead || attemptedDeviceQueries.has(attemptKey))
+      (!needsLiveRead || attemptedDeviceQueries.has(attemptKey))
     ) {
       return undefined;
     }
@@ -457,8 +374,7 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
       | Promise<
           | {
               verified?: boolean;
-              activeThemePath: string | null;
-              themeId?: string | null;
+              activeThemeGuid: string | null;
             }
           | undefined
         >
@@ -478,8 +394,7 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
         if (!cancelled && res && res.verified !== false) {
           confirmDeviceThemeReadback({
             device,
-            activeThemePath: res.activeThemePath,
-            themeId: res.themeId,
+            activeThemeGuid: res.activeThemeGuid,
           });
         }
       })
@@ -489,19 +404,13 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
     return () => {
       cancelled = true;
     };
-  }, [device, deviceActivePath, deviceKey, deviceUnlocked]);
+  }, [device, deviceActiveGuid, deviceKey]);
 
   return useMemo(() => {
-    const [rawId, rawPath, , customFlag] = snapshotKey.split('|');
+    const [rawId, rawGuid, , customFlag] = snapshotKey.split('|');
     const resolvedId = resolveThemeDemoId(rawId) ?? 'default';
     const zh = locale.startsWith('zh');
-    const stored = deviceKey ? readDeviceThemeRecord(deviceKey) : undefined;
-    const isUnknownCustom =
-      Boolean(rawPath) &&
-      (customFlag === '1' ||
-        !stored ||
-        stored.custom ||
-        stored.activeThemePath !== rawPath);
+    const isUnknownCustom = customFlag === '1';
     let label: string = themeOptions[resolvedId][zh ? 'zh' : 'en'];
     if (isUnknownCustom) {
       label = zh ? '自定义' : 'Custom';
@@ -509,9 +418,9 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
     return {
       id: resolvedId,
       label,
-      activeThemePath: rawPath || null,
+      activeThemeGuid: rawGuid || null,
     };
-  }, [deviceKey, locale, snapshotKey]);
+  }, [locale, snapshotKey]);
 }
 
 function readDemoResource(): { id: IThemeDemoId; bootsAt: number } | undefined {
