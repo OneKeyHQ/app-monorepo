@@ -96,6 +96,7 @@ function PQDemoSettingsContent() {
   const [verifierAddress, setVerifierAddress] = useState('');
   const [tokenAddress, setTokenAddress] = useState('');
   const [accountAddress, setAccountAddress] = useState('');
+  const [externalDeployerUrl, setExternalDeployerUrl] = useState('');
   const [transferAssetType, setTransferAssetType] = useState<
     'erc20' | 'native'
   >('erc20');
@@ -127,6 +128,9 @@ function PQDemoSettingsContent() {
     );
     setTokenAddress(dep?.tokenAddress || presetDep?.tokenAddress || '');
     setAccountAddress(dep?.accountAddress || presetDep?.accountAddress || '');
+    setExternalDeployerUrl(
+      settings.externalDeployerUrl || presetDep?.externalDeployerUrl || '',
+    );
     setPrepStatus(undefined);
     setLastTxHash('');
   }, [settings, activeChainId, activeChainKey]);
@@ -178,6 +182,7 @@ function PQDemoSettingsContent() {
     };
     return {
       deployerPrivateKey: deployerPrivateKey.trim(),
+      externalDeployerUrl: externalDeployerUrl.trim().replace(/\/+$/, ''),
       deploymentsByChainId: {
         ...settings.deploymentsByChainId,
         [activeChainKey]: nextChainDep,
@@ -186,6 +191,7 @@ function PQDemoSettingsContent() {
   }, [
     rpcUrl,
     deployerPrivateKey,
+    externalDeployerUrl,
     verifierAddress,
     tokenAddress,
     accountAddress,
@@ -481,6 +487,7 @@ function PQDemoSettingsContent() {
         accountAddress.trim() ||
         undefined,
       deployerPrivateKey: deployerPrivateKey.trim() || undefined,
+      externalDeployerUrl: externalDeployerUrl.trim() || undefined,
     });
     copyText(json);
     Toast.success({
@@ -499,6 +506,7 @@ function PQDemoSettingsContent() {
     prepStatus?.account,
     accountAddress,
     deployerPrivateKey,
+    externalDeployerUrl,
     copyText,
   ]);
 
@@ -543,6 +551,9 @@ function PQDemoSettingsContent() {
       setRpcUrl(nextChainDep.rpcUrl || '');
       if (payload.deployerPrivateKey) {
         setDeployerPrivateKey(payload.deployerPrivateKey);
+      }
+      if (payload.externalDeployerUrl) {
+        setExternalDeployerUrl(payload.externalDeployerUrl);
       }
       setVerifierAddress(nextChainDep.verifierAddress || '');
       setTokenAddress(nextChainDep.tokenAddress || '');
@@ -703,7 +714,13 @@ function PQDemoSettingsContent() {
               </XStack>
             </XStack>
             <SizableText size="$bodySm" color="$textSubdued">
-              {`Relayer: ${shortAddr(chainStatus?.deployerAddress)} (${formatWeiToEth(chainStatus?.deployerEthBalanceWei)})`}
+              {chainStatus?.externalDeployerUrl && !deployerPrivateKey.trim()
+                ? `Relayer: Hosted (${chainStatus.externalDeployerUrl})${
+                    chainStatus.deployerAddress
+                      ? ` · ${shortAddr(chainStatus.deployerAddress)} (${formatWeiToEth(chainStatus.deployerEthBalanceWei)})`
+                      : ''
+                  }`
+                : `Relayer: ${shortAddr(chainStatus?.deployerAddress)} (${formatWeiToEth(chainStatus?.deployerEthBalanceWei)})`}
             </SizableText>
             <SizableText size="$bodySm" color="$textSubdued">
               {`Contracts: Verifier ${verifierSummary} · Token ${tokenSummary}`}
@@ -978,6 +995,12 @@ function PQDemoSettingsContent() {
                 onChangeText={setDeployerPrivateKey}
                 placeholder="Relayer Private Key (0x...)"
                 secureTextEntry
+              />
+              <Input
+                testID="pq-demo-external-deployer-url-input"
+                value={externalDeployerUrl}
+                onChangeText={setExternalDeployerUrl}
+                placeholder="Hosted Relayer URL (optional https://...)"
               />
               <Input
                 testID="pq-demo-verifier-address-input"

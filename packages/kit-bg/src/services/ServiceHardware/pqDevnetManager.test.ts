@@ -1235,5 +1235,145 @@ describe('pqDevnetManager', () => {
     );
     expect(resolved.accountOverride).toBe('');
     expect(resolved.deployerPrivateKey).toBe('');
+    expect(resolved.externalDeployerUrl).toBe('');
+  });
+
+  test('recognizes Mock USD Coin name with space and mints to zero-balance LeanAccount without throwing', async () => {
+    const relayerWallet = ethers.Wallet.createRandom();
+    const verifier = ethers.utils.getAddress(`0x${'71'.repeat(20)}`);
+    const token = ethers.utils.getAddress(`0x${'72'.repeat(20)}`);
+    const account = ethers.utils.getAddress(`0x${'73'.repeat(20)}`);
+
+    const realKeccak256 = ethers.utils.keccak256;
+    jest
+      .spyOn(ethers.utils, 'keccak256')
+      .mockImplementation((data: ethers.utils.BytesLike) => {
+        if (data === '0x7665726966696572') {
+          return PQ_DEMO_LEANSPHINCS_RUNTIME_CODEHASH;
+        }
+        return realKeccak256(data);
+      });
+
+    jest.spyOn(ethers.providers, 'JsonRpcProvider').mockImplementation(
+      () =>
+        ({
+          getNetwork: jest.fn().mockResolvedValue({ chainId: 11_155_111 }),
+          getBalance: jest.fn().mockResolvedValue(ethers.utils.parseEther('1')),
+          getTransactionCount: jest.fn().mockResolvedValue(0),
+          getCode: jest.fn(async (addr: string) => {
+            if (addr.toLowerCase() === verifier.toLowerCase()) {
+              return '0x7665726966696572';
+            }
+            if (
+              addr.toLowerCase() === token.toLowerCase() ||
+              addr.toLowerCase() === account.toLowerCase()
+            ) {
+              return '0x6080';
+            }
+            return '0x';
+          }),
+          getFeeData: jest.fn().mockResolvedValue({
+            lastBaseFeePerGas: ethers.BigNumber.from('2000000'),
+            maxFeePerGas: ethers.BigNumber.from('54000000'),
+            maxPriorityFeePerGas: ethers.BigNumber.from('50000000'),
+          }),
+          send: jest.fn(async (method: string) => {
+            if (method === 'eth_maxPriorityFeePerGas') {
+              return '0x2faf080';
+            }
+            return '0x0';
+          }),
+          estimateGas: jest
+            .fn()
+            .mockResolvedValue(ethers.BigNumber.from('80000')),
+          call: jest.fn().mockResolvedValue('0x'),
+          resolveName: jest.fn(async (n: string) => n),
+        }) as never,
+    );
+
+    jest.spyOn(ethers, 'Wallet').mockImplementation((() => ({
+      address: relayerWallet.address,
+    })) as never);
+
+    jest.spyOn(ethers, 'Contract').mockImplementation(((address: string) => {
+      if (address.toLowerCase() === account.toLowerCase()) {
+        return {
+          owner: jest.fn().mockResolvedValue(OWNER),
+          verifier: jest.fn().mockResolvedValue(verifier),
+          relayer: jest.fn().mockResolvedValue(relayerWallet.address),
+          nonce: jest.fn().mockResolvedValue(ethers.BigNumber.from(0)),
+        };
+      }
+      return {
+        symbol: jest.fn().mockResolvedValue('mUSDC'),
+        name: jest.fn().mockResolvedValue('Mock USD Coin'),
+        balanceOf: jest.fn().mockResolvedValue(ethers.BigNumber.from('0')),
+      };
+    }) as never);
+
+    const { preparePQDeploymentPlan } = await import('./pqDevnetManager');
+    const plan = await preparePQDeploymentPlan({
+      owner: OWNER,
+      chainId: 11_155_111,
+      rpcUrl: 'https://ethereum-sepolia-rpc.publicnode.com',
+      transferKind: 'erc20',
+      settings: {
+        deployerPrivateKey: relayerWallet.privateKey,
+        deploymentsByChainId: {
+          '11155111': {
+            verifierAddress: verifier,
+            tokenAddress: token,
+            accountAddress: account,
+          },
+        },
+      },
+    });
+    expect(plan.account).toBe(account);
+    expect(plan.token).toBe(token);
+  });
+
+  test('supports prepareDevnetEnvironment via hosted externalDeployerUrl without local private key', async () => {
+    const mockAxios = axios as unknown as {
+      post: jest.Mock;
+    };
+    const verifier = ethers.utils.getAddress(`0x${'14'.repeat(20)}`);
+    const token = ethers.utils.getAddress(`0x${'03'.repeat(20)}`);
+    const account = ethers.utils.getAddress(`0x${'94'.repeat(20)}`);
+    const relayer = ethers.utils.getAddress(`0x${'be'.repeat(20)}`);
+
+    mockAxios.post.mockResolvedValueOnce({
+      data: {
+        verifier,
+        token,
+        account,
+        relayerAddress: relayer,
+        deployerEthBalanceWei: '34553000000000000',
+        ownerEthBalanceWei: '3000000000000000',
+        accountEthBalanceWei: '0',
+        accountTokenBalance: '10000000',
+        ownerTokenBalance: '10000000',
+        accountNonce: 0,
+      },
+    });
+
+    const { prepareDevnetEnvironment } = await import('./pqDevnetManager');
+    const res = await prepareDevnetEnvironment({
+      chainId: 11_155_111,
+      ownerAddress: OWNER,
+      settings: {
+        externalDeployerUrl: 'https://pro2-pq-relayer.example.workers.dev/',
+      },
+    });
+
+    expect(mockAxios.post).toHaveBeenCalledWith(
+      'https://pro2-pq-relayer.example.workers.dev/prepare',
+      expect.objectContaining({
+        owner: OWNER,
+        chainId: 11_155_111,
+      }),
+    );
+    expect(res.deployerAddress).toBe(relayer);
+    expect(res.account).toBe(account);
+    expect(res.accountTokenBalance).toBe('10000000');
   });
 });

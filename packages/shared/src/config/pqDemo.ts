@@ -81,6 +81,7 @@ export type IPQDemoChainDeployment = {
   accountAddress?: string;
   ownerAddress?: string;
   relayerAddress?: string;
+  externalDeployerUrl?: string;
 };
 
 export type IPQDemoSettingsAtom = {

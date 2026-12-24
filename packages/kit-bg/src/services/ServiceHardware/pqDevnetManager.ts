@@ -126,6 +126,7 @@ export type IPQChainStatusSummary = {
   ownerEthBalanceWei?: string;
   deployerAddress?: string;
   deployerEthBalanceWei?: string;
+  externalDeployerUrl?: string;
   verifierAddress?: string;
   verifierValid?: boolean;
   tokenAddress?: string;
@@ -275,9 +276,9 @@ export function resolvePQDemoConfig(
     verifierOverride,
     tokenOverride,
     accountOverride,
-    externalDeployerUrl: (settings?.externalDeployerUrl ?? '')
-      .trim()
-      .replace(/\/+$/, ''),
+    externalDeployerUrl:
+      (settings?.externalDeployerUrl ?? '').trim().replace(/\/+$/, '') ||
+      (presetDep?.externalDeployerUrl ?? '').trim().replace(/\/+$/, ''),
   };
 }
 
@@ -662,7 +663,7 @@ async function isMockUsdcContract(
       token.symbol?.() ?? Promise.resolve(''),
       token.name?.() ?? Promise.resolve(''),
     ]);
-    return symbol === 'mUSDC' && name === 'MockUSD Coin';
+    return symbol === 'mUSDC' && name === 'Mock USD Coin';
   } catch {
     return false;
   }
@@ -715,10 +716,31 @@ export async function getPQChainStatusSummary({
     hardwarePath,
     ownerAddress: normOwner,
     deployerAddress,
+    externalDeployerUrl: config.externalDeployerUrl || undefined,
     verifierAddress: config.verifierOverride || undefined,
     tokenAddress: config.tokenOverride || undefined,
     accountAddress: config.accountOverride || undefined,
   };
+
+  if (!summary.deployerAddress && config.externalDeployerUrl) {
+    try {
+      const resp = await axios.get<{
+        relayerAddress?: string;
+        deployerEthBalanceWei?: string;
+      }>(`${config.externalDeployerUrl}/health`, { timeout: 2500 });
+      if (resp.data?.relayerAddress) {
+        summary.deployerAddress = assertPQAddress(
+          resp.data.relayerAddress,
+          'relayerAddress',
+        );
+      }
+      if (resp.data?.deployerEthBalanceWei) {
+        summary.deployerEthBalanceWei = resp.data.deployerEthBalanceWei;
+      }
+    } catch {
+      // Ignore health probe failures; RPC summary below still runs.
+    }
+  }
 
   if (!config.rpcUrl) {
     summary.rpcError = `No RPC URL resolved for chainId ${config.chainId}`;
@@ -824,6 +846,75 @@ export async function prepareDevnetEnvironment({
     customRpcUrl,
     tokenAddress,
   });
+  const hardwarePath = resolvePQHardwarePath(
+    config.chainId,
+    accountPath,
+    config.protocolMode,
+  );
+  if (!config.deployerPrivateKey && config.externalDeployerUrl) {
+    const normalizedOwner = ownerAddress
+      ? assertPQAddress(ownerAddress, 'ownerAddress')
+      : undefined;
+    if (!normalizedOwner) {
+      throw new OneKeyLocalError(
+        'Connect and select a Pro 2 EVM account before preparing hosted contracts',
+      );
+    }
+    const resp = await axios.post<{
+      verifier?: string;
+      token?: string;
+      account?: string;
+      accountNonce?: number;
+      relayerAddress?: string;
+      deployerAddress?: string;
+      deployerEthBalanceWei?: string;
+      ownerEthBalanceWei?: string;
+      accountEthBalanceWei?: string;
+      accountTokenBalance?: string;
+      ownerTokenBalance?: string;
+    }>(`${config.externalDeployerUrl}/prepare`, {
+      owner: normalizedOwner,
+      chainId: config.chainId,
+      rpcUrl: config.rpcUrl,
+      path: hardwarePath,
+      verifier: config.verifierOverride || undefined,
+      token: config.tokenOverride || undefined,
+      account: config.accountOverride || undefined,
+      deployAccount: deployAccount ?? config.chainId !== PQ_DEMO_CHAIN_ID,
+      forceNewAccount,
+    });
+    const verifier = assertPQAddress(
+      resp.data?.verifier || config.verifierOverride,
+      'verifier',
+    );
+    const token = assertPQAddress(
+      resp.data?.token || config.tokenOverride,
+      'token',
+    );
+    const account = resp.data?.account
+      ? assertPQAddress(resp.data.account, 'account')
+      : config.accountOverride || undefined;
+    const deployerAddress =
+      resp.data?.relayerAddress || resp.data?.deployerAddress || '';
+    return {
+      rpcUrl: config.rpcUrl,
+      chainId: config.chainId,
+      hardwarePath,
+      deployerAddress: deployerAddress
+        ? assertPQAddress(deployerAddress, 'relayerAddress')
+        : '',
+      deployerEthBalanceWei: resp.data?.deployerEthBalanceWei,
+      verifier,
+      token,
+      account,
+      accountNonce: resp.data?.accountNonce,
+      ownerAddress: normalizedOwner,
+      ownerEthBalanceWei: resp.data?.ownerEthBalanceWei,
+      accountEthBalanceWei: resp.data?.accountEthBalanceWei,
+      accountTokenBalance: resp.data?.accountTokenBalance,
+      ownerTokenBalance: resp.data?.ownerTokenBalance,
+    };
+  }
   if (!config.deployerPrivateKey) {
     throw new OneKeyLocalError(
       'No Local Relayer private key configured. Generate or paste a test Relayer key in Settings -> Pro 2 PQ Dual-Sign Demo.',
@@ -832,11 +923,6 @@ export async function prepareDevnetEnvironment({
 
   const provider = await assertPQEvmProvider(config.rpcUrl, config.chainId);
   const deployer = new ethers.Wallet(config.deployerPrivateKey, provider);
-  const hardwarePath = resolvePQHardwarePath(
-    config.chainId,
-    accountPath,
-    config.protocolMode,
-  );
   const deployerBalance = await deployer.getBalance();
   if (deployerBalance.isZero()) {
     throw new OneKeyLocalError(
@@ -1099,11 +1185,18 @@ export async function preparePQDeploymentPlan({
         account?: string;
         token?: string;
         verifier?: string;
+        relayerAddress?: string;
       }>(`${config.externalDeployerUrl}/prepare`, {
         owner: normOwner,
         chainId: config.chainId,
         rpcUrl: config.rpcUrl,
         path,
+        account: account || undefined,
+        token: token || undefined,
+        verifier: verifier || undefined,
+        transferKind,
+        requiredAmount: ethers.BigNumber.from(requiredAmount).toString(),
+        requiredMaxTxFee: requiredMaxTxFee?.toString(),
       });
       account = account || resp.data?.account || '';
       token = token || resp.data?.token || '';
@@ -1457,6 +1550,8 @@ export async function deployAndVerifyPQContracts({
       accountNonce: plan.accountNonce,
       transferKind: plan.transferKind,
       mode: plan.isPersistentAccount ? 'setSessionKey' : 'deploy',
+      requiredAmount: ethers.BigNumber.from(requiredAmount).toString(),
+      requiredMaxTxFee: requiredMaxTxFee?.toString(),
     });
     const eoaNonce = await verifyOnChainPQDeployment({
       provider,
