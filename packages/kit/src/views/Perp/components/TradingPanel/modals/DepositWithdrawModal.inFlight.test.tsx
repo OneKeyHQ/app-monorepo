@@ -376,16 +376,20 @@ async function openForm(entry: 'page' | 'dialog' = 'page') {
   const button = () =>
     (form.queryByTestId('perp-btn') ??
       form.queryByTestId('perp-native-amount-cta')) as HTMLButtonElement | null;
+  const press = async () => {
+    const deposit = button();
+    if (deposit) fireEvent.click(deposit);
+    await settle(0);
+  };
   return {
     text: () => button()?.textContent,
+    press,
     deposit: async () => {
       fireEvent.change(form.getByTestId('amount'), {
         target: { value: '100' },
       });
       await settle();
-      const deposit = button();
-      if (deposit) fireEvent.click(deposit);
-      await settle(0);
+      await press();
     },
     close: async () => {
       form.unmount();
@@ -478,6 +482,29 @@ describe('a deposit through a swap', () => {
     expect(second.text()).not.toBe(PROCESSING);
     await second.deposit();
     expect(mockSend).toHaveBeenCalledTimes(failsToBuild ? 1 : 2);
+  });
+
+  // Closing is a stand-in here, so the form never gets to unmount.
+  it.each(['page', 'dialog'] as const)(
+    'takes no other press while its form closes (%s)',
+    async (entry) => {
+      const form = await openForm(entry);
+      await form.deposit();
+      for (let count = 0; count < 5; count += 1) {
+        await form.press();
+        await settle();
+      }
+      expect(mockSend).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('takes the next one when its page stays open under another page', async () => {
+    const form = await openForm();
+    mockIsFocused.mockReturnValue(false);
+    await form.deposit();
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    await form.deposit();
+    expect(mockSend).toHaveBeenCalledTimes(2);
   });
 
   it('locks neither another account nor a withdrawal', async () => {

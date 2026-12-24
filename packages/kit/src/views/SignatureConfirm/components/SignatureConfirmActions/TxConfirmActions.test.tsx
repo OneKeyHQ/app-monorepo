@@ -6,6 +6,7 @@ import { NavigationContext } from '@react-navigation/core';
 import { act, cleanup, render } from '@testing-library/react';
 
 import { Toast } from '@onekeyhq/components';
+import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { createDepositTaskController } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/controller';
 import { runDirectDepositTask } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/directDepositTask';
@@ -2726,6 +2727,35 @@ describe('TxConfirmActions late broadcast observer', () => {
     expect(onLateBroadcastAccepted).not.toHaveBeenCalled();
     expect(mockBroadcastFact).not.toHaveBeenCalled();
     expect(mockBroadcastFactByUuid).not.toHaveBeenCalled();
+  });
+
+  // The background can say that a Perps deposit was sent, under the same id.
+  it.each([
+    ['a Perps deposit', 'txid-1', { perpsDepositInfo: {} }],
+    ['any other transaction', undefined, {}],
+  ])('shows the message about %s with the id %p', async (_name, id, extra) => {
+    jest
+      .spyOn(backgroundApiProxy.serviceSend, 'updateUnSignedTxBeforeSending')
+      .mockResolvedValueOnce(
+        mockUnsignedTxs.map((tx) => ({ ...tx, ...extra })) as IUnsignedTxPro[],
+      );
+    mockBatchSend.mockResolvedValue([
+      { signedTx: { txid: 'txid-1' }, decodedTx: { actions: [] } },
+    ]);
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+      />,
+    );
+    await act(async () => {
+      await getFooterActions().onConfirm?.();
+    });
+    expect(
+      jest.mocked(Toast.success).mock.calls.map(([toast]) => toast.toastId),
+    ).toEqual([id]);
   });
 
   it.each(['accepted', 'unknown', 'wrongAccount', 'wrongUuid'] as const)(

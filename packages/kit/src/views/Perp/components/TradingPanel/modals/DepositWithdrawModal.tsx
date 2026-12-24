@@ -227,7 +227,8 @@ interface IDepositWithdrawParams extends IPerpsTradeAnalyticsContext {
 interface IDepositWithdrawContentProps {
   params: IDepositWithdrawParams;
   selectedAccount: IPerpsActiveAccountAtom;
-  onClose?: () => void;
+  // Calls `onStay` when the form stays open because another page covers it.
+  onClose?: (onStay?: () => void) => void;
   isMobile?: boolean;
   hideDesktopTitle?: boolean;
 }
@@ -1559,6 +1560,11 @@ function DepositWithdrawContent({
         ? notePerpsDepositPreparing(selectedAccount.accountAddress)
         : undefined;
     let withdrawalSubmitted = false;
+    let isDepositFormClosing = false;
+    const unlock = () => {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    };
     try {
       setIsSubmitting(true);
       // Bot Wallet deactivated warning
@@ -1638,8 +1644,9 @@ function DepositWithdrawContent({
           directDepositErrorStage = 'sign';
         } else {
           await buildPerpDepositTx();
+          isDepositFormClosing = true;
           void backgroundApiProxy.serviceHyperliquidSubscription.enableLedgerUpdatesSubscription();
-          onClose?.();
+          onClose?.(unlock);
         }
       } else {
         await withdraw({
@@ -1675,10 +1682,11 @@ function DepositWithdrawContent({
       throw error;
     } finally {
       endPreparing?.();
-      // A successful withdrawal stays locked until the closing form unmounts.
-      if (!withdrawalSubmitted) {
-        submittingRef.current = false;
-        setIsSubmitting(false);
+      // Here one press sends. So that pressing on does not send once more, a
+      // deposit or a successful withdrawal stays locked until the closing form
+      // unmounts.
+      if (!isDepositFormClosing && !withdrawalSubmitted) {
+        unlock();
       }
     }
   }, [
@@ -3495,18 +3503,23 @@ function MobileDepositWithdrawModal() {
   const actionType = route.params?.actionType ?? 'deposit';
   const [selectedAccount] = usePerpsActiveAccountAtom();
 
-  const handleClose = useCallback(() => {
-    setTimeout(
-      () => {
-        // The form may be closed before its request ends. Another page would be
-        // closed in its place then.
-        if (navigation.isFocused()) {
-          navigation.goBack();
-        }
-      },
-      platformEnv.isNative ? 350 : 0,
-    );
-  }, [navigation]);
+  const handleClose = useCallback(
+    (onStay?: () => void) => {
+      setTimeout(
+        () => {
+          // The form may be closed before its request ends. Another page would
+          // be closed in its place then.
+          if (navigation.isFocused()) {
+            navigation.goBack();
+          } else {
+            onStay?.();
+          }
+        },
+        platformEnv.isNative ? 350 : 0,
+      );
+    },
+    [navigation],
+  );
 
   const handleViewHistory = useCallback(() => {
     appNavigation.pushModal(EModalRoutes.PerpModal, {
