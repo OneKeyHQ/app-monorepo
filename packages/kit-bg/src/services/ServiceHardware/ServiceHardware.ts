@@ -26,6 +26,7 @@ import {
   PQ_DEMO_DEFAULT_RPC_URL,
   PQ_DEMO_NETWORK_ID,
   PQ_DEMO_NETWORK_NAME,
+  getDefaultPQRpcUrl,
 } from '@onekeyhq/shared/src/config/pqDemo';
 import { BTC_FIRST_TAPROOT_PATH } from '@onekeyhq/shared/src/consts/chainConsts';
 import { WALLET_TYPE_HW } from '@onekeyhq/shared/src/consts/dbConsts';
@@ -5885,14 +5886,92 @@ class ServiceHardware extends ServiceBase {
   }
 
   @backgroundMethod()
+  async ensurePqPresetNetwork({
+    chainId,
+    rpcUrl,
+  }: {
+    chainId: number;
+    rpcUrl?: string;
+  }): Promise<string> {
+    const networkId = `evm--${chainId}`;
+    const existing = await this.backgroundApi.serviceNetwork
+      .getNetworkSafe({ networkId })
+      .catch(() => undefined);
+    if (existing && !rpcUrl?.trim()) {
+      return networkId;
+    }
+    const presets: Record<
+      number,
+      {
+        name: string;
+        symbol: string;
+        code: string;
+        shortname: string;
+        explorer: string;
+      }
+    > = {
+      1: {
+        name: 'Ethereum',
+        symbol: 'ETH',
+        code: 'eth',
+        shortname: 'ETH',
+        explorer: 'https://etherscan.io',
+      },
+      11_155_111: {
+        name: 'Ethereum Sepolia Testnet',
+        symbol: 'TETH',
+        code: 'sepolia',
+        shortname: 'Sepolia',
+        explorer: 'https://sepolia.etherscan.io',
+      },
+    };
+    const preset = presets[chainId] ?? {
+      name: `EVM (${chainId})`,
+      symbol: 'ETH',
+      code: `evm-${chainId}`,
+      shortname: `Chain ${chainId}`,
+      explorer: '',
+    };
+    const fallbackRpc = getDefaultPQRpcUrl(chainId);
+    const effectiveRpcUrl = rpcUrl?.trim() || fallbackRpc;
+    if (!existing && effectiveRpcUrl) {
+      const networkInfo: IServerNetwork = {
+        impl: IMPL_EVM,
+        chainId: String(chainId),
+        id: networkId,
+        name: preset.name,
+        symbol: preset.symbol,
+        code: preset.code,
+        shortcode: preset.code,
+        shortname: preset.shortname,
+        decimals: 18,
+        feeMeta: {
+          decimals: 9,
+          symbol: 'Gwei',
+          isEIP1559FeeEnabled: true,
+          isWithL1BaseFee: false,
+        },
+        status: ENetworkStatus.LISTED,
+        isTestnet: chainId !== 1,
+        logoURI: '',
+        defaultEnabled: true,
+        backendIndex: false,
+        explorerURL: preset.explorer,
+        isCustomNetwork: false,
+      };
+      await this.backgroundApi.serviceCustomRpc.upsertCustomNetworkInfo({
+        networkInfo,
+        rpcUrl: effectiveRpcUrl,
+      });
+    }
+    return networkId;
+  }
+
+  @backgroundMethod()
   async updatePqDemoSettings(
     patch: Partial<IPQDemoSettingsAtom>,
   ): Promise<IPQDemoSettingsAtom> {
-    const next = await setPersistedPqDemoSettings(patch);
-    if (next.enabled) {
-      await this.ensurePqDevnetNetwork({ rpcUrl: next.rpcUrl });
-    }
-    return next;
+    return setPersistedPqDemoSettings(patch);
   }
 
   @backgroundMethod()

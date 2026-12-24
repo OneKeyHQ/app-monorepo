@@ -672,8 +672,8 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                 {
                   id: 'pq-dual-sign-demo',
                   icon: 'ShieldOutline',
-                  title: 'Pro 2 PQ Demo (Devnet 31337)',
-                  keywords: ['pq', 'quantum', 'sphincs', '31337', 'devnet'],
+                  title: 'Pro 2 PQ Demo',
+                  keywords: ['pq', 'quantum', 'sphincs', 'sepolia'],
                   settingRoute: EModalSettingRoutes.SettingPQDemoModal,
                   onPress: (navigation) => {
                     navigation?.push(EModalSettingRoutes.SettingPQDemoModal);
