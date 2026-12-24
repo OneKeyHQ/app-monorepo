@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -15,10 +15,12 @@ import {
 import type { ColorTokens, IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IIntercomPart } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
+import { parseSupportContextPart } from '@onekeyhq/shared/src/modules3rdParty/intercom/supportContext';
 import dateUtils from '@onekeyhq/shared/src/utils/dateUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import { SupportAvatar } from './SupportAvatar';
+import { SupportContextMessage } from './SupportContextCard';
 
 // A softer corner where a bubble meets the next one of its group.
 const BUBBLE_RADIUS = 18;
@@ -120,6 +122,7 @@ export function MessagePart({
   part,
   onQuickReply,
   onFormSubmit,
+  onExpand,
   disabled,
   firstInGroup = true,
   lastInGroup = true,
@@ -132,15 +135,23 @@ export function MessagePart({
     identifier: string,
     value: string,
   ) => Promise<boolean>;
+  // The message is about to grow in place.
+  onExpand?: () => void;
   disabled?: boolean;
   firstInGroup?: boolean;
   lastInGroup?: boolean;
 }) {
   const intl = useIntl();
+  // Page information the user sent. It brings its own bubble, and any images
+  // of the message follow under it.
+  const context = useMemo(() => parseSupportContextPart(part), [part]);
+  const blocks = context ? part.blocks.slice(1) : part.blocks;
+  let bubbleColor = context ? undefined : '$bgInverse';
+  if (part.isAdmin) bubbleColor = '$bgStrong';
   return (
     <XStack
       alignSelf={part.isAdmin ? 'flex-start' : 'flex-end'}
-      maxWidth={part.isAdmin ? '96%' : '85%'}
+      maxWidth={part.isAdmin || context ? '96%' : '85%'}
       // A bubble sizes to its text, and a form field has none: it would
       // collapse to the width of its label.
       width={part.form ? '96%' : undefined}
@@ -181,12 +192,16 @@ export function MessagePart({
           }
           // A quiet fill instead of an outline: replies read as one surface,
           // and the translucent token stays visible in dark mode.
-          bg={part.isAdmin ? '$bgStrong' : '$bgInverse'}
-          px="$3.5"
-          py="$2.5"
+          bg={bubbleColor}
+          px={context ? 0 : '$3.5'}
+          py={context ? 0 : '$2.5'}
           gap="$2"
+          alignItems={context ? 'flex-end' : undefined}
         >
-          {part.blocks.map((block, index) => (
+          {context ? (
+            <SupportContextMessage context={context} onExpand={onExpand} />
+          ) : null}
+          {blocks.map((block, index) => (
             <YStack key={`${part.id}-${index}`} gap="$2">
               {block.text ? (
                 <SizableText

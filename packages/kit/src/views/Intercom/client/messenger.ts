@@ -33,6 +33,11 @@ import {
 } from './lockState';
 import { createIntercomOpenGuard } from './openGuard';
 import { createSupportPollingTask } from './polling';
+import { getSupportAppInfo } from './supportAppInfo';
+import {
+  clearSupportContexts,
+  openSupportContext,
+} from './supportContextStore';
 import { opensSupportInPanel, presentIntercomSupportUi } from './supportUi';
 
 import type { IShowIntercomParams } from './openGuard';
@@ -348,6 +353,7 @@ export async function initIntercom(): Promise<void> {
   }
   if (userId === owner && !identitySyncRequired) return;
   invalidate();
+  clearSupportContexts();
   openGuard.setIdentity(userId);
   identitySyncRequired = true;
   const transition = (async () => {
@@ -628,6 +634,7 @@ async function openIntercom(
   // panel. That holds, whatever happens to the window until support is ready.
   const inPanel = opensSupportInPanel();
   await initIntercom();
+  const appInfo = params?.context ? await getSupportAppInfo() : '';
   const userId = await getCurrentIntercomUserId();
   return openGuard.run(
     userId,
@@ -642,6 +649,7 @@ async function openIntercom(
             userId,
             requestId: params?.requestId,
             conversationId: params?.conversationId,
+            ...(params?.context && openSupportContext(params.context, appInfo)),
           },
           { hasUnread: unreadIds.size > 0, inPanel },
         )
