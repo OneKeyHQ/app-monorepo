@@ -81,6 +81,21 @@ function setup() {
     ask,
     askMany: (origin: string, count: number) =>
       Array.from({ length: count }, (_, i) => ask(origin, `message ${i}`)),
+    // The next message is decrypted only when the test says so, and the
+    // others wait for it.
+    holdNext: () => {
+      let finish: () => void = () => undefined;
+      decrypt.mockImplementationOnce(async ({ ciphertext }) => {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return { data: ciphertext };
+      });
+      return async () => {
+        finish();
+        await settle();
+      };
+    },
     restart: () => {
       provider = new ProviderApiNostr({ backgroundApi });
     },
@@ -212,6 +227,30 @@ describe('messages for a connected site, app unlocked', () => {
     expect(decrypt).not.toHaveBeenCalled();
   });
 
+  test('are asked for with another account right after a no', async () => {
+    const { connect, ask, pages, no, yes } = setup();
+    await connect(chat, first);
+    const message = ask(chat, 'hello');
+    await settle();
+    await no(pages[0]);
+    expect(message).toEqual(refused);
+
+    await connect(chat, second);
+    const other = ask(chat, 'hello');
+    await settle();
+    expect(other).toEqual({});
+    expect(pages).toHaveLength(2);
+    expect(pages[1].params.accountId).toBe(second.accountId);
+    await yes(pages[1]);
+    expect(other).toEqual(read('hello', second));
+
+    await connect(chat, first);
+    const back = ask(chat, 'hello');
+    await settle();
+    expect(back).toEqual(refused);
+    expect(pages).toHaveLength(2);
+  });
+
   test('of another site or account are asked for again, and not after coming back', async () => {
     const { connect, ask, pages, yes, no } = setup();
     await connect(chat, first);
@@ -285,19 +324,61 @@ describe('messages for a connected site, app unlocked', () => {
     ]);
   });
 
-  test('are not remembered by a yes that comes after the disconnect', async () => {
-    const { connect, disconnect, ask, pages, yes } = setup();
+  test('are turned away when the yes comes after the disconnect', async () => {
+    const { connect, disconnect, ask, pages, decrypt, yes } = setup();
     await connect(chat, first);
     const message = ask(chat, 'hello');
     await settle();
     await disconnect(chat);
     await yes(pages[0]);
-    expect(message).toEqual(read('hello'));
+    expect(message).toEqual(unauthorized);
+    expect(decrypt).not.toHaveBeenCalled();
 
     await connect(chat, first);
     ask(chat, 'again');
     await settle();
     expect(pages).toHaveLength(2);
+  });
+
+  test('are turned away when the site is disconnected after the yes and before their turn', async () => {
+    const { connect, disconnect, ask, holdNext, pages, yes } = setup();
+    await connect(mail, first);
+    ask(mail, 'hello');
+    await settle();
+    await yes(pages[0]);
+    await connect(chat, first);
+    const message = ask(chat, 'hello');
+    await settle();
+
+    const finish = holdNext();
+    const running = ask(mail, 'long');
+    await settle();
+    await yes(pages[1], false);
+    expect(message).toEqual({});
+    await disconnect(chat);
+    await finish();
+
+    expect(running).toEqual({ data: 'long' });
+    expect(message).toEqual(unauthorized);
+  });
+
+  test('are asked for again when the account changed while the page was open', async () => {
+    const { connect, ask, pages, decrypt, yes } = setup();
+    await connect(chat, first);
+    const message = ask(chat, 'hello');
+    await settle();
+    await connect(chat, second);
+    await yes(pages[0]);
+
+    expect(message).toEqual({});
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(pages).toHaveLength(2);
+    expect(pages[1].params).toMatchObject({
+      accountId: second.accountId,
+      unlockOnly: false,
+    });
+    await yes(pages[1], false);
+    expect(message).toEqual(read('hello', second));
   });
 
   test('that can not be decrypted fail alone', async () => {
@@ -327,6 +408,17 @@ describe('messages for a connected site, app unlocked', () => {
     expect(pages).toHaveLength(2);
     await yes(pages[1]);
     expect(messages[1]).toEqual(read('message 1'));
+  });
+
+  test('are not written to the console', async () => {
+    const { connect, ask, pages, yes } = setup();
+    const log = jest.spyOn(console, 'log');
+    await connect(chat, first);
+    const message = ask(chat, 'hello');
+    await settle();
+    await yes(pages[0]);
+    expect(message).toEqual(read('hello'));
+    expect(JSON.stringify(log.mock.calls)).not.toContain(message.data);
   });
 
   test('do not wait for an open question of another site', async () => {
@@ -407,6 +499,88 @@ describe('messages for a connected site, app locked', () => {
     expect(later).toEqual(read('later'));
   });
 
+  test('are refused for a while after a missing passcode, also when the app is unlocked elsewhere', async () => {
+    const { app, connect, ask, pages, yes, no, lock, wait } = setup();
+    await connect(chat, first);
+    ask(chat, 'hello');
+    await settle();
+    await yes(pages[0]);
+    lock();
+    ask(chat, 'again');
+    await settle();
+    await no(pages[1]);
+
+    app.password = 'cached';
+    app.isLocked = false;
+    const soon = ask(chat, 'soon');
+    await settle();
+    expect(soon).toEqual(refused);
+
+    wait(5000);
+    const later = ask(chat, 'later');
+    await settle();
+    expect(later).toEqual(read('later'));
+    expect(pages).toHaveLength(2);
+  });
+
+  // The page stays open after the unlock when there is a warning about the site.
+  test.each([
+    ['kept', 'cached'],
+    ['not kept', undefined],
+  ])(
+    'are refused together by a no after the unlock, which ends the permission, passcode %s',
+    async (_name, password) => {
+      const { app, connect, ask, askMany, pages, decrypt, ...user } = setup();
+      await connect(chat, first);
+      ask(chat, 'hello');
+      await settle();
+      await user.yes(pages[0]);
+      decrypt.mockClear();
+      user.lock();
+
+      const messages = askMany(chat, 5);
+      await settle();
+      app.password = password;
+      app.isLocked = false;
+      messages.push(ask(chat, 'while the page is open'));
+      await settle();
+      expect(messages).toEqual(messages.map(() => ({})));
+      await user.no(pages[1]);
+      messages.push(ask(chat, 'right after the no'));
+      await settle();
+      expect(messages).toEqual(messages.map(() => refused));
+      expect(decrypt).not.toHaveBeenCalled();
+      expect(pages).toHaveLength(2);
+
+      user.wait(5000);
+      ask(chat, 'later');
+      await settle();
+      expect(pages).toHaveLength(3);
+      expect(pages[2].params.unlockOnly).toBe(false);
+    },
+  );
+
+  test('that come while the page is open wait for its answer', async () => {
+    const { app, connect, ask, pages, yes, lock, unlock } = setup();
+    await connect(chat, first);
+    ask(chat, 'hello');
+    await settle();
+    await yes(pages[0]);
+    lock();
+    const message = ask(chat, 'again');
+    await settle();
+
+    app.password = 'cached';
+    app.isLocked = false;
+    const next = ask(chat, 'next');
+    await settle();
+    expect(next).toEqual({});
+    await unlock(pages[1]);
+    expect(message).toEqual(read('again'));
+    expect(next).toEqual(read('next'));
+    expect(pages).toHaveLength(2);
+  });
+
   test('go on after the unlock without looking for the passcode again', async () => {
     const { connect, ask, pages, yes, lock } = setup();
     await connect(chat, first);
@@ -438,6 +612,55 @@ describe('messages for a connected site, app locked', () => {
 
     expect(message).toEqual(unauthorized);
     expect(pages).toHaveLength(2);
+  });
+
+  // A message that has the permission and the passcode, but not its turn yet.
+  async function waitForTurn() {
+    const sites = setup();
+    const { app, connect, ask, holdNext, pages, yes, lock, unlock } = sites;
+    await connect(chat, first);
+    await connect(mail, first);
+    ask(chat, 'hello');
+    await settle();
+    await yes(pages[0]);
+    ask(mail, 'hello');
+    await settle();
+    await yes(pages[1]);
+    lock();
+
+    const message = ask(chat, 'again');
+    await settle();
+    app.password = 'cached';
+    app.isLocked = false;
+    const finish = holdNext();
+    ask(mail, 'long');
+    await settle();
+    await unlock(pages[2]);
+    expect(message).toEqual({});
+    return { ...sites, message, finish };
+  }
+
+  test('are turned away when the site is disconnected before their turn', async () => {
+    const { disconnect, message, finish, pages } = await waitForTurn();
+    await disconnect(chat);
+    await finish();
+
+    expect(message).toEqual(unauthorized);
+    expect(pages).toHaveLength(3);
+  });
+
+  test('are asked for when the site was connected anew before their turn', async () => {
+    const { connect, disconnect, message, finish, pages, yes } =
+      await waitForTurn();
+    await disconnect(chat);
+    await connect(chat, first);
+    await finish();
+
+    expect(message).toEqual({});
+    expect(pages).toHaveLength(4);
+    expect(pages[3].params.unlockOnly).toBe(false);
+    await yes(pages[3]);
+    expect(message).toEqual(read('again'));
   });
 
   test('are asked for when the site was connected anew in the meantime', async () => {

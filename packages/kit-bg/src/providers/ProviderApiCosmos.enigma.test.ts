@@ -316,8 +316,9 @@ describe('Secret Network for a connected site, app unlocked', () => {
 });
 
 describe('Secret Network for a connected site, app locked', () => {
-  test('the public key and encrypting need only the passcode', async () => {
-    const { connect, encrypt, publicKey, pages, lock, unlock } = setup();
+  test('the public key and encrypting need only the passcode, which is no yes to decrypting', async () => {
+    const { connect, encrypt, decrypt, publicKey, pages, lock, unlock } =
+      setup();
     await connect(swap, first);
     lock();
 
@@ -336,6 +337,87 @@ describe('Secret Network for a connected site, app locked', () => {
     expect(key).toEqual(publicKeyOf(0));
     expect(encrypted.data).toBeDefined();
     expect(pages).toHaveLength(1);
+
+    const message = decrypt(swap, encrypted.data);
+    await settle();
+    expect(message).toEqual({});
+    expect(pages).toHaveLength(2);
+    expect(pages[1].params.unlockOnly).toBe(false);
+  });
+
+  test('a missing passcode refuses all requests that need only that', async () => {
+    const { connect, encrypt, publicKey, pages, lock, no, wait } = setup();
+    await connect(swap, first);
+    lock();
+
+    const keys = Array.from({ length: 10 }, () => publicKey(swap));
+    const encrypted = encrypt(swap, { balance: 1 });
+    await settle();
+    await no(pages[0]);
+    expect([...keys, encrypted]).toEqual(
+      [...keys, encrypted].map(() => refused),
+    );
+    expect(pages).toHaveLength(1);
+
+    wait(5000);
+    const later = publicKey(swap);
+    await settle();
+    expect(later).toEqual({});
+    expect(pages).toHaveLength(2);
+  });
+
+  test('a no after the unlock refuses all of them, and ends the permission', async () => {
+    const { app, connect, seal, decrypt, publicKey, ...rest } = setup();
+    const { pages, yes, no, lock } = rest;
+    await connect(swap, first);
+    const balance = await seal(swap, { balance: 1 });
+    decrypt(swap, balance);
+    await settle();
+    await yes(pages[0]);
+    lock();
+
+    const keys = Array.from({ length: 3 }, () => publicKey(swap));
+    await settle();
+    app.password = 'cached';
+    app.isLocked = false;
+    await no(pages[1]);
+    expect(keys).toEqual(keys.map(() => refused));
+    expect(pages).toHaveLength(2);
+
+    const message = decrypt(swap, balance);
+    await settle();
+    expect(message).toEqual({});
+    expect(pages).toHaveLength(3);
+    expect(pages[2].params.unlockOnly).toBe(false);
+  });
+
+  test('a no to the question leaves the passcode to the other requests', async () => {
+    const { connect, seal, decrypt, encrypt, publicKey, ...rest } = setup();
+    const { app, pages, no, unlock } = rest;
+    await connect(swap, first);
+    const balance = await seal(swap, { balance: 1 });
+    app.password = undefined;
+
+    const messages = Array.from({ length: 10 }, () => decrypt(swap, balance));
+    await settle();
+    const key = publicKey(swap);
+    const encrypted = encrypt(swap, { balance: 2 });
+    await settle();
+    expect(pages).toHaveLength(1);
+    expect(pages[0].params.unlockOnly).toBe(false);
+    await no(pages[0]);
+    expect(messages).toEqual(messages.map(() => refused));
+    expect(key).toEqual({});
+    expect(pages).toHaveLength(2);
+    expect(pages[1].params).toMatchObject({
+      isDecrypt: false,
+      unlockOnly: true,
+    });
+
+    await unlock(pages[1]);
+    expect(key).toEqual(publicKeyOf(0));
+    expect(encrypted.data).toBeDefined();
+    expect(pages).toHaveLength(2);
   });
 
   test('messages need the question too, until the site has the permission', async () => {

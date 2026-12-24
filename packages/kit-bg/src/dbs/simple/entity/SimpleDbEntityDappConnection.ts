@@ -645,12 +645,43 @@ export class SimpleDbEntityDappConnection extends SimpleDbEntityBase<IDappConnec
     origin: string;
     accountId: string;
   }) {
+    await this.updateDecryptAllowed(
+      origin,
+      accountId,
+      ({ connectionMap }, otherAccounts) => {
+        const accountInfo = Object.values(connectionMap).find(
+          (item) => item.accountId === accountId,
+        );
+        return accountInfo ? [...otherAccounts, accountInfo] : otherAccounts;
+      },
+    );
+  }
+
+  async disallowDecrypt({
+    origin,
+    accountId,
+  }: {
+    origin: string;
+    accountId: string;
+  }) {
+    await this.updateDecryptAllowed(
+      origin,
+      accountId,
+      (_connectionItem, otherAccounts) => otherAccounts,
+    );
+  }
+
+  private async updateDecryptAllowed(
+    origin: string,
+    accountId: string,
+    update: (
+      connectionItem: IConnectionItem,
+      otherAccounts: IConnectionAccountInfo[],
+    ) => IConnectionAccountInfo[],
+  ) {
     await this.setRawData((rawData) => {
       const connectionItem = rawData?.data?.injectedProvider?.[origin];
-      const accountInfo = Object.values(
-        connectionItem?.connectionMap ?? {},
-      ).find((item) => item.accountId === accountId);
-      if (!rawData || !connectionItem || !accountInfo) {
+      if (!rawData || !connectionItem) {
         return rawData as IDappConnectionData;
       }
       const otherAccounts = (
@@ -664,7 +695,7 @@ export class SimpleDbEntityDappConnection extends SimpleDbEntityBase<IDappConnec
             ...rawData.data.injectedProvider,
             [origin]: {
               ...connectionItem,
-              decryptAllowedAccounts: [...otherAccounts, accountInfo],
+              decryptAllowedAccounts: update(connectionItem, otherAccounts),
             },
           },
         },

@@ -63,12 +63,15 @@ function setup() {
     });
   const allow = (origin: string, account: IConnectionAccountInfo) =>
     db.allowDecrypt({ origin, accountId: account.accountId });
+  const disallow = (origin: string, account: IConnectionAccountInfo) =>
+    db.disallowDecrypt({ origin, accountId: account.accountId });
   const isAllowed = (origin: string, account: IConnectionAccountInfo) =>
     db.isDecryptAllowed({ origin, accountId: account.accountId });
   return {
     connect,
     switchTo,
     allow,
+    disallow,
     isAllowed,
     disconnect: (origin: string) =>
       db.deleteConnection(origin, 'injectedProvider'),
@@ -115,6 +118,26 @@ describe('decrypt permission of a connected site', () => {
 
     expect(await isAllowed(chat, first)).toBe(true);
     expect(await isAllowed(chat, second)).toBe(true);
+  });
+
+  test('is taken back for one site and one account', async () => {
+    const { connect, switchTo, allow, disallow, isAllowed, connections } =
+      setup();
+    await connect(chat, first);
+    await connect(mail, first);
+    await allow(chat, first);
+    await allow(mail, first);
+    // The site uses another account by now.
+    await switchTo(chat, second);
+    await allow(chat, second);
+
+    await disallow(chat, first);
+    expect(await isAllowed(chat, first)).toBe(false);
+    expect(await isAllowed(chat, second)).toBe(true);
+    expect(await isAllowed(mail, first)).toBe(true);
+
+    await disallow('https://other.example', first);
+    expect(Object.keys((await connections()) ?? {})).toEqual([chat, mail]);
   });
 
   test('ends when the site is disconnected', async () => {

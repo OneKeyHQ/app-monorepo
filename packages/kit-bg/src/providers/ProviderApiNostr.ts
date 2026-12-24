@@ -260,7 +260,7 @@ class ProviderApiNostr extends ProviderApiBase {
     }
 
     const message = { pubkey: params.pubkey, ciphertext: params.ciphertext };
-    const result = await this.decryptApproval.run({
+    return this.decryptApproval.run({
       request,
       modal: EDAppConnectionModal.NostrSignEventModal,
       params: message,
@@ -280,10 +280,6 @@ class ProviderApiNostr extends ProviderApiBase {
         return decrypted.data;
       },
     });
-    if (process.env.NODE_ENV !== 'production') {
-      console.log('====>>>>>DECRYPT: ', result);
-    }
-    return result;
   }
 
   @providerApiMethod()

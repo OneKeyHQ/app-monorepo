@@ -29,6 +29,12 @@ type IDecryptRequest<T> = {
   action: (account: IDecryptAccount) => Promise<T>;
 };
 
+type IDecryptAnswer = {
+  accountId: string;
+  // False after a page that asked only for the passcode.
+  hasAgreed: boolean;
+};
+
 /**
  * Decrypts for a site after the user agreed to it, either for one message or
  * for the account as long as the site stays connected.
@@ -43,52 +49,73 @@ export class DecryptApproval {
   // One question at a time: its answer can cover the messages waiting behind it.
   private questionMutex = new Semaphore(1);
 
+  private openPageKey: string | undefined;
+
   private refusedAt: Partial<Record<string, number>> = {};
 
   async run<T>(decryptRequest: IDecryptRequest<T>): Promise<T> {
     const receivedAt = Date.now();
+    let answer: IDecryptAnswer | undefined;
     for (;;) {
-      // Checked for each message at its turn, as the site may have been
-      // disconnected or the app locked while it waited.
-      const result = await this.runInTurn(async () => {
-        const account = await decryptRequest.getAccount();
-        return (await this.isAllowed(decryptRequest, account)) &&
-          (await this.isUnlocked(account))
-          ? { data: await decryptRequest.action(account) }
-          : undefined;
-      });
+      const result = await this.decryptIfAllowed(
+        decryptRequest,
+        receivedAt,
+        answer,
+      );
       if (result) {
         return result.data;
       }
-      const approvedAccount = await this.questionMutex.runExclusive(() =>
+      answer = await this.questionMutex.runExclusive(() =>
         this.ask(decryptRequest, receivedAt),
       );
-      if (approvedAccount) {
-        return this.runInTurn(() => decryptRequest.action(approvedAccount));
-      }
     }
   }
 
-  private runInTurn<T>(task: () => Promise<T>): Promise<T> {
-    return this.decryptMutex ? this.decryptMutex.runExclusive(task) : task();
+  private async decryptIfAllowed<T>(
+    decryptRequest: IDecryptRequest<T>,
+    receivedAt: number,
+    answer: IDecryptAnswer | undefined,
+  ): Promise<{ data: T } | undefined> {
+    // Checked at the turn of the message, as the site may have been disconnected
+    // or the app locked while it waited. A page that was answered has asked for
+    // the passcode already.
+    const decryptInTurn = async () => {
+      const account = await decryptRequest.getAccount();
+      if (!answer) {
+        const pageKey = this.getPageKey(decryptRequest, account);
+        this.checkRefusal(pageKey, receivedAt);
+        if (pageKey === this.openPageKey) {
+          // The answer on the open page also counts for this message.
+          return undefined;
+        }
+      }
+      const isAllowed =
+        (answer?.hasAgreed && answer.accountId === account.accountId) ||
+        (await this.isAllowed(decryptRequest, account));
+      return isAllowed && (answer || (await this.isUnlocked(account)))
+        ? { data: await decryptRequest.action(account) }
+        : undefined;
+    };
+    return this.decryptMutex
+      ? this.decryptMutex.runExclusive(decryptInTurn)
+      : decryptInTurn();
   }
 
-  // Returns the account to go on with after the page, or nothing when the
-  // permission has changed and has to be looked at again.
+  // Returns nothing when the answer to another message was enough.
   private async ask<T>(
     decryptRequest: IDecryptRequest<T>,
     receivedAt: number,
-  ): Promise<IDecryptAccount | undefined> {
+  ): Promise<IDecryptAnswer | undefined> {
     const { request, modal, params, getAccount } = decryptRequest;
     const origin = request.origin ?? '';
     const account = await getAccount();
+    const pageKey = this.getPageKey(decryptRequest, account);
+    this.checkRefusal(pageKey, receivedAt);
     const isAllowed = await this.isAllowed(decryptRequest, account);
     if (isAllowed && (await this.isUnlocked(account))) {
       return undefined;
     }
-    if (receivedAt < (this.refusedAt[origin] ?? 0) + REFUSAL_DURATION_MS) {
-      throw web3Errors.provider.userRejectedRequest();
-    }
+    this.openPageKey = pageKey;
     try {
       const answer = (await this.backgroundApi.serviceDApp.openModal({
         request,
@@ -96,28 +123,46 @@ export class DecryptApproval {
         params: { ...params, ...account, unlockOnly: isAllowed },
         fullScreen: true,
       })) as { dontAskAgain: boolean };
-      if (isAllowed) {
-        // The site may have been disconnected while the passcode was missing.
-        const current = await getAccount();
-        return (await this.isAllowed(decryptRequest, current))
-          ? current
-          : undefined;
-      }
-      if (answer.dontAskAgain) {
+      if (!isAllowed && answer.dontAskAgain) {
         await this.backgroundApi.simpleDb.dappConnection.allowDecrypt({
           origin,
           accountId: account.accountId,
         });
       }
-      return account;
+      return { accountId: account.accountId, hasAgreed: !isAllowed };
     } catch (error) {
       if (
         (error as { code?: number }).code ===
         errorCodes.provider.userRejectedRequest
       ) {
-        this.refusedAt[origin] = Date.now();
+        this.refusedAt[pageKey] = Date.now();
+        // A no also ends an earlier yes. While the app is locked, there was
+        // only the passcode to refuse.
+        if (isAllowed && !(await this.backgroundApi.serviceApp.isAppLocked())) {
+          await this.backgroundApi.simpleDb.dappConnection.disallowDecrypt({
+            origin,
+            accountId: account.accountId,
+          });
+        }
       }
       throw error;
+    } finally {
+      this.openPageKey = undefined;
+    }
+  }
+
+  // An answer counts for one account of a site. Requests that need only the
+  // passcode have their own pages.
+  private getPageKey<T>(
+    { request, unlockOnly = false }: IDecryptRequest<T>,
+    { accountId }: IDecryptAccount,
+  ) {
+    return [request.origin, accountId, unlockOnly].join(' ');
+  }
+
+  private checkRefusal(pageKey: string, receivedAt: number) {
+    if (receivedAt < (this.refusedAt[pageKey] ?? 0) + REFUSAL_DURATION_MS) {
+      throw web3Errors.provider.userRejectedRequest();
     }
   }
 
