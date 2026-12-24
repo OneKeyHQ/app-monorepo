@@ -353,6 +353,20 @@ describe('the live data of Perps', () => {
     expect(mockPreloadWithdrawal).toHaveBeenCalledTimes(2);
   });
 
+  it('waits for a connected account before warming withdrawals on the active tab', async () => {
+    update({ walletAccount: '', perpsAccount: '' });
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    expect(mockPreloadWithdrawal).not.toHaveBeenCalled();
+
+    act(() => update({ walletAccount: 'b', perpsAccount: 'b' }));
+    await takeCalls();
+    expect(mockPreloadWithdrawal).toHaveBeenCalledTimes(1);
+    expect(mockPreloadWithdrawal).toHaveBeenCalledWith({
+      accountAddress: '0xb',
+    });
+  });
+
   it('runs while a pair is open over another tab', async () => {
     render(<PerpsGlobalEffects />);
     expect(await takeCalls()).toEqual(['disable']);
@@ -486,12 +500,7 @@ describe('the account of Perps', () => {
     );
     // Until then nothing of the former account shows, nor can be traded.
     expect(shown).toEqual({ canSubmit: false, positions: [] });
-    expect(mockPreloadWithdrawal).toHaveBeenCalledWith({
-      accountAddress: undefined,
-    });
-    expect(mockPreloadWithdrawal).not.toHaveBeenCalledWith({
-      accountAddress: '0xa',
-    });
+    expect(mockPreloadWithdrawal).not.toHaveBeenCalled();
 
     await act(async () => selection.resolve());
     expect(shown).toEqual({ canSubmit: true, positions: ['position of b'] });

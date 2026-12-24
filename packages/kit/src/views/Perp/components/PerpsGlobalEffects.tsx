@@ -30,7 +30,10 @@ import {
   useTradingModeAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/perps';
 import { useSpotActiveAssetAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/spot';
-import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
+import {
+  PERPS_EMPTY_ADDRESS,
+  PERPS_NETWORK_ID,
+} from '@onekeyhq/shared/src/consts/perp';
 import { COINTYPE_ETH } from '@onekeyhq/shared/src/engine/engineConsts';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import {
@@ -1732,11 +1735,9 @@ function usePreloadUsdcWithdrawal() {
   const [account] = usePerpsActiveAccountAtom();
   const resolved = useIsPerpsAccountSelectionResolved();
   const accountAddress =
-    resolved && account.accountId
-      ? (account.accountAddress ?? undefined)
-      : undefined;
+    resolved && account.accountId ? account.accountAddress : undefined;
   useEffect(() => {
-    if (isFocused) {
+    if (isFocused && accountAddress && accountAddress !== PERPS_EMPTY_ADDRESS) {
       void backgroundApiProxy.serviceHyperliquidExchange
         .preloadUsdcWithdrawal({ accountAddress })
         .catch(noop);
