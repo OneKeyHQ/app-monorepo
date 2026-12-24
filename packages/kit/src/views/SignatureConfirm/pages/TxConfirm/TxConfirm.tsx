@@ -564,12 +564,17 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
         ? {
             info: nativeTokenInfo.info,
             price: nativeTokenInfo.price ?? 0,
+            currency: nativeTokenInfo.priceCurrency,
             balance: '0',
             balanceParsed: '0',
             fiatValue: '0',
           }
         : undefined,
-    [nativeTokenInfo.info, nativeTokenInfo.price],
+    [
+      nativeTokenInfo.info,
+      nativeTokenInfo.price,
+      nativeTokenInfo.priceCurrency,
+    ],
   );
   const parsedPageModel = useMemo(() => {
     if (!isNewLayoutPage || !decodedTxs?.length) {

@@ -22584,6 +22584,7 @@
     "packages/kit-bg/src/services/utils/buildSpeedSwapTxParams.ts": 8003,
     "packages/kit-bg/src/services/utils/currencySymbolSyncUtils.ts": 7359,
     "packages/kit-bg/src/services/utils/displayComponentAddressUtils.ts": 2904,
+    "packages/kit-bg/src/services/utils/displayComponentPriceUtils.ts": 10991,
     "packages/kit-bg/src/services/utils/earnSponsorUtils.ts": 4418,
     "packages/kit-bg/src/services/utils/marketStockUtils.ts": 10760,
     "packages/kit-bg/src/services/utils/marketTokenDetailUtils.ts": 19353,
