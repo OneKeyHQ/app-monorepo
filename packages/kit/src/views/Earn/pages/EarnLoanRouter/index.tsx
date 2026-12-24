@@ -2657,8 +2657,19 @@ function EarnLoanRouterPage() {
       {recoveredSupply}
     </YStack>
   );
-  // The loan's own token: the picked market's. What to borrow is picked in
-  // the title
+  // Desktop otherwise puts this reason behind a market-card hover. A supply
+  // alone is still valid even when this account cannot borrow the token.
+  const borrowRestriction =
+    isEarnDesktopDesign &&
+    hasLoan &&
+    planBlock?.kind === 'borrowable' &&
+    selectedRoute
+      ? earnCopy.loanNotLent(selectedRoute.borrow.symbol, planBlock.eModeLabel)
+      : undefined;
+  const changeBorrowAsset =
+    borrowRestriction && !isLocked && !isTransferHeld
+      ? openBorrowSelect
+      : undefined;
   const borrowBox = (
     <StakingAmountInput
       boxTestID="earn-loan-borrow"
@@ -2674,7 +2685,24 @@ function EarnLoanRouterPage() {
         selectedTokenImageLoading: !borrowLogo && !isMarketsLoaded,
         selectedNetworkImageUri: networkLogoURI,
         selectedTokenSymbol: borrowSymbol || pickLabel(borrowPick),
+        ...(changeBorrowAsset && {
+          testID: 'earn-loan-switch-borrow-asset',
+          onPress: changeBorrowAsset,
+          ...buildKeyboardPressProps(changeBorrowAsset),
+        }),
       }}
+      bottomContent={
+        borrowRestriction ? (
+          <SizableText
+            px="$3.5"
+            pb="$2.5"
+            size="$bodySm"
+            style={{ color: toneColors.note }}
+          >
+            {borrowRestriction}
+          </SizableText>
+        ) : null
+      }
       valueProps={{
         value: needsAccount ? undefined : borrowValue?.toFixed(),
         currency,

@@ -20,11 +20,7 @@ import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 
 import { readLoanMarketsSheet } from './phone/loanMarketsSheetStore';
 
-import type {
-  ILoanRouteBlock,
-  ILoanRouteFacts,
-  ILoanRouterToken,
-} from './loanRouter.utils';
+import type { ILoanRouteFacts, ILoanRouterToken } from './loanRouter.utils';
 
 const mockShowAccountSelector = jest.fn();
 const mockCreateAddress = jest.fn(async () => ({ accounts: [{ id: 'new' }] }));
@@ -146,14 +142,8 @@ const mockFundingSnapshot = jest.fn((scope: string) => {
     ? { status: 'funded', txId: receipt.txId }
     : undefined;
 });
-const defaultMetrics = (
-  _params: unknown,
-): {
-  maxLtv: number;
-  maxBorrow: number;
-  netApy: number;
-  block?: ILoanRouteBlock;
-} => ({
+type IGetMetrics = typeof import('./loanRouter.utils').getLoanRouteMetrics;
+const defaultMetrics: IGetMetrics = () => ({
   maxLtv: 0.7,
   maxBorrow: 100,
   netApy: 1,
@@ -614,6 +604,7 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
     disabled,
     onChange,
     balanceProps,
+    bottomContent,
     hideStages,
     enableMaxAmount,
     tokenSelectorTriggerProps,
@@ -624,6 +615,7 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
     disabled?: boolean;
     onChange: (value: string) => void;
     balanceProps?: { onPress?: () => void; value?: string };
+    bottomContent?: ReactNode;
     hideStages?: boolean;
     enableMaxAmount?: boolean;
     tokenSelectorTriggerProps?: {
@@ -665,6 +657,7 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
         disabled={!balanceProps?.onPress}
         onClick={balanceProps?.onPress}
       />
+      {bottomContent}
     </>
   ),
 }));
@@ -685,6 +678,7 @@ jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
   useEarnDesktopHomeCopy: () => ({
     payWith: 'Pay with',
     switchAccount: 'Switch account',
+    loanNotLent: (symbol: string) => `Cannot borrow ${symbol}`,
     supplyAndBorrow: 'Supply and Borrow',
     swapSupplyAndBorrow: 'Swap Supply Borrow',
     bridgeSupplyAndBorrow: 'Bridge Supply Borrow',
@@ -1007,7 +1001,8 @@ jest.mock('./loanRouter.utils', () => ({
         ]
       : [mockRoute],
   buildLoanSelectTokens: () => [],
-  getLoanRouteMetrics: (params: unknown) => mockMetrics(params),
+  getLoanRouteMetrics: (params: Parameters<IGetMetrics>[0]) =>
+    mockMetrics(params),
   rankLoanRoutes: (items: unknown[]) => items,
   getLoanLtvBar: () => mockLtvBar,
   listLoanSelectNetworks: () => [],
@@ -1121,6 +1116,7 @@ beforeEach(() => {
   mockFacts = {
     ...mockFacts,
     hasAccount: true,
+    canBorrowHere: true,
     walletBalance: '100',
     wrappedWalletBalance: undefined,
     networkAccountId: 'account',
@@ -2532,6 +2528,44 @@ it('keeps the title bar History closed while a press runs, and open otherwise', 
   expect(submit.disabled).toBe(false);
 });
 
+it('explains a restricted loan at the borrow input while a supply alone remains available', async () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockDesktopDesign = true;
+  mockPayWith.isSwapping = true;
+  mockFacts.canBorrowHere = false;
+  const { getLoanRouteMetrics } =
+    jest.requireActual<typeof import('./loanRouter.utils')>(
+      './loanRouter.utils',
+    );
+  mockMetrics.mockImplementation(getLoanRouteMetrics);
+  try {
+    render(<EarnLoanRouter />);
+    const submit = screen.getByTestId<HTMLButtonElement>('submit');
+    const borrow = screen.getByTestId('earn-loan-borrow-input');
+    fireEvent.change(borrow, { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+      target: { value: '0.00007571' },
+    });
+    expect(submit.disabled).toBe(false);
+    expect(screen.queryByText('Cannot borrow USDC')).toBeNull();
+    fireEvent.change(borrow, { target: { value: '1' } });
+    expect(submit.disabled).toBe(true);
+    expect(screen.getByText('Cannot borrow USDC')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('earn-loan-switch-borrow-asset'));
+    await waitFor(() => expect(mockPushModal).toHaveBeenCalledTimes(1));
+    expect(mockPushModal.mock.calls[0]?.[1].params).toMatchObject({
+      purpose: 'loanBorrow',
+    });
+    expect(mockSwap).not.toHaveBeenCalled();
+    expect(mockStart).not.toHaveBeenCalled();
+    fireEvent.change(borrow, { target: { value: '' } });
+    expect(screen.queryByText('Cannot borrow USDC')).toBeNull();
+    expect(submit.disabled).toBe(false);
+  } finally {
+    mockMetrics.mockImplementation(defaultMetrics);
+  }
+});
+
 it('opens a reserve page with nothing typed here carried to it (LEND-CR-1)', () => {
   render(<EarnLoanRouter />);
   act(() => mockOpenReserve?.(mockRoute, 'borrow'));
@@ -2887,7 +2921,7 @@ it('keeps the amounts and Pay with across a network filter, and the market where
 
 it('badges the health factor a loan leaves only where it is at risk (LOANS-12)', () => {
   mockRun.fundedSupplyAmount = undefined;
-  const healthy = (params: unknown) => ({
+  const healthy = (params: Parameters<IGetMetrics>[0]) => ({
     ...defaultMetrics(params),
     healthFactor: 2.4,
   });
