@@ -415,6 +415,9 @@ jest.mock('./earnPositionModel', () => ({
   sumEarnClaimableRewards: () => mockProtocolRewards,
 }));
 jest.mock('./myPortfolio.utils', () => ({
+  prioritizeAtRiskPositions: jest.requireActual<
+    typeof import('./myPortfolio.utils')
+  >('./myPortfolio.utils').prioritizeAtRiskPositions,
   failedLendingMarketKeys: () => new Set(),
   isFailedLendingMarketPosition: () => false,
   markFailedLendingCards: (protocols: unknown) => protocols,

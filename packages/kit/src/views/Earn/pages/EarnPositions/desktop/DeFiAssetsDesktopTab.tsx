@@ -18,6 +18,7 @@ import { EarnListEmptyState } from '../../../components/EarnListEmptyState';
 import { isEarnDesktopDesignPlatform } from '../../../hooks/useEarnLayout';
 import { EarnTestIDs } from '../../../testIDs';
 import { GroupRow, useGroupExpansion } from '../mobile/GroupRow';
+import { prioritizeAtRiskPositions } from '../mobile/myPortfolio.utils';
 import { withSentDepositCards } from '../mobile/sentDeposits.utils';
 import { useRepeatedProtocolNetworkNames } from '../mobile/useRepeatedProtocolNetworkNames';
 import { useCardFocus, useFocusRequestOnce } from '../useCardFocus';
@@ -174,7 +175,10 @@ function BasicDeFiAssetsDesktopTab({
     },
   );
   const cards = useMemo(
-    () => withSentDepositCards(protocols, sentDepositCards),
+    () =>
+      prioritizeAtRiskPositions(
+        withSentDepositCards(protocols, sentDepositCards),
+      ),
     [protocols, sentDepositCards],
   );
   const networkNames = useRepeatedProtocolNetworkNames(cards);
@@ -186,7 +190,7 @@ function BasicDeFiAssetsDesktopTab({
   const handleOpenSplitProtocols = useCallback(
     (protocolKeys: string[]) =>
       scrollToCards(
-        protocols
+        prioritizeAtRiskPositions(protocols)
           .filter((protocol) =>
             protocolKeys.includes(protocol.protocol.toLowerCase()),
           )
