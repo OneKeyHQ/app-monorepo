@@ -11,36 +11,14 @@ case "$command" in
   *) echo "Usage: policy.sh [generate|check|verify|inspect]" >&2; exit 2 ;;
 esac
 
-# Build the pinned CLI in isolation until a released dev dependency supports
-# single-target verification. Do not install or execute a workspace lifecycle.
-revision=05dfee27fde131d03ed570bee2160ebf8ed69ed9
-cli="${TLA_DECISIONS_CLI:-}"
-work=
+cli="$root/node_modules/.bin/tla-decisions"
 scratch=
+replay=
 cleanup() {
+  if [[ -n "$replay" ]]; then rm -rf "$replay"; fi
   if [[ -n "$scratch" ]]; then rm -rf "$scratch"; fi
-  if [[ -n "$work" ]]; then rm -rf "$work"; fi
 }
 trap cleanup EXIT
-if [[ -z "$cli" ]]; then
-  mkdir -p "$root/node_modules/.cache"
-  work="$(mktemp -d "$root/node_modules/.cache/policy.XXXXXXXX")"
-
-  git init -q "$work"
-  git -C "$work" remote add origin https://github.com/OneKeyHQ/app-modules.git
-  git -C "$work" fetch --quiet --depth 1 --no-tags origin "$revision"
-  test "$(git -C "$work" rev-parse FETCH_HEAD)" = "$revision"
-  git -C "$work" checkout -q "$revision" -- native-modules/tla-decision-codegen
-  if [[ "$command" = verify && "${GITHUB_ACTIONS:-}" = true ]] && ! command -v kotlinc >/dev/null; then
-    # Use the same checksum-pinned compiler as the generator workflow.
-    git -C "$work" checkout -q "$revision" -- scripts/install-kotlin.mjs
-    node "$work/scripts/install-kotlin.mjs" "$work/download" "$work/compiler"
-    export PATH="$work/compiler/kotlinc/bin:$PATH"
-  fi
-  tool="$work/native-modules/tla-decision-codegen"
-  tsc -p "$tool/tsconfig.json"
-  cli="$tool/lib/cli.js"
-fi
 
 report="${UPDATE_POLICY_REPORT:-$root/node_modules/.cache/update-policy}"
 startup=(--targets ts --sync --out "$here/generated")
@@ -50,19 +28,17 @@ elif [[ "$command" = inspect ]]; then
   startup=(--out "$report")
 fi
 node "$cli" "$command" "$here/StartupPolicy.tla" "${startup[@]}"
-args=()
 if [[ "$command" = inspect ]]; then
-  args+=(--out "$report")
-else
-  args+=(--targets ts --owner --out "$here/generated")
-  if [[ "$command" = verify ]]; then
-    args+=(--replay-native --strict-commands --report "$report")
+  args=(--out "$report")
+  if [[ -n "${UPDATE_POLICY_BASELINE:-}" ]]; then
+    args+=(--baseline "$UPDATE_POLICY_BASELINE")
   fi
+  node "$cli" inspect "$here/UpdatePolicy.tla" "${args[@]}"
+  exit 0
 fi
-if [[ -n "${UPDATE_POLICY_BASELINE:-}" && ( "$command" = verify || "$command" = inspect ) ]]; then
-  args+=(--baseline "$UPDATE_POLICY_BASELINE")
-fi
+args=("$here/UpdatePolicy.tla" --targets ts --owner --out "$here/generated")
 if [[ "$command" = verify ]]; then
+  node "$cli" check "${args[@]}"
   cd "$root"
   # Synthetic handlers exercise the runtime but cannot establish host coverage.
   yarn jest --runInBand --reporters=default --runTestsByPath \
@@ -97,6 +73,11 @@ EOF
     packages/kit-bg/src/services/{ServiceAppUpdate,ServiceAppUpdate.pendingInstallTask,servicePendingInstallTask,ServiceSetting.autoDownloadAppUpdate}.test.ts
   mkdir -p "$report"
   cp "$scratch/host/bindings.jsonl" "$report/bindings.jsonl"
-  args+=(--strict-bindings --bindings "$report/bindings.jsonl" --binding-baseline "$here/bindings.json")
+  # Compile standalone probes outside the App tsconfig hierarchy.
+  replay="$(mktemp -d)"
+  # Give post-action replay headroom above the CLI's 512 MiB default.
+  _JAVA_OPTIONS="-Xmx1024m${_JAVA_OPTIONS:+ $_JAVA_OPTIONS}" \
+    node "$here/verify-replay.mjs" "$replay" "$report"
+else
+  node "$cli" "$command" "${args[@]}"
 fi
-node "$cli" "$command" "$here/UpdatePolicy.tla" "${args[@]}"

@@ -286,8 +286,15 @@ type Entry = {
 type AtSeed<S extends State> = Extract<Scope, { state: S }>["command"];
 type Match<S extends State, C extends Command> = Extract<Scope, { state: S; command: C }>;
 type Method<S extends State, C extends Command> = Match<S, C>["method"];
+type ErrorOutcome<M extends keyof Actions> = [M] extends [never]
+  ? never
+  : (M extends keyof Actions
+      ? (box: { readonly error: Exclude<Awaited<ReturnType<Actions[M]>>, null> }) => void
+      : never) extends (box: infer B extends { readonly error: Event }) => void
+    ? B["error"]
+    : never;
 type ErrorMapper<S extends State, C extends Command> =
-  (error: unknown, method: Method<S, C>) => Match<S, C>["error"];
+  (error: unknown, method: Method<S, C>) => ErrorOutcome<Method<S, C>>;
 type StartCommand = AtSeed<StartSeed>;
 export type SnapshotActions<S extends State, C extends Command> = Pick<Actions, Method<S, C>>;
 export type CommandActions<C extends StartCommand> = SnapshotActions<StartSeed, C>;

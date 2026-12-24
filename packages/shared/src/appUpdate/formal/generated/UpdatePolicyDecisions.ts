@@ -1551,8 +1551,15 @@ type Entry = {
 type AtSeed<S extends State> = Extract<Scope, { state: S }>["command"];
 type Match<S extends State, C extends Command> = Extract<Scope, { state: S; command: C }>;
 type Method<S extends State, C extends Command> = Match<S, C>["method"];
+type ErrorOutcome<M extends keyof Actions> = [M] extends [never]
+  ? never
+  : (M extends keyof Actions
+      ? (box: { readonly error: Exclude<Awaited<ReturnType<Actions[M]>>, null> }) => void
+      : never) extends (box: infer B extends { readonly error: Event }) => void
+    ? B["error"]
+    : never;
 type ErrorMapper<S extends State, C extends Command> =
-  (error: unknown, method: Method<S, C>) => Match<S, C>["error"];
+  (error: unknown, method: Method<S, C>) => ErrorOutcome<Method<S, C>>;
 type StartCommand = AtSeed<StartSeed>;
 export type SnapshotActions<S extends State, C extends Command> = Pick<Actions, Method<S, C>>;
 export type CommandActions<C extends StartCommand> = SnapshotActions<StartSeed, C>;
@@ -1975,7 +1982,6 @@ export function createOwner<D, S extends State, C extends AtSeed<S>>(
     throw new MachineError(MachineFailure.InvalidInput);
   type Record = Operation<D>;
   type Lease = {
-    request: string;
     current: Record;
     machine: Machine;
     done?: Promise<Record>;
@@ -1991,6 +1997,8 @@ export function createOwner<D, S extends State, C extends AtSeed<S>>(
         saved.command !== eventNames[command] ||
         !saved.id ||
         typeof saved.id !== "string" ||
+        (saved.joined !== undefined &&
+          (!saved.joined || typeof saved.joined !== "string")) ||
         !["active", "completed", "cancelled"].includes(saved.status) ||
         !("data" in saved)
       )
@@ -2010,11 +2018,7 @@ export function createOwner<D, S extends State, C extends AtSeed<S>>(
     if (!(await storage.compareAndSet(previous, next)))
       throw new MachineError(MachineFailure.Conflict);
   }
-  async function launch(
-    current: Record,
-    request = current.joined ?? current.id,
-    admission?: Record | null
-  ) {
+  async function launch(current: Record, admission?: Record | null) {
     let data = current.data;
     let executing: number | undefined;
     const handlers: Partial<Actions> = actions({
@@ -2061,7 +2065,6 @@ export function createOwner<D, S extends State, C extends AtSeed<S>>(
             throw new MachineError(MachineFailure.Cancelled);
           const next: Record = {
             ...lease.current,
-            joined: request,
             data,
             checkpoint,
             status: checkpoint.event === "" ? "completed" : "active",
@@ -2075,7 +2078,7 @@ export function createOwner<D, S extends State, C extends AtSeed<S>>(
       initialState: seed,
       storage: journal,
     });
-    const lease: Lease = { current, machine, request };
+    const lease: Lease = { current, machine };
     active = lease;
     const done = (current.checkpoint ? machine.resume() : machine.send(command))
       .then(() => lease.current)
@@ -2090,13 +2093,22 @@ export function createOwner<D, S extends State, C extends AtSeed<S>>(
     const ticket = await write(async () => {
       if (!id || typeof id !== "string")
         throw new MachineError(MachineFailure.InvalidInput);
-      if (recover && active?.request === id && active.done)
+      if (
+        recover &&
+        active?.done &&
+        (active.current.id === id || active.current.joined === id)
+      )
         return { done: active.done };
       if (active) throw new MachineError(MachineFailure.Busy);
       const prior = await load();
-      if (recover && prior?.status === "active") return launch(prior, id);
-      if (prior?.status === "active")
-        throw new MachineError(MachineFailure.RecoveryRequired);
+      if (prior?.status === "active") {
+        if (!recover) throw new MachineError(MachineFailure.RecoveryRequired);
+        if (prior.id === id || prior.joined === id) return launch(prior);
+        // Older records also stamped joined with the original request ID.
+        if (prior.joined !== undefined && prior.joined !== prior.id)
+          throw new MachineError(MachineFailure.Busy);
+        return launch({ ...prior, joined: id }, prior);
+      }
       if (prior?.id === id || prior?.joined === id)
         return { done: Promise.resolve(prior) };
       const next: Record = {
@@ -2108,7 +2120,7 @@ export function createOwner<D, S extends State, C extends AtSeed<S>>(
         data,
         checkpoint: null,
       };
-      return launch(next, id, prior);
+      return launch(next, prior);
     });
     return ticket.done;
   }
@@ -2129,7 +2141,13 @@ export function createOwner<D, S extends State, C extends AtSeed<S>>(
     cancel(id: string) {
       return write(async () => {
         const prior = await load();
-        if (!prior || prior.id !== id || prior.status !== "active")
+        if (
+          !id ||
+          typeof id !== "string" ||
+          !prior ||
+          (prior.id !== id && prior.joined !== id) ||
+          prior.status !== "active"
+        )
           return false;
         await save(prior, { ...prior, status: "cancelled" });
         active?.machine.cancel();
@@ -2168,7 +2186,8 @@ type RecordedResult = {
   result: string | null;
 };
 type CommandReceipt = {
-  probing?: boolean;
+  // Older ledgers used true without retaining the original probe request.
+  probing?: boolean | Pick<RecordedResult, "method" | "result">;
   id: string;
   updated: number;
   seed: string;
@@ -2179,6 +2198,10 @@ type CommandReceipt = {
 
 function invalidHistory(): never {
   throw new MachineError(MachineFailure.InvalidCheckpoint);
+}
+
+function recordedEvent(result: string | null) {
+  return result === null ? null : eventNames.findIndex((e) => e === result);
 }
 
 // Rebuild only the pure Machine prefix. Never invoke a user action here.
@@ -2196,10 +2219,19 @@ async function projectCommand(record: CommandReceipt): Promise<CommandReply> {
     const prior = record.results[step - 1];
     const pending = step === record.results.length + 1;
     if (!pending && !prior) return invalidHistory();
-    const recovery = pending ? record.probing : prior?.recovery;
+    const effect = table[cursor]?.[event]?.effect ?? Effect.None;
+    const probe = pending ? record.probing : undefined;
+    if (
+      probe !== undefined &&
+      typeof probe !== "boolean" &&
+      (!probe ||
+        probe.method !== "on" + actionNames[effect] ||
+        !accepts(effect, recordedEvent(probe.result)))
+    )
+      return invalidHistory();
+    const recovery = pending ? !!probe : prior?.recovery;
     if (recovery !== undefined && typeof recovery !== "boolean")
       return invalidHistory();
-    const effect = table[cursor]?.[event]?.effect ?? Effect.None;
     const dispatched = recovery ? restart[effect] : effect;
     if (recovery && (dispatched === Effect.None || dispatched === effect))
       return invalidHistory();
@@ -2210,10 +2242,7 @@ async function projectCommand(record: CommandReceipt): Promise<CommandReply> {
       if (pending) return { kind: "action", method, step };
       if (!prior || prior.method !== method || prior.step !== step)
         return invalidHistory();
-      next =
-        prior.result === null
-          ? null
-          : eventNames.findIndex((e) => e === prior.result);
+      next = recordedEvent(prior.result);
       if (!accepts(dispatched, next) || (recovery && next === null))
         return invalidHistory();
     } else if (!pending) return invalidHistory();
@@ -2256,8 +2285,7 @@ function durableHost(storage: CommandStorage) {
         if (
           !saved ||
           !Array.isArray(saved.records) ||
-          typeof saved.policy !== "string" ||
-          saved.records.length > 160
+          typeof saved.policy !== "string"
         ) {
           if (message.kind !== "open") return invalidHistory();
         } else if (saved.policy === policyId) {
@@ -2353,6 +2381,17 @@ function durableHost(storage: CommandStorage) {
           result === last.result
         )
           return prior;
+        const probe = existing.probing;
+        if (
+          message.kind === "probe" &&
+          probe &&
+          typeof probe === "object" &&
+          prior.kind === "action" &&
+          prior.step === step &&
+          probe.method === method &&
+          probe.result === result
+        )
+          return prior;
         if (
           prior.kind !== "action" ||
           prior.step !== step ||
@@ -2364,7 +2403,7 @@ function durableHost(storage: CommandStorage) {
         if (message.kind === "probe") {
           if (existing.probing)
             throw new MachineError(MachineFailure.InvalidInput);
-          current = { ...existing, updated: now, probing: true };
+          current = { ...existing, updated: now, probing: { method, result } };
         } else {
           current = {
             ...existing,
@@ -2508,6 +2547,15 @@ export function connectCommands(
   uniqueId: () => string,
   retryReplies = false
 ) {
+  // Both halves of a durable inspection are idempotent by step and method.
+  async function exchangeProbe(message: CommandMessage) {
+    try {
+      return await exchange(message);
+    } catch (error) {
+      if (error instanceof MachineError) throw error;
+      return exchange(message);
+    }
+  }
   function capture<A extends Partial<Actions>>(
     scope: Entry,
     actions: A,
@@ -2602,7 +2650,7 @@ export function connectCommands(
             reply = await exchange(message);
             continue;
           }
-          reply = await exchange({ ...message, kind: "probe" });
+          reply = await exchangeProbe({ ...message, kind: "probe" });
           // A committed reply advances the cursor without invoking the probe.
           if (reply.kind === "action" && reply.step === step) {
             if (reply.method !== inspect)
@@ -2611,13 +2659,11 @@ export function connectCommands(
             const observed = await probe(step);
             if (observed === null || !accepts(recovery, observed))
               throw new MachineError(MachineFailure.InvalidInput);
-            const receipt = { ...message, method: inspect, result: observed };
-            try {
-              reply = await exchange(receipt);
-            } catch (lost) {
-              if (lost instanceof MachineError) throw lost;
-              reply = await exchange(receipt);
-            }
+            reply = await exchangeProbe({
+              ...message,
+              method: inspect,
+              result: observed,
+            });
           }
         }
       }
@@ -2727,42 +2773,53 @@ export function connectCommands(
 
 function validateOwnerPath(seed: State, command: Command, saved: Checkpoint) {
   const goal = decode(saved);
-  if (saved.step > 512) return invalidHistory();
-  let frontier = new Map<string, [State, Event]>([
-    ["initial", [seed, command]],
-  ]);
-  for (let step = 1; step <= saved.step && frontier.size; step++) {
-    const next = new Map<string, [State, Event]>();
-    for (const [state, event] of frontier.values()) {
-      const effect = table[state]?.[event]?.effect ?? Effect.None;
-      if (step === saved.step && saved.pending) {
-        if (
-          state === goal.state &&
-          event === goal.event &&
-          effect !== Effect.None
-        )
-          return;
-        continue;
-      }
+  // The 512 budget is per invocation. Check exact cumulative distance by
+  // composing powers of two, without iterating up to an untrusted step count.
+  const terminal = eventNames.length;
+  const width = terminal + 1;
+  const key = (state: State, event: Event | null) =>
+    state * width + (event ?? terminal);
+  const cache = new Map<number, Set<number>>();
+  function jump(pair: number, distance: number): Set<number> {
+    const index = distance * width * stateNames.length + pair;
+    const hit = cache.get(index);
+    if (hit) return hit;
+    const next = new Set<number>();
+    if (distance === 1) {
+      const state: State = Math.floor(pair / width);
+      const event = pair % width;
+      if (event === terminal) return next;
+      const effect = table[state]?.[event as Event]?.effect ?? Effect.None;
       const to = destination(state, event);
-      const possible = (result: Event | null) =>
-        accepts(effect, result) ||
-        (result !== null &&
-          restart[effect] !== Effect.None &&
-          accepts(restart[effect], result));
-      if (step === saved.step) {
-        if (to === goal.state && possible(goal.event)) return;
-        continue;
-      }
+      if (accepts(effect, null)) next.add(key(to, null));
       for (const result of resultEvents)
-        if (possible(result)) next.set(to + "/" + result, [to, result]);
+        if (accepts(effect, result) || accepts(restart[effect], result))
+          next.add(key(to, result));
+    } else {
+      const half = distance / 2;
+      for (const via of jump(pair, half))
+        for (const to of jump(via, half)) next.add(to);
     }
+    cache.set(index, next);
+    return next;
+  }
+  // A pending checkpoint names the input of its step, a commit the output.
+  const steps = saved.step - Number(saved.pending);
+  let frontier = new Set([key(seed, command)]);
+  for (let power = 1; power <= steps && frontier.size; power *= 2) {
+    if (!(steps & power)) continue;
+    const next = new Set<number>();
+    for (const pair of frontier)
+      for (const to of jump(pair, power)) next.add(to);
     frontier = next;
   }
-  return invalidHistory();
+  if (!frontier.has(key(goal.state, goal.event))) return invalidHistory();
 }
 
 type PhaseEvent<S extends State, C extends Command> = Match<S, C>["first"];
+type PhaseResult<T extends (...args: never[]) => unknown> = [T] extends [never]
+  ? null
+  : Awaited<ReturnType<T>>;
 export async function runPhase<
   S extends State,
   C extends AtSeed<S>,
@@ -2773,9 +2830,15 @@ export async function runPhase<
 >(
   state: S,
   command: C,
-  read: (step: number) => Promise<PhaseEvent<NoInfer<S>, NoInfer<C>>>,
+  read: (
+    step: number
+  ) => Promise<
+    [PhaseEvent<NoInfer<S>, NoInfer<C>>] extends [never]
+      ? null
+      : PhaseEvent<NoInfer<S>, NoInfer<C>>
+  >,
   exits: A
-): Promise<Awaited<ReturnType<A[PhaseEvent<S, C> & keyof A]>>> {
+): Promise<PhaseResult<A[PhaseEvent<S, C> & keyof A]>> {
   const effect = table[state]?.[command]?.effect;
   if (
     !snapshotScopes.some((s) => s.state === state && s.command === command) ||
@@ -2785,7 +2848,7 @@ export async function runPhase<
     !exits
   )
     throw new MachineError(MachineFailure.InvalidInput);
-  const routes = new Map<Event, A[PhaseEvent<S, C> & keyof A]>();
+  const routes = new Map<Event | null, A[PhaseEvent<S, C> & keyof A]>();
   for (const outcome of resultEvents) {
     if (!accepts(effect, outcome)) continue;
     const route = Object.getOwnPropertyDescriptor(exits, outcome)?.value;
@@ -2793,15 +2856,16 @@ export async function runPhase<
       throw new MachineError(MachineFailure.InvalidInput);
     routes.set(outcome, route);
   }
-  if (!routes.size) throw new MachineError(MachineFailure.InvalidInput);
   const result = await read(1);
   const route = routes.get(result);
-  if (!route) throw new MachineError(MachineFailure.InvalidInput);
+  if (!route && (result !== null || !accepts(effect, null)))
+    throw new MachineError(MachineFailure.InvalidInput);
   const nextState = destination(state, command);
-  const successor = destination(nextState, result);
-  const action = actionFor(nextState, result);
-  const phaseResult = await route({ state: successor, action });
-  return phaseResult as Awaited<ReturnType<A[PhaseEvent<S, C> & keyof A]>>;
+  const successor =
+    result === null ? nextState : destination(nextState, result);
+  const action = result === null ? null : actionFor(nextState, result);
+  const phaseResult = route ? await route({ state: successor, action }) : null;
+  return phaseResult as PhaseResult<A[PhaseEvent<S, C> & keyof A]>;
 }
 
 // Storage adapters can retire corrupt or obsolete intents without executing

@@ -157,10 +157,18 @@ Set `UPDATE_POLICY_REPORT` to change that directory. For a comparison set
 `UPDATE_POLICY_BASELINE` to an older file also named UpdatePolicy.tla.
 Use `policy.sh inspect` to preview changes before generation. Only verify
 compares artifacts, runs the runtime model and replays the same transition traces in TypeScript, Swift and Kotlin. Finite rules, the owner and the RPC bridge run in TypeScript only.
-The shell wrapper builds the CLI from a pinned public app-modules commit
-until a released dev dependency supports target selection. For offline work,
-set `TLA_DECISIONS_CLI` to a prebuilt lib/cli.js and `TLA2TOOLS_JAR` to
-the pinned v1.7.4 jar. No SDK upgrade or native build is needed.
+Run `yarn install --immutable` at the repository root to install the pinned
+`@onekeyfe/tla-decision-codegen` CLI. Local verification requires Java, Swift
+and Kotlin. For offline work, set `TLA2TOOLS_JAR` to the pinned v1.7.4 jar
+when running `policy.sh`. No SDK upgrade or native build is needed.
+
+The post-action fault traces for UpdatePolicy exceed the generator's 4 MiB
+limit for one TLC output file. Until the CLI supports batching, `verify-replay.mjs`
+uses the pinned package's verification functions. It partitions only initial
+states and keeps every command, outcome, recovery mapping and fault cut.
+The verifier checks the combined traces against the full state and command
+domain before comparing the three implementations. Run `policy.sh verify`
+when upgrading the generator to check this integration.
 
 The default 全流程图 shows the triggering input on the left and one outgoing
 line per allowed result on the right. Each line shows the decision in the

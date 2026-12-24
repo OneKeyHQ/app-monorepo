@@ -209,11 +209,12 @@ function createApi(
     Object.defineProperty(process, 'arch', { configurable: true, value: arch });
   if (channel) process.env.DESK_CHANNEL = channel;
   else delete process.env.DESK_CHANNEL;
-  if (platform === 'darwin')
-    jest.spyOn(fs, 'realpathSync').mockReturnValue('/Applications/OneKey.app');
   jest.resetModules();
   const Api = require('./DesktopApiAppUpdate')
     .default as typeof import('./DesktopApiAppUpdate').default;
+  // Let Jest resolve and transform modules with the real filesystem first.
+  if (platform === 'darwin')
+    jest.spyOn(fs, 'realpathSync').mockReturnValue('/Applications/OneKey.app');
   const api = new Api({ desktopApi: {} as never });
   instances.push(api);
   return api;
