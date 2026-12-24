@@ -230,13 +230,14 @@ describe('order of the local and the server address check', () => {
     const serverValidateAddress = jest.fn(async () => ({
       data: { data: { isValid: toIsValid(server) } },
     }));
+    const localValidateAddress = jest.fn(async () => ({
+      isValid: toIsValid(
+        serverValidateAddress.mock.calls.length ? localAfterServer : local,
+      ),
+    }));
     const context = {
       serverValidateAddress,
-      localValidateAddress: async () => ({
-        isValid: toIsValid(
-          serverValidateAddress.mock.calls.length ? localAfterServer : local,
-        ),
-      }),
+      localValidateAddress,
       backgroundApi: {
         serviceNetwork: { isCustomNetwork: async () => isCustomNetwork },
       },
@@ -245,7 +246,11 @@ describe('order of the local and the server address check', () => {
       context as unknown as ServiceValidator,
       { networkId, address: 'recipient' },
     );
-    return { status, requests: serverValidateAddress.mock.calls.length };
+    return {
+      status,
+      requests: serverValidateAddress.mock.calls.length,
+      localChecks: localValidateAddress.mock.calls.length,
+    };
   };
 
   beforeEach(() => {
@@ -303,22 +308,60 @@ describe('order of the local and the server address check', () => {
     await expect(checkAddress('accepts', 'rejects', options)).resolves.toEqual({
       status: 'valid',
       requests: 0,
+      localChecks: 1,
     });
     await expect(checkAddress('rejects', 'accepts', options)).resolves.toEqual({
       status: 'invalid',
       requests: 0,
+      localChecks: 1,
     });
   });
 
-  // Some vaults throw InvalidAddress instead of answering "not valid". The
-  // Lightning vault throws an error of its own for an invoice it cannot
-  // confirm: the check counts as failed, and the server decides.
-  it.each([
-    ['InvalidAddress', new InvalidAddress(), 0],
-    ['a Lightning error', new InvalidLightningPaymentRequest(), 1],
+  // The local Lightning check asks the decoder server. A decoder that does not
+  // answer must not hold up a "no" of the address server, so the order stays.
+  it.each<[IAnswer, IAnswer, string, number]>([
+    ['accepts', 'accepts', 'valid', 1],
+    ['accepts', 'rejects', 'invalid', 0],
+    ['accepts', 'fails', 'valid', 1],
+    ['rejects', 'accepts', 'invalid', 1],
+    ['rejects', 'rejects', 'invalid', 0],
+    ['rejects', 'fails', 'invalid', 1],
+    ['fails', 'accepts', 'unknown', 2],
+    ['fails', 'rejects', 'invalid', 0],
+    ['fails', 'fails', 'unknown', 1],
   ])(
-    'vault throws %s, server rejects: invalid',
-    async (_, vaultError, requests) => {
+    'Lightning, local check %s, server %s: %s, local checks: %i',
+    async (local, server, status, localChecks) => {
+      for (const networkId of ['lightning--0', 'tlightning--0']) {
+        await expect(
+          checkAddress(local, server, { networkId }),
+        ).resolves.toEqual({ status, requests: 1, localChecks });
+      }
+    },
+  );
+
+  // Some vaults throw InvalidAddress instead of answering "not valid": that is
+  // a "no". Any other error means that the check failed. The Lightning vault
+  // throws one for an invoice it cannot confirm.
+  it.each([
+    ['InvalidAddress', 'evm--1', 'invalid', new InvalidAddress(), 0],
+    [
+      'another error',
+      'evm--1',
+      'unknown',
+      new OneKeyLocalError('no answer'),
+      1,
+    ],
+    [
+      'a Lightning error',
+      'lightning--0',
+      'unknown',
+      new InvalidLightningPaymentRequest(),
+      1,
+    ],
+  ])(
+    'vault throws %s on %s, server accepts: %s',
+    async (_, networkId, status, vaultError, requests) => {
       jest.mocked(vaultFactory.getChainOnlyVault).mockResolvedValue({
         validateAddress: async () => {
           throw vaultError;
@@ -327,7 +370,7 @@ describe('order of the local and the server address check', () => {
         ReturnType<typeof vaultFactory.getChainOnlyVault>
       >);
       const serverValidateAddress = jest.fn(async () => ({
-        data: { data: { isValid: false } },
+        data: { data: { isValid: true } },
       }));
       const service = Object.assign(
         new ServiceValidator({ backgroundApi: undefined }),
@@ -339,8 +382,8 @@ describe('order of the local and the server address check', () => {
         },
       );
       await expect(
-        service.validateAddress({ networkId: 'evm--1', address: 'recipient' }),
-      ).resolves.toBe('invalid');
+        service.validateAddress({ networkId, address: 'recipient' }),
+      ).resolves.toBe(status);
       expect(serverValidateAddress).toHaveBeenCalledTimes(requests);
     },
   );
