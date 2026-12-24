@@ -1,3 +1,5 @@
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
+
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
@@ -35,14 +37,14 @@ const restrictedLine = ({
     responseCode,
   )}, errorMessage: `;
 
-const LIGHTNING_INVOICE_DECODE_PATH_RE = /(\/invoices\/decode\/)[^/?#]+/i;
+// A line of a request that decodes an invoice holds no request ID.
+const LIGHTNING_INVOICE_DECODE_PATH_RE = /\/invoices\/decode\/[^/?#]+/i;
 
-const sanitizeLightningDecodePath = (path: string) =>
-  LIGHTNING_INVOICE_DECODE_PATH_RE.test(path)
-    ? path
-        .replace(LIGHTNING_INVOICE_DECODE_PATH_RE, '$1:invoice')
-        .replace(/[?#].*$/, '')
-    : undefined;
+// Where a request went, as its lines say it. Callers pass the full URL as
+// `path`: the two checks on a line need all of it, so it is cut only here.
+// `label` is fixed words in place of a URL that a line must not name at all.
+const getLogTarget = (path: string, label?: string) =>
+  label ?? uriUtils.sanitizeUrlForRequestLog(path);
 
 export class NetworkScene extends BaseScene {
   /**
@@ -86,11 +88,13 @@ export class NetworkScene extends BaseScene {
     method = 'GET',
     path = '/',
     requestId?: string,
+    label?: string,
   ) {
-    const redactedPath = sanitizeLightningDecodePath(path);
-    if (redactedPath) return `${requestType}:${method}:${redactedPath}`;
+    const target = getLogTarget(path, label);
+    if (LIGHTNING_INVOICE_DECODE_PATH_RE.test(path))
+      return `${requestType}:${method}:${target}`;
     return `${requestType}:${method}:${
-      getRestrictedNetworkLogRoute(path) ?? path
+      getRestrictedNetworkLogRoute(path) ?? target
     }, requestId: ${requestId || ''}`;
   }
 
@@ -101,6 +105,7 @@ export class NetworkScene extends BaseScene {
     requestType,
     method = 'GET',
     path = '/',
+    label,
     statusCode,
     requestId,
     responseCode = 0,
@@ -108,13 +113,14 @@ export class NetworkScene extends BaseScene {
     requestType: string;
     method: string;
     path: string;
+    label?: string;
     statusCode: number;
     requestId?: string;
     responseCode?: number;
   }) {
-    const redactedPath = sanitizeLightningDecodePath(path);
-    if (redactedPath)
-      return `${requestType}:${method}:${redactedPath}:${numberOrNothing(statusCode)}`;
+    const target = getLogTarget(path, label);
+    if (LIGHTNING_INVOICE_DECODE_PATH_RE.test(path))
+      return `${requestType}:${method}:${target}:${numberOrNothing(statusCode)}`;
     const route = getRestrictedNetworkLogRoute(path);
     if (route) {
       return restrictedLine({
@@ -126,7 +132,7 @@ export class NetworkScene extends BaseScene {
         responseCode,
       });
     }
-    return `${requestType}:${method}:${path}:${numberOrNothing(
+    return `${requestType}:${method}:${target}:${numberOrNothing(
       statusCode,
     )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
       responseCode,
@@ -138,6 +144,7 @@ export class NetworkScene extends BaseScene {
     requestType,
     method = 'GET',
     path = '/',
+    label,
     statusCode,
     requestId,
     responseCode = 0,
@@ -146,14 +153,15 @@ export class NetworkScene extends BaseScene {
     requestType: string;
     method: string;
     path: string;
+    label?: string;
     statusCode: number;
     requestId?: string;
     responseCode?: number;
     errorMessage?: string;
   }) {
-    const redactedPath = sanitizeLightningDecodePath(path);
-    if (redactedPath)
-      return `${requestType}:${method}:${redactedPath}:${numberOrNothing(statusCode)}`;
+    const target = getLogTarget(path, label);
+    if (LIGHTNING_INVOICE_DECODE_PATH_RE.test(path))
+      return `${requestType}:${method}:${target}:${numberOrNothing(statusCode)}`;
     const route = getRestrictedNetworkLogRoute(path);
     if (route) {
       return restrictedLine({
@@ -165,7 +173,7 @@ export class NetworkScene extends BaseScene {
         responseCode,
       });
     }
-    return `${requestType}:${method}:${path}:${numberOrNothing(
+    return `${requestType}:${method}:${target}:${numberOrNothing(
       statusCode,
     )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
       responseCode,

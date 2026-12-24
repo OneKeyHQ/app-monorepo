@@ -2568,7 +2568,7 @@ function startWebviewMemoryMonitoring() {
         const memMB = Math.round((metric.memory?.workingSetSize ?? 0) / 1024);
         if (memMB > 300) {
           logger.warn(
-            `[WebView Memory] pid=${pid} type=${wc.getType()} url=${wc.getURL().substring(0, 100)} memory=${memMB}MB`,
+            `[WebView Memory] pid=${pid} type=${wc.getType()} url=${uriUtils.sanitizeUrlForRequestLog(wc.getURL())} memory=${memMB}MB`,
           );
         }
       } catch (_e) {

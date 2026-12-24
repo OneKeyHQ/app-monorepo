@@ -2,50 +2,89 @@ import { INVOICE } from '@onekeyhq/shared/src/utils/lnUrlUtils.testFixtures';
 
 import { NetworkScene } from './network';
 
-describe('NetworkScene Lightning decode log redaction', () => {
-  it('emits only endpoint template and status for Lightning invoice decoding', () => {
-    const scene = new NetworkScene();
-    const decodePath = `https://api.example/lightning/v1/invoices/decode/${INVOICE}?foo=bar`;
-
-    const startLog = scene.start('axios', 'get', decodePath, 'req-123');
-    const endLog = scene.end({
-      requestType: 'axios',
-      method: 'get',
-      path: decodePath,
-      statusCode: 200,
-      requestId: 'req-123',
-      responseCode: 0,
-    });
-    const errorLog = scene.error({
-      requestType: 'axios',
-      method: 'get',
-      path: decodePath,
+// The start, the end and the error line of one request.
+function linesOf(path: string, label?: string) {
+  const scene = new NetworkScene();
+  const request = {
+    requestType: 'axios',
+    method: 'get',
+    path,
+    label,
+    requestId: 'req-123',
+  };
+  return [
+    scene.start('axios', 'get', path, 'req-123', label),
+    scene.end({ ...request, statusCode: 200, responseCode: 0 }),
+    scene.error({
+      ...request,
       statusCode: 400,
-      requestId: 'req-123',
       responseCode: 100,
-      errorMessage: `failed for ${INVOICE}`,
-    });
+      errorMessage: 'TypeError',
+    }),
+  ].flat();
+}
 
-    expect(startLog).toEqual([
-      'axios:get:https://api.example/lightning/v1/invoices/decode/:invoice',
+describe('NetworkScene lines of a request', () => {
+  it.each([
+    [
+      'the first three path parts on the OneKey API',
+      'https://prime.onekeycn.com/prime/v1/user/device/device-1?a=1#f',
+      'https://prime.onekeycn.com/prime/v1/user',
+    ],
+    [
+      'the host alone elsewhere',
+      'https://user:pass@rpc.example.com:8545/v2/key-1?a=1#f',
+      'https://rpc.example.com:8545',
+    ],
+    ['no part of a relative path', '/v2/key-1?a=1#f', '<redacted-url>'],
+  ])('hold %s', (_, path, target) => {
+    expect(linesOf(path)).toEqual([
+      `axios:get:${target}, requestId: req-123`,
+      `axios:get:${target}:200, requestId: req-123, responseCode: 0, errorMessage: `,
+      `axios:get:${target}:400, requestId: req-123, responseCode: 100, errorMessage: TypeError`,
     ]);
-    expect(endLog).toEqual([
-      'axios:get:https://api.example/lightning/v1/invoices/decode/:invoice:200',
-    ]);
-    expect(errorLog).toEqual([
-      'axios:get:https://api.example/lightning/v1/invoices/decode/:invoice:400',
-    ]);
-    for (const entry of [startLog, endLog, errorLog]) {
-      const text = JSON.stringify(entry);
-      expect(text).not.toContain(INVOICE);
-      expect(text).not.toContain('req-123');
-    }
   });
 
-  it('preserves standard logging for unrelated endpoints', () => {
-    const scene = new NetworkScene();
-    expect(scene.start('axios', 'get', '/v1/market/prices', 'req-456')).toEqual(
-      ['axios:get:/v1/market/prices, requestId: req-456'],
-    );
+  it('hold a label as it is, in place of the URL', () => {
+    expect(linesOf('', 'Sui custom RPC')).toEqual([
+      'axios:get:Sui custom RPC, requestId: req-123',
+      'axios:get:Sui custom RPC:200, requestId: req-123, responseCode: 0, errorMessage: ',
+      'axios:get:Sui custom RPC:400, requestId: req-123, responseCode: 100, errorMessage: TypeError',
+    ]);
   });
+
+  // The fixed route is longer than what is left of a URL, and it needs the
+  // whole path: the check runs before the URL is cut.
+  it('hold the fixed route of a request whose log is restricted', () => {
+    const route = '/wallet/v1/account/token/search';
+    expect(linesOf(`https://wallet.onekeycn.com${route}?a=1`)).toEqual([
+      `axios:get:${route}, requestId: req-123`,
+      `axios:get:${route}:200, requestId: req-123, responseCode: 0, errorMessage: `,
+      `axios:get:${route}:400, requestId: req-123, responseCode: 100, errorMessage: `,
+    ]);
+  });
+});
+
+describe('NetworkScene Lightning decode log redaction', () => {
+  it.each([
+    [
+      'https://lightning.onekeycn.com',
+      'https://lightning.onekeycn.com/lightning/v1/invoices',
+    ],
+    ['https://user:pass@api.example', 'https://api.example'],
+  ])(
+    'emits only the target and the status for Lightning invoice decoding at %s',
+    (origin, target) => {
+      const lines = linesOf(
+        `${origin}/lightning/v1/invoices/decode/${INVOICE}?foo=bar`,
+      );
+
+      expect(lines).toEqual([
+        `axios:get:${target}`,
+        `axios:get:${target}:200`,
+        `axios:get:${target}:400`,
+      ]);
+      expect(lines.join('\n')).not.toContain(INVOICE);
+    },
+  );
 });
