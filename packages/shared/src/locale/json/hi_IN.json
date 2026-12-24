@@ -1501,6 +1501,7 @@
   "earn_supply_and_borrow__action": "आपूर्ति करें और उधार लें",
   "earn_swap_and__action": "स्वैप करें और {action}",
   "earn_swap_supply_and_borrow__action": "स्वैप करें, आपूर्ति करें और उधार लें",
+  "earn_switch_account__action": "खाता बदलें",
   "earn_tokens": "टोकन",
   "earn_tokens__title": "टोकन",
   "earn_vault_load_failed__msg": "यह वॉल्ट लोड नहीं हो सका",

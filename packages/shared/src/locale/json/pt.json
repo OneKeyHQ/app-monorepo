@@ -1501,6 +1501,7 @@
   "earn_supply_and_borrow__action": "Fornecer e pedir emprestado",
   "earn_swap_and__action": "Trocar e {action}",
   "earn_swap_supply_and_borrow__action": "Trocar, fornecer e pedir emprestado",
+  "earn_switch_account__action": "Mudar de conta",
   "earn_tokens": "Tokens",
   "earn_tokens__title": "Tokens",
   "earn_vault_load_failed__msg": "Não foi possível carregar este cofre",

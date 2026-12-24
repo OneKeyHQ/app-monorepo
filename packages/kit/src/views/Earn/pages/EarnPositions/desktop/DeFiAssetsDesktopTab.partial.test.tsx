@@ -4,11 +4,15 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { buildEarnPortfolioView } from '../mobile/earnPositionModel';
+import { position, token } from '../mobile/earnPositionModel.fixtures';
+
 import { DeFiAssetsDesktopTab } from './DeFiAssetsDesktopTab';
 
 import type { IEarnProtocolView } from '../mobile/earnPositionModel';
 
 jest.mock('@onekeyhq/components', () => ({
+  s: (size: number) => size,
   Button: ({
     children,
     onPress,
@@ -102,22 +106,39 @@ jest.mock('../mobile/GroupRow', () => ({
 jest.mock('../mobile/useRepeatedProtocolNetworkNames', () => ({
   useRepeatedProtocolNetworkNames: () => new Map(),
 }));
+const mockScrollToCards = jest.fn();
 jest.mock('../useCardFocus', () => ({
   useCardFocus: () => ({
     flashKeys: new Set(),
     registerAnchor: () => undefined,
-    scrollToCards: () => undefined,
+    scrollToCards: mockScrollToCards,
     flashCards: () => undefined,
   }),
   useFocusRequestOnce: () => undefined,
 }));
 jest.mock('./EarnPortfolioOverview', () => ({
-  EarnPortfolioOverview: ({ protocols }: { protocols: unknown[] }) => (
-    <div data-count={protocols.length}>total overview</div>
+  EarnPortfolioOverview: ({
+    protocols,
+    onOpenSplitProtocols,
+  }: {
+    protocols: IEarnProtocolView[];
+    onOpenSplitProtocols: (keys: string[]) => void;
+  }) => (
+    <button
+      type="button"
+      data-count={protocols.length}
+      onClick={() => onOpenSplitProtocols(protocols.map((p) => p.protocol))}
+    >
+      total overview
+    </button>
   ),
 }));
 jest.mock('./EarnPositionDesktopBlock', () => ({
-  EarnPositionDesktopBlock: () => <div>position</div>,
+  EarnPositionDesktopBlock: ({
+    position: holding,
+  }: {
+    position: { name?: string };
+  }) => <div data-testid="holding">{holding.name ?? 'position'}</div>,
 }));
 
 const initialIsNative = platformEnv.isNative;
@@ -268,6 +289,105 @@ it("counts each card's positions in the singular and the plural", () => {
   expect(screen.getByTestId('subtitle-Aave').textContent).toBe(
     'perp_liquidation_map_positions__desc {"count":2}',
   );
+});
+
+it.each(['warning', 'critical'] as const)(
+  'moves a %s loan and its protocol ahead of larger holdings until it recovers',
+  (badge) => {
+    const holding = (protocol: string, name: string, amount: string) =>
+      position({
+        networkId: 'evm--1',
+        chain: 'evm',
+        protocol,
+        protocolName: protocol,
+        category: 'lending',
+        name,
+        groupId: name,
+        assets: [token({ symbol: 'USDC', amount, price: 1 })],
+        earn: { vault: name },
+      });
+    const core = holding('aave', 'Core', '4.66');
+    core.metrics.healthFactor = 1.36;
+    core.earn.healthFactorDetail = {
+      value: '1.36',
+      valueColor: '$textCaution',
+      index: '60',
+      liquidationAtIndex: '20',
+      lowerLimit: '0',
+      upperLimit: '100',
+      status: { tag: 'Risk', badge },
+      statusDescription: { text: '' },
+      liquidationAt: { description: { text: '' } },
+      liquidationAtDescription: { text: '' },
+    };
+    const protocolsFor = (loan: typeof core) =>
+      buildEarnPortfolioView({
+        response: {
+          positions: {
+            'evm--1': [
+              holding('unitas', 'Vault', '30'),
+              holding('morpho', 'Pool', '20'),
+              holding('aave', 'Prime', '7'),
+              loan,
+            ],
+          },
+          protocolSummaries: [],
+          errors: [],
+        },
+        translate: (id) => id,
+      }).protocols;
+    const tab = (protocols: IEarnProtocolView[]) => (
+      <DeFiAssetsDesktopTab
+        protocols={protocols}
+        pendingCountByProvider={{}}
+        isLoading={false}
+      />
+    );
+    const names = () =>
+      screen.getAllByTestId('holding').map((node) => node.textContent);
+    const protocols = protocolsFor(core);
+    const view = render(tab(protocols));
+    expect(names()).toEqual(['Core', 'Prime', 'Vault', 'Pool']);
+    expect(
+      protocols.flatMap((p) => p.positions.map((item) => item.name)),
+    ).toEqual(['Vault', 'Pool', 'Prime', 'Core']);
+    const failed = protocols.map((p) => ({
+      ...p,
+      positions: p.positions.map((item) => ({
+        ...item,
+        isLoadFailed: item.name === 'Core',
+      })),
+    }));
+    view.rerender(tab(failed));
+    expect(names()).toEqual(['Vault', 'Pool', 'Prime', 'Core']);
+
+    core.earn.healthFactorDetail.status = { tag: 'Healthy', badge: 'success' };
+    view.rerender(tab(protocolsFor(core)));
+    expect(names()).toEqual(['Vault', 'Pool', 'Prime', 'Core']);
+  },
+);
+
+it("keeps a pending-only network out of the overview's scroll targets", () => {
+  const morpho: IEarnProtocolView = {
+    key: 'evm--1-morpho',
+    name: 'Morpho',
+    protocol: 'morpho',
+    networkId: 'evm--1',
+    value: { value: 50, hasAvailableValue: true, hasUnavailableValue: false },
+    positions: [],
+  };
+  render(
+    <DeFiAssetsDesktopTab
+      protocols={[morpho]}
+      sentDepositCards={[
+        { ...morpho, networkId: 'evm--8453', key: 'evm--8453-morpho' },
+      ]}
+      pendingCountByProvider={{}}
+      isLoading={false}
+    />,
+  );
+  fireEvent.click(screen.getByText('total overview'));
+  expect(mockScrollToCards).toHaveBeenCalledWith([morpho.key]);
 });
 
 it("draws a sent deposit's Pending card in place of the empty state, out of the overview", () => {

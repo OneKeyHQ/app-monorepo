@@ -1506,6 +1506,7 @@ export enum ETranslations {
   earn_supply_and_borrow__action = 'earn_supply_and_borrow__action',
   earn_swap_and__action = 'earn_swap_and__action',
   earn_swap_supply_and_borrow__action = 'earn_swap_supply_and_borrow__action',
+  earn_switch_account__action = 'earn_switch_account__action',
   earn_tokens = 'earn_tokens',
   earn_tokens__title = 'earn_tokens__title',
   earn_vault_load_failed__msg = 'earn_vault_load_failed__msg',

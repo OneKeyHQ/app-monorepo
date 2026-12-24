@@ -1501,6 +1501,7 @@
   "earn_supply_and_borrow__action": "공급 후 빌리기",
   "earn_swap_and__action": "스왑 후 {action}",
   "earn_swap_supply_and_borrow__action": "스왑, 공급 후 빌리기",
+  "earn_switch_account__action": "계정 전환",
   "earn_tokens": "토큰",
   "earn_tokens__title": "토큰",
   "earn_vault_load_failed__msg": "이 볼트를 불러오지 못했습니다",

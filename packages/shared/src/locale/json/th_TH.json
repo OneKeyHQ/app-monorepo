@@ -1501,6 +1501,7 @@
   "earn_supply_and_borrow__action": "ฝากสินทรัพย์และยืม",
   "earn_swap_and__action": "แลกเปลี่ยนและ{action}",
   "earn_swap_supply_and_borrow__action": "แลกเปลี่ยน ฝากสินทรัพย์ และยืม",
+  "earn_switch_account__action": "สลับบัญชี",
   "earn_tokens": "โทเค็น",
   "earn_tokens__title": "โทเค็น",
   "earn_vault_load_failed__msg": "โหลดห้องนิรภัยนี้ไม่ได้",
