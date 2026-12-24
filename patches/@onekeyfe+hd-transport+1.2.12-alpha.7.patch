@@ -140,7 +140,23 @@ diff --git a/node_modules/@onekeyfe/hd-transport/dist/index.js b/node_modules/@o
 index 21fedf5..338024c 100644
 --- a/node_modules/@onekeyfe/hd-transport/dist/index.js
 +++ b/node_modules/@onekeyfe/hd-transport/dist/index.js
-@@ -8240,7 +8240,8 @@ const isSensitiveLogKey = (key) => {
+@@ -6396,9 +6396,14 @@
+     encodeFrame(schemas, name, data, options = {}) {
+         const encodeMessages = resolveProtocolV2EncodeSchema(name, schemas);
+         const { Message, messageTypeId } = createMessageFromName(encodeMessages, name);
+         const pbBuffer = encode(Message, data);
+         pbBuffer.reset();
+         const rawPbBuffer = pbBuffer.toBuffer();
+-        const pbBytes = new Uint8Array(rawPbBuffer);
++        let pbBytes = new Uint8Array(rawPbBuffer);
++        // Firmware task_mp_engine drops 0-byte USB payloads before protobuf decode;
++        // encode an unknown varint tag (field #1 = 0) so PQGetPublicKeyOneKey reaches pq_digest cleanly.
++        if (name === 'PQGetPublicKeyOneKey' && pbBytes.length === 0) {
++            pbBytes = new Uint8Array([0x08, 0x00]);
++        }
+         return encodeProtobufFrame(messageTypeId, pbBytes, options.packetSrc, options.router, options.seq);
+     },
+@@ -8240,7 +8245,8 @@ const isSensitiveLogKey = (key) => {
          normalizedKey.endsWith('publickey') ||
          normalizedKey.endsWith('signature'));
  };
