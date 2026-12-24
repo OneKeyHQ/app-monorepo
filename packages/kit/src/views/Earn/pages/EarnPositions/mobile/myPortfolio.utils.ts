@@ -54,7 +54,7 @@ import type { IPortfolioClaimSourceCandidate } from '../../../utils/portfolioCla
  * txs and opens its page through the provider that reads it (Pendle).
  */
 
-/** Header "Rewards": the ledger's claimable + pending, plus the positions' claimable and pending rewards. */
+/** Claimable rewards from the ledger, protocol positions and lending markets. */
 export function sumRewardsHeaderFiat({
   ledgerRewardsFiatValue,
   positionRewardsValue,

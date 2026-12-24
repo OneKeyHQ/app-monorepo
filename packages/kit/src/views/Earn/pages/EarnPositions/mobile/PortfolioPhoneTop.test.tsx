@@ -164,9 +164,7 @@ describe('PortfolioPhoneRewardsFigure', () => {
       <PortfolioPhoneRewardsFigure value="0.14" isLoading={false} showInfo />,
     );
     expect(screen.getByTestId('earn-my-portfolio-rewards-info')).toBeTruthy();
-    expect(
-      screen.getByText('earn_portfolio_rewards_tooltip__desc'),
-    ).toBeTruthy();
+    expect(screen.getByText('defi.claimable_rewards')).toBeTruthy();
     // No false zero while the figure is unknown
     view.rerender(<PortfolioPhoneRewardsFigure value="0" isLoading showInfo />);
     expect(

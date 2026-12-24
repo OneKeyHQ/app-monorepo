@@ -413,7 +413,6 @@ jest.mock('./earnPositionModel', () => ({
   buildEarnClaimableRewardGroups: () => [],
   buildEarnPendingRewardGroups: () => [],
   sumEarnClaimableRewards: () => mockProtocolRewards,
-  sumEarnPendingRewards: () => 0,
 }));
 jest.mock('./myPortfolio.utils', () => ({
   failedLendingMarketKeys: () => new Set(),
@@ -493,13 +492,17 @@ jest.mock('./useRewardsPortfolio', () => ({
       ? {
           stage,
           asOf: 1,
-          totals: { claimable: '0', pending: '0', rewards: mockLedgerValue },
+          totals: {
+            claimable: mockLedgerValue,
+            pending: '0',
+            rewards: mockLedgerValue,
+          },
           groups: [],
         }
       : undefined,
     // The wallet's totals: the page reads them here, whatever the stage
     totals: mockRewardsLoaded
-      ? { claimable: '0', pending: '0', rewards: mockLedgerValue }
+      ? { claimable: mockLedgerValue, pending: '0', rewards: mockLedgerValue }
       : undefined,
     isLoading: false,
     isWaitingForFirstRead: false,
