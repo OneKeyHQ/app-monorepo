@@ -10349,16 +10349,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-native-list@npm:6.9.0-22":
-  version: 6.9.0-22
-  resolution: "@onekeyfe/react-native-native-list@npm:6.9.0-22"
+"@onekeyfe/react-native-native-list@npm:6.9.0-29":
+  version: 6.9.0-29
+  resolution: "@onekeyfe/react-native-native-list@npm:6.9.0-29"
   peerDependencies:
     "@onekeyfe/react-native-image": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/1ff85f7e4b928e12792a7754de6ec8a8982dc8dab43537ca0fd6042b05cade39cab614f337955dcb9443b2cae429f4f464139ad9b60cec656e11fdd34c004cde
+  checksum: 10/b3f1e72792dade1a8f15891831d067e6bc275a1d86dddc84b19c5040181511ab8b77fdef5ce66e28a228d3de335dd99ff7d1e64fb09c6215e81ab3137f2f9d4a
   languageName: node
   linkType: hard
 
@@ -11082,7 +11082,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@onekeyhq/kit@workspace:packages/kit"
   dependencies:
-    "@onekeyfe/react-native-native-list": "npm:6.9.0-22"
+    "@onekeyfe/react-native-native-list": "npm:6.9.0-29"
     "@onekeyfe/react-native-qr-scanner": "npm:6.9.0-22"
     "@onekeyfe/react-native-text": "npm:6.9.0-22"
     "@onekeyhq/components": "npm:*"
@@ -11135,7 +11135,7 @@ __metadata:
     "@onekeyfe/react-native-image-crop-picker": "npm:6.9.0-22"
     "@onekeyfe/react-native-keychain-module": "npm:6.9.0-22"
     "@onekeyfe/react-native-lite-card": "npm:6.9.0-22"
-    "@onekeyfe/react-native-native-list": "npm:6.9.0-22"
+    "@onekeyfe/react-native-native-list": "npm:6.9.0-29"
     "@onekeyfe/react-native-native-logger": "npm:6.9.0-22"
     "@onekeyfe/react-native-native-overlay": "npm:6.9.0-22"
     "@onekeyfe/react-native-network-throttle": "npm:6.9.0-22"
