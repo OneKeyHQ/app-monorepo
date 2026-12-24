@@ -23,8 +23,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { LocalWalletFrozenLines } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus/LocalWalletFrozenLines';
 import { useHelpLink } from '@onekeyhq/kit/src/hooks/useHelpLink';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { formatPrivacyChainPoolKindLabel } from '@onekeyhq/kit/src/utils/privacyChainEndpointLabel';
 import { useInscriptionProtectionStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IAccountDeriveInfoItems } from '@onekeyhq/kit-bg/src/vaults/types';
+import { IMPL_ZCASH } from '@onekeyhq/shared/src/engine/engineConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -37,6 +39,7 @@ import {
   openUrlExternal,
   openUrlInDiscovery,
 } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import { getPrivacyChainMainPools } from '@onekeyhq/shared/src/utils/privacyChainDisplayUtils';
 import type { IFetchAccountDetailsResp } from '@onekeyhq/shared/types/address';
 
 import type { IntlShape } from 'react-intl';
@@ -64,6 +67,8 @@ function BalanceDetailsContent({
   onClose?: () => void;
 }) {
   const intl = useIntl();
+  const isZcash =
+    !!networkId && networkUtils.getNetworkImpl({ networkId }) === IMPL_ZCASH;
   const [inscriptionProtectionState] = useInscriptionProtectionStateAtom();
   const { result } = usePromiseResult(async () => {
     const [vaultSettings, { networkAccounts: n }] = await Promise.all([
@@ -103,9 +108,14 @@ function BalanceDetailsContent({
       showDeriveItems: s,
       networkAccounts: n,
       isLocalWallet: !!vaultSettings.localWallet,
+      zcashPools:
+        isZcash && vaultSettings.localWallet?.balanceShape === 'pooled'
+          ? getPrivacyChainMainPools(vaultSettings.localWallet.pools)
+          : undefined,
     };
   }, [
     networkId,
+    isZcash,
     indexedAccountId,
     accountId,
     mergeDeriveAssetsEnabled,
@@ -118,19 +128,34 @@ function BalanceDetailsContent({
     showDeriveItems,
     networkAccounts,
     isLocalWallet,
+    zcashPools,
   } = result ?? {};
 
-  // Privacy chains say why each part is frozen, and offer the password check
-  // when that is what is missing.
-  const { result: localWalletFrozen, run: refreshLocalWalletFrozen } =
-    usePromiseResult(async () => {
+  const {
+    result: localWallet,
+    isLoading: isLoadingPools,
+    run: refreshLocalWallet,
+  } = usePromiseResult(
+    async () => {
       if (!isLocalWallet || !accountId) return undefined;
-      const balance =
-        await backgroundApiProxy.servicePrivacyChain.getLocalWalletAccountBalance(
-          { networkId, accountId },
-        );
-      return balance?.frozen;
-    }, [isLocalWallet, accountId, networkId]);
+      const params = { networkId, accountId };
+      const service = backgroundApiProxy.servicePrivacyChain;
+      const [balance, state] = await Promise.all([
+        service.getLocalWalletAccountBalance(params),
+        zcashPools
+          ? service.getLocalWalletAccountState(params).catch(() => undefined)
+          : undefined,
+      ]);
+      return { balance, state };
+    },
+    [isLocalWallet, accountId, networkId, zcashPools],
+    {
+      watchLoading: isZcash,
+      undefinedResultIfError: isZcash,
+      undefinedResultIfReRun: isZcash,
+    },
+  );
+  const localWalletFrozen = localWallet?.balance?.frozen;
 
   const {
     result: { overview, network, account } = {
@@ -237,6 +262,15 @@ function BalanceDetailsContent({
           frozenBalanceParsed: '-',
         } as IFetchAccountDetailsResp;
       }
+      if (isZcash) {
+        // An incomplete scan can return an empty string instead of an amount.
+        r = {
+          ...r,
+          balanceParsed: r.balanceParsed || '-',
+          totalBalanceParsed: r.totalBalanceParsed || '-',
+          frozenBalanceParsed: r.frozenBalanceParsed || undefined,
+        };
+      }
       return {
         overview: r,
         account: a,
@@ -249,6 +283,7 @@ function BalanceDetailsContent({
       accountId,
       networkId,
       inscriptionEnabled,
+      isZcash,
       effectiveMergeDeriveAssetsEnabled,
       showDeriveItems,
       inscriptionProtectionState.localEnabled,
@@ -269,6 +304,14 @@ function BalanceDetailsContent({
   });
 
   const renderFrozenBalance = useCallback(() => {
+    if (
+      isZcash &&
+      (overview?.frozenBalanceParsed
+        ? new BigNumber(overview.frozenBalanceParsed).isZero()
+        : !localWalletFrozen?.length)
+    ) {
+      return null;
+    }
     if (
       networkUtils.isBTCNetwork(networkId) &&
       !inscriptionProtectionState.serverEnabled
@@ -337,7 +380,7 @@ function BalanceDetailsContent({
               symbol={network?.symbol}
               onVerified={() => {
                 void refreshDetails();
-                void refreshLocalWalletFrozen();
+                void refreshLocalWallet();
               }}
             />
           </YStack>
@@ -446,10 +489,43 @@ function BalanceDetailsContent({
     whatIsFrozenBalanceUrl,
     intl,
     isLocalWallet,
+    isZcash,
     accountId,
     localWalletFrozen,
-    refreshLocalWalletFrozen,
+    refreshLocalWallet,
   ]);
+
+  // The overview and the pool read can straddle a transaction.
+  const { balance, state } = localWallet ?? {};
+  const totalsDisagree =
+    zcashPools &&
+    balance?.totalParsed &&
+    (!overview?.totalBalanceParsed ||
+      overview.totalBalanceParsed === '-' ||
+      !new BigNumber(balance.totalParsed).eq(overview.totalBalanceParsed));
+  const zcashRows = zcashPools?.map(({ key, kind }) => {
+    const amount = balance?.pools.find((pool) => pool.key === key)?.totalParsed;
+    const label = formatPrivacyChainPoolKindLabel({ intl, kind });
+    const unavailable = { key, label, value: '—' };
+    if (kind === 'private') {
+      if (!state || state.pendingOperation || state.privacyDisabled) {
+        return unavailable;
+      }
+      if (!state.enabled && !state.paused) {
+        return {
+          key,
+          label,
+          value: intl.formatMessage({
+            id: ETranslations.privacy_balance_privacy_off__title,
+          }),
+        };
+      }
+      // A partial scan can report zero before the private balance is known.
+      if (!balance?.totalParsed) return unavailable;
+    }
+    if (!amount || totalsDisagree) return unavailable;
+    return { key, label, value: `${amount} ${network?.symbol ?? ''}` };
+  });
 
   return (
     <>
@@ -487,6 +563,37 @@ function BalanceDetailsContent({
               </SizableText>
             )}
           </XStack>
+          {zcashRows?.length ? (
+            <YStack gap="$2" mt="$3">
+              {zcashRows.map(({ key, label, value }) => (
+                <XStack
+                  key={key}
+                  justifyContent="space-between"
+                  alignItems="center"
+                  gap="$2"
+                >
+                  <SizableText
+                    size="$bodyMd"
+                    color="$textSubdued"
+                    flexShrink={1}
+                  >
+                    {label}
+                  </SizableText>
+                  {!overview || isLoading || isLoadingPools ? (
+                    <Skeleton.BodyMd />
+                  ) : (
+                    <SizableText
+                      textAlign="right"
+                      size="$bodyMd"
+                      color="$textSubdued"
+                    >
+                      {value}
+                    </SizableText>
+                  )}
+                </XStack>
+              ))}
+            </YStack>
+          ) : null}
           {showDeriveItems && networkAccounts ? (
             <YStack gap="$2" mt="$3">
               {networkAccounts.map((item, index) => (
