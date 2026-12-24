@@ -222,6 +222,20 @@ enum EInstallPackageState {
 
 let installPackageState: EInstallPackageState | undefined;
 let installerToken: string | undefined;
+function installerUnavailable(error: unknown) {
+  defaultLogger.app.appUpdate.log(getUpdateError(error, 'install').code);
+  return undefined;
+}
+
+async function confirmInstall(info: IAppUpdateInfo, manualPage = false) {
+  const token = installerToken;
+  if (!token) return false;
+  const expires = await backgroundApiProxy.serviceAppUpdate
+    .confirmUiInstall(token, info, manualPage)
+    .catch(installerUnavailable);
+  // A reply can arrive after a suspension or local cancellation.
+  return token === installerToken && !!expires && expires > Date.now();
+}
 function releaseInstallSlot() {
   const token = installerToken;
   installerToken = undefined;
@@ -229,9 +243,7 @@ function releaseInstallSlot() {
   if (token)
     void backgroundApiProxy.serviceAppUpdate
       .releaseUiInstall(token)
-      .catch((error: unknown) => {
-        defaultLogger.app.appUpdate.log(getUpdateError(error, 'install').code);
-      });
+      .catch(installerUnavailable);
 }
 let bundleRestartLockTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -273,7 +285,9 @@ export async function runWithInstallPackageLock(
     setAwaitingBundleRestartLock();
   };
   try {
-    installerToken = await backgroundApiProxy.serviceAppUpdate.claimUiInstall();
+    installerToken = await backgroundApiProxy.serviceAppUpdate
+      .claimUiInstall()
+      .catch(installerUnavailable);
     if (!installerToken) return false;
     const result = await run(handoff);
     if (result?.lockUntilRestart) handoff();
@@ -380,6 +394,22 @@ type ITransferOptions = {
 
 type ICheckStep = 'downloadASC' | 'verifyASC' | 'verifyPackage';
 
+function matchesRequest(
+  live: IAppUpdateInfo,
+  expected: IAppUpdateInfo,
+  attemptId: string | undefined,
+  status: EAppUpdateStatus.downloadPackage | EAppUpdateStatus.verifyASC,
+) {
+  return (
+    live.status === status &&
+    live.currentUpdateAttemptId === attemptId &&
+    live.latestVersion === expected.latestVersion &&
+    live.jsBundleVersion === expected.jsBundleVersion &&
+    live.jsBundle?.sha256 === expected.jsBundle?.sha256 &&
+    getUpdateFileType(live) === getUpdateFileType(expected)
+  );
+}
+
 async function verifySignature(
   expected: IAppUpdateInfo,
   onRenewed: (current: IAppUpdateInfo) => void,
@@ -410,6 +440,13 @@ async function verifySignature(
               step: 'verifyASC',
               signal: stageAbortController.signal,
               ...createRetryBudgetOptions(verifyTargetKey),
+              isCurrent: async () =>
+                matchesRequest(
+                  await backgroundApiProxy.serviceAppUpdate.getUpdateInfo(),
+                  expected,
+                  expected.currentUpdateAttemptId,
+                  EAppUpdateStatus.verifyASC,
+                ),
               refreshUrl: async () => {
                 const refreshed =
                   await requestRefreshedDownloadUrl('verifyASC');
@@ -539,6 +576,13 @@ async function downloadArtifact(
     'downloadPackage',
     {
       ...createRetryBudgetOptions(targetKey),
+      isCurrent: async () =>
+        matchesRequest(
+          await backgroundApiProxy.serviceAppUpdate.getUpdateInfo(),
+          params,
+          attemptId,
+          EAppUpdateStatus.downloadPackage,
+        ),
       refreshUrl: async () => {
         const refreshedResult = await requestRefreshedDownloadUrl('download');
         if (!refreshedResult.ok) return refreshedResult.outcome;
@@ -679,6 +723,7 @@ export async function installReadyBundle(
     },
     {
       Install: async () => {
+        if (!(await confirmInstall(live))) return false;
         await BundleUpdate.installBundle(receipt);
         return true;
       },
@@ -869,6 +914,11 @@ const useDownloadPackageImpl = () => {
                         ? Math.max(0, Date.now() - data.readyAt)
                         : undefined,
                     });
+                    if (
+                      fileType === EUpdateFileType.appShell &&
+                      !(await confirmInstall(live))
+                    )
+                      return Outcome.Withdrawn as const;
                     const started =
                       fileType === EUpdateFileType.jsBundle
                         ? await installReadyBundle(data)
@@ -1117,13 +1167,24 @@ const useDownloadPackageImpl = () => {
                 ensureUpdateAttemptId();
                 receipt = await service.getDownloadEvent();
                 if (!receipt) {
-                  if (isDesktopAppShell && !(await admit(step)))
-                    return Outcome.Rejected;
-                  failure = {
-                    step,
-                    error: { code: EUpdateErrorCode.packageMissing, step },
+                  const report = () => {
+                    failure = {
+                      step,
+                      error: { code: EUpdateErrorCode.packageMissing, step },
+                    };
+                    return Outcome.Missing as const;
                   };
-                  return Outcome.Missing;
+                  return Machine.flow(
+                    'MissingAdmission',
+                    { desktopShell: !!isDesktopAppShell },
+                    {
+                      Report: async () => report(),
+                      Admit: async () =>
+                        (await admit(step))
+                          ? report()
+                          : (Outcome.Rejected as const),
+                    },
+                  );
                 }
                 const skip = await getSkipGPGVerification(isJsBundle);
                 if (!(await admit(step))) return Outcome.Rejected;
@@ -1201,6 +1262,95 @@ const useDownloadPackageImpl = () => {
         );
       }
 
+      let downloaded: IUpdateDownloadedEvent;
+      function archiveResult(
+        allowDiff: boolean,
+        result: IUpdateDownloadedEvent,
+      ) {
+        return Outcome[
+          Machine.rules.ArchiveResult({
+            bundle: isJsBundle,
+            diff: !!result?.diffDownloadUrl,
+            allowed: allowDiff,
+          })
+        ];
+      }
+      const classifyFailure = (error: IUpdateErrorDTO, terminal: boolean) =>
+        Outcome[
+          Machine.rules.FullRetry({
+            terminal,
+            reason: eventName(failureOutcome(error)),
+          })
+        ];
+
+      function inspectDownload(
+        allowDiff: false,
+      ): ReturnType<IActions['onDownloadFull']>;
+      function inspectDownload(
+        allowDiff: true,
+      ): ReturnType<IActions['onDownloadDiff']>;
+      async function inspectDownload(
+        allowDiff: boolean,
+      ): ReturnType<IActions['onDownloadDiff']> {
+        // The BG writer fences RecordFailure by attempt ID. Missing proof
+        // must not leave our own transfer waiting for the watchdog.
+        const unavailable = () => {
+          failure = {
+            step: 'download',
+            error: { step: 'download', code: EUpdateErrorCode.storageError },
+            terminal: false,
+          };
+          return Outcome.ActionFailed as const;
+        };
+        let live: IAppUpdateInfo;
+        try {
+          live = await service.getUpdateInfo();
+        } catch (error) {
+          if (error instanceof Machine.Error) throw error;
+          return unavailable();
+        }
+        const observed = live.downloadedEvent;
+        const failed = failure?.step === 'download' ? failure : undefined;
+        const proof = receiptFacts(live, isJsBundle);
+        return Machine.flow(
+          'DownloadProbe',
+          {
+            same:
+              !!attemptId &&
+              matchesRequest(
+                live,
+                params,
+                attemptId,
+                EAppUpdateStatus.downloadPackage,
+              ),
+            failed: !!failed,
+            receipt: Machine.rules.TrustedReceipt({
+              valid:
+                proof.valid &&
+                !!downloaded &&
+                !!observed &&
+                downloaded.downloadUrl === observed.downloadUrl &&
+                downloaded.diffDownloadUrl === observed.diffDownloadUrl &&
+                downloaded.signature === observed.signature &&
+                downloaded.diffSignature === observed.diffSignature &&
+                downloaded.sha256 === observed.sha256 &&
+                downloaded.diffSha256 === observed.diffSha256 &&
+                downloaded.sha512 === observed.sha512,
+              unsafe: proof.unsafe,
+            }),
+          },
+          {
+            ActionFailed: unavailable,
+            Superseded: () => Outcome.Superseded as const,
+            Failure: () =>
+              failed
+                ? classifyFailure(failed.error, !!failed.terminal)
+                : Outcome.ActionFailed,
+            Downloaded: () => archiveResult(allowDiff, observed),
+          },
+        );
+      }
+
       // ArchiveResult guarantees a full-only request cannot emit DiffDownloaded.
       type IActions = Parameters<typeof runTransferMachine>[0];
       function download(
@@ -1212,6 +1362,8 @@ const useDownloadPackageImpl = () => {
       async function download(
         allowDiff: boolean,
       ): ReturnType<IActions['onDownloadDiff']> {
+        downloaded = undefined;
+        failure = undefined;
         attemptId = rotateUpdateAttemptId();
         const softwareUpdateParams = buildSoftwareUpdateParams(
           fileType,
@@ -1236,13 +1388,8 @@ const useDownloadPackageImpl = () => {
             attemptId,
           );
           if (!recorded) return Outcome.Superseded;
-          return Outcome[
-            Machine.rules.ArchiveResult({
-              bundle: isJsBundle,
-              diff: !!result.diffDownloadUrl,
-              allowed: allowDiff,
-            })
-          ];
+          downloaded = result;
+          return archiveResult(allowDiff, result);
         } catch (e) {
           if (e === TRANSFER_SUPERSEDED) return Outcome.Superseded;
           const failureSource =
@@ -1256,10 +1403,7 @@ const useDownloadPackageImpl = () => {
           const error = getUpdateError(failureSource, 'download');
           const terminal = e instanceof DownloadGaveUpError;
           failure = { step: 'download', error, terminal };
-          const outcome = failureOutcome(error);
-          return Outcome[
-            Machine.rules.FullRetry({ terminal, reason: eventName(outcome) })
-          ];
+          return classifyFailure(error, terminal);
         }
       }
 
@@ -1595,6 +1739,10 @@ const useDownloadPackageImpl = () => {
             },
           );
         },
+        {
+          onInspectDownload: () => inspectDownload(true),
+          onInspectFull: () => inspectDownload(false),
+        },
       );
     },
     [showUpdateError, reconcilePackage],
@@ -1834,6 +1982,8 @@ const useDownloadPackageImpl = () => {
                     params,
                   );
                 } else {
+                  if (!(await confirmInstall(initialUpdateInfo, true)))
+                    return { lockUntilRestart: false };
                   await AppUpdate.manualInstallPackage({
                     ...params,
                     buildNumber: String(platformEnv.buildNumber || 1),

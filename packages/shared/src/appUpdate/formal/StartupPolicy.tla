@@ -7,12 +7,13 @@ Entry(f) ==
   IF f.locked THEN "Lock" ELSE IF f.travel THEN "Travel"
   ELSE IF f.force /\ ~f.done THEN "ForceUpdate" ELSE "Continue"
 Splash(f) ==
-  IF f.cached THEN IF f.displayed THEN "Dismiss" ELSE "WaitHome"
+  IF f.immediate THEN "Dismiss"
+  ELSE IF f.cached THEN IF f.displayed THEN "Dismiss" ELSE "WaitHome"
   ELSE IF f.pending THEN "WaitTask" ELSE "Dismiss"
 MachineRules == [
   LaunchEvents |-> [f \in [ready:BOOLEAN] |-> IF f.ready THEN "Wait" ELSE "Launch"],
   Entry |-> [f \in [locked:BOOLEAN, travel:BOOLEAN, force:BOOLEAN, done:BOOLEAN] |-> Entry(f)],
-  Splash |-> [f \in [cached:BOOLEAN, displayed:BOOLEAN, pending:BOOLEAN] |-> Splash(f)]]
+  Splash |-> [f \in [immediate:BOOLEAN, cached:BOOLEAN, displayed:BOOLEAN, pending:BOOLEAN] |-> Splash(f)]]
 NoResult == {MachineRules.LaunchEvents[f] : f \in DOMAIN MachineRules.LaunchEvents}
             \cup {MachineRules.Entry[f] : f \in DOMAIN MachineRules.Entry}
             \cup {MachineRules.Splash[f] : f \in DOMAIN MachineRules.Splash}
@@ -27,8 +28,12 @@ ValidDecision(s,e,r) ==
   /\ (\A f \in DOMAIN MachineRules.Entry :
        /\ (f.locked => MachineRules.Entry[f] = "Lock")
        /\ (MachineRules.Entry[f] = "ForceUpdate" <=> (~f.locked /\ ~f.travel /\ f.force /\ ~f.done)))
+  /\ (\A f \in DOMAIN MachineRules.LaunchEvents :
+       MachineRules.LaunchEvents[f] = "Wait" <=> f.ready)
   /\ (\A f \in DOMAIN MachineRules.Splash :
-       MachineRules.Splash[f] = "WaitTask" <=> (~f.cached /\ f.pending))
+       /\ (f.immediate => MachineRules.Splash[f] = "Dismiss")
+       /\ (MachineRules.Splash[f] = "WaitTask" <=> (~f.immediate /\ ~f.cached /\ f.pending))
+       /\ (MachineRules.Splash[f] = "WaitHome" <=> (~f.immediate /\ f.cached /\ ~f.displayed)))
 InitialFacts == FALSE
 Possible(f,a,o) == TRUE
 AdvanceFacts(f,s,e,a,o) == Assert(s = Start /\ a = e /\ o = "", "Only synchronous presentation")

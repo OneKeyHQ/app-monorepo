@@ -204,12 +204,27 @@ describe('useCanDismissSplash', () => {
     expect(result.current).toBe(true);
   });
 
+  test('the default mount policy dismisses with a pending task and a silent BG', () => {
+    const { useCanDismissSplash } = freshSplash();
+    g.__mockHasPendingInstallTask.mockReturnValue(true);
+    svc.dispatch.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useCanDismissSplash());
+    expect(result.current).toBe(true);
+    expect(svc.dispatch).toHaveBeenCalledTimes(1);
+    expect(g.__mockAppEventBus.on).not.toHaveBeenCalledWith(
+      g.__mockAppEventBusNames.PendingInstallTaskProcessFinished,
+      expect.any(Function),
+    );
+  });
+
   test('safety timer allows hiding splash when event is missing', async () => {
+    g.__ONEKEY_DISABLE_SPLASH_DISMISS_ON_MOUNT = true;
     jest.useFakeTimers();
     const { useCanDismissSplash } = freshSplash();
     g.__mockHasPendingInstallTask.mockReturnValue(true);
     svc.dispatch.mockReturnValue(new Promise(() => {}));
     const { result } = renderHook(() => useCanDismissSplash());
+    expect(result.current).toBe(false);
 
     await act(async () => {
       jest.advanceTimersByTime(5000);
@@ -221,6 +236,7 @@ describe('useCanDismissSplash', () => {
   });
 
   test('safety timer fires even when hasCachedStates flips after mount (regression: timer decoupled from deps)', async () => {
+    g.__ONEKEY_DISABLE_SPLASH_DISMISS_ON_MOUNT = true;
     jest.useFakeTimers();
     const { useCanDismissSplash } = freshSplash();
     // Path 1: cache present (byOwner hit + active account hydrated) →
@@ -311,6 +327,9 @@ describe('SplashProvider', () => {
 });
 
 describe('useCanDismissSplash — balance cache snapshot detection', () => {
+  beforeEach(() => {
+    g.__ONEKEY_DISABLE_SPLASH_DISMISS_ON_MOUNT = true;
+  });
   test('no snapshot → dismisses immediately (Path 3)', async () => {
     const { useCanDismissSplash } = freshSplash();
     const { result } = renderHook(() => useCanDismissSplash());

@@ -13,7 +13,7 @@ esac
 
 # Build the pinned CLI in isolation until a released dev dependency supports
 # single-target verification. Do not install or execute a workspace lifecycle.
-revision=88fb3e0df8a5ec2e147b8473ab092bd957325e5a
+revision=beeeed4a1322b08b25f20a624e8e0358f63e79ff
 cli="${TLA_DECISIONS_CLI:-}"
 work=
 scratch=
@@ -66,6 +66,7 @@ if [[ "$command" = verify ]]; then
   cd "$root"
   # Synthetic handlers exercise the runtime but cannot establish host coverage.
   yarn jest --runInBand --reporters=default --runTestsByPath \
+    packages/kit/src/provider/Bootstrap.intercom.test.tsx \
     packages/kit/src/{provider/SplashProvider,routes/config/coldStartOnboardingState}.test.ts \
     packages/shared/src/appUpdate/{policy,machineDispatch,stateMachineContract}.test.ts \
     packages/kit/src/components/AppUpdate/{transferMachine,updateMutex}.test.ts
@@ -91,6 +92,6 @@ EOF
     packages/kit-bg/src/services/{ServiceAppUpdate,ServiceAppUpdate.pendingInstallTask,servicePendingInstallTask,ServiceSetting.autoDownloadAppUpdate}.test.ts
   mkdir -p "$report"
   cp "$scratch/host/bindings.jsonl" "$report/bindings.jsonl"
-  args+=(--bindings "$report/bindings.jsonl" --binding-baseline "$here/bindings.json")
+  args+=(--strict-bindings --bindings "$report/bindings.jsonl" --binding-baseline "$here/bindings.json")
 fi
 node "$cli" "$command" "$here/UpdatePolicy.tla" "${args[@]}"

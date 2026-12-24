@@ -115,6 +115,10 @@
           false,
           true
         ],
+        "immediate": [
+          false,
+          true
+        ],
         "pending": [
           false,
           true
@@ -124,9 +128,17 @@
         "Dismiss",
         "WaitTask",
         "Dismiss",
+        "Dismiss",
+        "Dismiss",
         "WaitTask",
+        "Dismiss",
+        "Dismiss",
         "WaitHome",
         "WaitHome",
+        "Dismiss",
+        "Dismiss",
+        "Dismiss",
+        "Dismiss",
         "Dismiss",
         "Dismiss"
       ]

@@ -24,6 +24,7 @@ import {
   startIntercomBackgroundPolling,
 } from '@onekeyhq/kit/src/views/Intercom/client';
 import type { IAccountSelectorSelectedAccount } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityAccountSelector';
+import { appUpdatePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/appUpdate';
 import {
   getDevSettingsNetworkThrottleEnabled,
   useDevSettingsPersistAtom,
@@ -31,6 +32,7 @@ import {
 import { useOnboardingConnectWalletLoadingAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/onboarding';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { usePrimePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import { Machine as StartupPolicy } from '@onekeyhq/shared/src/appUpdate/formal/generated/StartupPolicySync';
 import { EAppUpdateStatus } from '@onekeyhq/shared/src/appUpdate/type';
 import {
@@ -614,29 +616,28 @@ export const useLaunchEvents = (): void => {
       return undefined;
     }
     const runLaunchEvents = () => {
-      void backgroundApiProxy.serviceAppUpdate
-        .getUpdateStatus()
-        .then((updateStatus: EAppUpdateStatus) => {
-          StartupPolicy.flow(
-            'LaunchEvents',
-            { ready: updateStatus === EAppUpdateStatus.ready },
-            {
-              Wait: () => undefined,
-              Launch: () => {
-                hasLaunchEventsExecutedRef.current = true;
-                setTimeout(async () => {
-                  await backgroundApiProxy.serviceApp.updateLaunchTimes();
-                  if (
-                    platformEnv.isExtensionUiPopup ||
-                    platformEnv.isExtensionUiSidePanel
-                  ) {
-                    await launchFloatingIconEvent(intl);
-                  }
-                }, 250);
-              },
-            },
-          );
-        });
+      // Sample the main heap at dispatch time, including after the Web delay.
+      // Subscribing here would rerender Bootstrap on every download change.
+      const { status } = jotaiDefaultStore.get(appUpdatePersistAtom.atom());
+      StartupPolicy.flow(
+        'LaunchEvents',
+        { ready: status === EAppUpdateStatus.ready },
+        {
+          Wait: () => undefined,
+          Launch: () => {
+            hasLaunchEventsExecutedRef.current = true;
+            setTimeout(async () => {
+              await backgroundApiProxy.serviceApp.updateLaunchTimes();
+              if (
+                platformEnv.isExtensionUiPopup ||
+                platformEnv.isExtensionUiSidePanel
+              ) {
+                await launchFloatingIconEvent(intl);
+              }
+            }, 250);
+          },
+        },
+      );
     };
     if (platformEnv.isWeb) {
       const timer = setTimeout(runLaunchEvents, 6000);

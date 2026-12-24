@@ -462,9 +462,101 @@ describe('ServiceAppUpdate state transitions', () => {
     expect(owner).toBeTruthy();
     await service.releaseUiInstall('stale');
     expect(await service.claimUiInstall()).toBeUndefined();
-    expect(await service.processPendingInstallTask()).toBe(false);
+    const inspect = jest
+      .spyOn(service.pendingInstallTaskService, 'processPendingInstallTask')
+      .mockResolvedValue(false);
+    const queued = service.processPendingInstallTask();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(inspect).not.toHaveBeenCalled();
     await service.releaseUiInstall(owner!);
+    await expect(queued).resolves.toBe(false);
+    expect(inspect).toHaveBeenCalledTimes(1);
     expect(await service.claimUiInstall()).toBeTruthy();
+  });
+
+  test.each(['expiry', 'release', 'renewal'])(
+    'BG startup rechecks a pending task once after UI lease %s',
+    async (reason) => {
+      resetAtom({ latestVersion: '2.0.0', status: EAppUpdateStatus.ready });
+      resetPendingTask({ status: EPendingInstallTaskStatus.pending });
+      const token = await service.claimUiInstall();
+      expect(token).toBeTruthy();
+      const replacement = createService();
+      const inspect = jest
+        .spyOn(
+          replacement.pendingInstallTaskService,
+          'processPendingInstallTask',
+        )
+        .mockResolvedValue(true);
+      const command = { type: 'Startup' } as const;
+      const starts = Promise.all([
+        replacement.dispatch(command),
+        replacement.dispatch(command),
+      ]);
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(inspect).not.toHaveBeenCalled();
+      if (reason === 'renewal') {
+        await replacement.confirmUiInstall(
+          token!,
+          await replacement.getUpdateInfo(),
+        );
+        await jest.advanceTimersByTimeAsync(60_001);
+        expect(inspect).not.toHaveBeenCalled();
+      }
+      if (reason === 'release') await service.releaseUiInstall(token!);
+      else await jest.advanceTimersByTimeAsync(60_001);
+      await expect(starts).resolves.toEqual([
+        { restarting: true },
+        { restarting: true },
+      ]);
+      await replacement.dispatch(command);
+      expect(inspect).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test('a replacement BG respects the UI installer lease and rejects stale confirmations', async () => {
+    resetAtom({ latestVersion: '2.0.0', status: EAppUpdateStatus.ready });
+    resetPendingTask({ status: EPendingInstallTaskStatus.pending });
+    const expected = await service.getUpdateInfo();
+    const owner = await service.claimUiInstall();
+    expect(owner).toBeTruthy();
+    const replacement = createService();
+
+    await expect(replacement.claimUiInstall()).resolves.toBeUndefined();
+    jest.advanceTimersByTime(90_000);
+    await expect(
+      replacement.confirmUiInstall(owner!, expected),
+    ).resolves.toBeGreaterThan(Date.now());
+    jest.advanceTimersByTime(40_000);
+    await expect(replacement.claimUiInstall()).resolves.toBeUndefined();
+    jest.advanceTimersByTime(120_000);
+    const next = await replacement.claimUiInstall();
+    expect(next).toBeTruthy();
+    expect(next).not.toBe(owner);
+    await expect(
+      service.confirmUiInstall(owner!, expected),
+    ).resolves.toBeUndefined();
+    await service.releaseUiInstall(owner!);
+    await expect(
+      replacement.confirmUiInstall(next!, expected),
+    ).resolves.toBeGreaterThan(Date.now());
+    resetPendingTask({ status: EPendingInstallTaskStatus.running });
+    await expect(
+      replacement.confirmUiInstall(next!, expected),
+    ).resolves.toBeUndefined();
+    resetPendingTask();
+    resetAtom({ latestVersion: '3.0.0', status: EAppUpdateStatus.ready });
+    await expect(
+      replacement.confirmUiInstall(next!, expected),
+    ).resolves.toBeUndefined();
+  });
+
+  test('concurrent UI claimers cannot both start an installation', async () => {
+    const owners = await Promise.all([
+      service.claimUiInstall(),
+      createService().claimUiInstall(),
+    ]);
+    expect(owners.filter(Boolean)).toHaveLength(1);
   });
 
   test('concurrent command receipts only advance from the observed revision', async () => {
@@ -556,6 +648,44 @@ describe('ServiceAppUpdate state transitions', () => {
       Object.assign(globalThis, { desktopApiProxy: old });
     }
   });
+
+  test.each(['{', 'unreachable'])(
+    'damaged queue journal %s cannot block BG startup',
+    async (kind) => {
+      const {
+        operationPolicy,
+      } = require('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions');
+      const key = 'app-update:queue-intent:v1';
+      syncStorageBackingMap.set(
+        key,
+        kind === '{'
+          ? kind
+          : JSON.stringify({
+              policy: operationPolicy,
+              id: 'broken',
+              status: 'active',
+              seed: 'Ready',
+              command: 'DispatchReady',
+              checkpoint: {
+                policy: operationPolicy,
+                step: 1,
+                state: 'Ready',
+                event: 'Silent',
+                pending: true,
+              },
+              data: { taskId: 'jsbundle:1.0.0:2', revision: 1 },
+            }),
+      );
+      const process = jest
+        .spyOn(service, 'processPendingInstallTask')
+        .mockResolvedValueOnce(true);
+      await expect(service.dispatch({ type: 'Startup' })).resolves.toEqual({
+        restarting: true,
+      });
+      expect(process).toHaveBeenCalledTimes(1);
+      expect(syncStorageBackingMap.get(key)).toBe('');
+    },
+  );
 
   test('startup is admitted once per BG launch and persists an independent receipt', async () => {
     const process = jest
@@ -2409,6 +2539,24 @@ describe('ServiceAppUpdate state transitions', () => {
   // shouldResumeStalledDownload — pure eligibility query for AppState 'active'
   // =========================================================================
   describe('shouldResumeStalledDownload', () => {
+    test('read failure and an obsolete foreground snapshot do not consume the cooldown', async () => {
+      resetAtom({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.downloadPackageFailed,
+        updateError: { code: EUpdateErrorCode.networkError, step: 'download' },
+      });
+      mockAtom.get.mockRejectedValueOnce(new Error('storage unavailable'));
+      await expect(service.shouldResumeStalledDownload()).resolves.toBeNull();
+      await expect(
+        service.shouldResumeStalledDownload({
+          expected: { ...atomValue, latestVersion: '1.5.0' },
+        }),
+      ).resolves.toBeNull();
+      await expect(
+        service.shouldResumeStalledDownload({ expected: atomValue }),
+      ).resolves.toBe('downloadPackage');
+    });
+
     test('a persisted retryable give-up resumes after a cold service restart with a fresh budget', async () => {
       const targetKey = '2.0.0:appShell';
       resetAtom({
@@ -3357,6 +3505,91 @@ describe('ServiceAppUpdate state transitions', () => {
   });
 
   describe('refreshDownloadUrlForRetry', () => {
+    test.each([
+      [
+        'another attempt owns the transfer',
+        { currentUpdateAttemptId: 'next' },
+        EAppUpdateStatus.downloadPackage,
+      ],
+      [
+        'verification has started',
+        { status: EAppUpdateStatus.verifyASC },
+        EAppUpdateStatus.verifyASC,
+      ],
+      [
+        'the URL is withdrawn',
+        { downloadUrl: undefined },
+        EAppUpdateStatus.notify,
+      ],
+      [
+        'the update requires manual consent',
+        { updateStrategy: EUpdateStrategy.manual },
+        EAppUpdateStatus.notify,
+      ],
+    ] as const)(
+      'a renewed link is not handed to the worker when %s',
+      async (_, patch, status) => {
+        resetAtom({
+          currentUpdateAttemptId: 'first',
+          latestVersion: '2.0.0',
+          updateStrategy: EUpdateStrategy.silent,
+          status: EAppUpdateStatus.downloadPackage,
+          downloadUrl: 'https://cdn.onekey.so/old',
+        });
+        jest
+          .spyOn(service, 'fetchAppUpdateInfo')
+          .mockImplementationOnce(async () => {
+            atomValue = {
+              ...atomValue,
+              downloadUrl: 'https://cdn.onekey.so/new',
+              ...patch,
+            };
+            return atomValue;
+          });
+        await expect(service.refreshDownloadUrlForRetry()).resolves.toEqual({
+          refreshed: false,
+          superseded: true,
+        });
+        expect(atomValue).toMatchObject(patch);
+        expect(atomValue.status).toBe(status);
+      },
+    );
+
+    test('a native rollback invalidates the old attempt even when the update was forced', async () => {
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '5',
+        currentUpdateAttemptId: 'rolled-back',
+        status: EAppUpdateStatus.downloadPackage,
+        updateStrategy: EUpdateStrategy.force,
+        jsBundle: { downloadUrl: 'https://cdn.onekey.so/bundle-5.zip' },
+      });
+      syncStorageBackingMap.set(FAILED_OTA_BUNDLE_KEY, {
+        appVersion: '1.0.0',
+        bundleVersion: '5',
+      });
+      jest.spyOn(service, 'getAppLatestInfo').mockResolvedValueOnce(undefined);
+      await expect(service.refreshDownloadUrlForRetry()).resolves.toEqual({
+        refreshed: false,
+        superseded: true,
+      });
+      expect(atomValue.ignoredTargets?.['1.0.0:5']?.reason).toBe('BOOT_FAILED');
+      expect(atomValue.status).toBe(EAppUpdateStatus.done);
+      expect(atomValue.currentUpdateAttemptId).toBeUndefined();
+    });
+
+    test('a failed post-refresh read never returns the old URL', async () => {
+      resetAtom({ downloadUrl: 'https://cdn.onekey.so/old' });
+      const failure = new Error('storage unavailable');
+      jest
+        .spyOn(service, 'fetchAppUpdateInfo')
+        .mockImplementationOnce(async () => {
+          mockAtom.get.mockRejectedValueOnce(failure);
+          return atomValue;
+        });
+      await expect(service.refreshDownloadUrlForRetry()).rejects.toBe(failure);
+    });
+
     test('forces a server re-sign so the sync throttle cannot serve the dead URL — calls fetchAppUpdateInfo(true)', async () => {
       // The dead-URL refresh fires on a 401/403 download retry, which can land
       // inside the normal sync-throttle window. It MUST force: with the
@@ -3555,6 +3788,58 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(atomValue.isRollbackTarget).toBe(false);
       expect(atomValue.errorText).toBeUndefined();
     });
+
+    test.each([true, false])(
+      'builtin receipt after interrupted BG commit, matching=%s',
+      async (matching) => {
+        const {
+          BundleUpdate,
+        } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+        BundleUpdate.getJsBundlePath.mockResolvedValueOnce('/custom/bundle.js');
+        resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
+        mockLatestInfo({
+          version: '1.0.0',
+          jsBundleVersion: undefined,
+          jsBundleCount: 0,
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+        jest.spyOn(service, 'refreshUpdateStatus').mockResolvedValue(undefined);
+        const { recoverUpdateQueue } = require('./appUpdateQueue');
+        const {
+          Event,
+        } = require('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions');
+        const store = appStorageMock.setItem;
+        let lost = false;
+        const fault = jest
+          .spyOn(appStorageMock, 'setItem')
+          .mockImplementation(async (key, value) => {
+            if (key === 'app-update:queue-intent:v1' && value === '' && !lost) {
+              lost = true;
+              return Promise.reject(new Error('lost queue commit'));
+            }
+            await store(key, value);
+          });
+        try {
+          await service.fetchAppUpdateInfo(true);
+        } finally {
+          fault.mockRestore();
+        }
+        expect(lost).toBe(true);
+        expect(pendingInstallTaskValue).toMatchObject({ status: 'pending' });
+        if (!matching)
+          pendingInstallTaskValue = {
+            ...pendingInstallTaskValue,
+            revision: pendingInstallTaskValue.revision + 1,
+          };
+        const saved = pendingInstallTaskValue;
+        expect(await recoverUpdateQueue()).toBe(
+          matching ? Event.Stored : Event.Rejected,
+        );
+        expect(pendingInstallTaskValue).toBe(saved);
+        expect(await recoverUpdateQueue()).toBeUndefined();
+      },
+    );
 
     test('sets notify status when new version is available', async () => {
       resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
@@ -6023,6 +6308,52 @@ describe('ServiceAppUpdate failedRecoveryTimer retry limit', () => {
     jest.useRealTimers();
   });
 
+  test.each(['frozen', 'denied', 'rollback', 'storage'] as const)(
+    'download recovery keeps the failure and the attempt budget on %s',
+    async (scenario) => {
+      const key = '1.0.0:5';
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '5',
+        status: EAppUpdateStatus.downloadPackageFailed,
+        updateStrategy:
+          scenario === 'rollback'
+            ? EUpdateStrategy.force
+            : EUpdateStrategy.silent,
+        updateError: {
+          code:
+            scenario === 'denied'
+              ? EUpdateErrorCode.integrityFailed
+              : EUpdateErrorCode.networkError,
+          step: 'download',
+        },
+        freezeUntil: scenario === 'frozen' ? Date.now() + 60_000 : undefined,
+        ignoredTargets:
+          scenario === 'rollback'
+            ? {
+                [key]: {
+                  reason: 'BOOT_FAILED',
+                  createdAt: Date.now(),
+                  expiresAt: Number.MAX_SAFE_INTEGER,
+                },
+              }
+            : undefined,
+      });
+      await service.recordDownloadAttempt({ targetKey: key });
+      const failed = atomValue;
+      if (scenario === 'storage') {
+        mockAtom.get
+          .mockResolvedValueOnce(failed)
+          .mockRejectedValueOnce(new Error('storage unavailable'));
+      }
+      await service.refreshUpdateStatus();
+      expect(atomValue).toBe(failed);
+      expect(
+        await service.getDownloadAttemptBudget({ targetKey: key }),
+      ).toMatchObject({ attemptCount: 1 });
+    },
+  );
+
   test('retries within limit reset to notify', async () => {
     // 1st failure + 2h → reset to notify (retry 1/3)
     resetAtom({
@@ -6080,6 +6411,43 @@ describe('ServiceAppUpdate failedRecoveryTimer retry limit', () => {
       expect(atomValue.freezeUntil).toBeFalsy();
     },
   );
+
+  test('freezing a failed download never weakens a concurrently persisted boot quarantine', async () => {
+    const key = '1.0.0:5';
+    const failed: IAppUpdateInfo = {
+      ...INITIAL_APP_UPDATE_VALUE,
+      latestVersion: '1.0.0',
+      jsBundleVersion: '5',
+      status: EAppUpdateStatus.downloadPackageFailed,
+      updateError: { code: EUpdateErrorCode.networkError, step: 'download' },
+    };
+    for (let i = 0; i < 3; i += 1) {
+      resetAtom(failed);
+      await service.refreshUpdateStatus();
+      expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+    }
+    resetAtom(failed);
+    const before = atomValue;
+    mockAtom.get
+      .mockResolvedValueOnce(before)
+      .mockImplementationOnce(async () => {
+        atomValue = {
+          ...before,
+          ignoredTargets: {
+            [key]: {
+              reason: 'BOOT_FAILED',
+              createdAt: Date.now(),
+              expiresAt: Number.MAX_SAFE_INTEGER,
+            },
+          },
+        };
+        return before;
+      });
+    await service.refreshUpdateStatus();
+    expect(atomValue.ignoredTargets?.[key]?.reason).toBe('BOOT_FAILED');
+    expect(atomValue.freezeUntil).toBeUndefined();
+    expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackageFailed);
+  });
 
   test('exceeding retry limit freezes and ignores target', async () => {
     // Simulate 4 consecutive failures + 2h resets (MAX = 3)

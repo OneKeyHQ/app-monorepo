@@ -2,7 +2,10 @@ import {
   Machine,
   Event as PolicyEvent,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
-import type { CommandActions } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import type {
+  Actions,
+  CommandActions,
+} from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   type IUpdateErrorDTO,
   getUpdateError,
@@ -31,10 +34,16 @@ type ITransferActions = CommandActions<PolicyEvent.Transfer>;
 export function runTransferMachine(
   actions: ITransferActions,
   onFailure?: (error: IUpdateErrorDTO, method: keyof ITransferActions) => void,
+  probes?: Pick<Actions, 'onInspectFull' | 'onInspectDownload'>,
 ) {
-  return runCommand(PolicyEvent.Transfer, actions, (error, method) => {
-    const dto = getUpdateError(error, 'download');
-    onFailure?.(dto, method);
-    return failureOutcome(dto);
-  });
+  return runCommand(
+    PolicyEvent.Transfer,
+    actions,
+    (error, method) => {
+      const dto = getUpdateError(error, 'download');
+      onFailure?.(dto, method);
+      return failureOutcome(dto);
+    },
+    probes,
+  );
 }

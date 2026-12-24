@@ -38,7 +38,12 @@ jest.mock('../states/jotai/atoms', () => ({
   appUpdatePersistAtom,
 }));
 
+const queueJournal = new Map<string, string>();
 const appStorageMock = {
+  getItem: async (key: string) => queueJournal.get(key) ?? null,
+  setItem: async (key: string, value: string) => {
+    queueJournal.set(key, value);
+  },
   syncStorage: {
     getObject: jest.fn(() => pendingTaskValue),
     setObject: jest.fn((_key: string, task: any) => {
@@ -239,6 +244,220 @@ describe('servicePendingInstallTask', () => {
     if (originalDesktopApi)
       Object.defineProperty(globalThis, 'desktopApi', originalDesktopApi);
     else Reflect.deleteProperty(globalThis, 'desktopApi');
+  });
+
+  test('a fresh running task remains owned by its installer on startup', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const running = makeSwitchTask({
+      status: 'running',
+      runningStartedAt: Date.now(),
+    });
+    pendingTaskValue = running;
+    const refresh = jest.fn(async () => undefined);
+    await createService(refresh).processPendingInstallTask();
+    expect(pendingTaskValue).toEqual(running);
+    expect(BundleUpdate.isBundleExists).not.toHaveBeenCalled();
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(appEventBus.emit).toHaveBeenCalledWith(
+      EAppEventBusNames.PendingInstallTaskProcessFinished,
+      undefined,
+    );
+  });
+
+  function builtinTask(restartOnly = false) {
+    return makeSwitchTask({
+      taskId: 'jsbundle:1.0.0:0',
+      targetBundleVersion: '0',
+      restartOnly,
+      payload: { appVersion: '1.0.0', bundleVersion: '0', signature: 'sig-0' },
+    });
+  }
+
+  test('an existence error is not a confirmed missing rollback directory', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = builtinTask();
+    BundleUpdate.isBundleExists.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.packageMissing,
+        step: 'verifyPackage',
+      }),
+    );
+    await createService().processPendingInstallTask();
+    expect(BundleUpdate.getBuiltinBundleVersion).not.toHaveBeenCalled();
+    expect(BundleUpdate.resetToBuiltInBundle).not.toHaveBeenCalled();
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+    expect(appUpdateState.fullFlowRetryByTarget?.['1.0.0:0']?.count).toBe(1);
+  });
+
+  test('a replacement during the directory probe prevents the old claim and rollback', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const replacement = makeSwitchTask({ revision: 2 });
+    pendingTaskValue = builtinTask();
+    BundleUpdate.isBundleExists.mockImplementationOnce(async () => {
+      pendingTaskValue = replacement;
+      return false;
+    });
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toEqual(replacement);
+    expect(BundleUpdate.getBuiltinBundleVersion).not.toHaveBeenCalled();
+    expect(BundleUpdate.resetToBuiltInBundle).not.toHaveBeenCalled();
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+  });
+
+  test('quarantine after a negative probe stops before inspecting builtin rollback', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = builtinTask();
+    BundleUpdate.isBundleExists.mockImplementationOnce(async () => {
+      const now = Date.now();
+      setState({
+        ignoredTargets: {
+          '1.0.0:0': {
+            reason: 'BOOT_FAILED',
+            createdAt: now,
+            expiresAt: now + 60_000,
+          },
+        },
+      });
+      return false;
+    });
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(BundleUpdate.getBuiltinBundleVersion).not.toHaveBeenCalled();
+    expect(BundleUpdate.resetToBuiltInBundle).not.toHaveBeenCalled();
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+  });
+
+  test('losing an existing rollback archive during verification does not authorize a builtin reset', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = builtinTask();
+    BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+    BundleUpdate.verifyExtractedBundle.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.packageMissing,
+        step: 'verifyPackage',
+      }),
+    );
+    await createService().processPendingInstallTask();
+    expect(BundleUpdate.resetToBuiltInBundle).not.toHaveBeenCalled();
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    expect(appUpdateState.fullFlowRetryByTarget?.['1.0.0:0']?.count).toBe(1);
+  });
+
+  test.each([
+    EUpdateErrorCode.cancelled,
+    EUpdateErrorCode.packageMissing,
+    EUpdateErrorCode.incompatible,
+  ])(
+    'builtin reset failure %s preserves the original task semantics',
+    async (code) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      pendingTaskValue = builtinTask();
+      BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+      BundleUpdate.resetToBuiltInBundle.mockRejectedValueOnce(
+        createUpdateError({ code, step: 'install' }),
+      );
+      const refresh = jest.fn(async () => undefined);
+      await createService(refresh).processPendingInstallTask();
+      expect(BundleUpdate.resetToBuiltInBundle).toHaveBeenCalledTimes(1);
+      expect(BundleUpdate.restart).not.toHaveBeenCalled();
+      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+      expect(appEventBus.emit).toHaveBeenCalledWith(
+        EAppEventBusNames.PendingInstallTaskProcessFinished,
+        undefined,
+      );
+      if (code === EUpdateErrorCode.cancelled) {
+        expect(pendingTaskValue).toMatchObject({
+          status: 'pending',
+          retryCount: 0,
+          restartOnly: false,
+        });
+        expect(refresh).not.toHaveBeenCalled();
+      } else {
+        expect(pendingTaskValue).toBeUndefined();
+        expect(
+          appUpdateState.fullFlowRetryByTarget?.['1.0.0:0']?.count ?? 0,
+        ).toBe(code === EUpdateErrorCode.packageMissing ? 1 : 0);
+      }
+    },
+  );
+
+  test.each([true, false])(
+    'replacement during builtin %s never restarts an older revision',
+    async (restartOnly) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const replacement = makeSwitchTask({ revision: 3 });
+      pendingTaskValue = builtinTask(restartOnly);
+      if (restartOnly) {
+        BundleUpdate.getBuiltinBundleVersion.mockImplementationOnce(
+          async () => {
+            pendingTaskValue = replacement;
+            return '0';
+          },
+        );
+      } else {
+        BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+        BundleUpdate.resetToBuiltInBundle.mockImplementationOnce(async () => {
+          pendingTaskValue = replacement;
+        });
+      }
+      await createService().processPendingInstallTask();
+      expect(pendingTaskValue).toEqual(replacement);
+      expect(BundleUpdate.resetToBuiltInBundle).toHaveBeenCalledTimes(
+        restartOnly ? 0 : 1,
+      );
+      expect(BundleUpdate.restart).not.toHaveBeenCalled();
+      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    },
+  );
+
+  test('a failed restart-only retry retains the checkpoint without resetting the native pointer', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = builtinTask(true);
+    BundleUpdate.restart.mockRejectedValueOnce(
+      new Error('native restart unavailable'),
+    );
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toMatchObject({
+      status: 'pending',
+      restartOnly: true,
+      retryCount: 1,
+      lastError: EUpdateErrorCode.installFailed,
+    });
+    expect(BundleUpdate.restart).toHaveBeenCalledTimes(1);
+    expect(BundleUpdate.resetToBuiltInBundle).not.toHaveBeenCalled();
+    expect(BundleUpdate.isBundleExists).not.toHaveBeenCalled();
+  });
+
+  test('already active builtin clears the pointer and completes without restarting', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    pendingTaskValue = builtinTask();
+    BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+    BundleUpdate.getBuiltinBundleVersion.mockResolvedValueOnce('1');
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(BundleUpdate.resetToBuiltInBundle).toHaveBeenCalledTimes(1);
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
   });
 
   test('replacement checks phase and revision in the synchronous write', () => {
@@ -1156,7 +1375,9 @@ describe('servicePendingInstallTask', () => {
         jsBundleVersion: change === 'new target' ? '3' : '2',
         updateStrategy: EUpdateStrategy.seamless,
         jsBundle: {
-          downloadUrl: `https://cdn.onekey.so/bundle-v${change === 'new target' ? '3' : '2'}.zip`,
+          downloadUrl: `https://cdn.onekey.so/bundle-v${
+            change === 'new target' ? '3' : '2'
+          }.zip`,
           signature: change === 'new target' ? 'sig-3' : 'sig-2',
           sha256: (change === 'new target' ? 'b' : 'a').repeat(64),
         },

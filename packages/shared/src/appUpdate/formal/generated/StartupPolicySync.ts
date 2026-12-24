@@ -6,12 +6,12 @@ type FactValue = string | number | boolean;
 type RuleBook = {
     Entry: (facts: { done: false | true; force: false | true; locked: false | true; travel: false | true }) => "Continue" | "ForceUpdate" | "Lock" | "Travel";
     LaunchEvents: (facts: { ready: false | true }) => "Launch" | "Wait";
-    Splash: (facts: { cached: false | true; displayed: false | true; pending: false | true }) => "Dismiss" | "WaitHome" | "WaitTask";
+    Splash: (facts: { cached: false | true; displayed: false | true; immediate: false | true; pending: false | true }) => "Dismiss" | "WaitHome" | "WaitTask";
 };
 type FlowKey<N extends keyof RuleBook> = `${ReturnType<RuleBook[N]>}`;
 const axes: FactValue[][] = [[false,true]];
 type Table = [string, [string,number][], FactValue[], number, string];
-const ruleTables: Table[] = [["Entry",[["done",0],["force",0],["locked",0],["travel",0]],["Continue","Travel","Lock","ForceUpdate"],1,"0122312201220122"],["LaunchEvents",[["ready",0]],["Launch","Wait"],1,"01"],["Splash",[["cached",0],["displayed",0],["pending",0]],["Dismiss","WaitTask","WaitHome"],1,"01012200"]];
+const ruleTables: Table[] = [["Entry",[["done",0],["force",0],["locked",0],["travel",0]],["Continue","Travel","Lock","ForceUpdate"],1,"0122312201220122"],["LaunchEvents",[["ready",0]],["Launch","Wait"],1,"01"],["Splash",[["cached",0],["displayed",0],["immediate",0],["pending",0]],["Dismiss","WaitTask","WaitHome"],1,"0100010022000000"]];
 const byName = new Map(ruleTables.map(t => [t[0], t]));
 function readFacts([,columns,values,width,vector]: Table, facts: Record<string, FactValue>): FactValue {
   if (!facts || typeof facts !== "object" || Reflect.ownKeys(facts).length !== columns.length)

@@ -177,6 +177,7 @@ test('update entry points dispatch through Machine', () => {
       'servicePendingInstallTask',
       'appUpdateStorage',
       'appUpdateForeground',
+      'appUpdateQueue',
     ].map((name) => `kit-bg/src/services/${name}.ts`),
     ...[
       'AppUpdateForeground.tsx',

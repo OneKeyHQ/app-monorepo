@@ -197,16 +197,6 @@ export const useCanDismissSplash =
         const [canDismissSplash, setCanDismissSplash] = useState(false);
         const hasLaunchCallbackStartedRef = useRef(false);
 
-        // EXPERIMENT short-circuit: synchronous dismiss on mount. No setTimeout —
-        // the main-thread-busy window around React mount starves setTimeout(50)
-        // to 100-350ms, defeating the "50ms" intent. A sync setState dispatches
-        // in React's scheduler directly and avoids the starvation tax.
-        useEffect(() => {
-          if (!EXPERIMENT_DISMISS_SPLASH_ON_MOUNT) return;
-          logSplashProvider('experiment: immediate dismiss on mount');
-          setCanDismissSplash(true);
-        }, []);
-
         // Unconditional safety timer: mounts once and guarantees dismissal
         // regardless of which path (cached/pending/none) is taken, or whether
         // `hasCachedStates` changes mid-session (which would cancel the main
@@ -246,6 +236,7 @@ export const useCanDismissSplash =
           };
 
           // ── Determine dismiss strategy ──
+          // The default experiment dismisses synchronously. When disabled:
           // 1. Balance cache → wait HomePageReady (instant with hydration)
           // 2. Pending OTA task → wait for background RPC to finish
           // 3. Neither → dismiss immediately, no need to wait
@@ -257,6 +248,7 @@ export const useCanDismissSplash =
           StartupPolicy.flow(
             'Splash',
             {
+              immediate: EXPERIMENT_DISMISS_SPLASH_ON_MOUNT,
               cached: !!hasCachedStates,
               displayed: Boolean((globalThis as any).__onekeyBalanceDisplayed),
               pending: hasPendingTask,

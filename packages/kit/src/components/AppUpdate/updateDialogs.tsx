@@ -10,9 +10,15 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import {
+  isFirstLaunchAfterUpdated,
+  updateIntent,
+} from '@onekeyhq/shared/src/appUpdate';
+import {
+  type Actions,
   Machine,
   Event as PolicyEvent,
   State as PolicyState,
+  runFromSnapshot as runLocal,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -22,7 +28,7 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 
-import { runFromSnapshot, runStoreCommand } from './commandClient';
+import { runFromSnapshot } from './commandClient';
 
 import type { IntlShape } from 'react-intl';
 
@@ -141,22 +147,46 @@ export const showSilentUpdateDialogUI = throttle(
   DIALOG_THROTTLE_TIME,
 );
 
-export const openUpdateStore = async (url: string, forced = false) =>
-  runStoreCommand(
-    forced ? PolicyState.ForcedStore : PolicyState.Store,
-    PolicyEvent.Accept,
-    {
-      onOpenStore: async () => {
-        try {
-          const started = await openStoreUrl(url);
-          if (started === undefined) return PolicyEvent.Unconfirmed;
-          return PolicyEvent[Machine.rules.RestartResult({ started })];
-        } catch {
-          return PolicyEvent.Rejected;
-        }
-      },
+export const openUpdateStore = async (url: string, forced = false) => {
+  const state = forced ? PolicyState.ForcedStore : PolicyState.Store;
+  let opened = false;
+  const actions: Pick<Actions, 'onOpenStore'> = {
+    onOpenStore: async () => {
+      try {
+        const started = await openStoreUrl(url);
+        opened = started === true;
+        if (started === undefined) return PolicyEvent.Unconfirmed;
+        return PolicyEvent[Machine.rules.RestartResult({ started })];
+      } catch {
+        return PolicyEvent.Rejected;
+      }
     },
-  );
+  };
+  // Desktop and Web must invoke window.open during the original click.
+  if (!platformEnv.isNative && !platformEnv.isExtension)
+    return runLocal(state, PolicyEvent.Accept, actions);
+  const service = backgroundApiProxy.serviceAppUpdate;
+  const target = service.getUpdateInfo().catch(() => undefined);
+  return runFromSnapshot(state, PolicyEvent.Accept, actions, undefined, {
+    onInspectStore: async () => {
+      const before = await target;
+      const live = await service.getUpdateInfo().catch(() => undefined);
+      // An unconfirmed handoff is never a reason to reopen the store.
+      if (!before || !live) return PolicyEvent.NotStarted;
+      return PolicyEvent[
+        Machine.rules.StoreProbe({
+          same:
+            !!before.latestVersion &&
+            before.storeUrl === url &&
+            live.storeUrl === url &&
+            updateIntent(before) === updateIntent(live),
+          active: !!isFirstLaunchAfterUpdated(live),
+          started: opened,
+        })
+      ];
+    },
+  });
+};
 
 export const showUpdateDialogUI = ({
   store = false,

@@ -3,15 +3,21 @@
   "initialStates": [
     "Assess",
     "AwaitUnlock",
+    "CheckLater",
+    "Cold",
     "Confirm",
     "Forced",
     "ForcedStore",
+    "Gate",
     "Launch",
+    "Missing",
     "Offer",
     "OptIn",
     "Pending",
     "Ready",
     "Recovery",
+    "Restart",
+    "RetryDownload",
     "Store"
   ],
   "states": [
@@ -154,6 +160,7 @@
     "OlderCustom",
     "OtherTarget",
     "PackageLost",
+    "PackageMissing",
     "PackageValid",
     "PendingValid",
     "PolicyChanged",
@@ -415,6 +422,7 @@
       "Corrupt",
       "Expired",
       "Missing",
+      "PackageMissing",
       "Rejected",
       "Withdrawn"
     ],
@@ -611,6 +619,7 @@
       "Transient"
     ],
     "ReadBudget": [
+      "ActionFailed",
       "Available",
       "BootFailed",
       "Exhausted",
@@ -690,6 +699,7 @@
       "Stale"
     ],
     "ReadRevision": [
+      "ActionFailed",
       "BootFailed",
       "InProgress",
       "PolicyChanged",
@@ -4535,6 +4545,32 @@
         "CheckArchive"
       ]
     },
+    "DownloadProbe": {
+      "axes": {
+        "failed": [
+          false,
+          true
+        ],
+        "receipt": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "ActionFailed",
+        "Superseded",
+        "Downloaded",
+        "Superseded",
+        "Failure",
+        "Superseded",
+        "Failure"
+      ]
+    },
     "DownloadRelease": {
       "axes": {
         "decision": [
@@ -6307,6 +6343,24 @@
         "Completion"
       ]
     },
+    "LaunchSlot": {
+      "axes": {
+        "lease": [
+          false,
+          true
+        ],
+        "pending": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Acquire",
+        "Acquire",
+        "Skip",
+        "Wait"
+      ]
+    },
     "LegacyQueue": {
       "axes": {
         "desktop": [
@@ -7177,6 +7231,18 @@
         true
       ]
     },
+    "MissingAdmission": {
+      "axes": {
+        "desktopShell": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Report",
+        "Admit"
+      ]
+    },
     "MissingBudget": {
       "axes": {
         "auto": [
@@ -7521,6 +7587,32 @@
         "Aligned",
         "Aligned",
         "Aligned"
+      ]
+    },
+    "PostUpdateSurface": {
+      "axes": {
+        "panel": [
+          false,
+          true
+        ],
+        "pushed": [
+          false,
+          true
+        ],
+        "standalone": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Continue",
+        "Defer",
+        "Continue",
+        "Defer",
+        "ReadApproval",
+        "Defer",
+        "Defer",
+        "Defer"
       ]
     },
     "PreferenceResult": {
@@ -8273,6 +8365,24 @@
         "Publish",
         "Publish",
         "Publish"
+      ]
+    },
+    "QueueProbe": {
+      "axes": {
+        "same": [
+          false,
+          true
+        ],
+        "valid": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Rejected",
+        "Rejected",
+        "Rejected",
+        "Stored"
       ]
     },
     "QueueResource": {
@@ -9959,6 +10069,100 @@
         "InspectActivation"
       ]
     },
+    "RefreshRevision": {
+      "axes": {
+        "active": [
+          false,
+          true
+        ],
+        "boot": [
+          false,
+          true
+        ],
+        "changed": [
+          false,
+          true
+        ],
+        "owner": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ],
+        "withdrawn": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Replaced",
+        "Withdrawn",
+        "Unchanged",
+        "Withdrawn",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Replaced",
+        "Withdrawn",
+        "PolicyChanged",
+        "Withdrawn",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Replaced",
+        "Withdrawn",
+        "InProgress",
+        "Withdrawn",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Stale",
+        "Replaced",
+        "Withdrawn",
+        "PolicyChanged",
+        "Withdrawn",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed"
+      ]
+    },
     "RelaxForce": {
       "axes": {
         "forced": [
@@ -10439,6 +10643,30 @@
         "TargetChanged"
       ]
     },
+    "RenewalAccess": {
+      "axes": {
+        "event": [
+          "ActionFailed",
+          "BootFailed",
+          "InProgress",
+          "PolicyChanged",
+          "Replaced",
+          "Stale",
+          "Unchanged",
+          "Withdrawn"
+        ]
+      },
+      "results": [
+        "Failed",
+        "Retire",
+        "Retire",
+        "Retire",
+        "Retire",
+        "Retire",
+        "Allow",
+        "Retire"
+      ]
+    },
     "RepeatProbe": {
       "axes": {
         "status": [
@@ -10509,6 +10737,44 @@
         "Request",
         "Stop",
         "Fail"
+      ]
+    },
+    "RequestProbe": {
+      "axes": {
+        "aborted": [
+          false,
+          true
+        ],
+        "failed": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ],
+        "success": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Superseded",
+        "ActionFailed",
+        "Succeeded",
+        "Superseded",
+        "Superseded",
+        "Failure",
+        "Failure",
+        "Superseded",
+        "Superseded",
+        "Abort",
+        "Abort",
+        "Superseded",
+        "Superseded",
+        "Abort",
+        "Abort"
       ]
     },
     "RestartAllowed": {
@@ -10950,6 +11216,44 @@
         "Review"
       ]
     },
+    "RetryBudget": {
+      "axes": {
+        "blocked": [
+          false,
+          true
+        ],
+        "boot": [
+          false,
+          true
+        ],
+        "exhausted": [
+          false,
+          true
+        ],
+        "retryable": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Rejected",
+        "Available",
+        "Rejected",
+        "Exhausted",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "Rejected",
+        "NotDue",
+        "Rejected",
+        "Exhausted",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed",
+        "BootFailed"
+      ]
+    },
     "RetryControl": {
       "axes": {
         "boot": [
@@ -10998,6 +11302,60 @@
         "Cancelled",
         "Cancelled",
         "Cancelled"
+      ]
+    },
+    "RetryPath": {
+      "axes": {
+        "status": [
+          "done",
+          "downloadASC",
+          "downloadASCFailed",
+          "downloadPackage",
+          "downloadPackageFailed",
+          "failed",
+          "manualInstall",
+          "notify",
+          "ready",
+          "updateIncomplete",
+          "verifyASC",
+          "verifyASCFailed",
+          "verifyPackage",
+          "verifyPackageFailed"
+        ],
+        "timer": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "RetryDownload",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery",
+        "Recovery"
       ]
     },
     "RetryRefresh": {
@@ -11461,6 +11819,24 @@
         false
       ]
     },
+    "RollbackEvent": {
+      "axes": {
+        "alreadyBuiltin": [
+          false,
+          true
+        ],
+        "older": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "OtherTarget",
+        "OlderCustom",
+        "OtherTarget",
+        "AlreadyBuiltin"
+      ]
+    },
     "ShowError": {
       "axes": {
         "seamless": [
@@ -11653,6 +12029,32 @@
         "complete"
       ]
     },
+    "StartupClock": {
+      "axes": {
+        "clock": [
+          "Check",
+          "Complete",
+          "Expired",
+          "Failed",
+          "Interrupted",
+          "Mismatch",
+          "Recover",
+          "Running",
+          "Wait"
+        ]
+      },
+      "results": [
+        "PendingValid",
+        "Aligned",
+        "Expired",
+        "Expired",
+        "PreApplied",
+        "PreApplied",
+        "StaleRunning",
+        "Running",
+        "PreApplied"
+      ]
+    },
     "StepError": {
       "axes": {
         "status": [
@@ -11687,6 +12089,32 @@
         true,
         false,
         true
+      ]
+    },
+    "StoreProbe": {
+      "axes": {
+        "active": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ],
+        "started": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Superseded",
+        "NotStarted",
+        "HandedOff",
+        "Superseded",
+        "Superseded",
+        "Active",
+        "Active"
       ]
     },
     "Sweep": {
@@ -12722,6 +13150,44 @@
         false
       ]
     },
+    "TaskGate": {
+      "axes": {
+        "conflict": [
+          false,
+          true
+        ],
+        "expired": [
+          false,
+          true
+        ],
+        "missing": [
+          false,
+          true
+        ],
+        "quarantined": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Allowed",
+        "BootFailed",
+        "Missing",
+        "BootFailed",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Expired",
+        "Withdrawn",
+        "Withdrawn",
+        "Withdrawn",
+        "Withdrawn",
+        "Withdrawn",
+        "Withdrawn",
+        "Withdrawn",
+        "Withdrawn"
+      ]
+    },
     "TaskLoss": {
       "axes": {
         "bundle": [
@@ -12758,6 +13224,40 @@
         "Skip",
         "Skip",
         "Skip"
+      ]
+    },
+    "TaskProbeError": {
+      "axes": {
+        "code": [
+          "CANCELLED",
+          "HTTP_ERROR",
+          "INCOMPATIBLE",
+          "INSTALL_FAILED",
+          "INSTALL_LOCATION",
+          "INTEGRITY_FAILED",
+          "INVALID_ARGUMENT",
+          "NETWORK_ERROR",
+          "PACKAGE_MISSING",
+          "SECURITY_REJECTED",
+          "STORAGE_ERROR",
+          "TIMEOUT",
+          "UNKNOWN"
+        ]
+      },
+      "results": [
+        "Rejected",
+        "Rejected",
+        "Corrupt",
+        "Rejected",
+        "Rejected",
+        "Corrupt",
+        "Rejected",
+        "Rejected",
+        "PackageMissing",
+        "Corrupt",
+        "Rejected",
+        "Rejected",
+        "Rejected"
       ]
     },
     "TaskScope": {
@@ -14089,6 +14589,10 @@
       }
     },
     "Cold": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "BootFailed": {
         "nextState": "Stopped",
         "effect": "Quarantine"
@@ -14290,6 +14794,10 @@
       }
     },
     "Deferred": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "BootFailed": {
         "nextState": "Stopped",
         "effect": "Quarantine"
@@ -14380,6 +14888,10 @@
         "nextState": "Recovery",
         "effect": "RequestTransfer"
       },
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "BootFailed": {
         "nextState": "Stopped",
         "effect": "Quarantine"
@@ -14410,9 +14922,13 @@
         "nextState": "ForcedStore",
         "effect": "OpenStore"
       },
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Active": {
-        "nextState": "Completion",
-        "effect": "Finalize"
+        "nextState": "AwaitUnlock",
+        "effect": "None"
       },
       "BootFailed": {
         "nextState": "Stopped",
@@ -14638,6 +15154,10 @@
       }
     },
     "Gate": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Allowed": {
         "nextState": "Confirm",
         "effect": "RevalidateAndApply"
@@ -14661,6 +15181,10 @@
       "Missing": {
         "nextState": "Missing",
         "effect": "ReadRollback"
+      },
+      "PackageMissing": {
+        "nextState": "Recovery",
+        "effect": "None"
       },
       "PolicyChanged": {
         "nextState": "Stopped",
@@ -14700,6 +15224,10 @@
         "nextState": "Artifact",
         "effect": "ReadArtifact"
       },
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "BootFailed": {
         "nextState": "Stopped",
         "effect": "Quarantine"
@@ -14730,6 +15258,10 @@
       }
     },
     "Launch": {
+      "RestartError": {
+        "nextState": "Stopped",
+        "effect": "Quarantine"
+      },
       "Startup": {
         "nextState": "Launching",
         "effect": "ReconcileLaunch"
@@ -14785,6 +15317,10 @@
       "OtherTarget": {
         "nextState": "Recovery",
         "effect": "None"
+      },
+      "Startup": {
+        "nextState": "Missing",
+        "effect": "ReadRollback"
       }
     },
     "Mode": {
@@ -14835,6 +15371,10 @@
       "Accept": {
         "nextState": "Recovery",
         "effect": "RequestTransfer"
+      },
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
       },
       "AutoEnabled": {
         "nextState": "Recovery",
@@ -14972,6 +15512,10 @@
       }
     },
     "Pending": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Aligned": {
         "nextState": "AwaitUnlock",
         "effect": "Acknowledge"
@@ -15072,6 +15616,10 @@
       }
     },
     "Ready": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "BootFailed": {
         "nextState": "Stopped",
         "effect": "Quarantine"
@@ -15624,6 +16172,10 @@
       }
     },
     "Restart": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "BootFailed": {
         "nextState": "Stopped",
         "effect": "Quarantine"
@@ -15840,6 +16392,10 @@
       }
     },
     "RetryTask": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Available": {
         "nextState": "StartupCheck",
         "effect": "ReadStartup"
@@ -16049,8 +16605,8 @@
         "effect": "CheckGate"
       },
       "Missing": {
-        "nextState": "Missing",
-        "effect": "ReadRollback"
+        "nextState": "Gate",
+        "effect": "CheckGate"
       },
       "NoTask": {
         "nextState": "Stopped",
@@ -16083,9 +16639,13 @@
         "nextState": "Store",
         "effect": "OpenStore"
       },
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "Active": {
-        "nextState": "Completion",
-        "effect": "Finalize"
+        "nextState": "AwaitUnlock",
+        "effect": "None"
       },
       "BootFailed": {
         "nextState": "Stopped",

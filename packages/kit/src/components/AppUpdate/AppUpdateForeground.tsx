@@ -109,17 +109,23 @@ const LOG_ARCHIVE_CLEANUP_CUTOFF_MS = Date.now();
  * only while it is actually hosting an approval.
  */
 async function shouldDeferPostUpdateUi(): Promise<boolean> {
-  if (platformEnv.isExtensionUiStandaloneWindow) return true;
-  if (platformEnv.isExtensionUiSidePanel) {
-    // Checked first: it is local, synchronous, and the only signal covering the
-    // Keyless / OneKey-ID hand-off, which page-loads a panel purely to host its
-    // approval without ever reaching ServiceDApp.openModal. Safe to read as a
-    // latch here because this gate runs once, before the page can have handled
-    // anything the user did themselves.
-    if (sidePanelUiState.hasReceivedPushedModal) return true;
-    return backgroundApiProxy.serviceDApp.hasPendingDappRequest();
-  }
-  return false;
+  return Machine.flow(
+    'PostUpdateSurface',
+    {
+      standalone: !!platformEnv.isExtensionUiStandaloneWindow,
+      panel: !!platformEnv.isExtensionUiSidePanel,
+      // A pushed modal can precede the DApp service's approval record.
+      pushed:
+        !!platformEnv.isExtensionUiSidePanel &&
+        !!sidePanelUiState.hasReceivedPushedModal,
+    },
+    {
+      Defer: async () => true,
+      Continue: async () => false,
+      ReadApproval: () =>
+        backgroundApiProxy.serviceDApp.hasPendingDappRequest(),
+    },
+  );
 }
 
 // Bootstrap owns the foreground listeners. The service arbitrates simultaneous

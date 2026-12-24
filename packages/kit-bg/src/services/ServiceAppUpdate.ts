@@ -33,6 +33,7 @@ import {
   createCommandHost,
   createOwner,
   runFromSnapshot,
+  runPhase,
   runSnapshotResult,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
@@ -98,6 +99,7 @@ import {
   checkDesktopRecovery,
   reconcileForeground,
 } from './appUpdateForeground';
+import { queueBuiltin, recoverUpdateQueue } from './appUpdateQueue';
 import {
   commandStorage,
   completionStore,
@@ -403,6 +405,51 @@ function hasJsBundleDiffRepair(
     prevDiffSha256 !== (nextJsBundle?.diffSha256 || undefined) ||
     prevDiffSignature !== (nextJsBundle?.diffSignature || undefined)
   );
+}
+
+// The background heap serializes claims, including across service replacement.
+// Persist only the opaque owner and deadline, never download or account data.
+const installerMutex = new Mutex();
+const INSTALLER_KEY = 'app-update:ui-installer:v1';
+const INSTALLER_TTL_MS = 120_000;
+const installerWaiters = new Set<() => void>();
+let activeTaskCalls = 0;
+
+// Register under the same mutex as release, then wait outside it. A timer
+// also wakes a new BG heap whose predecessor cannot notify it.
+function waitForInstaller(expires: number) {
+  return new Promise<void>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wake = () => {
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      timer = undefined;
+      installerWaiters.delete(wake);
+      resolve();
+    };
+    timer = setTimeout(wake, Math.max(0, expires - Date.now()));
+    installerWaiters.add(wake);
+  });
+}
+
+async function readInstallerLease() {
+  const value = await appStorage.getItem(INSTALLER_KEY);
+  if (!value) return undefined;
+  const [deadline, id] = value.split(':');
+  const remaining = Number(deadline) - Date.now();
+  return id && remaining > 0 && remaining <= INSTALLER_TTL_MS
+    ? { id, expires: Number(deadline) }
+    : undefined;
+}
+
+async function readUiInstaller() {
+  return (await readInstallerLease())?.id;
+}
+
+async function writeUiInstaller(id: string) {
+  const expires = Date.now() + INSTALLER_TTL_MS;
+  await appStorage.setItem(INSTALLER_KEY, id ? `${expires}:${id}` : '');
+  return id && (await readUiInstaller()) === id ? expires : undefined;
 }
 
 @backgroundClass()
@@ -799,26 +846,126 @@ class ServiceAppUpdate extends ServiceBase {
     );
   }
 
+  private bootFailed(info: IAppUpdateInfo, key: string | null) {
+    const ignored = key ? info.ignoredTargets?.[key] : undefined;
+    return ignored?.reason === 'BOOT_FAILED' && ignored.expiresAt > Date.now();
+  }
+
+  private retireOffer(info: IAppUpdateInfo) {
+    if (
+      this.recoveryOffer &&
+      matchesRecoverySnapshot(this.recoveryOffer.info, info)
+    )
+      this.recoveryOffer = undefined;
+  }
+
+  private quarantineOffer(key: string | null) {
+    // Native rollback already persisted the target ban. Revoke even a
+    // different attempt for this target, without touching the next release.
+    if (
+      key &&
+      this.recoveryOffer &&
+      this.computeUpdateTargetKey(this.recoveryOffer.info) === key
+    )
+      this.recoveryOffer = undefined;
+  }
+
   private async recoveryStep(
     info: IAppUpdateInfo,
     timer: boolean,
   ): Promise<IRecoveryStep | null> {
     const key = this.computeUpdateTargetKey(info);
+    const facts = {
+      status: info.status,
+      timer,
+      retryable: !!info.updateError && isRetryableUpdateError(info.updateError),
+      exhausted:
+        !!key &&
+        (failedRecoveryRetryCount.get(key) ?? 0) >= MAX_FAILED_RECOVERY_RETRY,
+    };
+    // A download has no signed receipt to inspect. The whole-flow budget
+    // still owns the persisted freeze, shared with signature/package retries.
+    const recover = () => this.recoverReceipt(info, key, facts);
+    return Machine.flow(
+      'RetryPath',
+      { timer, status: info.status },
+      {
+        Recovery: recover,
+        RetryDownload: () =>
+          runPhase(
+            PolicyState.RetryDownload,
+            PolicyEvent.RetryDue,
+            async () => {
+              let current: IAppUpdateInfo;
+              try {
+                current = await updateStore.get();
+              } catch (error) {
+                defaultLogger.app.appUpdate.log(
+                  `Recovery ReadBudget failed: ${getUpdateError(error, 'download').code}`,
+                );
+                return PolicyEvent.ActionFailed as const;
+              }
+              if (!matchesRecoverySnapshot(current, info))
+                return PolicyEvent.Rejected as const;
+              const ignored = key ? current.ignoredTargets?.[key] : undefined;
+              const now = Date.now();
+              return PolicyEvent[
+                Machine.rules.RetryBudget({
+                  boot: this.bootFailed(current, key),
+                  blocked:
+                    !!key &&
+                    Machine.flow(
+                      'Control',
+                      {
+                        forced:
+                          current.updateStrategy === EUpdateStrategy.force,
+                        frozen: (current.freezeUntil ?? 0) > now,
+                        ignored: !!ignored && ignored.expiresAt > now,
+                        boot: ignored?.reason === 'BOOT_FAILED',
+                      },
+                      {
+                        Allow: () => false,
+                        Freeze: () => true,
+                        Ignore: () => true,
+                      },
+                    ),
+                  exhausted: facts.exhausted,
+                  retryable: facts.retryable,
+                })
+              ];
+            },
+            {
+              [PolicyEvent.Available]: () =>
+                recoverySteps[PolicyState.RetryDownload],
+              [PolicyEvent.Exhausted]: recover,
+              [PolicyEvent.NotDue]: () => null,
+              [PolicyEvent.ActionFailed]: () => null,
+              [PolicyEvent.Rejected]: () => null,
+              [PolicyEvent.BootFailed]: () => {
+                this.quarantineOffer(key);
+                return null;
+              },
+            },
+          ),
+      },
+    );
+  }
+
+  private async recoverReceipt(
+    info: IAppUpdateInfo,
+    key: string | null,
+    facts: {
+      status: EAppUpdateStatus;
+      timer: boolean;
+      retryable: boolean;
+      exhausted: boolean;
+    },
+  ): Promise<IRecoveryStep | null> {
     const state = await runFromSnapshot(
       PolicyState.Recovery,
       PolicyEvent.RetryDue,
       {
         onReadRecoveryBudget: async () => {
-          const facts = {
-            status: info.status,
-            timer,
-            retryable:
-              !!info.updateError && isRetryableUpdateError(info.updateError),
-            exhausted:
-              !!key &&
-              (failedRecoveryRetryCount.get(key) ?? 0) >=
-                MAX_FAILED_RECOVERY_RETRY,
-          };
           return Machine.flow('Recovery', facts, {
             Rejected: () => PolicyEvent.Rejected as const,
             Exhausted: () => PolicyEvent.Exhausted as const,
@@ -837,12 +984,13 @@ class ServiceAppUpdate extends ServiceBase {
                 getUpdateFileType(info) === EUpdateFileType.jsBundle,
               )
             : PolicyEvent.Superseded,
-        async onFreeze() {
+        onFreeze: async () => {
           if (!key) return PolicyEvent.Superseded;
           const now = Date.now();
           let frozen = false;
           await updateStore.set((p) => {
-            if (!matchesRecoverySnapshot(p, info)) return p;
+            if (!matchesRecoverySnapshot(p, info) || this.bootFailed(p, key))
+              return p;
             frozen = true;
             return {
               ...p,
@@ -1073,58 +1221,115 @@ class ServiceAppUpdate extends ServiceBase {
   async dispatch(command: { type: 'Startup' }) {
     if (command.type !== 'Startup')
       throw new OneKeyLocalError('Invalid update command');
+    await recoverUpdateQueue();
     return (await this.launch.start(this.launchId, { restarting: false })).data;
   }
 
-  // This slot spans the native handoff, including the restart listener.
-  // An abandoned renderer cannot hold the BG writer forever.
-  private uiInstaller?: { id: string; expires: number };
-  private activeTaskCalls = 0;
-
-  private installerSlot(ui: boolean) {
+  private installerSlot(blocked: boolean) {
     const task = readTask();
     return {
-      ui: (this.uiInstaller?.expires ?? 0) > Date.now(),
-      bg: ui && this.activeTaskCalls > 0,
+      ui: blocked,
+      bg: activeTaskCalls > 0,
       busy:
-        ui &&
-        (task?.status === EPendingInstallTaskStatus.running ||
-          task?.status === EPendingInstallTaskStatus.appliedWaitingVerify),
+        task?.status === EPendingInstallTaskStatus.running ||
+        task?.status === EPendingInstallTaskStatus.appliedWaitingVerify,
     };
   }
 
   @backgroundMethod()
   async claimUiInstall() {
-    return Machine.flow('InstallerSlot', this.installerSlot(true), {
-      Wait: () => undefined,
-      Acquire: () => {
-        const id = generateUUID();
-        this.uiInstaller = { id, expires: Date.now() + 120_000 };
-        return id;
-      },
+    return installerMutex.runExclusive(async () =>
+      Machine.flow(
+        'InstallerSlot',
+        this.installerSlot(!!(await readUiInstaller())),
+        {
+          Wait: () => undefined,
+          Acquire: async () => {
+            const id = generateUUID();
+            return (await writeUiInstaller(id)) ? id : undefined;
+          },
+        },
+      ),
+    );
+  }
+
+  // A suspended renderer may outlive its lease. Renew only the original
+  // owner and re-read the release immediately before authorizing native I/O.
+  @backgroundMethod()
+  async confirmUiInstall(
+    id: string,
+    expected: IAppUpdateInfo,
+    manualPage = false,
+  ) {
+    return installerMutex.runExclusive(async () => {
+      const current = await readUiInstaller();
+      return Machine.flow(
+        'InstallerSlot',
+        this.installerSlot(!current || current !== id),
+        {
+          Wait: () => undefined,
+          Acquire: async () => {
+            const expires = await writeUiInstaller(id);
+            const live = await updateStore.get();
+            return Machine.flow(
+              'InstallOwner',
+              {
+                same: matchesExpectedUpdateSnapshot(live, expected),
+                ready: live.status === EAppUpdateStatus.ready,
+                manual: live.status === EAppUpdateStatus.manualInstall,
+                manualPage,
+              },
+              { true: () => expires, false: () => undefined },
+            );
+          },
+        },
+      );
     });
   }
 
   @backgroundMethod()
   async releaseUiInstall(id: string) {
-    if (this.uiInstaller?.id === id) this.uiInstaller = undefined;
+    await installerMutex.runExclusive(async () => {
+      if (id && (await readUiInstaller()) === id) {
+        await writeUiInstaller('');
+        installerWaiters.forEach((wake) => wake());
+      }
+    });
   }
 
-  async processPendingInstallTask() {
-    return Machine.flow('InstallerSlot', this.installerSlot(false), {
-      Wait: () => false,
-      Acquire: async () => {
-        this.activeTaskCalls += 1;
-        try {
-          return (
-            (await this.pendingInstallTaskService.processPendingInstallTask()) ===
-            true
-          );
-        } finally {
-          this.activeTaskCalls -= 1;
-        }
-      },
+  async processPendingInstallTask(): Promise<boolean> {
+    // Never hold the storage lock while an installer or a restart is pending.
+    const run = await installerMutex.runExclusive(async () => {
+      const lease = await readInstallerLease();
+      return Machine.flow(
+        'LaunchSlot',
+        { lease: !!lease, pending: !!readTask() },
+        {
+          Skip: () => async () => false,
+          Wait: () => {
+            const released = waitForInstaller(lease?.expires ?? Date.now());
+            return async () => {
+              await released;
+              return this.processPendingInstallTask();
+            };
+          },
+          Acquire: () => {
+            activeTaskCalls += 1;
+            return async () => {
+              try {
+                return (
+                  (await this.pendingInstallTaskService.processPendingInstallTask()) ===
+                  true
+                );
+              } finally {
+                activeTaskCalls -= 1;
+              }
+            };
+          },
+        },
+      );
     });
+    return run();
   }
 
   @backgroundMethod()
@@ -2096,66 +2301,95 @@ class ServiceAppUpdate extends ServiceBase {
   }): Promise<IRecoveryStep | null> {
     return this.appShellTargetMutex.runExclusive(async () => {
       const now = Date.now();
-      const info = await updateStore.get();
-      if (request?.expected && !matchesRecoverySnapshot(info, request.expected))
-        return null;
-      const offer = this.recoveryOffer;
-      const accept = async (
-        step: IRecoveryStep | null | undefined,
-        charge?: () => Promise<boolean>,
-      ) => {
-        if (!step) return null;
+      let selected: IRecoveryStep | null = null;
+      let charge: (() => Promise<void>) | undefined;
+      const read = async () => {
+        const info = await updateStore.get();
+        if (
+          request?.expected &&
+          !matchesRecoverySnapshot(info, request.expected)
+        )
+          return PolicyEvent.Superseded as const;
+        const offer = this.recoveryOffer;
+        const inspect = async (
+          step?: IRecoveryStep | null,
+          offered = false,
+        ) => {
+          if (!step) return PolicyEvent.Ineligible as const;
+          return Machine.flow(
+            'PublishClaim',
+            {
+              step: true,
+              same: !request?.step || step === request.step,
+              allowed: await this.canDownloadCurrentTarget(),
+            },
+            {
+              false: () => PolicyEvent.Ineligible as const,
+              true: async () => {
+                const eligible =
+                  !offered || !(await this.recoveryBlocked(info));
+                const current = await updateStore.get();
+                if (!matchesRecoverySnapshot(current, info))
+                  return PolicyEvent.Superseded as const;
+                return Machine.flow(
+                  'ClaimTarget',
+                  {
+                    eligible,
+                    matching: !offered || this.recoveryOffer === offer,
+                  },
+                  {
+                    false: () => PolicyEvent.Ineligible as const,
+                    true: () => {
+                      selected = step;
+                      return PolicyEvent.Eligible as const;
+                    },
+                  },
+                );
+              },
+            },
+          );
+        };
         return Machine.flow(
-          'PublishClaim',
+          'Claim',
           {
-            step: true,
-            same: !request?.step || step === request.step,
-            allowed: await this.canDownloadCurrentTarget(),
+            cooling:
+              now - this.resumeStalledDownloadLastFiredAt <
+              Machine.rules.Limits({ kind: 'Cooldown' }),
+            requested: !!request?.recoveryId,
+            matching: request?.recoveryId === offer?.id,
+            offered: !!offer && matchesRecoverySnapshot(info, offer.info),
           },
           {
-            false: () => null,
-            true: async () => {
-              if (charge && !(await charge())) return null;
-              this.recoveryOffer = undefined;
-              this.resumeStalledDownloadLastFiredAt = now;
-              return step;
+            Decline: () => PolicyEvent.Ineligible as const,
+            Evaluate: async () => inspect(await this.recoveryStep(info, false)),
+            Claim: () => {
+              charge = () => this.chargeRecovery(info);
+              return inspect(offer?.step, true);
             },
           },
         );
       };
-      return Machine.flow(
-        'Claim',
+      return runPhase(
+        PolicyState.CheckLater,
+        PolicyEvent.Accept,
+        () =>
+          read().catch((error: unknown) => {
+            if (error instanceof Machine.Error) throw error;
+            defaultLogger.app.appUpdate.log(
+              `Recovery ReadReentry failed: ${getUpdateError(error, 'download').code}`,
+            );
+            return PolicyEvent.ActionFailed as const;
+          }),
         {
-          cooling:
-            now - this.resumeStalledDownloadLastFiredAt <
-            Machine.rules.Limits({ kind: 'Cooldown' }),
-          requested: !!request?.recoveryId,
-          matching: request?.recoveryId === offer?.id,
-          offered: !!offer && matchesRecoverySnapshot(info, offer.info),
-        },
-        {
-          Decline: () => null,
-          Evaluate: async () => accept(await this.recoveryStep(info, false)),
-          Claim: () =>
-            accept(offer?.step, async () => {
-              return Machine.flow(
-                'ClaimTarget',
-                {
-                  eligible: !(await this.recoveryBlocked(info)),
-                  matching: matchesRecoverySnapshot(
-                    await updateStore.get(),
-                    info,
-                  ),
-                },
-                {
-                  false: () => false,
-                  true: async () => {
-                    await this.chargeRecovery(info);
-                    return true;
-                  },
-                },
-              );
-            }),
+          [PolicyEvent.Ineligible]: () => null,
+          [PolicyEvent.Superseded]: () => null,
+          [PolicyEvent.ActionFailed]: () => null,
+          [PolicyEvent.Eligible]: async () => {
+            await charge?.();
+            this.recoveryOffer = undefined;
+            this.resumeStalledDownloadLastFiredAt = now;
+            return selected;
+          },
         },
       );
     });
@@ -2293,18 +2527,21 @@ class ServiceAppUpdate extends ServiceBase {
     latestVersion?: string;
     jsBundleVersion?: string;
   }): Promise<boolean> {
+    return this.cancelTransfer(
+      (prev) =>
+        !expectedTarget ||
+        (expectedTarget.attemptId === prev.currentUpdateAttemptId &&
+          prev.latestVersion === expectedTarget.latestVersion &&
+          prev.jsBundleVersion === expectedTarget.jsBundleVersion),
+    );
+  }
+
+  private async cancelTransfer(owns: (current: IAppUpdateInfo) => boolean) {
     let committed = false;
     await this.appShellTargetMutex.runExclusive(async () => {
       await updateStore.set((prev) => {
         const commit = (downloadedEvent: IAppUpdateInfo['downloadedEvent']) => {
-          if (
-            expectedTarget &&
-            (expectedTarget.attemptId !== prev.currentUpdateAttemptId ||
-              prev.latestVersion !== expectedTarget.latestVersion ||
-              prev.jsBundleVersion !== expectedTarget.jsBundleVersion)
-          ) {
-            return prev;
-          }
+          if (!owns(prev)) return prev;
           committed = true;
           clearTimeout(downloadTimeoutId);
           return {
@@ -2935,9 +3172,6 @@ class ServiceAppUpdate extends ServiceBase {
     jsBundleDiffSignature?: string;
   }> {
     const before = await updateStore.get();
-    const beforeUrl = before.downloadUrl;
-    const beforeBundleUrl = before.jsBundle?.downloadUrl;
-    const beforeBundleDiffUrl = before.jsBundle?.diffDownloadUrl;
     try {
       // Re-fetch release info; this re-signs the download URL(s) server-side
       // and writes them back into the persist atom.
@@ -2989,24 +3223,80 @@ class ServiceAppUpdate extends ServiceBase {
         },
       );
     }
-    const after = await updateStore.get();
-    const sameTarget =
-      after.currentUpdateAttemptId === before.currentUpdateAttemptId &&
-      after.latestVersion === before.latestVersion &&
-      (after.jsBundleVersion || '') === (before.jsBundleVersion || '') &&
-      (after.jsBundle?.sha256 || '') === (before.jsBundle?.sha256 || '');
-    if (!sameTarget) {
-      return {
-        refreshed: false,
-        superseded: true,
-        downloadUrl: undefined,
-        jsBundleDownloadUrl: undefined,
-        jsBundleDiffDownloadUrl: undefined,
-        jsBundleDiffFileSize: undefined,
-        jsBundleDiffSha256: undefined,
-        jsBundleDiffSignature: undefined,
-      };
-    }
+    const key = this.computeUpdateTargetKey(before);
+    let after = before;
+    let readError: unknown;
+    const revision = await runSnapshotResult(
+      PolicyState.RetryDownload,
+      PolicyEvent.Refresh,
+      {
+        onReadRevision: async () => {
+          try {
+            after = await updateStore.get();
+          } catch (error) {
+            readError = error;
+            return PolicyEvent.ActionFailed;
+          }
+          return PolicyEvent[
+            Machine.rules.RefreshRevision({
+              boot: this.bootFailed(after, key),
+              owner:
+                after.currentUpdateAttemptId === before.currentUpdateAttemptId,
+              same:
+                after.latestVersion === before.latestVersion &&
+                (after.jsBundleVersion || '') ===
+                  (before.jsBundleVersion || '') &&
+                (after.jsBundle?.sha256 || '') ===
+                  (before.jsBundle?.sha256 || ''),
+              active:
+                before.status !== after.status &&
+                Machine.rules.InFlight({ status: after.status }),
+              withdrawn:
+                !!(before.downloadUrl || before.jsBundle?.downloadUrl) &&
+                !(after.downloadUrl || after.jsBundle?.downloadUrl),
+              changed: before.updateStrategy !== after.updateStrategy,
+            })
+          ];
+        },
+        onRetire: async () => {
+          // The caller stops on supersession. Release an abandoned slot only
+          // while both the old worker and the reviewed revision still own it.
+          await this.cancelTransfer(
+            (current) =>
+              current.currentUpdateAttemptId ===
+                before.currentUpdateAttemptId &&
+              current.status === before.status &&
+              current.latestVersion === before.latestVersion &&
+              current.jsBundleVersion === before.jsBundleVersion &&
+              current.jsBundle?.sha256 === before.jsBundle?.sha256 &&
+              matchesExpectedUpdateSnapshot(current, after),
+          );
+          this.retireOffer(before);
+          return null;
+        },
+        onQuarantine: async () => {
+          this.quarantineOffer(key);
+          return null;
+        },
+      },
+    );
+    return Machine.flow(
+      'RenewalAccess',
+      { event: eventName(revision.event) },
+      {
+        Failed: () => {
+          throw readError;
+        },
+        Retire: () => ({ refreshed: false, superseded: true }),
+        Allow: () => this.renewedMetadata(before, after),
+      },
+    );
+  }
+
+  private renewedMetadata(before: IAppUpdateInfo, after: IAppUpdateInfo) {
+    const beforeUrl = before.downloadUrl;
+    const beforeBundleUrl = before.jsBundle?.downloadUrl;
+    const beforeBundleDiffUrl = before.jsBundle?.diffDownloadUrl;
     const downloadUrl = after.downloadUrl;
     const jsBundleDownloadUrl = after.jsBundle?.downloadUrl;
     const jsBundleDiffDownloadUrl = after.jsBundle?.diffDownloadUrl;
@@ -4002,17 +4292,23 @@ class ServiceAppUpdate extends ServiceBase {
         );
 
         const schedule = async () => {
-          await runFromSnapshot(PolicyState.Recovery, PolicyEvent.Check, {
-            onQueueBuiltin: async () => {
-              const stored = await this.scheduleRollbackToBuiltinTask({
-                existingTask: pendingTask,
-                reason: 'jsBundleCount_is_zero',
-                requestSeq,
-                appVersion: platformEnv.version || '',
-              });
-              return PolicyEvent[Machine.rules.QueueResult({ stored })];
+          await queueBuiltin(
+            {
+              taskId: `jsbundle:${platformEnv.version || ''}:builtin`,
+              revision: requestSeq,
             },
-          });
+            {
+              onQueueBuiltin: async () => {
+                const stored = await this.scheduleRollbackToBuiltinTask({
+                  existingTask: pendingTask,
+                  reason: 'jsBundleCount_is_zero',
+                  requestSeq,
+                  appVersion: platformEnv.version || '',
+                });
+                return PolicyEvent[Machine.rules.QueueResult({ stored })];
+              },
+            },
+          );
           return updateStore.get();
         };
         const review = async () => {

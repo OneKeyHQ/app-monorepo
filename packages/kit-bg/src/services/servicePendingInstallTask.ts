@@ -22,6 +22,7 @@ import {
   Event as PolicyEvent,
   State as PolicyState,
   runFromSnapshot,
+  runPhase,
   runSnapshotResult,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
@@ -60,6 +61,7 @@ import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKey
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
+import { dispatchReady } from './appUpdateQueue';
 import {
   clearPendingInstallTask,
   getPendingInstallTask,
@@ -348,81 +350,93 @@ class ServicePendingInstallTask {
       processStartedAt: activeProcessStartedAt,
       step: 'cleanupUpdateControlState:start',
     });
-    await updateStore.set((prev) => {
-      updaterInvoked = true;
-      const ignoredTargets = this.pruneIgnoredTargets(
-        prev.ignoredTargets || {},
-        now,
-      );
-      if (failedTargetKey) {
-        // A target ignored for another reason (e.g. retry exhaustion) has not
-        // been reported as a startup rollback yet.
-        isNewQuarantine =
-          ignoredTargets[failedTargetKey]?.reason !== 'BOOT_FAILED';
-        // Keep a crashed target quarantined for this native app version.
-        ignoredTargets[failedTargetKey] = {
-          reason: 'BOOT_FAILED',
-          createdAt: ignoredTargets[failedTargetKey]?.createdAt ?? now,
-          expiresAt: Number.MAX_SAFE_INTEGER,
-        };
-      }
-      const isFailedBundle =
-        failedTargetKey &&
-        prev.latestVersion === failedAppVersion &&
-        prev.jsBundleVersion === failedBundleVersion &&
-        getUpdateFileType(prev) === EUpdateFileType.jsBundle;
-      return {
-        ...prev,
-        ...(isFailedBundle
-          ? {
-              latestVersion: platformEnv.version,
-              jsBundleVersion: platformEnv.bundleVersion,
-              status: EAppUpdateStatus.done,
-              updateStrategy: EUpdateStrategy.manual,
-              updateAt: 0,
-              jsBundle: undefined,
-              downloadUrl: undefined,
-              downloadedEvent: undefined,
-              previousAppVersion: undefined,
-              isRollbackTarget: undefined,
-              errorText: undefined,
-              updateError: undefined,
-              currentUpdateAttemptId: undefined,
-            }
-          : {}),
-        ignoredTargets,
-        fullFlowRetryByTarget: this.pruneFullFlowRetryByTarget(
-          prev.fullFlowRetryByTarget || {},
+    const prune = async () => {
+      await updateStore.set((prev) => {
+        updaterInvoked = true;
+        const ignoredTargets = this.pruneIgnoredTargets(
+          prev.ignoredTargets || {},
           now,
-        ),
-      };
-    });
+        );
+        if (failedTargetKey) {
+          // A target ignored for another reason (e.g. retry exhaustion) has not
+          // been reported as a startup rollback yet.
+          isNewQuarantine =
+            ignoredTargets[failedTargetKey]?.reason !== 'BOOT_FAILED';
+          // Keep a crashed target quarantined for this native app version.
+          ignoredTargets[failedTargetKey] = {
+            reason: 'BOOT_FAILED',
+            createdAt: ignoredTargets[failedTargetKey]?.createdAt ?? now,
+            expiresAt: Number.MAX_SAFE_INTEGER,
+          };
+        }
+        const isFailedBundle =
+          failedTargetKey &&
+          prev.latestVersion === failedAppVersion &&
+          prev.jsBundleVersion === failedBundleVersion &&
+          getUpdateFileType(prev) === EUpdateFileType.jsBundle;
+        return {
+          ...prev,
+          ...(isFailedBundle
+            ? {
+                latestVersion: platformEnv.version,
+                jsBundleVersion: platformEnv.bundleVersion,
+                status: EAppUpdateStatus.done,
+                updateStrategy: EUpdateStrategy.manual,
+                updateAt: 0,
+                jsBundle: undefined,
+                downloadUrl: undefined,
+                downloadedEvent: undefined,
+                previousAppVersion: undefined,
+                isRollbackTarget: undefined,
+                errorText: undefined,
+                updateError: undefined,
+                currentUpdateAttemptId: undefined,
+              }
+            : {}),
+          ignoredTargets,
+          fullFlowRetryByTarget: this.pruneFullFlowRetryByTarget(
+            prev.fullFlowRetryByTarget || {},
+            now,
+          ),
+        };
+      });
+      if (failedTargetKey) {
+        const parsedFailedBundle = Number(failedBundleVersion);
+        if (
+          isNewQuarantine &&
+          typeof failedAppVersion === 'string' &&
+          Number.isFinite(parsedFailedBundle) &&
+          parsedFailedBundle > 0
+        ) {
+          this.reportInstallFailure({
+            category: 'hotUpdate',
+            targetVersion: failedAppVersion,
+            bundleVersion: parsedFailedBundle,
+            errorCode: 'STARTUP_ROLLBACK',
+            errorSample: 'BOOT_FAILED',
+          });
+        }
+        // Read and delete synchronously so a different task cannot replace it
+        // between the target check and the storage mutation.
+        const task = readTask();
+        if (
+          task?.type === EPendingInstallTaskType.jsBundleSwitch &&
+          task.targetAppVersion === failedAppVersion &&
+          task.targetBundleVersion === failedBundleVersion
+        ) {
+          replacePendingTask(task, undefined, true);
+        }
+      }
+    };
     if (failedTargetKey) {
-      const parsedFailedBundle = Number(failedBundleVersion);
-      if (
-        isNewQuarantine &&
-        typeof failedAppVersion === 'string' &&
-        Number.isFinite(parsedFailedBundle) &&
-        parsedFailedBundle > 0
-      ) {
-        this.reportInstallFailure({
-          category: 'hotUpdate',
-          targetVersion: failedAppVersion,
-          bundleVersion: parsedFailedBundle,
-          errorCode: 'STARTUP_ROLLBACK',
-          errorSample: 'BOOT_FAILED',
-        });
-      }
-      // Read and delete synchronously so a different task cannot replace it
-      // between the target check and the storage mutation.
-      const task = readTask();
-      if (
-        task?.type === EPendingInstallTaskType.jsBundleSwitch &&
-        task.targetAppVersion === failedAppVersion &&
-        task.targetBundleVersion === failedBundleVersion
-      ) {
-        replacePendingTask(task, undefined, true);
-      }
+      await runFromSnapshot(PolicyState.Launch, PolicyEvent.RestartError, {
+        onQuarantine: async () => {
+          await prune();
+          return null;
+        },
+      });
+    } else {
+      await prune();
     }
     this.logPendingTaskTrace({
       traceId: activeTraceId,
@@ -431,6 +445,7 @@ class ServicePendingInstallTask {
       step: 'cleanupUpdateControlState:done',
       extra: { updaterInvoked },
     });
+    return !!failedTargetKey;
   }
 
   private async resetTargetControlState(targetKey: string) {
@@ -1226,9 +1241,14 @@ class ServicePendingInstallTask {
       await skip();
       return null;
     };
-    const { event } = await runSnapshotResult(
-      PolicyState.Ready,
-      PolicyEvent.DispatchReady,
+    const event = await dispatchReady(
+      {
+        taskId:
+          decision.decision === 'appShellUpdate'
+            ? `appShell:${releaseInfo.version}:direct`
+            : `jsbundle:${releaseInfo.version}:${releaseInfo.jsBundleVersion}`,
+        revision: requestSeq,
+      },
       {
         onReadReadyMode: async () =>
           PolicyEvent[
@@ -1835,18 +1855,102 @@ class ServicePendingInstallTask {
     );
   }
 
+  // Probes can yield. Gate on the latest task, then compare again inside
+  // withCurrentHandoff immediately before the native mutation.
+  private async checkTaskGate<R>(
+    task: IPendingInstallTask,
+    probe: () => Promise<(() => Promise<R>) | 'Busy' | 'Missing'>,
+    busy: () => R,
+    missing?: () => Promise<R>,
+  ) {
+    let apply!: () => Promise<R>;
+    let failure: unknown;
+    const reject = (): never => {
+      throw failure;
+    };
+    const retire = (): never => {
+      const current = readTask();
+      if (
+        current &&
+        sameTask({ ...task, expiresAt: current.expiresAt }, current)
+      )
+        replacePendingTask(current, undefined, true);
+      throw createUpdateError({
+        code: EUpdateErrorCode.cancelled,
+        step: 'install',
+      });
+    };
+    const next = await runPhase(
+      PolicyState.Gate,
+      PolicyEvent.InstallNow,
+      async () => {
+        try {
+          const prepared = await probe();
+          if (prepared === 'Busy') return PolicyEvent.Busy as const;
+          if (typeof prepared === 'function') apply = prepared;
+          const control = await updateStore.get();
+          const current = readTask();
+          const ignored = control.ignoredTargets?.[getTargetKey(task)];
+          const now = Date.now();
+          return PolicyEvent[
+            Machine.rules.TaskGate({
+              missing: prepared === 'Missing',
+              expired:
+                Math.min(
+                  task.expiresAt,
+                  current?.expiresAt ?? task.expiresAt,
+                ) <= now,
+              quarantined:
+                ignored?.reason === 'BOOT_FAILED' && ignored.expiresAt > now,
+              conflict:
+                !current ||
+                current.taskId !== task.taskId ||
+                current.revision !== task.revision ||
+                current.status !== task.status ||
+                current.runningStartedAt !== task.runningStartedAt ||
+                this.targetConflict(control, task),
+            })
+          ];
+        } catch (error) {
+          failure = error;
+          return PolicyEvent[
+            Machine.rules.TaskProbeError({
+              code: getUpdateError(error, 'install').code,
+            })
+          ];
+        }
+      },
+      {
+        [PolicyEvent.Allowed]: () => apply,
+        [PolicyEvent.Busy]: () => busy,
+        // Only a negative existence probe permits the builtin fallback.
+        // Losing a file during verification is a package recovery instead.
+        [PolicyEvent.Missing]: () => missing ?? reject,
+        [PolicyEvent.PackageMissing]: () => reject,
+        [PolicyEvent.Corrupt]: () => reject,
+        [PolicyEvent.Rejected]: () => reject,
+        [PolicyEvent.BootFailed]: () => retire,
+        [PolicyEvent.Expired]: () => retire,
+        [PolicyEvent.Withdrawn]: () => retire,
+      },
+    );
+    return next();
+  }
+
   private async executeBundleSwitchTask(
     task: Extract<
       IPendingInstallTask,
       { type: EPendingInstallTaskType.jsBundleSwitch }
     >,
     onRestartRequested: (isBuiltinFallback: boolean) => void,
+    probe?: { exists: boolean } | { error: unknown },
   ) {
     const payload = task.payload;
     const { appVersion, bundleVersion, signature } = payload;
     const complete = () => {
       throw new OneKeyLocalError('BUILTIN_ALREADY_ACTIVE');
     };
+    const checkpoint = { ...task, restartOnly: true };
     const restart = async () => {
       onRestartRequested(true);
       try {
@@ -1857,54 +1961,110 @@ class ServicePendingInstallTask {
           code: EUpdateErrorCode.installFailed,
         });
       }
-      replacePendingTask({ ...task, restartOnly: true }, undefined, true);
+      replacePendingTask(checkpoint, undefined, true);
+    };
+    const relaunch = (): never => {
       throw new OneKeyLocalError('BUILTIN_FALLBACK_RELAUNCH');
     };
-    const checkpoint = { ...task, restartOnly: true };
-    const restore = () =>
-      this.withCurrentHandoff(task, task, async () => {
-        await BundleUpdate.resetToBuiltInBundle();
-        return this.withCurrentHandoff(task, checkpoint, restart);
-      });
-    const apply = async () => {
-      const bundleExists = await BundleUpdate.isBundleExists(
-        appVersion,
-        bundleVersion,
+    const restartOnly = async () => {
+      let failure: unknown;
+      const fail = (): never => {
+        throw failure;
+      };
+      const next = await runPhase(
+        PolicyState.Restart,
+        PolicyEvent.InstallNow,
+        async () => {
+          try {
+            await this.withCurrentHandoff(task, checkpoint, restart);
+            return PolicyEvent.HandedOff as const;
+          } catch (error) {
+            failure = error;
+            return getUpdateError(error, 'install').code ===
+              EUpdateErrorCode.cancelled
+              ? (PolicyEvent.Withdrawn as const)
+              : (PolicyEvent.RestartFailed as const);
+          }
+        },
+        {
+          [PolicyEvent.HandedOff]: () => relaunch,
+          [PolicyEvent.RestartFailed]: () => fail,
+          [PolicyEvent.Withdrawn]: () => fail,
+        },
       );
-      if (!bundleExists) {
-        // The target bundle is not extracted locally.  If this is a rollback
-        // (target < current), fall back to the builtin bundle instead of
-        // retrying the download — the builtin bundle is always available.
-        const currentBundle = Number(platformEnv.bundleVersion || '0');
-        const targetBundle = Number(bundleVersion || '0');
-        const older =
-          Number.isFinite(currentBundle) &&
-          Number.isFinite(targetBundle) &&
-          targetBundle < currentBundle;
-        return Machine.flow(
-          'MissingBundle',
-          {
-            older,
-            alreadyBuiltin: older && (await this.isRunningBuiltinBundle()),
+      return next();
+    };
+    const rollback = async () => {
+      let failure: unknown;
+      const current = Number(platformEnv.bundleVersion || '0');
+      const target = Number(bundleVersion || '0');
+      const older =
+        Number.isFinite(current) && Number.isFinite(target) && target < current;
+      const result = await runSnapshotResult(
+        PolicyState.Missing,
+        PolicyEvent.Startup,
+        {
+          onReadRollback: async () =>
+            PolicyEvent[
+              Machine.rules.RollbackEvent({
+                older,
+                alreadyBuiltin: older && (await this.isRunningBuiltinBundle()),
+              })
+            ],
+          onClearBuiltin: async () => {
+            await this.withCurrentHandoff(task, task, async () => {
+              await BundleUpdate.resetToBuiltInBundle();
+              replacePendingTask(task, undefined, true);
+            });
+            return null;
           },
-          {
-            restore,
-            clear: () =>
-              this.withCurrentHandoff(task, task, async () => {
+          onRestoreBuiltin: async () => {
+            let resetting = false;
+            try {
+              await this.withCurrentHandoff(task, task, async () => {
+                resetting = true;
                 await BundleUpdate.resetToBuiltInBundle();
-                replacePendingTask(task, undefined, true);
-                complete();
-              }),
-            recover: () => {
-              throw createUpdateError({
-                code: EUpdateErrorCode.packageMissing,
-                step: 'verifyPackage',
+                resetting = false;
+                await this.withCurrentHandoff(task, checkpoint, restart);
               });
-            },
+              return PolicyEvent.HandedOff as const;
+            } catch (error) {
+              failure = error;
+              const { code } = getUpdateError(error, 'install');
+              if (code === EUpdateErrorCode.cancelled && !resetting)
+                return PolicyEvent.Withdrawn as const;
+              if (code === EUpdateErrorCode.installFailed)
+                return PolicyEvent.NotStarted as const;
+              return PolicyEvent[Machine.rules.ApplyError({ code })];
+            }
           },
-        );
-      }
-
+        },
+      );
+      const fail = (): never => {
+        throw failure;
+      };
+      return Machine.act(eventName(result.event), {
+        AlreadyBuiltin: complete,
+        OtherTarget: () => {
+          throw createUpdateError({
+            code: EUpdateErrorCode.packageMissing,
+            step: 'verifyPackage',
+          });
+        },
+        HandedOff: relaunch,
+        Cancelled: fail,
+        Withdrawn: fail,
+        NotStarted: fail,
+        Missing: fail,
+        Rejected: fail,
+      });
+    };
+    const apply = async () => {
+      if (probe && 'error' in probe) throw probe.error;
+      const bundleExists =
+        probe?.exists ??
+        (await BundleUpdate.isBundleExists(appVersion, bundleVersion));
+      if (!bundleExists) return 'Missing' as const;
       if (!signature || signature === PLACEHOLDER_SIGNATURE) {
         const skipAllowed = await this.isUnsignedBundleAllowed();
         if (!skipAllowed) {
@@ -1932,26 +2092,27 @@ class ServicePendingInstallTask {
       // isNeedUpdate.shouldUpdate excludes jsBundleRollback.
 
       // Persist the activation receipt before switchBundle can terminate this runtime.
-      return this.withCurrentHandoff(
-        task,
-        {
-          ...task,
-          status: EPendingInstallTaskStatus.appliedWaitingVerify,
-          lastError: undefined,
-        },
-        async () => {
-          onRestartRequested(false);
-          try {
-            await BundleUpdate.switchBundle({
-              appVersion,
-              bundleVersion,
-              signature,
-            });
-          } catch (error) {
-            throw createUpdateError(getUpdateError(error, 'install'));
-          }
-        },
-      );
+      return () =>
+        this.withCurrentHandoff(
+          task,
+          {
+            ...task,
+            status: EPendingInstallTaskStatus.appliedWaitingVerify,
+            lastError: undefined,
+          },
+          async () => {
+            onRestartRequested(false);
+            try {
+              await BundleUpdate.switchBundle({
+                appVersion,
+                bundleVersion,
+                signature,
+              });
+            } catch (error) {
+              throw createUpdateError(getUpdateError(error, 'install'));
+            }
+          },
+        );
     };
     return Machine.flow(
       'RestartCheckpoint',
@@ -1960,10 +2121,10 @@ class ServicePendingInstallTask {
         builtin: !!task.restartOnly && (await this.isRunningBuiltinBundle()),
       },
       {
-        Apply: apply,
+        Apply: () => this.checkTaskGate(task, apply, () => undefined, rollback),
         Complete: () =>
           this.withCurrentHandoff(task, undefined, async () => complete()),
-        RestartOnly: () => this.withCurrentHandoff(task, checkpoint, restart),
+        RestartOnly: restartOnly,
       },
     );
   }
@@ -2024,101 +2185,111 @@ class ServicePendingInstallTask {
           step: 'install',
         });
       }
-      const recordStartupSource =
-        platformEnv.isDesktop &&
-        payload.updateStrategy !== EUpdateStrategy.force &&
-        getUpdateFileType(appInfo) === EUpdateFileType.appShell;
-      if (recordStartupSource) {
-        await updateStore.set((prev) =>
-          prev.latestVersion === payload.latestVersion &&
-          prev.downloadUrl === appInfo.downloadUrl
-            ? { ...prev, installSource: 'startup' }
-            : prev,
-        );
-      }
-      const restoreStartupSource = async () => {
-        if (!recordStartupSource) return;
-        await updateStore.set((prev) =>
-          prev.latestVersion === payload.latestVersion &&
-          prev.downloadUrl === appInfo.downloadUrl &&
-          prev.installSource === 'startup'
-            ? { ...prev, installSource: appInfo.installSource ?? 'quit' }
-            : prev,
-        );
-      };
-      try {
-        const started = await this.withCurrentHandoff(
-          task,
-          {
-            ...task,
-            status: EPendingInstallTaskStatus.appliedWaitingVerify,
-            lastError: undefined,
-          },
-          () =>
-            AppUpdate.installPackage({
-              ...appInfo,
-              installSource:
-                payload.updateStrategy === EUpdateStrategy.force
-                  ? undefined
-                  : 'startup',
-              latestVersion: payload.latestVersion,
-              updateStrategy: payload.updateStrategy,
-              storeUrl: payload.storeUrl || appInfo.storeUrl,
-              downloadUrl: payload.downloadUrl || appInfo.downloadUrl,
-              fileSize: payload.fileSize ?? appInfo.fileSize,
-              downloadedEvent: {
-                ...appInfo.downloadedEvent,
-                downloadUrl,
-              },
-            }),
-        );
-        await Machine.flow(
-          'HandoffStarted',
-          { started: !!started },
-          { false: restoreStartupSource, true: () => undefined },
-        );
-        return Machine.rules.RestartResult({ started: !!started });
-      } catch (error) {
-        await restoreStartupSource();
-        if (
-          getUpdateError(error, 'install').code === EUpdateErrorCode.cancelled
-        ) {
-          return 'Cancelled' as const;
-        }
-        throw error;
-      }
-    };
-    return Machine.flow(
-      'RestartGate',
-      {
-        source: 'Startup',
-        desktop: !!platformEnv.isDesktop,
-        forced: task.payload.updateStrategy === EUpdateStrategy.force,
-      },
-      {
-        Allow: install,
-        Probe: async () => {
-          const allowed = await (
-            this.backgroundApi?.serviceAppUpdate as
-              | { canRestartForUpdate?: () => Promise<boolean> }
-              | undefined
-          )?.canRestartForUpdate?.();
-          return Machine.flow(
-            'RestartProbe',
-            { allowed: !!allowed },
-            { Busy: () => 'Busy' as const, Proceed: install },
+      return async () => {
+        const recordStartupSource =
+          platformEnv.isDesktop &&
+          payload.updateStrategy !== EUpdateStrategy.force &&
+          getUpdateFileType(appInfo) === EUpdateFileType.appShell;
+        if (recordStartupSource) {
+          await updateStore.set((prev) =>
+            prev.latestVersion === payload.latestVersion &&
+            prev.downloadUrl === appInfo.downloadUrl
+              ? { ...prev, installSource: 'startup' }
+              : prev,
           );
-        },
-      },
+        }
+        const restoreStartupSource = async () => {
+          if (!recordStartupSource) return;
+          await updateStore.set((prev) =>
+            prev.latestVersion === payload.latestVersion &&
+            prev.downloadUrl === appInfo.downloadUrl &&
+            prev.installSource === 'startup'
+              ? { ...prev, installSource: appInfo.installSource ?? 'quit' }
+              : prev,
+          );
+        };
+        try {
+          const started = await this.withCurrentHandoff(
+            task,
+            {
+              ...task,
+              status: EPendingInstallTaskStatus.appliedWaitingVerify,
+              lastError: undefined,
+            },
+            () =>
+              AppUpdate.installPackage({
+                ...appInfo,
+                installSource:
+                  payload.updateStrategy === EUpdateStrategy.force
+                    ? undefined
+                    : 'startup',
+                latestVersion: payload.latestVersion,
+                updateStrategy: payload.updateStrategy,
+                storeUrl: payload.storeUrl || appInfo.storeUrl,
+                downloadUrl: payload.downloadUrl || appInfo.downloadUrl,
+                fileSize: payload.fileSize ?? appInfo.fileSize,
+                downloadedEvent: {
+                  ...appInfo.downloadedEvent,
+                  downloadUrl,
+                },
+              }),
+          );
+          await Machine.flow(
+            'HandoffStarted',
+            { started: !!started },
+            { false: restoreStartupSource, true: () => undefined },
+          );
+          return Machine.rules.RestartResult({ started: !!started });
+        } catch (error) {
+          await restoreStartupSource();
+          if (
+            getUpdateError(error, 'install').code === EUpdateErrorCode.cancelled
+          ) {
+            return 'Cancelled' as const;
+          }
+          throw error;
+        }
+      };
+    };
+    return this.checkTaskGate<
+      'HandedOff' | 'Busy' | 'NotStarted' | 'Cancelled'
+    >(
+      task,
+      async () =>
+        Machine.flow(
+          'RestartGate',
+          {
+            source: 'Startup',
+            desktop: !!platformEnv.isDesktop,
+            forced: task.payload.updateStrategy === EUpdateStrategy.force,
+          },
+          {
+            Allow: install,
+            Probe: async () => {
+              const allowed = await (
+                this.backgroundApi?.serviceAppUpdate as
+                  | { canRestartForUpdate?: () => Promise<boolean> }
+                  | undefined
+              )?.canRestartForUpdate?.();
+              return Machine.flow(
+                'RestartProbe',
+                { allowed: !!allowed },
+                { Busy: () => 'Busy' as const, Proceed: install },
+              );
+            },
+          },
+        ),
+      () => 'Busy',
     );
   }
 
   private async executePendingInstallTask(
     task: IPendingInstallTask,
     onRestartRequested: (isBuiltinFallback: boolean) => void,
+    probe?: { exists: boolean } | { error: unknown },
   ) {
     if (task.type === EPendingInstallTaskType.jsBundleSwitch) {
-      await this.executeBundleSwitchTask(task, onRestartRequested);
+      await this.executeBundleSwitchTask(task, onRestartRequested, probe);
       return 'HandedOff' as const;
     }
     if (task.type === EPendingInstallTaskType.appInstall) {
@@ -2215,13 +2386,7 @@ class ServicePendingInstallTask {
     }
   }
 
-  private async processTaskClock(
-    task: IPendingInstallTask,
-    traceId: string,
-    check?: () => Promise<boolean | void>,
-    onAcknowledge?: () => void,
-  ) {
-    const requestSeq = null;
+  private async readTaskClock(task: IPendingInstallTask) {
     const now = Date.now();
     const aligned =
       this.isTaskTargetAligned(task) ||
@@ -2232,6 +2397,29 @@ class ServicePendingInstallTask {
     const applied =
       task.status === EPendingInstallTaskStatus.appliedWaitingVerify;
 
+    const clock = {
+      phase: task.status,
+      expired: task.expiresAt <= now,
+      aligned,
+      shell: task.type === EPendingInstallTaskType.appInstall,
+      grace:
+        now - (task.runningStartedAt ?? task.createdAt) <
+        APPLIED_APP_INSTALL_GRACE_MS,
+      stale: runningDuration > RUNNING_TASK_STALE_MS,
+    };
+    return { clock, runningDuration, applied };
+  }
+
+  private async processTaskClock(
+    task: IPendingInstallTask,
+    traceId: string,
+    startup?: Awaited<ReturnType<ServicePendingInstallTask['readTaskClock']>>,
+    onAcknowledge?: () => void,
+  ) {
+    const requestSeq = null;
+    const { clock, runningDuration, applied } =
+      startup ?? (await this.readTaskClock(task));
+    const { aligned } = clock;
     const report = () => {
       if (applied) {
         defaultLogger.app.appUpdate.pendingVerifyAfterRestart(
@@ -2270,16 +2458,6 @@ class ServicePendingInstallTask {
         interrupted,
       );
     };
-    const clock = {
-      phase: task.status,
-      expired: task.expiresAt <= now,
-      aligned,
-      shell: task.type === EPendingInstallTaskType.appInstall,
-      grace:
-        now - (task.runningStartedAt ?? task.createdAt) <
-        APPLIED_APP_INSTALL_GRACE_MS,
-      stale: runningDuration > RUNNING_TASK_STALE_MS,
-    };
     const acknowledge = async () => {
       onAcknowledge?.();
       report();
@@ -2294,7 +2472,7 @@ class ServicePendingInstallTask {
       )
         await this.resetTargetControlState(getTargetKey(task));
     };
-    if (!check) {
+    if (!startup) {
       await runFromSnapshot(PolicyState.Confirm, PolicyEvent.Refresh, {
         onInspectActivation: async () =>
           PolicyEvent[
@@ -2348,7 +2526,7 @@ class ServicePendingInstallTask {
       Interrupted: () => fail(true),
       Mismatch: () => fail(false),
       Recover: () => fail(true),
-      Check: check,
+      Check: () => undefined,
     });
   }
 
@@ -2427,119 +2605,339 @@ class ServicePendingInstallTask {
     markStep('lock:acquired');
 
     try {
-      markStep('cleanupUpdateControlState:await:start');
-      await this.cleanupUpdateControlState({
-        traceId,
-        requestSeq,
-        processStartedAt,
-      });
-      markStep('cleanupUpdateControlState:await:done');
+      let task!: IPendingInstallTask;
+      let clock!: Awaited<
+        ReturnType<ServicePendingInstallTask['readTaskClock']>
+      >;
+      let probe: { exists: boolean } | { error: unknown } | undefined;
+      let processStartAt: number | undefined;
 
-      markStep('getPendingInstallTask:await:start');
-      let rawTask = await getPendingInstallTask();
-      if (!rawTask && platformEnv.isDesktop) {
-        const appInfo = await updateStore.get();
-        await Machine.flow(
-          'LegacyQueue',
-          {
-            desktop: !!platformEnv.isDesktop,
-            store: !!platformEnv.isDesktopStore || !!appInfo.storeUrl,
-            manual: appInfo.updateStrategy === EUpdateStrategy.manual,
-            ready: appInfo.status === EAppUpdateStatus.ready,
-            shell: getUpdateFileType(appInfo) === EUpdateFileType.appShell,
-            validWindow:
-              typeof appInfo.readyAt === 'number' &&
-              Number.isFinite(appInfo.readyAt) &&
-              appInfo.readyAt > 0 &&
-              appInfo.readyAt <= Date.now() &&
-              appInfo.readyAt + PENDING_INSTALL_TASK_TTL_MS > Date.now(),
-          },
-          {
-            false: () => undefined,
-            true: async () => {
-              // Older clients could persist ready without a pending task. Restore
-              // it within the original ready window, without renewing its lifetime.
-              await this.syncPendingInstallTaskWithReleaseInfo({
-                releaseInfo: {
-                  version: appInfo.latestVersion,
-                  jsBundleVersion: appInfo.jsBundleVersion,
-                  updateStrategy: appInfo.updateStrategy,
-                  downloadUrl: appInfo.downloadUrl,
-                },
-                appInfo,
-                requestSeq: await this.nextRequestSeq(),
-                traceId,
-                stage: 'ready_to_install',
-              });
-              rawTask = await getPendingInstallTask();
-            },
-          },
-        );
-      }
-      markStep('getPendingInstallTask:await:done', {
-        hasTask: !!rawTask,
-        taskStatus:
-          rawTask && typeof rawTask === 'object' && 'status' in rawTask
-            ? ((rawTask as { status?: unknown }).status ?? null)
-            : null,
-      });
-      if (!rawTask) {
-        defaultLogger.app.appUpdate.pendingTaskValidation({
+      const launch = async (startupProcessStartAt?: number) => {
+        const runningTask: IPendingInstallTask = {
+          ...task,
+          status: EPendingInstallTaskStatus.running,
+          runningStartedAt: Date.now(),
+          ...(startupProcessStartAt ? { startupProcessStartAt } : undefined),
+        };
+        if (!replacePendingTask(task, runningTask))
+          return PolicyEvent.Superseded as const;
+        const startedAt = Date.now();
+        defaultLogger.app.appUpdate.pendingSwitchStart({
           traceId,
           requestSeq,
-          isValid: false,
-          invalidReason: 'no_task',
-          ...this.buildTaskLogFields(null),
+          fromStatus: task.status,
+          ...this.buildTaskLogFields(runningTask),
         });
-        return;
-      }
-      started = true;
-      processedTaskSnapshot = rawTask as Partial<IPendingInstallTask>;
 
-      if (!this.isValidPendingInstallTask(rawTask)) {
-        defaultLogger.app.appUpdate.pendingTaskUnknownTypeDropped(
-          {
-            traceId,
-            requestSeq,
-            taskType: (rawTask as { type?: string })?.type || 'unknown',
+        try {
+          const installStarted = await this.executePendingInstallTask(
+            runningTask,
+            (isBuiltinFallback) => {
+              // A successful restart destroys this runtime before the await returns.
+              defaultLogger.app.appUpdate.pendingSwitchResult({
+                traceId,
+                requestSeq,
+                result: isBuiltinFallback
+                  ? 'builtin_fallback_restart_requested'
+                  : 'restart_requested',
+                durationMs: Date.now() - startedAt,
+                ...this.buildTaskLogFields(runningTask),
+              });
+            },
+            probe,
+          );
+          const defer = () => {
+            const currentTask = readTask();
+            if (
+              currentTask?.taskId !== runningTask.taskId ||
+              currentTask.revision !== runningTask.revision ||
+              currentTask.runningStartedAt !== runningTask.runningStartedAt
+            )
+              return;
+            if (
+              !replacePendingTask(
+                currentTask,
+                {
+                  ...runningTask,
+                  status: EPendingInstallTaskStatus.pending,
+                  runningStartedAt: undefined,
+                  lastError: undefined,
+                },
+                true,
+              )
+            )
+              return;
+            defaultLogger.app.appUpdate.pendingSwitchResult({
+              traceId,
+              requestSeq,
+              result: 'cancelled',
+              durationMs: Date.now() - startedAt,
+              ...this.buildTaskLogFields(runningTask),
+            });
+          };
+          Machine.flow(
+            'HandoffResult',
+            { result: installStarted },
+            {
+              Busy: defer,
+              Defer: defer,
+              Confirm: () => {
+                restarting = true;
+                if (
+                  runningTask.type === EPendingInstallTaskType.jsBundleSwitch
+                ) {
+                  return true;
+                }
+                // Both installers persist the intent before handing off. The old
+                // revision may no longer own the task when the installer returns.
+                const durationMs = Date.now() - startedAt;
+                defaultLogger.app.appUpdate.pendingSwitchResult({
+                  traceId,
+                  requestSeq,
+                  result: 'success',
+                  durationMs,
+                  ...this.buildTaskLogFields(runningTask),
+                });
+                return true;
+              },
+            },
+          );
+          return PolicyEvent[installStarted];
+        } catch (error) {
+          const durationMs = Date.now() - startedAt;
+          const message = error instanceof Error ? error.message : '';
+          const updateError = getUpdateError(error, 'install');
+          return await Machine.flow(
+            'HandoffError',
+            {
+              cancelled: updateError.code === EUpdateErrorCode.cancelled,
+              builtin: message === 'BUILTIN_ALREADY_ACTIVE',
+              relaunched: message === 'BUILTIN_FALLBACK_RELAUNCH',
+            },
+            {
+              Cancel: () => {
+                // A cancelled reset did not change the active bundle. Release
+                // only the running claim, never an applied or successor receipt.
+                replacePendingTask(runningTask, task, true);
+                cancelled = true;
+                return PolicyEvent.Cancelled as const;
+              },
+              Restart: () => {
+                restarting = true;
+                return PolicyEvent.HandedOff as const;
+              },
+              Complete: () => {
+                defaultLogger.app.appUpdate.pendingSwitchResult({
+                  traceId,
+                  requestSeq,
+                  result: 'builtin_already_active',
+                  durationMs,
+                  ...this.buildTaskLogFields(runningTask),
+                });
+                return PolicyEvent.Aligned as const;
+              },
+              Fail: async () => {
+                defaultLogger.app.appUpdate.pendingSwitchResult(
+                  {
+                    traceId,
+                    requestSeq,
+                    result: 'fail',
+                    durationMs,
+                    errorCode: updateError.code,
+                    errorStep: updateError.step,
+                    httpStatus: updateError.httpStatus,
+                    ...this.buildTaskLogFields(runningTask),
+                  },
+                  'error',
+                );
+                terminal = await this.markTaskFailed(
+                  runningTask,
+                  updateError,
+                  traceId,
+                  undefined,
+                  runningTask.type === EPendingInstallTaskType.jsBundleSwitch &&
+                    updateError.code === EUpdateErrorCode.installFailed,
+                );
+                const next = readTask();
+                return PolicyEvent[
+                  Machine.rules.TaskExit({
+                    same:
+                      !next ||
+                      (next.taskId === runningTask.taskId &&
+                        next.revision === runningTask.revision),
+                    retry:
+                      next?.status === EPendingInstallTaskStatus.pending &&
+                      !!next.nextRetryAt,
+                  })
+                ];
+              },
+            },
+          );
+        }
+      };
+      const runPending = async (
+        event:
+          | PolicyEvent.PendingValid
+          | PolicyEvent.Aligned
+          | PolicyEvent.BuildChanged
+          | PolicyEvent.NotDue,
+        apply: () =>
+          | ReturnType<typeof launch>
+          | Promise<PolicyEvent.AlreadyTried> = () => launch(processStartAt),
+      ) => {
+        await runFromSnapshot(PolicyState.Pending, PolicyEvent.Startup, {
+          onReadPending: async () => event,
+          onAcknowledge: async () => {
+            acknowledged = true;
+            if (
+              await this.clearPendingTaskWithLog({
+                traceId,
+                task,
+                clearReason: 'target_already_aligned',
+              })
+            )
+              await this.resetTargetControlState(getTargetKey(task));
+            return null;
           },
-          'warn',
-        );
-        defaultLogger.app.appUpdate.pendingTaskValidation(
-          {
+          onRetire: async () => {
+            await this.clearPendingTaskWithLog({
+              traceId,
+              task,
+              clearReason: 'scheduled_env_mismatch',
+              level: 'warn',
+            });
+            return null;
+          },
+          onLogBackoff: async () => {
+            defaultLogger.app.appUpdate.pendingTaskValidation({
+              traceId,
+              requestSeq,
+              isValid: true,
+              invalidReason: 'retry_backoff_not_elapsed',
+              ...this.buildTaskLogFields(task),
+            });
+            return null;
+          },
+          onApplyPending: apply,
+        });
+      };
+
+      const readStartup = async () => {
+        markStep('cleanupUpdateControlState:await:start');
+        const bootFailed = await this.cleanupUpdateControlState({
+          traceId,
+          requestSeq,
+          processStartedAt,
+        });
+        markStep('cleanupUpdateControlState:await:done');
+
+        markStep('getPendingInstallTask:await:start');
+        let rawTask = await getPendingInstallTask();
+        let legacy = false;
+        if (!rawTask && platformEnv.isDesktop) {
+          const appInfo = await updateStore.get();
+          await Machine.flow(
+            'LegacyQueue',
+            {
+              desktop: !!platformEnv.isDesktop,
+              store: !!platformEnv.isDesktopStore || !!appInfo.storeUrl,
+              manual: appInfo.updateStrategy === EUpdateStrategy.manual,
+              ready: appInfo.status === EAppUpdateStatus.ready,
+              shell: getUpdateFileType(appInfo) === EUpdateFileType.appShell,
+              validWindow:
+                typeof appInfo.readyAt === 'number' &&
+                Number.isFinite(appInfo.readyAt) &&
+                appInfo.readyAt > 0 &&
+                appInfo.readyAt <= Date.now() &&
+                appInfo.readyAt + PENDING_INSTALL_TASK_TTL_MS > Date.now(),
+            },
+            {
+              false: () => undefined,
+              true: async () => {
+                // Older clients could persist ready without a pending task. Restore
+                // it within the original ready window, without renewing its lifetime.
+                await this.syncPendingInstallTaskWithReleaseInfo({
+                  releaseInfo: {
+                    version: appInfo.latestVersion,
+                    jsBundleVersion: appInfo.jsBundleVersion,
+                    updateStrategy: appInfo.updateStrategy,
+                    downloadUrl: appInfo.downloadUrl,
+                  },
+                  appInfo,
+                  requestSeq: await this.nextRequestSeq(),
+                  traceId,
+                  stage: 'ready_to_install',
+                });
+                rawTask = await getPendingInstallTask();
+                legacy = !!rawTask;
+              },
+            },
+          );
+        }
+        markStep('getPendingInstallTask:await:done', {
+          hasTask: !!rawTask,
+          taskStatus:
+            rawTask && typeof rawTask === 'object' && 'status' in rawTask
+              ? ((rawTask as { status?: unknown }).status ?? null)
+              : null,
+        });
+        if (!rawTask) {
+          defaultLogger.app.appUpdate.pendingTaskValidation({
             traceId,
             requestSeq,
             isValid: false,
-            invalidReason: 'invalid_task_payload',
-            ...this.buildTaskLogFields(rawTask as Partial<IPendingInstallTask>),
-          },
-          'warn',
-        );
-        await this.clearPendingTaskWithLog({
+            invalidReason: 'no_task',
+            ...this.buildTaskLogFields(null),
+          });
+          return bootFailed
+            ? (PolicyEvent.BootFailed as const)
+            : (PolicyEvent.NoTask as const);
+        }
+        started = true;
+        processedTaskSnapshot = rawTask as Partial<IPendingInstallTask>;
+
+        if (!this.isValidPendingInstallTask(rawTask)) {
+          defaultLogger.app.appUpdate.pendingTaskUnknownTypeDropped(
+            {
+              traceId,
+              requestSeq,
+              taskType: (rawTask as { type?: string })?.type || 'unknown',
+            },
+            'warn',
+          );
+          defaultLogger.app.appUpdate.pendingTaskValidation(
+            {
+              traceId,
+              requestSeq,
+              isValid: false,
+              invalidReason: 'invalid_task_payload',
+              ...this.buildTaskLogFields(
+                rawTask as Partial<IPendingInstallTask>,
+              ),
+            },
+            'warn',
+          );
+          await this.clearPendingTaskWithLog({
+            traceId,
+            task: rawTask as IPendingInstallTask,
+            clearReason: 'invalid_task_payload',
+            level: 'warn',
+          });
+          return PolicyEvent.NoTask as const;
+        }
+
+        task = rawTask;
+        const now = Date.now();
+        defaultLogger.app.appUpdate.pendingTaskValidation({
           traceId,
-          task: rawTask as IPendingInstallTask,
-          clearReason: 'invalid_task_payload',
-          level: 'warn',
+          requestSeq,
+          isValid: true,
+          invalidReason: null,
+          ...this.buildTaskLogFields(task),
         });
-        return;
-      }
 
-      const task = rawTask;
-      const now = Date.now();
-      defaultLogger.app.appUpdate.pendingTaskValidation({
-        traceId,
-        requestSeq,
-        isValid: true,
-        invalidReason: null,
-        ...this.buildTaskLogFields(task),
-      });
-
-      return await this.processTaskClock(
-        task,
-        traceId,
-        async () => {
-          const targetKey = getTargetKey(task);
-
+        clock = await this.readTaskClock(task);
+        const pending = async () => {
           const currentAppVersion = platformEnv.version || '';
           const currentBundleVersion = String(platformEnv.bundleVersion || '');
           const [nativeAppVersion, nativeBuildNumber] = await Promise.all([
@@ -2586,253 +2984,117 @@ class ServicePendingInstallTask {
             ...this.buildTaskLogFields(task),
           });
 
-          const launch = async (startupProcessStartAt?: number) => {
-            const runningTask: IPendingInstallTask = {
-              ...task,
-              status: EPendingInstallTaskStatus.running,
-              runningStartedAt: Date.now(),
-              ...(startupProcessStartAt
-                ? { startupProcessStartAt }
-                : undefined),
-            };
-            if (!replacePendingTask(task, runningTask))
-              return PolicyEvent.Superseded as const;
-            const startedAt = Date.now();
-            defaultLogger.app.appUpdate.pendingSwitchStart({
-              traceId,
-              requestSeq,
-              fromStatus: task.status,
-              ...this.buildTaskLogFields(runningTask),
-            });
-
-            try {
-              const installStarted = await this.executePendingInstallTask(
-                runningTask,
-                (isBuiltinFallback) => {
-                  // A successful restart destroys this runtime before the await returns.
-                  defaultLogger.app.appUpdate.pendingSwitchResult({
-                    traceId,
-                    requestSeq,
-                    result: isBuiltinFallback
-                      ? 'builtin_fallback_restart_requested'
-                      : 'restart_requested',
-                    durationMs: Date.now() - startedAt,
-                    ...this.buildTaskLogFields(runningTask),
-                  });
-                },
-              );
-              const defer = () => {
-                const currentTask = readTask();
-                if (
-                  currentTask?.taskId !== runningTask.taskId ||
-                  currentTask.revision !== runningTask.revision ||
-                  currentTask.runningStartedAt !== runningTask.runningStartedAt
-                )
-                  return;
-                if (
-                  !replacePendingTask(
-                    currentTask,
-                    {
-                      ...runningTask,
-                      status: EPendingInstallTaskStatus.pending,
-                      runningStartedAt: undefined,
-                      lastError: undefined,
-                    },
-                    true,
-                  )
-                )
-                  return;
-                defaultLogger.app.appUpdate.pendingSwitchResult({
-                  traceId,
-                  requestSeq,
-                  result: 'cancelled',
-                  durationMs: Date.now() - startedAt,
-                  ...this.buildTaskLogFields(runningTask),
-                });
-              };
-              Machine.flow(
-                'HandoffResult',
-                { result: installStarted },
-                {
-                  Busy: defer,
-                  Defer: defer,
-                  Confirm: () => {
-                    restarting = true;
-                    if (
-                      runningTask.type ===
-                      EPendingInstallTaskType.jsBundleSwitch
-                    ) {
-                      return true;
-                    }
-                    // Both installers persist the intent before handing off. The old
-                    // revision may no longer own the task when the installer returns.
-                    const durationMs = Date.now() - startedAt;
-                    defaultLogger.app.appUpdate.pendingSwitchResult({
-                      traceId,
-                      requestSeq,
-                      result: 'success',
-                      durationMs,
-                      ...this.buildTaskLogFields(runningTask),
-                    });
-                    return true;
-                  },
-                },
-              );
-              return PolicyEvent[installStarted];
-            } catch (error) {
-              const durationMs = Date.now() - startedAt;
-              const message = error instanceof Error ? error.message : '';
-              const updateError = getUpdateError(error, 'install');
-              return await Machine.flow(
-                'HandoffError',
-                {
-                  cancelled: updateError.code === EUpdateErrorCode.cancelled,
-                  builtin: message === 'BUILTIN_ALREADY_ACTIVE',
-                  relaunched: message === 'BUILTIN_FALLBACK_RELAUNCH',
-                },
-                {
-                  Cancel: () => {
-                    cancelled = true;
-                    return PolicyEvent.Cancelled as const;
-                  },
-                  Restart: () => {
-                    restarting = true;
-                    return PolicyEvent.HandedOff as const;
-                  },
-                  Complete: () => {
-                    defaultLogger.app.appUpdate.pendingSwitchResult({
-                      traceId,
-                      requestSeq,
-                      result: 'builtin_already_active',
-                      durationMs,
-                      ...this.buildTaskLogFields(runningTask),
-                    });
-                    return PolicyEvent.Aligned as const;
-                  },
-                  Fail: async () => {
-                    defaultLogger.app.appUpdate.pendingSwitchResult(
-                      {
-                        traceId,
-                        requestSeq,
-                        result: 'fail',
-                        durationMs,
-                        errorCode: updateError.code,
-                        errorStep: updateError.step,
-                        httpStatus: updateError.httpStatus,
-                        ...this.buildTaskLogFields(runningTask),
-                      },
-                      'error',
-                    );
-                    terminal = await this.markTaskFailed(
-                      runningTask,
-                      updateError,
-                      traceId,
-                      undefined,
-                      runningTask.type ===
-                        EPendingInstallTaskType.jsBundleSwitch &&
-                        updateError.code === EUpdateErrorCode.installFailed,
-                    );
-                    const next = readTask();
-                    return PolicyEvent[
-                      Machine.rules.TaskExit({
-                        same:
-                          !next ||
-                          (next.taskId === runningTask.taskId &&
-                            next.revision === runningTask.revision),
-                        retry:
-                          next?.status === EPendingInstallTaskStatus.pending &&
-                          !!next.nextRetryAt,
-                      })
-                    ];
-                  },
-                },
-              );
-            }
+          const facts = {
+            aligned: targetMatch,
+            sameBuild: scheduledMatch,
+            retryDue: !task.nextRetryAt || task.nextRetryAt <= now,
           };
-          const admit = () =>
-            Machine.flow(
-              'ManualLaunch',
-              {
-                desktop: !!platformEnv.isDesktop,
-                shell: task.type === EPendingInstallTaskType.appInstall,
-                manual:
-                  'updateStrategy' in task.payload &&
-                  task.payload.updateStrategy === EUpdateStrategy.manual,
-              },
-              {
-                false: () => launch(),
-                true: async () => {
-                  const processStartAt = globalThis.desktopApi?.processStartAt;
-                  const appInfo = await updateStore.get();
-                  return Machine.flow(
-                    'ProcessAdmission',
-                    {
-                      valid:
-                        !!processStartAt &&
-                        Number.isFinite(processStartAt) &&
-                        processStartAt > 0,
-                      fresh:
-                        !!appInfo.readyAt &&
-                        !!processStartAt &&
-                        appInfo.readyAt >= processStartAt,
-                      attempted: task.startupProcessStartAt === processStartAt,
-                    },
-                    {
-                      false: () => PolicyEvent.AlreadyTried as const,
-                      true: () => launch(processStartAt),
-                    },
-                  );
+          const inspect = async () => {
+            if (
+              task.type === EPendingInstallTaskType.jsBundleSwitch &&
+              !task.restartOnly
+            ) {
+              try {
+                probe = {
+                  exists: await BundleUpdate.isBundleExists(
+                    task.payload.appVersion,
+                    task.payload.bundleVersion,
+                  ),
+                };
+                if (!probe.exists) return PolicyEvent.Missing as const;
+              } catch (error) {
+                // Charge failed probes through the normal task budget after claiming this revision.
+                probe = { error };
+              }
+            }
+            return legacy
+              ? (PolicyEvent.LegacyReady as const)
+              : (PolicyEvent.PendingValid as const);
+          };
+          return Machine.flow('PendingEvent', facts, {
+            Aligned: async () => PolicyEvent.Aligned as const,
+            BuildChanged: async () => PolicyEvent.BuildChanged as const,
+            NotDue: async () => PolicyEvent.NotDue as const,
+            PendingValid: async () =>
+              Machine.flow(
+                'ManualLaunch',
+                {
+                  desktop: !!platformEnv.isDesktop,
+                  shell: task.type === EPendingInstallTaskType.appInstall,
+                  manual:
+                    'updateStrategy' in task.payload &&
+                    task.payload.updateStrategy === EUpdateStrategy.manual,
                 },
-              },
-            );
-          await runFromSnapshot(PolicyState.Pending, PolicyEvent.Startup, {
-            onReadPending: async () =>
-              PolicyEvent[
-                Machine.rules.PendingEvent({
-                  aligned: targetMatch,
-                  sameBuild: scheduledMatch,
-                  retryDue: !task.nextRetryAt || task.nextRetryAt <= now,
-                })
-              ],
-            onAcknowledge: async () => {
-              acknowledged = true;
-              if (
-                await this.clearPendingTaskWithLog({
-                  traceId,
-                  task,
-                  clearReason: 'target_already_aligned',
-                })
-              )
-                await this.resetTargetControlState(targetKey);
-              return null;
-            },
-            onRetire: async () => {
-              await this.clearPendingTaskWithLog({
-                traceId,
-                task,
-                clearReason: 'scheduled_env_mismatch',
-                level: 'warn',
-              });
-              return null;
-            },
-            onLogBackoff: async () => {
-              defaultLogger.app.appUpdate.pendingTaskValidation({
-                traceId,
-                requestSeq,
-                isValid: true,
-                invalidReason: 'retry_backoff_not_elapsed',
-                ...this.buildTaskLogFields(task),
-              });
-              return null;
-            },
-            onApplyPending: async () => admit(),
+                {
+                  false: inspect,
+                  true: async () => {
+                    const start = globalThis.desktopApi?.processStartAt;
+                    const info = await updateStore.get();
+                    return Machine.flow(
+                      'ProcessAdmission',
+                      {
+                        valid: !!start && Number.isFinite(start) && start > 0,
+                        fresh:
+                          !!info.readyAt && !!start && info.readyAt >= start,
+                        attempted: task.startupProcessStartAt === start,
+                      },
+                      {
+                        false: async () => {
+                          return PolicyEvent.AlreadyTried as const;
+                        },
+                        true: () => {
+                          processStartAt = start;
+                          return inspect();
+                        },
+                      },
+                    );
+                  },
+                },
+              ),
           });
-          return restarting || undefined;
-        },
-        () => {
+        };
+        return Machine.flow(
+          'StartupClock',
+          { clock: Machine.rules.TaskClock(clock.clock) },
+          {
+            PendingValid: pending,
+            Aligned: async () => PolicyEvent.Aligned as const,
+            Expired: async () => PolicyEvent.Expired as const,
+            PreApplied: async () => PolicyEvent.PreApplied as const,
+            Running: async () => PolicyEvent.Running as const,
+            StaleRunning: async () => PolicyEvent.StaleRunning as const,
+          },
+        );
+      };
+      const settle = () =>
+        this.processTaskClock(task, traceId, clock, () => {
           acknowledged = true;
-        },
-      );
+        });
+      const apply = () => runPending(PolicyEvent.PendingValid);
+      await runPhase(PolicyState.Cold, PolicyEvent.Startup, readStartup, {
+        [PolicyEvent.NoTask]: () => undefined,
+        [PolicyEvent.BootFailed]: () => undefined,
+        [PolicyEvent.PreApplied]: settle,
+        [PolicyEvent.Aligned]: () =>
+          task.status === EPendingInstallTaskStatus.pending
+            ? runPending(PolicyEvent.Aligned)
+            : settle(),
+        [PolicyEvent.PendingValid]: apply,
+        [PolicyEvent.LegacyReady]: apply,
+        [PolicyEvent.AlreadyTried]: () =>
+          runPending(
+            PolicyEvent.PendingValid,
+            async () => PolicyEvent.AlreadyTried as const,
+          ),
+        [PolicyEvent.Running]: settle,
+        [PolicyEvent.StaleRunning]: settle,
+        [PolicyEvent.NotDue]: () => runPending(PolicyEvent.NotDue),
+        [PolicyEvent.Expired]: settle,
+        [PolicyEvent.BuildChanged]: () => runPending(PolicyEvent.BuildChanged),
+        // Claim this exact revision before Gate rechecks whether a rollback is allowed.
+        [PolicyEvent.Missing]: () => launch(processStartAt),
+      });
+      return restarting || undefined;
     } finally {
       await Machine.flow(
         'AfterTask',

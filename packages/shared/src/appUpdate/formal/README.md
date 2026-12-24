@@ -3,8 +3,9 @@
 [StartupPolicy.tla](StartupPolicy.tla) owns synchronous local presentation.
 The main runtime reads hydrated facts and uses only StartupPolicySync for
 entry selection. A pending, failed or absent BG call cannot block the native
-entry. Launch events run after mount. Desktop retains the opt-in splash
-experiment and its independent timeout.
+entry. Launch events sample the local atom after mount, including the delayed
+Web callback. Immediate dismissal is part of the synchronous splash policy.
+The separate safety timeout remains in the view.
 
 [UpdatePolicy.tla](UpdatePolicy.tla) owns the update workflow. The BG service
 owns the launch receipt, task reconciliation and persisted business state.
@@ -20,7 +21,11 @@ BG stores the symbolic command prefix and the pending method and step in
 one revisioned journal. No payloads, exceptions or closures cross this boundary.
 A live UI can return the same result after a BG restart. The host reconstructs
 the pure prefix and returns the committed reply to an exact retransmission.
-It never replays a native effect to reconstruct the prefix. Session IDs are
+If a return is lost before commit, the owner reserves its declared Resume
+probe at the same step. The caller checks evidence without repeating the
+effect. A late original return cannot replace that observation. After a
+committed return the client receives the saved reply without probing.
+Session IDs are
 unique. At most 128 open sessions and 32 completed receipts are retained,
 with a 24-hour expiry. A stale policy or unreadable journal requires a new
 command. A closed UI must reconcile stored evidence with the live target.
@@ -33,7 +38,18 @@ storage keys atomic or provide a cross-process lock.
 Edit the policy sources and regenerate artifacts together. The separate
 [UpdateModule](UpdateModule.tla) checks concurrent workers and durable state.
 
+The queue owner journals a pending write before changing the installation
+task. On BG startup or the next enqueue it compares the actual task identity,
+revision, status and expiry with that intent. A corrupt or incompatible hint
+cannot authorize installation. Cleanup failure leaves a read-only probe for
+the next launch and preserves the completed task write.
+
 ## Dispatch boundary
+
+Use `runPhase` for a command that hands off to another operation. The
+Machine requires a continuation for each result before executing the first
+action. The next command records its own trace. A phase does not establish
+that every subsequent effect executed.
 
 Use `Machine.flow(rule, facts, handlers)` to dispatch an effect. Bind every
 possible outcome, including failure and cancellation. Use `Machine.rules`
@@ -58,15 +74,21 @@ results still determine whether anything may be committed.
   a failed restart reuses its install promise and retries only the restart.
 - The startup worker owns activation while a handoff is awaiting verification.
   Refresh inspects shell and JS handoffs without launching other tasks.
-  The startup worker sends Pending.Startup after checking the task clock.
+  Cold.Startup classifies the task clock. A missing directory still requires
+  an ownership check. A file lost during verification enters package recovery
+  without triggering a rollback to the built-in bundle.
   An in-flight handoff goes through Confirm.Refresh on a release check.
   After unlock, the foreground reads the live
   activation again before reporting success or consuming a changelog marker.
 - The BG installer slot coordinates foreground and startup work. Running
   and applied tasks block manual handoff. The same pending target, a retired
   startup task and active control limits also fence automatic handoff.
-  The UI releases its token on failure or restart timeout. A lost UI lease
-  expires after two minutes. The UI restart listener is armed before replying
+  BG persists the lease. UI revalidates the token and target before native
+  handoff and releases the token on failure or restart timeout. A lost UI lease
+  expires after two minutes. A pending BG launch waits outside the mutex
+  until release or expiry and then rechecks the current lease and task.
+  Main never awaits this work to select the startup route.
+  The UI restart listener is armed before replying
   to BG. A late reply cannot release a newer installation.
 - The completion notice has a 30-second BG lease. Prepare the view, acquire
   the lease, then recheck the current version, lock and extension approval.
@@ -89,7 +111,7 @@ results still determine whether anything may be committed.
 
 ### Command coverage
 
-The policy script runs `verify --strict-commands` and the App integration
+The policy script runs `verify --strict-commands --strict-bindings` and the App integration
 tests. The tests drive the actual transfer bindings with simulated native
 and storage responses, including stale attempts, a rejected queue and an
 interrupted handoff. A published receipt must still match the current attempt
@@ -102,9 +124,9 @@ The script instruments an isolated test copy from the committed table. Only
 production entry suites feed the recorder. Synthetic handler suites run
 separately. The verifier checks each observed transition and its return
 against the independently exported TLA+ table. It rejects unseen commands,
-lost entries and newly uncovered results against [bindings.json](bindings.json).
-The report directory contains bindings.jsonl.coverage.json with the remaining
-gaps, including recovery probes. A recorded event uses real handler code with
+lost entries from [bindings.json](bindings.json) and any unobserved outcome,
+including recovery probes. The report directory contains
+`bindings.jsonl.coverage.json` with the observed and missing results. A recorded event uses real handler code with
 test doubles for external I/O. This does not establish device coverage.
 
 TLC checks each reachable

@@ -1,7 +1,7 @@
 ---------------------------- MODULE UpdatePolicy ----------------------------
 EXTENDS TLC, Naturals, Sequences
 Start == "Assess"
-InitialStates == {Start,"Launch","Recovery","Store","ForcedStore","Ready","AwaitUnlock","Confirm","OptIn","Offer","Forced","Pending"}
+InitialStates == {Start,"Cold","Gate","Restart","Missing","RetryDownload","CheckLater","Launch","Recovery","Store","ForcedStore","Ready","AwaitUnlock","Confirm","OptIn","Offer","Forced","Pending"}
 Wait(s) == <<s,"None">>
 Stop == Wait("Stopped")
 Select == <<"Artifact","ReadArtifact">>
@@ -51,7 +51,7 @@ Assessment == {
             HandedOff |-> Wait(s), Unconfirmed |-> Wait(s), NotStarted |-> Wait(s), Rejected |-> Stop]) :
          s \in {"Store","ForcedStore"}}
   \cup {Input(s, [Startup |-> <<s,"InspectStore">>]) : s \in {"Store","ForcedStore"}}
-  \cup {Row(s, {"InspectStore"}, [Active |-> Finish, Superseded |-> Stop,
+  \cup {Row(s, {"InspectStore"}, [Active |-> Wait("AwaitUnlock"), Superseded |-> Stop,
          HandedOff |-> Wait(s), NotStarted |-> Wait(s)]) : s \in {"Store","ForcedStore"}}
 
 \* Never overwrite a running handoff. A new target needs a fresh transaction.
@@ -71,7 +71,7 @@ Refresh == {Input(s, [Refresh |-> <<s,"ReadRevision">>]) : s \in Reviewable \ {"
   \cup {Row(s, {"ReadReentry"}, [Eligible |-> <<"Transfer","ReadTransfer">>,
            Ineligible |-> Wait(s), Superseded |-> Stop, ActionFailed |-> Stop]) : s \in Reentry}
   \cup {Row(s, {"ReadRevision"}, [
-     Stale |-> Wait(s), Unchanged |-> Wait(s), InProgress |-> Wait(s),
+     ActionFailed |-> Stop, Stale |-> Wait(s), Unchanged |-> Wait(s), InProgress |-> Wait(s),
      Replaced |-> <<"Stopped","Retire">>, Withdrawn |-> <<"Stopped","Retire">>,
      PolicyChanged |-> <<"Stopped","Retire">>, BootFailed |-> Isolate]) : s \in Reviewable \ {"Offer"}}
 
@@ -156,13 +156,14 @@ Retries == [RetryDownload |-> Select, RetryFetch |-> Fetch, RetryVerify |-> Veri
 RetryRules ==
   {Input(s, [RetryDue |-> <<s,"ReadBudget">>, Withdraw |-> Stop]) : s \in DOMAIN Retries}
   \cup {Row(s, {"ReadBudget"}, [Available |-> Retries[s], NotDue |-> Wait(s),
-         Exhausted |-> <<"Freezing","Freeze">>, Rejected |-> Stop, BootFailed |-> Isolate]) :
+         ActionFailed |-> Stop, Exhausted |-> <<"Freezing","Freeze">>, Rejected |-> Stop, BootFailed |-> Isolate]) :
          s \in DOMAIN Retries}
 
 \* AutoOff only suppresses download. Use the pinned mode after preparation.
 \* A fresh seamless download yields. Startup may find it already activated.
 Installation == {
-  Input("Launch", [Startup |-> <<"Launching","ReconcileLaunch">>]),
+  Input("Missing", [Startup |-> <<"Missing","ReadRollback">>]),
+  Input("Launch", [RestartError |-> Isolate, Startup |-> <<"Launching","ReconcileLaunch">>]),
   Row("Launching", {"ReconcileLaunch","InspectLaunch"}, [
     HandedOff |-> Wait("Confirm"), Deferred |-> Stop]),
   Row("Ready", {"ReadReadyMode"}, [
@@ -188,13 +189,13 @@ Installation == {
     PendingValid |-> Gate, LegacyReady |-> Gate, AlreadyTried |-> Wait("Deferred"),
     Running |-> Wait("Deferred"), StaleRunning |-> Wait("RetryTask"),
     NotDue |-> Wait("RetryTask"), Expired |-> Stop, BuildChanged |-> Stop,
-    Missing |-> <<"Missing","ReadRollback">>, NoTask |-> Stop]),
+    Missing |-> Gate, NoTask |-> Stop]),
   Row("Missing", {"ReadRollback"}, [
     OlderCustom |-> <<"Confirm","RestoreBuiltin">>, AlreadyBuiltin |-> <<"Stopped","ClearBuiltin">>,
     OtherTarget |-> Wait("Recovery")]),
   Row("Gate", {"CheckGate"}, [
     Expired |-> Stop, Allowed |-> <<"Confirm","RevalidateAndApply">>, Busy |-> Wait("Gate"),
-    Missing |-> <<"Missing","ReadRollback">>, Corrupt |-> Wait("Recovery"),
+    Missing |-> <<"Missing","ReadRollback">>, PackageMissing |-> Wait("Recovery"), Corrupt |-> Wait("Recovery"),
     Withdrawn |-> <<"Stopped","Retire">>, Rejected |-> Stop, BootFailed |-> Isolate]),
   Input("Gate", [Startup |-> StartupCheck, RetryDue |-> Gate, InstallNow |-> Gate]),
   Input("RetryTask", [Startup |-> StartupCheck, InstallNow |-> Gate]),
@@ -349,8 +350,10 @@ DeliveryWaits == {"Ready","Pending","Cold","Gate","Deferred","RetryTask","Restar
 LossIgnored == {"RetryDownload","Paused","Incomplete"}
 CommandBoundaries ==
   \* The caller must start an independent transaction. No redispatch here.
-  RejectCommands({"Launch"}, {"Accept","AutoEnabled","Cancel","Check","DispatchReady","InstallNow","PackageLost",
+  RejectCommands({"Missing"}, {"Accept","AutoEnabled","Cancel","Check","DispatchReady","InstallNow","PackageLost",
                    "Refresh","Renew","RestartError","RetryDue","Transfer","Transport","Unlocked","Withdraw"})
+  \cup RejectCommands({"Launch"}, {"Accept","AutoEnabled","Cancel","Check","DispatchReady","InstallNow","PackageLost",
+                   "Refresh","Renew","RetryDue","Transfer","Transport","Unlocked","Withdraw"})
   \cup SeparateCommand(Reviewed \ {Start,"Recovery"}, "Check", Start, "Check")
   \cup UNION {SeparateCommand(Reviewed \ {Start}, e, Start, e) : e \in {"Transfer","Transport","Renew"}}
   \cup SeparateCommand(TransferRetries, "Accept", Start, "Transfer")
@@ -383,7 +386,29 @@ ReleasePath(f) ==
   IN LET effect == IF f.mode = "Unknown" /\ source # "BundleOlder" THEN "None"
                    ELSE IF mode = "ReadPreference" THEN IF f.enabled THEN Decide("Preference","Enabled")[2] ELSE "ShowOptIn" ELSE mode
       IN IF effect = "RequestTransfer" THEN "ReadArtifact" ELSE effect
+TaskGateEvent(f) == IF f.conflict THEN "Withdrawn" ELSE IF f.expired THEN "Expired" ELSE IF f.quarantined THEN "BootFailed" ELSE IF f.missing THEN "Missing" ELSE "Allowed"
+RollbackChoice(f) == IF ~f.older THEN "OtherTarget" ELSE IF f.alreadyBuiltin THEN "AlreadyBuiltin" ELSE "OlderCustom"
 MachineRules == [
+  PostUpdateSurface |-> [f \in [standalone:BOOLEAN,panel:BOOLEAN,pushed:BOOLEAN] |->
+    IF f.standalone \/ (f.panel /\ f.pushed) THEN "Defer" ELSE IF f.panel THEN "ReadApproval" ELSE "Continue"],
+  MissingAdmission |-> [f \in [desktopShell:BOOLEAN] |-> IF f.desktopShell THEN "Admit" ELSE "Report"],
+  RequestProbe |-> [f \in [same:BOOLEAN,aborted:BOOLEAN,success:BOOLEAN,failed:BOOLEAN] |-> IF ~f.same THEN "Superseded" ELSE IF f.aborted THEN "Abort" ELSE IF f.failed THEN "Failure" ELSE IF f.success THEN "Succeeded" ELSE "ActionFailed"],
+  RetryPath |-> [f \in [timer:BOOLEAN,status:Wire] |-> IF f.timer /\ f.status="downloadPackageFailed" THEN "RetryDownload" ELSE "Recovery"],
+  RetryBudget |-> [f \in [boot:BOOLEAN,blocked:BOOLEAN,exhausted:BOOLEAN,retryable:BOOLEAN] |-> IF f.boot THEN "BootFailed" ELSE IF ~f.retryable THEN "Rejected" ELSE IF f.exhausted THEN "Exhausted" ELSE IF f.blocked THEN "NotDue" ELSE "Available"],
+  RefreshRevision |-> [f \in [boot:BOOLEAN,same:BOOLEAN,owner:BOOLEAN,active:BOOLEAN,withdrawn:BOOLEAN,changed:BOOLEAN] |-> IF f.boot THEN "BootFailed" ELSE IF ~f.owner THEN "Stale" ELSE IF f.withdrawn THEN "Withdrawn" ELSE IF ~f.same THEN "Replaced" ELSE IF f.changed THEN "PolicyChanged" ELSE IF f.active THEN "InProgress" ELSE "Unchanged"],
+  RenewalAccess |-> [f \in [event:{"Stale","Unchanged","InProgress","Replaced","Withdrawn","PolicyChanged","BootFailed","ActionFailed"}] |-> IF f.event="ActionFailed" THEN "Failed" ELSE IF f.event="Unchanged" THEN "Allow" ELSE "Retire"],
+  TaskGate |-> [f \in [expired:BOOLEAN,quarantined:BOOLEAN,conflict:BOOLEAN,missing:BOOLEAN] |-> TaskGateEvent(f)],
+  TaskProbeError |-> [f \in [code:Codes] |-> IF f.code = "PACKAGE_MISSING" THEN "PackageMissing" ELSE IF f.code \in InvalidBytes THEN "Corrupt" ELSE "Rejected"],
+  RollbackEvent |-> [f \in [older:BOOLEAN,alreadyBuiltin:BOOLEAN] |-> RollbackChoice(f)],
+  StartupClock |-> [f \in [clock:{"Expired","Failed","Wait","Running","Complete","Interrupted","Mismatch","Recover","Check"}] |->
+    CASE f.clock \in {"Expired","Failed"} -> "Expired" [] f.clock="Complete" -> "Aligned"
+      [] f.clock="Running" -> "Running" [] f.clock="Recover" -> "StaleRunning"
+      [] f.clock="Check" -> "PendingValid" [] OTHER -> "PreApplied"],
+  StoreProbe |-> [f \in [same:BOOLEAN,active:BOOLEAN,started:BOOLEAN] |->
+    IF ~f.same THEN "Superseded" ELSE IF f.active THEN "Active" ELSE IF f.started THEN "HandedOff" ELSE "NotStarted"],
+  DownloadProbe |-> [f \in [same:BOOLEAN,failed:BOOLEAN,receipt:BOOLEAN] |->
+    IF ~f.same THEN "Superseded" ELSE IF f.failed THEN "Failure" ELSE IF f.receipt THEN "Downloaded" ELSE "ActionFailed"],
+  QueueProbe |-> [f \in [same:BOOLEAN,valid:BOOLEAN] |-> IF f.same /\ f.valid THEN "Stored" ELSE "Rejected"],
   ForegroundHost |-> [f \in [web:BOOLEAN] |-> ~f.web],
   DesktopHost |-> [f \in [desktop:BOOLEAN,store:BOOLEAN] |-> f.desktop /\ ~f.store],
   DesktopCheck |-> [f \in [done:BOOLEAN,shell:BOOLEAN] |-> IF f.done \/ f.shell THEN "Skip" ELSE "ReadBuild"],
@@ -395,6 +420,8 @@ MachineRules == [
   Prepared |-> [f \in [result:{"Published","Rejected","Superseded"}] |->
     IF Decide("Prepare",f.result)[1] = "Ready" THEN "Publish" ELSE "Stop"],
   ReleaseOwner |-> [f \in [current:BOOLEAN] |-> IF f.current THEN "Commit" ELSE "Discard"],
+  LaunchSlot |-> [f \in [lease:BOOLEAN,pending:BOOLEAN] |->
+    IF ~f.lease THEN "Acquire" ELSE IF f.pending THEN "Wait" ELSE "Skip"],
   InstallerSlot |-> [f \in [ui:BOOLEAN,bg:BOOLEAN,busy:BOOLEAN] |->
     IF f.ui \/ f.bg \/ f.busy THEN "Wait" ELSE "Acquire"],
   InstallOwner |-> [f \in [same:BOOLEAN,ready:BOOLEAN,manual:BOOLEAN,manualPage:BOOLEAN] |->
@@ -521,10 +548,10 @@ MachineRules == [
         next == Decide("StartupCheck",event)[1]
     IN CASE next = "Completion" -> "complete" [] next = "Stopped" -> "discard" [] next = "Gate" -> "check" [] OTHER -> "wait"],
   MissingBundle |-> [f \in [older:BOOLEAN,alreadyBuiltin:BOOLEAN] |->
-    LET next == Decide("Missing",IF ~f.older THEN "OtherTarget" ELSE IF f.alreadyBuiltin THEN "AlreadyBuiltin" ELSE "OlderCustom")[1]
+    LET next == Decide("Missing",RollbackChoice(f))[1]
     IN CASE next = "Confirm" -> "restore" [] next = "Stopped" -> "clear" [] OTHER -> "recover"],
   CanHandOff |-> [f \in [expired:BOOLEAN,quarantined:BOOLEAN,conflict:BOOLEAN] |->
-    ~f.conflict /\ Decide("Gate",IF f.expired THEN "Expired" ELSE IF f.quarantined THEN "BootFailed" ELSE "Allowed")[2] = "RevalidateAndApply"],
+    Decide("Gate",TaskGateEvent([expired |-> f.expired, quarantined |-> f.quarantined, conflict |-> f.conflict, missing |-> FALSE]))[2] = "RevalidateAndApply"],
 
   Intent |-> [f \in [same:BOOLEAN,current:BOOLEAN,manual:BOOLEAN] |->
     IF ~f.same \/ ~f.current THEN "Discard" ELSE IF f.manual THEN "Accept" ELSE "AutoEnabled"],
@@ -855,6 +882,17 @@ MachineRules == [
 \* The CLI instantiates the policy. Make every check reachable from
 \* ValidDecision even when the model checker skips imported assumptions.
 PolicyChecks ==
+  /\ (\A f \in DOMAIN MachineRules.LaunchSlot :
+       /\ (MachineRules.LaunchSlot[f]="Wait" <=> f.lease /\ f.pending)
+       /\ (MachineRules.LaunchSlot[f]="Acquire" <=> ~f.lease))
+  /\ (\A f \in DOMAIN MachineRules.PostUpdateSurface : f.standalone => MachineRules.PostUpdateSurface[f] = "Defer")
+  /\ (\A f \in DOMAIN MachineRules.DownloadProbe : MachineRules.DownloadProbe[f] = "Superseded" <=> ~f.same)
+  /\ Decide("Gate","PackageMissing") = Wait("Recovery")
+  /\ Decide("StartupCheck","Missing") = Gate
+  /\ (\A f \in DOMAIN MachineRules.TaskGate : MachineRules.TaskGate[f] = "Allowed" <=> ~f.conflict /\ ~f.quarantined /\ ~f.expired /\ ~f.missing)
+  /\ (\A f \in DOMAIN MachineRules.StoreProbe : MachineRules.StoreProbe[f] = "Active" => f.active /\ f.same)
+  /\ (\A f \in DOMAIN MachineRules.DownloadProbe : MachineRules.DownloadProbe[f] = "Downloaded" => f.same /\ ~f.failed /\ f.receipt)
+  /\ (\A f \in DOMAIN MachineRules.QueueProbe : MachineRules.QueueProbe[f] = "Stored" <=> f.same /\ f.valid)
   /\ (\A f \in DOMAIN MachineRules.ForegroundOwner :
         f.owned /\ f.ready /\ ~f.installed => MachineRules.ForegroundOwner[f] = "Wait")
   /\ (\A f \in DOMAIN MachineRules.ForegroundOwner :
@@ -950,7 +988,7 @@ ValidDecision(s,e,r) ==
   /\ (r[1] = "Completed" /\ s # "Completed" => s = "Committing" /\ e = "Committed")
   /\ (r[2] = "ShowChangelog" => s = "Completion" /\ e \in {"Manual","Force"})
   /\ (r[2] = "NotifyDesktop" => s = "Completion" /\ e = "DesktopPackage")
-  /\ (r[2] = "Quarantine" => e = "BootFailed")
+  /\ (r[2] = "Quarantine" => e = "BootFailed" \/ (s = "Launch" /\ e = "RestartError"))
   /\ (e \in {"Rejected","ActionFailed","Exhausted","Superseded"} => r[1] = "Stopped" \/ r = <<"Freezing","Freeze">> \/ r = Fail \/ r = Wait(s))
   /\ (s \in {"Forced","ForcedStore"} /\ e = "Cancel" => r = Wait(s))
   /\ (s = "Cold" /\ e = "InstallNow" => r = Wait(s))

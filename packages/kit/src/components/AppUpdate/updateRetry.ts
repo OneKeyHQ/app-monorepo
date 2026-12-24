@@ -161,6 +161,8 @@ export interface IDownloadRetryBudgetResult {
 export interface IDownloadRetryOptions {
   // Read the current budget without mutating it (checked on entry).
   getBudget?: () => Promise<IDownloadRetryBudgetResult>;
+  // Revalidate the attempt after a lost bridge reply, without issuing another request.
+  isCurrent?: () => Promise<boolean>;
   // Increment the attempt counter; returns the post-increment state.
   recordAttempt?: () => Promise<IDownloadRetryBudgetResult>;
   // Clear the attempt budget on success.
@@ -208,6 +210,7 @@ export async function runDownloadWithRetry<T>(
     });
   }
   let value: { data: T } | undefined;
+  let requestError: IUpdateErrorDTO | undefined;
   let last: Error | undefined;
   let cause: unknown;
   let attempt = -1;
@@ -233,11 +236,23 @@ export async function runDownloadWithRetry<T>(
     return Result.Elapsed as const;
   }
 
+  const classify = (error: IUpdateErrorDTO) =>
+    Result[
+      Machine.rules.RetryLink({
+        cancelled: error.code === EUpdateErrorCode.cancelled,
+        enabled: !!options.refreshUrl,
+        expired: shouldRefreshUpdateUrl(error),
+        retryable: isRetryableUpdateError(error),
+      })
+    ];
+
   const { event } = await runCommandResult(
     Result.Transport,
     {
       async onRunRequest() {
         attempt += 1;
+        requestError = undefined;
+        value = undefined;
         throwIfAborted(signal, step);
         const current = await options.recordAttempt?.();
         function exhausted() {
@@ -264,16 +279,10 @@ export async function runDownloadWithRetry<T>(
                 const error = getUpdateError(e, step);
                 cause = e;
                 last = createUpdateError(error);
-                const cancelled = error.code === EUpdateErrorCode.cancelled;
-                if (!cancelled) throwIfAborted(signal, step);
-                return Result[
-                  Machine.rules.RetryLink({
-                    cancelled,
-                    enabled: !!options.refreshUrl,
-                    expired: shouldRefreshUpdateUrl(error),
-                    retryable: isRetryableUpdateError(error),
-                  })
-                ];
+                if (error.code !== EUpdateErrorCode.cancelled)
+                  throwIfAborted(signal, step);
+                requestError = error;
+                return classify(error);
               }
             },
           },
@@ -347,6 +356,44 @@ export async function runDownloadWithRetry<T>(
       ),
     },
     onError,
+    {
+      async onInspectRequest() {
+        let same: boolean;
+        try {
+          same = options.isCurrent ? await options.isCurrent() : true;
+        } catch (error) {
+          if (error instanceof Machine.Error) throw error;
+          return onError(error, 'onInspectRequest');
+        }
+        const error = requestError;
+        return Machine.flow(
+          'RequestProbe',
+          {
+            same,
+            aborted: !!signal?.aborted,
+            // A fulfilled void operation (signature verification) also has a receipt.
+            success: !!value,
+            failed: !!error,
+          },
+          {
+            Superseded: () => {
+              last = TRANSFER_SUPERSEDED;
+              return Result.Cancelled as const;
+            },
+            Abort: () => {
+              last = createUpdateError({
+                code: EUpdateErrorCode.timeout,
+                step,
+              });
+              return Result.ActionFailed as const;
+            },
+            Failure: () => (error ? classify(error) : Result.ActionFailed),
+            Succeeded: () => Result.Succeeded as const,
+            ActionFailed: () => Result.ActionFailed as const,
+          },
+        );
+      },
+    },
   );
   const exit = eventName(event);
   const fail = (): never => {

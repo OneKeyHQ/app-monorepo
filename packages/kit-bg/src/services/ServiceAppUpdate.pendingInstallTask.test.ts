@@ -48,7 +48,12 @@ jest.mock('../states/jotai/atoms/devSettings', () => ({
   },
 }));
 
+const queueJournal = new Map<string, string>();
 const appStorageMock = {
+  getItem: async (key: string) => queueJournal.get(key) ?? null,
+  setItem: async (key: string, value: string) => {
+    queueJournal.set(key, value);
+  },
   syncStorage: {
     getObject: jest.fn((key: string) =>
       key === 'onekey_failed_ota_bundle' ? failedOtaTarget : pendingTaskValue,
@@ -384,6 +389,58 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
     expect(appUpdateState.jsBundleVersion).toBe('2');
     expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
   });
+
+  test.each([
+    [false, true],
+    [true, true],
+    [false, false],
+    [true, false],
+  ])(
+    'interrupted queue commit rollback=%s matching=%s',
+    async (rollback, matching) => {
+      const env = require('@onekeyhq/shared/src/platformEnv').default;
+      env.bundleVersion = rollback ? '3' : '1';
+      setReadyState({
+        updateStrategy: rollback
+          ? EUpdateStrategy.manual
+          : EUpdateStrategy.seamless,
+      });
+      const { recoverUpdateQueue } = require('./appUpdateQueue');
+      const {
+        Event,
+      } = require('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions');
+      const store = appStorageMock.setItem;
+      let lost = false;
+      const fault = jest
+        .spyOn(appStorageMock, 'setItem')
+        .mockImplementation(async (key, value) => {
+          if (key === 'app-update:queue-intent:v1' && value === '' && !lost) {
+            lost = true;
+            return Promise.reject(new Error('lost queue commit'));
+          }
+          await store(key, value);
+        });
+      try {
+        await service.readyToInstall();
+      } finally {
+        fault.mockRestore();
+      }
+      expect(lost).toBe(true);
+      expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
+      expect(pendingTaskValue).toMatchObject({ status: 'pending' });
+      if (!matching)
+        pendingTaskValue = {
+          ...pendingTaskValue,
+          revision: pendingTaskValue.revision + 1,
+        };
+      const saved = pendingTaskValue;
+      expect(await recoverUpdateQueue()).toBe(
+        matching ? Event.Stored : Event.Rejected,
+      );
+      expect(pendingTaskValue).toBe(saved);
+      expect(await recoverUpdateQueue()).toBeUndefined();
+    },
+  );
 
   test('readyToInstall creates pending jsbundle task after download/verify completes', async () => {
     setReadyState();
