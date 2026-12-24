@@ -654,6 +654,7 @@ export function AccountSelectorWalletListSideBarV2({
       targetWalletId: moved.id,
       startWalletId: reordered[toIndex - 1]?.id,
       endWalletId: reordered[toIndex + 1]?.id,
+      parentWalletId: parent?.id,
       emitEvent: true,
     });
   };

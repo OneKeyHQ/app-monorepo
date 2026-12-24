@@ -360,6 +360,7 @@ describe('AccountSelectorWalletListSideBarV2 order', () => {
       targetWalletId: 'hw-1-c',
       startWalletId: 'hw-1-a',
       endWalletId: 'hw-1-b',
+      parentWalletId: 'hw-1',
       emitEvent: true,
     });
   });
@@ -377,6 +378,7 @@ describe('AccountSelectorWalletListSideBarV2 order', () => {
       targetWalletId: 'hw-1',
       startWalletId: 'hw-2',
       endWalletId: undefined,
+      parentWalletId: undefined,
       emitEvent: true,
     });
   });

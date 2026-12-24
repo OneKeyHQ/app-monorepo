@@ -6825,44 +6825,53 @@ class ServiceAccount extends ServiceBase {
     targetWalletId,
     startWalletId,
     endWalletId,
+    parentWalletId,
     emitEvent,
   }: {
     targetWalletId: string;
     startWalletId: string | undefined;
     endWalletId: string | undefined;
+    // Only for a hidden wallet that is listed under its hardware wallet.
+    parentWalletId?: string;
     emitEvent?: boolean;
   }) {
-    const targetWallet = await localDb.getWalletSafe({
-      walletId: targetWalletId,
-    });
-    // A hidden wallet is only sorted among those of its own hardware wallet.
-    const getGroup = (wallet: IDBWallet | undefined) =>
-      accountUtils.isHwHiddenWallet({ wallet })
-        ? [wallet?.type, wallet?.associatedDevice].join()
-        : '';
-    const checkIsSameGroup = (wallet: IDBWallet | undefined) => {
-      if (wallet && getGroup(wallet) !== getGroup(targetWallet)) {
+    if (parentWalletId) {
+      await localDb.updateHiddenWalletOrder({
+        parentWalletId,
+        walletId: targetWalletId,
+        startWalletId,
+      });
+      if (emitEvent) {
+        appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
+      }
+      return;
+    }
+
+    const checkIsNotHiddenWallet = (wallet: IDBWallet | undefined) => {
+      if (wallet && accountUtils.isHwHiddenWallet({ wallet })) {
         throw new OneKeyLocalError(
-          'insertWalletOrder ERROR: Not supported across HW hidden wallets',
+          'insertWalletOrder ERROR: Not supported for HW hidden wallet',
         );
       }
     };
 
+    const targetWallet = await localDb.getWalletSafe({
+      walletId: targetWalletId,
+    });
+    checkIsNotHiddenWallet(targetWallet);
+
     const startWallet = await localDb.getWalletSafe({
       walletId: startWalletId || '',
     });
-    checkIsSameGroup(startWallet);
+    checkIsNotHiddenWallet(startWallet);
 
     const endWallet = await localDb.getWalletSafe({
       walletId: endWalletId || '',
     });
-    checkIsSameGroup(endWallet);
+    checkIsNotHiddenWallet(endWallet);
 
-    // walletOrder of a hidden wallet also contains the order of its parent.
-    const getOwnOrder = (wallet: IDBWallet | undefined) =>
-      wallet?.walletOrderSaved ?? wallet?.walletNo;
-    const startOrder = getOwnOrder(startWallet) ?? 0;
-    const endOrder = getOwnOrder(endWallet) ?? startOrder + 1;
+    const startOrder = startWallet?.walletOrder ?? 0;
+    const endOrder = endWallet?.walletOrder ?? startOrder + 1;
     await localDb.updateWalletOrder({
       walletId: targetWalletId,
       walletOrder: (startOrder + endOrder) / 2,

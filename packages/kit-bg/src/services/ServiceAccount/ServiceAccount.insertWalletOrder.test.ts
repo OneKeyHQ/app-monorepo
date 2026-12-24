@@ -1,6 +1,14 @@
-import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
+import 'fake-indexeddb/auto';
+
+import appGlobals from '@onekeyhq/shared/src/appGlobals';
+
+import { LocalDbIndexed } from '../../dbs/local/indexed/LocalDbIndexed';
+import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
+import { EIndexedDBBucketNames } from '../../dbs/local/types';
 
 import ServiceAccount from './ServiceAccount';
+
+import type { IDBWallet } from '../../dbs/local/types';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundClass: () => (target: unknown) => target,
@@ -15,105 +23,187 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
       descriptor,
 }));
 
-const mockGetWalletSafe = jest.fn();
-const mockUpdateWalletOrder = jest.fn();
+let mockDb: LocalDbIndexed;
 jest.mock('../../dbs/local/localDb', () => ({
   __esModule: true,
-  default: {
-    getWalletSafe: (params: unknown): unknown => mockGetWalletSafe(params),
-    updateWalletOrder: (params: unknown): unknown =>
-      mockUpdateWalletOrder(params),
+  get default() {
+    return mockDb;
   },
 }));
 
-// The order the database returns: a hidden wallet carries that of its parent.
-const parentOrder = 2;
-const buildWallet = (
-  id: string,
-  walletNo: number,
-  { saved, state }: { saved?: number; state?: string } = {},
-) => {
-  const ownOrder = saved ?? walletNo;
+const bucket = EIndexedDBBucketNames.account;
+const walletStore = ELocalDBStoreNames.Wallet as const;
+
+// Ids as in the app: type, device and, for a hidden wallet, its passphrase.
+const buildWallet = (id: string, walletNo: number, isTemp = false) => {
+  const [type, associatedDevice, passphraseState] = id.split('-');
   return {
     id,
-    type: id.split('-')[0],
-    associatedDevice: id.split('-')[1],
-    passphraseState: state,
+    name: id,
+    type,
+    associatedDevice: type === 'hd' ? undefined : associatedDevice,
+    passphraseState,
     walletNo,
-    walletOrderSaved: saved,
-    walletOrder: state ? parentOrder + ownOrder / 1_000_000 : ownOrder,
+    isTemp,
+    backuped: true,
+    accounts: [],
+    nextIds: {},
   } as IDBWallet;
 };
-const wallets = [
-  buildWallet('hd-1', 1),
-  buildWallet('hw-one', parentOrder),
-  buildWallet('hw-one-a', 3, { state: 'a' }),
-  buildWallet('hw-one-b', 4, { state: 'b' }),
-  buildWallet('hw-one-c', 5, { state: 'c', saved: 3.5 }),
-  buildWallet('hw-two', 6, { saved: 1.5 }),
-  buildWallet('hw-two-d', 7, { state: 'd' }),
-  buildWallet('qr-one-e', 8, { state: 'e' }),
-];
+const addWallets = (records: IDBWallet[]) =>
+  mockDb.withTransaction(bucket, async (tx) => {
+    await mockDb.txAddRecords({ tx, name: walletStore, records });
+  });
+
+// What the wallet list shows: every wallet with its hidden wallets.
+const getList = async () => {
+  const { wallets } = await mockDb.getWallets({
+    nestedHiddenWallets: true,
+    ignoreEmptySingletonWalletAccounts: true,
+  });
+  return wallets.map(({ id, hiddenWallets = [] }) =>
+    [id, ...hiddenWallets.map((wallet) => wallet.id.split('-')[2])].join(' '),
+  );
+};
 
 describe('insertWalletOrder', () => {
   const service = Object.create(ServiceAccount.prototype) as ServiceAccount;
-  const insert = (target: string, start?: string, end?: string) =>
+  const insert = (
+    target: string,
+    start?: string,
+    end?: string,
+    parent?: string,
+  ) =>
     service.insertWalletOrder({
       targetWalletId: target,
       startWalletId: start,
       endWalletId: end,
+      parentWalletId: parent,
+    });
+  // Drops a hidden wallet of the first group between the wallets around it.
+  const drop = (target: string, start = '', end = '') =>
+    insert(
+      `hw-one-${target}`,
+      start && `hw-one-${start}`,
+      end && `hw-one-${end}`,
+      'hw-one',
+    );
+  const getGroup = async () => (await getList())[0];
+
+  beforeAll(() => {
+    jest.replaceProperty(appGlobals, '$backgroundApiProxy', {
+      serviceKeylessCloudSync: {
+        hydrateKeylessSyncCredentialFromStorageIfNeeded: async () => undefined,
+      },
+    } as unknown as typeof appGlobals.$backgroundApiProxy);
+    mockDb = new LocalDbIndexed();
+  });
+
+  beforeEach(async () => {
+    const { wallets } = await mockDb.getAllWallets();
+    await mockDb.withTransaction(bucket, (tx) =>
+      mockDb.txRemoveRecords({
+        tx,
+        name: walletStore,
+        ids: wallets
+          .map(({ id }) => id)
+          .filter((id) => /^h[dw]-|^qr-/.test(id)),
+      }),
+    );
+    await addWallets([
+      buildWallet('hw-one', 1),
+      buildWallet('hw-one-b', 2),
+      buildWallet('hw-one-c', 3),
+      buildWallet('hw-one-d', 4),
+    ]);
+  });
+
+  describe('with a parent', () => {
+    it.each([
+      ['first', 'd', undefined, 'b', 'd b c'],
+      ['between', 'b', 'c', 'd', 'c b d'],
+      ['last', 'b', 'd', undefined, 'c d b'],
+    ])('puts a hidden wallet %s', async (_, target, start, end, expected) => {
+      await addWallets([
+        buildWallet('hw-two', 5),
+        buildWallet('hw-two-e', 6),
+        buildWallet('hd-1', 7),
+      ]);
+      await drop(target, start, end);
+      expect(await getList()).toEqual([
+        `hw-one ${expected}`,
+        'hw-two e',
+        'hd-1',
+      ]);
     });
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockGetWalletSafe.mockImplementation(
-      async ({ walletId }: { walletId: string }) =>
-        wallets.find(({ id }) => id === walletId),
-    );
+    it('keeps every place, also after a new hidden wallet', async () => {
+      await drop('b', 'd');
+      await drop('c', 'b');
+      expect(await getGroup()).toBe('hw-one d b c');
+      // Its number is as high as that of a wallet moved to the end twice.
+      await addWallets([buildWallet('hw-one-a', 5)]);
+      expect(await getGroup()).toBe('hw-one d b c a');
+      await drop('d', 'c', 'a');
+      expect(await getGroup()).toBe('hw-one b c d a');
+      await drop('a', 'c', 'd');
+      expect(await getGroup()).toBe('hw-one b c a d');
+    });
+
+    it('keeps every place in the same gap', async () => {
+      for (let i = 0; i < 30; i += 1) {
+        await drop('d', 'b', 'c');
+        expect(await getGroup()).toBe('hw-one b d c');
+        await drop('c', 'b', 'd');
+        expect(await getGroup()).toBe('hw-one b c d');
+      }
+    });
+
+    it('gives a hidden wallet that is not shown a place of its own', async () => {
+      await addWallets([buildWallet('hw-one-a', 5, true)]);
+      await drop('d', undefined, 'b');
+      await drop('d', 'c');
+      expect(await getGroup()).toBe('hw-one b c d');
+      await mockDb.setWalletTempStatus({ walletId: 'hw-one-a', isTemp: false });
+      expect(await getGroup()).toBe('hw-one b c d a');
+      await drop('d', 'a');
+      expect(await getGroup()).toBe('hw-one b c a d');
+    });
   });
 
   it.each([
-    ['first', 'hw-one-b', undefined, 'hw-one-a', 1.5],
-    ['between', 'hw-one-b', 'hw-one-a', 'hw-one-c', 3.25],
-    ['last', 'hw-one-a', 'hw-one-b', undefined, 4.5],
+    ['first', 'hd-1', undefined, 'hw-one', 0.5],
+    ['between', 'hd-1', 'hw-one', 'hw-two', 3],
+    ['last', 'hw-one', 'hd-1', undefined, 6.5],
   ])(
-    'saves the place of a hidden wallet in its group: %s',
+    'saves the middle between the neighbours of any other wallet: %s',
     async (_, target, start, end, walletOrder) => {
+      await addWallets([buildWallet('hw-two', 5), buildWallet('hd-1', 6)]);
       await insert(target, start, end);
-      expect(mockUpdateWalletOrder).toHaveBeenCalledWith({
-        walletId: target,
+      expect(await mockDb.getWallet({ walletId: target })).toMatchObject({
         walletOrder,
       });
     },
   );
 
   it.each([
-    ['first', 'hd-1', undefined, 'hw-two', 0.75],
-    ['between', 'hd-1', 'hw-two', 'hw-one', 1.75],
-    ['last', 'hw-two', 'hw-one', undefined, 2.5],
-  ])(
-    'saves the place of any other wallet in the list: %s',
-    async (_, target, start, end, walletOrder) => {
-      await insert(target, start, end);
-      expect(mockUpdateWalletOrder).toHaveBeenCalledWith({
-        walletId: target,
-        walletOrder,
-      });
-    },
-  );
-
-  it.each([
-    ['another hardware wallet', 'hw-one-a', undefined, 'hw-two-d'],
-    ['the QR wallet of the same device', 'hw-one-a', 'qr-one-e', undefined],
-    ['its hardware wallet', 'hw-one-a', 'hw-one', 'hw-one-b'],
-    ['no group', 'hd-1', 'hw-one-a', undefined],
-  ])(
-    'refuses a place next to a wallet of %s',
-    async (_, target, start, end) => {
-      await expect(insert(target, start, end)).rejects.toThrow(
-        'insertWalletOrder ERROR',
-      );
-      expect(mockUpdateWalletOrder).not.toHaveBeenCalled();
-    },
-  );
+    ['a place in another group', 'hw-one-b', 'hw-two-e', 'hw-one'],
+    ['a place among QR wallets', 'hw-one-b', 'qr-one-f', 'hw-one'],
+    ['a place next to the parent', 'hw-one-b', 'hw-one', 'hw-one'],
+    ['a wallet of another group', 'hw-two-e', 'hw-one-b', 'hw-one'],
+    ['a hidden wallet without a parent', 'hw-one-b', 'hw-one-c', undefined],
+    ['a place next to a hidden wallet', 'hw-two', 'hw-one-b', undefined],
+  ])('refuses %s', async (_, target, start, parent) => {
+    await addWallets([
+      buildWallet('hw-two', 5),
+      buildWallet('hw-two-e', 6),
+      buildWallet('qr-one', 7),
+      buildWallet('qr-one-f', 8),
+    ]);
+    const list = await getList();
+    await expect(insert(target, start, undefined, parent)).rejects.toThrow(
+      'WalletOrder ERROR',
+    );
+    expect(await getList()).toEqual(list);
+  });
 });
