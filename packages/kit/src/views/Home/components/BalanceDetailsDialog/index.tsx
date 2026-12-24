@@ -1,4 +1,4 @@
-import { type ComponentProps, useCallback } from 'react';
+import { type ComponentProps, useCallback, useEffect } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { isUndefined } from 'lodash';
@@ -25,8 +25,15 @@ import { useHelpLink } from '@onekeyhq/kit/src/hooks/useHelpLink';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { formatPrivacyChainPoolKindLabel } from '@onekeyhq/kit/src/utils/privacyChainEndpointLabel';
 import { useInscriptionProtectionStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type {
+  ILocalWalletAccountBalance,
+  ILocalWalletAccountState,
+  ILocalWalletPoolDescriptor,
+} from '@onekeyhq/kit-bg/src/vaults/localWallet/types';
 import type { IAccountDeriveInfoItems } from '@onekeyhq/kit-bg/src/vaults/types';
 import { IMPL_ZCASH } from '@onekeyhq/shared/src/engine/engineConsts';
+import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -50,6 +57,69 @@ const detailsBlockStyles: ComponentProps<typeof Stack> = {
   py: '$2',
   px: '$3',
 };
+
+function getZcashPoolAmounts({
+  pools,
+  balance,
+  state,
+  total,
+}: {
+  pools: ILocalWalletPoolDescriptor[];
+  balance?: ILocalWalletAccountBalance | null;
+  state?: ILocalWalletAccountState;
+  total?: string;
+}): { public?: string; private?: string; privacyOff?: boolean } {
+  const readAmount = (kind: ILocalWalletPoolDescriptor['kind']) => {
+    const key = pools.find((pool) => pool.kind === kind)?.key;
+    return balance?.pools.find((pool) => pool.key === key)?.totalParsed;
+  };
+  const publicAmount = readAmount('public');
+  const privateAmount = readAmount('private');
+  const canReadState =
+    state &&
+    !state.pendingOperation &&
+    !state.privacyDisabled &&
+    !state.identityMismatch;
+  const overviewTotal = new BigNumber(total ?? '');
+  const hasTotal = overviewTotal.isFinite() && overviewTotal.gte(0);
+  if (canReadState && !state.enabled && !state.paused) {
+    // The public-only overview is fresher than the transparent cache. A
+    // private read here means the two snapshots straddle a state change.
+    return {
+      privacyOff: true,
+      public:
+        hasTotal && balance && !balance.totalParsed && !privateAmount
+          ? total
+          : undefined,
+    };
+  }
+
+  if (
+    !hasTotal ||
+    (balance?.totalParsed && !overviewTotal.eq(balance.totalParsed))
+  ) {
+    return {};
+  }
+  const pub = new BigNumber(publicAmount ?? '');
+  const priv = new BigNumber(privateAmount ?? '');
+  const hasPublic = pub.isFinite() && pub.gte(0);
+  // A partial scan can already have funds, but cannot confirm a zero.
+  const hasPrivate =
+    priv.isFinite() &&
+    (priv.gt(0) || (priv.isZero() && !!balance?.totalParsed));
+  // The combined pool total is absent during a partial scan. Check the
+  // individual reads too, without inferring an unknown side by subtraction.
+  if (hasPublic && hasPrivate && !pub.plus(priv).eq(overviewTotal)) {
+    return {};
+  }
+  return {
+    public: hasPublic && pub.lte(overviewTotal) ? publicAmount : undefined,
+    private:
+      canReadState && hasPrivate && priv.lte(overviewTotal)
+        ? privateAmount
+        : undefined,
+  };
+}
 
 function BalanceDetailsContent({
   accountId,
@@ -295,6 +365,21 @@ function BalanceDetailsContent({
     },
   );
 
+  useEffect(() => {
+    if (!zcashPools?.length || !accountId) return;
+    const onLanded = (payload: { networkId: string; accountId: string }) => {
+      if (payload.networkId !== networkId || payload.accountId !== accountId) {
+        return;
+      }
+      void refreshLocalWallet();
+      void refreshDetails();
+    };
+    appEventBus.on(EAppEventBusNames.LocalWalletBalanceLanded, onLanded);
+    return () => {
+      appEventBus.off(EAppEventBusNames.LocalWalletBalanceLanded, onLanded);
+    };
+  }, [accountId, networkId, zcashPools, refreshLocalWallet, refreshDetails]);
+
   const whatIsFrozenBalanceUrl = useHelpLink({
     path: 'articles/11461179',
   });
@@ -328,6 +413,13 @@ function BalanceDetailsContent({
         return null;
       }
     }
+    // A cached hold breakdown can also predate the account overview.
+    const reasonsExceedHold =
+      isZcash &&
+      overview?.frozenBalanceParsed &&
+      localWalletFrozen
+        ?.reduce((sum, part) => sum.plus(part.amountParsed), new BigNumber(0))
+        .gt(overview.frozenBalanceParsed);
     return (
       <YStack {...(detailsBlockStyles as IYStackProps)}>
         <XStack justifyContent="space-between" alignItems="center">
@@ -371,7 +463,7 @@ function BalanceDetailsContent({
             </SizableText>
           )}
         </XStack>
-        {isLocalWallet && accountId ? (
+        {isLocalWallet && accountId && !reasonsExceedHold ? (
           <YStack mt="$3">
             <LocalWalletFrozenLines
               networkId={networkId}
@@ -495,36 +587,30 @@ function BalanceDetailsContent({
     refreshLocalWallet,
   ]);
 
-  // The overview and the pool read can straddle a transaction.
-  const { balance, state } = localWallet ?? {};
-  const totalsDisagree =
-    zcashPools &&
-    balance?.totalParsed &&
-    (!overview?.totalBalanceParsed ||
-      overview.totalBalanceParsed === '-' ||
-      !new BigNumber(balance.totalParsed).eq(overview.totalBalanceParsed));
+  const amounts = zcashPools
+    ? getZcashPoolAmounts({
+        pools: zcashPools,
+        ...localWallet,
+        total: overview?.totalBalanceParsed,
+      })
+    : undefined;
   const zcashRows = zcashPools?.map(({ key, kind }) => {
-    const amount = balance?.pools.find((pool) => pool.key === key)?.totalParsed;
+    const amount = amounts?.[kind];
     const label = formatPrivacyChainPoolKindLabel({ intl, kind });
-    const unavailable = { key, label, value: '—' };
-    if (kind === 'private') {
-      if (!state || state.pendingOperation || state.privacyDisabled) {
-        return unavailable;
-      }
-      if (!state.enabled && !state.paused) {
-        return {
-          key,
-          label,
-          value: intl.formatMessage({
-            id: ETranslations.privacy_balance_privacy_off__title,
-          }),
-        };
-      }
-      // A partial scan can report zero before the private balance is known.
-      if (!balance?.totalParsed) return unavailable;
+    if (kind === 'private' && amounts?.privacyOff) {
+      return {
+        key,
+        label,
+        value: intl.formatMessage({
+          id: ETranslations.privacy_balance_privacy_off__title,
+        }),
+      };
     }
-    if (!amount || totalsDisagree) return unavailable;
-    return { key, label, value: `${amount} ${network?.symbol ?? ''}` };
+    return {
+      key,
+      label,
+      value: amount ? `${amount} ${network?.symbol ?? ''}` : '—',
+    };
   });
 
   return (

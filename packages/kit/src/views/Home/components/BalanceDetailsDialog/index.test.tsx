@@ -4,9 +4,11 @@ import type { ReactNode } from 'react';
 
 import { showBalanceDetailsDialog } from '.';
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { RawIntlProvider, createIntl } from 'react-intl';
 
+import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import en from '@onekeyhq/shared/src/locale/json/en_US.json';
 import zh from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 
@@ -102,7 +104,7 @@ function openDialog(networkId = 'zec--0', locale = 'en-US') {
   const intl = createIntl({ locale, messages: locale === 'zh-CN' ? zh : en });
   showBalanceDetailsDialog({ networkId, accountId: 'account-1', intl });
   const { renderContent } = mockShow.mock.calls[0][0];
-  render(
+  return render(
     <RawIntlProvider value={intl}>
       <div role="dialog">{renderContent}</div>
     </RawIntlProvider>,
@@ -225,6 +227,119 @@ describe('ZEC balance details', () => {
     expect(screen.queryByText('Privacy off')).toBeNull();
   });
 
+  it.each([true, false])(
+    'keeps a known private amount before the scan completes (paused: %s)',
+    async (paused) => {
+      mockReadState.mockResolvedValue({ enabled: !paused, paused });
+      mockReadBalance.mockResolvedValue({ pools: balance.pools });
+      openDialog();
+      await screen.findByText('0.03684283 ZEC');
+      expect(screen.getByText('Private').parentElement?.textContent).toBe(
+        'Private0.1 ZEC',
+      );
+    },
+  );
+
+  it.each(['0.2', '0.05'])(
+    'uses the public-only overview when privacy is off and the cached public amount is %s',
+    async (cached) => {
+      mockReadState.mockResolvedValue({ enabled: false, paused: false });
+      mockReadBalance.mockResolvedValue({
+        pools: [{ ...publicPool, totalParsed: cached }, { key: 'ironwood' }],
+      });
+      mockFetchDetails.mockResolvedValue({
+        balanceParsed: '0.09',
+        totalBalanceParsed: '0.1',
+        frozenBalanceParsed: '0.01',
+      });
+      openDialog();
+      await screen.findByText('Privacy off');
+      expect(screen.getByText('Public').parentElement?.textContent).toBe(
+        'Public0.1 ZEC',
+      );
+      expect(screen.queryByText(`${cached} ZEC`)).toBeNull();
+    },
+  );
+
+  it('keeps the overview hold without showing cached reasons exceeding it', async () => {
+    mockReadState.mockResolvedValue({ enabled: false, paused: false });
+    mockReadBalance.mockResolvedValue({
+      pools: [{ ...publicPool, totalParsed: '0.2' }, { key: 'ironwood' }],
+      frozen: [{ reason: 'confirming', amountParsed: '0.05' }],
+    });
+    mockFetchDetails.mockResolvedValue({
+      balanceParsed: '0.09',
+      totalBalanceParsed: '0.1',
+      frozenBalanceParsed: '0.01',
+    });
+    openDialog();
+    await screen.findByText('Privacy off');
+    expect(screen.getByText('0.01 ZEC')).toBeTruthy();
+    expect(screen.queryByText('Confirming 0.05 ZEC')).toBeNull();
+  });
+
+  it('never treats a mixed balance as public when privacy has just turned off', async () => {
+    mockReadState.mockResolvedValue({ enabled: false, paused: false });
+    openDialog();
+    await screen.findByText('Privacy off');
+    expect(screen.getByText('Public').parentElement?.textContent).toBe(
+      'Public—',
+    );
+    expect(screen.queryByText('0.1 ZEC')).toBeNull();
+  });
+
+  it('withholds conflicting pool amounts even without a combined scan total', async () => {
+    mockReadBalance.mockResolvedValue({
+      pools: [{ ...publicPool, totalParsed: '0.05' }, privatePool],
+    });
+    openDialog();
+    expect(await screen.findAllByText('—')).toHaveLength(2);
+    expect(screen.getAllByText('0.13684283 ZEC')).toHaveLength(2);
+  });
+
+  it('never shows a cached public amount larger than Total with an unknown private balance', async () => {
+    mockReadBalance.mockResolvedValue({
+      pools: [{ ...publicPool, totalParsed: '0.2' }, { key: 'ironwood' }],
+    });
+    openDialog();
+    expect(await screen.findAllByText('—')).toHaveLength(2);
+    expect(screen.queryByText('0.2 ZEC')).toBeNull();
+  });
+
+  it('refreshes both reads only for a late balance from this account and network while open', async () => {
+    const landed = (networkId = 'zec--0', accountId = 'account-1') => {
+      appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, {
+        networkId,
+        accountId,
+      });
+    };
+    mockReadBalance.mockResolvedValueOnce({ pools: [publicPool] });
+    mockFetchDetails.mockResolvedValueOnce({
+      ...overview,
+      totalBalanceParsed: publicPool.totalParsed,
+      balanceParsed: publicPool.totalParsed,
+    });
+    const { unmount } = openDialog();
+    await screen.findByText('—');
+    act(() => {
+      landed('zec--0', 'account-2');
+      landed('xmr--0');
+    });
+    expect(mockReadBalance).toHaveBeenCalledTimes(1);
+    expect(mockFetchDetails).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      landed();
+    });
+    expect(mockReadBalance).toHaveBeenCalledTimes(2);
+    expect(mockFetchDetails).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByText('0.13684283 ZEC')).toHaveLength(2);
+    expect(screen.getByText('0.1 ZEC')).toBeTruthy();
+    unmount();
+    landed();
+    expect(mockReadBalance).toHaveBeenCalledTimes(2);
+    expect(mockFetchDetails).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the public row when the account state cannot be read', async () => {
     mockReadState.mockRejectedValue(new Error('state unavailable'));
     openDialog();
@@ -233,6 +348,19 @@ describe('ZEC balance details', () => {
       'Private—',
     );
     expect(screen.queryByText('0.1 ZEC')).toBeNull();
+  });
+
+  it.each([
+    { pendingOperation: 'disable' },
+    { privacyDisabled: true },
+    { identityMismatch: true },
+  ])('does not reveal a private amount for %o', async (guard) => {
+    mockReadState.mockResolvedValue({ enabled: true, paused: false, ...guard });
+    openDialog();
+    await screen.findByText('0.03684283 ZEC');
+    expect(screen.getByText('Private').parentElement?.textContent).toBe(
+      'Private—',
+    );
   });
 
   it('does not mix pool values with an inconsistent overview', async () => {
