@@ -22,6 +22,7 @@ import {
   isLoanPlanStopped,
   isSameReserve,
   listLoanSelectNetworks,
+  loanOperationKey,
   parseLoanFigure,
   pickLoanBarPrices,
   pickLoanBorrowPick,
@@ -165,6 +166,41 @@ describe('Aave native reserve wrapped funding', () => {
     ).toMatchObject([
       { key: directoryRouteKey, collateral: { reserveAddress: address } },
     ]);
+    // Switching the borrow side to an asset class keeps the directory WETH collateral route
+    expect(
+      buildLoanRoutesForPicks({
+        ...picks,
+        borrow: { kind: 'class', assetClass: 'stable' },
+        stableSymbols: new Set(['USDC']),
+        directoryRouteKey,
+      }),
+    ).toMatchObject([
+      { collateral: { reserveAddress: address, symbol: 'WETH' } },
+    ]);
+    // WETH and ETH routes on the same Aave gateway market share the canonical supply operation key
+    const [wethRoute] = buildLoanRoutesForPicks({
+      ...picks,
+      directoryRouteKey,
+    });
+    expect(
+      loanOperationKey(
+        {
+          route: wethRoute,
+          networkAccountId: 'account',
+          accountAddress: '0xowner',
+        },
+        'supply',
+      ),
+    ).toBe(
+      loanOperationKey(
+        {
+          route: nativeRoute,
+          networkAccountId: 'account',
+          accountAddress: '0xowner',
+        },
+        'supply',
+      ),
+    );
   });
 
   const payToken = {
@@ -188,6 +224,103 @@ describe('Aave native reserve wrapped funding', () => {
         markets: [source],
       }),
     ).toEqual(expect.objectContaining({ address, reserveAddress: address }));
+  });
+
+  it('binds the exact market native gateway reserve to a WETH directory route paid with native ETH', () => {
+    const wethRoute: ILoanRoute = {
+      ...nativeRoute,
+      collateral: {
+        ...nativeRoute.collateral,
+        address,
+        reserveAddress: address,
+        symbol: 'WETH',
+      },
+    };
+    const nativePayToken = {
+      ...payToken,
+      key: 'eth',
+      token: {
+        ...token('ETH', ''),
+        $key: 'eth',
+        isNative: true,
+      },
+    };
+    const wrapped = getLoanWrappedFundingToken({
+      route: wethRoute,
+      payToken: nativePayToken,
+      accountId: 'account',
+      markets: [source],
+    });
+    expect(wrapped).toEqual(
+      expect.objectContaining({
+        symbol: 'ETH',
+        address: '',
+        reserveAddress: '',
+        decimals: 18,
+      }),
+    );
+    expect(
+      getLoanPayPathForToken({
+        route: wethRoute,
+        payToken: nativePayToken,
+        wrappedFundingToken: wrapped,
+      }),
+    ).toBe('direct');
+    // Picker native token carrying a sentinel contractAddress still resolves via isNative
+    expect(
+      getLoanWrappedFundingToken({
+        route: wethRoute,
+        payToken: {
+          ...nativePayToken,
+          token: {
+            ...nativePayToken.token,
+            address: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+          },
+        },
+        accountId: 'account',
+        markets: [source],
+      }),
+    ).toEqual(expect.objectContaining({ address: '', reserveAddress: '' }));
+    // Non-Aave markets (e.g. Morpho) and missing native gateway reserves do not substitute native ETH
+    expect(
+      getLoanWrappedFundingToken({
+        route: {
+          ...wethRoute,
+          market: { ...wethRoute.market, provider: 'morpho' },
+        },
+        payToken: nativePayToken,
+        accountId: 'account',
+        markets: [
+          {
+            ...source,
+            market: { ...source.market, provider: 'morpho' },
+          },
+        ],
+      }),
+    ).toBeUndefined();
+    expect(
+      getLoanWrappedFundingToken({
+        route: wethRoute,
+        payToken: nativePayToken,
+        accountId: 'account',
+        markets: [market('Core', '0xcore', [weth], [borrowAsset('USDC')])],
+      }),
+    ).toBeUndefined();
+    expect(
+      getLoanWrappedFundingToken({
+        route: {
+          ...wethRoute,
+          collateral: {
+            ...wethRoute.collateral,
+            address: '0xother',
+            reserveAddress: '0xother',
+          },
+        },
+        payToken: nativePayToken,
+        accountId: 'account',
+        markets: [source],
+      }),
+    ).toBeUndefined();
   });
 
   it('rejects wrong account, network, contract and missing market reserve', () => {

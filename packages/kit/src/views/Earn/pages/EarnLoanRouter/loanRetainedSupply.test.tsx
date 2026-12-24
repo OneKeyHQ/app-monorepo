@@ -117,8 +117,12 @@ const mockPayWith = {
   swap: mockSwap,
   canSwap: true,
   payMax: '100',
+  nativeReserveGas: undefined as number | undefined,
+  isNativeReserveReady: true,
   isPayBalanceCurrent: jest.fn(() => true),
   estimatedSupply: '10',
+  hasNoRoute: false,
+  noRouteReason: undefined as string | undefined,
   hasFundedSwap: false,
   canReconcileFunding: false,
   isRecheckingFunding: false,
@@ -180,6 +184,11 @@ type IMockWays = {
 const mockWaysRun = jest.fn(async () => {});
 let mockWays: IMockWays = { visible: false, active: false, run: mockWaysRun };
 const mockWaysParams = jest.fn();
+const mockFeeShortfallParams = jest.fn();
+const mockGetBorrowEstimateFee = jest.fn(
+  async (_params: unknown) => undefined as unknown,
+);
+let mockRunPromiseResult = false;
 let mockFeeShort = false;
 const mockRoute = {
   key: 'route',
@@ -364,7 +373,11 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
-    serviceStaking: { getEarnFunding: (key: string) => mockGetFunding(key) },
+    serviceStaking: {
+      getEarnFunding: (key: string) => mockGetFunding(key),
+      getBorrowEstimateFee: (params: unknown) =>
+        mockGetBorrowEstimateFee(params),
+    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
@@ -411,7 +424,14 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
   }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
-  usePromiseResult: () => ({ result: undefined }),
+  usePromiseResult: (
+    fn: () => Promise<unknown>,
+    _deps?: unknown,
+    options?: { debounced?: number },
+  ) => {
+    if (mockRunPromiseResult && options?.debounced === 350) void fn();
+    return { result: undefined };
+  },
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/earn', () => ({
   useEarnAtom: () => [{ availableAssetsByType: {} }],
@@ -486,12 +506,15 @@ jest.mock('../../components/EarnWaysRow', () => {
       mockWaysParams(params);
       return mockWays;
     },
-    useEarnFeeShortfall: () => ({
-      isFeeShort: mockFeeShort,
-      need: undefined,
-      feeShortfall: undefined,
-      refresh: jest.fn(),
-    }),
+    useEarnFeeShortfall: (params: unknown) => {
+      mockFeeShortfallParams(params);
+      return {
+        isFeeShort: mockFeeShort,
+        need: undefined,
+        feeShortfall: undefined,
+        refresh: jest.fn(),
+      };
+    },
     useEarnFeeShortReason: () => (mockFeeShort ? 'Not enough ETH' : undefined),
     EarnWaysRow: ({
       ways,
@@ -678,7 +701,10 @@ jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
   useEarnDesktopHomeCopy: () => ({
     payWith: 'Pay with',
     switchAccount: 'Switch account',
-    loanNotLent: (symbol: string) => `Cannot borrow ${symbol}`,
+    loanNotLent: (symbol: string, eMode?: string) =>
+      eMode
+        ? `Cannot borrow ${symbol} in ${eMode} E-Mode`
+        : `Cannot borrow ${symbol}`,
     supplyAndBorrow: 'Supply and Borrow',
     swapSupplyAndBorrow: 'Swap Supply Borrow',
     bridgeSupplyAndBorrow: 'Bridge Supply Borrow',
@@ -1066,9 +1092,17 @@ beforeEach(() => {
   mockWays = { visible: false, active: false, run: mockWaysRun };
   mockWaysRun.mockClear();
   mockWaysParams.mockClear();
+  mockFeeShortfallParams.mockClear();
+  mockGetBorrowEstimateFee.mockReset().mockResolvedValue(undefined);
+  mockRunPromiseResult = false;
   mockFeeShort = false;
   mockPayWith.isSwapping = false;
   mockPayWith.isBridging = false;
+  mockPayWith.estimatedSupply = '10';
+  mockPayWith.hasNoRoute = false;
+  mockPayWith.noRouteReason = undefined;
+  mockPayWith.nativeReserveGas = undefined;
+  mockPayWith.isNativeReserveReady = true;
   mockPayWith.payToken = {
     amount: '100',
     token: { symbol: 'DAI', decimals: 18 },
@@ -2532,7 +2566,11 @@ it('explains a restricted loan at the borrow input while a supply alone remains 
   mockRun.fundedSupplyAmount = undefined;
   mockDesktopDesign = true;
   mockPayWith.isSwapping = true;
-  mockFacts.canBorrowHere = false;
+  mockFacts = {
+    ...mockFacts,
+    canBorrowHere: false,
+    eModeLabel: 'ETH correlated',
+  } as typeof mockFacts;
   const { getLoanRouteMetrics } =
     jest.requireActual<typeof import('./loanRouter.utils')>(
       './loanRouter.utils',
@@ -2547,23 +2585,98 @@ it('explains a restricted loan at the borrow input while a supply alone remains 
       target: { value: '0.00007571' },
     });
     expect(submit.disabled).toBe(false);
-    expect(screen.queryByText('Cannot borrow USDC')).toBeNull();
-    fireEvent.change(borrow, { target: { value: '1' } });
-    expect(submit.disabled).toBe(true);
-    expect(screen.getByText('Cannot borrow USDC')).toBeTruthy();
+    expect(
+      screen.getByText('Cannot borrow USDC in ETH correlated E-Mode'),
+    ).toBeTruthy();
     fireEvent.click(screen.getByTestId('earn-loan-switch-borrow-asset'));
     await waitFor(() => expect(mockPushModal).toHaveBeenCalledTimes(1));
     expect(mockPushModal.mock.calls[0]?.[1].params).toMatchObject({
       purpose: 'loanBorrow',
     });
+    fireEvent.change(borrow, { target: { value: '1' } });
+    expect(submit.disabled).toBe(true);
+    expect(
+      screen.getByText('Cannot borrow USDC in ETH correlated E-Mode'),
+    ).toBeTruthy();
     expect(mockSwap).not.toHaveBeenCalled();
     expect(mockStart).not.toHaveBeenCalled();
     fireEvent.change(borrow, { target: { value: '' } });
-    expect(screen.queryByText('Cannot borrow USDC')).toBeNull();
+    expect(
+      screen.getByText('Cannot borrow USDC in ETH correlated E-Mode'),
+    ).toBeTruthy();
     expect(submit.disabled).toBe(false);
+
+    // Narrow non-phone-sheet viewports also surface the inline borrow reason
+    mockDesktopDesign = false;
+    mockLoansPhase = false;
+    render(<EarnLoanRouter />);
+    expect(
+      screen.getAllByText('Cannot borrow USDC in ETH correlated E-Mode').length,
+    ).toBeGreaterThan(1);
   } finally {
     mockMetrics.mockImplementation(defaultMetrics);
   }
+});
+
+it('shows an explicit reason under Pay with when a swap-funded loan has no route', () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockPayWith.isSwapping = true;
+  mockPayWith.estimatedSupply = undefined as unknown as string;
+  mockPayWith.hasNoRoute = true;
+  render(<EarnLoanRouter />);
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '0.1' },
+  });
+  expect(screen.getByTestId('earn-loan-swap-no-route').textContent).toBe(
+    'swap_page.alert.no_provider_supports_trade',
+  );
+  expect(screen.getByTestId<HTMLButtonElement>('submit').disabled).toBe(true);
+});
+
+it('reserves native gas principal and estimates gateway fee when paying native ETH into a WETH route', async () => {
+  mockRunPromiseResult = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockPayWith.payToken = {
+    amount: '1',
+    token: { symbol: 'ETH', decimals: 18 },
+  };
+  mockPayWith.nativeReserveGas = 0.002;
+  mockPayWith.isNativeReserveReady = true;
+  mockPayWith.wrappedFundingToken = {
+    ...mockRoute.collateral,
+    address: '',
+    reserveAddress: '',
+    symbol: 'ETH',
+    name: 'Ether',
+  };
+  mockFacts = {
+    ...mockFacts,
+    wrappedWalletBalance: { address: '', amount: '1' },
+  };
+  render(<EarnLoanRouter />);
+  const collateral = screen.getByTestId(
+    'earn-loan-collateral-input',
+  ) as HTMLInputElement;
+  fireEvent.click(screen.getByTestId('earn-loan-collateral-input-max'));
+  expect(collateral.value).toBe('0.996');
+  fireEvent.change(collateral, {
+    target: { value: '0.4' },
+  });
+  expect(mockFeeShortfallParams).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      enabled: true,
+      reservedNativeAmount: '0.4',
+    }),
+  );
+  await waitFor(() =>
+    expect(mockGetBorrowEstimateFee).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reserveAddress: '',
+        action: 'supply',
+        amount: '0.4',
+      }),
+    ),
+  );
 });
 
 it('opens a reserve page with nothing typed here carried to it (LEND-CR-1)', () => {

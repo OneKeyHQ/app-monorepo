@@ -1861,4 +1861,79 @@ describe('a retained WETH to ETH conversion (PR-191-212)', () => {
     expect(view.result.current.wrappedFundingToken?.address).toBe(wethAddress);
     expect(view.result.current.path).toBe('direct');
   });
+
+  it('supplies native ETH directly for an Aave WETH directory route while no conversion is on record', async () => {
+    const wethRoute: ILoanRoute = {
+      ...ethRoute,
+      collateral: {
+        ...ethRoute.collateral,
+        address: wethAddress,
+        reserveAddress: wethAddress,
+        symbol: 'WETH',
+        name: 'Wrapped Ether',
+      },
+    };
+    const nativeEth: IEarnRouterPayToken = {
+      ...weth,
+      key: 'eth-holding',
+      token: {
+        ...weth.token,
+        $key: 'eth-holding',
+        address: '',
+        symbol: 'ETH',
+        name: 'Ether',
+        isNative: true,
+      },
+    };
+    mockHeldTokens = [nativeEth];
+    const wethGatewayMarkets = [
+      {
+        market: wethMarkets[0]?.market,
+        reserves: {
+          supply: {
+            assets: [
+              {
+                reserveAddress: '',
+                canBeCollateral: true,
+                token: {
+                  symbol: 'ETH',
+                  address: '',
+                  decimals: 18,
+                  name: 'Ether',
+                  logoURI: '',
+                },
+              },
+              ...(wethMarkets[0]?.reserves?.supply?.assets ?? []),
+            ],
+          },
+        },
+      },
+    ] as unknown as IEarnDesktopMarketReserves[];
+    const view = renderHook(() =>
+      useLoanPayWith({
+        route: wethRoute,
+        loanAccount: receiverAccount,
+        networkAccountId: 'receiver-a',
+        typedAmount: '0.00124965',
+        isLocked: false,
+        markets: wethGatewayMarkets,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.fundingKey).not.toBe(''));
+    expect(view.result.current.payToken?.key).toBe(nativeEth.key);
+    expect(view.result.current.wrappedFundingToken).toEqual(
+      expect.objectContaining({
+        symbol: 'ETH',
+        address: '',
+        reserveAddress: '',
+      }),
+    );
+    expect(view.result.current.path).toBe('direct');
+    expect(view.result.current.isSwapping).toBe(false);
+
+    record = { status: 'funded', txId: '0xswap', receivedAmount: '0.00124965' };
+    view.rerender();
+    expect(view.result.current.wrappedFundingToken).toBeUndefined();
+    expect(view.result.current.path).toBe('swap');
+  });
 });

@@ -502,7 +502,9 @@ export function useLoanPayWith({
   );
   // What the pay token's network's coin keeps back for fees, as the Swap
   // page's Max does
-  const isNativePay = Boolean(payToken?.token.isNative);
+  const isNativePay = Boolean(
+    payToken ? payToken.token.isNative : collateral && !collateral.address,
+  );
   const { result: nativeConfig } = usePromiseResult(async () => {
     if (!isNativePay || !payNetworkId) return undefined;
     const config = await backgroundApiProxy.serviceSwap
@@ -510,18 +512,22 @@ export function useLoanPayWith({
       .catch(() => undefined);
     return { networkId: payNetworkId, config };
   }, [isNativePay, payNetworkId]);
+  const isNativeReserveReady = Boolean(
+    !isNativePay ||
+    (nativeConfig?.networkId === payNetworkId && nativeConfig.config),
+  );
+  const nativeReserveGas =
+    nativeConfig?.networkId === payNetworkId
+      ? nativeConfig.config?.reserveGas
+      : undefined;
   let payMax: string | undefined;
   if (payToken && isNativePay && new BigNumber(payToken.amount).isZero()) {
     payMax = '0';
-  } else if (
-    payToken &&
-    (!isNativePay ||
-      (nativeConfig?.networkId === payNetworkId && nativeConfig.config))
-  ) {
+  } else if (payToken && isNativeReserveReady) {
     payMax = getEarnSwapPayMax({
       balance: payToken.amount,
       isNative: payToken.token.isNative,
-      reserveGas: nativeConfig?.config?.reserveGas,
+      reserveGas: nativeReserveGas,
       decimals: Math.min(payToken.token.decimals, 8),
     });
   }
@@ -1661,6 +1667,8 @@ export function useLoanPayWith({
     // not offered, as in the deposit modal
     isSwapFundingUnavailable: isSwapping && !canVerifySwapOutput,
     payMax,
+    nativeReserveGas,
+    isNativeReserveReady,
     // Picked in the picker, against the default
     isPicked: Boolean(picked),
     pickedKey,
@@ -1674,6 +1682,7 @@ export function useLoanPayWith({
     isPayerSelectionPending,
     isPaymentSelectionCurrent,
     hasNoRoute,
+    noRouteReason: hasNoRoute ? quoteState.reason : undefined,
     hasFundedSwap: areFactsCurrent && retainedFunding?.status === 'funded',
     fundedReceipt:
       areFactsCurrent && retainedFunding?.status === 'funded'

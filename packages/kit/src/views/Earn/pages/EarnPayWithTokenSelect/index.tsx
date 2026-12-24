@@ -690,33 +690,48 @@ function EarnPayWithTokenSelectPage() {
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const withVerifiedBalance = useCallback(
     (token: IEarnPayWithToken): IEarnPayWithToken => {
+      const isVerifiedNative = !verifiedBalance?.address;
       if (
         !verifiedBalance ||
         (token.payWithAccountId &&
           token.payWithAccountId !== depositAccountId) ||
-        token.isNative ||
         token.networkId !== depositNetworkId ||
-        normalizeEarnPayTokenAddress({
-          networkId: token.networkId,
-          address: token.contractAddress,
-        }) !==
-          normalizeEarnPayTokenAddress({
-            networkId: token.networkId,
-            address: verifiedBalance.address,
-          })
+        (isVerifiedNative
+          ? !token.isNative
+          : Boolean(token.isNative) ||
+            normalizeEarnPayTokenAddress({
+              networkId: token.networkId,
+              address: token.contractAddress,
+            }) !==
+              normalizeEarnPayTokenAddress({
+                networkId: token.networkId,
+                address: verifiedBalance.address,
+              }))
       ) {
         return token;
       }
       const price = new BigNumber(token.price ?? '');
+      const usdFiatValue = price.isFinite()
+        ? price.times(verifiedBalance.amount).toFixed()
+        : undefined;
+      const targetCurrency = token.currency;
       return {
         ...token,
         balanceParsed: verifiedBalance.amount,
-        fiatValue: price.isFinite()
-          ? price.times(verifiedBalance.amount).toFixed()
-          : undefined,
+        fiatValue:
+          usdFiatValue !== undefined &&
+          targetCurrency &&
+          targetCurrency !== USD_CURRENCY_ID
+            ? convertFiat({
+                value: usdFiatValue,
+                sourceCurrency: USD_CURRENCY_ID,
+                targetCurrency,
+                currencyMap,
+              })
+            : usdFiatValue,
       };
     },
-    [depositAccountId, depositNetworkId, verifiedBalance],
+    [currencyMap, depositAccountId, depositNetworkId, verifiedBalance],
   );
   const heldSwapTokens = useMemo(() => {
     if (!isCapturedOwnerCurrent || !acrossNetworks || !heldTokens?.length) {
@@ -1270,14 +1285,16 @@ function EarnPayWithTokenSelectPage() {
               getSwapTokenSelectorTokenKey(picked),
           )
         : undefined;
-      const token = withPayWithAccount(
-        payer
-          ? {
-              ...picked,
-              payWithAccountId: payer.payWithAccountId,
-              payerLabel: payer.payerLabel,
-            }
-          : picked,
+      const token = withVerifiedBalance(
+        withPayWithAccount(
+          payer
+            ? {
+                ...picked,
+                payWithAccountId: payer.payWithAccountId,
+                payerLabel: payer.payerLabel,
+              }
+            : picked,
+        ),
       );
       if (
         externalOwner &&
@@ -1373,6 +1390,7 @@ function EarnPayWithTokenSelectPage() {
       heldSwapTokens,
       pendingSearch,
       withPayWithAccount,
+      withVerifiedBalance,
       checkRiskToken,
       externalOwner,
       intl,
