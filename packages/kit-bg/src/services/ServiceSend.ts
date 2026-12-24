@@ -1309,6 +1309,13 @@ class ServiceSend extends ServiceBase {
     this.gasAccountSubmitAborters.get(submitId)?.abort();
   }
 
+  // Aborted once the confirm page of a running submit was left, whoever pays.
+  private getSubmitSignal(submitId?: string) {
+    return submitId
+      ? this.gasAccountSubmitAborters.get(submitId)?.signal
+      : undefined;
+  }
+
   // Runs one submit under its abort controller. It is registered before
   // anything is awaited and dropped when the submit settles, so a cancel sent
   // while the request is still being prepared or signed stops it before its
@@ -2232,6 +2239,14 @@ class ServiceSend extends ServiceBase {
             return submit();
           },
         );
+      }
+      const { perpsDepositInfo } = params.unsignedTx;
+      if (perpsDepositInfo) {
+        return await this.backgroundApi.serviceSwap.withPerpDeposit({
+          deposit: perpsDepositInfo,
+          pageSignal: this.getSubmitSignal(params.gasAccountSubmitId),
+          submit,
+        });
       }
       return await submit();
     } catch (error) {
@@ -3661,6 +3676,15 @@ class ServiceSend extends ServiceBase {
             accountId,
           });
         }
+        if (isSent && unsignedTx.perpsDepositInfo) {
+          // Does nothing for a deposit this call has sent. One that an earlier
+          // call sent without learning so is only known from here on.
+          await this.backgroundApi.serviceSwap.followPerpDeposit({
+            deposit: unsignedTx.perpsDepositInfo,
+            txId: signedTx.txid,
+            pageSignal: this.getSubmitSignal(gasAccountSubmitId),
+          });
+        }
         const hasDeFiActionInfo = Boolean(
           (unsignedTx.payload as { defiActionInfo?: unknown } | undefined)
             ?.defiActionInfo,
@@ -4231,6 +4255,7 @@ class ServiceSend extends ServiceBase {
       wrappedInfo,
       swapInfo,
       stakingInfo,
+      perpsDepositInfo,
       specifiedFeeRate,
       prevNonce,
       feeInfo,
@@ -4275,6 +4300,9 @@ class ServiceSend extends ServiceBase {
     }
     if (stakingInfo) {
       newUnsignedTx.stakingInfo = stakingInfo;
+    }
+    if (perpsDepositInfo) {
+      newUnsignedTx.perpsDepositInfo = perpsDepositInfo;
     }
 
     if (approveInfo) {

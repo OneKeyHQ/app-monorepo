@@ -90,6 +90,7 @@ import type { IBackgroundApi } from '../apis/IBackgroundApi';
 import type { EDBAccountType } from '../dbs/local/consts';
 import type { IDBAccount, IDBWalletId } from '../dbs/local/types';
 import type { HardwareAllNetworkGetAddressResponse } from '../services/ServiceHardware/HardwareAllNetworkGetAddressResponse';
+import type { IPerpsDepositOrderAtom } from '../states/jotai/atoms';
 import type { AllNetworkAddressParams, IDeviceType } from '@onekeyfe/hd-core';
 import type { HDNodeType } from '@onekeyfe/hd-transport';
 import type { ChainForFingerprint } from '@onekeyfe/hwk-adapter-core';
@@ -864,6 +865,17 @@ export type ISendConfirmationPreparation = {
   };
 };
 
+// Goes with the transaction of a Perps deposit, so that the background can
+// follow the deposit without the form that started it.
+export type IPerpsDepositInfo = Omit<
+  IPerpsDepositOrderAtom,
+  'fromTxId' | 'toTxId' | 'status' | 'time' | 'keepForHistoryConfirmation'
+> & {
+  // The Perps account that gets the money, whatever network it comes from.
+  receiverAddress: string;
+  fromAmount: string;
+};
+
 export interface IBuildUnsignedTxParams {
   unsignedTx?: IUnsignedTxPro;
   encodedTx?: IEncodedTx;
@@ -872,6 +884,7 @@ export interface IBuildUnsignedTxParams {
   wrappedInfo?: IWrappedInfo;
   swapInfo?: ISwapTxInfo;
   stakingInfo?: IStakingInfo;
+  perpsDepositInfo?: IPerpsDepositInfo;
   specifiedFeeRate?: string;
   prevNonce?: number;
   prefetchedOnChainNonce?: {

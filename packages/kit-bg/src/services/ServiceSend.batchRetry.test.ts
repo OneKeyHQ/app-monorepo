@@ -2767,3 +2767,138 @@ describe('ServiceSend.getEarlierBroadcastAttempt', () => {
     await expect(ask(service, unsignedTx)).rejects.toThrow('rpc unreachable');
   });
 });
+
+// The form of a deposit can be closed before the deposit is sent, so the
+// background keeps the account locked, the order and the message.
+describe('ServiceSend sending of a Perps deposit', () => {
+  type ISendDeposit = Parameters<
+    ServiceSend['backgroundApi']['serviceSwap']['withPerpDeposit']
+  >[0];
+  const perpsDepositInfo = {
+    receiverAddress: '0xperps',
+    fromAmount: '100',
+  } as IUnsignedTxPro['perpsDepositInfo'];
+  const buildDepositTx = () => ({ ...buildUnsignedTx('u0'), perpsDepositInfo });
+
+  function makeDepositService() {
+    const fixture = makeService();
+    const serviceSwap = {
+      withPerpDeposit: jest.fn(async ({ submit }: ISendDeposit) => submit()),
+      followPerpDeposit: jest.fn().mockResolvedValue(undefined),
+    };
+    Object.assign(fixture.backgroundApi, { serviceSwap });
+    return { ...fixture, serviceSwap };
+  }
+
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('hands a deposit without a confirm page to serviceSwap', async () => {
+    const { service, serviceSwap } = makeDepositService();
+    await expect(
+      service.signAndSendTransaction({
+        accountId,
+        networkId,
+        unsignedTx: buildDepositTx(),
+        signOnly: false,
+      }),
+    ).resolves.toMatchObject({ txid: signatureOf('u0') });
+    expect(serviceSwap.withPerpDeposit).toHaveBeenCalledTimes(1);
+    expect(serviceSwap.withPerpDeposit).toHaveBeenCalledWith({
+      deposit: perpsDepositInfo,
+      pageSignal: undefined,
+      submit: expect.any(Function),
+    });
+  });
+
+  // Holds without the notes too: what is signed and sent is not theirs to change.
+  it('signs and sends a deposit once, as it was built', async () => {
+    const { service, vault } = makeDepositService();
+    const unsignedTx = { ...buildDepositTx(), nonce: 7 };
+    await service.signAndSendTransaction({
+      accountId,
+      networkId,
+      unsignedTx: cloneDeep(unsignedTx),
+      signOnly: false,
+    });
+    expect(vault.signTransaction).toHaveBeenCalledTimes(1);
+    expect(vault.signTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        unsignedTx: expect.objectContaining(unsignedTx),
+      }),
+    );
+    expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
+    expect(vault.broadcastTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        signedTx: expect.objectContaining({ rawTx: 'raw-u0' }),
+      }),
+    );
+  });
+
+  it('tells serviceSwap when the confirm page of a deposit is left', async () => {
+    const { service, serviceSwap } = makeDepositService();
+    const pageLeft: (boolean | undefined)[] = [];
+    serviceSwap.withPerpDeposit.mockImplementationOnce(
+      async ({ pageSignal, submit }: ISendDeposit) => {
+        pageLeft.push(pageSignal?.aborted);
+        await service.abortGasAccountSubmit('submit-1');
+        pageLeft.push(pageSignal?.aborted);
+        return submit();
+      },
+    );
+    await service.batchSignAndSendTransaction({
+      accountId,
+      networkId,
+      unsignedTxs: [buildDepositTx()],
+      signOnly: false,
+      transferPayload: undefined,
+      gasAccountSubmitId: 'submit-1',
+    });
+    expect(pageLeft).toEqual([false, true]);
+  });
+
+  it('follows a deposit that an earlier call has sent', async () => {
+    const { service, serviceSwap, vault } = makeDepositService();
+    failBroadcastOnce(vault, 'timeout of 10000ms exceeded');
+    await expect(batchSend(service, [buildDepositTx()])).rejects.toThrow(
+      'timeout',
+    );
+    expect(serviceSwap.followPerpDeposit).not.toHaveBeenCalled();
+
+    answerStatusByTxid(vault, [signatureOf('u0')]);
+    await batchSend(service, [buildDepositTx()]);
+    expect(serviceSwap.withPerpDeposit).toHaveBeenCalledTimes(1);
+    expect(serviceSwap.followPerpDeposit.mock.calls).toEqual([
+      [
+        {
+          deposit: perpsDepositInfo,
+          txId: signatureOf('u0'),
+          pageSignal: undefined,
+        },
+      ],
+    ]);
+  });
+
+  it('leaves every other transaction, and one that is only signed, alone', async () => {
+    const { service, serviceSwap } = makeDepositService();
+    await batchSend(service, [buildUnsignedTx('u1')]);
+    await batchSend(service, [buildDepositTx()], { signOnly: true });
+    expect(serviceSwap.withPerpDeposit).not.toHaveBeenCalled();
+    expect(serviceSwap.followPerpDeposit).not.toHaveBeenCalled();
+  });
+
+  it('keeps what belongs to the deposit on the prepared transaction', async () => {
+    const { service } = makeService(createBroadcastRecordsStore(), {
+      buildUnsignedTx: jest.fn(async () => ({ encodedTx: 'encoded' })),
+    });
+    await expect(
+      service.prepareSendConfirmUnsignedTx({
+        accountId,
+        networkId,
+        encodedTx: 'encoded',
+        perpsDepositInfo,
+      }),
+    ).resolves.toMatchObject({ perpsDepositInfo });
+  });
+});

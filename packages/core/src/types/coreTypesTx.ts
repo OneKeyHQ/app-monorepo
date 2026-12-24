@@ -1,5 +1,6 @@
 import type {
   IApproveInfo,
+  IPerpsDepositInfo,
   ITransferInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
 import type { IFeeInfoUnit, IFeesInfoUnit } from '@onekeyhq/shared/types/fee';
@@ -128,6 +129,7 @@ export type IUnsignedTxPro = IUnsignedTx & {
   swapInfo?: ISwapTxInfo | undefined;
   approveInfo?: IApproveInfo | undefined;
   stakingInfo?: IStakingInfo;
+  perpsDepositInfo?: IPerpsDepositInfo;
   txSize?: number;
   transfersInfo?: ITransferInfo[];
   rawTxUnsigned?: string;

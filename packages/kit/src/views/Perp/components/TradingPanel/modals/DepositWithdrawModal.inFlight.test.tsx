@@ -1,0 +1,653 @@
+/** @jest-environment jsdom */
+/* eslint-disable import/first */
+// Closes the deposit form while a deposit is on its way and opens it again. The
+// form and the hooks that build and send the deposit are the real ones; the
+// background, the navigation and the look of the page are stand-ins.
+import type { ReactElement, ReactNode } from 'react';
+
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+
+import type {
+  IPerpsDepositSending,
+  IPerpsDepositToken,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  OneKeyLocalError,
+  PasswordPromptDialogCancel,
+  UserCancelFromOutside,
+} from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
+  HYPERLIQUID_DEPOSIT_ADDRESS,
+  USDC_TOKEN_INFO,
+} from '@onekeyhq/shared/types/hyperliquid/perp.constants';
+
+type ITx = { uuid: string; encodedTx: object; perpsDepositInfo?: object };
+
+const PROCESSING = ETranslations.perp_unifold_deposit_processing__title;
+const ACCOUNT_1 = {
+  accountId: "hd-1--m/44'/60'/0'/0/0",
+  indexedAccountId: 'hd-1--0',
+  accountAddress: '0xaaaa000000000000000000000000000000000001',
+};
+const ACCOUNT_2 = {
+  accountId: "hd-1--m/44'/60'/0'/0/1",
+  indexedAccountId: 'hd-1--1',
+  accountAddress: '0xbbbb000000000000000000000000000000000002',
+};
+const ARB_USDC: IPerpsDepositToken = {
+  networkId: 'evm--42161',
+  contractAddress: USDC_TOKEN_INFO.address,
+  symbol: 'USDC',
+  name: 'USD Coin',
+  decimals: 6,
+  networkLogoURI: '',
+  balanceParsed: '1000',
+  price: '1',
+  fiatValue: '1000',
+};
+const ETH: IPerpsDepositToken = {
+  networkId: 'evm--1',
+  contractAddress: '',
+  symbol: 'ETH',
+  name: 'Ethereum',
+  decimals: 18,
+  networkLogoURI: '',
+  isNative: true,
+  balanceParsed: '10',
+  price: '2000',
+  fiatValue: '20000',
+};
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
+function mockStore<T>(initial: T) {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  const set = (next: T | ((prev: T) => T)) => {
+    value = next instanceof Function ? next(value) : next;
+    listeners.forEach((listener) => listener());
+  };
+  return {
+    get: () => value,
+    set,
+    use: () => {
+      const { useSyncExternalStore } =
+        jest.requireActual<typeof import('react')>('react');
+      const current = useSyncExternalStore(
+        (listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        () => value,
+      );
+      return [current, set] as const;
+    },
+  };
+}
+
+// A name that is not listed answers with the fallback.
+function mockWithFallback(listed: object, fallback: unknown): object {
+  return new Proxy(listed, {
+    get: (target, name) => (Reflect.get(target, name) as unknown) ?? fallback,
+  });
+}
+const mockService = (methods: object = {}) =>
+  mockWithFallback(methods, async () => undefined);
+
+const mockAccount = mockStore(ACCOUNT_1);
+const mockTokens = mockStore<object>({ tokens: {} });
+// What the background notes while it sends a deposit.
+const mockSending = mockStore<IPerpsDepositSending[]>([]);
+const mockGoBack = jest.fn();
+const mockIsFocused = jest.fn();
+const mockPushModal = jest.fn();
+const mockPrepareTx = jest.fn<Promise<ITx>, [Partial<ITx>]>();
+const mockSetFee = jest.fn(
+  async (params: { unsignedTx: ITx; feeInfo: object }) => params.unsignedTx,
+);
+const mockSend = jest.fn<Promise<{ txid: string }>, [{ unsignedTx: ITx }]>();
+let mockRouteParams = { actionType: 'deposit' };
+
+const mockQuoteTx = {
+  to: '0x3333333333333333333333333333333333333333',
+  value: '50000000000000000',
+  data: '0xabcd',
+};
+const mockGas = { gasPrice: '1', gasLimit: '21000' };
+const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
+const mockNavigation = {
+  goBack: () => void mockGoBack(),
+  isFocused: () => mockIsFocused() as boolean,
+  pushModal: (...args: unknown[]) => void mockPushModal(...args),
+  push: () => undefined,
+};
+const mockBackground = mockWithFallback(
+  {
+    serviceAccount: mockService({
+      getNetworkAccount: async (params: { indexedAccountId?: string }) => {
+        const account = [ACCOUNT_1, ACCOUNT_2].find(
+          (item) => item.indexedAccountId === params.indexedAccountId,
+        );
+        return {
+          id: account?.accountId,
+          addressDetail: { address: account?.accountAddress },
+        };
+      },
+    }),
+    serviceNetwork: mockService({
+      getGlobalDeriveTypeOfNetwork: async () => 'default',
+      getVaultSettings: async () => ({}),
+    }),
+    serviceSwap: mockService({
+      fetchPerpDepositQuote: async () => ({
+        orderId: 'order-1',
+        tx: mockQuoteTx,
+        result: {
+          fromTokenInfo: ETH,
+          toTokenInfo: ARB_USDC,
+          fromAmount: '0.05',
+          toAmount: '100',
+        },
+      }),
+    }),
+    serviceGas: mockService({
+      buildEstimateFeeParams: async (params: ITx) => params,
+      estimateFee: async () => ({
+        common: { feeDecimals: 9, nativeDecimals: 18, nativeSymbol: 'ETH' },
+        gas: [mockGas],
+      }),
+    }),
+    serviceSend: mockService({
+      prepareSendConfirmUnsignedTx: (params: Partial<ITx>) =>
+        mockPrepareTx(params),
+      updateUnsignedTx: (params: { unsignedTx: ITx; feeInfo: object }) =>
+        mockSetFee(params),
+      signAndSendTransaction: (params: { unsignedTx: ITx }) => mockSend(params),
+      buildDecodedTx: async () => ({}),
+    }),
+  },
+  mockService(),
+);
+
+jest.mock('react-intl', () => ({
+  createIntl:
+    jest.requireActual<typeof import('react-intl')>('react-intl').createIntl,
+  useIntl: () => mockIntl,
+}));
+jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual<object>('@react-navigation/native'),
+  useNavigation: () => mockNavigation,
+  useRoute: () => ({ params: mockRouteParams }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => mockNavigation,
+}));
+jest.mock('@onekeyhq/components', () => {
+  const { createElement, useMemo } =
+    jest.requireActual<typeof import('react')>('react');
+  const Box = ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children);
+  const Button = (props: {
+    testID?: string;
+    disabled?: boolean;
+    loading?: boolean;
+    onPress?: () => unknown;
+    children?: ReactNode;
+  }) =>
+    createElement(
+      'button',
+      {
+        type: 'button',
+        'data-testid': props.testID,
+        // As the real button: a loading one takes no press.
+        disabled: Boolean(props.disabled || props.loading),
+        // The app reports a press that fails.
+        onClick: () => {
+          void Promise.resolve(props.onPress?.()).catch(() => undefined);
+        },
+      },
+      props.children,
+    );
+  return mockWithFallback(
+    {
+      Button,
+      Dialog: {
+        Header: Box,
+        Footer: (props: { extraContent: ReactNode }) => props.extraContent,
+      },
+      Page: Object.assign(
+        ({ children }: { children?: ReactNode }) => children,
+        {
+          Body: Box,
+        },
+      ),
+      Toast: { success: jest.fn(), error: jest.fn(), message: jest.fn() },
+      useMedia: () => ({ gtMd: false, md: true }),
+      useSafeAreaInsets: () => ({ bottom: 0 }),
+      isNativeTablet: () => false,
+      rootNavigationRef: { current: null },
+      getCurrentVisibilityState: () => true,
+      onVisibilityStateChange: () => () => undefined,
+      useNetInfo: () => ({ isRawInternetReachable: true }),
+      useDeferredPromise: () =>
+        useMemo(
+          () => ({
+            promise: Promise.resolve(),
+            resolve: () => undefined,
+            reset: () => undefined,
+          }),
+          [],
+        ),
+    },
+    Box,
+  );
+});
+jest.mock(
+  '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor',
+  () => ({
+    useAmountEditor: () => ({}),
+    useAmountEditSession: () => () => true,
+  }),
+);
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  get default() {
+    return mockBackground;
+  },
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  perpsActiveAccountAtom: { get: async () => mockAccount.get() },
+  usePerpsActiveAccountAtom: () => mockAccount.use(),
+  usePerpsDepositTokensAtom: () => mockTokens.use(),
+  usePerpsDepositSendingAtom: () => mockSending.use(),
+  usePerpsDepositOrderAtom: () => [{ orders: [] }, jest.fn()],
+  usePerpsComputedAccountValueAtom: () => [{ withdrawable: '500' }],
+  usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
+  usePerpsCustomSettingsAtom: () => [{}, jest.fn()],
+  useDevSettingsPersistAtom: () => [{ enabled: false, settings: {} }],
+  useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd' } }],
+  getDevSettingsNewConfirmLayout: () => false,
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocusedWhenEnabled: () => true,
+}));
+jest.mock(
+  '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput',
+  () => {
+    const { createElement } =
+      jest.requireActual<typeof import('react')>('react');
+    return {
+      AutoSizeAmountInput: (props: {
+        value: string;
+        onChange: (value: string) => void;
+        inputProps: { editable: boolean };
+      }) =>
+        createElement('input', {
+          'data-testid': 'amount',
+          value: props.value,
+          disabled: !props.inputProps.editable,
+          onChange: (event: { target: { value: string } }) =>
+            props.onChange(event.target.value),
+        }),
+    };
+  },
+);
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountKeypadKeys: () => null,
+  AmountKeypadShortcut: () => null,
+  AmountKeypadPanel: (props: { showAction: boolean; action: ReactNode }) =>
+    props.showAction ? props.action : null,
+}));
+jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock(
+  '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions',
+  () => ({ useHyperliquidActions: () => ({ current: {} }) }),
+);
+jest.mock('@onekeyhq/kit/src/views/Earn/earnWindowReturn', () => ({
+  captureEarnWindowReturnOnSend: () => undefined,
+}));
+jest.mock('@onekeyhq/shared/src/keyboard', () => ({
+  dismissKeyboardWithDelay: async () => undefined,
+}));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    perp: { deposit: { perpDepositInitiate: () => undefined } },
+  },
+}));
+jest.mock('../../../PerpsAccountSelectorProviderMirror', () => ({
+  PerpsAccountSelectorProviderMirror: (props: { children: ReactNode }) =>
+    props.children,
+}));
+jest.mock('../../../PerpsProviderMirror', () => ({
+  PerpsProviderMirror: (props: { children: ReactNode }) => props.children,
+}));
+jest.mock('../../../utils/preloadPerpsDepositSelectTokenModal', () => ({
+  preloadPerpsDepositSelectTokenModal: async () => undefined,
+}));
+jest.mock('../inputs/TradingFormInput', () => ({}));
+jest.mock('./DepositTokenSelectionContent', () => ({}));
+jest.mock('./useUsdcWithdrawRouting', () => ({
+  useUsdcWithdrawRouting: () => ({
+    withdrawRoute: 'bridge',
+    withdrawDestinationId: 'arbitrum',
+    withdrawDestinations: [],
+    refreshWithdrawRoute: () => undefined,
+  }),
+}));
+
+import MobileDepositWithdrawModal, {
+  showDepositWithdrawDialog,
+} from './DepositWithdrawModal';
+
+// Long enough for the quote and every awaited step.
+async function settle(ms = 1000) {
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+  });
+}
+
+async function openForm(entry: 'page' | 'dialog' = 'page') {
+  let element = <MobileDepositWithdrawModal />;
+  if (entry === 'dialog') {
+    const show = (dialog: { renderContent: ReactElement }) => {
+      element = dialog.renderContent;
+      return { close: async () => undefined };
+    };
+    await showDepositWithdrawDialog(
+      { actionType: 'deposit' },
+      { show } as unknown as Parameters<typeof showDepositWithdrawDialog>[1],
+      mockIntl as unknown as Parameters<typeof showDepositWithdrawDialog>[2],
+    );
+  }
+  const form = render(element);
+  await settle();
+  // The page and the dialog on a computer, or the keypad on a phone.
+  const button = () =>
+    (form.queryByTestId('perp-btn') ??
+      form.queryByTestId('perp-native-amount-cta')) as HTMLButtonElement | null;
+  return {
+    text: () => button()?.textContent,
+    deposit: async () => {
+      fireEvent.change(form.getByTestId('amount'), {
+        target: { value: '100' },
+      });
+      await settle();
+      const deposit = button();
+      if (deposit) fireEvent.click(deposit);
+      await settle(0);
+    },
+    close: async () => {
+      form.unmount();
+      await settle(0);
+    },
+  };
+}
+
+const useToken = (token: IPerpsDepositToken) =>
+  mockTokens.set({
+    tokens: { [token.networkId]: [token] },
+    defaultTokens: [token],
+    currentPerpsDepositSelectedToken: token,
+  });
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  jest.clearAllMocks();
+  // The form logs a deposit that fails.
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  mockRouteParams = { actionType: 'deposit' };
+  mockAccount.set(ACCOUNT_1);
+  mockSending.set([]);
+  mockIsFocused.mockReturnValue(true);
+  mockPrepareTx.mockReset().mockImplementation(async (params) => ({
+    uuid: 'tx',
+    encodedTx: { value: '0x1', data: '0x' },
+    perpsDepositInfo: params.perpsDepositInfo,
+  }));
+  mockSend.mockReset().mockResolvedValue({ txid: '0x1' });
+});
+afterEach(() => {
+  cleanup();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
+
+describe('a deposit through a swap', () => {
+  beforeEach(() => useToken(ETH));
+
+  it.each([
+    ['built', 'page'],
+    ['sent', 'page'],
+    ['sent', 'dialog'],
+  ] as const)(
+    'takes no second one while the first is being %s (%s)',
+    async (stage, entry) => {
+      const build = createDeferred<ITx>();
+      const send = createDeferred<{ txid: string }>();
+      const first = await openForm(entry);
+      if (stage === 'built') mockPrepareTx.mockReturnValueOnce(build.promise);
+      mockSend.mockReturnValueOnce(send.promise);
+      await first.deposit();
+      expect(mockSend).toHaveBeenCalledTimes(stage === 'sent' ? 1 : 0);
+      await first.close();
+
+      const second = await openForm(entry);
+      expect(second.text()).toBe(PROCESSING);
+      await second.deposit();
+      build.resolve({ uuid: 'tx', encodedTx: {} });
+      send.resolve({ txid: '0x1' });
+      await settle();
+      expect(mockSend).toHaveBeenCalledTimes(1);
+
+      expect(second.text()).not.toBe(PROCESSING);
+      await second.deposit();
+      expect(mockSend).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ['cannot be built', new OneKeyLocalError('no fee')],
+    ['is rejected in the app', new PasswordPromptDialogCancel()],
+    ['is rejected on the device', new UserCancelFromOutside()],
+    ['times out', new OneKeyLocalError('timeout of 10000ms exceeded')],
+  ])('takes the next one at once when the first %s', async (end, error) => {
+    const failing = createDeferred<never>();
+    const failsToBuild = end === 'cannot be built';
+    const first = await openForm();
+    (failsToBuild ? mockPrepareTx : mockSend).mockReturnValueOnce(
+      failing.promise,
+    );
+    await first.deposit();
+    await first.close();
+
+    const second = await openForm();
+    expect(second.text()).toBe(PROCESSING);
+    failing.reject(error);
+    await settle();
+    expect(second.text()).not.toBe(PROCESSING);
+    await second.deposit();
+    expect(mockSend).toHaveBeenCalledTimes(failsToBuild ? 1 : 2);
+  });
+
+  it('locks neither another account nor a withdrawal', async () => {
+    const send = createDeferred<{ txid: string }>();
+    mockSend.mockReturnValueOnce(send.promise);
+    const first = await openForm();
+    await first.deposit();
+    await first.close();
+
+    mockRouteParams = { actionType: 'withdraw' };
+    const withdrawal = await openForm();
+    expect(withdrawal.text()).toBeDefined();
+    expect(withdrawal.text()).not.toBe(PROCESSING);
+    await withdrawal.close();
+
+    mockRouteParams = { actionType: 'deposit' };
+    mockAccount.set(ACCOUNT_2);
+    const other = await openForm();
+    await other.deposit();
+    expect(mockSend).toHaveBeenCalledTimes(2);
+    send.resolve({ txid: '0x1' });
+    await settle();
+  });
+
+  it('goes to the background with what its order and message need', async () => {
+    const form = await openForm();
+    await form.deposit();
+    expect(mockSend.mock.calls[0][0].unsignedTx.perpsDepositInfo).toEqual(
+      expect.objectContaining({
+        receiverAddress: ACCOUNT_1.accountAddress,
+        accountId: ACCOUNT_1.accountId,
+        indexedAccountId: ACCOUNT_1.indexedAccountId,
+        token: expect.objectContaining({ symbol: 'ETH' }),
+        fromAmount: '0.05',
+        amount: '100',
+        orderId: 'order-1',
+        isArbUSDCOrder: false,
+      }),
+    );
+  });
+
+  // Holds without the notes too, as its counterpart for USDC below: what is
+  // sent is not theirs to change.
+  it('sends the transaction and the fee of its quote once', async () => {
+    const form = await openForm();
+    await form.deposit();
+    const from = { accountId: ACCOUNT_1.accountId, networkId: 'evm--1' };
+    expect(mockPrepareTx).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        ...from,
+        encodedTx: {
+          ...mockQuoteTx,
+          value: '0xb1a2bc2ec50000',
+          from: ACCOUNT_1.accountAddress,
+        },
+      }),
+    );
+    const unsignedTx = await mockPrepareTx.mock.results.at(-1)?.value;
+    expect(mockSetFee.mock.lastCall?.[0]).toMatchObject({
+      ...from,
+      unsignedTx,
+      feeInfo: { gas: mockGas },
+    });
+    expect(mockSend.mock.calls).toEqual([
+      [{ ...from, unsignedTx, signOnly: false }],
+    ]);
+  });
+
+  it('closes its own form when it is sent, and no other page', async () => {
+    const send = createDeferred<{ txid: string }>();
+    mockSend.mockReturnValueOnce(send.promise);
+    const first = await openForm();
+    await first.deposit();
+    await first.close();
+    mockIsFocused.mockReturnValue(false);
+    send.resolve({ txid: '0x1' });
+    await settle();
+    expect(mockGoBack).not.toHaveBeenCalled();
+
+    mockIsFocused.mockReturnValue(true);
+    const second = await openForm();
+    await second.deposit();
+    await settle();
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a direct USDC deposit', () => {
+  beforeEach(() => useToken(ARB_USDC));
+  afterEach(() => {
+    platformEnv.isNative = false;
+  });
+
+  it('leaves nothing behind when its confirm page is left unconfirmed', async () => {
+    const form = await openForm();
+    await form.deposit();
+    expect(mockPushModal).toHaveBeenCalledTimes(1);
+    expect(form.text()).not.toBe(PROCESSING);
+    await form.deposit();
+    expect(mockPushModal).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['computer', false],
+    ['phone', true],
+  ])(
+    'takes no second one while the first is being sent (%s)',
+    async (_name, isNative) => {
+      platformEnv.isNative = isNative;
+      const first = await openForm();
+      act(() =>
+        mockSending.set([
+          {
+            id: '1',
+            receiverAddress: ACCOUNT_1.accountAddress,
+            startedAt: Date.now(),
+          },
+        ]),
+      );
+      expect(first.text()).toBe(PROCESSING);
+      await first.deposit();
+      await first.close();
+
+      const second = await openForm();
+      expect(second.text()).toBe(PROCESSING);
+      await second.deposit();
+      expect(mockPushModal).not.toHaveBeenCalled();
+      act(() => mockSending.set([]));
+      await second.deposit();
+      expect(mockPushModal).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('asks to confirm a transfer of the amount to the bridge', async () => {
+    const form = await openForm();
+    await form.deposit();
+    expect(mockPrepareTx).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        accountId: ACCOUNT_1.accountId,
+        networkId: 'evm--42161',
+        transfersInfo: [
+          {
+            from: ACCOUNT_1.accountAddress,
+            to: HYPERLIQUID_DEPOSIT_ADDRESS,
+            amount: '100',
+            tokenInfo: USDC_TOKEN_INFO,
+          },
+        ],
+      }),
+    );
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('goes to the confirm page with what its order and message need', async () => {
+    const form = await openForm();
+    await form.deposit();
+    const [, { params }] = mockPushModal.mock.calls[0] as [
+      string,
+      { params: { unsignedTxs: ITx[] } },
+    ];
+    expect(params.unsignedTxs[0].perpsDepositInfo).toEqual(
+      expect.objectContaining({
+        receiverAddress: ACCOUNT_1.accountAddress,
+        accountId: ACCOUNT_1.accountId,
+        indexedAccountId: ACCOUNT_1.indexedAccountId,
+        token: expect.objectContaining({ symbol: 'USDC' }),
+        fromAmount: '100',
+        amount: '100',
+        isArbUSDCOrder: true,
+      }),
+    );
+  });
+});
