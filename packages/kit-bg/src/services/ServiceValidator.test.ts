@@ -1,5 +1,12 @@
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  InvalidAddress,
+  InvalidLightningPaymentRequest,
+  OneKeyLocalError,
+} from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IAddressValidation } from '@onekeyhq/shared/types/address';
+
+import { vaultFactory } from '../vaults/factory';
 
 import ServiceValidator from './ServiceValidator';
 
@@ -13,7 +20,9 @@ jest.mock('./ServiceBase', () => ({
   __esModule: true,
   default: class {},
 }));
-jest.mock('../vaults/factory', () => ({ vaultFactory: {} }));
+jest.mock('../vaults/factory', () => ({
+  vaultFactory: { getChainOnlyVault: jest.fn() },
+}));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     addressInput: { validation: { failWithUnknownError: jest.fn() } },
@@ -197,4 +206,161 @@ describe('batch address validation', () => {
       ),
     ).resolves.toEqual({ isValid: true, networkIds: ['zec--0'] });
   });
+});
+
+describe('order of the local and the server address check', () => {
+  type IAnswer = 'accepts' | 'rejects' | 'fails';
+  const toIsValid = (answer: IAnswer) => {
+    if (answer === 'fails') {
+      throw new OneKeyLocalError('no answer');
+    }
+    return answer === 'accepts';
+  };
+
+  const checkAddress = async (
+    local: IAnswer,
+    server: IAnswer,
+    {
+      // What the local check answers once the server has been asked.
+      localAfterServer = local,
+      networkId = 'evm--1',
+      isCustomNetwork = false,
+    } = {},
+  ) => {
+    const serverValidateAddress = jest.fn(async () => ({
+      data: { data: { isValid: toIsValid(server) } },
+    }));
+    const context = {
+      serverValidateAddress,
+      localValidateAddress: async () => ({
+        isValid: toIsValid(
+          serverValidateAddress.mock.calls.length ? localAfterServer : local,
+        ),
+      }),
+      backgroundApi: {
+        serviceNetwork: { isCustomNetwork: async () => isCustomNetwork },
+      },
+    };
+    const status = await ServiceValidator.prototype.validateAddress.call(
+      context as unknown as ServiceValidator,
+      { networkId, address: 'recipient' },
+    );
+    return { status, requests: serverValidateAddress.mock.calls.length };
+  };
+
+  beforeEach(() => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each<[IAnswer, IAnswer, string]>([
+    ['accepts', 'accepts', 'valid'],
+    ['accepts', 'rejects', 'invalid'],
+    ['accepts', 'fails', 'valid'],
+    ['rejects', 'accepts', 'invalid'],
+    ['rejects', 'rejects', 'invalid'],
+    ['rejects', 'fails', 'invalid'],
+    ['fails', 'accepts', 'unknown'],
+    ['fails', 'rejects', 'invalid'],
+    ['fails', 'fails', 'unknown'],
+  ])('local check %s, server %s: %s', async (local, server, status) => {
+    await expect(checkAddress(local, server)).resolves.toMatchObject({
+      status,
+    });
+  });
+
+  it.each<[IAnswer, number]>([
+    ['accepts', 1],
+    ['rejects', 0],
+    ['fails', 1],
+  ])('local check %s: %i server requests', async (local, requests) => {
+    for (const server of ['accepts', 'rejects', 'fails'] as const) {
+      await expect(checkAddress(local, server)).resolves.toMatchObject({
+        requests,
+      });
+    }
+  });
+
+  it.each<[IAnswer, IAnswer, string]>([
+    ['accepts', 'accepts', 'valid'],
+    ['accepts', 'rejects', 'invalid'],
+    ['fails', 'accepts', 'valid'],
+    ['fails', 'rejects', 'invalid'],
+  ])(
+    'local check fails, server %s, repeated local check %s: %s',
+    async (server, localAfterServer, status) => {
+      await expect(
+        checkAddress('fails', server, { localAfterServer }),
+      ).resolves.toMatchObject({ status });
+    },
+  );
+
+  it('decides locally on a custom network', async () => {
+    const options = { isCustomNetwork: true };
+    await expect(checkAddress('accepts', 'rejects', options)).resolves.toEqual({
+      status: 'valid',
+      requests: 0,
+    });
+    await expect(checkAddress('rejects', 'accepts', options)).resolves.toEqual({
+      status: 'invalid',
+      requests: 0,
+    });
+  });
+
+  // Some vaults throw InvalidAddress instead of answering "not valid". The
+  // Lightning vault throws an error of its own for an invoice it cannot
+  // confirm: the check counts as failed, and the server decides.
+  it.each([
+    ['InvalidAddress', new InvalidAddress(), 0],
+    ['a Lightning error', new InvalidLightningPaymentRequest(), 1],
+  ])(
+    'vault throws %s, server rejects: invalid',
+    async (_, vaultError, requests) => {
+      jest.mocked(vaultFactory.getChainOnlyVault).mockResolvedValue({
+        validateAddress: async () => {
+          throw vaultError;
+        },
+      } as unknown as Awaited<
+        ReturnType<typeof vaultFactory.getChainOnlyVault>
+      >);
+      const serverValidateAddress = jest.fn(async () => ({
+        data: { data: { isValid: false } },
+      }));
+      const service = Object.assign(
+        new ServiceValidator({ backgroundApi: undefined }),
+        {
+          serverValidateAddress,
+          backgroundApi: {
+            serviceNetwork: { isCustomNetwork: async () => false },
+          },
+        },
+      );
+      await expect(
+        service.validateAddress({ networkId: 'evm--1', address: 'recipient' }),
+      ).resolves.toBe('invalid');
+      expect(serverValidateAddress).toHaveBeenCalledTimes(requests);
+    },
+  );
+
+  it.each(['zec--0', 'evm--1'])(
+    'reports a failed check on %s with the network and the errors only',
+    async (networkId) => {
+      const report = jest
+        .spyOn(defaultLogger.addressInput.validation, 'failWithUnknownError')
+        .mockClear();
+      await checkAddress('fails', 'fails', { networkId });
+      expect(report.mock.calls).toEqual([
+        [
+          {
+            networkId,
+            serverError: expect.any(String),
+            localError: expect.any(String),
+          },
+        ],
+      ]);
+    },
+  );
 });

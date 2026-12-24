@@ -33,6 +33,7 @@ class ServiceValidator extends ServiceBase {
     address: string;
   }): Promise<IAddressValidateBaseStatus> {
     // Both server and local validation are required. If server-level validation fails due to a network issue, we will fall back to local validation."
+    // The local one runs first: its "no" is final, so the server is not asked then.
     const { networkId, address } = params;
     if (!networkId) {
       return 'invalid';
@@ -45,12 +46,21 @@ class ServiceValidator extends ServiceBase {
       } catch (localError) {
         defaultLogger.addressInput.validation.failWithUnknownError({
           networkId,
-          address,
           serverError: '',
           localError: String(localError),
         });
         return 'unknown';
       }
+    }
+    let localValidation: IAddressValidation | undefined;
+    try {
+      localValidation = await this.localValidateAddress({ networkId, address });
+      if (!localValidation.isValid) {
+        return 'invalid';
+      }
+    } catch {
+      // The check itself failed and says nothing about the address: the server
+      // is asked, and the check runs again below.
     }
     try {
       const isCustomNetwork =
@@ -67,14 +77,14 @@ class ServiceValidator extends ServiceBase {
       if (!serverValid) {
         return 'invalid';
       }
-      const localValidation = await this.localValidateAddress({
+      localValidation ??= await this.localValidateAddress({
         networkId,
         address,
       });
       return localValidation.isValid ? 'valid' : 'invalid';
     } catch (serverError) {
       try {
-        const localValidation = await this.localValidateAddress({
+        localValidation ??= await this.localValidateAddress({
           networkId,
           address,
         });
@@ -83,7 +93,6 @@ class ServiceValidator extends ServiceBase {
         console.error('failed to validateAddress', serverError, localError);
         defaultLogger.addressInput.validation.failWithUnknownError({
           networkId,
-          address,
           serverError: (serverError as Error).message,
           localError: (localError as Error).message,
         });
