@@ -5,11 +5,17 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import {
+  getCurrentVisibilityState,
+  onVisibilityStateChange,
+} from '@onekeyhq/shared/src/utils/appVisibility';
 import { isMarketWsPriceData } from '@onekeyhq/shared/src/utils/marketWsUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { IMarketWsDataUpdatePayload } from '@onekeyhq/shared/types/marketV2';
 
 import { calculateMarketTokenLivePriceChange } from '../utils/tokenListHelpers';
+
+import { useApplyRecentMarketTokenQuotes } from './marketRecentTokenQuotes';
 
 import type { IMarketToken } from '../MarketTokenData';
 
@@ -54,8 +60,74 @@ type IMarketHomeTokenListWebSocketParams = {
 
 // The most token subscriptions one Market list keeps open at a time.
 export const MARKET_HOME_WS_MAX_SUBSCRIPTIONS = 80;
+export const MOBILE_MARKET_HOME_WS_MAX_SUBSCRIPTIONS = 20;
+export const MOBILE_MARKET_HOME_WS_OVERSCAN_ROWS = 2;
+export const MOBILE_MARKET_HOME_WS_INITIAL_ROWS = 12;
+const MOBILE_MARKET_HOME_WS_SCROLL_SYNC_DELAY_MS = 120;
+// Clear tracker counts well before MarketSubscriptionTracker's 100-tick
+// auto-unsubscribe threshold while avoiding a bg RPC on every price tick.
+export const MARKET_HOME_WS_CLEAR_DATA_COUNT_TICK_INTERVAL = 20;
 const DEFAULT_MARKET_HOME_WS_CHART_TYPE = '1m';
 const DEFAULT_MARKET_HOME_WS_CURRENCY = 'usd';
+
+export type IMobileMarketWsVisibleRange = {
+  firstIndex: number;
+  lastIndex: number;
+};
+
+export function getMobileMarketWsSubscriptionRange({
+  tokenCount,
+  visibleRange,
+}: {
+  tokenCount: number;
+  visibleRange?: IMobileMarketWsVisibleRange;
+}): { start: number; end: number } {
+  if (tokenCount <= 0) {
+    return { start: 0, end: 0 };
+  }
+
+  const maxCount = Math.min(
+    MOBILE_MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+    tokenCount,
+  );
+  if (
+    !visibleRange ||
+    !Number.isFinite(visibleRange.firstIndex) ||
+    !Number.isFinite(visibleRange.lastIndex) ||
+    visibleRange.firstIndex < 0 ||
+    visibleRange.lastIndex < visibleRange.firstIndex
+  ) {
+    return {
+      start: 0,
+      end: Math.min(MOBILE_MARKET_HOME_WS_INITIAL_ROWS, maxCount),
+    };
+  }
+
+  const visibleStart = Math.min(
+    Math.max(0, Math.trunc(visibleRange.firstIndex)),
+    tokenCount - 1,
+  );
+  const visibleEnd = Math.min(
+    Math.max(visibleStart + 1, Math.trunc(visibleRange.lastIndex) + 1),
+    tokenCount,
+  );
+  const visibleCount = visibleEnd - visibleStart;
+
+  let start = Math.max(0, visibleStart - MOBILE_MARKET_HOME_WS_OVERSCAN_ROWS);
+  let end = Math.min(
+    tokenCount,
+    visibleEnd + MOBILE_MARKET_HOME_WS_OVERSCAN_ROWS,
+  );
+
+  if (end - start > maxCount) {
+    const beforeCount = Math.max(0, Math.floor((maxCount - visibleCount) / 2));
+    start = Math.max(0, visibleStart - beforeCount);
+    end = Math.min(tokenCount, start + maxCount);
+    start = Math.max(0, end - maxCount);
+  }
+
+  return { start, end };
+}
 
 const getBackgroundApiProxy = async () => {
   const { default: backgroundApiProxy } =
@@ -324,6 +396,14 @@ export function applyMarketTokenListLiveOverrides({
   return hasMatchedToken ? nextTokens : tokens;
 }
 
+function readMarketHomeWsAppVisibility() {
+  try {
+    return getCurrentVisibilityState({ ignoreDesktopFocus: true });
+  } catch {
+    return true;
+  }
+}
+
 export function useMarketHomeTokenListWebSocket({
   tokens,
   subscriptionTokens,
@@ -357,30 +437,34 @@ export function useMarketHomeTokenListWebSocket({
   const isMountedRef = useRef(true);
   const isSyncingSubscriptionsRef = useRef(false);
   const syncRequestIdRef = useRef(0);
-  const [isDocumentVisible, setIsDocumentVisible] = useState(() =>
-    typeof document === 'undefined'
-      ? true
-      : document.visibilityState !== 'hidden',
+  const receivedDataCountByKeyRef = useRef<Map<string, number>>(new Map());
+  const [isAppVisible, setIsAppVisible] = useState(() =>
+    enabled ? readMarketHomeWsAppVisibility() : true,
   );
 
   useEffect(() => {
-    if (
-      typeof document === 'undefined' ||
-      typeof document.addEventListener !== 'function'
-    ) {
+    if (!enabled) {
+      setIsAppVisible(true);
       return;
     }
-    const handleVisibilityChange = () => {
-      setIsDocumentVisible(document.visibilityState !== 'hidden');
-    };
-    handleVisibilityChange();
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, []);
 
-  const effectiveEnabled = Boolean(enabled && isDocumentVisible);
+    setIsAppVisible(readMarketHomeWsAppVisibility());
+    try {
+      return onVisibilityStateChange(
+        (visible) => {
+          setIsAppVisible(visible);
+        },
+        {
+          ignoreDesktopFocus: true,
+          ignoreUnknownDesktopState: true,
+        },
+      );
+    } catch {
+      return undefined;
+    }
+  }, [enabled]);
+
+  const effectiveEnabled = Boolean(enabled && isAppVisible);
 
   const subscriptionIdentity = useMemo(
     () => subscriptions.map((item) => item.key).join('|'),
@@ -534,6 +618,7 @@ export function useMarketHomeTokenListWebSocket({
             const subscription = subscriptionsToUnsubscribe[index];
             if (result.status === 'fulfilled') {
               ownedSubscriptionsRef.current.delete(subscription.key);
+              receivedDataCountByKeyRef.current.delete(subscription.key);
               hasSubscriptionCountChanged = true;
               return;
             }
@@ -654,6 +739,8 @@ export function useMarketHomeTokenListWebSocket({
       return;
     }
 
+    const receivedDataCountByKey = receivedDataCountByKeyRef.current;
+
     const handleMarketDataUpdate = (payload: IMarketWsDataUpdatePayload) => {
       if (payload.channel !== 'ohlcv' || !isMarketWsPriceData(payload.data)) {
         return;
@@ -722,23 +809,30 @@ export function useMarketHomeTokenListWebSocket({
         });
       }
 
-      void getBackgroundApiProxy()
-        .then((backgroundApiProxy) =>
-          backgroundApiProxy.serviceMarketWS.clearDataCount({
-            address: matchedSubscription.address,
-            type: 'ohlcv',
-            networkId: matchedSubscription.networkId,
-            chartType: matchedSubscription.chartType,
-            currency: matchedSubscription.currency,
-          }),
-        )
-        .catch((error: unknown) => {
-          defaultLogger.networkDoctor.log.error({
-            info: `Failed to clear market home token websocket data count: ${getErrorMessage(
-              error,
-            )}`,
+      const nextReceivedCount =
+        (receivedDataCountByKey.get(matchedSubscription.key) ?? 0) + 1;
+      if (nextReceivedCount >= MARKET_HOME_WS_CLEAR_DATA_COUNT_TICK_INTERVAL) {
+        receivedDataCountByKey.set(matchedSubscription.key, 0);
+        void getBackgroundApiProxy()
+          .then((backgroundApiProxy) =>
+            backgroundApiProxy.serviceMarketWS.clearDataCount({
+              address: matchedSubscription.address,
+              type: 'ohlcv',
+              networkId: matchedSubscription.networkId,
+              chartType: matchedSubscription.chartType,
+              currency: matchedSubscription.currency,
+            }),
+          )
+          .catch((error: unknown) => {
+            defaultLogger.networkDoctor.log.error({
+              info: `Failed to clear market home token websocket data count: ${getErrorMessage(
+                error,
+              )}`,
+            });
           });
-        });
+      } else {
+        receivedDataCountByKey.set(matchedSubscription.key, nextReceivedCount);
+      }
     };
 
     appEventBus.on(
@@ -747,6 +841,7 @@ export function useMarketHomeTokenListWebSocket({
     );
 
     return () => {
+      receivedDataCountByKey.clear();
       appEventBus.off(
         EAppEventBusNames.MarketWSDataUpdate,
         handleMarketDataUpdate,
@@ -770,4 +865,86 @@ export function useMarketHomeTokenListWebSocket({
       matchAddress: 'quote',
     });
   }, [effectiveEnabled, tokens, liveTokenOverrides]);
+}
+
+export function useMobileMarketTokenListLiveQuotes({
+  tokens,
+  enabled,
+}: {
+  tokens: IMarketToken[];
+  enabled: boolean;
+}) {
+  const tokensWithRecentQuotes = useApplyRecentMarketTokenQuotes(tokens);
+  const [visibleRange, setVisibleRange] = useState<
+    IMobileMarketWsVisibleRange | undefined
+  >(undefined);
+  const pendingVisibleRangeRef = useRef<
+    IMobileMarketWsVisibleRange | undefined
+  >(undefined);
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+
+  const onVisibleRangeChanged = useCallback(
+    (event: IMobileMarketWsVisibleRange) => {
+      pendingVisibleRangeRef.current = {
+        firstIndex: event.firstIndex,
+        lastIndex: event.lastIndex,
+      };
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+      }
+      syncTimerRef.current = setTimeout(() => {
+        syncTimerRef.current = undefined;
+        const pending = pendingVisibleRangeRef.current;
+        if (!pending) return;
+        setVisibleRange((prev) =>
+          prev &&
+          prev.firstIndex === pending.firstIndex &&
+          prev.lastIndex === pending.lastIndex
+            ? prev
+            : pending,
+        );
+      }, MOBILE_MARKET_HOME_WS_SCROLL_SYNC_DELAY_MS);
+    },
+    [],
+  );
+
+  useEffect(
+    () => () => {
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const subscriptionRange = useMemo(
+    () =>
+      getMobileMarketWsSubscriptionRange({
+        tokenCount: tokensWithRecentQuotes.length,
+        visibleRange,
+      }),
+    [tokensWithRecentQuotes.length, visibleRange],
+  );
+
+  const subscriptionTokens = useMemo(
+    () =>
+      tokensWithRecentQuotes.slice(
+        subscriptionRange.start,
+        subscriptionRange.end,
+      ),
+    [subscriptionRange.end, subscriptionRange.start, tokensWithRecentQuotes],
+  );
+
+  const liveTokens = useMarketHomeTokenListWebSocket({
+    tokens: tokensWithRecentQuotes,
+    subscriptionTokens,
+    enabled: Boolean(enabled && subscriptionTokens.length > 0),
+  });
+
+  return {
+    data: liveTokens,
+    onVisibleRangeChanged,
+  };
 }

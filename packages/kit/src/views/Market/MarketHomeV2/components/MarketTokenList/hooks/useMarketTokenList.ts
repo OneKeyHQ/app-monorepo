@@ -44,10 +44,13 @@ interface IUseMarketTokenListParams {
   category?: string;
   timeRange?: IMarketTimeRangeValue;
   pollingInterval?: number;
+  isTabActive?: boolean;
 }
 
 const MARKET_TOKEN_LIST_COLD_CACHE_FALLBACK_MAX_AGE_MS =
   timerUtils.getTimeDurationMs({ minute: 5 });
+const MARKET_TOKEN_LIST_REVALIDATE_FORCE_REMOTE_MIN_INTERVAL_MS =
+  timerUtils.getTimeDurationMs({ seconds: 3 });
 
 type IMarketTokenListCacheEntry = {
   data: IMarketTokenListResponseWithSource;
@@ -266,6 +269,7 @@ export function useMarketTokenList({
   category,
   timeRange,
   pollingInterval = timerUtils.getTimeDurationMs({ seconds: 60 }),
+  isTabActive,
 }: IUseMarketTokenListParams) {
   const initialSortBy = useApiDefaultSort
     ? undefined
@@ -295,6 +299,7 @@ export function useMarketTokenList({
   const [isNetworkSwitching, setIsNetworkSwitching] = useState(false);
   const [errorQueryKey, setErrorQueryKey] = useState<string>();
   const forceRemoteFirstPageRef = useRef(false);
+  const lastRemoteFirstPageFetchAtRef = useRef(0);
   const firstPageRequestSequenceRef = useRef(0);
   const loadMoreRequestRef = useRef<object | undefined>(undefined);
   const [hasReachedEnd, setHasReachedEnd] = useState(false);
@@ -481,8 +486,15 @@ export function useMarketTokenList({
         (bypassWebSeedOnceRef.current ||
           hasTrustedMarketTokenListCacheRef.current);
       bypassWebSeedOnceRef.current = false;
+      const isSameQueryRevalidation =
+        remoteFirstPageLoadedQueryKeyRef.current === requestQueryKey &&
+        lastRemoteFirstPageFetchAtRef.current > 0 &&
+        Date.now() - lastRemoteFirstPageFetchAtRef.current >=
+          MARKET_TOKEN_LIST_REVALIDATE_FORCE_REMOTE_MIN_INTERVAL_MS;
       const forceRemote =
-        shouldBypassWebSeed || forceRemoteFirstPageRef.current;
+        shouldBypassWebSeed ||
+        forceRemoteFirstPageRef.current ||
+        isSameQueryRevalidation;
       forceRemoteFirstPageRef.current = false;
       let response: IMarketTokenListResponseWithSource;
       try {
@@ -557,10 +569,12 @@ export function useMarketTokenList({
         !responseWithSource.__fromColdCacheFallback &&
         Array.isArray(responseWithSource.list)
       ) {
+        const fetchedAt = Date.now();
+        lastRemoteFirstPageFetchAtRef.current = fetchedAt;
         pendingRemoteFirstPageLoadedQueryKeyRef.current = requestQueryKey;
         trustedMarketTokenListFallbackRef.current = {
           data: nextResult,
-          updatedAt: Date.now(),
+          updatedAt: fetchedAt,
         };
         latestAuthoritativeFirstPageResultRef.current = {
           queryKey: requestQueryKey,
@@ -590,7 +604,12 @@ export function useMarketTokenList({
       timeFrame,
     ],
     {
-      checkIsFocused: !platformEnv.isWeb,
+      checkIsFocused: !platformEnv.isWeb || isTabActive !== undefined,
+      overrideIsFocused:
+        isTabActive === undefined
+          ? undefined
+          : (focused) =>
+              platformEnv.isWeb ? isTabActive : focused && isTabActive,
       // Native pages can mount before the default network is initialized.
       // usePromiseResult captures watchLoading when its runner is created.
       watchLoading: platformEnv.isNative || hasNetworkId,

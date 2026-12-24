@@ -21,6 +21,7 @@ import type { IMarketPerpsToken } from './hooks/useMarketPerpsTokenList';
 
 interface IMobileMarketPerpsFlatListProps {
   selectedCategoryId: string;
+  isTabActive?: boolean;
   shouldSuppressItemPress?: () => boolean;
 }
 
@@ -28,6 +29,7 @@ const EMPTY_DATA: IMarketPerpsToken[] = [];
 
 function MobileMarketPerpsFlatListImpl({
   selectedCategoryId,
+  isTabActive,
   shouldSuppressItemPress,
 }: IMobileMarketPerpsFlatListProps) {
   const { navigateToPerps } = usePerpsNavigation();
@@ -35,6 +37,7 @@ function MobileMarketPerpsFlatListImpl({
 
   const { tokens, isLoading } = useMarketPerpsTokenList({
     selectedCategoryId,
+    isTabActive,
   });
 
   const handleTokenPress = useCallback(

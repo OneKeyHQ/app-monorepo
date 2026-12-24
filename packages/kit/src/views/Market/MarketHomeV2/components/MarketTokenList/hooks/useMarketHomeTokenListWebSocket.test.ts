@@ -1,7 +1,10 @@
 import {
+  MOBILE_MARKET_HOME_WS_INITIAL_ROWS,
+  MOBILE_MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
   applyMarketTokenListLiveOverrides,
   buildMarketHomeTokenSubscriptions,
   findMatchingSubscription,
+  getMobileMarketWsSubscriptionRange,
 } from './useMarketHomeTokenListWebSocket';
 
 import type { IMarketToken } from '../MarketTokenData';
@@ -233,5 +236,36 @@ describe('market home token list websocket helpers', () => {
         ],
       })[0],
     ).toMatchObject({ address: '', price: 2, turnover: 5 });
+  });
+
+  test('computes restrained mobile visible-row subscription ranges', () => {
+    expect(getMobileMarketWsSubscriptionRange({ tokenCount: 0 })).toEqual({
+      start: 0,
+      end: 0,
+    });
+    expect(getMobileMarketWsSubscriptionRange({ tokenCount: 5 })).toEqual({
+      start: 0,
+      end: 5,
+    });
+    expect(getMobileMarketWsSubscriptionRange({ tokenCount: 50 })).toEqual({
+      start: 0,
+      end: MOBILE_MARKET_HOME_WS_INITIAL_ROWS,
+    });
+    expect(
+      getMobileMarketWsSubscriptionRange({
+        tokenCount: 50,
+        visibleRange: { firstIndex: 10, lastIndex: 18 },
+      }),
+    ).toEqual({
+      start: 8,
+      end: 21,
+    });
+    const capped = getMobileMarketWsSubscriptionRange({
+      tokenCount: 50,
+      visibleRange: { firstIndex: 5, lastIndex: 45 },
+    });
+    expect(capped.end - capped.start).toBe(
+      MOBILE_MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+    );
   });
 });

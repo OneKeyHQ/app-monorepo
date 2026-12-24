@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { recordRecentMarketTokenQuote } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/marketRecentTokenQuotes';
 import type { IMarketTokenListLiveOverride } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/MarketTokenListBase';
 
 let currentTokenLiveData: IMarketTokenListLiveOverride | undefined;
@@ -32,6 +33,17 @@ function isSameLiveData(
 export function setCurrentTokenLiveData(
   next: IMarketTokenListLiveOverride | undefined,
 ) {
+  if (
+    next?.networkId &&
+    next.address !== undefined &&
+    next.price !== undefined
+  ) {
+    recordRecentMarketTokenQuote({
+      networkId: next.networkId,
+      address: next.address,
+      price: next.price,
+    });
+  }
   if (isSameLiveData(currentTokenLiveData, next)) {
     return;
   }

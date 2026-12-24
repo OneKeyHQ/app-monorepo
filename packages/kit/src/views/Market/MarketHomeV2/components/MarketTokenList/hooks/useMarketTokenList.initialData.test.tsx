@@ -1581,4 +1581,83 @@ describe('useMarketTokenList initial data', () => {
     expect(latestResult?.isError).toBe(true);
     expect(latestResult?.data).toEqual([]);
   });
+
+  it('bypasses service cache on same-query revalidation after cooldown and pauses inactive tabs (OK-62112)', async () => {
+    let now = 5_000_000;
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      mutablePlatformEnv.isWeb = false;
+      mutablePlatformEnv.isNative = true;
+      mockFetchMarketTokenList.mockResolvedValue(
+        createResponse('tok1', 'Token 1', 'TK1'),
+      );
+
+      let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+      const Probe = ({
+        category,
+        isTabActive = true,
+      }: {
+        category: string;
+        isTabActive?: boolean;
+      }) => {
+        latestResult = useMarketTokenList({
+          networkId: 'evm--1',
+          pollingInterval: 0,
+          pageSize: 20,
+          type: category,
+          isTabActive,
+        });
+        return null;
+      };
+
+      const view = render(<Probe category="trending" />);
+      await waitFor(() =>
+        expect(latestResult?.isProvisionalFirstPageResult).toBe(false),
+      );
+      expect(mockFetchMarketTokenList).toHaveBeenCalled();
+      for (const [, options] of mockFetchMarketTokenList.mock.calls) {
+        expect(options).toBeUndefined();
+      }
+
+      // Same-query revalidation after >= 3s bypasses ServiceMarketV2 memoizee cache.
+      mockFetchMarketTokenList.mockClear();
+      now += 3500;
+      await act(async () => {
+        latestResult?.refresh();
+        await Promise.resolve();
+      });
+      await waitFor(() =>
+        expect(mockFetchMarketTokenList).toHaveBeenCalledTimes(1),
+      );
+      expect(mockFetchMarketTokenList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: 'trending' }),
+        { forceRemote: true },
+      );
+
+      // An inactive sibling tab pauses focus-gated refreshes until active again.
+      mockFetchMarketTokenList.mockClear();
+      now += 4000;
+      view.rerender(<Probe category="trending" isTabActive={false} />);
+      await act(async () => {
+        latestResult?.refresh();
+        await Promise.resolve();
+      });
+      expect(mockFetchMarketTokenList).not.toHaveBeenCalled();
+
+      // Switching to a different active query does NOT pass forceRemote on its initial load.
+      mockFetchMarketTokenList.mockClear();
+      now += 4000;
+      view.rerender(<Probe category="meme" isTabActive />);
+      await waitFor(() =>
+        expect(latestResult?.isProvisionalFirstPageResult).toBe(false),
+      );
+      expect(mockFetchMarketTokenList).toHaveBeenCalled();
+      expect(mockFetchMarketTokenList.mock.calls[0]?.[0]).toEqual(
+        expect.objectContaining({ type: 'meme' }),
+      );
+      expect(mockFetchMarketTokenList.mock.calls[0]?.[1]).toBeUndefined();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });
