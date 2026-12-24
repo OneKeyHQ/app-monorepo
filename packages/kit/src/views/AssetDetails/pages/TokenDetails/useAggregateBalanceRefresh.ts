@@ -11,6 +11,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { IAccountToken } from '@onekeyhq/shared/types/token';
 
@@ -131,8 +132,13 @@ export function useAggregateBalanceRefresh({
             if (data || isStale) {
               readForSeq[tokenKey] = Math.max(seq, readForSeq[tokenKey] ?? 0);
             }
-          } catch {
+          } catch (error) {
             // Still outstanding: read again at the next interval.
+            defaultLogger.app.error.log(
+              `Aggregate token balance refresh failed (${member.networkId}): ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
           }
         }),
       );

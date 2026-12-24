@@ -1,8 +1,15 @@
+import { useMemo } from 'react';
+
 import { render } from '@testing-library/react-native';
 
+import {
+  TokenDetailsContext,
+  useTokenDetailsContext,
+} from './TokenDetailsContext';
 import TokenDetailsView from './TokenDetailsView';
 
 import type { IProps } from '.';
+import type { ITokenDetailsContextValue } from './TokenDetailsContext';
 
 const mockPager = jest.fn<null, [unknown]>(() => null);
 const mockHistory = jest.fn<null, [unknown]>(() => null);
@@ -16,9 +23,6 @@ jest.mock('./TokenDetailsHistory', () => ({
 jest.mock('./TokenDetailsHeader', () => ({
   __esModule: true,
   default: () => null,
-}));
-jest.mock('./TokenDetailsContext', () => ({
-  useTokenDetailsContext: () => ({ setTokenAccountMap: jest.fn() }),
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -93,5 +97,33 @@ it('uses ordinary history outside Starknet', () => {
   expect(mockPager).not.toHaveBeenCalled();
   expect(mockHistory).toHaveBeenCalledWith(
     expect.not.objectContaining({ starknetPrivacyMode: expect.anything() }),
+  );
+});
+
+it('leaves the no-address page once the address is created elsewhere', () => {
+  // The context's own default is all the page needs besides the map.
+  const Page = ({ tokenAccountMap }: { tokenAccountMap: object }) => {
+    const context = useTokenDetailsContext();
+    const value = useMemo(
+      () => ({ ...context, tokenAccountMap }) as ITokenDetailsContextValue,
+      [context, tokenAccountMap],
+    );
+    return (
+      <TokenDetailsContext.Provider value={value}>
+        <TokenDetailsView
+          {...props}
+          networkId="aptos--1"
+          walletId="hd-1"
+          accountId=""
+        />
+      </TokenDetailsContext.Provider>
+    );
+  };
+  const { rerender } = render(<Page tokenAccountMap={{}} />);
+  expect(mockHistory).not.toHaveBeenCalled();
+
+  rerender(<Page tokenAccountMap={{ 'aptos--1_0x1': 'hd-1--aptos' }} />);
+  expect(mockHistory).toHaveBeenCalledWith(
+    expect.objectContaining({ accountId: 'hd-1--aptos' }),
   );
 });

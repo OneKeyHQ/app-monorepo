@@ -1740,8 +1740,9 @@ function useAllNetworkRequests<T>(params: {
   // and dropping the result: a token sent under All Networks kept its old
   // balance in the home list until the next full fan-out. A batch issued
   // before the owner's fan-out resolved its accounts is skipped (that fan-out
-  // covers it). One issued while that fan-out initializes the view waits for
-  // it, as it may have read those accounts before they changed. One that a
+  // covers it). One issued while that fan-out is still fetching waits for it,
+  // as it may have read those accounts before they changed; cached tokens on
+  // screen do not mean it is done. One that a
   // newer run, an enabled-network change or an owner change overtakes stops
   // publishing: the newer run owns the view.
   // Only members of the owning run's account set are fetched: an event
@@ -1761,9 +1762,7 @@ function useAllNetworkRequests<T>(params: {
       if (!runAccountKeys || runAccountKeys.generation !== generation) {
         return;
       }
-      if (!allNetworkDataInit.current) {
-        await activeRunDoneRef.current;
-      }
+      await activeRunDoneRef.current;
       const isRequestCurrent = () =>
         liveRunOwnerKeyRef.current === ownerKey &&
         runGenerationRef.current === generation &&

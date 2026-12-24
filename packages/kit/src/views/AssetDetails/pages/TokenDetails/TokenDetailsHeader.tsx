@@ -462,7 +462,11 @@ function TokenDetailsHeaderContent({
       tokenDetailsPromiseOptions,
     );
 
-  const tokenDetails = tokenDetailsResult ?? cachedTokenDetails;
+  // The Overview may have read this balance since this header last did.
+  const tokenDetails =
+    tokenDetailsContext[tokenDetailsKey]?.data ??
+    tokenDetailsResult ??
+    cachedTokenDetails;
 
   useEffect(() => {
     if (!tokenDetails || (isTabView && !focusParam)) {

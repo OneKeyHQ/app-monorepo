@@ -153,6 +153,7 @@ jest.mock('./WalletTokenDividend', () => ({ WalletTokenDividend: () => null }));
 const networkId = 'evm--42161';
 const noop = () => {};
 const noDetails = {};
+const noSeq = {};
 
 function Header({
   accountId,
@@ -267,6 +268,34 @@ describe('balance refresh', () => {
     );
     await settleBalanceRequest();
     expect(mockFetchTokensDetails).toHaveBeenCalledTimes(1);
+    expect(mockHeroProps.balanceParsed).toBe('0');
+  });
+
+  it('shows a balance read elsewhere after its own', async () => {
+    const accountId = 'account-read-by-overview';
+    mockFetchTokensDetails.mockResolvedValue([{ balanceParsed: '12.5' }]);
+    const { rerender } = render(
+      <Header accountId={accountId} balanceRefreshSeq={noSeq} />,
+    );
+    await settleBalanceRequest();
+    expect(mockHeroProps.balanceParsed).toBe('12.5');
+
+    rerender(
+      <Header
+        accountId={accountId}
+        balanceRefreshSeq={noSeq}
+        tokenDetails={{
+          [buildTokenDetailsKey({
+            accountId,
+            networkId,
+            tokenAddress: '0xusdc',
+          })]: {
+            init: true,
+            data: { balanceParsed: '0' } as IFetchTokenDetailItem,
+          },
+        }}
+      />,
+    );
     expect(mockHeroProps.balanceParsed).toBe('0');
   });
 

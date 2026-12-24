@@ -100,7 +100,10 @@ type IResp = { networkId: string };
 
 let ownerSeq = 0;
 
-function setup({ holdAccounts = false }: { holdAccounts?: boolean } = {}) {
+function setup({
+  holdAccounts = false,
+  hasCache = false,
+}: { holdAccounts?: boolean; hasCache?: boolean } = {}) {
   // A distinct owner per test keeps the module-level accounts cache apart.
   ownerSeq += 1;
   const walletId = `hd-${ownerSeq}`;
@@ -157,7 +160,8 @@ function setup({ holdAccounts = false }: { holdAccounts?: boolean } = {}) {
             pending.push({ resolve: () => resolve({ networkId }), reject });
           });
         },
-        allNetworkCacheRequests: async () => null,
+        allNetworkCacheRequests: async ({ networkId }: { networkId: string }) =>
+          hasCache ? { networkId } : null,
         allNetworkCacheData: async () => {},
         allNetworkAccountsData: () => {
           fanOutCount.current += 1;
@@ -347,30 +351,36 @@ describe('useAllNetworkRequests: per-account refresh outside a fan-out', () => {
     ]);
   });
 
-  it('fetches an account again after the first fan-out when its change arrived during it', async () => {
-    const ctx = setup();
-    await ctx.waitForFirstFanOut();
-    // Both requests are out: ETH may have been read before it changed.
-    const batch = ctx.refreshAccounts([ctx.eth]);
-    await ctx.flush();
-    expect(ctx.requests).toHaveLength(2);
+  it.each([
+    ['first fan-out', false],
+    ['fan-out behind cached tokens', true],
+  ])(
+    'fetches an account again after the %s when its change arrived during it',
+    async (_, hasCache) => {
+      const ctx = setup({ hasCache });
+      await ctx.waitForFirstFanOut();
+      // Both requests are out: ETH may have been read before it changed.
+      const batch = ctx.refreshAccounts([ctx.eth]);
+      await ctx.flush();
+      expect(ctx.requests).toHaveLength(2);
 
-    await ctx.settleRequests();
-    await ctx.waitForPending(1);
-    expect(ctx.requests.map((request) => request.networkId)).toEqual([
-      'evm--1',
-      'sui--mainnet',
-      'evm--1',
-    ]);
-    await ctx.settleRequests();
-    await batch;
-    expect(ctx.settled).toEqual([
-      ['evm--1', 1],
-      ['sui--mainnet', 1],
-      ['evm--1', 1],
-    ]);
-    expect(ctx.fanOutCount.current).toBe(1);
-  });
+      await ctx.settleRequests();
+      await ctx.waitForPending(1);
+      expect(ctx.requests.map((request) => request.networkId)).toEqual([
+        'evm--1',
+        'sui--mainnet',
+        'evm--1',
+      ]);
+      await ctx.settleRequests();
+      await batch;
+      expect(ctx.settled).toEqual([
+        ['evm--1', 1],
+        ['sui--mainnet', 1],
+        ['evm--1', 1],
+      ]);
+      expect(ctx.fanOutCount.current).toBe(1);
+    },
+  );
 
   it('drops a waiting batch when the owner changes before the fan-out ends', async () => {
     const ctx = setup();

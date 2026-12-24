@@ -23,6 +23,7 @@ const mockReadTokenDetails = jest.fn<
   [IMockChangedAccount & { tokenAddress: string }]
 >();
 const mockRequestBalanceRefresh = jest.fn<void, [IMockChangedAccount]>();
+const mockLogError = jest.fn<void, [string]>();
 let mockTokenAccountMap: Record<string, string> = {};
 // Asks for a refresh the way a member's history list does.
 let mockAskForRefresh: (account: IMockChangedAccount) => void;
@@ -59,6 +60,11 @@ jest.mock('./TokenDetailsContext', () => ({
       tokenAccountMap,
       setTokenAccountMap,
     };
+  },
+}));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: (message: string) => mockLogError(message) } },
   },
 }));
 // The history read runs through the real usePromiseResult, which takes these
@@ -263,6 +269,9 @@ describe('useAggregateBalanceRefresh', () => {
 
     await settleHistoryRead();
     expect(mockReadTokenDetails).toHaveBeenCalledTimes(1);
+    expect(mockLogError).toHaveBeenCalledWith(
+      expect.stringContaining('(evm--42161): network'),
+    );
     // The first read failed, the second came back empty.
     await nextInterval();
     expect(mockReadTokenDetails).toHaveBeenCalledTimes(2);

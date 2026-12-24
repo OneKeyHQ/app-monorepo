@@ -44,7 +44,11 @@ function TokenDetailsViews(props: IProps) {
   const [deriveInfo, setDeriveInfo] = useState(deriveInfoProp);
   const [deriveType, setDeriveType] = useState(deriveTypeProp);
 
-  const { setTokenAccountMap } = useTokenDetailsContext();
+  const { tokenAccountMap, setTokenAccountMap } = useTokenDetailsContext();
+  // An address created since the page opened, here or from Receive, is only in
+  // the page's own map.
+  const accountMapKey = `${networkId}_${tokenInfo.address}`;
+  const currentAccountId = accountId || tokenAccountMap[accountMapKey];
 
   const depsChecker =
     debugUtils.useDebugHooksDepsChangedChecker('TokenDetailsViews');
@@ -76,15 +80,12 @@ function TokenDetailsViews(props: IProps) {
     }
   }, [deriveInfo, deriveType, networkId]);
 
-  const [currentAccountId, setCurrentAccountId] = useState(accountId);
-
   const handleCreateAccount = useCallback(
     async (params: { accounts: IDBAccount[] } | undefined) => {
       if (params && params.accounts && params.accounts.length > 0) {
-        setCurrentAccountId(params.accounts[0].id);
         setTokenAccountMap((prev) => ({
           ...prev,
-          [`${networkId}_${tokenInfo.address}`]: params.accounts[0].id,
+          [accountMapKey]: params.accounts[0].id,
         }));
 
         if (
@@ -117,7 +118,7 @@ function TokenDetailsViews(props: IProps) {
       refreshAllNetworkState,
       intl,
       setTokenAccountMap,
-      tokenInfo.address,
+      accountMapKey,
     ],
   );
 
