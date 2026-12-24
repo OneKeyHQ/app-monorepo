@@ -9,14 +9,17 @@ import { useWebPointerReorder } from './useWebPointerReorder';
 function ReorderList({
   onDragEnd,
   axis = 'vertical',
+  isGroup,
 }: {
   onDragEnd: (move: { from: number; to: number }) => void;
   axis?: 'horizontal' | 'vertical';
+  isGroup?: boolean;
 }) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const { getItemProps } = useWebPointerReorder({
     axis,
     itemCount: 3,
+    isGroup,
     scrollContainerRef,
     onDragEnd,
   });
@@ -195,3 +198,42 @@ it('supports keyboard lift, move, cancellation and drop', () => {
   fireEvent.keyDown(first, { key: 'Enter' });
   expect(onDragEnd).toHaveBeenCalledWith({ from: 0, to: 1 });
 });
+
+it.each([
+  ['the whole list', false, 440],
+  ['the end of its group', true, 70],
+])(
+  'scrolls to %s while a row is held at the edge',
+  (_, isGroup, expectedScroll) => {
+    jest.useFakeTimers();
+    const onDragEnd = jest.fn();
+    const { getByTestId } = render(
+      <ReorderList onDragEnd={onDragEnd} isGroup={isGroup} />,
+    );
+    const list = getByTestId('list');
+    // Three rows of 50 in a list of 540, of which 100 are visible.
+    Object.defineProperties(list, {
+      clientHeight: { value: 100 },
+      scrollHeight: { value: 540 },
+    });
+    jest.spyOn(list, 'getBoundingClientRect').mockReturnValue(rect(0, 100));
+    ['A', 'B', 'C'].forEach((name, index) => {
+      jest
+        .spyOn(getByTestId(name), 'getBoundingClientRect')
+        .mockImplementation(() => rect(index * 50 - list.scrollTop, 50));
+    });
+    // Lifted near its lower end, so the row itself stays above the pointer.
+    pointer(getByTestId('A'), 'pointerdown', { y: 45, buttons: 1 });
+    pointer(document, 'pointermove', { y: 85, buttons: 1 });
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(list.scrollTop).toBeGreaterThanOrEqual(expectedScroll - 10);
+    expect(list.scrollTop).toBeLessThanOrEqual(expectedScroll);
+
+    // Next to the list, where only a group accepts the drop.
+    pointer(document, 'pointerup', { x: 300, y: 85, buttons: 0 });
+    expect(onDragEnd.mock.calls).toEqual(isGroup ? [[{ from: 0, to: 2 }]] : []);
+    jest.useRealTimers();
+  },
+);

@@ -53,6 +53,11 @@ export interface IUseWebPointerReorderOptions {
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   isItemDisabled?: (index: number) => boolean;
   requireHandle?: boolean;
+  /**
+   * The items are one group of a longer list: autoscroll stops at the end of
+   * the group, and a drop counts wherever the pointer is released.
+   */
+  isGroup?: boolean;
   onDragStart?: (sourceIndex: number) => void;
   onDragEnd?: (params: { from: number; to: number }) => void;
   onDragCancel?: () => void;
@@ -99,6 +104,7 @@ export function useWebPointerReorder(options: IUseWebPointerReorderOptions) {
     axis,
     enabled = true,
     itemCount,
+    isGroup,
     isItemDisabled,
     requireHandle,
     scrollContainerRef,
@@ -241,8 +247,16 @@ export function useWebPointerReorder(options: IUseWebPointerReorderOptions) {
       const delta =
         Math.max(0, edge - endDistance) - Math.max(0, edge - offset);
       const before = getScroll(el);
+      const { rows, to } = session.drag;
+      const last = delta < 0 ? rows[0] : rows[rows.length - 1];
+      // The lifted row has the last place, and that place is in view.
+      const isGroupEndReached =
+        isGroup &&
+        to === last.index &&
+        last.start >= before &&
+        last.end <= before + getViewportSize(el);
       // Use the pre-drag content bounds even if the browser reports overflow from transforms.
-      if (delta !== 0 && edge > 0) {
+      if (delta !== 0 && edge > 0 && !isGroupEndReached) {
         setScroll(
           el,
           before +
@@ -370,7 +384,7 @@ export function useWebPointerReorder(options: IUseWebPointerReorderOptions) {
       stop(false);
       return;
     }
-    const inside = !isOutside(position, el.getBoundingClientRect());
+    const inside = isGroup || !isOutside(position, el.getBoundingClientRect());
     if (inside) {
       session.point = position;
       updatePointer(session);
