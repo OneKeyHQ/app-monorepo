@@ -2033,7 +2033,7 @@ describe('page information', () => {
     });
     return server;
   };
-  const openCard = (orderId = '01J') => {
+  const openCard = (orderId = '01J', status = '') => {
     mockRoute.params = {
       userId: null,
       ...openSupportContext(
@@ -2041,7 +2041,10 @@ describe('page information', () => {
           key: `buy:${orderId}`,
           title: 'buyOrder',
           description: `Order ${orderId}`,
-          fields: [{ name: 'orderId', value: orderId }],
+          fields: [
+            { name: 'status', value: status },
+            { name: 'orderId', value: orderId },
+          ],
         },
         '6.9.0',
       ),
@@ -2067,6 +2070,20 @@ describe('page information', () => {
     await screen.findByTestId('support-context-message');
     expect(screen.queryByTestId('support-context-request')).toBeNull();
     expect(server.writes).toBe(1);
+  });
+
+  it('lists a long status in full, behind the line that opens the details', async () => {
+    mockServer();
+    const status = 'Execution reverted '.repeat(20).trim();
+    openCard('01J', status);
+    const toggle = await screen.findByTestId('support-context-toggle');
+    expect(screen.queryByText(status)).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByText(status)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('support-context-allow'));
+    await screen.findByTestId('support-context-message');
+    fireEvent.click(screen.getByTestId('support-context-toggle'));
+    expect(screen.getByText(status)).toBeTruthy();
   });
 
   it('closes on request and comes back from the add button', async () => {

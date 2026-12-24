@@ -95,6 +95,33 @@ describe('support context', () => {
     expect(value.endsWith('…')).toBe(true);
   });
 
+  it('does not cut an emoji in half', () => {
+    const [{ value }] = build([
+      { name: 'statusCode', value: '😀'.repeat(300) },
+    ]).fields;
+    expect(value).toBe(`${'😀'.repeat(249)}…`);
+  });
+
+  it('reads back a headline that looks like a field', () => {
+    const context = buildSupportContext(
+      {
+        key: 'x',
+        title: 'buyOrder',
+        description: 'Status: failed',
+        fields: [{ name: 'orderId', value: '01J' }],
+      },
+      '6.9.0',
+    );
+    const text = supportContextToText(context);
+    expect(parseSupportContext(text)).toEqual(context);
+    // Without the blank line, all that is lost is which of the two it was.
+    expect(
+      parseSupportContext(text.replace('\n\n', '\n'))?.fields,
+    ).toHaveLength(3);
+    const bare = '[OneKey] Buy order\nApp version: 6.9.0';
+    expect(parseSupportContext(bare)?.fields).toHaveLength(1);
+  });
+
   it('shortens the longest values of a message that is too long as a whole', () => {
     const context = buildSupportContext(
       {

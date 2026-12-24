@@ -125,7 +125,9 @@ function clean(value: unknown, maxLength: number, isHash = false) {
     .trim();
   for (const pattern of isHash ? SECRETS : [PRIVATE_HEX, ...SECRETS])
     text = text.replace(pattern, '[REDACTED]');
-  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+  if (text.length <= maxLength) return text;
+  // Not through the middle of an emoji: half of one is no valid text.
+  return `${text.slice(0, maxLength - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
 }
 
 // Everything that changes a value happens here, before the card shows it, so
@@ -181,17 +183,18 @@ function parseField(line: string) {
   return name ? { name, value: line.slice(end + 2) } : undefined;
 }
 
-// Reads a sent message back. Blank lines do not count, as the server may drop
-// them. Anything that does not match line by line stays an ordinary message.
+// Reads a sent message back. The blank line tells a headline that looks like a
+// field; the server may drop it, so nothing else depends on it. Anything that
+// does not match line by line stays an ordinary message.
 export function parseSupportContext(text: string): ISupportContext | undefined {
   if (!text.startsWith(PREFIX)) return undefined;
-  const [first, ...rest] = text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
+  const lines = text.split('\n').map((line) => line.trim());
+  const [first, ...rest] = lines.filter(Boolean);
   const title = titleByWire.get(first.slice(PREFIX.length));
   if (!title || !rest.length) return undefined;
-  const description = parseField(rest[0]) ? undefined : rest.shift();
+  const hasHeadline = !!lines[1] && lines[2] === '' && rest.length > 1;
+  const description =
+    hasHeadline || !parseField(rest[0]) ? rest.shift() : undefined;
   const fields = rest.flatMap((line) => parseField(line) ?? []);
   return fields.length && fields.length === rest.length
     ? { title, description, fields }

@@ -23,18 +23,22 @@ import type { IntlShape } from 'react-intl';
 // This much shows at once; more waits behind one line that says how many.
 const MAX_OPEN_FIELDS = 5;
 const MAX_OPEN_LENGTH = 300;
+// A status in a few words. A longer one is an error text.
+const MAX_SUMMARY_STATUS = 60;
 
-// Which one it is and how it stands. The status is read here and is not
-// repeated in the list below.
+// Which one it is and how it stands. The status is read here and not repeated
+// in the list below, unless it is too long: then this is only how it begins.
 function getSummary(context: ISupportContext, intl: IntlShape) {
   const title = intl.formatMessage({ id: SUPPORT_TITLES[context.title].label });
   const status = context.fields.find((field) => field.name === 'status');
+  const isDetailCut = (status?.value.length ?? 0) > MAX_SUMMARY_STATUS;
   return {
     title: context.description ?? title,
     detail: [context.description && title, status?.value]
       .filter(Boolean)
       .join(' · '),
-    rows: context.fields.filter((field) => field !== status),
+    isDetailCut,
+    rows: context.fields.filter((field) => isDetailCut || field !== status),
   };
 }
 
@@ -50,7 +54,7 @@ function ContextSummary({
   inverse?: boolean;
   end?: ReactNode;
 }) {
-  const { title, detail } = getSummary(context, useIntl());
+  const { title, detail, isDetailCut } = getSummary(context, useIntl());
   return (
     <XStack gap="$3" alignItems="center">
       <YStack
@@ -82,6 +86,8 @@ function ContextSummary({
           <SizableText
             size="$bodyMd"
             color={inverse ? '$textInverseSubdued' : '$textSubdued'}
+            numberOfLines={isDetailCut ? 2 : numberOfLines}
+            style={{ wordBreak: 'break-word' } as object}
           >
             {detail}
           </SizableText>
@@ -141,7 +147,14 @@ const Chevron = ({
 );
 
 // As high as the composer below (46) to the touch, the usual 38 beside a mouse.
-const ACTION_HEIGHT = { py: '$2.5', $gtMd: { py: '$1.5' } } as const;
+// Little room at the sides, so that "Tentar novamente" is one line at 375.
+const ACTION_STYLE = {
+  px: '$1.5',
+  py: '$2.5',
+  $gtMd: { py: '$1.5' },
+  // Where it still takes two lines.
+  textAlign: 'center',
+} as const;
 
 // Asks before anything is sent. As wide as the composer, since it speaks for
 // the app; what the user has sent stands on the right.
@@ -232,7 +245,7 @@ export function SupportContextRequest({
           testID="support-context-decline"
           flex={1}
           flexBasis={0}
-          {...ACTION_HEIGHT}
+          {...ACTION_STYLE}
           disabled={sending}
           onPress={onDecline}
         >
@@ -244,7 +257,7 @@ export function SupportContextRequest({
           testID="support-context-allow"
           flex={1}
           flexBasis={0}
-          {...ACTION_HEIGHT}
+          {...ACTION_STYLE}
           variant="primary"
           loading={sending}
           disabled={disabled || sending}
