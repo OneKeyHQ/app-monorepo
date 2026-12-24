@@ -81,7 +81,10 @@ import ActionBuy from './ActionBuy';
 import { LocalWalletPoolStatus } from './LocalWalletPoolStatus';
 import StarknetPrivacyBlock from './StarknetPrivacyBlock';
 import TokenDetailsBalanceHero from './TokenDetailsBalanceHero';
-import { useTokenDetailsContext } from './TokenDetailsContext';
+import {
+  buildTokenDetailsKey,
+  useTokenDetailsContext,
+} from './TokenDetailsContext';
 import { TokenDetailsDeFiBlock } from './TokenDetailsDeFiBlock';
 import { TokenPrivacyPanel } from './TokenPrivacyPanel';
 import {
@@ -332,12 +335,16 @@ function TokenDetailsHeaderContent({
       ? privacyChainPoolDisplay
       : undefined;
 
-  const tokenDetailsKey = accountUtils.buildAccountValueKey({
+  const tokenDetailsKey = buildTokenDetailsKey({
     accountId,
     networkId,
+    tokenAddress: tokenInfo.address,
   });
   // Moves when this account's history reports new or settled transactions.
-  const balanceRefreshCount = balanceRefreshSeq[tokenDetailsKey] ?? 0;
+  const balanceRefreshCount =
+    balanceRefreshSeq[
+      accountUtils.buildAccountValueKey({ accountId, networkId })
+    ] ?? 0;
   const tokenDetailsCacheKey = `${accountId}_${networkId}_${
     tokenInfo.address ?? ''
   }_${settings.currencyInfo.id}`;

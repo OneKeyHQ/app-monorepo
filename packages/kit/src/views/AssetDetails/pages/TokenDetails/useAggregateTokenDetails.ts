@@ -12,7 +12,10 @@ import type {
   ITokenFiat,
 } from '@onekeyhq/shared/types/token';
 
-import { useTokenDetailsContext } from './TokenDetailsContext';
+import {
+  buildTokenDetailsKey,
+  useTokenDetailsContext,
+} from './TokenDetailsContext';
 
 export type IAggregateTokenDetailsRow = {
   token: IAccountToken;
@@ -42,11 +45,15 @@ export function useAggregateTokenDetails({
     const getDetail = (
       token: IAccountToken,
     ): IFetchTokenDetailItem | undefined => {
-      const detailKey = `${
-        token.accountId ||
-        tokenAccountMap[`${token.networkId || ''}_${token.address}`] ||
-        ''
-      }_${token.networkId || ''}`;
+      const networkId = token.networkId || '';
+      const detailKey = buildTokenDetailsKey({
+        accountId:
+          token.accountId ||
+          tokenAccountMap[`${networkId}_${token.address}`] ||
+          '',
+        networkId,
+        tokenAddress: token.address,
+      });
       const contextDetail = tokenDetails[detailKey]?.data;
       if (contextDetail) {
         return contextDetail;

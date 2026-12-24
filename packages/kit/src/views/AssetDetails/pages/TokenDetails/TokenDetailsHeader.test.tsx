@@ -8,7 +8,10 @@ import { act, render } from '@testing-library/react-native';
 
 import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
 
-import { TokenDetailsContext } from './TokenDetailsContext';
+import {
+  TokenDetailsContext,
+  buildTokenDetailsKey,
+} from './TokenDetailsContext';
 import TokenDetailsHeader from './TokenDetailsHeader';
 
 import type { IProps } from '.';
@@ -250,7 +253,11 @@ describe('balance refresh', () => {
         accountId={accountId}
         balanceRefreshSeq={{}}
         tokenDetails={{
-          [`${accountId}_${networkId}`]: {
+          [buildTokenDetailsKey({
+            accountId,
+            networkId,
+            tokenAddress: '0xusdc',
+          })]: {
             init: true,
             data: { balanceParsed: '0' } as IFetchTokenDetailItem,
           },

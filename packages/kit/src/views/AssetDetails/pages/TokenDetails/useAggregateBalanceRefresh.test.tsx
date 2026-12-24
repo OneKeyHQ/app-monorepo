@@ -107,7 +107,7 @@ describe('useAggregateBalanceRefresh', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     mockFetchAccountHistory.mockReset();
-    mockReadTokenDetails.mockReset().mockResolvedValue({});
+    mockReadTokenDetails.mockReset().mockResolvedValue({ data: {} });
     mockRequestBalanceRefresh.mockClear();
     mockTokenAccountMap = {};
     emit = jest.spyOn(appEventBus, 'emit').mockImplementation(() => true);
@@ -238,6 +238,38 @@ describe('useAggregateBalanceRefresh', () => {
     act(() => mockAskForRefresh(arbitrumAccount));
     await settleHistoryRead();
     expect(mockReadTokenDetails).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
+  it('reads a member again at the next interval until its balance arrives', async () => {
+    mockFetchAccountHistory
+      .mockResolvedValueOnce({ accountsWithChangedTxs: [arbitrumAccount] })
+      .mockResolvedValue({ accountsWithChangedTxs: [] });
+    mockReadTokenDetails
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({});
+    const { unmount } = renderHook(() =>
+      useAggregateBalanceRefresh({
+        accountId: 'home-account',
+        tokens,
+        isAllNetworks: true,
+        isActive: true,
+      }),
+    );
+    const nextInterval = () =>
+      act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+
+    await settleHistoryRead();
+    expect(mockReadTokenDetails).toHaveBeenCalledTimes(1);
+    // The first read failed, the second came back empty.
+    await nextInterval();
+    expect(mockReadTokenDetails).toHaveBeenCalledTimes(2);
+    await nextInterval();
+    expect(mockReadTokenDetails).toHaveBeenCalledTimes(3);
+    await nextInterval();
+    expect(mockReadTokenDetails).toHaveBeenCalledTimes(3);
     unmount();
   });
 

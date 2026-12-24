@@ -90,6 +90,7 @@ import { AssetDetailsTestIDs } from '../../testIDs';
 
 import {
   TokenDetailsContext,
+  buildTokenDetailsKey,
   useTokenDetailsContext,
 } from './TokenDetailsContext';
 import TokenDetailsFooter from './TokenDetailsFooter';
@@ -1159,6 +1160,7 @@ function TokenDetailsView() {
             return {
               accountId: token.accountId ?? accountId,
               networkId: token.networkId ?? networkId,
+              tokenAddress: token.address,
               isInit: true,
               data: {
                 info: token,
@@ -1234,17 +1236,22 @@ export default function TokenDetailsModal() {
     ({
       accountId,
       networkId,
+      tokenAddress,
       isInit,
       data,
     }: {
       accountId: string;
       networkId: string;
+      tokenAddress: string;
       isInit: boolean;
       data: IFetchTokenDetailItem;
     }) => {
       setTokenDetails((prev) => ({
         ...prev,
-        [`${accountId}_${networkId}`]: { init: isInit, data },
+        [buildTokenDetailsKey({ accountId, networkId, tokenAddress })]: {
+          init: isInit,
+          data,
+        },
       }));
     },
     [],
@@ -1255,6 +1262,7 @@ export default function TokenDetailsModal() {
       details: {
         accountId: string;
         networkId: string;
+        tokenAddress: string;
         isInit: boolean;
         data: IFetchTokenDetailItem;
       }[],
@@ -1262,7 +1270,7 @@ export default function TokenDetailsModal() {
       const dataToUpdate = details.reduce(
         (acc, detail) => ({
           ...acc,
-          [`${detail.accountId}_${detail.networkId}`]: {
+          [buildTokenDetailsKey(detail)]: {
             init: detail.isInit,
             data: detail.data,
           },
@@ -1302,7 +1310,7 @@ export default function TokenDetailsModal() {
   >(
     async ({ accountId, networkId, tokenAddress }) => {
       const reads = readOrderRef.current;
-      const key = `${accountId}_${networkId}_${tokenAddress}`;
+      const key = buildTokenDetailsKey({ accountId, networkId, tokenAddress });
       reads.started += 1;
       const order = reads.started;
       const details = await backgroundApiProxy.serviceToken.fetchTokensDetails({
@@ -1316,7 +1324,13 @@ export default function TokenDetailsModal() {
       }
       if (data) {
         reads.stored[key] = order;
-        updateTokenDetails({ accountId, networkId, isInit: true, data });
+        updateTokenDetails({
+          accountId,
+          networkId,
+          tokenAddress,
+          isInit: true,
+          data,
+        });
       }
       return { data };
     },

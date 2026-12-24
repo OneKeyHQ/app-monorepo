@@ -130,6 +130,7 @@ it('orders aggregate tabs by descending fiat as details arrive and keeps the sel
       mockUpdateDetails({
         accountId: 'account',
         networkId: token.$key,
+        tokenAddress: token.address,
         isInit: true,
         data: { info: token, ...fiat(value) },
       }),
@@ -195,14 +196,15 @@ it('drops a details response once a read that started later was stored', async (
         responses.push((balanceParsed) => resolve([{ balanceParsed }]));
       }),
   );
-  const read = (networkId: string) =>
+  const read = (networkId: string, tokenAddress = '0xusdc') =>
     mockContext.readTokenDetails({
       accountId: 'account',
       networkId,
-      tokenAddress: '0xusdc',
+      tokenAddress,
     });
-  const balanceOf = (networkId: string) =>
-    mockContext.tokenDetails[`account_${networkId}`]?.data?.balanceParsed;
+  const balanceOf = (networkId: string, tokenAddress = '0xusdc') =>
+    mockContext.tokenDetails[`account_${networkId}_${tokenAddress}`]?.data
+      ?.balanceParsed;
 
   const older = read('Base');
   const newer = read('Base');
@@ -224,5 +226,14 @@ it('drops a details response once a read that started later was stored', async (
     responses[3]('7');
     await next;
   });
+  expect(balanceOf('Base')).toBe('7');
+
+  // Another token of the same account and network has its own entry.
+  const otherToken = read('Base', '0xother');
+  await act(async () => {
+    responses[4]('1');
+    await otherToken;
+  });
+  expect(balanceOf('Base', '0xother')).toBe('1');
   expect(balanceOf('Base')).toBe('7');
 });

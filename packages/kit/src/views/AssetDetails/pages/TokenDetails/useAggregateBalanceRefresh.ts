@@ -114,24 +114,35 @@ export function useAggregateBalanceRefresh({
     },
   );
 
-  // The refresh count each member was last read for, by token key.
+  // The refresh count each member's balance was last stored for, by token key.
   const readForSeqRef = useRef<Record<string, number>>({});
   usePromiseResult(
     async () => {
-      const outstanding = members.filter(({ tokenKey, ...member }) => {
-        const seq =
-          balanceRefreshSeq[accountUtils.buildAccountValueKey(member)] ?? 0;
-        const isOutstanding = seq > (readForSeqRef.current[tokenKey] ?? 0);
-        readForSeqRef.current[tokenKey] = seq;
-        return isOutstanding;
-      });
-      await Promise.all(outstanding.map((member) => readTokenDetails(member)));
+      const readForSeq = readForSeqRef.current;
+      await Promise.all(
+        members.map(async ({ tokenKey, ...member }) => {
+          const seq =
+            balanceRefreshSeq[accountUtils.buildAccountValueKey(member)] ?? 0;
+          if (seq <= (readForSeq[tokenKey] ?? 0)) {
+            return;
+          }
+          try {
+            const { data, isStale } = await readTokenDetails(member);
+            if (data || isStale) {
+              readForSeq[tokenKey] = Math.max(seq, readForSeq[tokenKey] ?? 0);
+            }
+          } catch {
+            // Still outstanding: read again at the next interval.
+          }
+        }),
+      );
     },
     [members, balanceRefreshSeq, readTokenDetails],
     {
+      // Only for reads that failed: history does not report a change twice.
+      pollingInterval: POLLING_INTERVAL_FOR_HISTORY,
       // A request made while a member's tab is in view waits for the Overview.
       overrideIsFocused: (isPageFocused) => isPageFocused && isActive,
-      keepResultIfError: true,
     },
   );
 }
