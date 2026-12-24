@@ -101,6 +101,7 @@ import {
   useSubscriptionActiveAtom,
 } from '../../../states/jotai/contexts/hyperliquid/atoms';
 import { markPerpsL2BookReceived } from '../../../states/jotai/contexts/hyperliquid/utils/l2BookUtils';
+import { useIsPerpsAccountSelectionResolved } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { upsertPerpsActiveAssetCtxColdCacheEntry } from '../hooks/usePerpsActiveAssetCtxDisplay';
 import { usePrewarmPerpsTokenSelectorImages } from '../hooks/usePrewarmPerpsTokenSelectorImages';
 import {
@@ -1726,7 +1727,25 @@ function useHyperliquidInstrumentSwitchRequest() {
   }, [actions]);
 }
 
+function usePreloadUsdcWithdrawal() {
+  const isFocused = usePerpRouteFocused();
+  const [account] = usePerpsActiveAccountAtom();
+  const resolved = useIsPerpsAccountSelectionResolved();
+  const accountAddress =
+    resolved && account.accountId
+      ? (account.accountAddress ?? undefined)
+      : undefined;
+  useEffect(() => {
+    if (isFocused) {
+      void backgroundApiProxy.serviceHyperliquidExchange
+        .preloadUsdcWithdrawal({ accountAddress })
+        .catch(noop);
+    }
+  }, [accountAddress, isFocused]);
+}
+
 function PerpsGlobalEffectsView() {
+  usePreloadUsdcWithdrawal();
   usePrewarmPerpsTokenSelectorImages();
   useHydrateFavoritesBarMarketCache();
   useHyperliquidEventBusListener();
