@@ -22,17 +22,19 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import {
   EarnText,
   getCheckAmountAlertProps,
 } from '@onekeyhq/kit/src/components/EarnAlertContent';
-import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
-import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import SlippageSettingDialog from '@onekeyhq/kit/src/components/SlippageSettingDialog';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
-import { EarnFormFooter } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
+import {
+  EarnFormFooter,
+  useIsEarnActionInline,
+} from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
 import { StakeProgress } from '@onekeyhq/kit/src/views/Staking/components/StakeProgress';
 import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
@@ -305,7 +307,6 @@ function RepayWithCollateralForm({
   const navigation = useAppNavigation();
   const { handleOpenWebSite } = useBrowserAction().current;
   const [amountValue, setAmountValue] = useState('');
-  const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const [submitting, setSubmitting] = useState(false);
   const [storedQuote, setQuote] = useState<
     IRepayWithCollateralQuote | undefined
@@ -375,6 +376,21 @@ function RepayWithCollateralForm({
     maxBalance,
     amountValue,
     setAmountValue,
+  });
+  // Typed as the repay from the wallet beside it (ManagePosition), so the
+  // keypad stays the same as the two are switched. 100% is Max
+  const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad: platformEnv.isNative && !isActionInline,
+    testIDPrefix: 'borrow-collateral-repay-amount',
+    value: amountValue,
+    onChange: onChangeAmountValue,
+    maxDecimals: decimals ?? 6,
+    balance,
+    onSelectStage: (stage) =>
+      stage === 100 ? onMax() : onSelectPercentageStage(stage),
+    tokenSymbol,
+    disabled: Boolean(isDisabled) || submitting,
   });
 
   const { tokenSelectorTriggerProps } = useTokenSelector({
@@ -1047,40 +1063,41 @@ function RepayWithCollateralForm({
 
   return (
     <>
-      <StakingFormWrapper>
+      <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
         <YStack gap="$3">
           <Stack position="relative" opacity={isDisabled ? 0.7 : 1}>
-            <StakingAmountInput
-              title={inputTitle}
-              disabled={!!isDisabled}
-              hasError={isCheckAmountMessageError}
-              value={amountValue}
-              onChange={onChangeAmountValue}
-              onBlur={onBlurAmountValue}
-              tokenSelectorTriggerProps={tokenSelectorTriggerProps}
-              inputProps={{
-                placeholder: '0',
-                autoFocus: !isDisabled,
-              }}
-              balanceProps={{
-                value: balance,
-                iconText: intl.formatMessage({
-                  id: ETranslations.defi_borrow_repay_remaining_debt,
-                }),
-                onPress: isDisabled ? undefined : onMax,
-              }}
-              valueProps={{
-                value: currentValue,
-                currency: currentValue ? currencySymbol : undefined,
-              }}
-              enableMaxAmount
-              maxAmountText={intl.formatMessage({
-                id: ETranslations.global_max,
-              })}
-              usePercentageKeyboardAccessory
-              onAmountFocusChange={onAmountFocusChange}
-              onSelectPercentageStage={onSelectPercentageStage}
-            />
+            {amountKeypad.renderAmountBox(
+              <StakingAmountInput
+                title={inputTitle}
+                disabled={!!isDisabled}
+                hasError={isCheckAmountMessageError}
+                value={amountValue}
+                onChange={onChangeAmountValue}
+                onBlur={onBlurAmountValue}
+                tokenSelectorTriggerProps={tokenSelectorTriggerProps}
+                inputProps={{
+                  placeholder: '0',
+                  autoFocus: !isDisabled,
+                }}
+                balanceProps={{
+                  value: balance,
+                  iconText: intl.formatMessage({
+                    id: ETranslations.defi_borrow_repay_remaining_debt,
+                  }),
+                  onPress: isDisabled ? undefined : onMax,
+                }}
+                valueProps={{
+                  value: currentValue,
+                  currency: currentValue ? currencySymbol : undefined,
+                }}
+                enableMaxAmount
+                maxAmountText={intl.formatMessage({
+                  id: ETranslations.global_max,
+                })}
+                onSelectPercentageStage={onSelectPercentageStage}
+                {...amountKeypad.inputProps}
+              />,
+            )}
             <Stack mt="$2">
               <YStack borderRadius="$3" bg="$bgSubdued">
                 <XStack justifyContent="space-between" pt="$2.5" px="$3.5">
@@ -1337,14 +1354,8 @@ function RepayWithCollateralForm({
           loading: submitting || checkAmountLoading,
           disabled: isButtonDisabled,
         }}
-        keyboardStage={
-          platformEnv.isNativeIOSPhone ? null : (
-            <PercentageStageOnKeyboard
-              isAmountFocused={isAmountFocused && !isDisabled}
-              onSelectPercentageStage={onSelectPercentageStage}
-            />
-          )
-        }
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
       />
     </>
   );

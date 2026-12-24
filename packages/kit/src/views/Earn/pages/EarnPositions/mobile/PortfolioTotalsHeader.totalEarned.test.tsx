@@ -92,7 +92,8 @@ it('puts Total earned under the first figure once every position is counted (P15
   const cell = line.parentElement?.textContent ?? '';
   expect(cell).toContain('earn_defi_assets__title');
   expect(cell.indexOf('100')).toBeLessThan(cell.indexOf('$12.5'));
-  expect(cell).not.toContain('earn.rewards');
+  expect(screen.getByText('referral_earnings__title')).toBeTruthy();
+  expect(cell).not.toContain('referral_earnings__title');
 });
 
 it('waits for the first figure on a first load', () => {

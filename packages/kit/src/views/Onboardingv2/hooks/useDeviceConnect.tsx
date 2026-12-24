@@ -9,7 +9,10 @@ import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
 import { Button, Dialog, Stack, Toast, XStack } from '@onekeyhq/components';
-import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import {
+  opensSupportInPanel,
+  showIntercom,
+} from '@onekeyhq/kit/src/views/Intercom/client';
 import type { IDBCreateHwWalletParamsBase } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import {
   EHardwareUiStateAction,
@@ -505,7 +508,8 @@ export function useDeviceConnect({
                         size="large"
                         $gtMd={{ size: 'medium' } as any}
                         onPress={async () => {
-                          await packageAlertDialog.close();
+                          if (!opensSupportInPanel())
+                            await packageAlertDialog.close();
                           await showIntercom();
                         }}
                       >

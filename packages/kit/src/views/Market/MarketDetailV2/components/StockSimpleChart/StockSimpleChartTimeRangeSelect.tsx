@@ -55,23 +55,38 @@ type IStockChartSelectionRef = {
 };
 
 type IStockChartEntry = {
-  stockId?: string;
+  scopeKey?: string;
   enteredAt: number;
   selectionRef?: IStockChartSelectionRef;
   marketSession?: string;
   selection?: IStockSimpleChartSelection;
 };
 
-function createStockChartEntry(
-  stockId?: string,
+function createStockChartEntry({
   enteredAt = Date.now(),
-  selectionRef?: IStockChartSelectionRef,
-): IStockChartEntry {
+  scopeKey,
+  selectionRef,
+  stockId,
+  tokenScopeKey,
+}: {
+  enteredAt?: number;
+  scopeKey?: string;
+  selectionRef?: IStockChartSelectionRef;
+  stockId?: string;
+  tokenScopeKey?: string;
+}): IStockChartEntry {
+  const retained = selectionRef?.current;
+  const isRetainedValid =
+    Boolean(retained) &&
+    (!tokenScopeKey ||
+      !retained?.tokenScopeKey ||
+      retained.tokenScopeKey === tokenScopeKey ||
+      (!retained.isAutoFallback && Boolean(stockId)));
   return {
-    stockId,
+    scopeKey,
     enteredAt,
     selectionRef,
-    selection: selectionRef?.current,
+    selection: isRetainedValid ? retained : undefined,
   };
 }
 
@@ -95,21 +110,37 @@ export function useStockSimpleChartSelection(
   stockId?: string,
   quoteRequestedAt?: number,
   stockEnteredAt?: number,
-  // Scoped to the current stock page visit so switching Simple <-> Pro keeps
+  // Scoped to the current page visit so switching Simple <-> Pro keeps
   // a manual pick while leaving and re-entering resets to the entry default.
   chartSelectionRef?: IStockChartSelectionRef,
+  // Optional token identity so non-stock token switches reset selection and
+  // stock token-variant switches do not inherit another variant's auto-fallback.
+  tokenScopeKey?: string,
 ) {
   const showsSessions = priceMode === 'share' && sessionsSupported;
   const { basicConfig } = useMarketBasicConfig({ enabled: sessionsSupported });
   const tradingHours = basicConfig?.stockTradingHours?.US;
+  const entryScopeKey = stockId ?? tokenScopeKey;
   const [storedEntry, setStockEntry] = useState(() =>
-    createStockChartEntry(stockId, stockEnteredAt, chartSelectionRef),
+    createStockChartEntry({
+      enteredAt: stockEnteredAt,
+      scopeKey: entryScopeKey,
+      selectionRef: chartSelectionRef,
+      stockId,
+      tokenScopeKey,
+    }),
   );
   const entry =
-    storedEntry.stockId === stockId &&
+    storedEntry.scopeKey === entryScopeKey &&
     storedEntry.selectionRef === chartSelectionRef
       ? storedEntry
-      : createStockChartEntry(stockId, stockEnteredAt, chartSelectionRef);
+      : createStockChartEntry({
+          enteredAt: stockEnteredAt,
+          scopeKey: entryScopeKey,
+          selectionRef: chartSelectionRef,
+          stockId,
+          tokenScopeKey,
+        });
   let entryMarketSession = entry.marketSession;
   if (entryMarketSession === undefined && sessionsSupported) {
     const schedule = getUSMarketTradingHours(
@@ -132,8 +163,14 @@ export function useStockSimpleChartSelection(
   if (entry !== storedEntry || entryMarketSession !== entry.marketSession) {
     setStockEntry({ ...entry, marketSession: entryMarketSession });
   }
+  const activeSelection =
+    entry.selection?.isAutoFallback &&
+    tokenScopeKey &&
+    entry.selection.tokenScopeKey !== tokenScopeKey
+      ? undefined
+      : entry.selection;
   const selection =
-    entry.selection ??
+    activeSelection ??
     (sessionsSupported
       ? resolveStockSimpleChartDefaultSelection({
           marketSession: entryMarketSession,
@@ -159,7 +196,7 @@ export function useStockSimpleChartSelection(
   const pickSelection = useCallback(
     (next: IStockSimpleChartSelection) => {
       setStockEntry((current) =>
-        current.stockId === stockId &&
+        current.scopeKey === entryScopeKey &&
         current.selectionRef === chartSelectionRef
           ? { ...current, selection: next }
           : current,
@@ -168,22 +205,39 @@ export function useStockSimpleChartSelection(
         chartSelectionRef.current = next;
       }
     },
-    [chartSelectionRef, stockId],
+    [chartSelectionRef, entryScopeKey],
   );
   const selectRange = useCallback(
     (next: IStockSimpleChartRange) => {
       pickSelection({
         range: next,
         lastSession: selectionRef.current.lastSession,
+        ...(tokenScopeKey ? { tokenScopeKey } : undefined),
       });
     },
-    [pickSelection],
+    [pickSelection, tokenScopeKey],
+  );
+  const selectAutoFallbackRange = useCallback(
+    (next: IStockSimpleChartRange) => {
+      pickSelection({
+        range: next,
+        lastSession: selectionRef.current.lastSession,
+        isAutoFallback: true,
+        ...(tokenScopeKey ? { tokenScopeKey } : undefined),
+      });
+    },
+    [pickSelection, tokenScopeKey],
   );
   const selectSession = useCallback(
     (next: IStockSimpleChartSession) => {
-      pickSelection({ range: '1D', session: next, lastSession: next });
+      pickSelection({
+        range: '1D',
+        session: next,
+        lastSession: next,
+        ...(tokenScopeKey ? { tokenScopeKey } : undefined),
+      });
     },
-    [pickSelection],
+    [pickSelection, tokenScopeKey],
   );
   let chartRanges: readonly IStockSimpleChartRange[] =
     TOKEN_SIMPLE_CHART_RANGES;
@@ -195,6 +249,9 @@ export function useStockSimpleChartSelection(
   return {
     range,
     session,
+    // True once the user (or an auto-fallback for this token) has chosen a
+    // selection for this visit, so Simple -> Pro -> Simple keeps empty picks.
+    hasExplicitSelection: Boolean(activeSelection),
     // The capsule and its sessions; ranges only otherwise.
     showsSessions,
     chartRanges,
@@ -204,6 +261,7 @@ export function useStockSimpleChartSelection(
     // The quick range buttons stay unselected while a session is drawn.
     selectedRange: session ? undefined : range,
     selectRange,
+    selectAutoFallbackRange,
     selectSession,
   };
 }

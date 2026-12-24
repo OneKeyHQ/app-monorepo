@@ -4,7 +4,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS } from '../PerpDialogLayout';
-import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 
 import AddPositionForm, { type IAddPositionParams } from './AddPositionModal';
 
@@ -28,14 +27,12 @@ export function showAddPositionDialog({
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
-          <PerpKeyboardAwareDialogContent>
-            <AddPositionForm
-              coin={coin}
-              isBuy={isBuy}
-              accountAddress={accountAddress}
-              onClose={() => dialogInstance.close()}
-            />
-          </PerpKeyboardAwareDialogContent>
+          <AddPositionForm
+            coin={coin}
+            isBuy={isBuy}
+            accountAddress={accountAddress}
+            onClose={() => dialogInstance.close()}
+          />
         </PerpsProviderMirror>
       </PerpsAccountSelectorProviderMirror>
     ),
