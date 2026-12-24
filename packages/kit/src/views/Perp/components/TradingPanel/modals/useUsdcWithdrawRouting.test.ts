@@ -300,9 +300,8 @@ describe('open withdrawal form routing', () => {
         enabled: true,
         ready: route.isWithdrawRouteReady,
         errorMessage: 'Please try again',
-        retryRoute: route.hasWithdrawRouteFetchFailed
-          ? route.refreshWithdrawRoute
-          : undefined,
+        routeFailed: route.hasWithdrawRouteFetchFailed,
+        retryRoute: route.retryWithdrawRoute,
       });
     });
     await waitFor(() => expect(result.current.showRetry).toBe(true));
@@ -311,10 +310,60 @@ describe('open withdrawal form routing', () => {
       await result.current.retry();
     });
     expect(getRoute).toHaveBeenCalledTimes(2);
+    expect(getRoute).toHaveBeenLastCalledWith({
+      destinationId: 'arbitrum',
+      forceRefresh: true,
+    });
     expect(result.current.showRetry).toBe(false);
     expect(Toast.error).toHaveBeenCalledTimes(1);
     expect(onRoutingChange).not.toHaveBeenCalled();
   });
+
+  it.each(['bridge', 'cctp', 'offline'] as const)(
+    'rechecks routing before retrying failed CCTP checks when the route is %s',
+    async (nextRoute) => {
+      const retryFee = jest.fn(async () => {});
+      const retryReserve = jest.fn(async () => {});
+      const { result } = renderHook(() => {
+        const route = useUsdcWithdrawRouting(initialProps);
+        const cctp = route.withdrawRoute === 'cctp';
+        const retry = useWithdrawRetry({
+          scopeKey: route.withdrawRoute,
+          routeReady: route.isWithdrawRouteReady,
+          routeFailed: route.hasWithdrawRouteFetchFailed,
+          enabled: true,
+          ready: !cctp && route.isWithdrawRouteReady,
+          errorMessage: 'Retry',
+          retryRoute: route.retryWithdrawRoute,
+          retryFee: cctp ? retryFee : undefined,
+          retryReserve: cctp ? retryReserve : undefined,
+        });
+        return { ...route, ...retry };
+      });
+      await waitFor(() => expect(result.current.showRetry).toBe(true));
+      const pending = Promise.withResolvers<'bridge' | 'cctp'>();
+      getRoute.mockReturnValueOnce(pending.promise);
+      await act(async () => {
+        void result.current.retry();
+      });
+      expect(getRoute).toHaveBeenLastCalledWith({
+        destinationId: 'arbitrum',
+        forceRefresh: true,
+      });
+      expect(retryFee).not.toHaveBeenCalled();
+      expect(retryReserve).not.toHaveBeenCalled();
+      await act(async () => {
+        if (nextRoute === 'offline') pending.reject(new Error('offline'));
+        else pending.resolve(nextRoute);
+      });
+      expect(result.current.showRetry).toBe(nextRoute !== 'bridge');
+      expect(result.current.hasWithdrawRouteFetchFailed).toBe(
+        nextRoute === 'offline',
+      );
+      expect(retryFee).toHaveBeenCalledTimes(nextRoute === 'cctp' ? 1 : 0);
+      expect(retryReserve).toHaveBeenCalledTimes(nextRoute === 'cctp' ? 1 : 0);
+    },
+  );
 
   it('requires a new confirmation after a failed submission before enabling the form again', async () => {
     const { result, rerender } = renderHook(useUsdcWithdrawRouting, {
@@ -397,6 +446,7 @@ describe('withdrawal retry action', () => {
       enabled: true,
       ready: false,
       errorMessage: 'Retry',
+      retryRoute: async () => true,
       retryFee: jest.fn(async () => {}),
       retryReserve: jest.fn(async () => {}),
     };
@@ -418,6 +468,29 @@ describe('withdrawal retry action', () => {
     expect(Toast.error).toHaveBeenCalledTimes(1);
   });
 
+  it('drops pending checks if the account changes during route validation', async () => {
+    const validation = Promise.withResolvers<boolean>();
+    const retryFee = jest.fn(async () => {});
+    const props = {
+      scopeKey: 'a:arbitrum',
+      routeReady: true,
+      enabled: true,
+      ready: false,
+      errorMessage: 'Retry',
+      retryRoute: () => validation.promise,
+      retryFee,
+    };
+    const { result, rerender } = renderHook(useWithdrawRetry, {
+      initialProps: props,
+    });
+    await act(async () => {
+      void result.current.retry();
+    });
+    rerender({ ...props, scopeKey: 'b:arbitrum' });
+    await act(async () => validation.resolve(true));
+    expect(retryFee).not.toHaveBeenCalled();
+  });
+
   it('releases retry on a scope change without a late completion unlocking the next retry', async () => {
     const first = Promise.withResolvers<void>();
     const next = Promise.withResolvers<void>();
@@ -427,6 +500,7 @@ describe('withdrawal retry action', () => {
       enabled: true,
       ready: false,
       errorMessage: 'Retry',
+      retryRoute: async () => true,
       retryFee: () => first.promise,
     };
     const { result, rerender } = renderHook(useWithdrawRetry, {
@@ -468,6 +542,7 @@ describe('withdrawal retry action', () => {
       enabled: true,
       ready: false,
       errorMessage: 'Retry',
+      retryRoute: async () => true,
       retryFee,
       retryReserve,
     };
@@ -504,13 +579,14 @@ describe('withdrawal retry action', () => {
   });
 
   it('does not override a disabled flow or toast from an unfocused form', async () => {
-    const retryRoute = jest.fn(async () => {});
+    const retryRoute = jest.fn(async () => true);
     const props = {
       scopeKey: 'a:base',
       routeReady: false,
       enabled: false,
       ready: false,
       errorMessage: 'Retry',
+      routeFailed: true,
       retryRoute,
     };
     const { result, rerender } = renderHook(useWithdrawRetry, {

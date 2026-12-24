@@ -58,6 +58,9 @@ export function useUsdcWithdrawRouting({
         ? lastArbitrumRoute.route
         : 'cctp',
   );
+  // An explicit retry uses the same runner as focus changes so its nonce still
+  // protects the form from an older response.
+  const retryRef = useRef<{ needsChecks: boolean } | undefined>(undefined);
   // Reuse the preload on open and resume. Submission rechecks the live policy.
   const {
     result,
@@ -66,12 +69,19 @@ export function useUsdcWithdrawRouting({
   } = usePromiseResult(
     async () => {
       if (!enabled || isSubmitting) return undefined;
+      const retry = retryRef.current;
+      retryRef.current = undefined;
       const route = await backgroundApiProxy.serviceHyperliquidExchange
         .getUsdcWithdrawRoute({
           destinationId: withdrawDestinationId,
-          forceRefresh: false,
+          forceRefresh: Boolean(retry),
         })
         .catch(() => undefined);
+      if (retry) {
+        retry.needsChecks =
+          route === 'cctp' ||
+          (withdrawDestinationId === 'hyperevm' && route !== 'bridge');
+      }
       return { route, forceLegacyUsdcWithdraw, withdrawDestinationId };
     },
     [enabled, isSubmitting, forceLegacyUsdcWithdraw, withdrawDestinationId],
@@ -81,6 +91,17 @@ export function useUsdcWithdrawRouting({
       revalidateOnReconnect: true,
     },
   );
+  const retryWithdrawRoute = async () => {
+    const retry = { needsChecks: false };
+    retryRef.current = retry;
+    try {
+      await refreshWithdrawRoute();
+      return retry.needsChecks;
+    } finally {
+      if (retryRef.current === retry) retryRef.current = undefined;
+    }
+  };
+
   useEffect(() => {
     if (
       !forceLegacyUsdcWithdraw &&
@@ -187,5 +208,6 @@ export function useUsdcWithdrawRouting({
     withdrawDestinations,
     setRouteResult,
     refreshWithdrawRoute,
+    retryWithdrawRoute,
   };
 }

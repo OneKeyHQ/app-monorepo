@@ -6,6 +6,7 @@ import { useRouteIsFocusedWhenEnabled } from '@onekeyhq/kit/src/hooks/useRouteIs
 export function useWithdrawRetry({
   scopeKey,
   routeReady,
+  routeFailed,
   enabled,
   ready,
   errorMessage,
@@ -15,10 +16,12 @@ export function useWithdrawRetry({
 }: {
   scopeKey: string;
   routeReady: boolean;
+  routeFailed?: boolean;
   enabled: boolean;
   ready: boolean;
   errorMessage: string;
-  retryRoute?: () => Promise<void>;
+  // False stops checks for a route that changed or could not be confirmed.
+  retryRoute: () => Promise<boolean>;
   retryFee?: () => Promise<void>;
   retryReserve?: () => Promise<void>;
 }) {
@@ -29,13 +32,15 @@ export function useWithdrawRetry({
   const isRetrying = retryingScope === scopeKey;
   // Speculative checks can fail before we know if the route even needs them.
   const failed = Boolean(
-    retryRoute || (routeReady && (retryFee || retryReserve)),
+    routeFailed || (routeReady && (retryFee || retryReserve)),
   );
 
   useEffect(() => {
     notified.current = false;
-    retryInFlight.current = undefined;
     setRetryingScope(undefined);
+    return () => {
+      retryInFlight.current = undefined;
+    };
   }, [scopeKey]);
 
   useEffect(() => {
@@ -62,11 +67,9 @@ export function useWithdrawRetry({
     notified.current = false;
     setRetryingScope(scopeKey);
     try {
-      await Promise.allSettled([
-        retryRoute?.(),
-        routeReady ? retryFee?.() : undefined,
-        routeReady ? retryReserve?.() : undefined,
-      ]);
+      if (!(await retryRoute())) return;
+      if (retryInFlight.current !== request) return;
+      await Promise.allSettled([retryFee?.(), retryReserve?.()]);
     } finally {
       if (retryInFlight.current === request) {
         retryInFlight.current = undefined;

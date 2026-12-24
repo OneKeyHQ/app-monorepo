@@ -378,6 +378,7 @@ function DepositWithdrawContent({
     withdrawDestinations,
     setRouteResult,
     refreshWithdrawRoute,
+    retryWithdrawRoute,
   } = useUsdcWithdrawRouting({
     enabled: selectedAction === 'withdraw',
     isSubmitting,
@@ -1766,7 +1767,8 @@ function DepositWithdrawContent({
     errorMessage: intl.formatMessage({
       id: ETranslations.global_unknown_error_retry_message,
     }),
-    retryRoute: routeFailed ? refreshWithdrawRoute : undefined,
+    routeFailed,
+    retryRoute: retryWithdrawRoute,
     retryFee: feeFailed ? refreshWithdrawFee : undefined,
     retryReserve: hasWithdrawReserveFetchFailed
       ? refreshWithdrawReserve
