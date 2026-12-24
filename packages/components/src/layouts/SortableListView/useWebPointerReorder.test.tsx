@@ -201,7 +201,7 @@ it('supports keyboard lift, move, cancellation and drop', () => {
 
 it.each([
   ['the whole list', false, 440],
-  ['the end of its group', true, 60],
+  ['the end of its group', true, 70],
 ])(
   'scrolls to %s while a row is held at the edge',
   (_, isGroup, expectedScroll) => {
@@ -222,8 +222,9 @@ it.each([
         .spyOn(getByTestId(name), 'getBoundingClientRect')
         .mockImplementation(() => rect(index * 50 - list.scrollTop, 50));
     });
-    pointer(getByTestId('A'), 'pointerdown', { y: 25, buttons: 1 });
-    pointer(document, 'pointermove', { y: 95, buttons: 1 });
+    // Lifted near its lower end, so the row itself stays above the pointer.
+    pointer(getByTestId('A'), 'pointerdown', { y: 45, buttons: 1 });
+    pointer(document, 'pointermove', { y: 85, buttons: 1 });
     act(() => {
       jest.advanceTimersByTime(2000);
     });
@@ -231,7 +232,7 @@ it.each([
     expect(list.scrollTop).toBeLessThanOrEqual(expectedScroll);
 
     // Next to the list, where only a group accepts the drop.
-    pointer(document, 'pointerup', { x: 300, y: 95, buttons: 0 });
+    pointer(document, 'pointerup', { x: 300, y: 85, buttons: 0 });
     expect(onDragEnd.mock.calls).toEqual(isGroup ? [[{ from: 0, to: 2 }]] : []);
     jest.useRealTimers();
   },

@@ -54,8 +54,8 @@ export interface IUseWebPointerReorderOptions {
   isItemDisabled?: (index: number) => boolean;
   requireHandle?: boolean;
   /**
-   * The items are one group of a longer list: autoscroll only brings the group
-   * into view, and a drop counts wherever the pointer is released.
+   * The items are one group of a longer list: autoscroll stops at the end of
+   * the group, and a drop counts wherever the pointer is released.
    */
   isGroup?: boolean;
   onDragStart?: (sourceIndex: number) => void;
@@ -247,14 +247,16 @@ export function useWebPointerReorder(options: IUseWebPointerReorderOptions) {
       const delta =
         Math.max(0, edge - endDistance) - Math.max(0, edge - offset);
       const before = getScroll(el);
-      const { rows } = session.drag;
-      const isGroupEndVisible =
+      const { rows, to } = session.drag;
+      const last = delta < 0 ? rows[0] : rows[rows.length - 1];
+      // The lifted row has the last place, and that place is in view.
+      const isGroupEndReached =
         isGroup &&
-        (delta < 0
-          ? rows[0].start >= before
-          : rows[rows.length - 1].end <= before + getViewportSize(el));
+        to === last.index &&
+        last.start >= before &&
+        last.end <= before + getViewportSize(el);
       // Use the pre-drag content bounds even if the browser reports overflow from transforms.
-      if (delta !== 0 && edge > 0 && !isGroupEndVisible) {
+      if (delta !== 0 && edge > 0 && !isGroupEndReached) {
         setScroll(
           el,
           before +
