@@ -40,7 +40,10 @@ import {
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemoArtifacts';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import type { ISignedTxPro } from '@onekeyhq/core/src/types';
-import { getDefaultPQRpcUrl } from '@onekeyhq/shared/src/config/pqDemo';
+import {
+  getDefaultPQRpcUrl,
+  getPqDemoPresetDeployment,
+} from '@onekeyhq/shared/src/config/pqDemo';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { convertDeviceResponse } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
 
@@ -227,6 +230,7 @@ export function resolvePQDemoConfig(
 ) {
   const chainId = normalizePositiveChainId(options?.chainId);
   const chainDep = settings?.deploymentsByChainId?.[String(chainId)];
+  const presetDep = getPqDemoPresetDeployment(chainId);
   const useLegacyTopLevel = chainId === PQ_DEMO_CHAIN_ID;
 
   const rpcUrl = resolveEffectiveRpcUrl({
@@ -241,30 +245,36 @@ export function resolvePQDemoConfig(
     rawKey ||
     (chainId === PQ_DEMO_CHAIN_ID ? PQ_DEMO_DEFAULT_DEPLOYER_PRIVATE_KEY : '');
 
+  const verifierOverride =
+    options?.verifierAddress !== undefined
+      ? options.verifierAddress.trim()
+      : (chainDep?.verifierAddress ?? '').trim() ||
+        (useLegacyTopLevel ? (settings?.verifierAddress ?? '').trim() : '') ||
+        (presetDep?.verifierAddress ?? '').trim();
+
+  const tokenOverride =
+    options?.tokenAddress !== undefined
+      ? options.tokenAddress.trim()
+      : (chainDep?.tokenAddress ?? '').trim() ||
+        (useLegacyTopLevel ? (settings?.tokenAddress ?? '').trim() : '') ||
+        (presetDep?.tokenAddress ?? '').trim();
+
+  const accountOverride =
+    options?.accountAddress !== undefined
+      ? options.accountAddress.trim()
+      : (chainDep?.accountAddress ?? '').trim() ||
+        (useLegacyTopLevel ? (settings?.accountAddress ?? '').trim() : '') ||
+        (presetDep?.accountAddress ?? '').trim();
+
   return {
     chainId,
     protocolMode: (settings?.protocolMode ??
       'pq_digest') as IPQDemoProtocolMode,
     rpcUrl,
     deployerPrivateKey,
-    verifierOverride: (
-      options?.verifierAddress ??
-      chainDep?.verifierAddress ??
-      (useLegacyTopLevel ? settings?.verifierAddress : '') ??
-      ''
-    ).trim(),
-    tokenOverride: (
-      options?.tokenAddress ??
-      chainDep?.tokenAddress ??
-      (useLegacyTopLevel ? settings?.tokenAddress : '') ??
-      ''
-    ).trim(),
-    accountOverride: (
-      options?.accountAddress ??
-      chainDep?.accountAddress ??
-      (useLegacyTopLevel ? settings?.accountAddress : '') ??
-      ''
-    ).trim(),
+    verifierOverride,
+    tokenOverride,
+    accountOverride,
     externalDeployerUrl: (settings?.externalDeployerUrl ?? '')
       .trim()
       .replace(/\/+$/, ''),
@@ -350,6 +360,204 @@ async function verifyLeanSphincsAt(
   );
 }
 
+const PQ_EIP7825_TX_GAS_CAP = ethers.BigNumber.from(16_777_216);
+const PQ_SAFE_DEPLOY_MAX_GAS = ethers.BigNumber.from(16_600_000);
+const DEFAULT_VERIFIER_DEPLOY_GAS_LIMIT = 16_600_000;
+const DEFAULT_MOCK_USDC_DEPLOY_GAS_LIMIT = 3_500_000;
+const DEFAULT_LEAN_ACCOUNT_DEPLOY_GAS_LIMIT = 8_000_000;
+const DEFAULT_MINT_GAS_LIMIT = 350_000;
+const DEFAULT_SET_KEY_GAS_LIMIT = 200_000;
+const MIN_LIVE_PRIORITY_FEE_WEI = ethers.BigNumber.from('50000000'); // 0.05 gwei
+
+function computeBufferedGasLimit(
+  estimated: ethers.BigNumber,
+): ethers.BigNumber {
+  const buffered = estimated.lt(1_000_000)
+    ? (() => {
+        const pct = estimated.mul(125).div(100);
+        const plusMargin = estimated.add(30_000);
+        return pct.gt(plusMargin) ? pct : plusMargin;
+      })()
+    : estimated.mul(120).div(100);
+  if (
+    estimated.lte(PQ_SAFE_DEPLOY_MAX_GAS) &&
+    buffered.gt(PQ_SAFE_DEPLOY_MAX_GAS)
+  ) {
+    return PQ_SAFE_DEPLOY_MAX_GAS;
+  }
+  if (
+    estimated.lte(PQ_EIP7825_TX_GAS_CAP) &&
+    buffered.gt(PQ_EIP7825_TX_GAS_CAP)
+  ) {
+    return PQ_EIP7825_TX_GAS_CAP;
+  }
+  return buffered;
+}
+
+async function fetchPreferredFeeData(
+  provider: ethers.providers.JsonRpcProvider,
+): Promise<{
+  maxFeePerGas: ethers.BigNumber | null;
+  maxPriorityFeePerGas: ethers.BigNumber | null;
+  lastBaseFeePerGas: ethers.BigNumber | null;
+  gasPrice: ethers.BigNumber | null;
+}> {
+  const feeData = await provider.getFeeData();
+  let rpcPriority: ethers.BigNumber | undefined;
+  if (typeof provider.send === 'function') {
+    try {
+      const hex = await provider.send('eth_maxPriorityFeePerGas', []);
+      if (hex !== undefined && hex !== null) {
+        const parsed = ethers.BigNumber.from(hex);
+        if (parsed.gte(0)) {
+          rpcPriority = parsed;
+        }
+      }
+    } catch {
+      // Ignore RPCs that do not implement eth_maxPriorityFeePerGas.
+    }
+  }
+  if (!rpcPriority) {
+    return feeData;
+  }
+
+  // Avoid ethers v5's hardcoded 1.5 gwei priority fallback inflating high-gas deployments on low-fee testnets.
+  const effectivePriority = rpcPriority.gt(MIN_LIVE_PRIORITY_FEE_WEI)
+    ? rpcPriority
+    : MIN_LIVE_PRIORITY_FEE_WEI;
+  const baseFee = feeData.lastBaseFeePerGas;
+  const effectiveMaxFee =
+    baseFee && baseFee.gt(0)
+      ? baseFee.mul(2).add(effectivePriority)
+      : effectivePriority.mul(2);
+
+  return {
+    ...feeData,
+    maxPriorityFeePerGas: effectivePriority,
+    maxFeePerGas: effectiveMaxFee,
+  };
+}
+
+async function buildRelayerTxOverrides({
+  provider,
+  chainId,
+  deployerAddress,
+  txRequest,
+  fallbackGasLimit,
+  nonce,
+}: {
+  provider: ethers.providers.JsonRpcProvider;
+  chainId: number;
+  deployerAddress: string;
+  txRequest?: ethers.providers.TransactionRequest;
+  fallbackGasLimit: number;
+  nonce?: number;
+}): Promise<ethers.providers.TransactionRequest> {
+  let gasLimit = ethers.BigNumber.from(fallbackGasLimit);
+  if (txRequest && typeof provider.estimateGas === 'function') {
+    const estimated = await provider.estimateGas({
+      from: deployerAddress,
+      ...txRequest,
+    });
+    if (ethers.BigNumber.isBigNumber(estimated) && estimated.gt(0)) {
+      gasLimit = computeBufferedGasLimit(estimated);
+    }
+  }
+
+  const overrides: ethers.providers.TransactionRequest = {
+    gasLimit,
+    ...(nonce !== undefined ? { nonce } : {}),
+  };
+  if (
+    chainId !== PQ_DEMO_CHAIN_ID &&
+    typeof provider.getFeeData === 'function'
+  ) {
+    try {
+      const fees = await fetchPreferredFeeData(provider);
+      if (fees.maxPriorityFeePerGas && fees.maxPriorityFeePerGas.gt(0)) {
+        overrides.maxPriorityFeePerGas = fees.maxPriorityFeePerGas;
+      }
+      if (fees.maxFeePerGas && fees.maxFeePerGas.gt(0)) {
+        overrides.maxFeePerGas = fees.maxFeePerGas;
+      }
+    } catch {
+      // Fallback to provider defaults when fee oracle query is unavailable.
+    }
+  }
+  return overrides;
+}
+
+async function deployContractWithEstimatedGas({
+  factory,
+  deployArgs,
+  provider,
+  chainId,
+  deployerAddress,
+  fallbackGasLimit,
+  nonce,
+}: {
+  factory: ethers.ContractFactory;
+  deployArgs: unknown[];
+  provider: ethers.providers.JsonRpcProvider;
+  chainId: number;
+  deployerAddress: string;
+  fallbackGasLimit: number;
+  nonce?: number;
+}) {
+  const txRequest =
+    typeof factory.getDeployTransaction === 'function'
+      ? factory.getDeployTransaction(...deployArgs)
+      : undefined;
+  const overrides = await buildRelayerTxOverrides({
+    provider,
+    chainId,
+    deployerAddress,
+    txRequest,
+    fallbackGasLimit,
+    nonce,
+  });
+  return factory.deploy(...deployArgs, overrides);
+}
+
+async function sendContractMethodWithEstimatedGas({
+  contract,
+  methodName,
+  args,
+  provider,
+  chainId,
+  deployerAddress,
+  fallbackGasLimit,
+  nonce,
+}: {
+  contract: ethers.Contract;
+  methodName: string;
+  args: unknown[];
+  provider: ethers.providers.JsonRpcProvider;
+  chainId: number;
+  deployerAddress: string;
+  fallbackGasLimit: number;
+  nonce?: number;
+}): Promise<ethers.ContractTransaction> {
+  const populateFn = contract.populateTransaction?.[methodName];
+  const txRequest =
+    typeof populateFn === 'function' ? await populateFn(...args) : undefined;
+  const overrides = await buildRelayerTxOverrides({
+    provider,
+    chainId,
+    deployerAddress,
+    txRequest,
+    fallbackGasLimit,
+    nonce,
+  });
+  const methodFn = (
+    contract as unknown as Record<
+      string,
+      (...callArgs: unknown[]) => Promise<ethers.ContractTransaction>
+    >
+  )[methodName];
+  return methodFn(...args, overrides);
+}
+
 async function ensureLeanSphincsVerifier({
   provider,
   deployer,
@@ -380,9 +588,16 @@ async function ensureLeanSphincsVerifier({
     return cached;
   }
 
+  const txOverrides = await buildRelayerTxOverrides({
+    provider,
+    chainId,
+    deployerAddress: deployer.address,
+    txRequest: { data: PQ_DEMO_LEANSPHINCS_INITCODE },
+    fallbackGasLimit: DEFAULT_VERIFIER_DEPLOY_GAS_LIMIT,
+  });
   const tx = await deployer.sendTransaction({
     data: PQ_DEMO_LEANSPHINCS_INITCODE,
-    gasLimit: 3_000_000,
+    ...txOverrides,
   });
   const receipt = await tx.wait(1);
   if (!receipt.contractAddress || receipt.status !== 1) {
@@ -654,7 +869,14 @@ export async function prepareDevnetEnvironment({
       PQ_DEMO_MOCK_USDC_BYTECODE,
       deployer,
     );
-    const contract = await factory.deploy({ gasLimit: 1_500_000 });
+    const contract = await deployContractWithEstimatedGas({
+      factory,
+      deployArgs: [],
+      provider,
+      chainId: config.chainId,
+      deployerAddress: deployer.address,
+      fallbackGasLimit: DEFAULT_MOCK_USDC_DEPLOY_GAS_LIMIT,
+    });
     await contract.deployed();
     token = ethers.utils.getAddress(contract.address);
     deployedNewToken = true;
@@ -719,13 +941,14 @@ export async function prepareDevnetEnvironment({
         PQ_DEMO_LEAN_ACCOUNT_BYTECODE,
         deployer,
       );
-      const deployedAccount = await accountFactory.deploy(
-        normalizedOwner,
-        verifier,
-        deployer.address,
-        '0x',
-        { gasLimit: 2_000_000 },
-      );
+      const deployedAccount = await deployContractWithEstimatedGas({
+        factory: accountFactory,
+        deployArgs: [normalizedOwner, verifier, deployer.address, '0x'],
+        provider,
+        chainId: config.chainId,
+        deployerAddress: deployer.address,
+        fallbackGasLimit: DEFAULT_LEAN_ACCOUNT_DEPLOY_GAS_LIMIT,
+      });
       await deployedAccount.deployed();
       account = ethers.utils.getAddress(deployedAccount.address);
       accountNonce = 0;
@@ -744,14 +967,26 @@ export async function prepareDevnetEnvironment({
         usdc.balanceOf(normalizedOwner),
       ]);
       if (accBal.lt(DEFAULT_MINT_MUSDC_AMOUNT)) {
-        const tx = await usdc.mint(account, DEFAULT_MINT_MUSDC_AMOUNT, {
-          gasLimit: 200_000,
+        const tx = await sendContractMethodWithEstimatedGas({
+          contract: usdc as unknown as ethers.Contract,
+          methodName: 'mint',
+          args: [account, DEFAULT_MINT_MUSDC_AMOUNT],
+          provider,
+          chainId: config.chainId,
+          deployerAddress: deployer.address,
+          fallbackGasLimit: DEFAULT_MINT_GAS_LIMIT,
         });
         await tx.wait(1);
       }
       if (ownerBal.lt(DEFAULT_MINT_MUSDC_AMOUNT)) {
-        const tx = await usdc.mint(normalizedOwner, DEFAULT_MINT_MUSDC_AMOUNT, {
-          gasLimit: 200_000,
+        const tx = await sendContractMethodWithEstimatedGas({
+          contract: usdc as unknown as ethers.Contract,
+          methodName: 'mint',
+          args: [normalizedOwner, DEFAULT_MINT_MUSDC_AMOUNT],
+          provider,
+          chainId: config.chainId,
+          deployerAddress: deployer.address,
+          fallbackGasLimit: DEFAULT_MINT_GAS_LIMIT,
         });
         await tx.wait(1);
       }
@@ -1255,9 +1490,14 @@ export async function deployAndVerifyPQContracts({
       PQ_DEMO_MOCK_USDC_BYTECODE,
       deployer,
     );
-    const usdc = await usdcFactory.deploy({
+    const usdc = await deployContractWithEstimatedGas({
+      factory: usdcFactory,
+      deployArgs: [],
+      provider,
+      chainId: plan.chainId,
+      deployerAddress: deployer.address,
+      fallbackGasLimit: DEFAULT_MOCK_USDC_DEPLOY_GAS_LIMIT,
       nonce: nextNonce,
-      gasLimit: 1_500_000,
     });
     await usdc.deployed();
     nextNonce += 1;
@@ -1274,13 +1514,15 @@ export async function deployAndVerifyPQContracts({
       PQ_DEMO_LEAN_ACCOUNT_BYTECODE,
       deployer,
     );
-    const account = await accountFactory.deploy(
-      plan.owner,
-      plan.verifier,
-      deployer.address,
-      normPk,
-      { nonce: nextNonce, gasLimit: 2_000_000 },
-    );
+    const account = await deployContractWithEstimatedGas({
+      factory: accountFactory,
+      deployArgs: [plan.owner, plan.verifier, deployer.address, normPk],
+      provider,
+      chainId: plan.chainId,
+      deployerAddress: deployer.address,
+      fallbackGasLimit: DEFAULT_LEAN_ACCOUNT_DEPLOY_GAS_LIMIT,
+      nonce: nextNonce,
+    });
     await account.deployed();
     nextNonce += 1;
     if (account.address.toLowerCase() !== plan.account.toLowerCase()) {
@@ -1294,9 +1536,15 @@ export async function deployAndVerifyPQContracts({
       PQ_DEMO_LEAN_ACCOUNT_ABI,
       deployer,
     ) as IPQLeanAccountContract;
-    const setKeyTx = await leanAccount.setSessionPublicKey(normPk, {
+    const setKeyTx = await sendContractMethodWithEstimatedGas({
+      contract: leanAccount as unknown as ethers.Contract,
+      methodName: 'setSessionPublicKey',
+      args: [normPk],
+      provider,
+      chainId: plan.chainId,
+      deployerAddress: deployer.address,
+      fallbackGasLimit: DEFAULT_SET_KEY_GAS_LIMIT,
       nonce: nextNonce,
-      gasLimit: 200_000,
     });
     await setKeyTx.wait(1);
     nextNonce += 1;
@@ -1340,9 +1588,15 @@ export async function deployAndVerifyPQContracts({
       const mintTarget = reqAmountBn.gt(DEFAULT_MINT_MUSDC_AMOUNT)
         ? reqAmountBn
         : ethers.BigNumber.from(DEFAULT_MINT_MUSDC_AMOUNT);
-      const mintTx = await erc20.mint(plan.account, mintTarget, {
+      const mintTx = await sendContractMethodWithEstimatedGas({
+        contract: erc20 as unknown as ethers.Contract,
+        methodName: 'mint',
+        args: [plan.account, mintTarget],
+        provider,
+        chainId: plan.chainId,
+        deployerAddress: deployer.address,
+        fallbackGasLimit: DEFAULT_MINT_GAS_LIMIT,
         nonce: nextNonce,
-        gasLimit: 200_000,
       });
       await mintTx.wait(1);
     }
@@ -1403,7 +1657,7 @@ export async function resolveLivePQFees({
   }
 
   const provider = await assertPQEvmProvider(rpcUrl, chainId);
-  const feeData = await provider.getFeeData();
+  const feeData = await fetchPreferredFeeData(provider);
   const priority =
     encodedPriority ??
     (feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas.gt(0)
@@ -1461,6 +1715,55 @@ export async function simulatePQExecuteCall({
   }
 }
 
+export type IPQDeploymentPreparedSummary = {
+  chainId: number;
+  rpcUrl: string;
+  verifierAddress: string;
+  tokenAddress: string;
+  accountAddress: string;
+  ownerAddress: string;
+  relayerAddress: string;
+};
+
+async function resolveExecuteGasLimit({
+  rpcUrl,
+  chainId,
+  owner,
+  account,
+  executeData,
+  baseGasLimit,
+}: {
+  rpcUrl: string;
+  chainId: number;
+  owner: string;
+  account: string;
+  executeData: string;
+  baseGasLimit: ethers.BigNumber;
+}): Promise<ethers.BigNumber> {
+  if (chainId === PQ_DEMO_CHAIN_ID) {
+    return baseGasLimit;
+  }
+  try {
+    const provider = await assertPQEvmProvider(rpcUrl, chainId);
+    if (typeof provider.estimateGas !== 'function') {
+      return baseGasLimit;
+    }
+    const estimated = await provider.estimateGas({
+      from: owner,
+      to: account,
+      data: executeData,
+      value: 0,
+    });
+    if (ethers.BigNumber.isBigNumber(estimated) && estimated.gt(0)) {
+      const buffered = computeBufferedGasLimit(estimated);
+      return buffered.gt(baseGasLimit) ? buffered : baseGasLimit;
+    }
+  } catch {
+    // Call simulation already validated execution; fall back to baseGasLimit.
+  }
+  return baseGasLimit;
+}
+
 export async function executeEvmPQDualSignTransaction({
   sdk,
   connectId,
@@ -1477,6 +1780,7 @@ export async function executeEvmPQDualSignTransaction({
   encodedTx,
   settings,
   deviceCommonParams,
+  onDeploymentPrepared,
 }: {
   sdk: CoreApi;
   connectId: string;
@@ -1493,6 +1797,9 @@ export async function executeEvmPQDualSignTransaction({
   encodedTx: IEncodedTxEvm;
   settings?: Partial<IPQDemoSettingsAtom>;
   deviceCommonParams?: CommonParams;
+  onDeploymentPrepared?: (
+    prepared: IPQDeploymentPreparedSummary,
+  ) => Promise<void> | void;
 }): Promise<ISignedTxPro> {
   const effectiveChainId = normalizePositiveChainId(chainId);
   const expectedOwner = assertPQAddress(expectedOwnerAddress, 'owner');
@@ -1586,6 +1893,15 @@ export async function executeEvmPQDualSignTransaction({
         requiredAmount: effectiveAmount,
         requiredMaxTxFee,
       });
+      await onDeploymentPrepared?.({
+        chainId: plan.chainId,
+        rpcUrl: plan.rpcUrl,
+        verifierAddress: plan.verifier,
+        tokenAddress: plan.token,
+        accountAddress: plan.account,
+        ownerAddress: plan.owner,
+        relayerAddress: plan.deployerAddress,
+      });
 
       const innerTo =
         transferKind === 'native' ? effectiveRecipient : plan.token;
@@ -1652,6 +1968,15 @@ export async function executeEvmPQDualSignTransaction({
         executeData,
       });
 
+      const effectiveGasLimit = await resolveExecuteGasLimit({
+        rpcUrl: plan.rpcUrl,
+        chainId: plan.chainId,
+        owner: hardwareOwner,
+        account: plan.account,
+        executeData,
+        baseGasLimit: fees.gasLimit,
+      });
+
       const outerEncodedTx = {
         from: hardwareOwner,
         to: plan.account,
@@ -1659,7 +1984,7 @@ export async function executeEvmPQDualSignTransaction({
         data: executeData,
         chainId: plan.chainId,
         nonce: eoaNonce,
-        gasLimit: fees.gasLimit.toString(),
+        gasLimit: effectiveGasLimit.toString(),
         maxFeePerGas: fees.maxGasFee.toString(),
         maxPriorityFeePerGas: fees.maxPriorityFee.toString(),
       };
@@ -1738,6 +2063,15 @@ export async function executeEvmPQDualSignTransaction({
       publicKey: session.publicKey,
       requiredAmount: effectiveAmount,
       requiredMaxTxFee,
+    });
+    await onDeploymentPrepared?.({
+      chainId: plan.chainId,
+      rpcUrl: plan.rpcUrl,
+      verifierAddress: plan.verifier,
+      tokenAddress: plan.token,
+      accountAddress: plan.account,
+      ownerAddress: plan.owner,
+      relayerAddress: plan.deployerAddress,
     });
 
     const signed = await convertDeviceResponse(async () =>
@@ -1842,6 +2176,10 @@ export async function executeAndBroadcastPQTransfer(params: {
   accountAddress: string;
   chainId: number;
   rpcUrl: string;
+  verifierAddress?: string;
+  tokenAddress?: string;
+  ownerAddress?: string;
+  relayerAddress?: string;
 }> {
   const effectiveChainId = normalizePositiveChainId(params.chainId);
   const resolvedConfig = resolvePQDemoConfig(params.settings, {
@@ -1851,6 +2189,7 @@ export async function executeAndBroadcastPQTransfer(params: {
     tokenAddress: params.tokenAddress,
   });
 
+  let preparedDeployment: IPQDeploymentPreparedSummary | undefined;
   const signed = await executeEvmPQDualSignTransaction({
     ...params,
     chainId: effectiveChainId,
@@ -1861,6 +2200,9 @@ export async function executeAndBroadcastPQTransfer(params: {
       to: '',
       value: params.assetType === 'native' ? String(params.amount) : '0',
       data: '0x',
+    },
+    onDeploymentPrepared: (prepared) => {
+      preparedDeployment = prepared;
     },
   });
 
@@ -1875,6 +2217,14 @@ export async function executeAndBroadcastPQTransfer(params: {
     accountAddress: (signed.encodedTx as IEncodedTxEvm).to,
     chainId: effectiveChainId,
     rpcUrl: resolvedConfig.rpcUrl,
+    verifierAddress: preparedDeployment?.verifierAddress,
+    tokenAddress:
+      preparedDeployment?.tokenAddress &&
+      preparedDeployment.tokenAddress !== ethers.constants.AddressZero
+        ? preparedDeployment.tokenAddress
+        : undefined,
+    ownerAddress: preparedDeployment?.ownerAddress,
+    relayerAddress: preparedDeployment?.relayerAddress,
   };
 }
 

@@ -1,4 +1,6 @@
 /* oxlint-disable @cspell/spellchecker */
+import { OneKeyLocalError } from '../errors';
+
 export const PQ_DEMO_PATH = "m/44'/60'/0'/0/0";
 export const PQ_DEMO_CHAIN_ID = 31_337;
 export const PQ_DEMO_NETWORK_ID = 'evm--31337';
@@ -93,6 +95,132 @@ export type IPQDemoSettingsAtom = {
   externalDeployerUrl: string;
   deploymentsByChainId: Record<string, IPQDemoChainDeployment>;
 };
+
+// Shared stateless/permissionless per-chain preset deployments (e.g. Sepolia
+// LeanSphincs verifier + permissionless MockUSDC) so QA testers do not need
+// to re-deploy heavy shared contracts. Never place funded mainnet keys here.
+export const PQ_DEMO_PRESET_DEPLOYMENTS: Record<
+  number,
+  Partial<IPQDemoChainDeployment>
+> = {};
+
+export function getPqDemoPresetDeployment(
+  chainId: number,
+): Partial<IPQDemoChainDeployment> | undefined {
+  return PQ_DEMO_PRESET_DEPLOYMENTS[chainId];
+}
+
+export type IPQDemoQaPresetPayload = {
+  version: 1;
+  chainId: number;
+  rpcUrl?: string;
+  verifierAddress?: string;
+  tokenAddress?: string;
+  accountAddress?: string;
+  deployerPrivateKey?: string;
+  externalDeployerUrl?: string;
+};
+
+const ETH_ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
+const HEX_KEY_RE = /^(0x)?[0-9a-fA-F]{64}$/;
+
+function cleanOptionalPresetAddress(
+  value: unknown,
+  field: string,
+): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (!ETH_ADDR_RE.test(trimmed)) {
+    throw new OneKeyLocalError(`Invalid QA preset ${field}: ${trimmed}`);
+  }
+  return trimmed;
+}
+
+export function serializePqDemoQaPreset(
+  payload: IPQDemoQaPresetPayload,
+): string {
+  const clean: IPQDemoQaPresetPayload = {
+    version: 1,
+    chainId: Number(payload.chainId),
+    ...(payload.rpcUrl?.trim() ? { rpcUrl: payload.rpcUrl.trim() } : {}),
+    ...(payload.verifierAddress?.trim()
+      ? { verifierAddress: payload.verifierAddress.trim() }
+      : {}),
+    ...(payload.tokenAddress?.trim()
+      ? { tokenAddress: payload.tokenAddress.trim() }
+      : {}),
+    ...(payload.accountAddress?.trim()
+      ? { accountAddress: payload.accountAddress.trim() }
+      : {}),
+    ...(payload.deployerPrivateKey?.trim()
+      ? { deployerPrivateKey: payload.deployerPrivateKey.trim() }
+      : {}),
+    ...(payload.externalDeployerUrl?.trim()
+      ? { externalDeployerUrl: payload.externalDeployerUrl.trim() }
+      : {}),
+  };
+  return JSON.stringify(clean);
+}
+
+export function parsePqDemoQaPreset(rawInput: string): IPQDemoQaPresetPayload {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    throw new OneKeyLocalError('Paste a QA preset JSON string first');
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    throw new OneKeyLocalError('Invalid QA preset JSON');
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new OneKeyLocalError('Invalid QA preset payload');
+  }
+  const chainId = Number(parsed.chainId);
+  if (!Number.isSafeInteger(chainId) || chainId <= 0) {
+    throw new OneKeyLocalError('Invalid QA preset chainId');
+  }
+  const rpcUrl =
+    typeof parsed.rpcUrl === 'string' && parsed.rpcUrl.trim()
+      ? parsed.rpcUrl.trim()
+      : undefined;
+  const externalDeployerUrl =
+    typeof parsed.externalDeployerUrl === 'string' &&
+    parsed.externalDeployerUrl.trim()
+      ? parsed.externalDeployerUrl.trim()
+      : undefined;
+  let deployerPrivateKey: string | undefined;
+  if (
+    typeof parsed.deployerPrivateKey === 'string' &&
+    parsed.deployerPrivateKey.trim()
+  ) {
+    const rawKey = parsed.deployerPrivateKey.trim();
+    if (!HEX_KEY_RE.test(rawKey)) {
+      throw new OneKeyLocalError('Invalid QA preset deployerPrivateKey');
+    }
+    deployerPrivateKey = rawKey.startsWith('0x') ? rawKey : `0x${rawKey}`;
+  }
+  return {
+    version: 1,
+    chainId,
+    rpcUrl,
+    verifierAddress: cleanOptionalPresetAddress(
+      parsed.verifierAddress,
+      'verifierAddress',
+    ),
+    tokenAddress: cleanOptionalPresetAddress(
+      parsed.tokenAddress,
+      'tokenAddress',
+    ),
+    accountAddress: cleanOptionalPresetAddress(
+      parsed.accountAddress,
+      'accountAddress',
+    ),
+    deployerPrivateKey,
+    externalDeployerUrl,
+  };
+}
 
 export const PQ_DEMO_SETTINGS_DEFAULT: IPQDemoSettingsAtom = {
   enabled: false,

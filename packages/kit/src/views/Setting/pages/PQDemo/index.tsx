@@ -30,6 +30,9 @@ import {
   type IPQDemoProtocolMode,
   PQ_DEMO_AMOUNT,
   getDefaultPQRpcUrl,
+  getPqDemoPresetDeployment,
+  parsePqDemoQaPreset,
+  serializePqDemoQaPreset,
 } from '@onekeyhq/shared/src/config/pqDemo';
 import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
@@ -99,6 +102,8 @@ function PQDemoSettingsContent() {
   const [transferRecipient, setTransferRecipient] = useState('');
   const [transferAmount, setTransferAmount] = useState(String(PQ_DEMO_AMOUNT));
   const [lastTxHash, setLastTxHash] = useState('');
+  const [showPresetImport, setShowPresetImport] = useState(false);
+  const [presetInput, setPresetInput] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [chainStatus, setChainStatus] = useState<
@@ -114,11 +119,14 @@ function PQDemoSettingsContent() {
 
   useEffect(() => {
     const dep = settings.deploymentsByChainId?.[activeChainKey];
+    const presetDep = getPqDemoPresetDeployment(activeChainId);
     setRpcUrl(dep?.rpcUrl || getDefaultPQRpcUrl(activeChainId));
     setDeployerPrivateKey(settings.deployerPrivateKey || '');
-    setVerifierAddress(dep?.verifierAddress || '');
-    setTokenAddress(dep?.tokenAddress || '');
-    setAccountAddress(dep?.accountAddress || '');
+    setVerifierAddress(
+      dep?.verifierAddress || presetDep?.verifierAddress || '',
+    );
+    setTokenAddress(dep?.tokenAddress || presetDep?.tokenAddress || '');
+    setAccountAddress(dep?.accountAddress || presetDep?.accountAddress || '');
     setPrepStatus(undefined);
     setLastTxHash('');
   }, [settings, activeChainId, activeChainKey]);
@@ -400,8 +408,17 @@ function PQDemoSettingsContent() {
           amount,
           rpcUrl: rpcUrl.trim() || undefined,
         });
+      if (res.verifierAddress) {
+        setVerifierAddress(res.verifierAddress);
+      }
+      if (res.tokenAddress) {
+        setTokenAddress(res.tokenAddress);
+      }
+      if (res.accountAddress) {
+        setAccountAddress(res.accountAddress);
+      }
       setLastTxHash(res.txid);
-      await refreshChainStatus();
+      await refreshChainStatus(res.tokenAddress);
       Toast.success({
         title: `PQ ${
           transferAssetType === 'native' ? 'ETH' : 'ERC-20'
@@ -449,11 +466,117 @@ function PQDemoSettingsContent() {
     }
   }, [settings.enabled]);
 
+  const handleCopyQaPreset = useCallback(() => {
+    const json = serializePqDemoQaPreset({
+      version: 1,
+      chainId: activeChainId,
+      rpcUrl: rpcUrl.trim() || undefined,
+      verifierAddress:
+        chainStatus?.verifierAddress || verifierAddress.trim() || undefined,
+      tokenAddress:
+        chainStatus?.tokenAddress || tokenAddress.trim() || undefined,
+      accountAddress:
+        prepStatus?.account ||
+        chainStatus?.accountAddress ||
+        accountAddress.trim() ||
+        undefined,
+      deployerPrivateKey: deployerPrivateKey.trim() || undefined,
+    });
+    copyText(json);
+    Toast.success({
+      title: deployerPrivateKey.trim()
+        ? 'QA Preset copied (includes Relayer key for QA team only)'
+        : 'QA Preset copied',
+    });
+  }, [
+    activeChainId,
+    rpcUrl,
+    chainStatus?.verifierAddress,
+    chainStatus?.tokenAddress,
+    chainStatus?.accountAddress,
+    verifierAddress,
+    tokenAddress,
+    prepStatus?.account,
+    accountAddress,
+    deployerPrivateKey,
+    copyText,
+  ]);
+
+  const handleApplyQaPreset = useCallback(async () => {
+    setIsBusy(true);
+    try {
+      const payload = parsePqDemoQaPreset(presetInput);
+      const targetKey = String(payload.chainId);
+      const prevChainDep = settings.deploymentsByChainId?.[targetKey] ?? {};
+      const nextChainDep = {
+        ...prevChainDep,
+        rpcUrl:
+          payload.rpcUrl ||
+          prevChainDep.rpcUrl ||
+          getDefaultPQRpcUrl(payload.chainId),
+        verifierAddress:
+          payload.verifierAddress ?? prevChainDep.verifierAddress ?? '',
+        tokenAddress: payload.tokenAddress ?? prevChainDep.tokenAddress ?? '',
+        accountAddress:
+          payload.accountAddress ?? prevChainDep.accountAddress ?? '',
+      };
+      await backgroundApiProxy.serviceHardware.updatePqDemoSettings({
+        ...(payload.deployerPrivateKey
+          ? { deployerPrivateKey: payload.deployerPrivateKey }
+          : {}),
+        ...(payload.externalDeployerUrl
+          ? { externalDeployerUrl: payload.externalDeployerUrl }
+          : {}),
+        deploymentsByChainId: {
+          ...settings.deploymentsByChainId,
+          [targetKey]: nextChainDep,
+        },
+      });
+      const networkId =
+        await backgroundApiProxy.serviceHardware.ensurePqPresetNetwork({
+          chainId: payload.chainId,
+        });
+      await actions.current.updateSelectedAccountNetwork({
+        num: 0,
+        networkId,
+      });
+      setRpcUrl(nextChainDep.rpcUrl || '');
+      if (payload.deployerPrivateKey) {
+        setDeployerPrivateKey(payload.deployerPrivateKey);
+      }
+      setVerifierAddress(nextChainDep.verifierAddress || '');
+      setTokenAddress(nextChainDep.tokenAddress || '');
+      setAccountAddress(nextChainDep.accountAddress || '');
+      setShowPresetImport(false);
+      setPresetInput('');
+      await refreshChainStatus(nextChainDep.tokenAddress || undefined);
+      Toast.success({
+        title: `QA Preset applied for chain ${payload.chainId}`,
+      });
+    } catch (error) {
+      Toast.error({
+        title: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setIsBusy(false);
+    }
+  }, [presetInput, settings.deploymentsByChainId, actions, refreshChainStatus]);
+
   const displayAccount = prepStatus?.account || chainStatus?.accountAddress;
   const displayEthWei =
     prepStatus?.accountEthBalanceWei ?? chainStatus?.accountEthBalanceWei;
   const displayTokenBal =
     prepStatus?.accountTokenBalance ?? chainStatus?.accountTokenBalance;
+  const effectiveTokenDisplay = chainStatus?.tokenAddress || tokenAddress;
+  let verifierSummary = 'Auto on 1st tx';
+  if (chainStatus?.verifierValid) {
+    verifierSummary = `Ready (${shortAddr(chainStatus.verifierAddress)})`;
+  } else if (verifierAddress) {
+    verifierSummary = shortAddr(verifierAddress);
+  }
+  const tokenSummary = effectiveTokenDisplay
+    ? shortAddr(effectiveTokenDisplay)
+    : 'Auto MockUSDC';
 
   return (
     <Page scrollEnabled>
@@ -550,11 +673,40 @@ function PQDemoSettingsContent() {
             borderWidth="$px"
             borderColor="$borderSubdued"
           >
-            <SizableText size="$bodyMdMedium">
-              Relayer &amp; LeanAccount
-            </SizableText>
+            <XStack justifyContent="space-between" alignItems="center">
+              <SizableText size="$bodyMdMedium">
+                Relayer &amp; LeanAccount
+              </SizableText>
+              <XStack gap="$2">
+                {chainStatus?.verifierAddress ||
+                verifierAddress ||
+                deployerPrivateKey ? (
+                  <Button
+                    testID="pq-demo-copy-preset-btn"
+                    size="small"
+                    variant="tertiary"
+                    onPress={handleCopyQaPreset}
+                  >
+                    Copy QA Preset
+                  </Button>
+                ) : null}
+                <Button
+                  testID="pq-demo-toggle-import-preset-btn"
+                  size="small"
+                  variant="tertiary"
+                  onPress={() => {
+                    setShowPresetImport((prev) => !prev);
+                  }}
+                >
+                  {showPresetImport ? 'Close Import' : 'Import QA Preset'}
+                </Button>
+              </XStack>
+            </XStack>
             <SizableText size="$bodySm" color="$textSubdued">
               {`Relayer: ${shortAddr(chainStatus?.deployerAddress)} (${formatWeiToEth(chainStatus?.deployerEthBalanceWei)})`}
+            </SizableText>
+            <SizableText size="$bodySm" color="$textSubdued">
+              {`Contracts: Verifier ${verifierSummary} · Token ${tokenSummary}`}
             </SizableText>
             {displayAccount ? (
               <SizableText size="$bodySm" color="$textSuccess">
@@ -568,6 +720,33 @@ function PQDemoSettingsContent() {
                     : ''
                 }`}
               </SizableText>
+            ) : (
+              <SizableText size="$bodySm" color="$textSubdued">
+                ERC-20 auto-deploys LeanAccount on 1st send. Prepare in advance
+                if funding Native ETH.
+              </SizableText>
+            )}
+            {showPresetImport ? (
+              <XStack gap="$2" alignItems="center">
+                <Input
+                  testID="pq-demo-import-preset-input"
+                  flex={1}
+                  value={presetInput}
+                  onChangeText={setPresetInput}
+                  placeholder="Paste QA Preset JSON..."
+                />
+                <Button
+                  testID="pq-demo-apply-preset-btn"
+                  size="small"
+                  variant="primary"
+                  disabled={isBusy}
+                  onPress={() => {
+                    void handleApplyQaPreset();
+                  }}
+                >
+                  Apply
+                </Button>
+              </XStack>
             ) : null}
             <XStack gap="$2" flexWrap="wrap">
               <Button

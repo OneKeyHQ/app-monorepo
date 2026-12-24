@@ -6112,7 +6112,7 @@ class ServiceHardware extends ServiceBase {
     const sdk = await this.getSDKInstance({
       connectId,
     });
-    return executeAndBroadcastPQTransfer({
+    const result = await executeAndBroadcastPQTransfer({
       sdk,
       connectId,
       deviceId: dbDevice.deviceId,
@@ -6128,6 +6128,30 @@ class ServiceHardware extends ServiceBase {
       settings,
       deviceCommonParams,
     });
+    if (result.chainId !== PQ_DEMO_CHAIN_ID && result.accountAddress) {
+      const currentSettings = await getPersistedPqDemoSettings();
+      const chainKey = String(result.chainId);
+      const prevChainDep =
+        currentSettings.deploymentsByChainId?.[chainKey] ?? {};
+      await setPersistedPqDemoSettings({
+        deploymentsByChainId: {
+          ...currentSettings.deploymentsByChainId,
+          [chainKey]: {
+            ...prevChainDep,
+            rpcUrl:
+              params.rpcUrl?.trim() || prevChainDep.rpcUrl || result.rpcUrl,
+            verifierAddress:
+              result.verifierAddress || prevChainDep.verifierAddress,
+            tokenAddress: result.tokenAddress || prevChainDep.tokenAddress,
+            accountAddress: result.accountAddress,
+            ownerAddress: result.ownerAddress || prevChainDep.ownerAddress,
+            relayerAddress:
+              result.relayerAddress || prevChainDep.relayerAddress,
+          },
+        },
+      });
+    }
+    return result;
   }
 }
 
