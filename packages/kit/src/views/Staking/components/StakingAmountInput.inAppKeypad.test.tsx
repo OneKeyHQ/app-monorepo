@@ -25,6 +25,7 @@ type IMockSelectionChange = (event: {
   nativeEvent: { selection: { start: number; end: number } };
 }) => void;
 let mockOnSelectionChange: IMockSelectionChange | undefined;
+let mockAutoFocus: boolean | undefined;
 
 function MockAmountInput({
   inputProps,
@@ -35,9 +36,11 @@ function MockAmountInput({
     onFocus?: () => void;
     onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
     onSelectionChange?: IMockSelectionChange;
+    autoFocus?: boolean;
   };
 }) {
   mockOnSelectionChange = inputProps.onSelectionChange;
+  mockAutoFocus = inputProps.autoFocus;
   return (
     <input
       data-testid="amount-input"
@@ -115,6 +118,7 @@ function renderAmount(props: {
   inAppKeypad?: boolean;
   onKeypadFocusChange?: (focused: boolean) => void;
   onBlur?: () => void;
+  inputProps?: { autoFocus?: boolean };
 }) {
   return render(
     <StakingAmountInput
@@ -174,6 +178,16 @@ describe('StakingAmountInput on the in-app keypad', () => {
     fireEvent.blur(field);
     expect(focus).toHaveBeenLastCalledWith(false);
     expect(blur).toHaveBeenCalledTimes(1);
+  });
+
+  // OK-70031: up from the start, the keypad would hold the form's steps and
+  // its button under it
+  it('waits for a tap on the amount, not taking the focus as the form opens', () => {
+    const inputProps = { autoFocus: true };
+    renderAmount({ inAppKeypad: true, inputProps });
+    expect(mockAutoFocus).toBe(false);
+    renderAmount({ inputProps });
+    expect(mockAutoFocus).toBe(true);
   });
 
   // The keypad types at the end of the amount: a selection the field showed

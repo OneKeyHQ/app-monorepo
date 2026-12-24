@@ -27,6 +27,10 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const WEEK = 7 * DAY;
 
+export function isSwapTwapOwnerAddress(address: unknown): address is string {
+  return typeof address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(address);
+}
+
 export const SWAP_TWAP_INTERVAL_PRESETS_SECONDS = [
   15 * MINUTE,
   HOUR,
