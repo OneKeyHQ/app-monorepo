@@ -89,6 +89,7 @@ import {
   generateUnsignedTransaction,
   getExpirationTimestampSecs,
   getTransactionTypeByPayload,
+  resolveExpirationTimestampSecs,
 } from './utils';
 
 import type { IDBWalletType } from '../../../dbs/local/types';
@@ -242,10 +243,10 @@ export default class VaultAptos extends VaultBase {
       const originalTxn = deserializeTransaction(bcsTxn);
       const rawTx = originalTxn.rawTransaction;
 
-      let expirationTimestampSecs = rawTx.expiration_timestamp_secs;
-      if (!disableEditTx && rawTx.expiration_timestamp_secs < expect) {
-        expirationTimestampSecs = expect;
-      }
+      const expirationTimestampSecs = resolveExpirationTimestampSecs({
+        expirationTimestampSecs: rawTx.expiration_timestamp_secs,
+        isSignedAsIs: !!disableEditTx,
+      });
 
       const newRawTx = new RawTransaction(
         rawTx.sender,
@@ -854,7 +855,6 @@ export default class VaultAptos extends VaultBase {
   }
 
   private _updateExpirationTimestampSecs(encodedTx: IEncodedTxAptos) {
-    const expirationTimestampSecs = getExpirationTimestampSecs();
     const { bcsTxn, disableEditTx } = encodedTx;
     if (!disableEditTx && !isNil(bcsTxn) && !isEmpty(bcsTxn)) {
       const deserializer = new Deserializer(bufferUtils.hexToBytes(bcsTxn));
@@ -866,9 +866,10 @@ export default class VaultAptos extends VaultBase {
         rawTx.payload,
         rawTx.max_gas_amount,
         rawTx.gas_unit_price,
-        rawTx.expiration_timestamp_secs > expirationTimestampSecs
-          ? rawTx.expiration_timestamp_secs
-          : expirationTimestampSecs,
+        resolveExpirationTimestampSecs({
+          expirationTimestampSecs: rawTx.expiration_timestamp_secs,
+          isSignedAsIs: false,
+        }),
         rawTx.chain_id,
       );
       const serializer = new Serializer();
@@ -879,7 +880,8 @@ export default class VaultAptos extends VaultBase {
       newSimpleTxn.serialize(serializer);
       encodedTx.bcsTxn = bufferUtils.bytesToHex(serializer.toUint8Array());
     } else {
-      encodedTx.expiration_timestamp_secs = expirationTimestampSecs.toString();
+      encodedTx.expiration_timestamp_secs =
+        getExpirationTimestampSecs().toString();
     }
   }
 
@@ -1021,19 +1023,16 @@ export default class VaultAptos extends VaultBase {
     // lands. Only a serialized transaction that must be signed as is keeps its own, so a real expiry still surfaces.
     const isSignedAsIs =
       !!unSignedEncodedTx.disableEditTx && !!bcsTxn && !isEmpty(bcsTxn);
-    const freshExpirationTimestampSecs = getExpirationTimestampSecs();
-    const simulationExpirationTimestampSecs =
-      isSignedAsIs ||
-      rawTxn.expiration_timestamp_secs > freshExpirationTimestampSecs
-        ? rawTxn.expiration_timestamp_secs
-        : freshExpirationTimestampSecs;
     const newRawTx = new RawTransaction(
       rawTxn.sender,
       rawTxn.sequence_number,
       rawTxn.payload,
       BigInt('200000'),
       BigInt('0'),
-      simulationExpirationTimestampSecs || freshExpirationTimestampSecs,
+      resolveExpirationTimestampSecs({
+        expirationTimestampSecs: rawTxn.expiration_timestamp_secs,
+        isSignedAsIs,
+      }),
       rawTxn.chain_id,
     );
 

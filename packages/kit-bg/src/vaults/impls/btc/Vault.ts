@@ -736,9 +736,22 @@ export default class VaultBtc extends VaultBase {
       (await this.buildEncodedTx({ ...params, transfersInfo }));
 
     if (encodedTx) {
+      const isMaxSweep =
+        transfersInfo?.[0]?.isMaxSend === true &&
+        encodedTx.outputsForCoinSelect?.[0]?.type ===
+          EOutputsTypeForCoinSelect.SendMax;
       return this._buildUnsignedTxFromEncodedTx({
         encodedTx,
-        transfersInfo: transfersInfo ?? [],
+        transfersInfo: isMaxSweep
+          ? [
+              {
+                ...transfersInfo[0],
+                maxSendUtxoKeys: encodedTx.inputsForCoinSelect.map(
+                  ({ txId, vout }) => `${txId}:${vout}`,
+                ),
+              },
+            ]
+          : (transfersInfo ?? []),
       });
     }
     throw new OneKeyInternalError();
@@ -1190,7 +1203,22 @@ export default class VaultBtc extends VaultBase {
       // to, a little below the whole list, and it would be paid as a plain amount, its fee drawn from the new coins
       // or, where they can't cover it, not paid at all. Those confirmed coins are what "Max" means to sweep, and what
       // the confirm page shows leaving. Only for an amount picked with "Max": a typed one is paid as typed.
-      if (!max && transferInfo.isMaxSend === true) {
+      if (transferInfo.isMaxSend === true && transferInfo.maxSendUtxoKeys) {
+        // A rebuild, for another fee or right before signing: the coins the user reviewed, all of them or none. A new
+        // confirmation or arrival must neither add to the sweep nor turn it into a payment of the full amount.
+        const sweptUtxoKeys = new Set(transferInfo.maxSendUtxoKeys);
+        inputsForCoinSelect = inputsForCoinSelect.filter((input) =>
+          sweptUtxoKeys.has(`${input.txId}:${input.vout}`),
+        );
+        if (inputsForCoinSelect.length !== sweptUtxoKeys.size) {
+          throw new InsufficientBalance({
+            info: {
+              symbol: network.symbol,
+            },
+          });
+        }
+        max = true;
+      } else if (!max && transferInfo.isMaxSend === true) {
         const confirmedInputs = inputsForCoinSelect.filter(
           (input) => Number(input.confirmations) > 0,
         );

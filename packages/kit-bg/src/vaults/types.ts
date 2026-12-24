@@ -746,6 +746,9 @@ export type ITransferInfo = {
   // BTC forks: the amount was picked with "Max". Kept on the transfer, which is all a fee change rebuilds the
   // transaction from.
   isMaxSend?: boolean;
+  // BTC forks: the coins that "Max" send swept when it was first built, as "txid:vout". A rebuild sweeps the same
+  // ones, whatever has confirmed or arrived since.
+  maxSendUtxoKeys?: string[];
 
   // Bulk send: fee-on-transfer tokens require direct transferFrom per recipient
   isFeeOnTransferToken?: boolean;

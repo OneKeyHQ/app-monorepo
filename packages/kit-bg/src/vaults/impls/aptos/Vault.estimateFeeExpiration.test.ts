@@ -134,13 +134,16 @@ describe('VaultAptos fee simulation expiration', () => {
     ).resolves.toBe(laterExpiration.toString());
   });
 
-  it('keeps the expiration of a transaction that must be signed as is, so a real expiry still surfaces', async () => {
-    await expect(
-      getSimulatedExpiration({
-        sender: SENDER,
-        bcsTxn: toBcsHex(buildTransaction(STALE_EXPIRATION)),
-        disableEditTx: true,
-      }),
-    ).resolves.toBe(STALE_EXPIRATION.toString());
-  });
+  it.each([STALE_EXPIRATION, BigInt(0)].map(String))(
+    'keeps the expiration %s of a transaction that must be signed as is, so a real expiry still surfaces',
+    async (expiration) => {
+      await expect(
+        getSimulatedExpiration({
+          sender: SENDER,
+          bcsTxn: toBcsHex(buildTransaction(BigInt(expiration))),
+          disableEditTx: true,
+        }),
+      ).resolves.toBe(expiration);
+    },
+  );
 });

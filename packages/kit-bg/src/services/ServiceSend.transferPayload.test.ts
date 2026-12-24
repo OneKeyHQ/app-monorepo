@@ -173,6 +173,42 @@ describe('send confirmation amount intent', () => {
       );
     },
   );
+
+  it.each([
+    ['keeps the transfer the vault marked as Max', true],
+    ['keeps the form transfer otherwise', false],
+  ])('%s', async (_, isMaxSend) => {
+    const formTransfer = { from: 'sender', to: 'recipient', amount: '1' };
+    const vaultTransfer = isMaxSend
+      ? { ...formTransfer, isMaxSend, maxSendUtxoKeys: ['11:0'] }
+      : { ...formTransfer, amount: '2' };
+    mockGetVault.mockResolvedValue({
+      buildUnsignedTx: async () => ({
+        encodedTx: {},
+        transfersInfo: [vaultTransfer],
+      }),
+    });
+    const service = Object.assign(
+      Object.create(ServiceSend.prototype) as ServiceSend,
+      {
+        backgroundApi: {
+          servicePrivacyChain,
+          serviceAccount: { getAccount: async () => ({ address: 'sender' }) },
+          serviceNetwork: {
+            getVaultSettings: async () => ({ nonceRequired: false }),
+          },
+        },
+      },
+    );
+    const unsignedTx = await service.prepareSendConfirmUnsignedTx({
+      networkId: 'bch--0',
+      accountId: 'synthetic-account',
+      transfersInfo: [formTransfer],
+    });
+    expect(unsignedTx.transfersInfo).toEqual([
+      isMaxSend ? vaultTransfer : formTransfer,
+    ]);
+  });
 });
 
 function privacyProposal(

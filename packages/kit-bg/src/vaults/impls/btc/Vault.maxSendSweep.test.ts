@@ -80,6 +80,12 @@ function createVault({ arrivedSats }: { arrivedSats: number }) {
   return vault as unknown as ISweepVault;
 }
 
+function setUtxos(vault: ISweepVault, utxoList: IUtxoInfo[]) {
+  Object.assign(vault, {
+    _collectUTXOsInfoByApi: jest.fn(async () => ({ utxoList })),
+  });
+}
+
 function transfer(): ITransferInfo {
   return {
     from: ACCOUNT_ADDRESS,
@@ -218,6 +224,51 @@ describe('VaultBtc max send', () => {
     expect(after.outputCount).toBe(1);
     expect(after.feeSats).toBeGreaterThan(before.feeSats);
     expect(after.paidSats).toBe(CONFIRMED_SATS - after.feeSats);
+  });
+
+  it.each([
+    ['the coin that had just arrived confirms', [1_000_000], 1],
+    ['yet another coin arrives', [1_000_000, 2_000_000], 0],
+  ])(
+    'sweeps the same coins right before signing when %s',
+    async (_, otherSats, confirmations) => {
+      const vault = createVault({ arrivedSats: 1_000_000 });
+      const built = await vault.buildUnsignedTx({
+        transfersInfo: [transfer()],
+        transferPayload: payload({ isMaxSend: true }),
+      });
+      setUtxos(vault, [
+        utxo({ index: 1, value: CONFIRMED_SATS, confirmations: 7 }),
+        ...otherSats.map((value, i) =>
+          utxo({ index: i + 2, value, confirmations }),
+        ),
+      ]);
+
+      const tx = summarize(
+        await vault.updateUnsignedTx({
+          unsignedTx: built,
+          feeInfo: feeAt('5'),
+        }),
+      );
+      expect(tx.inputCount).toBe(1);
+      expect(tx.outputCount).toBe(1);
+      expect(tx.paidSats).toBe(CONFIRMED_SATS - tx.feeSats);
+    },
+  );
+
+  it('refuses to rebuild the sweep once one of its coins is gone', async () => {
+    const vault = createVault({ arrivedSats: 1_000_000 });
+    const built = await vault.buildUnsignedTx({
+      transfersInfo: [transfer()],
+      transferPayload: payload({ isMaxSend: true }),
+    });
+    setUtxos(vault, [utxo({ index: 2, value: 9_000_000, confirmations: 1 })]);
+
+    await expect(
+      vault.updateUnsignedTx({ unsignedTx: built, feeInfo: feeAt('5') }),
+    ).rejects.toMatchObject({
+      className: 'OneKeyErrorInsufficientNativeBalance',
+    });
   });
 
   it('sweeps every coin, as before, when "Max" is what they all add up to', async () => {

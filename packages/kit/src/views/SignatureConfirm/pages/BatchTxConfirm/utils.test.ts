@@ -1,12 +1,14 @@
 import { createIntl, createIntlCache } from 'react-intl';
 
 import enUS from '@onekeyhq/shared/src/locale/json/en_US.json';
+import type { ICurrencyItem } from '@onekeyhq/shared/types/currency';
 import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
 import type { IHostSecurity } from '@onekeyhq/shared/types/discovery';
 
 import {
   computeSignExitGate,
   formatRecipientLine,
+  getNativePriceInDisplayCurrency,
   normalizeNativePrice,
 } from './utils';
 
@@ -163,5 +165,38 @@ describe('computeSignExitGate', () => {
       continueOperate: true,
     });
     expect(acknowledged.isSignExitBlocked).toBe(false);
+  });
+});
+
+describe('getNativePriceInDisplayCurrency', () => {
+  const currencyMap = {
+    usd: { value: '1' },
+    eur: { value: '0.5' },
+  } as unknown as Record<string, ICurrencyItem>;
+  const convert = (
+    price: string | undefined,
+    priceCurrency: string | undefined,
+    displayCurrency = 'eur',
+  ) =>
+    getNativePriceInDisplayCurrency({
+      price,
+      priceCurrency,
+      displayCurrency,
+      currencyMap,
+    });
+
+  it('converts a price quoted in another currency', () => {
+    expect(convert('100', 'usd')).toBe('50');
+  });
+
+  it('leaves a price that is already in the display currency', () => {
+    expect(convert('100', 'eur')).toBe('100');
+    expect(convert('100', undefined)).toBe('100');
+  });
+
+  it('gives no price without a rate or a usable price', () => {
+    expect(convert('100', 'usd', 'jpy')).toBeUndefined();
+    expect(convert('--', 'usd')).toBeUndefined();
+    expect(convert(undefined, 'usd')).toBeUndefined();
   });
 });
