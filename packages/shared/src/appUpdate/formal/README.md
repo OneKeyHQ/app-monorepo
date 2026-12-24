@@ -120,11 +120,11 @@ The App and pending-task services load on demand through the background
 service proxy. Web has no OTA host and skips automatic installer startup.
 Explicit checks and extension startup remain separate.
 
-The script instruments an isolated test copy from the committed table. Only
+The script instruments an isolated test copy from the freshly generated table. Only
 production entry suites feed the recorder. Synthetic handler suites run
 separately. The verifier checks each observed transition and its return
 against the independently exported TLA+ table. It rejects unseen commands,
-lost entries from [bindings.json](bindings.json) and any unobserved outcome,
+lost entries from [the required host entry list](required-entries.txt) and any unobserved outcome,
 including recovery probes. The report directory contains
 `bindings.jsonl.coverage.json` with the observed and missing results. A recorded event uses real handler code with
 test doubles for external I/O. This does not establish device coverage.
@@ -142,21 +142,26 @@ conflicting classifications and invalid entry points fail verification.
 
 Run from the App root with Node, Java 17, Kotlin, Swift, Git and the normal immutable Yarn
 install. The first command downloads and checks the pinned TLC jar, runs the
-existing concurrency checks, verifies the committed policy artifacts and
-writes the offline review. CI uploads the same file as `UpdatePolicy-review`.
+existing concurrency checks, verifies the committed TypeScript and writes
+the offline reviews. CI uploads both reports as `UpdatePolicy-review`.
 
 ```sh
 formal=packages/shared/src/appUpdate/formal
 bash "$formal/verify-tla.sh"
 bash "$formal/policy.sh" generate
+bash "$formal/policy.sh" check
 bash "$formal/policy.sh" verify
 ```
+
+Commit only the TypeScript sources from `generated/`. The wrapper builds both
+JSON tables in a temporary directory and removes them on exit. `check` and
+`verify` compare the TypeScript byte for byte without updating it.
 
 The reports are `StartupPolicy.html` and `UpdatePolicy.html` in `node_modules/.cache/update-policy/`.
 Set `UPDATE_POLICY_REPORT` to change that directory. For a comparison set
 `UPDATE_POLICY_BASELINE` to an older file also named UpdatePolicy.tla.
-Use `policy.sh inspect` to preview changes before generation. Only verify
-compares artifacts, runs the runtime model and replays the same transition traces in TypeScript, Swift and Kotlin. Finite rules, the owner and the RPC bridge run in TypeScript only.
+Use `policy.sh inspect` to preview changes before generation. The `verify` command
+runs the runtime model and replays the same transition traces in TypeScript, Swift and Kotlin. Finite rules, the owner and the RPC bridge run in TypeScript only.
 Run `yarn install --immutable` at the repository root to install the pinned
 `@onekeyfe/tla-decision-codegen` CLI. Local verification requires Java, Swift
 and Kotlin. For offline work, set `TLA2TOOLS_JAR` to the pinned v1.7.4 jar

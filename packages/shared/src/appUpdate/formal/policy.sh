@@ -12,33 +12,39 @@ case "$command" in
 esac
 
 cli="$root/node_modules/.bin/tla-decisions"
-scratch=
-replay=
-cleanup() {
-  if [[ -n "$replay" ]]; then rm -rf "$replay"; fi
-  if [[ -n "$scratch" ]]; then rm -rf "$scratch"; fi
-}
-trap cleanup EXIT
-
 report="${UPDATE_POLICY_REPORT:-$root/node_modules/.cache/update-policy}"
-startup=(--targets ts --sync --out "$here/generated")
-if [[ "$command" = verify ]]; then
-  startup+=(--strict-commands --report "$report" --replay-native)
-elif [[ "$command" = inspect ]]; then
-  startup=(--out "$report")
-fi
-node "$cli" "$command" "$here/StartupPolicy.tla" "${startup[@]}"
 if [[ "$command" = inspect ]]; then
   args=(--out "$report")
   if [[ -n "${UPDATE_POLICY_BASELINE:-}" ]]; then
     args+=(--baseline "$UPDATE_POLICY_BASELINE")
   fi
+  node "$cli" inspect "$here/StartupPolicy.tla" --out "$report"
   node "$cli" inspect "$here/UpdatePolicy.tla" "${args[@]}"
   exit 0
 fi
-args=("$here/UpdatePolicy.tla" --targets ts --owner --out "$here/generated")
+
+# Keep intermediate tables and standalone compilers outside the App tree.
+work="$(mktemp -d)"
+scratch=
+cleanup() {
+  rm -rf "$work"
+  if [[ -n "$scratch" ]]; then rm -rf "$scratch"; fi
+}
+trap cleanup EXIT
+
+startup=("$here/StartupPolicy.tla" --targets ts --sync --out "$work")
+node "$cli" generate "${startup[@]}"
+node "$cli" generate "$here/UpdatePolicy.tla" --targets ts --owner --out "$work"
+if [[ "$command" = generate ]]; then
+  mkdir -p "$here/generated"
+  cp "$work"/*.ts "$here/generated/"
+  exit 0
+fi
+for source in "$work"/*.ts; do
+  cmp "$source" "$here/generated/${source##*/}"
+done
 if [[ "$command" = verify ]]; then
-  node "$cli" check "${args[@]}"
+  node "$cli" verify "${startup[@]}" --strict-commands --report "$report" --replay-native
   cd "$root"
   # Synthetic handlers exercise the runtime but cannot establish host coverage.
   yarn jest --runInBand --reporters=default --runTestsByPath \
@@ -52,7 +58,7 @@ if [[ "$command" = verify ]]; then
     packages/shared/src/appUpdate/{policy,machineDispatch,stateMachineContract}.test.ts \
     packages/kit/src/components/AppUpdate/{transferMachine,updateMutex}.test.ts
   scratch="$(mktemp -d "$root/.update-bindings.XXXXXXXX")"
-  node "$cli" instrument --owner "$here/generated/UpdatePolicyDecisions.json" --out "$scratch/host"
+  node "$cli" instrument --owner "$work/UpdatePolicyDecisions.json" --out "$scratch/host"
   cat > "$scratch/jest.config.cjs" <<'EOF'
 const path = require('node:path');
 module.exports = async () => {
@@ -73,11 +79,7 @@ EOF
     packages/kit-bg/src/services/{ServiceAppUpdate,ServiceAppUpdate.pendingInstallTask,servicePendingInstallTask,ServiceSetting.autoDownloadAppUpdate}.test.ts
   mkdir -p "$report"
   cp "$scratch/host/bindings.jsonl" "$report/bindings.jsonl"
-  # Compile standalone probes outside the App tsconfig hierarchy.
-  replay="$(mktemp -d)"
   # Give post-action replay headroom above the CLI's 512 MiB default.
   _JAVA_OPTIONS="-Xmx1024m${_JAVA_OPTIONS:+ $_JAVA_OPTIONS}" \
-    node "$here/verify-replay.mjs" "$replay" "$report"
-else
-  node "$cli" "$command" "${args[@]}"
+    node "$here/verify-replay.mjs" "$work" "$report"
 fi

@@ -31,19 +31,24 @@ const pkg = 'generated.decisions';
 const evidence = {};
 const policy = evaluate(input, 'UpdatePolicy', tmp, evidence);
 assert(evidence.boundaries, 'Missing CommandBoundaries');
-const json = readFileSync(join(here, 'generated', `${name}.json`), 'utf8');
+const json = readFileSync(join(tmp, `${name}.json`), 'utf8');
 const data = readTable(json, policy);
-verifyBindings(
+const { entries } = verifyBindings(
   data,
   join(report, 'bindings.jsonl'),
-  join(here, 'bindings.json'),
+  undefined,
   true,
 );
+const required = readFileSync(join(here, 'required-entries.txt'), 'utf8')
+  .trim()
+  .split(/\r?\n/);
+for (const entry of required) {
+  assert(entries.includes(entry), `Lost command binding: ${entry}`);
+}
 const flow = flowModel(input, 'UpdatePolicy', tmp, true);
 verifyBoundaries(flow, evidence.boundaries);
 
-// policy.sh check compares the complete owner source. Replay that exact file.
-copyFileSync(join(here, 'generated', `${name}.ts`), join(tmp, `${name}.ts`));
+// policy.sh already compared the generated TypeScript in tmp with the App source.
 const graph = { ...data };
 delete graph.rules;
 const native = render(name, pkg, graph, json, ['swift', 'kotlin']);
