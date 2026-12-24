@@ -4,9 +4,6 @@ on:
   workflow_dispatch:
   merge_group:
     types: [checks_requested]
-    branches:
-      - x
-      - release/*
   pull_request:
     branches:
       - x
@@ -158,11 +155,17 @@ jobs:
   native-startup-graph-budget:
     name: Native
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_native == 'true'
+    if: ${{ always() && !cancelled() && needs.detect-changes.result != 'cancelled' && (needs.detect-changes.result != 'success' || needs.detect-changes.outputs.run_native == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
+      - name: Verify platform detection succeeded
+        if: needs.detect-changes.result != 'success'
+        run: |
+          echo "::error::detect-changes job did not succeed (${{ needs.detect-changes.result }}); refusing to skip Native startup budget check."
+          exit 1
+
       - uses: actions/checkout@v4
         with:
           # Repo .gitattributes defines no Git LFS filters; keep lfs: false to avoid extra probes.
@@ -250,11 +253,17 @@ jobs:
   web-startup-graph-budget:
     name: Web
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_web == 'true'
+    if: ${{ always() && !cancelled() && needs.detect-changes.result != 'cancelled' && (needs.detect-changes.result != 'success' || needs.detect-changes.outputs.run_web == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
+      - name: Verify platform detection succeeded
+        if: needs.detect-changes.result != 'success'
+        run: |
+          echo "::error::detect-changes job did not succeed (${{ needs.detect-changes.result }}); refusing to skip Web startup budget check."
+          exit 1
+
       - uses: actions/checkout@v4
         with:
           lfs: false
@@ -358,11 +367,17 @@ jobs:
   desktop-startup-budget:
     name: Desktop
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_desktop == 'true'
+    if: ${{ always() && !cancelled() && needs.detect-changes.result != 'cancelled' && (needs.detect-changes.result != 'success' || needs.detect-changes.outputs.run_desktop == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
+      - name: Verify platform detection succeeded
+        if: needs.detect-changes.result != 'success'
+        run: |
+          echo "::error::detect-changes job did not succeed (${{ needs.detect-changes.result }}); refusing to skip Desktop startup budget check."
+          exit 1
+
       - uses: actions/checkout@v4
         with:
           lfs: false
@@ -422,11 +437,17 @@ jobs:
   ext-build-budget:
     name: Extension
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_ext == 'true'
+    if: ${{ always() && !cancelled() && needs.detect-changes.result != 'cancelled' && (needs.detect-changes.result != 'success' || needs.detect-changes.outputs.run_ext == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
+      - name: Verify platform detection succeeded
+        if: needs.detect-changes.result != 'success'
+        run: |
+          echo "::error::detect-changes job did not succeed (${{ needs.detect-changes.result }}); refusing to skip Extension startup budget check."
+          exit 1
+
       - uses: actions/checkout@v4
         with:
           lfs: false

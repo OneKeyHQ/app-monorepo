@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -11,7 +12,7 @@ function loadWorkflow(file) {
   return YAML.parse(fs.readFileSync(path.join(workflowsDir, file), 'utf8'));
 }
 
-test('required x branch status checks listen for merge_group checks_requested', () => {
+test('required x branch status checks listen for valid merge_group triggers without branch filters', () => {
   const requiredWorkflows = [
     'lint.yml',
     'unittest.yml',
@@ -29,15 +30,20 @@ test('required x branch status checks listen for merge_group checks_requested', 
         doc.on.merge_group.types.includes('checks_requested'),
       `${file}: on.merge_group.types must include checks_requested`,
     );
-    assert.ok(
-      Array.isArray(doc.on.merge_group.branches) &&
-        doc.on.merge_group.branches.includes('x'),
-      `${file}: on.merge_group.branches must include x`,
+    assert.equal(
+      doc.on.merge_group.branches,
+      undefined,
+      `${file}: on.merge_group must not specify invalid branches filters`,
+    );
+    assert.equal(
+      doc.on.merge_group['branches-ignore'],
+      undefined,
+      `${file}: on.merge_group must not specify invalid branches-ignore filters`,
     );
   }
 });
 
-test('lint avoids publishing tsc-buildinfo cache on merge_group and scopes diff via merge_group.base_sha', () => {
+test('lint avoids publishing tsc-buildinfo cache on merge_group and scopes diff without SIGPIPE', () => {
   const lint = loadWorkflow('lint.yml');
   const { steps } = lint.jobs.lint;
 
@@ -58,15 +64,43 @@ test('lint avoids publishing tsc-buildinfo cache on merge_group and scopes diff 
     `\${{ github.event.merge_group.base_sha }}`,
   );
   assert.ok(scopeStep.run?.includes('cspell_diff_base='));
+  assert.ok(
+    scopeStep.run?.includes('grep -Eq "$1" <<< "$changed"'),
+    'lint.yml: match() must use a here-string to avoid SIGPIPE under pipefail on large merge groups',
+  );
 
   const runLintStep = steps.find((step) => step.name === 'Run lint');
   assert.equal(
     runLintStep?.env?.ONEKEY_CSPELL_DIFF_BASE,
     `\${{ steps.lint-scope.outputs.cspell_diff_base }}`,
   );
+
+  // Verify the here-string match helper does not suffer SIGPIPE on large inputs.
+  const largeChanged = [
+    'apps/cli/src/index.ts',
+    ...Array.from(
+      { length: 4000 },
+      (_, i) => `packages/kit/src/views/Module${i}/index.tsx`,
+    ),
+  ].join('\n');
+  const result = spawnSync(
+    'bash',
+    [
+      '-euo',
+      'pipefail',
+      '-c',
+      'match() { if grep -Eq "$1" <<< "$changed"; then echo "true"; else echo "false"; fi; }; match "^(apps/cli/)"',
+    ],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, changed: largeChanged },
+    },
+  );
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout.trim(), 'true');
 });
 
-test('startup-graph-budget checks out and scopes diffs for merge_group', () => {
+test('startup-graph-budget scopes diffs for merge_group and fails closed when detect-changes fails', () => {
   const doc = loadWorkflow('startup-graph-budget.yml');
   const { steps } = doc.jobs['detect-changes'];
 
@@ -86,4 +120,31 @@ test('startup-graph-budget checks out and scopes diffs for merge_group', () => {
     `\${{ github.event.merge_group.base_sha }}`,
   );
   assert.ok(filterStep.run?.includes('"$DIFF_BASE" HEAD'));
+
+  const platformJobs = [
+    ['native-startup-graph-budget', 'run_native'],
+    ['web-startup-graph-budget', 'run_web'],
+    ['desktop-startup-budget', 'run_desktop'],
+    ['ext-build-budget', 'run_ext'],
+  ];
+
+  for (const [jobId, flag] of platformJobs) {
+    const job = doc.jobs[jobId];
+    assert.ok(job, `startup-graph-budget.yml: missing job ${jobId}`);
+    assert.match(
+      job.if || '',
+      /always\(\)\s*&&\s*!cancelled\(\)\s*&&\s*needs\.detect-changes\.result\s*!=\s*'cancelled'/u,
+      `${jobId}: must evaluate when detect-changes fails while staying skipped when cancelled`,
+    );
+    assert.ok(
+      (job.if || '').includes(
+        `needs.detect-changes.result != 'success' || needs.detect-changes.outputs.${flag} == 'true'`,
+      ),
+      `${jobId}: must run on detect-changes failure or when ${flag} is true`,
+    );
+    const guardStep = job.steps?.[0];
+    assert.equal(guardStep?.name, 'Verify platform detection succeeded');
+    assert.equal(guardStep?.if, "needs.detect-changes.result != 'success'");
+    assert.match(guardStep?.run || '', /\bexit 1\b/u);
+  }
 });

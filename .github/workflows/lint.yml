@@ -3,10 +3,6 @@ name: 01-lint
 on:
   merge_group:
     types: [checks_requested]
-    branches:
-      - x
-      - hotfix/*
-      - release/*
   pull_request:
     branches:
       - x
@@ -131,7 +127,7 @@ jobs:
             exit 0
           fi
           match() {
-            if printf '%s\n' "$changed" | grep -Eq "$1"; then echo "true"; else echo "false"; fi
+            if grep -Eq "$1" <<< "$changed"; then echo "true"; else echo "false"; fi
           }
           echo "run_eas_cli=$(match '^(\.github/tools/eas-cli/|\.yarnrc\.yml$|\.yarn/releases/|\.yarn/plugins/|development/lavamoat/|lavamoat/supply-chain/|\.github/workflows/lint\.yml$|\.github/scripts/check-release-supply-chain|\.github/scripts/eas-cli-compat\.node-test\.js$|apps/mobile/eas\.json$)')" >> "$GITHUB_OUTPUT"
           echo "run_ci_deps_test=$(match '^(\.github/scripts/ci-dependencies|\.github/actions/install-dependencies/|lavamoat/supply-chain/|development/lavamoat/|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
