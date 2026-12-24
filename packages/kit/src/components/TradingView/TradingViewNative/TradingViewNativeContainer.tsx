@@ -16,6 +16,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Button,
+  Icon,
   IconButton,
   SizableText,
   Stack,
@@ -1559,7 +1560,9 @@ const TradingViewNativeContent = memo(
     }, [isNativeChartFullscreen, onNativeChartFullscreenChange]);
     const showChartLoadingMask =
       isPricePrecisionLoading ||
-      (points.length === 0 && dataState.status !== 'error');
+      (points.length === 0 &&
+        dataState.status !== 'error' &&
+        dataState.status !== 'empty');
     const priceAxisWidth =
       chartWidth > 0 ? Math.max(chartAreaWidth - chartWidth, 0) : 0;
     const mobileSettingsControl = useMemo(
@@ -1809,6 +1812,29 @@ const TradingViewNativeContent = memo(
             >
               {intl.formatMessage({ id: ETranslations.global_retry })}
             </Button>
+          </YStack>
+        ) : null}
+        {!isChartUnavailable &&
+        dataState.status === 'empty' &&
+        points.length === 0 ? (
+          <YStack
+            position="absolute"
+            top={0}
+            right={0}
+            bottom={0}
+            left={0}
+            ai="center"
+            jc="center"
+            gap="$2"
+            bg="$transparent"
+            testID={testID ? `${testID}-empty` : undefined}
+          >
+            <Icon name="ChartLine2Outline" size="$6" color="$iconSubdued" />
+            <SizableText size="$bodySm" color="$textSubdued">
+              {intl.formatMessage({
+                id: ETranslations.dexmarket_k_line_no_recent_transactions,
+              })}
+            </SizableText>
           </YStack>
         ) : null}
         {!isChartUnavailable &&

@@ -122,6 +122,7 @@ function useStockSelection(
     quoteRequestedAt = Date.now(),
     stockEnteredAt,
     chartSelectionRef,
+    tokenScopeKey,
   ] = args;
   return useStockSimpleChartSelection(
     priceMode,
@@ -131,6 +132,7 @@ function useStockSelection(
     quoteRequestedAt,
     stockEnteredAt,
     chartSelectionRef,
+    tokenScopeKey,
   );
 }
 
@@ -451,5 +453,81 @@ describe('useStockSimpleChartSelection', () => {
       session: undefined,
       selectedRange: '1D',
     });
+  });
+
+  it('scopes auto-fallback and non-stock manual selections to tokenScopeKey', () => {
+    const visitRef: {
+      current?: {
+        range: '1H' | '1D' | '1W' | '1M' | '1Y' | '5Y' | 'All';
+        lastSession:
+          | 'overnight'
+          | 'preMarket'
+          | 'regular'
+          | 'postMarket'
+          | 'fullHours';
+        tokenScopeKey?: string;
+        isAutoFallback?: boolean;
+      };
+    } = {};
+
+    // Stock variant auto-fallback does not block another variant of the same stock.
+    const stockHook = renderHook(
+      ({ tokenScopeKey }: { tokenScopeKey: string }) =>
+        useStockSelection(
+          'token',
+          'REGULAR',
+          true,
+          'AAPL',
+          undefined,
+          undefined,
+          visitRef,
+          tokenScopeKey,
+        ),
+      { initialProps: { tokenScopeKey: 'sol--101|0xvarA|false' } },
+    );
+    act(() => stockHook.result.current.selectAutoFallbackRange('1W'));
+    expect(stockHook.result.current.hasExplicitSelection).toBe(true);
+    stockHook.rerender({ tokenScopeKey: 'evm--1|0xvarB|false' });
+    expect(stockHook.result.current.hasExplicitSelection).toBe(false);
+    expect(stockHook.result.current.range).toBe('1D');
+
+    // Non-stock DEX token preserves manual selection across remount via ref,
+    // and resets when tokenScopeKey changes.
+    const dexRef: typeof visitRef = {};
+    const dexFirst = renderHook(() =>
+      useStockSelection(
+        'token',
+        undefined,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        dexRef,
+        'sol--101|0xdexA|false',
+      ),
+    );
+    act(() => dexFirst.result.current.selectRange('1H'));
+    dexFirst.unmount();
+
+    const dexRemount = renderHook(
+      ({ tokenScopeKey }: { tokenScopeKey: string }) =>
+        useStockSelection(
+          'token',
+          undefined,
+          false,
+          undefined,
+          undefined,
+          undefined,
+          dexRef,
+          tokenScopeKey,
+        ),
+      { initialProps: { tokenScopeKey: 'sol--101|0xdexA|false' } },
+    );
+    expect(dexRemount.result.current.range).toBe('1H');
+    expect(dexRemount.result.current.hasExplicitSelection).toBe(true);
+
+    dexRemount.rerender({ tokenScopeKey: 'sol--101|0xdexB|false' });
+    expect(dexRemount.result.current.range).toBe('1D');
+    expect(dexRemount.result.current.hasExplicitSelection).toBe(false);
   });
 });

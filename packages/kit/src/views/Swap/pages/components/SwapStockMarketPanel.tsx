@@ -567,12 +567,17 @@ export function SwapStockMarketPanel({
     isStockDetailError,
     retryStockDetail,
   } = useStockDetail();
+  const { displayStockTokenDetail: tokenDetail, currentStockToken } =
+    useSwapStockTradeContext();
+  const tokenScopeKey = `${currentStockToken?.networkId ?? ''}|${currentStockToken?.contractAddress ?? ''}|${String(!!currentStockToken?.isNative)}`;
   const {
     range,
     session,
+    hasExplicitSelection,
     capsuleSession,
     selectedRange,
     selectRange,
+    selectAutoFallbackRange,
     selectSession,
     showsSessions,
     chartRanges,
@@ -585,9 +590,8 @@ export function SwapStockMarketPanel({
     stockQuoteFetchedAt,
     stockEnteredAt,
     stockChartSelectionRef,
+    tokenScopeKey,
   );
-  const { displayStockTokenDetail: tokenDetail, currentStockToken } =
-    useSwapStockTradeContext();
   const selection = useSwapStockSelection();
   const marketData = useMemo(
     () =>
@@ -856,6 +860,12 @@ export function SwapStockMarketPanel({
           priceScaleFormat="full"
           onPriceUpdate={handleChartPriceUpdate}
           onRangeChange={handleChartRangeChange}
+          {...(priceMode === 'token'
+            ? {
+                allowAutoFallback: !hasExplicitSelection,
+                onRangeFallback: selectAutoFallbackRange,
+              }
+            : undefined)}
           range={range}
           session={session}
           tradingHours={tradingHours}
