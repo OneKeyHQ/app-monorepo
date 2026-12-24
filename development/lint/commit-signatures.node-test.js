@@ -195,3 +195,16 @@ test('scheduled lint skips the PR comparison and local history', () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /No PR commits to check on scheduled runs/u);
 });
+
+test('merge_group lint skips the PR comparison and local history', () => {
+  const result = spawnSync(process.execPath, [script], {
+    cwd: os.tmpdir(),
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_EVENT_NAME: 'merge_group' },
+  });
+  assert.equal(result.status, 0);
+  assert.match(
+    result.stdout,
+    /Skipping commit signature check on merge_group runs/u,
+  );
+});
