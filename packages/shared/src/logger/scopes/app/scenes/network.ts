@@ -37,14 +37,26 @@ const restrictedLine = ({
     responseCode,
   )}, errorMessage: `;
 
-// A line of a request that decodes an invoice holds no request ID.
-const LIGHTNING_INVOICE_DECODE_PATH_RE = /\/invoices\/decode\/[^/?#]+/i;
+const LIGHTNING_INVOICE_DECODE_PATH_RE = /\/invoices\/decode\/[^/]+/i;
 
-// Where a request went, as its lines say it. Callers pass the full URL as
-// `path`: the two checks on a line need all of it, so it is cut only here.
-// `label` is fixed words in place of a URL that a line must not name at all.
-const getLogTarget = (path: string, label?: string) =>
-  label ?? uriUtils.sanitizeUrlForRequestLog(path);
+// Where a request went, as its lines say it. Callers pass the full URL: the cut
+// needs its host, and the two checks need its whole path. They do not look at
+// the query, which can name another route.
+const describeTarget = (url: string, label?: string) => {
+  const [path] = url.split(/[?#]/, 1);
+  return {
+    // A line of a request that decodes an invoice holds no request ID.
+    isInvoiceDecode: LIGHTNING_INVOICE_DECODE_PATH_RE.test(path),
+    route: getRestrictedNetworkLogRoute(path),
+    // `label` is fixed words in place of a URL that a line must not name at
+    // all. An invoice is dropped wherever it sits in the path.
+    target:
+      label ??
+      uriUtils.sanitizeUrlForRequestLog(
+        path.replace(LIGHTNING_INVOICE_DECODE_PATH_RE, '/invoices/decode'),
+      ),
+  };
+};
 
 export class NetworkScene extends BaseScene {
   /**
@@ -90,12 +102,11 @@ export class NetworkScene extends BaseScene {
     requestId?: string,
     label?: string,
   ) {
-    const target = getLogTarget(path, label);
-    if (LIGHTNING_INVOICE_DECODE_PATH_RE.test(path))
-      return `${requestType}:${method}:${target}`;
-    return `${requestType}:${method}:${
-      getRestrictedNetworkLogRoute(path) ?? target
-    }, requestId: ${requestId || ''}`;
+    const { isInvoiceDecode, route, target } = describeTarget(path, label);
+    if (isInvoiceDecode) return `${requestType}:${method}:${target}`;
+    return `${requestType}:${method}:${route ?? target}, requestId: ${
+      requestId || ''
+    }`;
   }
 
   // The end line takes no message: a service's message can repeat what it was
@@ -118,10 +129,9 @@ export class NetworkScene extends BaseScene {
     requestId?: string;
     responseCode?: number;
   }) {
-    const target = getLogTarget(path, label);
-    if (LIGHTNING_INVOICE_DECODE_PATH_RE.test(path))
+    const { isInvoiceDecode, route, target } = describeTarget(path, label);
+    if (isInvoiceDecode)
       return `${requestType}:${method}:${target}:${numberOrNothing(statusCode)}`;
-    const route = getRestrictedNetworkLogRoute(path);
     if (route) {
       return restrictedLine({
         requestType,
@@ -159,10 +169,9 @@ export class NetworkScene extends BaseScene {
     responseCode?: number;
     errorMessage?: string;
   }) {
-    const target = getLogTarget(path, label);
-    if (LIGHTNING_INVOICE_DECODE_PATH_RE.test(path))
+    const { isInvoiceDecode, route, target } = describeTarget(path, label);
+    if (isInvoiceDecode)
       return `${requestType}:${method}:${target}:${numberOrNothing(statusCode)}`;
-    const route = getRestrictedNetworkLogRoute(path);
     if (route) {
       return restrictedLine({
         requestType,

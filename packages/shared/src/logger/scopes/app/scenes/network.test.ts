@@ -37,6 +37,17 @@ describe('NetworkScene lines of a request', () => {
       'https://rpc.example.com:8545',
     ],
     ['no part of a relative path', '/v2/key-1?a=1#f', '<redacted-url>'],
+    // The two checks do not look at the query or the fragment.
+    [
+      'the request ID when the query names the decode route',
+      'https://wallet.onekeycn.com/wallet/v1/network/list?a=/invoices/decode/b',
+      'https://wallet.onekeycn.com/wallet/v1/network',
+    ],
+    [
+      'their own route when the fragment names a restricted one',
+      'https://wallet.onekeycn.com/wallet/v1/network/list#/wallet/v1/account/token/search',
+      'https://wallet.onekeycn.com/wallet/v1/network',
+    ],
   ])('hold %s', (_, path, target) => {
     expect(linesOf(path)).toEqual([
       `axios:get:${target}, requestId: req-123`,
@@ -68,16 +79,19 @@ describe('NetworkScene lines of a request', () => {
 describe('NetworkScene Lightning decode log redaction', () => {
   it.each([
     [
-      'https://lightning.onekeycn.com',
+      'https://lightning.onekeycn.com/lightning/v1',
       'https://lightning.onekeycn.com/lightning/v1/invoices',
     ],
-    ['https://user:pass@api.example', 'https://api.example'],
+    // Among the parts that stay.
+    [
+      'https://lightning.onekeycn.com',
+      'https://lightning.onekeycn.com/invoices/decode',
+    ],
+    ['https://user:pass@api.example/lightning/v1', 'https://api.example'],
   ])(
     'emits only the target and the status for Lightning invoice decoding at %s',
-    (origin, target) => {
-      const lines = linesOf(
-        `${origin}/lightning/v1/invoices/decode/${INVOICE}?foo=bar`,
-      );
+    (base, target) => {
+      const lines = linesOf(`${base}/invoices/decode/${INVOICE}?foo=bar`);
 
       expect(lines).toEqual([
         `axios:get:${target}`,
