@@ -515,6 +515,21 @@ export function useSwapInit(
       }
     | undefined
   >(undefined);
+  // A Market pair set while the Home copy was refused as older. Its params stay
+  // unconsumed: no account is stored with such a pair, so the first Home account
+  // that is accepted replaces it, and the next run has to import it again.
+  const marketPairWithoutHomeRef = useRef<
+    | {
+        key: string | undefined;
+        hasRefreshedNetworks: boolean;
+        fromToken: ISwapToken | undefined;
+        toToken: ISwapToken | undefined;
+      }
+    | undefined
+  >(undefined);
+  if (marketPairWithoutHomeRef.current?.key !== swapInitParamsConsumptionKey) {
+    marketPairWithoutHomeRef.current = undefined;
+  }
   const markSwapInitParamsConsumed = useCallback(() => {
     if (swapInitParamsConsumptionKey) {
       consumedSwapInitParamsKeyRef.current = swapInitParamsConsumptionKey;
@@ -2198,8 +2213,25 @@ export function useSwapInit(
         return;
       }
     }
+    const marketToken =
+      params?.marketSwapDirection === 'from'
+        ? params.importFromToken
+        : params?.importToToken;
+    // The Home copy is refused as older when the form saved its own selection
+    // later, which it also does without a wallet. Nothing was written then, so
+    // the form keeps its account. A Market page names its token itself, and the
+    // pair follows it below. Every other refusal still ends the run.
+    const isMarketPairWithoutHome =
+      homeAccountSyncResult.cancelled &&
+      homeAccountSyncResult.selectionOutcome ===
+        ESelectionUpdateOutcome.SkipOlderEvent &&
+      params?.swapSource === ESwapSource.MARKET &&
+      Boolean(params.marketSwapDirection) &&
+      Boolean(marketToken) &&
+      !marketToken?.isStock &&
+      latestSwapInitParamsRef.current.isFocused;
     if (
-      homeAccountSyncResult.cancelled ||
+      (homeAccountSyncResult.cancelled && !isMarketPairWithoutHome) ||
       (pendingSwapDraft?.current &&
         !latestSwapInitParamsRef.current.isFocused) ||
       latestSwapInitParamsRef.current.key !== swapInitParamsConsumptionKey ||
@@ -2214,6 +2246,25 @@ export function useSwapInit(
       consumedSwapInitParamsKeyRef.current === swapInitParamsConsumptionKey
     ) {
       return;
+    }
+    const marketPairWithoutHome = marketPairWithoutHomeRef.current;
+    if (isMarketPairWithoutHome && marketPairWithoutHome) {
+      // Later runs keep what the user picked since. Only a fresh network list
+      // may correct a pair that nobody changed.
+      const isUnchanged = [
+        [fromTokenRef.current, marketPairWithoutHome.fromToken],
+        [toTokenRef.current, marketPairWithoutHome.toToken],
+      ].every(
+        ([token1, token2]) =>
+          token1 === token2 || equalTokenNoCaseSensitive({ token1, token2 }),
+      );
+      if (
+        marketPairWithoutHome.hasRefreshedNetworks ||
+        !hasRefreshedSwapNetworksRef.current ||
+        !isUnchanged
+      ) {
+        return;
+      }
     }
     if (shouldDeferForNativePro()) {
       return;
@@ -2311,10 +2362,6 @@ export function useSwapInit(
         }
         return;
       }
-      const marketToken =
-        params?.marketSwapDirection === 'from'
-          ? params.importFromToken
-          : params?.importToToken;
       if (
         params?.swapSource === ESwapSource.MARKET &&
         params.marketSwapDirection &&
@@ -2365,6 +2412,15 @@ export function useSwapInit(
           setToToken(pair.toToken);
           switchSwapTypeIfNeeded(pair.swapType, pair.fromToken?.networkId);
           void syncNetworksSort(marketToken.networkId);
+        }
+        if (isMarketPairWithoutHome) {
+          marketPairWithoutHomeRef.current = {
+            key: swapInitParamsConsumptionKey,
+            hasRefreshedNetworks: hasRefreshedSwapNetworksRef.current,
+            fromToken: pair.fromToken,
+            toToken: pair.toToken,
+          };
+          return;
         }
         // Every cached result is provisional, including a complete bridge pair.
         if (hasRefreshedSwapNetworksRef.current) {

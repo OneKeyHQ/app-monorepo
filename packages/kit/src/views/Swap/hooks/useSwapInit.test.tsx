@@ -1327,6 +1327,344 @@ const solNetwork: ISwapNetwork = {
   defaultSelectTokenDetail: { from: sol, to: solUsdt },
 };
 
+describe('Market pair while the Home copy is refused as older', () => {
+  const nextToken: ISwapToken = {
+    ...marketToken,
+    contractAddress: '0xnext',
+    symbol: 'NEXT',
+  };
+  const lastToken: ISwapToken = {
+    ...marketToken,
+    contractAddress: '0xlast',
+    symbol: 'LAST',
+  };
+  const nextParams = { ...marketParams, importToToken: nextToken };
+  const homeRevision = 100;
+  const ownRevision = 200;
+  const noWallet: IAccountSelectorSelectedAccount = {
+    walletId: undefined,
+    indexedAccountId: undefined,
+    othersWalletAccountId: undefined,
+    focusedWallet: undefined,
+    deriveType: 'default',
+    networkId: 'onekeyall--0',
+  };
+  const homeAccount: IAccountSelectorSelectedAccount = {
+    ...noWallet,
+    walletId: 'hd-1',
+    indexedAccountId: 'hd-1--0',
+    networkId: 'evm--1',
+  };
+  let selectedAccount = noWallet;
+
+  function mockHome(
+    account: IAccountSelectorSelectedAccount,
+    selectedAccountUpdatedAt = homeRevision,
+  ) {
+    const info = {
+      selectedAccount: account,
+      selectedAccountUpdatedAt,
+      sourceRuntimeId: 'home',
+    };
+    jest.mocked(getLatestHomeSelectedAccountInfo).mockResolvedValue(info);
+    return info;
+  }
+
+  async function setFocus(
+    view: ReturnType<typeof renderMarket>,
+    params: ISwapInitParams,
+    isFocused: boolean,
+  ) {
+    mockIsFocused = isFocused;
+    await act(async () => view.rerender(params));
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFetchNetworks.mockReset().mockResolvedValue([freshNetwork, solNetwork]);
+    mockGetNetworkCache
+      .mockReset()
+      .mockResolvedValue({ data: [freshNetwork, solNetwork] });
+    // The real action writes a new array even if the order is unchanged.
+    mockSwapActions.current.syncNetworksSort
+      .mockReset()
+      .mockImplementation(() => {
+        mockStore.set(swapNetworks(), [...mockStore.get(swapNetworks())]);
+      });
+    selectedAccount = { ...noWallet, networkId: 'evm--1' };
+    mockGetSelectedAccount
+      .mockReset()
+      .mockImplementation(() => selectedAccount);
+    mockUpdateSelectedAccount
+      .mockReset()
+      .mockImplementation(async ({ builder, eventUpdatedAt, shouldCommit }) => {
+        if (shouldCommit?.() === false) {
+          return { outcome: ESelectionUpdateOutcome.Stale };
+        }
+        if (
+          typeof eventUpdatedAt === 'number' &&
+          eventUpdatedAt < ownRevision
+        ) {
+          return { outcome: ESelectionUpdateOutcome.SkipOlderEvent };
+        }
+        selectedAccount = builder(selectedAccount);
+        return { outcome: ESelectionUpdateOutcome.Commit };
+      });
+    jest.mocked(getLatestHomeSelectedAccountInfo).mockReset();
+    mockHome(noWallet);
+    mockIsFocused = true;
+    mockStore = createStore();
+    mockStore.set(swapSelectFromTokenAtom(), marketParams.importFromToken);
+    mockStore.set(swapSelectToTokenAtom(), marketToken);
+    mockStore.set(swapInitialSelectedTokensSyncedAtom(), true);
+  });
+
+  afterEach(() => {
+    mockGetSelectedAccount.mockReset();
+    mockUpdateSelectedAccount.mockReset();
+    mockSwapActions.current.syncNetworksSort.mockReset();
+  });
+
+  async function openMarket(params = marketParams) {
+    const view = renderMarket(params);
+    await waitFor(() =>
+      expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('success'),
+    );
+    await act(async () => {});
+    return view;
+  }
+
+  it('follows the page without a wallet and drops the amount of the old pair', async () => {
+    const view = await openMarket();
+    act(() =>
+      mockStore.set(swapFromTokenAmountAtom(), { value: '100', isInput: true }),
+    );
+
+    await act(async () => view.rerender(nextParams));
+
+    expectMarketPair(nextToken);
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
+    await act(async () => view.rerender(marketParams));
+    expectMarketPair(marketToken);
+  });
+
+  it('keeps an account chosen later than the Home account and moves it to the network of the next token', async () => {
+    const ownAccount = { ...homeAccount, indexedAccountId: 'hd-1--1' };
+    const ownContext = {
+      accountKey: 'hd-1|hd-1--1|default',
+      networkId: 'evm--1',
+      swapType: ESwapTabSwitchType.SWAP,
+      updatedAt: 1,
+    };
+    selectedAccount = ownAccount;
+    mockHome(homeAccount);
+    mockStore.set(swapSelectedTokensColdStartContextAtom(), ownContext);
+    const view = await openMarket();
+
+    await act(async () =>
+      view.rerender({
+        ...marketParams,
+        importFromToken: solUsdt,
+        importNetworkId: sol.networkId,
+        importToToken: sol,
+      }),
+    );
+
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(solUsdt);
+    expect(mockStore.get(swapSelectToTokenAtom())).toEqual(sol);
+    // The Home account was offered with its own revision only, and lost.
+    expect(mockUpdateSelectedAccount).toHaveBeenCalled();
+    mockUpdateSelectedAccount.mock.calls.forEach(([update]) =>
+      expect(update.eventUpdatedAt).toBe(homeRevision),
+    );
+    expect(selectedAccount).toEqual(ownAccount);
+    expect(mockStore.get(swapSelectedTokensColdStartContextAtom())).toEqual(
+      ownContext,
+    );
+    expect(mockUpdateSelectedAccountNetwork).toHaveBeenCalledTimes(1);
+    expect(mockUpdateSelectedAccountNetwork).toHaveBeenCalledWith(
+      expect.objectContaining({ num: 0, networkId: sol.networkId }),
+    );
+  });
+
+  it('shows only the last token after quick switches', async () => {
+    const view = await openMarket();
+    const homeRead =
+      deferred<Awaited<ReturnType<typeof getLatestHomeSelectedAccountInfo>>>();
+    const info = mockHome(noWallet);
+    jest
+      .mocked(getLatestHomeSelectedAccountInfo)
+      .mockReturnValue(homeRead.promise);
+    const shown: (string | undefined)[] = [];
+    const stop = mockStore.sub(swapSelectToTokenAtom(), () =>
+      shown.push(mockStore.get(swapSelectToTokenAtom())?.symbol),
+    );
+
+    view.rerender(nextParams);
+    view.rerender({ ...marketParams, importToToken: lastToken });
+    await act(async () => homeRead.resolve(info));
+
+    stop();
+    expectMarketPair(lastToken);
+    expect(shown).toEqual(['LAST']);
+  });
+
+  it('returns to the pair of the page from a stock', async () => {
+    const stock = { ...bnb, contractAddress: '0xstock', isStock: true };
+    const view = await openMarket();
+    await act(async () =>
+      view.rerender({
+        swapSource: ESwapSource.MARKET,
+        swapTabSwitchType: ESwapTabSwitchType.STOCK,
+        importToToken: stock,
+      }),
+    );
+    act(() => mockStore.set(swapSelectToTokenAtom(), stock));
+
+    await act(async () => view.rerender(marketParams));
+
+    expect(mockStore.get(swapTypeSwitchAtom())).toBe(ESwapTabSwitchType.SWAP);
+    expectMarketPair(marketToken);
+  });
+
+  it('sets the pair once and keeps a token picked afterwards', async () => {
+    const view = await openMarket();
+    mockSwapActions.current.syncNetworksSort.mockClear();
+    await act(async () => view.rerender(nextParams));
+    expect(mockSwapActions.current.syncNetworksSort).toHaveBeenCalledTimes(1);
+
+    act(() => mockStore.set(swapSelectFromTokenAtom(), bnb));
+    await setFocus(view, nextParams, false);
+    await setFocus(view, nextParams, true);
+
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(bnb);
+    expect(mockStore.get(swapSelectToTokenAtom())).toEqual(nextToken);
+    expect(mockSwapActions.current.syncNetworksSort).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])(
+    'corrects a pair from cached network support only while it is unchanged (picked=%s)',
+    async (picked) => {
+      const request = deferred<ISwapNetwork[]>();
+      mockGetNetworkCache.mockResolvedValue({ data: [cachedNetwork] });
+      mockFetchNetworks.mockReturnValue(request.promise);
+      renderMarket();
+      await waitFor(() => expect(mockFetchNetworks).toHaveBeenCalledTimes(1));
+      expectEmptyPair();
+      if (picked) {
+        act(() => mockStore.set(swapSelectToTokenAtom(), nextToken));
+      }
+
+      await act(async () => request.resolve([freshNetwork]));
+
+      if (picked) {
+        expect(mockStore.get(swapSelectFromTokenAtom())).toBeUndefined();
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(nextToken);
+      } else {
+        expectMarketPair();
+      }
+    },
+  );
+
+  it('brings the pair back after a wallet connects', async () => {
+    const view = await openMarket();
+    await act(async () => view.rerender(nextParams));
+    act(() =>
+      mockStore.set(swapFromTokenAmountAtom(), { value: '100', isInput: true }),
+    );
+
+    // The connect dialog covers the page while Home gets its first account.
+    await setFocus(view, nextParams, false);
+    const connected = mockHome(homeAccount, ownRevision + 1);
+    await act(async () => {
+      appEventBus.emit(EAppEventBusNames.AccountSelectorSelectedAccountUpdate, {
+        ...connected,
+        sceneName: EAccountSelectorSceneName.home,
+        num: 0,
+      });
+    });
+    await setFocus(view, nextParams, true);
+
+    expect(selectedAccount).toEqual(homeAccount);
+    expectMarketPair(nextToken);
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
+  });
+
+  it.each(['blur', 'unmount'])(
+    'leaves the pair alone when the page is left during the copy (%s)',
+    async (change) => {
+      const view = await openMarket();
+      const homeRead =
+        deferred<
+          Awaited<ReturnType<typeof getLatestHomeSelectedAccountInfo>>
+        >();
+      const info = mockHome(noWallet);
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockReturnValue(homeRead.promise);
+      view.rerender(nextParams);
+      if (change === 'unmount') {
+        view.unmount();
+      } else {
+        await setFocus(view, nextParams, false);
+      }
+
+      await act(async () => homeRead.resolve(info));
+
+      expectMarketPair(marketToken);
+      if (change === 'blur') {
+        await setFocus(view, nextParams, true);
+        expectMarketPair(nextToken);
+      }
+    },
+  );
+
+  it.each([
+    ESelectionUpdateOutcome.Stale,
+    ESelectionUpdateOutcome.SkipEmpty,
+    ESelectionUpdateOutcome.SkipEqualEventConflict,
+    ESelectionUpdateOutcome.SkipUnversionedEvent,
+    // Accepted, but another selection has replaced it meanwhile.
+    ESelectionUpdateOutcome.Commit,
+  ])('ends the run on every other refusal (%s)', async (outcome) => {
+    const view = await openMarket();
+    mockHome(homeAccount);
+    mockUpdateSelectedAccount.mockReset().mockResolvedValue({ outcome });
+
+    await act(async () => view.rerender(nextParams));
+
+    expect(mockUpdateSelectedAccount).toHaveBeenCalled();
+    expectMarketPair(marketToken);
+  });
+
+  it.each<[string, Partial<ISwapInitParams>]>([
+    ['a Market entry without a direction', { marketSwapDirection: undefined }],
+    ['a stock', { importToToken: { ...nextToken, isStock: true } }],
+    [
+      'the token details',
+      { swapSource: ESwapSource.TOKEN_DETAIL, marketSwapDirection: undefined },
+    ],
+    [
+      'the token list of the wallet home',
+      {
+        swapSource: ESwapSource.WALLET_HOME_TOKEN_LIST,
+        marketSwapDirection: undefined,
+      },
+    ],
+    [
+      'an entry without a source',
+      { swapSource: undefined, marketSwapDirection: undefined },
+    ],
+  ])('ends the run for %s', async (_entry, change) => {
+    const view = await openMarket();
+
+    await act(async () => view.rerender({ ...nextParams, ...change }));
+
+    expect(mockUpdateSelectedAccount).toHaveBeenCalled();
+    expectMarketPair(marketToken);
+  });
+});
+
 describe('asset entry default counterpart ownership', () => {
   const btc: ISwapToken = {
     networkId: 'btc--0',
