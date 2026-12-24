@@ -12,6 +12,7 @@ import {
 } from '@testing-library/react';
 import { createStore } from 'jotai';
 
+import { useAmountKeypadRaise } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import {
   activeAccountEpochAtom,
   activeAccountsAtom,
@@ -2244,11 +2245,19 @@ describe("the phone design's panel (P410, P412, P490, P491)", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it("keeps the offer's strip under the form until the keyboard is up (P491)", () => {
+  it("keeps the offer's strip under the form until the keyboard or the in-app keypad is up (P491)", () => {
     const view = render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
     expect(screen.getByTestId('earn-phone-strip').textContent).toContain(
       'details-a',
     );
+    // OK-70031: Android reports no keyboard for the form's in-app keypad
+    const { result: keypad } = renderHook(() =>
+      useAmountKeypadRaise({ blurAmount: jest.fn(), isLocked: false }),
+    );
+    act(() => keypad.current.onKeypadFocusChange(true));
+    expect(screen.queryByTestId('earn-phone-strip')).toBeNull();
+    act(() => keypad.current.onKeypadFocusChange(false));
+    expect(screen.getByTestId('earn-phone-strip')).toBeTruthy();
     mockKeyboardShown = true;
     view.rerender(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
     expect(screen.queryByTestId('earn-phone-strip')).toBeNull();

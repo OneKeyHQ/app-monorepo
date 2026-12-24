@@ -30,16 +30,8 @@ jest.mock('react-native', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
-  XStack: ({
-    children,
-    opacity,
-  }: {
-    children?: ReactNode;
-    opacity?: number;
-  }) => (
-    <div data-opacity={opacity} data-testid="percentage-stage">
-      {children}
-    </div>
+  XStack: ({ children }: { children?: ReactNode }) => (
+    <div data-testid="percentage-stage">{children}</div>
   ),
   useIsKeyboardShown: () => mockUseIsKeyboardShown(),
 }));
@@ -70,30 +62,13 @@ describe('PercentageStageOnKeyboard', () => {
     mockKeyboard.listeners.clear();
   });
 
-  it('does not reserve keyboard space on non-native platforms', () => {
-    render(<PercentageStageOnKeyboard reserveSpaceUntilKeyboardShown />);
-
+  it('comes and goes with the keyboard where the platform reports it', () => {
+    const view = render(<PercentageStageOnKeyboard />);
     expect(screen.queryByTestId('percentage-stage')).toBeNull();
-  });
 
-  it('reserves hidden space before an expected native keyboard opens', () => {
-    mockPlatformEnv.isNative = true;
-
-    render(<PercentageStageOnKeyboard reserveSpaceUntilKeyboardShown />);
-
-    expect(
-      screen.getByTestId('percentage-stage').getAttribute('data-opacity'),
-    ).toBe('0');
-  });
-
-  it('does not reserve native space when auto-focus is disabled', () => {
-    mockPlatformEnv.isNative = true;
-
-    render(
-      <PercentageStageOnKeyboard reserveSpaceUntilKeyboardShown={false} />,
-    );
-
-    expect(screen.queryByTestId('percentage-stage')).toBeNull();
+    mockUseIsKeyboardShown.mockReturnValue(true);
+    view.rerender(<PercentageStageOnKeyboard />);
+    expect(screen.getByTestId('percentage-stage')).toBeTruthy();
   });
 
   it('shows the Android bar when the keyboard is already open and the amount is focused', () => {
@@ -103,9 +78,7 @@ describe('PercentageStageOnKeyboard', () => {
 
     render(<PercentageStageOnKeyboard isAmountFocused />);
 
-    expect(
-      screen.getByTestId('percentage-stage').getAttribute('data-opacity'),
-    ).toBe('1');
+    expect(screen.getByTestId('percentage-stage')).toBeTruthy();
   });
 
   it('reconciles an Android keyboard event before subscriptions complete', () => {
@@ -115,9 +88,7 @@ describe('PercentageStageOnKeyboard', () => {
 
     render(<PercentageStageOnKeyboard isAmountFocused />);
 
-    expect(
-      screen.getByTestId('percentage-stage').getAttribute('data-opacity'),
-    ).toBe('1');
+    expect(screen.getByTestId('percentage-stage')).toBeTruthy();
   });
 
   it('requires amount focus and hides when the Android keyboard closes', () => {
@@ -149,8 +120,6 @@ describe('PercentageStageOnKeyboard', () => {
     view.unmount();
     render(<PercentageStageOnKeyboard isAmountFocused />);
 
-    expect(
-      screen.getByTestId('percentage-stage').getAttribute('data-opacity'),
-    ).toBe('1');
+    expect(screen.getByTestId('percentage-stage')).toBeTruthy();
   });
 });

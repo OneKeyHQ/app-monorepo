@@ -96,6 +96,11 @@ export const CompactRateNumberInput = forwardRef<
   const busy = loading && !focused;
   // inputMode keeps the decimal keypad without Input rewriting pasted commas.
   const display = platformEnv.isNative && !focused && !busy && !!value;
+  // Android Fabric uses 0 as UndefinedColor, so rgba(0, 0, 0, 0) ('transparent')
+  // is dropped and falls back to opaque black text underneath the overlay.
+  const hiddenInputColor = platformEnv.isNativeAndroid
+    ? 'rgba(255, 255, 255, 0)'
+    : 'transparent';
   const size = focused
     ? fontSize
     : resolveCompactRateFontSize({
@@ -128,9 +133,9 @@ export const CompactRateNumberInput = forwardRef<
         maxFontSizeMultiplier={1.2}
         px="$0"
         textAlign="right"
-        placeholder={focused || busy ? '' : '--'}
+        placeholder={focused || busy || display ? '' : '--'}
         placeholderTextColor="$textPlaceholder"
-        {...((display || busy) && { color: 'transparent' })}
+        {...((display || busy) && { color: hiddenInputColor })}
         containerProps={{
           flex: 1,
           minWidth: 0,
