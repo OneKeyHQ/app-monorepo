@@ -231,6 +231,7 @@ const SPLIT_QUOTE: IStockShareTitleQuote = {
   isRegular: false,
   isClosed: false,
   isHalted: false,
+  isCloseConfirmed: true,
   isLatestPending: false,
 };
 

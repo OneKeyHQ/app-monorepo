@@ -326,8 +326,47 @@ describe('resolveStockShareTitleQuote', () => {
       expect(quote?.main).toMatchObject({ price: '105', time: undefined });
       expect(quote?.main.priceChangeValue).toBeUndefined();
       expect(quote?.latest).toBeUndefined();
+      expect(quote?.isCloseConfirmed).toBe(false);
     },
   );
+
+  it('keeps a pre-market trade newer than such a quote, without a move', () => {
+    const stale = {
+      isHalted: false,
+      isDailyFailed: true,
+      stockDetail: {
+        price: '105',
+        previousClose: '100',
+        priceUpdatedAt: '2026-12-21T23:30:00.000Z',
+      },
+      currentSession: 'preMarket' as const,
+      nowSeconds: seconds('2026-12-22T12:53:30Z'),
+    };
+    const quote = resolveStockShareTitleQuote({
+      ...stale,
+      tradePoints: [
+        // From before the quote: not newer than the price already shown.
+        point('2026-12-21T23:00:00Z', 104),
+        point('2026-12-22T12:50:00Z', 108, 'preMarket'),
+      ],
+    });
+    expect(quote?.main).toMatchObject({ price: '105', time: undefined });
+    expect(quote?.isCloseConfirmed).toBe(false);
+    expect(quote?.latest).toMatchObject({
+      price: '108',
+      session: 'preMarket',
+      isCurrent: true,
+    });
+    // 105 is not a close, so 108 is not measured from it.
+    expect(quote?.latest?.priceChangeValue).toBeUndefined();
+    expect(quote?.latest?.priceChangePercent).toBeUndefined();
+
+    const older = resolveStockShareTitleQuote({
+      ...stale,
+      tradePoints: [point('2026-12-21T23:00:00Z', 104)],
+    });
+    expect(older?.latest).toBeUndefined();
+  });
 
   describe('telling the close from a live quote', () => {
     const bell = seconds('2026-12-21T21:00:00Z');

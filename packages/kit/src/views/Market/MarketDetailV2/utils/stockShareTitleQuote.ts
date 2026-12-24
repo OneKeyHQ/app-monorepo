@@ -33,7 +33,10 @@ export type IStockShareTitleQuote = {
      */
     time?: number;
   };
-  /** The newest trade outside regular hours, measured from `main`. */
+  /**
+   * The newest trade outside regular hours, measured from `main` when that is a
+   * confirmed close. Without one it has no move to show.
+   */
   latest?: IStockShareTitlePrice & {
     session: IStockShareTradeSession;
     /** Unix seconds. */
@@ -46,6 +49,11 @@ export type IStockShareTitleQuote = {
   isRegular: boolean;
   isClosed: boolean;
   isHalted: boolean;
+  /**
+   * `main` is the regular session's own price or last close. False while it is
+   * only the quote's last price, which nothing can be measured from.
+   */
+  isCloseConfirmed: boolean;
   /** The newest trade has not been read yet, as opposed to not existing. */
   isLatestPending: boolean;
 };
@@ -318,6 +326,7 @@ export function resolveStockShareTitleQuote({
     return {
       main: quote,
       isRegular: true,
+      isCloseConfirmed: true,
       ...state,
       isLatestPending: false,
     };
@@ -379,30 +388,35 @@ export function resolveStockShareTitleQuote({
   const closePrice = isQuoteTheClose
     ? quote.price
     : (quotePreviousClose ?? lastClose?.point.c);
+  const isCloseConfirmed = closePrice !== undefined;
+  let main: IStockShareTitleQuote['main'];
   if (closePrice === undefined) {
-    // Not known to be the close, so it is not dated as one. No trade can be
-    // told from it or measured against it either.
-    return {
-      main: { ...quote, time: undefined },
-      isRegular: false,
-      ...state,
-      isLatestPending: dailyPoints === undefined && !isDailyFailed,
+    // Not known to be the close, so it is not dated as one, and no trade can
+    // be measured against it.
+    main = { ...quote, time: undefined };
+  } else if (isQuoteTheClose) {
+    main = { ...quote, time: lastClose?.time ?? quote.time };
+  } else {
+    main = {
+      price: String(closePrice),
+      time: lastClose?.time,
+      ...measureFrom(String(closePrice), closeBefore?.point.c),
     };
   }
-  const main: IStockShareTitleQuote['main'] = isQuoteTheClose
-    ? { ...quote, time: lastClose?.time ?? quote.time }
-    : {
-        price: String(closePrice),
-        time: lastClose?.time,
-        ...measureFrom(String(closePrice), closeBefore?.point.c),
-      };
 
   const closeTime = main.time;
-  const lastTrade = lastValidPoint(
-    tradePoints,
-    (time) =>
-      time <= nowSeconds && (closeTime === undefined || time >= closeTime),
-  );
+  // Without a close, the quote itself is the price shown: only a trade made
+  // after it is newer.
+  const tradesFrom = isCloseConfirmed ? closeTime : quote.time;
+  const lastTrade =
+    isCloseConfirmed || tradesFrom !== undefined
+      ? lastValidPoint(
+          tradePoints,
+          (time) =>
+            time <= nowSeconds &&
+            (tradesFrom === undefined || time >= tradesFrom),
+        )
+      : undefined;
   const tradeSession = lastTrade
     ? toTradeSession(lastTrade.point.session)
     : undefined;
@@ -418,7 +432,7 @@ export function resolveStockShareTitleQuote({
       session: tradeSession,
     });
   }
-  if (isQuoteLive && quote.time !== undefined) {
+  if (isCloseConfirmed && isQuoteLive && quote.time !== undefined) {
     candidates.push({
       price: quote.price,
       time: quote.time,
@@ -432,13 +446,20 @@ export function resolveStockShareTitleQuote({
     latest: newest
       ? {
           ...newest,
-          ...measureFrom(newest.price, main.price),
+          ...(isCloseConfirmed
+            ? measureFrom(newest.price, main.price)
+            : undefined),
           isCurrent: !isHalted && newest.session === currentSession,
         }
       : undefined,
     isRegular: false,
+    isCloseConfirmed,
     ...state,
-    isLatestPending: !newest && tradePoints === undefined && !isTradesFailed,
+    isLatestPending:
+      !newest &&
+      ((tradePoints === undefined && !isTradesFailed) ||
+        // The daily closes may yet confirm one for a trade to be told from.
+        (!isCloseConfirmed && dailyPoints === undefined && !isDailyFailed)),
   };
 }
 

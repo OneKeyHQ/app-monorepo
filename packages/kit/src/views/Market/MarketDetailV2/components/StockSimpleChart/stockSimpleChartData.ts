@@ -401,8 +401,7 @@ export function resolveStockSimpleChartMarketSession({
  * overnight, before the quote moves its previous close on, so the day is
  * measured from the close the title shows. An unconfirmed close draws no line:
  * overnight the quote's own previous close is still the day before's, and so
- * is that of a quote left from the day before in pre-market. The title only
- * measures a trade from a close it could confirm.
+ * is that of a quote left from the day before in pre-market.
  */
 export function resolveStockSimpleChartCloseReference({
   marketSession,
@@ -411,16 +410,13 @@ export function resolveStockSimpleChartCloseReference({
 }: {
   marketSession?: string;
   stockDetail: Parameters<typeof getMarketStockPreviousClose>[0];
-  titleQuote?: { main: { price: string; time?: number }; latest?: unknown };
+  titleQuote?: { main: { price: string }; isCloseConfirmed: boolean };
 }): Parameters<typeof getMarketStockPreviousClose>[0] {
   const isOvernight = marketSession === 'OVERNIGHT';
   if (!titleQuote || (!isOvernight && marketSession !== 'PRE_MARKET')) {
     return stockDetail;
   }
-  const isCloseConfirmed =
-    titleQuote.main.time !== undefined ||
-    (!isOvernight && titleQuote.latest !== undefined);
-  return isCloseConfirmed
+  return titleQuote.isCloseConfirmed
     ? { previousClose: titleQuote.main.price }
     : undefined;
 }

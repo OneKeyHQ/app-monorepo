@@ -839,6 +839,7 @@ it.each([
         isRegular: false,
         isClosed: false,
         isHalted: false,
+        isCloseConfirmed: true,
         isLatestPending: false,
         ...titleQuote,
       },
