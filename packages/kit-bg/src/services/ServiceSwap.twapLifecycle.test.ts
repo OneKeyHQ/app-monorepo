@@ -361,6 +361,15 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
 
 describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
   const scope = { userAddress: USER_ADDRESS };
+
+  it('rejects non-EVM TWAP owners before sending a request', async () => {
+    const { service, post } = createService();
+    post.mockResolvedValue({ data: { code: 0, data: [] } });
+    await expect(
+      service.refreshTwapOrders({ userAddress: `4${'a'.repeat(94)}` }),
+    ).rejects.toThrow();
+    expect(post).not.toHaveBeenCalled();
+  });
   const previousBackgroundScope = globalThis.$onekeyIsInBackground;
 
   beforeAll(() => {

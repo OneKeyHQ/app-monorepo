@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { useIsKeyboardShown } from '@onekeyhq/components';
+import { useIsKeyboardOrKeypadShown } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -68,7 +68,7 @@ export function useEarnGuideWindow({
 }): IEarnGuideWindow {
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const isKeyboardShown = useIsKeyboardShown();
+  const isKeyboardShown = useIsKeyboardOrKeypadShown();
   const guide = useEarnGuide();
   const { activeAccount } = useActiveAccount({ num: 0 });
   // Only the guide's window resolves the guide's account (an external one
