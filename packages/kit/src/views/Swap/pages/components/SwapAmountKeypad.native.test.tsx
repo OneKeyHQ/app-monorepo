@@ -108,16 +108,18 @@ jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
     />
   ),
   AmountKeypadPanel: ({
+    compact,
     showAction,
     action,
     shortcuts,
     children,
   }: PropsWithChildren<{
+    compact?: boolean;
     showAction: boolean;
     action: ReactNode;
     shortcuts: ReactNode;
   }>) => (
-    <div>
+    <div data-testid="keypad-slot" data-compact={compact}>
       {showAction ? action : shortcuts}
       {children}
     </div>
@@ -259,4 +261,41 @@ test('leaves the page button clear of the taller Android keypad', () => {
   );
   // 174pt left for four rows, against 186pt on an iPad
   expect(screen.getByTestId('keys').dataset.rowHeight).toBe('43');
+});
+
+// Stocks on any phone, Swap on a short one: the keys cover the page's button,
+// which takes the quick amounts' place with the first digit. The line on the
+// keypad's top edge shows any change of height in that moment.
+test('keeps the height of a covered page button from the start', () => {
+  const store = createSwapAmountKeypadStore();
+  const slot = () => screen.getByTestId('keypad-slot').dataset.compact;
+  store.setState({
+    actionBottom: 478,
+    paneX: 0,
+    paneWidth: 1158,
+    slotAction: <div>Review</div>,
+  });
+  render(
+    <>
+      <OverlayHost />
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapAmountKeypad
+          visible
+          value=""
+          onChange={jest.fn()}
+          onReject={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>
+    </>,
+  );
+  // In view above the keys, the button stays on the page
+  expect(slot()).toBe('true');
+
+  act(() => store.setState({ actionBottom: 620 }));
+  expect(screen.getByText('25%')).toBeTruthy();
+  expect(slot()).toBe('false');
+
+  act(() => store.setState({ slotWanted: true }));
+  expect(screen.getByText('Review')).toBeTruthy();
+  expect(slot()).toBe('false');
 });

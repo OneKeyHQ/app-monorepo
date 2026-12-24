@@ -13,7 +13,6 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger';
-import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -28,7 +27,6 @@ import { getBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter
 import type { IBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISupportedSymbol } from '@onekeyhq/shared/types/earn';
 import type {
   IEarnUtmParams,
@@ -296,10 +294,6 @@ export const ManageSectionShell = ({
     return undefined;
   }, [activeIndex, type]);
 
-  // The loaded layout has gap $1.5 between the type switcher and the content;
-  // reproduce it here so the tab-to-input spacing does not jump on load.
-  const reserveKeyboardAccessorySpace = type === EManagePositionType.Staking;
-
   const showsTabLine =
     !hidesTabLine &&
     !(isInModalContext && liftsHeaderControls && tabLabels.length === 1);
@@ -311,16 +305,11 @@ export const ManageSectionShell = ({
         testID: 'earn-manage-shell-confirm',
         disabled: true,
       }}
-      keyboardStage={
-        platformEnv.isNativeIOSPhone ? null : (
-          <PercentageStageOnKeyboard
-            reserveSpaceUntilKeyboardShown={reserveKeyboardAccessorySpace}
-          />
-        )
-      }
     />
   );
 
+  // The loaded layout has gap $1.5 between the type switcher and the content;
+  // reproduce it here so the tab-to-input spacing does not jump on load.
   return (
     <YStack gap={isInModalContext ? undefined : '$1.5'}>
       {showsTabLine ? (

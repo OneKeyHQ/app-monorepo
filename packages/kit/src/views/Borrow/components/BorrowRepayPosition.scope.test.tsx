@@ -9,6 +9,7 @@ import {
 } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { BorrowRepayPosition } from './BorrowRepayPosition';
 
@@ -16,6 +17,7 @@ const mockQuote = jest.fn<Promise<unknown>, [Record<string, unknown>]>();
 const mockConfirmation = jest.fn<Promise<unknown>, [Record<string, unknown>]>();
 const mockCheckAmount = jest.fn<Promise<unknown>, [Record<string, unknown>]>();
 const mockManagePosition = jest.fn<void, [Record<string, unknown>]>();
+let mockActionInline = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -88,13 +90,33 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
 }));
-jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: () => null,
+// The in-app keypad's own suites cover its keys: here, what it types into
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountRejectShake: ({ children }: { children?: import('react').ReactNode }) =>
+    children,
 }));
-jest.mock(
-  '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus',
-  () => ({ useAmountInputFocus: () => ({}) }),
-);
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad', () => ({
+  EarnAmountKeypad: ({
+    balance,
+    maxDecimals,
+    tokenSymbol,
+    onSelectStage,
+  }: {
+    balance: string;
+    maxDecimals?: number;
+    tokenSymbol?: string;
+    onSelectStage: (stage: number) => void;
+  }) => (
+    <div data-testid="in-app-keypad">
+      {`${balance} ${tokenSymbol ?? ''}, ${maxDecimals ?? ''} decimals`}
+      {[25, 100].map((stage) => (
+        <button key={stage} type="button" onClick={() => onSelectStage(stage)}>
+          {`${stage}%`}
+        </button>
+      ))}
+    </div>
+  ),
+}));
 jest.mock('@onekeyhq/kit/src/components/SlippageSettingDialog', () => ({
   __esModule: true,
   default: () => null,
@@ -115,17 +137,24 @@ jest.mock(
       title,
       value,
       onChange,
+      onKeypadFocusChange,
+      inAppKeypad,
     }: {
       title: string;
       value: string;
       onChange: (value: string) => void;
+      onKeypadFocusChange?: (focused: boolean) => void;
+      inAppKeypad?: boolean;
     }) => (
       <div>
         <span data-testid="amount-title">{title}</span>
         <input
           aria-label="amount"
+          data-in-app-keypad={inAppKeypad}
           value={value}
           onChange={(event) => onChange(event.target.value)}
+          onFocus={() => onKeypadFocusChange?.(true)}
+          onBlur={() => onKeypadFocusChange?.(false)}
         />
       </div>
     ),
@@ -141,20 +170,28 @@ jest.mock(
   () => ({ EarnTooltip: () => null }),
 );
 jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
+  useIsEarnActionInline: () => mockActionInline,
   EarnFormFooter: ({
     confirmText,
     confirmButtonProps,
+    keypad,
+    keypadRaised,
   }: {
     confirmText: string;
     confirmButtonProps: { onPress?: () => void; disabled?: boolean };
+    keypad?: import('react').ReactNode;
+    keypadRaised?: boolean;
   }) => (
-    <button
-      type="button"
-      disabled={confirmButtonProps.disabled}
-      onClick={confirmButtonProps.onPress}
-    >
-      {confirmText}
-    </button>
+    <div>
+      <button
+        type="button"
+        disabled={confirmButtonProps.disabled}
+        onClick={confirmButtonProps.onPress}
+      >
+        {confirmText}
+      </button>
+      {keypadRaised ? keypad : null}
+    </div>
   ),
 }));
 jest.mock('@onekeyhq/kit/src/views/Staking/components/StakeProgress', () => ({
@@ -182,10 +219,17 @@ jest.mock('./ManagePosition', () => ({
 }));
 jest.mock('./ManagePosition/hooks/useAmountInput', () => ({
   useAmountInput: ({
+    balance,
     setAmountValue,
   }: {
+    balance: string;
     setAmountValue: (v: string) => void;
-  }) => ({ onChangeAmountValue: setAmountValue }),
+  }) => ({
+    onChangeAmountValue: setAmountValue,
+    onMax: () => setAmountValue(`${balance}.000000`),
+    onSelectPercentageStage: (percent: number) =>
+      setAmountValue(String((Number(balance) * percent) / 100)),
+  }),
 }));
 jest.mock('./ManagePosition/hooks/useTokenSelector', () => ({
   useTokenSelector: () => ({}),
@@ -556,5 +600,79 @@ describe('the amount box title (MANAGE-10)', () => {
         preserveSubmittedAmount: true,
       }),
     );
+  });
+});
+
+// Repaying from the wallet types on the in-app keypad; this form beside it
+// kept the system keyboard, which hid its button from the start (OK-70031)
+describe('the keypad under the amount', () => {
+  const props = {
+    accountId: 'same-account',
+    networkId: 'sol--101',
+    providerName: 'kamino',
+    accountAddress: 'address-A',
+    borrowMarketAddress: 'market',
+    borrowReserveAddress: 'debt',
+    balance: '10',
+    debtBalance: '10',
+    decimals: 6,
+    price: '1',
+    tokenSymbol: 'USDC',
+    collateralAssets: collateral,
+    onRepayWithCollateralConfirm: jest.fn(),
+  };
+  const initialNative = platformEnv.isNative;
+  const keypad = () => screen.queryByTestId('in-app-keypad');
+  const amount = () => screen.getByLabelText<HTMLInputElement>('amount');
+  const renderCollateralRepay = (isNative: boolean) => {
+    platformEnv.isNative = isNative;
+    const view = render(<BorrowRepayPosition {...props} />);
+    fireEvent.click(screen.getByText('collateral'));
+    return view;
+  };
+
+  beforeEach(() => {
+    mockQuote.mockReset().mockResolvedValue({ swapIn: '2', fillPrice: '2' });
+    mockConfirmation.mockReset().mockResolvedValue({});
+    mockCheckAmount
+      .mockReset()
+      .mockResolvedValue({ code: 0, data: { result: true } });
+  });
+  afterEach(() => {
+    platformEnv.isNative = initialNative;
+    mockActionInline = false;
+  });
+
+  it("is the in-app one on native, up from a tap on the amount until it's locked", async () => {
+    const { rerender } = renderCollateralRepay(true);
+    expect(amount().dataset.inAppKeypad).toBe('true');
+    expect(keypad()).toBeNull();
+
+    fireEvent.focus(amount());
+    expect(keypad()?.textContent).toContain('10 USDC, 6 decimals');
+    fireEvent.click(screen.getByText('25%'));
+    expect(amount().value).toBe('2.5');
+    // All of it is Max, which keeps every decimal of the debt
+    fireEvent.click(screen.getByText('100%'));
+    expect(amount().value).toBe('10.000000');
+
+    rerender(<BorrowRepayPosition {...props} isDisabled />);
+    expect(keypad()).toBeNull();
+    rerender(<BorrowRepayPosition {...props} />);
+    expect(keypad()).not.toBeNull();
+    fireEvent.blur(amount());
+    expect(keypad()).toBeNull();
+    await act(async () => undefined);
+  });
+
+  it.each([
+    { place: 'off native', isNative: false, isInline: false },
+    { place: 'where the button stands inline', isNative: true, isInline: true },
+  ])('is the system keyboard $place', ({ isNative, isInline }) => {
+    mockActionInline = isInline;
+    renderCollateralRepay(isNative);
+    expect(amount().dataset.inAppKeypad).toBeUndefined();
+    fireEvent.focus(amount());
+    expect(keypad()).toBeNull();
   });
 });

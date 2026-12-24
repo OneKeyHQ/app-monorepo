@@ -28,19 +28,9 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import {
-  AmountKeypad,
-  AmountKeypadPanel,
-  AmountKeypadShortcut,
-  AmountRejectShake,
-} from '@onekeyhq/kit/src/components/AmountKeypad';
-import {
-  PercentageStageOnKeyboard,
-  calcPercentBalance,
-} from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
-import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
+import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
@@ -451,7 +441,6 @@ export function UniversalWithdraw({
     }),
     [copy],
   );
-  const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const navigation = useAppNavigation();
   const isEarnDesktopDesign = useIsEarnWideDesktop();
   // The phone design's withdraw sheet, once Phase 2 ships (P251-P270)
@@ -2697,12 +2686,6 @@ export function UniversalWithdraw({
     [balance, decimals, onChangeAmountValue],
   );
 
-  // Bumped to shake the amount when the keypad refuses a key
-  const [amountRejectTick, setAmountRejectTick] = useState(0);
-  const handleAmountReject = useCallback(() => {
-    setAmountRejectTick((tick) => tick + 1);
-  }, []);
-
   // Only the settled check of the amount, path and retry on screen counts:
   // until it settles the form shows no verdict and holds its button. Pending
   // mirrors isCheckableAmount in the check effect, so it never waits for a
@@ -2961,12 +2944,24 @@ export function UniversalWithdraw({
   });
   const isFeeShort = canUseFeeWays && feeShortfall.isFeeShort;
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
-  // On native the modal's form types its amount on the in-app keypad
-  // (Send's keypad zone) instead of the system keyboard; a form whose
-  // button stands inline, or one that lists stakes in the amount's place,
-  // keeps the system keyboard
-  const editor = useAmountEditor(typedAmountValue ?? '');
+  // On native the modal's form types its amount on the in-app keypad instead
+  // of the system keyboard; a form whose button stands inline, or one that
+  // lists stakes in the amount's place, keeps the system keyboard. The keypad
+  // comes up over the steps and the button only while the amount is being
+  // typed (OK-70031). 100% is Max, the whole balance
   const isInAppKeypad = platformEnv.isNative && !isActionInline && !amountSlot;
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad,
+    testIDPrefix: 'earn-withdraw-amount',
+    value: typedAmountValue,
+    onChange: onChangeAmountValue,
+    maxDecimals: decimals ?? 6,
+    balance,
+    onSelectStage: (stage) =>
+      stage === 100 ? onMax() : onSelectPercentageStage(stage),
+    tokenSymbol: inputSymbol,
+    disabled: amountInputDisabled || isTransacting,
+  });
 
   const confirmText = useMemo(() => {
     if (shouldApprove) {
@@ -3719,11 +3714,7 @@ export function UniversalWithdraw({
         }}
         enableMaxAmount
         usePercentageKeyboardAccessory
-        keypad={
-          isInAppKeypad ? { editor, maxDecimals: decimals ?? 6 } : undefined
-        }
-        inAppKeypad={isInAppKeypad}
-        onAmountFocusChange={onAmountFocusChange}
+        {...amountKeypad.inputProps}
         onSelectPercentageStage={onSelectPercentageStage}
       />
       {amountInputDisabled ? (
@@ -3731,50 +3722,6 @@ export function UniversalWithdraw({
       ) : null}
     </Stack>
   );
-
-  // Send's keypad zone under the form: the quick amounts until there's an
-  // amount, then the button in their place. 100% is Max, the whole balance.
-  // A button that doesn't act on an amount (cancelling a withdrawal, the
-  // page's or a guard's own action) takes the slot from the start.
-  const isAmountFreeAction = Boolean(
-    isCancelWithdrawal || footerActionOverride || actionGuard?.action,
-  );
-  const keypadZone = isInAppKeypad
-    ? (action: ReactNode) => (
-        <AmountKeypadPanel
-          showAction={Number(typedAmountValue) > 0 || isAmountFreeAction}
-          action={action}
-          shortcuts={[25, 50, 100].map((stage) => (
-            <AmountKeypadShortcut
-              key={stage}
-              testID={`earn-withdraw-amount-shortcut-${stage}`}
-              disabled={
-                amountInputDisabled || isTransacting || !(Number(balance) > 0)
-              }
-              onPress={() =>
-                stage === 100 ? onMax() : onSelectPercentageStage(stage)
-              }
-            >
-              {`${stage}%`}
-            </AmountKeypadShortcut>
-          ))}
-        >
-          <AmountKeypad
-            editor={editor}
-            testID="earn-withdraw-amount-keypad"
-            value={typedAmountValue}
-            onChange={onChangeAmountValue}
-            maxDecimals={decimals ?? 6}
-            onReject={handleAmountReject}
-            // The keys stay on screen while submitting, so they stop with it
-            disabled={amountInputDisabled || isTransacting}
-            accessibilityAnnouncement={`${typedAmountValue || '0'} ${
-              inputSymbol ?? ''
-            }`}
-          />
-        </AmountKeypadPanel>
-      )
-    : undefined;
 
   const retryLabel = intl.formatMessage({ id: ETranslations.global_retry });
   const renderRetry = (testID: string, handleRetry: () => void) => (
@@ -4047,17 +3994,10 @@ export function UniversalWithdraw({
   );
 
   return (
-    <StakingFormWrapper>
+    <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
       <Stack position="relative">
         <YStack gap="$2">
-          {amountSlot ??
-            (isInAppKeypad ? (
-              <AmountRejectShake trigger={amountRejectTick}>
-                {amountBox}
-              </AmountRejectShake>
-            ) : (
-              amountBox
-            ))}
+          {amountSlot ?? amountKeypad.renderAmountBox(amountBox)}
           <ManagePageV2ReceiveInput
             receive={transactionConfirmation?.receive}
             config={effectiveReceiveInputConfig}
@@ -4467,16 +4407,8 @@ export function UniversalWithdraw({
         }
         confirmText={feeWaysButton?.label ?? effectiveConfirmText}
         confirmButtonProps={confirmButtonProps}
-        keypadZone={keypadZone}
-        keyboardStage={
-          isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
-            <PercentageStageOnKeyboard
-              isAmountFocused={isAmountFocused && !amountInputDisabled}
-              onSelectPercentageStage={onSelectPercentageStage}
-              reserveSpaceUntilKeyboardShown={!amountInputDisabled}
-            />
-          )
-        }
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
       />
     </StakingFormWrapper>
   );

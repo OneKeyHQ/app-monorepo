@@ -15,8 +15,6 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IModalNavigationProp } from '@onekeyhq/components';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { getIntercomResponseCache } from '@onekeyhq/kit/src/views/Intercom/client';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -26,15 +24,13 @@ import type {
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EIntercomRoutes } from '@onekeyhq/shared/src/routes/intercom';
-import type {
-  IIntercomParamList,
-  IIntercomSupportRoute,
-} from '@onekeyhq/shared/src/routes/intercom';
+import type { IIntercomSupportRoute } from '@onekeyhq/shared/src/routes/intercom';
 import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import { SupportPageHeader } from '../components/SupportPageHeader';
 import { SupportSessionBoundary } from '../components/SupportSessionBoundary';
+import { useSupportNavigation } from '../hooks/useSupportNavigation';
 import { useSupportResource } from '../hooks/useSupportResource';
 
 // Stable empty list: FlatList treats a new array as changed data.
@@ -53,8 +49,7 @@ function SupportHelpContent({
   sessionError?: () => void;
 }) {
   const intl = useIntl();
-  const navigation =
-    useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
+  const navigation = useSupportNavigation();
   // What the field shows, and the text to search: on web the second skips
   // keystrokes that only compose an IME candidate.
   const [input, setInput] = useState('');
