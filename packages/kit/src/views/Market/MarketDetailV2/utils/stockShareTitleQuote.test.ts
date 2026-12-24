@@ -278,7 +278,7 @@ describe('resolveStockShareTitleQuote', () => {
     const quote = resolveStockShareTitleQuote({
       isHalted: false,
       dailyPoints: [
-        point('2026-12-17T21:00:00Z', 98),
+        point('2026-12-17T21:00:00Z', 100.08),
         point('2026-12-18T21:00:00Z', 100),
       ],
       stockDetail: {
@@ -290,7 +290,13 @@ describe('resolveStockShareTitleQuote', () => {
       nowSeconds: seconds('2026-12-22T12:53:30Z'),
       tradePoints: [],
     });
-    expect(quote?.main.price).toBe('100.05');
+    // The close stays dated Friday, so its own move is Friday's: down from
+    // Thursday, not Monday's price against Thursday's.
+    expect(quote?.main).toMatchObject({
+      price: '100.05',
+      time: seconds('2026-12-18T21:00:00Z'),
+      priceChangeValue: '-0.08',
+    });
     expect(quote?.latest).toMatchObject({
       price: '100.02',
       priceChangeValue: '-0.03',

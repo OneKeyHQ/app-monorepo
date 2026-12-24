@@ -399,7 +399,12 @@ export function resolveStockShareTitleQuote({
     : {
         price: String(closePrice),
         time: lastClose?.time,
-        ...measureFrom(String(closePrice), closeBefore?.point.c),
+        // The dated close's own move, between the two daily buckets. A
+        // previous close taken from the quote may belong to a later session.
+        ...measureFrom(
+          String(lastClose?.point.c ?? closePrice),
+          closeBefore?.point.c,
+        ),
       };
 
   const closeTime = main.time;
