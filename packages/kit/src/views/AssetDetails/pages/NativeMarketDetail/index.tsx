@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -16,6 +16,7 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
@@ -23,26 +24,41 @@ import type {
   IModalAssetDetailsParamList,
 } from '@onekeyhq/shared/src/routes/assetDetails';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import type { IMarketTokenDetail } from '@onekeyhq/shared/types/market';
+import type {
+  IMarketPreferredToken,
+  IMarketTokenDetail,
+} from '@onekeyhq/shared/types/market';
 
 import { MarketTokenIcon } from '../../../Market/components/MarketTokenIcon';
-import { PriceChangePercentage } from '../../../Market/components/PriceChangePercentage';
-import { TokenPriceChart } from '../../../Market/components/TokenPriceChart';
+import { MarketWatchListProviderMirrorV2 } from '../../../Market/MarketWatchListProviderMirrorV2';
+import {
+  AssetMarketPriceChange,
+  AssetMarketSimpleChart,
+} from '../../components/AssetMarketSimpleChart';
+import {
+  ViewInMarketButton,
+  buildCoinMarketDetailTarget,
+} from '../../components/ViewInMarketButton';
+
+import type { IStockSimpleChartRangeChange } from '../../../Market/MarketDetailV2/components/StockSimpleChart';
 
 const USD_PRICE_FORMATTER_OPTIONS = { currency: '$' };
 
 export function NativeMarketDetailContent({
   coinGeckoId,
-  networkId,
+  preferredToken,
   tokenImageUri,
   tokenSymbol,
 }: {
   coinGeckoId: string;
-  networkId?: string;
+  preferredToken?: IMarketPreferredToken;
   tokenImageUri?: string;
   tokenSymbol?: string;
 }) {
   const intl = useIntl();
+  const networkId = preferredToken?.networkId;
+  const [rangeChange, setRangeChange] =
+    useState<IStockSimpleChartRangeChange>();
   const lastTokenRef = useRef<IMarketTokenDetail | undefined>(undefined);
   const {
     result: token,
@@ -69,6 +85,13 @@ export function NativeMarketDetailContent({
       watchLoading: true,
       pollingInterval: timerUtils.getTimeDurationMs({ seconds: 45 }),
     },
+  );
+  const marketTarget = useMemo(
+    () =>
+      token
+        ? buildCoinMarketDetailTarget({ coinGeckoId, token, preferredToken })
+        : undefined,
+    [coinGeckoId, preferredToken, token],
   );
   const renderHeaderTitle = useCallback(
     () => (
@@ -109,11 +132,16 @@ export function NativeMarketDetailContent({
               >
                 {token.stats.currentPrice}
               </NumberSizeableText>
-              <PriceChangePercentage>
-                {token.stats.performance.priceChangePercentage24h}
-              </PriceChangePercentage>
+              <AssetMarketPriceChange
+                change24h={token.stats.performance.priceChangePercentage24h}
+                rangeChange={rangeChange}
+              />
             </YStack>
-            <TokenPriceChart coinGeckoId={coinGeckoId} token={token} />
+            <AssetMarketSimpleChart
+              coinGeckoId={coinGeckoId}
+              onRangeChange={setRangeChange}
+            />
+            {marketTarget ? <ViewInMarketButton target={marketTarget} /> : null}
           </ScrollView>
         ) : (
           <Stack flex={1} alignItems="center" justifyContent="center" gap="$2">
@@ -149,12 +177,16 @@ export default function NativeMarketDetail({
   EModalAssetDetailRoutes.MarketDetail
 >) {
   return (
-    <NativeMarketDetailContent
-      key={route.params.token}
-      coinGeckoId={route.params.token}
-      networkId={route.params.preferredToken?.networkId}
-      tokenImageUri={route.params.tokenImageUri}
-      tokenSymbol={route.params.tokenSymbol}
-    />
+    <MarketWatchListProviderMirrorV2
+      storeName={EJotaiContextStoreNames.marketWatchListV2}
+    >
+      <NativeMarketDetailContent
+        key={route.params.token}
+        coinGeckoId={route.params.token}
+        preferredToken={route.params.preferredToken}
+        tokenImageUri={route.params.tokenImageUri}
+        tokenSymbol={route.params.tokenSymbol}
+      />
+    </MarketWatchListProviderMirrorV2>
   );
 }
