@@ -312,7 +312,7 @@ describe('Analytics tier', () => {
   });
 });
 
-describe('Analytics redemption URL privacy', () => {
+describe('Analytics page address', () => {
   const originalLocation = Object.getOwnPropertyDescriptor(
     globalThis,
     'location',
@@ -334,18 +334,55 @@ describe('Analytics redemption URL privacy', () => {
 
   it.each([
     [
-      'https://app.onekey.so/prime/redeem?code=PRIVATE-CODE#PRIVATE-HASH',
+      'https://app.onekey.so/prime/redeem?code=REDEEM-CODE#REDEEM-HASH',
       'https://app.onekey.so/prime/redeem',
     ],
     [
-      'https://app.onekey.so/prime/redeem/?code=PRIVATE-CODE',
+      'https://app.onekey.so/prime/redeem/?code=REDEEM-CODE',
       'https://app.onekey.so/prime/redeem/',
     ],
     [
       'https://app.onekey.so/wallet?ref=email#section',
-      'https://app.onekey.so/wallet?ref=email#section',
+      'https://app.onekey.so/wallet',
     ],
-  ])('serializes the analytics URL for %s', async (href, expected) => {
+    [
+      'https://app.onekey.so/modal/SignatureConfirmModal/TxConfirmFromDApp?query=QUERY-TEXT',
+      'https://app.onekey.so/modal/SignatureConfirmModal/TxConfirmFromDApp',
+    ],
+    [
+      'https://app.onekey.so/market/token/evm--1/0xdac17f958d2ee523a2206206994597c13d831ec7?from=home',
+      'https://app.onekey.so/market/token/evm--1/0xdac17f958d2ee523a2206206994597c13d831ec7',
+    ],
+    [
+      'https://app.onekey.so/url-account/evm/0x9858EfFD232B4033E47d90003D41EC34EcaEda94',
+      'https://app.onekey.so/url-account/evm',
+    ],
+    ['https://app.onekey.so/', 'https://app.onekey.so/'],
+    [
+      'chrome-extension://extension-id/ui-standalone-window.html#/iOSFullScreen/DAppConnectionModal/NostrSignEventModal?query=QUERY-TEXT',
+      'chrome-extension://extension-id/ui-standalone-window.html#/iOSFullScreen/DAppConnectionModal/NostrSignEventModal',
+    ],
+    [
+      'chrome-extension://extension-id/ui-expand-tab.html#/onboarding/get-started',
+      'chrome-extension://extension-id/ui-expand-tab.html#/onboarding/get-started',
+    ],
+    [
+      'chrome-extension://extension-id/ui-expand-tab.html',
+      'chrome-extension://extension-id/ui-expand-tab.html',
+    ],
+    [
+      'file:///modal/SignatureConfirmModal/MessageConfirmFromDApp?query=QUERY-TEXT',
+      'file:///modal/SignatureConfirmModal/MessageConfirmFromDApp',
+    ],
+    [
+      'file:///Users/FOLDER-NAME/Library/Application%20Support/bundles/6.9.0/index.html',
+      'file:///index.html',
+    ],
+    [
+      'file:///C:/Users/FOLDER-NAME/AppData/Roaming/bundles/6.9.0/index.html#section',
+      'file:///index.html',
+    ],
+  ])('sends the route of %s', async (href, expected) => {
     const location = new URL(href);
     Object.defineProperty(globalThis, 'location', {
       configurable: true,
@@ -370,8 +407,9 @@ describe('Analytics redemption URL privacy', () => {
         eventProps: expect.objectContaining({ currentUrl: expected }),
       }),
     );
-    expect(JSON.stringify(mockPost.mock.calls)).not.toContain('PRIVATE-CODE');
-    expect(JSON.stringify(mockPost.mock.calls)).not.toContain('PRIVATE-HASH');
+    expect(JSON.stringify(mockPost.mock.calls)).not.toMatch(
+      /REDEEM-CODE|REDEEM-HASH|QUERY-TEXT|FOLDER-NAME/,
+    );
     expect(globalThis.location.href).toBe(href);
   });
 });
