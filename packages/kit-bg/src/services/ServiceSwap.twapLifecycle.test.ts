@@ -368,6 +368,16 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     cowTwapHash: SINGLE_ORDER_HASH,
   };
 
+  function partsWithSkippedWindow(summary: ReturnType<typeof flatOrder>) {
+    return buildServerState().parts.map((part, index) => ({
+      ...part,
+      status: index ? ESwapTwapPartStatus.PENDING : ESwapTwapPartStatus.SKIPPED,
+      sellAmount: summary.partSellAmount,
+      validFrom: summary.t0 + index * summary.timeBetweenParts,
+      validTo: summary.t0 + (index + 1) * summary.timeBetweenParts - 1,
+    }));
+  }
+
   it('fetches just the selected TWAP and retains its parts and sibling allowance on list refresh', async () => {
     const { service, post } = createService();
     const summary = {
@@ -385,13 +395,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       ],
     };
     const sibling = flatOrder(`0x${'f1'.repeat(32)}`);
-    const parts = buildServerState().parts.map((part, i) => ({
-      ...part,
-      status: i ? ESwapTwapPartStatus.PENDING : ESwapTwapPartStatus.SKIPPED,
-      sellAmount: '6000000',
-      validFrom: 1000 + i * 3600,
-      validTo: 4599 + i * 3600,
-    }));
+    const parts = partsWithSkippedWindow(summary);
     const list = { data: { code: 0, data: [summary, sibling] } };
     post
       .mockResolvedValueOnce(list)
@@ -1561,6 +1565,38 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       expect(updated.cancelTxId).toBe(expected);
       expect(updated.lastState?.status).toBe(ESwapTwapOrderStatus.OPEN);
       expect(updated.manualCancel).toBe(false);
+    },
+  );
+
+  it.each([undefined, 0])(
+    'unlocks a failed cancellation without losing skipped parts when the list reports %s skips',
+    async (skippedParts) => {
+      const { service, post } = createService();
+      const summary = flatOrder();
+      const parts = partsWithSkippedWindow(summary);
+      post.mockResolvedValueOnce({
+        data: { code: 0, data: { ...summary, orderId: '8765', parts } },
+      });
+      const [order] = await service.refreshTwapOrders(detailScope);
+      await service.markTwapOrderCancelSent({
+        orderId: order.id,
+        cancelTxId: CANCEL_TX_ID,
+      });
+
+      post
+        .mockResolvedValueOnce({
+          data: { code: 0, data: [{ ...summary, skippedParts }] },
+        })
+        .mockResolvedValueOnce({
+          data: { code: 0, data: { state: ESwapTxHistoryStatus.FAILED } },
+        });
+      const [updated] = await service.refreshTwapOrders(scope);
+      expect(updated.cancelTxId).toBeUndefined();
+      expect(updated.manualCancel).toBe(false);
+      expect(updated.lastState).toMatchObject({
+        status: ESwapTwapOrderStatus.OPEN,
+        parts,
+      });
     },
   );
 

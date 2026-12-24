@@ -399,25 +399,28 @@ function mergeTwapSettlement(
   };
 }
 
-function shouldKeepTwapFills(
+function getStaleTwapReason(
   current?: ISwapTwapOrderState,
   incoming?: ISwapTwapOrderState,
 ) {
-  if (!current || !incoming || !hasValidTwapFillCount(current)) return false;
+  if (!current || !incoming || !hasValidTwapFillCount(current))
+    return undefined;
   if (current.filledParts !== incoming.filledParts) {
-    return current.filledParts > incoming.filledParts;
+    return current.filledParts > incoming.filledParts ? 'fills' : undefined;
   }
   if (
     current.status === ESwapTwapOrderStatus.OPEN &&
     incoming.status === ESwapTwapOrderStatus.OPEN
   ) {
     // A slower list response must not reopen a window settled by a detail read.
-    return getSwapTwapSkippedParts(current) > getSwapTwapSkippedParts(incoming);
+    return getSwapTwapSkippedParts(current) > getSwapTwapSkippedParts(incoming)
+      ? 'skips'
+      : undefined;
   }
-  return (
-    isSwapTwapOrderEnded(current.status) &&
+  return isSwapTwapOrderEnded(current.status) &&
     !isSwapTwapOrderEnded(incoming.status)
-  );
+    ? 'settlement'
+    : undefined;
 }
 
 function matchesListedTwapTerms(
@@ -7877,7 +7880,7 @@ export default class ServiceSwap extends ServiceBase {
           await db.patchOrder(previous.id, (latest) => {
             // Preserve confirmed fills across stale responses. An independent
             // cancellation acknowledgement can arrive with an older snapshot.
-            const stale = shouldKeepTwapFills(
+            const stale = getStaleTwapReason(
               latest.lastState,
               indexed?.lastState,
             );
@@ -7948,10 +7951,12 @@ export default class ServiceSwap extends ServiceBase {
             ) {
               if (cancelState === ESwapTxHistoryStatus.SUCCESS)
                 patch.manualCancel = true;
+              // A lagging skip count protects the cached parts, but cannot
+              // invalidate a definitive failure for this cancellation hash.
               if (
                 cancelState === ESwapTxHistoryStatus.FAILED &&
                 indexed &&
-                !stale
+                (!stale || stale === 'skips')
               )
                 patch.cancelTxId = undefined;
             }
