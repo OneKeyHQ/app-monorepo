@@ -250,11 +250,10 @@ describe('SitePageBridge', () => {
       expect(web.taken()).toEqual([]);
     });
 
-    it('gives the messages of a sandboxed page to that page', async () => {
+    it('gives a message to a sandboxed page by its address', async () => {
       const web = setup({ src: FIRST });
       web.open(`${FIRST}/sandboxed`, { origin: 'null' });
-      // iOS reports the address of such a page, Android its origin.
-      web.ask(platform.isNativeIOS ? `${FIRST}/sandboxed` : 'null', 7);
+      web.ask(`${FIRST}/sandboxed`, 7);
       await web.answer(0, ['0x1']);
       web.sendEvent(accountsChanged('0x1'));
 
@@ -273,15 +272,28 @@ describe('SitePageBridge', () => {
       ]);
     });
 
-    it("gives a message for the origin 'null' to no page with an origin", async () => {
-      const web = setup({ src: FIRST });
-      web.open(SECOND);
-      web.askAs('null', 7);
-      await web.answer(0, ['0x1']);
-      web.sendEvent(accountsChanged('0x1'));
+    it.each([
+      ['with an address', FIRST, {}],
+      [
+        "with an address and 'null' as its own origin",
+        FIRST,
+        { origin: 'null' },
+      ],
+      ['without an address', 'about:blank', {}],
+    ])(
+      "gives nothing for the origin 'null' to a page %s",
+      async (_page, url, page) => {
+        const web = setup({ src: FIRST });
+        web.open(url, page);
+        web.askAs('null', 7);
+        web.askAs('null', 8);
+        await web.answer(0, ['0x1']);
+        await web.fail(1, 'rejected');
+        web.sendEvent(accountsChanged('0x1'));
 
-      expect(web.taken()).toEqual([]);
-    });
+        expect(web.taken()).toEqual([]);
+      },
+    );
 
     it('passes the content of a message on unchanged', async () => {
       const text = 'quotes " \' ` \\ $ </script> \u2028 \n \u00e9';

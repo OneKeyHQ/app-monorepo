@@ -14,16 +14,14 @@ export class SitePageBridge extends JsBridgeNativeHost {
   override sendAsString = false;
 
   override sendPayload(payload: IJsBridgeMessagePayload) {
-    const origin = payload.peerOrigin || this.remoteInfo.origin || '';
-    // Messages of a page without an origin, such as a sandboxed one, can count
-    // under 'null'. Its `location` still has the address it was loaded from.
-    const pageOrigin =
-      origin === 'null' ? 'window.origin' : 'window.location.origin';
+    const origin = payload.peerOrigin || this.remoteInfo.origin;
+    // 'null' is no site.
+    if (!origin || origin === 'null') return;
     const receiveCode = injectedFactory.createCodeJsBridgeReceive(
       JSON.stringify(payload),
     );
     this.webviewRef?.current?.injectJavaScript(`
-  if (${pageOrigin} === ${JSON.stringify(origin)}) {
+  if (window.location.origin === ${JSON.stringify(origin)}) {
     ${receiveCode}
   }
   void 0;
