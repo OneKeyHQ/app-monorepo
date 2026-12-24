@@ -76,6 +76,7 @@ test('lint avoids publishing tsc-buildinfo cache on merge_group and scopes diff 
   );
 
   // Verify the here-string match helper does not suffer SIGPIPE on large inputs.
+  // Pass via stdin to stay under Linux's 128 KiB per-env-entry (MAX_ARG_STRLEN) limit.
   const largeChanged = [
     'apps/cli/src/index.ts',
     ...Array.from(
@@ -89,13 +90,14 @@ test('lint avoids publishing tsc-buildinfo cache on merge_group and scopes diff 
       '-euo',
       'pipefail',
       '-c',
-      'match() { if grep -Eq "$1" <<< "$changed"; then echo "true"; else echo "false"; fi; }; match "^(apps/cli/)"',
+      'changed=$(cat); match() { if grep -Eq "$1" <<< "$changed"; then echo "true"; else echo "false"; fi; }; match "^(apps/cli/)"',
     ],
     {
       encoding: 'utf8',
-      env: { ...process.env, changed: largeChanged },
+      input: largeChanged,
     },
   );
+  assert.equal(result.error, undefined);
   assert.equal(result.status, 0);
   assert.equal(result.stdout.trim(), 'true');
 });
