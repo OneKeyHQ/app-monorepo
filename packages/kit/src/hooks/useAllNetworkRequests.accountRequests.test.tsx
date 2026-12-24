@@ -347,6 +347,44 @@ describe('useAllNetworkRequests: per-account refresh outside a fan-out', () => {
     ]);
   });
 
+  it('fetches an account again after the first fan-out when its change arrived during it', async () => {
+    const ctx = setup();
+    await ctx.waitForFirstFanOut();
+    // Both requests are out: ETH may have been read before it changed.
+    const batch = ctx.refreshAccounts([ctx.eth]);
+    await ctx.flush();
+    expect(ctx.requests).toHaveLength(2);
+
+    await ctx.settleRequests();
+    await ctx.waitForPending(1);
+    expect(ctx.requests.map((request) => request.networkId)).toEqual([
+      'evm--1',
+      'sui--mainnet',
+      'evm--1',
+    ]);
+    await ctx.settleRequests();
+    await batch;
+    expect(ctx.settled).toEqual([
+      ['evm--1', 1],
+      ['sui--mainnet', 1],
+      ['evm--1', 1],
+    ]);
+    expect(ctx.fanOutCount.current).toBe(1);
+  });
+
+  it('drops a waiting batch when the owner changes before the fan-out ends', async () => {
+    const ctx = setup();
+    await ctx.waitForFirstFanOut();
+    const batch = ctx.refreshAccounts([ctx.eth]);
+    ctx.hook.rerender({ accountId: `${ctx.walletId}--allnet-2` });
+    await ctx.settleRequests();
+    await ctx.waitForPending(2);
+    await ctx.settleRequests();
+    await batch;
+    // Two fan-outs of two networks, nothing on top.
+    expect(ctx.requests).toHaveLength(4);
+  });
+
   it('skips an account whose network left the enabled set', async () => {
     const ctx = setup();
     await ctx.waitForFirstFanOut();

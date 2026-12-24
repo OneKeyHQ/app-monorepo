@@ -1,3 +1,5 @@
+import { useMemo, useRef } from 'react';
+
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
@@ -9,6 +11,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { IAccountToken } from '@onekeyhq/shared/types/token';
 
 import { useTokenDetailsContext } from './TokenDetailsContext';
@@ -16,8 +19,9 @@ import { useTokenDetailsContext } from './TokenDetailsContext';
 // Keeps the member balances of an aggregate token current while its Overview
 // tab is shown. A member's own tab learns about new or settled transactions
 // from its history list; the Overview has none, so it reads the account's All
-// Networks history, as the wallet home does, and reads the balance of every
-// member that history reports as changed.
+// Networks history, as the wallet home does. Whoever sees a change, this read
+// or a member's history list, asks for a balance refresh, and the Overview
+// reads the balance of every member that has one outstanding.
 export function useAggregateBalanceRefresh({
   accountId,
   tokens,
@@ -30,8 +34,30 @@ export function useAggregateBalanceRefresh({
   // The Overview is the tab in view.
   isActive: boolean;
 }) {
-  const { updateTokenDetails, requestBalanceRefresh, tokenAccountMap } =
-    useTokenDetailsContext();
+  const {
+    balanceRefreshSeq,
+    requestBalanceRefresh,
+    readTokenDetails,
+    tokenAccountMap,
+    setTokenAccountMap,
+  } = useTokenDetailsContext();
+
+  // An address created on this page is only in the page's own map.
+  const members = useMemo(
+    () =>
+      tokens.map((token) => {
+        const networkId = token.networkId ?? '';
+        const accountMapKey = `${networkId}_${token.address}`;
+        return {
+          tokenKey: token.$key,
+          tokenAddress: token.address,
+          networkId,
+          accountMapKey,
+          accountId: token.accountId || tokenAccountMap[accountMapKey] || '',
+        };
+      }),
+    [tokens, tokenAccountMap],
+  );
 
   usePromiseResult(
     async () => {
@@ -51,52 +77,60 @@ export function useAggregateBalanceRefresh({
       appEventBus.emit(EAppEventBusNames.RefreshTokenList, {
         accounts: accountsWithChangedTxs,
       });
-      const changedMembers = tokens.flatMap((token) => {
-        const networkId = token.networkId ?? '';
-        const member = {
-          // An address created on this page is only in the page's own map.
-          accountId:
-            token.accountId ||
-            tokenAccountMap[`${networkId}_${token.address}`] ||
-            '',
-          networkId,
-        };
-        return accountsWithChangedTxs.some(
-          (changed) =>
-            changed.accountId === member.accountId &&
-            changed.networkId === member.networkId,
-        )
-          ? [{ member, address: token.address }]
-          : [];
+      members.forEach((member) => {
+        // A member without an account had no address when the page opened. The
+        // history covers this wallet account only, so a change on that network
+        // names the address created since, from Receive for example.
+        const changed = accountsWithChangedTxs.find(
+          (item) =>
+            item.networkId === member.networkId &&
+            (!member.accountId || item.accountId === member.accountId),
+        );
+        if (!changed) {
+          return;
+        }
+        if (!member.accountId) {
+          setTokenAccountMap((prev) => ({
+            ...prev,
+            [member.accountMapKey]: changed.accountId,
+          }));
+        }
+        requestBalanceRefresh(changed);
       });
-      await Promise.all(
-        changedMembers.map(async ({ member, address }) => {
-          // The member's tab shows the balance it read itself.
-          requestBalanceRefresh(member);
-          const [data] =
-            await backgroundApiProxy.serviceToken.fetchTokensDetails({
-              ...member,
-              contractList: [address],
-            });
-          if (data) {
-            updateTokenDetails({ ...member, isInit: true, data });
-          }
-        }),
-      );
     },
     [
       accountId,
-      tokens,
-      tokenAccountMap,
+      members,
+      setTokenAccountMap,
       isAllNetworks,
       requestBalanceRefresh,
-      updateTokenDetails,
     ],
     {
       pollingInterval: POLLING_INTERVAL_FOR_HISTORY,
       debounced: POLLING_DEBOUNCE_INTERVAL,
       overrideIsFocused: (isPageFocused) => isPageFocused && isActive,
       // A failed read is tried again at the next interval.
+      keepResultIfError: true,
+    },
+  );
+
+  // The refresh count each member was last read for, by token key.
+  const readForSeqRef = useRef<Record<string, number>>({});
+  usePromiseResult(
+    async () => {
+      const outstanding = members.filter(({ tokenKey, ...member }) => {
+        const seq =
+          balanceRefreshSeq[accountUtils.buildAccountValueKey(member)] ?? 0;
+        const isOutstanding = seq > (readForSeqRef.current[tokenKey] ?? 0);
+        readForSeqRef.current[tokenKey] = seq;
+        return isOutstanding;
+      });
+      await Promise.all(outstanding.map((member) => readTokenDetails(member)));
+    },
+    [members, balanceRefreshSeq, readTokenDetails],
+    {
+      // A request made while a member's tab is in view waits for the Overview.
+      overrideIsFocused: (isPageFocused) => isPageFocused && isActive,
       keepResultIfError: true,
     },
   );

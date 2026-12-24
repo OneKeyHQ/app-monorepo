@@ -515,6 +515,8 @@ function useAllNetworkRequests<T>(params: {
   const activeRunAccountKeysRef = useRef<
     { generation: number; keys: Set<string> } | undefined
   >(undefined);
+  // Settles once the latest accepted run has finished.
+  const activeRunDoneRef = useRef<Promise<void> | undefined>(undefined);
   // Owner key of the run that found no account on any enabled network. Keyed
   // by owner rather than a bare boolean: a boolean carried `true` across a
   // switch between two such owners, so the consumers' effects keyed on
@@ -918,6 +920,10 @@ function useAllNetworkRequests<T>(params: {
       const runGeneration = runGenerationRef.current;
       activeRunGenerationRef.current = runGeneration;
       ownedRun.generation = runGeneration;
+      let markRunDone: () => void = () => {};
+      activeRunDoneRef.current = new Promise((resolve) => {
+        markRunDone = resolve;
+      });
       const markDataInitialized = () => {
         if (isCurrentRun()) {
           allNetworkDataInit.current = true;
@@ -1572,6 +1578,7 @@ function useAllNetworkRequests<T>(params: {
           isFetching.current = false;
           hasQueuedRerun = scheduleQueuedRerun();
         }
+        markRunDone();
       }
 
       if (!isCurrentRun()) {
@@ -1732,16 +1739,18 @@ function useAllNetworkRequests<T>(params: {
   // out of the consumer's request callback, which had left this path fetching
   // and dropping the result: a token sent under All Networks kept its old
   // balance in the home list until the next full fan-out. A batch issued
-  // before the owner's fan-out initialized the view is skipped (that fan-out
-  // covers it), and one that a newer run, an enabled-network change or an
-  // owner change overtakes stops publishing: the newer run owns the view.
+  // before the owner's fan-out resolved its accounts is skipped (that fan-out
+  // covers it). One issued while that fan-out initializes the view waits for
+  // it, as it may have read those accounts before they changed. One that a
+  // newer run, an enabled-network change or an owner change overtakes stops
+  // publishing: the newer run owns the view.
   // Only members of the owning run's account set are fetched: an event
   // raised for a network unchecked since then names an account the rerun
   // dropped from the view, and publishing it would restore that network's
   // row and worth.
   const runAccountRequests = useCallback(
     async (accounts: { accountId: string; networkId: string }[]) => {
-      if (!isAllNetworks || !allNetworkDataInit.current) {
+      if (!isAllNetworks) {
         return;
       }
       const ownerKey = liveRunOwnerKeyRef.current;
@@ -1751,6 +1760,9 @@ function useAllNetworkRequests<T>(params: {
       const runAccountKeys = activeRunAccountKeysRef.current;
       if (!runAccountKeys || runAccountKeys.generation !== generation) {
         return;
+      }
+      if (!allNetworkDataInit.current) {
+        await activeRunDoneRef.current;
       }
       const isRequestCurrent = () =>
         liveRunOwnerKeyRef.current === ownerKey &&

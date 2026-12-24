@@ -1284,13 +1284,43 @@ export default function TokenDetailsModal() {
 
   const requestBalanceRefresh = useCallback(
     ({ accountId, networkId }: { accountId: string; networkId: string }) => {
-      const key = `${accountId}_${networkId}`;
+      const key = accountUtils.buildAccountValueKey({ accountId, networkId });
       setBalanceRefreshSeq((prev) => ({
         ...prev,
         [key]: (prev[key] ?? 0) + 1,
       }));
     },
     [],
+  );
+
+  const readOrderRef = useRef({
+    started: 0,
+    stored: {} as Record<string, number>,
+  });
+  const readTokenDetails = useCallback<
+    ITokenDetailsContextValue['readTokenDetails']
+  >(
+    async ({ accountId, networkId, tokenAddress }) => {
+      const reads = readOrderRef.current;
+      const key = `${accountId}_${networkId}_${tokenAddress}`;
+      reads.started += 1;
+      const order = reads.started;
+      const details = await backgroundApiProxy.serviceToken.fetchTokensDetails({
+        accountId,
+        networkId,
+        contractList: [tokenAddress],
+      });
+      const data = details?.[0];
+      if (order < (reads.stored[key] ?? 0)) {
+        return { isStale: true };
+      }
+      if (data) {
+        reads.stored[key] = order;
+        updateTokenDetails({ accountId, networkId, isInit: true, data });
+      }
+      return { data };
+    },
+    [updateTokenDetails],
   );
 
   // Context value
@@ -1307,6 +1337,7 @@ export default function TokenDetailsModal() {
       setTokenAccountMap,
       balanceRefreshSeq,
       requestBalanceRefresh,
+      readTokenDetails,
     }),
     [
       tokenMetadata,
@@ -1320,6 +1351,7 @@ export default function TokenDetailsModal() {
       setTokenAccountMap,
       balanceRefreshSeq,
       requestBalanceRefresh,
+      readTokenDetails,
     ],
   );
   return (

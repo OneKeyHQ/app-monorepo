@@ -262,8 +262,8 @@ function TokenDetailsHeaderContent({
   const {
     updateTokenMetadata,
     tokenDetails: tokenDetailsContext,
-    updateTokenDetails,
     balanceRefreshSeq,
+    readTokenDetails,
   } = useTokenDetailsContext();
 
   const [settings] = useSettingsPersistAtom();
@@ -332,7 +332,10 @@ function TokenDetailsHeaderContent({
       ? privacyChainPoolDisplay
       : undefined;
 
-  const tokenDetailsKey = `${accountId}_${networkId}`;
+  const tokenDetailsKey = accountUtils.buildAccountValueKey({
+    accountId,
+    networkId,
+  });
   // Moves when this account's history reports new or settled transactions.
   const balanceRefreshCount = balanceRefreshSeq[tokenDetailsKey] ?? 0;
   const tokenDetailsCacheKey = `${accountId}_${networkId}_${
@@ -418,14 +421,16 @@ function TokenDetailsHeaderContent({
   const { result: tokenDetailsResult, isLoading: isLoadingTokenDetails } =
     usePromiseResult(
       async () => {
-        const tokensDetails =
-          await backgroundApiProxy.serviceToken.fetchTokensDetails({
-            accountId,
-            networkId,
-            contractList: [tokenInfo.address],
-          });
+        const { data, isStale } = await readTokenDetails({
+          accountId,
+          networkId,
+          tokenAddress: tokenInfo.address,
+        });
 
-        const data = tokensDetails?.[0];
+        if (isStale) {
+          // The newer details are in the context, which the header falls back to.
+          return undefined;
+        }
 
         if (!data) {
           tokenDetailsCache.delete(tokenDetailsCacheKey);
@@ -433,12 +438,6 @@ function TokenDetailsHeaderContent({
         }
 
         tokenDetailsCache.set(tokenDetailsCacheKey, data);
-        updateTokenDetails({
-          accountId,
-          networkId,
-          isInit: true,
-          data,
-        });
         return data;
       },
       // `balanceRefreshCount` is not read by the request; it is what makes the
@@ -449,7 +448,7 @@ function TokenDetailsHeaderContent({
         accountId,
         networkId,
         tokenInfo.address,
-        updateTokenDetails,
+        readTokenDetails,
         tokenDetailsCacheKey,
         balanceRefreshCount,
       ],

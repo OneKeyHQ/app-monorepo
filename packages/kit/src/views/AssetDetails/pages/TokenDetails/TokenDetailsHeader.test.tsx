@@ -1,10 +1,12 @@
 /**
  * @jest-environment jsdom
  */
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react-native';
+
+import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
 
 import { TokenDetailsContext } from './TokenDetailsContext';
 import TokenDetailsHeader from './TokenDetailsHeader';
@@ -18,20 +20,15 @@ const mockFetchTokensDetails = jest.fn<
   [{ accountId: string; networkId: string }]
 >();
 
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {},
+}));
 jest.mock('./TokenDetailsBalanceHero', () => ({
   __esModule: true,
   default: (props: typeof mockHeroProps) => {
     mockHeroProps = props;
     return null;
-  },
-}));
-jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
-  __esModule: true,
-  default: {
-    serviceToken: {
-      fetchTokensDetails: (params: { accountId: string; networkId: string }) =>
-        mockFetchTokensDetails(params),
-    },
   },
 }));
 
@@ -152,27 +149,42 @@ jest.mock('./WalletTokenDividend', () => ({ WalletTokenDividend: () => null }));
 
 const networkId = 'evm--42161';
 const noop = () => {};
+const noDetails = {};
 
 function Header({
   accountId,
   balanceRefreshSeq,
+  tokenDetails = noDetails,
+  isStale,
 }: {
   accountId: string;
+  tokenDetails?: ITokenDetailsContextValue['tokenDetails'];
+  isStale?: boolean;
   balanceRefreshSeq: ITokenDetailsContextValue['balanceRefreshSeq'];
 }) {
+  const readTokenDetails = useCallback<
+    ITokenDetailsContextValue['readTokenDetails']
+  >(
+    async (params) => {
+      const [data] = await mockFetchTokensDetails(params);
+      return isStale ? { isStale } : { data: data as IFetchTokenDetailItem };
+    },
+    [isStale],
+  );
   const context = useMemo<ITokenDetailsContextValue>(
     () => ({
       updateTokenMetadata: noop,
       updateIsLoadingTokenDetails: noop,
-      tokenDetails: {},
+      tokenDetails,
       updateTokenDetails: noop,
       batchUpdateTokenDetails: noop,
       tokenAccountMap: {},
       setTokenAccountMap: noop,
       balanceRefreshSeq,
       requestBalanceRefresh: noop,
+      readTokenDetails,
     }),
-    [balanceRefreshSeq],
+    [balanceRefreshSeq, tokenDetails, readTokenDetails],
   );
   const props = {
     accountId,
@@ -226,6 +238,28 @@ describe('balance refresh', () => {
     );
     await settleBalanceRequest();
     expect(mockFetchTokensDetails).toHaveBeenCalledTimes(2);
+    expect(mockHeroProps.balanceParsed).toBe('0');
+  });
+
+  it('drops its response when a newer balance was already written', async () => {
+    const accountId = 'account-overtaken';
+    mockFetchTokensDetails.mockResolvedValue([{ balanceParsed: '12.5' }]);
+
+    render(
+      <Header
+        accountId={accountId}
+        balanceRefreshSeq={{}}
+        tokenDetails={{
+          [`${accountId}_${networkId}`]: {
+            init: true,
+            data: { balanceParsed: '0' } as IFetchTokenDetailItem,
+          },
+        }}
+        isStale
+      />,
+    );
+    await settleBalanceRequest();
+    expect(mockFetchTokensDetails).toHaveBeenCalledTimes(1);
     expect(mockHeroProps.balanceParsed).toBe('0');
   });
 

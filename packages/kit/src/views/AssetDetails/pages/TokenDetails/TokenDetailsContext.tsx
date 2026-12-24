@@ -55,14 +55,22 @@ export interface ITokenDetailsContextValue {
   setTokenAccountMap: React.Dispatch<
     React.SetStateAction<Record<string, string>>
   >;
-  // How many times a fresh balance was asked for, per `${accountId}_${networkId}`
+  // How many times a fresh balance was asked for, per account and network
   // (the `tokenDetails` key). A header reads its balance again when its own
-  // count moves.
+  // count moves, and the Overview when the count of any member does.
   balanceRefreshSeq: Record<string, number>;
   requestBalanceRefresh: (params: {
     accountId: string;
     networkId: string;
   }) => void;
+  // Reads a token's details and stores them in `tokenDetails`. The header and
+  // the Overview read the same tokens, so a response that a later-started read
+  // has already been stored over is dropped and reported as `isStale`.
+  readTokenDetails: (params: {
+    accountId: string;
+    networkId: string;
+    tokenAddress: string;
+  }) => Promise<{ data?: IFetchTokenDetailItem; isStale?: boolean }>;
 }
 
 export const TokenDetailsContext = createContext<ITokenDetailsContextValue>({
@@ -77,6 +85,7 @@ export const TokenDetailsContext = createContext<ITokenDetailsContextValue>({
   setTokenAccountMap: () => {},
   balanceRefreshSeq: {},
   requestBalanceRefresh: () => {},
+  readTokenDetails: async () => ({}),
 });
 
 export const useTokenDetailsContext = () => useContext(TokenDetailsContext);

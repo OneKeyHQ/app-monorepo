@@ -88,11 +88,19 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
     isLoading: false,
   }),
 }));
+const mockFetchTokensDetails = jest.fn<
+  Promise<{ balanceParsed: string }[]>,
+  []
+>();
 jest.mock('@onekeyhq/kit/src/utils/explorerUtils', () => ({}));
-jest.mock(
-  '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
-  () => ({}),
-);
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceToken: {
+      fetchTokensDetails: () => mockFetchTokensDetails(),
+    },
+  },
+}));
 jest.mock('./useLocalWalletPool', () => ({}));
 jest.mock('./TokenDetailsOverview', () => () => null);
 jest.mock('./TokenDetailsView', () => () => null);
@@ -176,4 +184,45 @@ it('counts balance refresh requests per account and network', () => {
     account_Base: 2,
     account_Arbitrum: 1,
   });
+});
+
+it('drops a details response once a read that started later was stored', async () => {
+  render(<TokenDetailsModal />);
+  const responses: Array<(balanceParsed: string) => void> = [];
+  mockFetchTokensDetails.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        responses.push((balanceParsed) => resolve([{ balanceParsed }]));
+      }),
+  );
+  const read = (networkId: string) =>
+    mockContext.readTokenDetails({
+      accountId: 'account',
+      networkId,
+      tokenAddress: '0xusdc',
+    });
+  const balanceOf = (networkId: string) =>
+    mockContext.tokenDetails[`account_${networkId}`]?.data?.balanceParsed;
+
+  const older = read('Base');
+  const newer = read('Base');
+  const otherNetwork = read('Arbitrum');
+  await act(async () => {
+    responses[1]('0');
+    await newer;
+    responses[0]('12.5');
+    responses[2]('3');
+    await otherNetwork;
+  });
+  await expect(older).resolves.toEqual({ isStale: true });
+  expect(balanceOf('Base')).toBe('0');
+  expect(balanceOf('Arbitrum')).toBe('3');
+
+  // In order, the later one still replaces the earlier one.
+  const next = read('Base');
+  await act(async () => {
+    responses[3]('7');
+    await next;
+  });
+  expect(balanceOf('Base')).toBe('7');
 });

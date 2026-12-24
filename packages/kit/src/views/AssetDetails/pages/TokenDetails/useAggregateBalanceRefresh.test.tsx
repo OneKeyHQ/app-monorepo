@@ -18,13 +18,14 @@ const mockFetchAccountHistory = jest.fn<
   Promise<{ accountsWithChangedTxs: IMockChangedAccount[] }>,
   [IMockChangedAccount]
 >();
-const mockFetchTokensDetails = jest.fn<
-  Promise<{ balanceParsed: string }[]>,
-  [IMockChangedAccount & { contractList: string[] }]
+const mockReadTokenDetails = jest.fn<
+  Promise<object>,
+  [IMockChangedAccount & { tokenAddress: string }]
 >();
-const mockUpdateTokenDetails = jest.fn();
-const mockRequestBalanceRefresh = jest.fn();
+const mockRequestBalanceRefresh = jest.fn<void, [IMockChangedAccount]>();
 let mockTokenAccountMap: Record<string, string> = {};
+// Asks for a refresh the way a member's history list does.
+let mockAskForRefresh: (account: IMockChangedAccount) => void;
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -33,19 +34,32 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       fetchAccountHistory: (params: IMockChangedAccount) =>
         mockFetchAccountHistory(params),
     },
-    serviceToken: {
-      fetchTokensDetails: (
-        params: IMockChangedAccount & { contractList: string[] },
-      ) => mockFetchTokensDetails(params),
-    },
   },
 }));
 jest.mock('./TokenDetailsContext', () => ({
-  useTokenDetailsContext: () => ({
-    updateTokenDetails: mockUpdateTokenDetails,
-    requestBalanceRefresh: mockRequestBalanceRefresh,
-    tokenAccountMap: mockTokenAccountMap,
-  }),
+  useTokenDetailsContext: () => {
+    const { useCallback, useState } =
+      jest.requireActual<typeof import('react')>('react');
+    const [balanceRefreshSeq, setSeq] = useState<Record<string, number>>({});
+    const [tokenAccountMap, setTokenAccountMap] = useState(mockTokenAccountMap);
+    const requestBalanceRefresh = useCallback(
+      (account: IMockChangedAccount) => {
+        mockRequestBalanceRefresh(account);
+        const key = `${account.accountId}_${account.networkId}`;
+        setSeq((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
+      },
+      [],
+    );
+    mockAskForRefresh = requestBalanceRefresh;
+    mockTokenAccountMap = tokenAccountMap;
+    return {
+      balanceRefreshSeq,
+      requestBalanceRefresh,
+      readTokenDetails: mockReadTokenDetails,
+      tokenAccountMap,
+      setTokenAccountMap,
+    };
+  },
 }));
 // The history read runs through the real usePromiseResult, which takes these
 // hooks from the components package.
@@ -93,8 +107,7 @@ describe('useAggregateBalanceRefresh', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     mockFetchAccountHistory.mockReset();
-    mockFetchTokensDetails.mockReset();
-    mockUpdateTokenDetails.mockClear();
+    mockReadTokenDetails.mockReset().mockResolvedValue({});
     mockRequestBalanceRefresh.mockClear();
     mockTokenAccountMap = {};
     emit = jest.spyOn(appEventBus, 'emit').mockImplementation(() => true);
@@ -122,7 +135,7 @@ describe('useAggregateBalanceRefresh', () => {
       accountId: 'home-account',
       networkId: getNetworkIdsMap().onekeyall,
     });
-    expect(mockFetchTokensDetails).not.toHaveBeenCalled();
+    expect(mockReadTokenDetails).not.toHaveBeenCalled();
     expect(emit).not.toHaveBeenCalled();
     unmount();
   });
@@ -131,8 +144,6 @@ describe('useAggregateBalanceRefresh', () => {
     mockFetchAccountHistory.mockResolvedValue({
       accountsWithChangedTxs: [arbitrumAccount],
     });
-    const freshDetails = { balanceParsed: '0' };
-    mockFetchTokensDetails.mockResolvedValue([freshDetails]);
     const { unmount } = renderHook(() =>
       useAggregateBalanceRefresh({
         accountId: 'home-account',
@@ -143,16 +154,10 @@ describe('useAggregateBalanceRefresh', () => {
     );
 
     await settleHistoryRead();
-    expect(mockFetchTokensDetails).toHaveBeenCalledTimes(1);
-    expect(mockFetchTokensDetails).toHaveBeenCalledWith({
-      ...arbitrumAccount,
-      contractList: ['0xarb'],
-    });
-    expect(mockUpdateTokenDetails).toHaveBeenCalledWith({
-      ...arbitrumAccount,
-      isInit: true,
-      data: freshDetails,
-    });
+    expect(mockReadTokenDetails).toHaveBeenCalledTimes(1);
+    expect(mockReadTokenDetails).toHaveBeenCalledWith(
+      expect.objectContaining({ ...arbitrumAccount, tokenAddress: '0xarb' }),
+    );
     expect(mockRequestBalanceRefresh).toHaveBeenCalledTimes(1);
     expect(mockRequestBalanceRefresh).toHaveBeenCalledWith(arbitrumAccount);
     unmount();
@@ -165,7 +170,6 @@ describe('useAggregateBalanceRefresh', () => {
     mockFetchAccountHistory.mockResolvedValue({
       accountsWithChangedTxs: [baseAccount],
     });
-    mockFetchTokensDetails.mockResolvedValue([{ balanceParsed: '5' }]);
     const { unmount } = renderHook(() =>
       useAggregateBalanceRefresh({
         accountId: 'home-account',
@@ -176,19 +180,70 @@ describe('useAggregateBalanceRefresh', () => {
     );
 
     await settleHistoryRead();
-    expect(mockFetchTokensDetails).toHaveBeenCalledTimes(1);
-    expect(mockFetchTokensDetails).toHaveBeenCalledWith({
-      ...baseAccount,
-      contractList: ['0xbase'],
-    });
+    expect(mockReadTokenDetails).toHaveBeenCalledTimes(1);
+    expect(mockReadTokenDetails).toHaveBeenCalledWith(
+      expect.objectContaining({ ...baseAccount, tokenAddress: '0xbase' }),
+    );
     expect(mockRequestBalanceRefresh).toHaveBeenCalledWith(baseAccount);
+    unmount();
+  });
+
+  it('finds a member whose address was created outside its own tab', async () => {
+    const baseAccount = { accountId: 'evm-account', networkId: 'evm--8453' };
+    mockFetchAccountHistory
+      .mockResolvedValueOnce({ accountsWithChangedTxs: [baseAccount] })
+      .mockResolvedValue({ accountsWithChangedTxs: [] });
+    const membersWithoutBase = [arbitrum, { ...base, accountId: '' }];
+    const { unmount } = renderHook(() =>
+      useAggregateBalanceRefresh({
+        accountId: 'home-account',
+        tokens: membersWithoutBase,
+        isAllNetworks: true,
+        isActive: true,
+      }),
+    );
+
+    await settleHistoryRead();
+    // The Overview row finds its balance through this map.
+    expect(mockTokenAccountMap).toEqual({ 'evm--8453_0xbase': 'evm-account' });
+    expect(mockReadTokenDetails.mock.calls[0][0]).toMatchObject({
+      ...baseAccount,
+      tokenAddress: '0xbase',
+    });
+    unmount();
+  });
+
+  it('reads a member again when its own tab saw the change, once the Overview is back', async () => {
+    mockFetchAccountHistory.mockResolvedValue({ accountsWithChangedTxs: [] });
+    const { rerender, unmount } = renderHook(
+      ({ isActive }: { isActive: boolean }) =>
+        useAggregateBalanceRefresh({
+          accountId: 'home-account',
+          tokens,
+          isAllNetworks: true,
+          isActive,
+        }),
+      { initialProps: { isActive: false } },
+    );
+
+    act(() => mockAskForRefresh(arbitrumAccount));
+    await settleHistoryRead();
+    expect(mockReadTokenDetails).not.toHaveBeenCalled();
+
+    rerender({ isActive: true });
+    await settleHistoryRead();
+    expect(mockReadTokenDetails).toHaveBeenCalledTimes(1);
+
+    // The member's history answers late, after the switch to the Overview.
+    act(() => mockAskForRefresh(arbitrumAccount));
+    await settleHistoryRead();
+    expect(mockReadTokenDetails).toHaveBeenCalledTimes(2);
     unmount();
   });
 
   it('hands every changed account on to the wallet home, members or not', async () => {
     const accountsWithChangedTxs = [otherAccount, arbitrumAccount];
     mockFetchAccountHistory.mockResolvedValue({ accountsWithChangedTxs });
-    mockFetchTokensDetails.mockResolvedValue([{ balanceParsed: '0' }]);
     const { unmount } = renderHook(() =>
       useAggregateBalanceRefresh({
         accountId: 'home-account',
@@ -204,7 +259,7 @@ describe('useAggregateBalanceRefresh', () => {
       accounts: accountsWithChangedTxs,
     });
     // Only the member among them is read here.
-    expect(mockFetchTokensDetails).toHaveBeenCalledTimes(1);
+    expect(mockReadTokenDetails).toHaveBeenCalledTimes(1);
     unmount();
   });
 
@@ -250,7 +305,7 @@ describe('useAggregateBalanceRefresh', () => {
         await jest.advanceTimersByTimeAsync(15_000 + 1000);
       });
       expect(mockFetchAccountHistory).not.toHaveBeenCalled();
-      expect(mockFetchTokensDetails).not.toHaveBeenCalled();
+      expect(mockReadTokenDetails).not.toHaveBeenCalled();
       unmount();
     },
   );
