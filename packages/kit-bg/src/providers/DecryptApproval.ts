@@ -79,10 +79,11 @@ export class DecryptApproval {
   ): Promise<{ data: T } | undefined> {
     // Checked at the turn of the message, as the site may have been disconnected
     // or the app locked while it waited. A page that was answered has asked for
-    // the passcode already.
+    // the passcode already. Its answer counts only for the account it showed.
     const decryptInTurn = async () => {
       const account = await decryptRequest.getAccount();
-      if (!answer) {
+      const isAnswered = answer?.accountId === account.accountId;
+      if (!isAnswered) {
         const pageKey = this.getPageKey(decryptRequest, account);
         this.checkRefusal(pageKey, receivedAt);
         if (this.openPageKeys.includes(pageKey)) {
@@ -90,9 +91,9 @@ export class DecryptApproval {
         }
       }
       const isAllowed =
-        (answer?.hasAgreed && answer.accountId === account.accountId) ||
+        (isAnswered && answer?.hasAgreed) ||
         (await this.isAllowed(decryptRequest, account));
-      return isAllowed && (answer || (await this.isUnlocked(account)))
+      return isAllowed && (isAnswered || (await this.isUnlocked(account)))
         ? { data: await decryptRequest.action(account) }
         : undefined;
     };

@@ -583,6 +583,34 @@ describe('messages for a connected site, app locked', () => {
     },
   );
 
+  test('are refused after a missing passcode, also when the page asked for another account', async () => {
+    const { connect, ask, pages, app, yes, no, lock, wait } = setup();
+    await connect(chat, second);
+    ask(chat, 'hello');
+    await settle();
+    await yes(pages[0]);
+    lock();
+    ask(chat, 'while locked');
+    await settle();
+    await no(pages[1]);
+
+    app.password = 'cached';
+    app.isLocked = false;
+    await connect(chat, first);
+    const message = ask(chat, 'right after it');
+    await settle();
+    expect(pages[2].params.accountId).toBe(first.accountId);
+    await connect(chat, second);
+    await yes(pages[2]);
+    expect(message).toEqual(refused);
+
+    wait(5000);
+    const later = ask(chat, 'later');
+    await settle();
+    expect(later).toEqual(read('later', second));
+    expect(pages).toHaveLength(3);
+  });
+
   test('that come while the page is open wait for its answer', async () => {
     const { app, connect, ask, pages, yes, lock, unlock } = setup();
     await connect(chat, first);
@@ -723,6 +751,31 @@ describe('messages of a hardware wallet', () => {
     await settle();
     expect(next).toEqual(read('again', hardware));
     expect(pages).toHaveLength(1);
+  });
+
+  test('need the passcode when the site went back to another wallet', async () => {
+    const { connect, ask, pages, decrypt, app, yes, unlock } = setup();
+    await connect(chat, first);
+    ask(chat, 'hello');
+    await settle();
+    await yes(pages[0]);
+    await connect(chat, hardware);
+    app.password = undefined;
+    const message = ask(chat, 'again');
+    await settle();
+    expect(pages[1].params.accountId).toBe(hardware.accountId);
+
+    await connect(chat, first);
+    await yes(pages[1]);
+    expect(message).toEqual({});
+    expect(decrypt).toHaveBeenCalledTimes(1);
+    expect(pages).toHaveLength(3);
+    expect(pages[2].params).toMatchObject({
+      accountId: first.accountId,
+      unlockOnly: true,
+    });
+    await unlock(pages[2]);
+    expect(message).toEqual(read('again'));
   });
 
   test('wait for the unlock of the app', async () => {
