@@ -6,6 +6,10 @@ import { useIntl } from 'react-intl';
 import { Button, Page, Skeleton, YStack, useMedia } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
+import {
+  EarnFormPageTouchContext,
+  useEarnFormPageTouch,
+} from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -27,7 +31,6 @@ import { useIsEarnDesktopDesign } from '../../../Earn/hooks/useEarnLayout';
 import { EarnRepayDone } from '../../../Earn/pages/EarnRouter/EarnRepayDone';
 import { isEarnDoneWindowFrame } from '../../../Earn/pages/EarnRouter/earnRouterModalSize';
 import { EarnWithdrawDone } from '../../../Earn/pages/EarnRouter/EarnWithdrawDone';
-import { EarnFormPageTouchContext } from '../../../Staking/components/EarnFormFooter';
 import { useEarnAccount } from '../../../Staking/hooks/useEarnAccount';
 import {
   HeaderRightView,
@@ -38,11 +41,9 @@ import { ManagePositionContent } from '../../../Staking/pages/ManagePosition/com
 import { BorrowReserveFormScopeContext } from '../../components/ManagePosition/reserveFormScope';
 
 import type { IBorrowDoneInfo } from '../../../Earn/pages/EarnRouter/earnBorrowDone';
-import type { IEarnFormPageTouchTarget } from '../../../Staking/components/EarnFormFooter';
 import type { IHeaderRightViewProps } from '../../../Staking/pages/ManagePosition/components/HeaderRight';
 import type { IManagePositionPayWith } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
 import type { IBorrowReserveFormScope } from '../../components/ManagePosition/reserveFormScope';
-import type { GestureResponderEvent } from 'react-native';
 
 // The done view fills the window and stands centred in it (D206)
 const DONE_FRAME_SCROLL_PROPS = {
@@ -136,21 +137,13 @@ const BorrowManagePosition = () => {
     isDone: Boolean(borrowDone),
     isEarnDesktopDesign,
   });
-  // A touch anywhere on the page, the empty room under the form included,
-  // goes to the form whose in-app keypad is up, to put it away (OK-69465)
-  const [pageTouchTarget] = useState<IEarnFormPageTouchTarget>(() => ({
-    current: undefined,
-  }));
-  const handlePageTouchStart = useCallback(
-    (event: GestureResponderEvent) => pageTouchTarget.current?.(event),
-    [pageTouchTarget],
-  );
+  const { pageTouchTarget, pageTouchProps } = useEarnFormPageTouch();
   const scrollProps = useMemo(
     () => ({
       ...(isDoneFrame ? DONE_FRAME_SCROLL_PROPS : FORM_SCROLL_PROPS),
-      onTouchStart: handlePageTouchStart,
+      ...pageTouchProps,
     }),
-    [handlePageTouchStart, isDoneFrame],
+    [isDoneFrame, pageTouchProps],
   );
   const { result: network } = usePromiseResult(
     () => backgroundApiProxy.serviceNetwork.getNetworkSafe({ networkId }),

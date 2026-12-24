@@ -7290,6 +7290,8 @@
   "universal_search_entry_placeholder__title": "代币 / 股票 / 地址",
   "universal_search_look_up_by_address__action": "按地址查找",
   "universal_search_not_searched__desc": "这段内容可能是私钥，为了安全没有搜索。",
+  "universal_search_web_search_confirm__desc": "这段内容可能是私钥。任何拿到你私钥的人都能盗走你的资产。确认它是公开内容（例如交易哈希）后再继续。",
+  "universal_search_web_search_confirm__title": "将这段内容发送给 Google？",
   "update.install_and_restart": "安装并重新启动",
   "update.new_update_downloaded": "新的更新已下载完毕。您现在想要安装并重启应用程序吗？",
   "update.all_other_apps_closed": "所有其他 OneKey 应用和网页升级工具均已关闭",

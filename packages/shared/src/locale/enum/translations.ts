@@ -7295,6 +7295,8 @@ export enum ETranslations {
   universal_search_entry_placeholder__title = 'universal_search_entry_placeholder__title',
   universal_search_look_up_by_address__action = 'universal_search_look_up_by_address__action',
   universal_search_not_searched__desc = 'universal_search_not_searched__desc',
+  universal_search_web_search_confirm__desc = 'universal_search_web_search_confirm__desc',
+  universal_search_web_search_confirm__title = 'universal_search_web_search_confirm__title',
   update_install_and_restart = 'update.install_and_restart',
   update_new_update_downloaded = 'update.new_update_downloaded',
   update_all_other_apps_closed = 'update.all_other_apps_closed',

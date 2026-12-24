@@ -7290,6 +7290,8 @@
   "universal_search_entry_placeholder__title": "টোকেন / শেয়ার / ঠিকানা",
   "universal_search_look_up_by_address__action": "ঠিকানা দিয়ে খুঁজুন",
   "universal_search_not_searched__desc": "এটি একটি ব্যক্তিগত কী হতে পারে, তাই এটি অনুসন্ধান করা হয়নি।",
+  "universal_search_web_search_confirm__desc": "এটি একটি ব্যক্তিগত কী হতে পারে। যার কাছে আপনার ব্যক্তিগত কী আছে, সে আপনার সম্পদ চুরি করতে পারে। এটি সর্বজনীন হলে তবেই চালিয়ে যান, যেমন কোনো লেনদেন হ্যাশ।",
+  "universal_search_web_search_confirm__title": "এই টেক্সটটি Google-এ পাঠাবেন?",
   "update.install_and_restart": "ইনস্টল করুন এবং পুনরায় চালু করুন",
   "update.new_update_downloaded": "নতুন আপডেট ডাউনলোড করা হয়েছে। আপনি কি এখনই ইন্সটল এবং অ্যাপটি পুনরায় চালু করতে চান?",
   "update.all_other_apps_closed": "অন্য সমস্ত OneKey অ্যাপ এবং ওয়েব আপগ্রেড সরঞ্জামগুলি বন্ধ আছে।",

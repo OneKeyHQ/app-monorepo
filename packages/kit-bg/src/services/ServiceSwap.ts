@@ -111,6 +111,7 @@ import {
   getSwapTwapTopUpAmount,
   getTwapExplorerUrl,
   isSwapTwapOrderEnded,
+  isSwapTwapOwnerAddress,
   isValidTokenDecimals,
   normalizeSwapTwapCowEventId,
   parseSwapTwapQuote,
@@ -7675,6 +7676,12 @@ export default class ServiceSwap extends ServiceBase {
   async refreshTwapOrders(
     params: ITwapWalletScope,
   ): Promise<ISwapTwapLocalOrder[]> {
+    if (!isSwapTwapOwnerAddress(params.userAddress)) {
+      throw new OneKeyLocalError({
+        message: 'Invalid TWAP order owner address',
+        autoToast: false,
+      });
+    }
     // Detail and list share a wallet snapshot. Filtering here loses sibling allowances.
     const key = `${params.networkId ?? '*'}:${params.userAddress.toLowerCase()}`;
     const current = this.twapListRequests.get(key);

@@ -7290,6 +7290,8 @@
   "universal_search_entry_placeholder__title": "Token / action / adresse",
   "universal_search_look_up_by_address__action": "Rechercher par adresse",
   "universal_search_not_searched__desc": "Il peut s'agir d'une clé privée, la recherche n'a donc pas été lancée.",
+  "universal_search_web_search_confirm__desc": "Il peut s'agir d'une clé privée. Quiconque possède votre clé privée peut voler vos actifs. Continuez uniquement si ce texte est public, par exemple un hash de transaction.",
+  "universal_search_web_search_confirm__title": "Envoyer ce texte à Google ?",
   "update.install_and_restart": "Installez et redémarrez",
   "update.new_update_downloaded": "Une nouvelle mise à jour a été téléchargée. Souhaitez-vous l'installer et redémarrer l'application maintenant ?",
   "update.all_other_apps_closed": "Toutes les autres applications OneKey et les outils de mise à niveau web sont fermés.",

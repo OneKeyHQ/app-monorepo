@@ -7290,6 +7290,8 @@
   "universal_search_entry_placeholder__title": "Token / Aktie / Adresse",
   "universal_search_look_up_by_address__action": "Nach Adresse suchen",
   "universal_search_not_searched__desc": "Dies könnte ein privater Schlüssel sein und wurde daher nicht gesucht.",
+  "universal_search_web_search_confirm__desc": "Dies könnte ein privater Schlüssel sein. Jeder, der Ihren privaten Schlüssel hat, kann Ihre Vermögenswerte stehlen. Fahren Sie nur fort, wenn der Text öffentlich ist, zum Beispiel ein Transaktions-Hash.",
+  "universal_search_web_search_confirm__title": "Diesen Text an Google senden?",
   "update.install_and_restart": "Installieren und neu starten",
   "update.new_update_downloaded": "Ein neues Update wurde heruntergeladen. Möchten Sie die App jetzt installieren und neu starten?",
   "update.all_other_apps_closed": "Alle anderen OneKey Apps und Web-Upgrade-Tools sind geschlossen.",

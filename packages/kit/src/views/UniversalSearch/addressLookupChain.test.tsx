@@ -11,6 +11,7 @@ import ServiceUniversalSearch from '@onekeyhq/kit-bg/src/services/ServiceUnivers
 import ServiceValidator from '@onekeyhq/kit-bg/src/services/ServiceValidator';
 import { vaultFactory } from '@onekeyhq/kit-bg/src/vaults/factory';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BaseScene } from '@onekeyhq/shared/src/logger/base/baseScene';
 import requestHelper from '@onekeyhq/shared/src/request/requestHelper';
 import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
@@ -218,6 +219,11 @@ describe('32-byte hex, from the search field to the opened account', () => {
       TextDecoder,
       TextEncoder,
       XMLHttpRequest: RefusedRequest,
+      // The jest setup leaves a real one in place.
+      fetch: async (url: unknown) => {
+        requests.push(`fetch ${String(url)}`);
+        throw new OneKeyLocalError('no network');
+      },
     });
     requestHelper.overrideMethods({
       checkIsOneKeyDomain: async () => true,

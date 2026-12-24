@@ -1,14 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 
-import Animated, {
-  Easing,
-  LayoutAnimationConfig,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
 import {
   Button,
@@ -43,75 +36,19 @@ const COMPACT_SHORTCUT_HIT_SLOP = { top: 4, bottom: 4 } as const;
 // quick amount can't press it (Perps withdraw submits straight away). Screen
 // readers can't reach it in that time either.
 const ACTION_ARM_DELAY_MS = 300;
-// Keys that come up only for the amount rise as the system keyboard does
-// (Swap's keypad): a quick ease-out up, a little quicker down
-const KEYS_RISE_MS = 250;
-const KEYS_FALL_MS = 200;
-const KEYS_EASE_CURVE = [0.32, 0.72, 0, 1] as const;
-const KEYS_CLIP_STYLE = { overflow: 'hidden' } as const;
-const KEYS_STYLE = {
-  position: 'absolute',
-  left: 0,
-  right: 0,
-  bottom: 0,
-} as const;
-
-// The keys of a panel that raises them only while the amount is being typed.
-// Lowered, they leave the slot its full block, so the page's button sits as
-// it does without a keypad; raised, they slide up from the window's edge,
-// the zone growing with them, as the system keyboard comes up. Measured
-// while lowered, so they always come up whole.
-function RisingKeys({
-  lowered,
-  children,
-}: {
-  lowered: boolean;
-  children: ReactNode;
-}) {
-  const reduceMotion = useReducedMotion();
-  const progress = useSharedValue(lowered ? 0 : 1);
-  const keysHeight = useSharedValue(0);
-  useEffect(() => {
-    let duration = lowered ? KEYS_FALL_MS : KEYS_RISE_MS;
-    if (reduceMotion) duration = 0;
-    progress.value = withTiming(lowered ? 0 : 1, {
-      duration,
-      easing: Easing.bezier(...KEYS_EASE_CURVE),
-    });
-  }, [lowered, progress, reduceMotion]);
-  // Lowered, the zone keeps the slot's bottom padding the keys reach into
-  const zoneStyle = useAnimatedStyle(() => ({
-    height: -KEYS_PULL_UP + (keysHeight.value + KEYS_PULL_UP) * progress.value,
-  }));
-  // Unmeasured, they'd show their last row in the slot's padding for a frame
-  const keysStyle = useAnimatedStyle(() => ({
-    opacity: keysHeight.value > 0 ? 1 : 0,
-    transform: [{ translateY: (1 - progress.value) * keysHeight.value }],
-  }));
-  return (
-    <Animated.View style={[KEYS_CLIP_STYLE, zoneStyle]}>
-      <Animated.View
-        pointerEvents={lowered ? 'none' : 'auto'}
-        // Lowered, they're out of sight: screen readers skip them too
-        accessibilityElementsHidden={lowered}
-        importantForAccessibility={lowered ? 'no-hide-descendants' : 'auto'}
-        // Android reports its layout only unflattened
-        collapsable={platformEnv.isNativeAndroid ? false : undefined}
-        onLayout={(event) => {
-          keysHeight.value = event.nativeEvent.layout.height;
-        }}
-        style={[KEYS_STYLE, keysStyle]}
-      >
-        {children}
-      </Animated.View>
-    </Animated.View>
-  );
-}
 
 // How far the slot reaches above the keys
 export const AMOUNT_KEYPAD_SLOT_ROOM = {
   default: SLOT_HEIGHT + KEYS_PULL_UP,
   compact: COMPACT_SLOT_HEIGHT + KEYS_PULL_UP,
+} as const;
+
+// A keypad raised over a page (Perps, Swap, Bulk Send) is the page's own color:
+// this line marks where it starts. One that belongs to its page covers nothing
+// and goes without.
+export const AMOUNT_KEYPAD_RAISED_EDGE = {
+  borderTopWidth: 0.5,
+  borderTopColor: '$borderSubdued',
 } as const;
 
 type IAmountKeypadPanelProps = {
@@ -125,9 +62,6 @@ type IAmountKeypadPanelProps = {
   children: ReactNode;
   // With compact quick amounts (AmountKeypadShortcut compact)
   compact?: boolean;
-  // Given, the keys come up only while it's false (the amount is being
-  // typed); without it they stay up
-  keysLowered?: boolean;
   testID?: string;
 };
 
@@ -143,7 +77,6 @@ export function AmountKeypadPanel({
   showAction,
   children,
   compact,
-  keysLowered,
   testID,
 }: IAmountKeypadPanelProps) {
   // The button the page opens with is ready at once
@@ -193,11 +126,7 @@ export function AmountKeypadPanel({
         </ButtonPressHapticProvider>
       </YStack>
       <YStack px="$5" mt={KEYS_PULL_UP}>
-        {keysLowered === undefined ? (
-          children
-        ) : (
-          <RisingKeys lowered={keysLowered}>{children}</RisingKeys>
-        )}
+        {children}
       </YStack>
     </YStack>
   );
