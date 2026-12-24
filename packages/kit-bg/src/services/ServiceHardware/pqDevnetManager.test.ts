@@ -22,10 +22,7 @@ import {
   predictCreateAddress,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
 import { PQ_DEMO_LEANSPHINCS_RUNTIME_CODEHASH } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemoArtifacts';
-import {
-  parsePqDemoQaPreset,
-  serializePqDemoQaPreset,
-} from '@onekeyhq/shared/src/config/pqDemo';
+import * as pqDemoSharedConfig from '@onekeyhq/shared/src/config/pqDemo';
 
 import {
   assertPQDistinctNonZeroAddresses,
@@ -1027,155 +1024,170 @@ describe('pqDevnetManager', () => {
   });
 
   test('estimates dynamic gas capped safely under EIP-7825 and queries eth_maxPriorityFeePerGas for Sepolia deployments', async () => {
-    const relayerWallet = ethers.Wallet.createRandom();
-    const verifier = ethers.utils.getAddress(`0x${'71'.repeat(20)}`);
-    const token = ethers.utils.getAddress(`0x${'72'.repeat(20)}`);
-    const account = ethers.utils.getAddress(`0x${'73'.repeat(20)}`);
+    const savedSepoliaPreset =
+      pqDemoSharedConfig.PQ_DEMO_PRESET_DEPLOYMENTS[11_155_111];
+    delete pqDemoSharedConfig.PQ_DEMO_PRESET_DEPLOYMENTS[11_155_111];
+    try {
+      const relayerWallet = ethers.Wallet.createRandom();
+      const verifier = ethers.utils.getAddress(`0x${'71'.repeat(20)}`);
+      const token = ethers.utils.getAddress(`0x${'72'.repeat(20)}`);
+      const account = ethers.utils.getAddress(`0x${'73'.repeat(20)}`);
 
-    type IMockOverrides = {
-      gasLimit: ethers.BigNumber;
-      maxPriorityFeePerGas?: ethers.BigNumber;
-    };
-    const sentVerifierTxs: IMockOverrides[] = [];
-    const deployedMockUsdcOverrides: IMockOverrides[] = [];
-    const deployedLeanAccountOverrides: IMockOverrides[] = [];
-    const mintOverrides: IMockOverrides[] = [];
+      type IMockOverrides = {
+        gasLimit: ethers.BigNumber;
+        maxPriorityFeePerGas?: ethers.BigNumber;
+      };
+      const sentVerifierTxs: IMockOverrides[] = [];
+      const deployedMockUsdcOverrides: IMockOverrides[] = [];
+      const deployedLeanAccountOverrides: IMockOverrides[] = [];
+      const mintOverrides: IMockOverrides[] = [];
 
-    const mockEstimateGas = jest.fn(async (tx: { data?: string }) => {
-      const dataHex = String(tx.data || '');
-      if (dataHex.startsWith('0x34600e57')) {
-        // Reproduce live Sepolia EIP-8037 estimate (16,350,371) near 2^24 cap.
-        return ethers.BigNumber.from('16350371');
-      }
-      if (dataHex === '0xmock-usdc-deploy') {
-        return ethers.BigNumber.from('2908437');
-      }
-      if (dataHex === '0xlean-account-deploy') {
-        return ethers.BigNumber.from('6522887');
-      }
-      return ethers.BigNumber.from('241251');
-    });
-
-    const realKeccak256 = ethers.utils.keccak256;
-    jest
-      .spyOn(ethers.utils, 'keccak256')
-      .mockImplementation((data: ethers.utils.BytesLike) => {
-        if (data === '0x7665726966696572') {
-          return PQ_DEMO_LEANSPHINCS_RUNTIME_CODEHASH;
+      const mockEstimateGas = jest.fn(async (tx: { data?: string }) => {
+        const dataHex = String(tx.data || '');
+        if (dataHex.startsWith('0x34600e57')) {
+          // Reproduce live Sepolia EIP-8037 estimate (16,350,371) near 2^24 cap.
+          return ethers.BigNumber.from('16350371');
         }
-        return realKeccak256(data);
+        if (dataHex === '0xmock-usdc-deploy') {
+          return ethers.BigNumber.from('2908437');
+        }
+        if (dataHex === '0xlean-account-deploy') {
+          return ethers.BigNumber.from('6522887');
+        }
+        return ethers.BigNumber.from('241251');
       });
 
-    let verifierDeployed = false;
-    jest.spyOn(ethers.providers, 'JsonRpcProvider').mockImplementation(
-      () =>
-        ({
-          getNetwork: jest.fn().mockResolvedValue({ chainId: 11_155_111 }),
-          getBalance: jest.fn().mockResolvedValue(ethers.utils.parseEther('1')),
-          getTransactionCount: jest.fn().mockResolvedValue(0),
-          getCode: jest.fn(async (addr: string) =>
-            verifierDeployed && addr.toLowerCase() === verifier.toLowerCase()
-              ? '0x7665726966696572'
-              : '0x',
-          ),
-          getFeeData: jest.fn().mockResolvedValue({
-            lastBaseFeePerGas: ethers.BigNumber.from('2000000'),
-            maxFeePerGas: ethers.BigNumber.from('1504000000'),
-            maxPriorityFeePerGas: ethers.BigNumber.from('1500000000'),
-          }),
-          send: jest.fn(async (method: string) => {
-            if (method === 'eth_maxPriorityFeePerGas') {
-              return '0x2';
-            }
-            return '0x0';
-          }),
-          estimateGas: mockEstimateGas,
-          call: jest.fn().mockResolvedValue('0x'),
-          resolveName: jest.fn(async (n: string) => n),
-        }) as never,
-    );
-
-    jest.spyOn(ethers, 'Wallet').mockImplementation((() => ({
-      address: relayerWallet.address,
-      getBalance: jest.fn().mockResolvedValue(ethers.utils.parseEther('0.045')),
-      sendTransaction: jest.fn(async (txReq: IMockOverrides) => {
-        sentVerifierTxs.push(txReq);
-        verifierDeployed = true;
-        return {
-          wait: jest.fn().mockResolvedValue({
-            status: 1,
-            contractAddress: verifier,
-          }),
-        };
-      }),
-    })) as never);
-
-    let cfIndex = 0;
-    jest.spyOn(ethers, 'ContractFactory').mockImplementation(() => {
-      cfIndex += 1;
-      const isUsdc = cfIndex === 1;
-      return {
-        getDeployTransaction: jest.fn(() => ({
-          data: isUsdc ? '0xmock-usdc-deploy' : '0xlean-account-deploy',
-        })),
-        deploy: jest.fn(async (...args: unknown[]) => {
-          const overrides = args[args.length - 1] as IMockOverrides;
-          if (isUsdc) {
-            deployedMockUsdcOverrides.push(overrides);
-            return {
-              address: token,
-              deployed: jest.fn().mockResolvedValue(undefined),
-            };
+      const realKeccak256 = ethers.utils.keccak256;
+      jest
+        .spyOn(ethers.utils, 'keccak256')
+        .mockImplementation((data: ethers.utils.BytesLike) => {
+          if (data === '0x7665726966696572') {
+            return PQ_DEMO_LEANSPHINCS_RUNTIME_CODEHASH;
           }
-          deployedLeanAccountOverrides.push(overrides);
+          return realKeccak256(data);
+        });
+
+      let verifierDeployed = false;
+      jest.spyOn(ethers.providers, 'JsonRpcProvider').mockImplementation(
+        () =>
+          ({
+            getNetwork: jest.fn().mockResolvedValue({ chainId: 11_155_111 }),
+            getBalance: jest
+              .fn()
+              .mockResolvedValue(ethers.utils.parseEther('1')),
+            getTransactionCount: jest.fn().mockResolvedValue(0),
+            getCode: jest.fn(async (addr: string) =>
+              verifierDeployed && addr.toLowerCase() === verifier.toLowerCase()
+                ? '0x7665726966696572'
+                : '0x',
+            ),
+            getFeeData: jest.fn().mockResolvedValue({
+              lastBaseFeePerGas: ethers.BigNumber.from('2000000'),
+              maxFeePerGas: ethers.BigNumber.from('1504000000'),
+              maxPriorityFeePerGas: ethers.BigNumber.from('1500000000'),
+            }),
+            send: jest.fn(async (method: string) => {
+              if (method === 'eth_maxPriorityFeePerGas') {
+                return '0x2';
+              }
+              return '0x0';
+            }),
+            estimateGas: mockEstimateGas,
+            call: jest.fn().mockResolvedValue('0x'),
+            resolveName: jest.fn(async (n: string) => n),
+          }) as never,
+      );
+
+      jest.spyOn(ethers, 'Wallet').mockImplementation((() => ({
+        address: relayerWallet.address,
+        getBalance: jest
+          .fn()
+          .mockResolvedValue(ethers.utils.parseEther('0.045')),
+        sendTransaction: jest.fn(async (txReq: IMockOverrides) => {
+          sentVerifierTxs.push(txReq);
+          verifierDeployed = true;
           return {
-            address: account,
-            deployed: jest.fn().mockResolvedValue(undefined),
+            wait: jest.fn().mockResolvedValue({
+              status: 1,
+              contractAddress: verifier,
+            }),
           };
         }),
-      } as never;
-    });
+      })) as never);
 
-    jest.spyOn(ethers, 'Contract').mockImplementation(
-      () =>
-        ({
-          balanceOf: jest.fn().mockResolvedValue(ethers.BigNumber.from('0')),
-          populateTransaction: {
-            mint: jest.fn(async () => ({
-              to: token,
-              data: '0x40c10f19',
-            })),
-          },
-          mint: jest.fn(
-            async (_to: string, _amt: unknown, overrides: IMockOverrides) => {
-              mintOverrides.push(overrides);
-              return { wait: jest.fn().mockResolvedValue({ status: 1 }) };
+      let cfIndex = 0;
+      jest.spyOn(ethers, 'ContractFactory').mockImplementation(() => {
+        cfIndex += 1;
+        const isUsdc = cfIndex === 1;
+        return {
+          getDeployTransaction: jest.fn(() => ({
+            data: isUsdc ? '0xmock-usdc-deploy' : '0xlean-account-deploy',
+          })),
+          deploy: jest.fn(async (...args: unknown[]) => {
+            const overrides = args[args.length - 1] as IMockOverrides;
+            if (isUsdc) {
+              deployedMockUsdcOverrides.push(overrides);
+              return {
+                address: token,
+                deployed: jest.fn().mockResolvedValue(undefined),
+              };
+            }
+            deployedLeanAccountOverrides.push(overrides);
+            return {
+              address: account,
+              deployed: jest.fn().mockResolvedValue(undefined),
+            };
+          }),
+        } as never;
+      });
+
+      jest.spyOn(ethers, 'Contract').mockImplementation(
+        () =>
+          ({
+            balanceOf: jest.fn().mockResolvedValue(ethers.BigNumber.from('0')),
+            populateTransaction: {
+              mint: jest.fn(async () => ({
+                to: token,
+                data: '0x40c10f19',
+              })),
             },
-          ),
-        }) as never,
-    );
+            mint: jest.fn(
+              async (_to: string, _amt: unknown, overrides: IMockOverrides) => {
+                mintOverrides.push(overrides);
+                return { wait: jest.fn().mockResolvedValue({ status: 1 }) };
+              },
+            ),
+          }) as never,
+      );
 
-    const { prepareDevnetEnvironment } = await import('./pqDevnetManager');
-    await prepareDevnetEnvironment({
-      chainId: 11_155_111,
-      rpcUrl: 'https://sepolia.dynamic-gas.test',
-      ownerAddress: OWNER,
-      deployAccount: true,
-      settings: {
-        deployerPrivateKey: relayerWallet.privateKey,
-      },
-    });
+      const { prepareDevnetEnvironment } = await import('./pqDevnetManager');
+      await prepareDevnetEnvironment({
+        chainId: 11_155_111,
+        rpcUrl: 'https://sepolia.dynamic-gas.test',
+        ownerAddress: OWNER,
+        deployAccount: true,
+        settings: {
+          deployerPrivateKey: relayerWallet.privateKey,
+        },
+      });
 
-    expect(sentVerifierTxs[0].gasLimit.toNumber()).toBe(16_600_000);
-    expect(sentVerifierTxs[0].maxPriorityFeePerGas?.toString()).toBe(
-      '50000000',
-    );
-    expect(deployedMockUsdcOverrides[0].gasLimit.toNumber()).toBe(3_490_124);
-    expect(deployedLeanAccountOverrides[0].gasLimit.toNumber()).toBe(7_827_464);
-    expect(mintOverrides[0].gasLimit.toNumber()).toBe(301_563);
+      expect(sentVerifierTxs[0].gasLimit.toNumber()).toBe(16_600_000);
+      expect(sentVerifierTxs[0].maxPriorityFeePerGas?.toString()).toBe(
+        '50000000',
+      );
+      expect(deployedMockUsdcOverrides[0].gasLimit.toNumber()).toBe(3_490_124);
+      expect(deployedLeanAccountOverrides[0].gasLimit.toNumber()).toBe(
+        7_827_464,
+      );
+      expect(mintOverrides[0].gasLimit.toNumber()).toBe(301_563);
+    } finally {
+      pqDemoSharedConfig.PQ_DEMO_PRESET_DEPLOYMENTS[11_155_111] =
+        savedSepoliaPreset;
+    }
   });
 
   test('serializes, parses, and validates QA preset payloads', () => {
+    const { parsePqDemoQaPreset, serializePqDemoQaPreset } = pqDemoSharedConfig;
     const relayerKey = ethers.Wallet.createRandom().privateKey;
     const verifier = ethers.utils.getAddress(`0x${'11'.repeat(20)}`);
     const token = ethers.utils.getAddress(`0x${'22'.repeat(20)}`);
@@ -1208,5 +1220,20 @@ describe('pqDevnetManager', () => {
         JSON.stringify({ chainId: 11_155_111, tokenAddress: '0x123' }),
       ),
     ).toThrow('Invalid QA preset tokenAddress');
+  });
+
+  test('resolves built-in Sepolia verifier and MockUSDC presets without manual step 2 deployment', async () => {
+    const { resolvePQDemoConfig } = await import('./pqDevnetManager');
+    const resolved = resolvePQDemoConfig(undefined, { chainId: 11_155_111 });
+    expect(resolved.chainId).toBe(11_155_111);
+    expect(resolved.rpcUrl).toBe('https://ethereum-sepolia-rpc.publicnode.com');
+    expect(resolved.verifierOverride).toBe(
+      '0x148E83a2bEcB93e9ef288e7336b990593a9B722a',
+    );
+    expect(resolved.tokenOverride).toBe(
+      '0x03861b4891577B184fd1595ABa05f5Ba92fd6FFb',
+    );
+    expect(resolved.accountOverride).toBe('');
+    expect(resolved.deployerPrivateKey).toBe('');
   });
 });

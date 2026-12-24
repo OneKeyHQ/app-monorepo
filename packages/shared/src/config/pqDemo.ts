@@ -102,7 +102,13 @@ export type IPQDemoSettingsAtom = {
 export const PQ_DEMO_PRESET_DEPLOYMENTS: Record<
   number,
   Partial<IPQDemoChainDeployment>
-> = {};
+> = {
+  11_155_111: {
+    rpcUrl: 'https://ethereum-sepolia-rpc.publicnode.com',
+    verifierAddress: '0x148E83a2bEcB93e9ef288e7336b990593a9B722a',
+    tokenAddress: '0x03861b4891577B184fd1595ABa05f5Ba92fd6FFb',
+  },
+};
 
 export function getPqDemoPresetDeployment(
   chainId: number,
