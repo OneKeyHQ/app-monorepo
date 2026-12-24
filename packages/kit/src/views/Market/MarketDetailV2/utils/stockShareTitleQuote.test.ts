@@ -546,6 +546,66 @@ describe('resolveStockShareTitleQuote', () => {
       },
     );
 
+    it('drops a daily close that regular trading has since overtaken', () => {
+      // The daily feed still ends on Friday, hours after Monday's close, and
+      // the schedule no longer lists that close.
+      const quote = resolveStockShareTitleQuote({
+        isHalted: false,
+        dailyPoints: [
+          point('2026-12-17T21:00:00Z', 99),
+          point('2026-12-18T21:00:00Z', 100),
+        ],
+        stockDetail: quoteAt('105', seconds('2026-12-22T02:30:00Z')),
+        currentSession: 'overnight',
+        nowSeconds: seconds('2026-12-22T02:40:00Z'),
+        tradePoints: [
+          point('2026-12-21T20:59:00Z', 110, 'regular'),
+          point('2026-12-22T02:35:00Z', 105.5, 'overnight'),
+        ],
+      });
+      expect(quote).toMatchObject({
+        main: { price: '105', time: undefined },
+        isCloseConfirmed: false,
+      });
+      expect(quote?.latest).toMatchObject({ price: '105.5' });
+      expect(quote?.latest?.priceChangePercent).toBeUndefined();
+    });
+
+    it('does not take a midday quote for the close of a full day', () => {
+      // 13:00 in New York is the bell on a short day only: here the day's
+      // feed went on trading regular hours after it.
+      const quote = resolveStockShareTitleQuote({
+        isHalted: false,
+        dailyPoints: undefined,
+        isDailyFailed: true,
+        stockDetail: quoteAt('140', seconds('2026-12-21T18:00:00Z')),
+        currentSession: 'overnight',
+        nowSeconds: seconds('2026-12-22T02:40:00Z'),
+        tradePoints: [point('2026-12-21T20:59:00Z', 141.4, 'regular')],
+      });
+      expect(quote).toMatchObject({
+        main: { price: '140', time: undefined },
+        isCloseConfirmed: false,
+      });
+      expect(quote?.latest).toBeUndefined();
+    });
+
+    it('takes a 13:00 quote for the close when no regular trade follows it', () => {
+      const quote = resolveStockShareTitleQuote({
+        isHalted: false,
+        dailyPoints: undefined,
+        isDailyFailed: true,
+        stockDetail: quoteAt('140', seconds('2026-11-27T18:00:00Z')),
+        currentSession: 'overnight',
+        nowSeconds: seconds('2026-11-28T02:40:00Z'),
+        tradePoints: [point('2026-11-27T17:59:00Z', 139.9, 'regular')],
+      });
+      expect(quote).toMatchObject({
+        main: { price: '140', time: seconds('2026-11-27T18:00:00Z') },
+        isCloseConfirmed: true,
+      });
+    });
+
     it('keeps the last daily close on a holiday', () => {
       // Monday 2027-01-18 is a holiday; overnight opens that evening.
       const quote = resolveStockShareTitleQuote({

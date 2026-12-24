@@ -97,6 +97,8 @@ function StockLatestTradeSession({
         inlineSize={inlineSize}
         showLastUpdate={false}
         timeText={timeText}
+        // The price is from this session, whatever a status polled apart says.
+        marketSession={latest.isCurrent ? latest.session : undefined}
       />
     );
   }

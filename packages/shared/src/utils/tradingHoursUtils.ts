@@ -212,12 +212,19 @@ export function resolveUSMarketStatusVariant({
   isPaused,
   status,
   marketTradingHours,
+  session,
 }: {
   isUSListing?: boolean;
   isOpen?: boolean;
   isPaused?: boolean;
   status?: IFetchUSMarketStatusResult;
   marketTradingHours?: IUSMarketTradingHours;
+  /**
+   * The session a caller already resolved for the price beside the chip. It
+   * stands in for the live status, which is polled apart and can name another
+   * session or be missing.
+   */
+  session?: `${EUSMarketSessionKey}`;
 }): EUSMarketStatusVariant | undefined {
   if (isUSListing === false) return undefined;
   if (isPaused || marketTradingHours?.activeRow === 'halts') {
@@ -230,7 +237,9 @@ export function resolveUSMarketStatusVariant({
     : EUSMarketStatusVariant.Open247;
   let key: IUSTradingHoursRow | undefined = marketTradingHours?.activeRow;
   // A live status remains useful while configuration is loading or expired.
-  if (!key && status && !status.unavailable) {
+  if (!key && session) {
+    key = session as EUSMarketSessionKey;
+  } else if (!key && status && !status.unavailable) {
     key =
       !status.open || status.session === 'CLOSED'
         ? 'closed'

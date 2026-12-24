@@ -36,6 +36,7 @@ import {
   resolveStockTokenStatusVariant,
   resolveUSMarketStatusVariant,
 } from '@onekeyhq/shared/src/utils/tradingHoursUtils';
+import type { EUSMarketSessionKey } from '@onekeyhq/shared/src/utils/tradingHoursUtils';
 import type {
   IMarketStockInfo,
   IMarketStockTokenVariant,
@@ -410,8 +411,11 @@ const StockIsOpenBadge = memo(
     timeText,
     availableWidth: containerWidth,
     tokenStatus,
+    marketSession,
   }: {
     stock: IMarketStockInfo;
+    /** The session of the price beside the chip, when the caller knows it. */
+    marketSession?: `${EUSMarketSessionKey}`;
     /** Replaces the underlying market's status with the token's own. */
     tokenStatus?: IResolvedStockTokenStatus;
     disableTooltip?: boolean;
@@ -445,6 +449,7 @@ const StockIsOpenBadge = memo(
               isPaused,
               status: marketStatus,
               marketTradingHours,
+              session: marketSession,
             }),
       [
         isUSListing,
@@ -453,6 +458,7 @@ const StockIsOpenBadge = memo(
         marketStatus,
         tokenStatus,
         marketTradingHours,
+        marketSession,
       ],
     );
     const variant = tokenStatus ? tokenStatus.variant : marketVariant;
@@ -709,8 +715,11 @@ const StockMarketStatusBadge = memo(
     timeText,
     label,
     tokenTrading,
+    marketSession,
   }: {
     stock?: IMarketStockInfo;
+    /** Keeps the chip on the session of the price it sits beside. */
+    marketSession?: `${EUSMarketSessionKey}`;
     variant?: 'badge' | 'inline';
     inlineSize?: 'md' | 'sm';
     showLastUpdate?: boolean;
@@ -758,6 +767,7 @@ const StockMarketStatusBadge = memo(
         inlineSize={inlineSize}
         showLastUpdate={showLastUpdate}
         timeText={timeText}
+        marketSession={marketSession}
         availableWidth={variant === 'inline' ? availableWidth : undefined}
       />
     );

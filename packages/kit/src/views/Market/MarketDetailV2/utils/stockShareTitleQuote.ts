@@ -132,20 +132,29 @@ function isClosingBell(time: number, scheduledClose?: number): boolean {
 /**
  * Whether the daily feed still ends before the session that closed last. The
  * feed can take a while to add it, and the schedule may no longer list it, but
- * a quote from the bell or from post-market proves its day has closed too.
+ * a quote from the bell or from post-market proves its day has closed too. So
+ * does a regular trade made after that close, at any hour since.
  */
 function isDailyCloseStale({
   closeTime,
+  lastRegularTradeTime,
   quoteTime,
   scheduledClose,
 }: {
   closeTime: number;
+  lastRegularTradeTime?: number;
   quoteTime?: number;
   scheduledClose?: number;
 }): boolean {
   if (
     scheduledClose !== undefined &&
     closeTime < scheduledClose - CLOSE_TIME_SLACK_SECONDS
+  ) {
+    return true;
+  }
+  if (
+    lastRegularTradeTime !== undefined &&
+    lastRegularTradeTime > closeTime + CLOSE_TIME_SLACK_SECONDS
   ) {
     return true;
   }
@@ -255,14 +264,14 @@ function measureFrom(
 
 function lastValidPoint(
   points: IMarketStockPublicChartPoint[] | undefined,
-  isWanted: (time: number) => boolean,
+  isWanted: (time: number, point: IMarketStockPublicChartPoint) => boolean,
   skip = 0,
 ) {
   const valid = (points ?? [])
     .map((point) => ({ point, time: Number(point.t) }))
     .filter(
       ({ point, time }) =>
-        Number.isFinite(time) && isPositive(point.c) && isWanted(time),
+        Number.isFinite(time) && isPositive(point.c) && isWanted(time, point),
     )
     .toSorted((a, b) => a.time - b.time);
   return valid.at(-1 - skip);
@@ -335,6 +344,12 @@ export function resolveStockShareTitleQuote({
   const isPastClose = (time: number) => time <= nowSeconds;
   const newestClose = lastValidPoint(dailyPoints, isPastClose);
   const scheduledClose = getScheduledClose(sessionWindows, nowSeconds);
+  // The start of the newest regular bucket. A close or a quote from before it
+  // was overtaken by regular trading, so neither is the last close.
+  const lastRegularTradeTime = lastValidPoint(
+    tradePoints,
+    (time, point) => time <= nowSeconds && point.session === 'regular',
+  )?.time;
   const isPreMarket = currentSession === 'preMarket';
   // Traded in this pre-market, after the feed's newest close. An older quote
   // says nothing about the last close: its previous close is from the day
@@ -354,6 +369,7 @@ export function resolveStockShareTitleQuote({
     newestClose &&
     !isDailyCloseStale({
       closeTime: newestClose.time,
+      lastRegularTradeTime,
       quoteTime: quote.time,
       scheduledClose,
     }) &&
@@ -376,11 +392,13 @@ export function resolveStockShareTitleQuote({
     quoteTime: quote.time,
     scheduledClose,
   });
-  // A delayed quote can still carry a price from before the bell.
+  // A delayed quote can still carry a price from before the bell: older than
+  // the close, or than regular trading the day's feed still holds.
   const isQuoteOutdated =
-    lastClose !== undefined &&
     quote.time !== undefined &&
-    quote.time < lastClose.time;
+    ((lastClose !== undefined && quote.time < lastClose.time) ||
+      (lastRegularTradeTime !== undefined &&
+        quote.time + CLOSE_TIME_SLACK_SECONDS < lastRegularTradeTime));
 
   const isQuoteTheClose = !isQuoteLive && !isQuoteOutdated;
   // Only a pre-market quote is sure to report the last close as its previous
