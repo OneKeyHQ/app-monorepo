@@ -3046,6 +3046,8 @@ export interface IBorrowReserveItem {
     }[];
   };
   borrowed: {
+    /** Set locally when parsing discarded an unusable debt row. */
+    hasDroppedAssets?: true;
     borrowedBalance: {
       title: IEarnText;
     };

@@ -25,6 +25,7 @@ import type { IImperativeOverlayMountHandle } from '@onekeyhq/components/src/sha
 import {
   AMOUNT_KEYPAD_BOTTOM_ROOM,
   AMOUNT_KEYPAD_MIN_ROW_HEIGHT,
+  AMOUNT_KEYPAD_RAISED_EDGE,
   AMOUNT_KEYPAD_SLOT_ROOM,
   AmountKeypad,
   AmountKeypadPanel,
@@ -90,6 +91,7 @@ type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
   maxDecimals?: number;
   tokenSymbol?: string;
   rowHeight: number;
+  coversAction: boolean;
   slotAction: ReactNode;
   pane?: { x: number; width: number };
   slotPane?: ISwapFormPane;
@@ -107,6 +109,7 @@ function SwapAmountKeypadPanel({
   onSelectStage,
   tokenSymbol,
   rowHeight,
+  coversAction,
   slotAction,
   pane,
   slotPane,
@@ -174,12 +177,17 @@ function SwapAmountKeypadPanel({
           ]}
         >
           <KeypadGestureRoot>
-            <YStack bg="$bgApp" pb={WINDOW_BOTTOM_INSET}>
+            <YStack
+              bg="$bgApp"
+              {...AMOUNT_KEYPAD_RAISED_EDGE}
+              pb={WINDOW_BOTTOM_INSET}
+            >
               {/* The quick amounts stay while the page's button is in view
                   above the keys, and give way to a copy of it where the keys
-                  would cover it */}
+                  would cover it. There the slot is as tall as that button from
+                  the start, or the keypad's edge would jump as it comes in */}
               <AmountKeypadPanel
-                compact
+                compact={!coversAction}
                 showAction={Boolean(slotAction)}
                 action={
                   // Laid out like the page's own row, to end where the form does
@@ -337,12 +345,14 @@ export function SwapAmountKeypad({
         onSelectStage={onSelectStage}
         tokenSymbol={tokenSymbol}
         rowHeight={rowHeight}
+        coversAction={coversAction}
         slotAction={slotAction}
         pane={paneWidth ? { x: paneWindowX, width: paneWidth } : undefined}
         slotPane={slotPane}
       />,
     );
   }, [
+    coversAction,
     disabled,
     editor,
     maxDecimals,

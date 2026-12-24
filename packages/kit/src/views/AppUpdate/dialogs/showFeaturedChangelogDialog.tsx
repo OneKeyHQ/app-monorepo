@@ -56,6 +56,7 @@ import { isForceUpdateStrategy } from '../../../components/AppUpdate/updateStrat
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { handleDeepLinkUrl } from '../../../routes/config/deeplink';
+import { opensSupportInPanel } from '../../Intercom/client';
 import { FeaturedCarousel } from '../components/FeaturedCarousel';
 import { FeaturedFooter } from '../components/FeaturedFooter';
 import {
@@ -339,7 +340,13 @@ function FeaturedChangelogContent({
   });
 
   const handleContactSupportPress = useCallback(async () => {
-    // Global dialogs cover the RN support route on every platform. Transfer
+    // The support panel is beside this dialog, which keeps the update lock and
+    // the whitelist polling.
+    if (opensSupportInPanel()) {
+      await handleContactSupport();
+      return;
+    }
+    // Global dialogs cover the RN support route. Transfer
     // the update lock and whitelist polling before opening support above it.
     markPendingContactSupportHandoff();
     const release = acquireDeferredGuideBlocker();
@@ -543,7 +550,12 @@ export function showFeaturedChangelogDialog(
         store={dialogStore}
         showFooter={false}
         showHeader={false}
-        floatingPanelProps={{ width: 480, overflow: 'hidden' }}
+        floatingPanelProps={{
+          width: 480,
+          overflow: 'hidden',
+          // The support panel moves this card (see supportPanelLayout).
+          className: 'onekey-update-dialog',
+        }}
         renderContent={
           <FeaturedChangelogPreviewContext.Provider value={previewData}>
             <FeaturedChangelogContent

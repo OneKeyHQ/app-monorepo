@@ -1,5 +1,8 @@
 /* cspell:words podspec */
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
 
 const {
@@ -244,6 +247,106 @@ test('CI uses only the PR base and never queries gh, even with no base', () => {
   );
   assert.equal(getTargetBranch(ci, noGh), '');
   assert.equal(getTargetBranch({ CI: 'true', GITHUB_BASE_REF: '' }, noGh), '');
+});
+
+test('CI resolves target branch from merge_group.base_ref payload and fails closed on errors', (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onekeyfe-patches-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const noGh = () => assert.fail('Unexpected gh call');
+
+  const writePayload = (name, content) => {
+    const filePath = path.join(tmpDir, name);
+    fs.writeFileSync(filePath, content, 'utf8');
+    return filePath;
+  };
+
+  const releaseEvent = writePayload(
+    'release.json',
+    JSON.stringify({ merge_group: { base_ref: 'refs/heads/release/v6.9.0' } }),
+  );
+  const xEvent = writePayload(
+    'x.json',
+    JSON.stringify({ merge_group: { base_ref: 'refs/heads/x' } }),
+  );
+  const tagEvent = writePayload(
+    'tag.json',
+    JSON.stringify({ merge_group: { base_ref: 'refs/tags/release/v6.9.0' } }),
+  );
+  const invalidEvent = writePayload('invalid.json', '{not json');
+
+  assert.equal(
+    getTargetBranch(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'merge_group',
+        GITHUB_EVENT_PATH: releaseEvent,
+      },
+      noGh,
+    ),
+    'release/v6.9.0',
+  );
+  assert.equal(
+    getTargetBranch(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'merge_group',
+        GITHUB_EVENT_PATH: xEvent,
+      },
+      noGh,
+    ),
+    'x',
+  );
+  assert.equal(
+    findViolations(
+      {
+        'react-native-pager-view+3.0.140.patch': createPatch(
+          'node_modules/react-native-pager-view/index.js',
+        ),
+      },
+      getTargetBranch(
+        {
+          GITHUB_ACTIONS: 'true',
+          GITHUB_EVENT_NAME: 'merge_group',
+          GITHUB_EVENT_PATH: tagEvent,
+        },
+        noGh,
+      ),
+    ).length,
+    1,
+  );
+  assert.equal(
+    getTargetBranch(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'merge_group',
+        GITHUB_EVENT_PATH: invalidEvent,
+      },
+      noGh,
+    ),
+    '',
+  );
+  assert.equal(
+    getTargetBranch(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'merge_group',
+        GITHUB_EVENT_PATH: path.join(tmpDir, 'missing.json'),
+      },
+      noGh,
+    ),
+    '',
+  );
+  assert.equal(
+    getTargetBranch(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'schedule',
+        GITHUB_EVENT_PATH: releaseEvent,
+      },
+      noGh,
+    ),
+    '',
+  );
 });
 
 test('local checks use the open PR base returned by gh', () => {

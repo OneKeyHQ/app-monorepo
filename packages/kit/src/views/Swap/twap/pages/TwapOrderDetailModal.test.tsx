@@ -27,6 +27,7 @@ import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
 
 import TwapOrderDetailModal from './TwapOrderDetailModal';
 
+const mockUserRejection = new Error('Rejected by user');
 const mockOrder: ISwapTwapLocalOrder = {
   id: 'order-1',
   networkId: 'evm--1',
@@ -56,6 +57,7 @@ let mockAddress = mockOrder.userAddress;
 let mockAccountNetwork = mockOrder.networkId;
 let mockSelectedAccountId = 'account';
 let mockOffline = false;
+let mockSmallScreen = false;
 let mockSnapshot: ISwapTwapLocalOrder;
 let mockInitialOrder: ISwapTwapLocalOrder;
 let mockInitialFunding: ISwapTwapOrderFunding | undefined;
@@ -98,6 +100,7 @@ jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
+    useMedia: () => ({ sm: mockSmallScreen }),
     Page: Object.assign(Box, {
       Body: Box,
       Footer: ({
@@ -166,6 +169,7 @@ jest.mock('@onekeyhq/components', () => {
     Toast: { success: jest.fn(), error: jest.fn() },
     Image: Object.assign(() => null, { Fallback: Box }),
     Skeleton: () => null,
+    LottieView: () => null,
     Icon: () => null,
     IconButton: ({
       'aria-label': label,
@@ -276,10 +280,21 @@ jest.mock('react-intl', () => ({
         time?: string;
         current?: number;
         count?: number;
+        sold?: string;
+        total?: string;
       },
     ) => {
+      if (id === ETranslations.swap_twap_parts_left__desc) {
+        return `${values?.count} parts left`;
+      }
       if (id === ETranslations.swap_twap_parts_left_stay__desc) {
         return `${values?.count} unsold parts`;
+      }
+      if (id === ETranslations.swap_twap_history_sold_none__desc) {
+        return `Sold ${values?.sold} of ${values?.total}`;
+      }
+      if (id === ETranslations.swap_twap_planned_sell__desc) {
+        return `Planned sale: ${values?.amount}`;
       }
       if (id === ETranslations.swap_twap_insufficient_balance__desc) {
         return `${values?.plannedAmount} planned, ${values?.amount} short`;
@@ -357,8 +372,6 @@ jest.mock('../../components/SwapStockIncomingFunds', () => ({
   ),
 }));
 jest.mock('../../utils/swapHistoryTradeAgain', () => ({}));
-jest.mock('../../components/PreSwapInfoItem', () => () => null);
-jest.mock('../../components/PreSwapStep', () => () => null);
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
   isHwAccount: () => false,
 }));
@@ -369,7 +382,7 @@ jest.mock('../utils/twapDirectSendTx', () => ({
       mockSnapshot = { ...mockSnapshot, cancelTxId: signed.txid };
     return signed;
   },
-  isTwapUserCancelledError: () => false,
+  isTwapUserCancelledError: (error: unknown) => error === mockUserRejection,
   getSafeTwapErrorToastTitle: () => 'Failed',
 }));
 jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
@@ -446,6 +459,7 @@ describe('TWAP order details', () => {
     mockAccountNetwork = mockOrder.networkId;
     mockSelectedAccountId = 'account';
     mockOffline = false;
+    mockSmallScreen = false;
     mockOtherOrders = [];
     mockNetworks = [];
     mockIncomingFunds = undefined;
@@ -461,6 +475,26 @@ describe('TWAP order details', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     jest.useRealTimers();
+  });
+
+  it('keeps querying the opened order owner when the remote row disappears', async () => {
+    mockAddress = `4${'a'.repeat(94)}`;
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockResolvedValue([]);
+    const refresh = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockResolvedValue([]);
+    render(<TwapOrderDetailModal />);
+    await act(async () => {});
+    await poll();
+    // A failed create is removed by the service. Do not synthesize an open order.
+    expect(screen.queryByText(ETranslations.swap_twap_parts__title)).toBeNull();
+    expect(screen.getByTestId('swap-twap-detail-retry-btn')).toBeTruthy();
+    expect(refresh.mock.calls).toEqual([
+      [{ userAddress: mockOrder.userAddress }],
+      [{ userAddress: mockOrder.userAddress }],
+    ]);
   });
 
   async function openCancel() {
@@ -487,6 +521,11 @@ describe('TWAP order details', () => {
     chainId: 1,
     hash: `0x${'b'.repeat(64)}`,
     txHash: `0x${'a'.repeat(64)}`,
+  };
+  const orderUid = `0x${'ab'.repeat(56)}`;
+  const childLink = {
+    orderUid,
+    orderSupportUrl: `https://explorer.cow.fi/orders/${orderUid}`,
   };
   const explorerButton = () =>
     screen.getByRole('button', {
@@ -521,6 +560,7 @@ describe('TWAP order details', () => {
           parts: [
             {
               ...state.parts[0],
+              ...childLink,
               status: ESwapTwapPartStatus.FILLED,
               executedSellAmount: state.partSellAmount,
               executedBuyAmount: '3020014',
@@ -540,11 +580,23 @@ describe('TWAP order details', () => {
       expect(network.nextElementSibling).toBe(explorerButton());
       expect(explorerButton().dataset.hotKey).toBe('true');
       const received = screen.getByText('+3.02');
-      const sold = screen.getByText('-0.002');
+      const sold = screen.getByText(
+        isOpen ? 'Sold 0.002 of 0.004 WETH' : '-0.002',
+      );
       expect(received.nextElementSibling?.textContent).toBe('USDC');
-      expect(sold.nextElementSibling?.textContent).toBe('WETH');
+      if (!isOpen) {
+        expect(sold.nextElementSibling?.textContent).toBe('WETH');
+      }
       expect(received.parentElement?.nextElementSibling).toBe(
-        sold.parentElement,
+        isOpen ? sold : sold.parentElement,
+      );
+      const count = screen.getByText(
+        isOpen ? /^Part \d+$/ : ETranslations.swap_twap_parts_filled__desc,
+      );
+      expect(count.nextElementSibling?.textContent).toBe(
+        isOpen
+          ? ETranslations.Limit_order_status_open
+          : ETranslations.Limit_order_history_status_partially_filled,
       );
       const progress = screen.getByRole('progressbar');
       expect(sold.compareDocumentPosition(progress)).toBe(
@@ -556,12 +608,18 @@ describe('TWAP order details', () => {
       expect(
         screen.queryByText(ETranslations.swap_twap_received__title),
       ).toBeNull();
-      const stats = progress.nextElementSibling;
+      if (isOpen) {
+        expect(progress.nextElementSibling).toBe(screen.getByText('50%'));
+      } else {
+        expect(screen.queryByText('50%')).toBeNull();
+      }
+      const stats = (isOpen ? progress.parentElement : progress)
+        ?.nextElementSibling;
       expect(stats?.textContent).toContain(
-        `${ETranslations.swap_twap_avg_price__title}1 WETH = 1,510.007 USDC`,
+        `${ETranslations.swap_twap_avg_price__title}1 WETH = 1,510.0070 USDC`,
       );
       expect(stats?.textContent).toContain(
-        `${ETranslations.swap_twap_price_protection__title}1 WETH ≥ 1,500 USDC`,
+        `${ETranslations.swap_twap_price_protection__title}1 WETH ≥ 1,500.0000 USDC`,
       );
       const surplus = screen.getByText(ETranslations.swap_twap_surplus__title);
       expect(stats?.contains(surplus)).toBe(true);
@@ -579,8 +637,12 @@ describe('TWAP order details', () => {
       ).toBeTruthy();
       fireEvent.click(info);
       expect(stats?.contains(screen.getByText('+0.66%'))).toBe(true);
-      expect(stats?.textContent).toContain(
-        `${ETranslations.tx_confirm_order_valid_until__title}${formatDate(new Date(state.endTime * 1000))}`,
+      const expiry = screen.getByText(
+        ETranslations.tx_confirm_order_valid_until__title,
+      );
+      expect(stats?.contains(expiry)).toBe(true);
+      expect(expiry.nextElementSibling?.textContent).toBe(
+        formatDate(new Date(state.endTime * 1000), { hideSeconds: true }),
       );
       expect(stats?.textContent).not.toContain(
         formatDate(new Date(order.createdAt)),
@@ -600,9 +662,7 @@ describe('TWAP order details', () => {
       ).toBeNull();
       if (isOpen) {
         expect(screen.queryByText(ETranslations.global_support)).toBeNull();
-        expect(
-          screen.queryByText('0.002 / 0.004', { exact: false }),
-        ).toBeNull();
+        expect(screen.queryByText('-0.002')).toBeNull();
         expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
       } else {
         expect(screen.getByText(ETranslations.global_support)).toBeTruthy();
@@ -610,10 +670,10 @@ describe('TWAP order details', () => {
           screen.getByText(ETranslations.Limit_order_status_cancelled),
         ).toBeTruthy();
       }
-      fireEvent.click(screen.getByText('1 WETH = 1,510.007 USDC'));
+      fireEvent.click(screen.getByText('1 WETH = 1,510.0070 USDC'));
       expect(stats?.contains(screen.getByText('+0.66%'))).toBe(true);
       fireEvent.click(screen.getByText('1 USDC = 0.0006622 WETH'));
-      expect(screen.getByText('1 WETH = 1,510.007 USDC')).toBeTruthy();
+      expect(screen.getByText('1 WETH = 1,510.0070 USDC')).toBeTruthy();
 
       expect(openUrlExternal).not.toHaveBeenCalled();
       fireEvent.click(explorerButton());
@@ -642,14 +702,11 @@ describe('TWAP order details', () => {
     });
   }
 
-  it('uses the specific child link, preserves fills and does not offer a second cancellation', async () => {
+  it('hides child links without a TWAP link, preserves fills and prevents a second cancellation', async () => {
     const state = confirmedSchedule(mockOrder);
-    const orderUid = `0x${'ab'.repeat(56)}`;
-    const orderSupportUrl = `https://explorer.cow.fi/orders/${orderUid}`;
     state.parts[0] = {
       ...state.parts[0],
-      orderUid,
-      orderSupportUrl,
+      ...childLink,
       status: ESwapTwapPartStatus.FILLED,
     };
     mockSnapshot = {
@@ -665,11 +722,16 @@ describe('TWAP order details', () => {
     expect(
       screen.getAllByText(ETranslations.swap_history_status_cancelling),
     ).toHaveLength(6);
+    expect(screen.queryByText(/^(Sold |Planned sale: )/)).toBeNull();
+    expect(screen.queryByText(/^\d+%$/)).toBeNull();
     expect(
       screen.getByText(ETranslations.Limit_order_status_filled),
     ).toBeTruthy();
-    fireEvent.click(explorerButton());
-    expect(openUrlExternal).toHaveBeenCalledWith(orderSupportUrl);
+    expect(
+      screen.queryByRole('button', {
+        name: ETranslations.global_view_in_blockchain_explorer,
+      }),
+    ).toBeNull();
   });
 
   it('keeps the explorer link hidden without querying CoW until the order service supplies a TWAP link', async () => {
@@ -748,15 +810,17 @@ describe('TWAP order details', () => {
         ETranslations.limit_toast_order_cancelled,
       );
       const walletNotice = screen.queryByText('6 unsold parts');
+      const count = screen.getByText(
+        ETranslations.swap_twap_parts_filled__desc,
+      );
+      expect(count.nextElementSibling?.textContent).toBe(
+        status === ESwapTwapOrderStatus.EXPIRED
+          ? ETranslations.Limit_order_status_expired
+          : ETranslations.Limit_order_status_cancelled,
+      );
       if (status === ESwapTwapOrderStatus.EXPIRED) {
         expect(cancelledTitle).toBeNull();
         expect(walletNotice).toBeNull();
-        expect(
-          screen.getByText(ETranslations.Limit_order_status_expired),
-        ).toBeTruthy();
-        expect(
-          screen.getByText(ETranslations.swap_twap_parts_filled__desc),
-        ).toBeTruthy();
       } else {
         expect(cancelledTitle).toBeTruthy();
         expect(walletNotice).toBeTruthy();
@@ -773,6 +837,147 @@ describe('TWAP order details', () => {
     },
   );
 
+  it('shows the executed sell amount in the cancellation summary', async () => {
+    const order = {
+      ...mockOrder,
+      fromToken: { ...mockOrder.fromToken, symbol: 'USDC' },
+      toToken: { ...mockOrder.toToken, symbol: 'WETH', decimals: 18 },
+      fromTokenAmount: '5',
+      numberOfParts: 3,
+    };
+    const state = confirmedSchedule(order);
+    mockSnapshot = {
+      ...order,
+      lastState: {
+        ...state,
+        filledParts: 2,
+        executedSellAmount: '3333332',
+        executedBuyAmount: '2160000000000000',
+        parts: [],
+      },
+    };
+    mockInitialOrder = mockSnapshot;
+    await openCancel();
+    expect(
+      screen.getByText(
+        `${ETranslations.swap_twap_filled_parts__desc} · 3.3333 USDC`,
+      ),
+    ).toBeTruthy();
+  });
+
+  it.each([
+    {
+      name: 'filled parts arrived without sold amount',
+      filledParts: 2,
+      executedSellAmount: '0',
+      executedBuyAmount: '0',
+      firstPart: undefined,
+    },
+    {
+      name: 'received amount arrived before filled parts and sold amount',
+      filledParts: 0,
+      executedSellAmount: '0',
+      executedBuyAmount: '2160000000000000',
+      firstPart: undefined,
+    },
+    {
+      name: 'sold amount is invalid after a fill',
+      filledParts: 1,
+      executedSellAmount: '2e15',
+      executedBuyAmount: '2160000000000000',
+      firstPart: undefined,
+    },
+    {
+      name: 'a part is marked filled while aggregate fill fields are omitted',
+      filledParts: 0,
+      executedSellAmount: '0',
+      executedBuyAmount: '0',
+      firstPart: { status: ESwapTwapPartStatus.FILLED },
+    },
+    {
+      name: 'a part reports an executed amount while aggregate fill fields are omitted',
+      filledParts: 0,
+      executedSellAmount: '0',
+      executedBuyAmount: '0',
+      firstPart: {
+        status: ESwapTwapPartStatus.OPEN,
+        executedBuyAmount: '2160000000000000',
+      },
+    },
+  ])(
+    'keeps the unsold amount unknown in the cancellation preview when $name, then updates once the sell amount arrives',
+    async ({
+      filledParts,
+      executedSellAmount,
+      executedBuyAmount,
+      firstPart,
+    }) => {
+      const order = {
+        ...mockOrder,
+        fromToken: { ...mockOrder.fromToken, symbol: 'USDC' },
+        toToken: { ...mockOrder.toToken, symbol: 'WETH', decimals: 18 },
+        fromTokenAmount: '5',
+        numberOfParts: 3,
+      };
+      const state = confirmedSchedule(order);
+      mockSnapshot = {
+        ...order,
+        lastState: {
+          ...state,
+          filledParts,
+          executedSellAmount,
+          executedBuyAmount,
+          parts: firstPart
+            ? state.parts.map((part, index) =>
+                index === 0 ? { ...part, ...firstPart } : part,
+              )
+            : [],
+        },
+      };
+      mockInitialOrder = mockSnapshot;
+      await openCancel();
+      const notSoldTitle = screen.getByText(
+        ETranslations.swap_twap_not_sold_yet__title,
+      );
+      expect(notSoldTitle.nextElementSibling?.textContent).toBe('– USDC');
+      expect(
+        screen.getByText(ETranslations.swap_twap_filled_parts__desc),
+      ).toBeTruthy();
+
+      mockSnapshot = {
+        ...order,
+        lastState: {
+          ...state,
+          filledParts: 2,
+          executedSellAmount: '3333332',
+          executedBuyAmount: '2160000000000000',
+          parts: [],
+        },
+      };
+      await poll();
+      expect(notSoldTitle.nextElementSibling?.textContent).toBe('1.666668');
+      expect(
+        screen.getByText(
+          `${ETranslations.swap_twap_filled_parts__desc} · 3.3333 USDC`,
+        ),
+      ).toBeTruthy();
+    },
+  );
+
+  it('omits the single cancellation step from the preview but keeps the network fee', async () => {
+    await openCancel();
+    expect(
+      screen.getByText(ETranslations.swap_twap_filled_parts__desc),
+    ).toBeTruthy();
+    expect(screen.getByText('~$0.45')).toBeTruthy();
+    expect(screen.getByText('6 parts left')).toBeTruthy();
+    expect(screen.queryByText(/unsold parts/)).toBeNull();
+    expect(
+      screen.queryByText(ETranslations.limit_cancel_order_title),
+    ).toBeNull();
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
   it('sends only the cancellation and leaves the remaining allowance alone', async () => {
     const { cancel, confirm } = await openCancel();
     const submission = Promise.withResolvers<{ txid: string }>();
@@ -780,6 +985,9 @@ describe('TWAP order details', () => {
     await act(async () => {
       fireEvent.click(confirm);
     });
+    expect(
+      screen.getByText(ETranslations.swap_process_sign_and_sent_tx),
+    ).toBeTruthy();
     expect(cancel.getAttribute('aria-busy')).toBe('false');
     expect(mockPop).not.toHaveBeenCalled();
     await act(async () => {
@@ -839,7 +1047,7 @@ describe('TWAP order details', () => {
       },
     };
     await poll();
-    expect(screen.getByText('4 unsold parts')).toBeTruthy();
+    expect(screen.getByText('4 parts left')).toBeTruthy();
     expect(screen.getByTestId('swap-twap-cancel-done')).toBeTruthy();
     expect(screen.queryByText(/Cancellation request confirmed/)).toBeNull();
     expect(screen.queryByTestId('swap-twap-view-status')).toBeNull();
@@ -878,6 +1086,22 @@ describe('TWAP order details', () => {
     expect(screen.getByTestId('swap-twap-cancel-confirm-btn')).toBeTruthy();
   });
 
+  it('returns to the step-free preview when the user rejects signing', async () => {
+    const { confirm } = await openCancel();
+    mockSend.mockRejectedValueOnce(mockUserRejection);
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByText(ETranslations.limit_cancel_order_title),
+    ).toBeNull();
+    expect(screen.queryByText(ETranslations.global_retry)).toBeNull();
+    expect(screen.getByTestId('swap-twap-cancel-confirm-btn')).toBeTruthy();
+    expect(mockSnapshot.cancelTxId).toBeUndefined();
+    expect(mockClose).not.toHaveBeenCalled();
+  });
+
   it('keeps a failed cancellation open for another try', async () => {
     const event = jest.spyOn(
       defaultLogger.swap.swapTwap,
@@ -888,6 +1112,7 @@ describe('TWAP order details', () => {
     await act(async () => {
       fireEvent.click(confirm);
     });
+    expect(screen.getByText(ETranslations.global_retry)).toBeTruthy();
     expect(mockSnapshot.cancelTxId).toBeUndefined();
     expect(mockClose).not.toHaveBeenCalled();
     expect(mockPop).not.toHaveBeenCalled();
@@ -967,10 +1192,8 @@ describe('TWAP order details', () => {
     await act(async () => {
       render(<TwapOrderDetailModal />);
     });
-    const sold = screen.getByText('-0.5');
-    expect(sold.parentElement?.previousElementSibling?.textContent).toBe(
-      '–USDC',
-    );
+    const sold = screen.getByText('Sold 0.5 of 3 USDT');
+    expect(sold.previousElementSibling?.textContent).toBe('–USDC');
     const average = screen.getByText(ETranslations.swap_twap_avg_price__title);
     expect(average.nextElementSibling?.textContent).toBe('–');
     const surplus = screen.getByText(ETranslations.swap_twap_surplus__title);
@@ -995,6 +1218,31 @@ describe('TWAP order details', () => {
     expect(surplus.parentElement?.nextElementSibling?.textContent).toBe('–');
   });
 
+  it('shows the average and the protection cap to the same precision without rounding the cap down', async () => {
+    const order = {
+      ...mockOrder,
+      fromToken: { ...mockOrder.fromToken, symbol: 'USDC' },
+      toToken: { ...mockOrder.toToken, symbol: 'WETH', decimals: 18 },
+      fromTokenAmount: '3236.95854',
+      numberOfParts: 2,
+    };
+    mockSnapshot = {
+      ...order,
+      lastState: {
+        ...confirmedSchedule(order),
+        minPartLimit: '1000000000000000000',
+        executedSellAmount: '1543144342',
+        executedBuyAmount: '1000000000000000000',
+      },
+    };
+    mockInitialOrder = mockSnapshot;
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(screen.getByText('1 WETH = 1,543.1443 USDC')).toBeTruthy();
+    expect(screen.getByText('1 WETH ≤ 1,618.4793 USDC')).toBeTruthy();
+  });
+
   it('shows the upper bound without inventing a percent for a synced order', async () => {
     mockSnapshot = {
       ...mockOrder,
@@ -1009,7 +1257,10 @@ describe('TWAP order details', () => {
     await act(async () => {
       render(<TwapOrderDetailModal />);
     });
-    expect(screen.getByText('1 USDC ≤ 1.25 USDT')).toBeTruthy();
+    expect(screen.getByText('1 USDC ≤ 1.2500 USDT')).toBeTruthy();
+    fireEvent.click(screen.getByText('1 USDC = 1.0000 USDT'));
+    expect(screen.getByText('1 USDT = 1.0000 USDC')).toBeTruthy();
+    expect(screen.getByText('1 USDC ≤ 1.2500 USDT')).toBeTruthy();
     expect(screen.getByText('+20%')).toBeTruthy();
   });
 
@@ -1034,8 +1285,8 @@ describe('TWAP order details', () => {
     await act(async () => {
       render(<TwapOrderDetailModal />);
     });
-    expect(screen.getByText('1 PEPE ≥ 0.00001 USDC')).toBeTruthy();
-    expect(screen.getByText('1 PEPE = 0.000012 USDC')).toBeTruthy();
+    expect(screen.getByText('1 PEPE ≥ 0.00001000 USDC')).toBeTruthy();
+    expect(screen.getByText('1 PEPE = 0.00001200 USDC')).toBeTruthy();
     expect(screen.getByText('+16.6%')).toBeTruthy();
   });
 
@@ -1060,12 +1311,151 @@ describe('TWAP order details', () => {
         render(<TwapOrderDetailModal />);
       });
       expect(
-        screen.getByText('1 XYZ = 0.000000000000000000001 USDC'),
+        screen.getByText('1 XYZ = 0.000000000000000000001000 USDC'),
       ).toBeTruthy();
     },
   );
 
-  it('keeps fill badges on each part and shows only progress for the filled order', async () => {
+  it('switches from the compact plan to sold progress and then final amounts on refresh', async () => {
+    mockSmallScreen = true;
+    const order = { ...mockOrder, fromTokenAmount: '5000', numberOfParts: 2 };
+    const state = confirmedSchedule(order);
+    mockSnapshot = { ...order, lastState: state };
+    mockInitialOrder = mockSnapshot;
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(screen.getByText('Planned sale: 5K USDT')).toBeTruthy();
+    expect(screen.queryByText(/^\+/)).toBeNull();
+
+    const partial = {
+      ...state,
+      filledParts: 1,
+      executedSellAmount: state.partSellAmount,
+      executedBuyAmount: '2499000000',
+    };
+    mockSnapshot = {
+      ...order,
+      lastState: { ...partial, executedSellAmount: '0' },
+    };
+    await poll();
+    expect(screen.getByText('Sold – of 5K USDT')).toBeTruthy();
+    expect(screen.getByText('+2.5K')).toBeTruthy();
+
+    mockSnapshot = { ...order, lastState: partial };
+    await poll();
+    expect(screen.queryByText(/Planned sale/)).toBeNull();
+    expect(screen.getByText('Sold 2.5K of 5K USDT')).toBeTruthy();
+    expect(screen.getByText('+2.5K')).toBeTruthy();
+
+    mockSnapshot = {
+      ...order,
+      lastState: { ...partial, status: ESwapTwapOrderStatus.PARTIALLY_FILLED },
+    };
+    await poll();
+    expect(screen.queryByText(/^Sold /)).toBeNull();
+    expect(screen.getByText('-2,500')).toBeTruthy();
+    expect(screen.getByText('+2,499')).toBeTruthy();
+  });
+
+  it('keeps a completed summary through a detail failure and retries only that order', async () => {
+    const state = confirmedSchedule(mockOrder);
+    const cowTwapHash = `0x${'c'.repeat(64)}`;
+    const completed = {
+      ...state,
+      status: ESwapTwapOrderStatus.FILLED,
+      filledParts: state.numberOfParts,
+      parts: state.parts.map((part) => ({
+        ...part,
+        status: ESwapTwapPartStatus.FILLED,
+      })),
+    };
+    mockInitialOrder = {
+      ...mockOrder,
+      cowTwapHash,
+      lastState: { ...completed, parts: [] },
+    };
+    mockSnapshot = mockInitialOrder;
+    const refresh = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce([{ ...mockInitialOrder, lastState: completed }]);
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(
+      screen.getByText(ETranslations.swap_twap_parts_filled__desc),
+    ).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('swap-twap-detail-retry-btn'));
+    });
+    expect(
+      screen.getAllByText(ETranslations.Limit_order_status_filled),
+    ).toHaveLength(7);
+    await poll();
+    const params = {
+      userAddress: mockOrder.userAddress,
+      networkId: mockOrder.networkId,
+      cowTwapHash,
+    };
+    expect(refresh.mock.calls).toEqual([[params], [params]]);
+    expect(screen.queryByTestId('swap-twap-detail-retry-btn')).toBeNull();
+  });
+
+  it('recovers a failed cancellation from the list when detail is offline', async () => {
+    const active = {
+      ...mockOrder,
+      cowTwapHash: `0x${'e'.repeat(64)}`,
+      lastState: confirmedSchedule(mockOrder),
+    };
+    mockInitialOrder = { ...active, cancelTxId: '0xcancel' };
+    mockSnapshot = mockInitialOrder;
+    const refresh = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce([active]);
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(refresh).toHaveBeenLastCalledWith({
+      userAddress: active.userAddress,
+      networkId: active.networkId,
+    });
+    expect(screen.getByTestId('swap-twap-detail-retry-btn')).toBeTruthy();
+    expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
+    expect(mockAllowance).toHaveBeenCalledTimes(1);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('discovers the hash for a legacy row and loads its details in the same visit', async () => {
+    const state = confirmedSchedule(mockOrder);
+    const cowTwapHash = `0x${'d'.repeat(64)}`;
+    const indexed = {
+      ...mockOrder,
+      cowTwapHash,
+      lastState: { ...state, parts: [] },
+    };
+    const refresh = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockResolvedValueOnce([indexed])
+      .mockResolvedValueOnce([{ ...indexed, lastState: state }]);
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(refresh.mock.calls).toEqual([
+      [{ userAddress: mockOrder.userAddress }],
+      [
+        {
+          userAddress: mockOrder.userAddress,
+          networkId: mockOrder.networkId,
+          cowTwapHash,
+        },
+      ],
+    ]);
+    expect(screen.queryByTestId('swap-twap-detail-retry-btn')).toBeNull();
+  });
+
+  it('shows a filled badge beside the order count and on each filled part', async () => {
     const state = confirmedSchedule(mockOrder);
     mockSnapshot = {
       ...mockOrder,
@@ -1088,12 +1478,14 @@ describe('TWAP order details', () => {
       render(<TwapOrderDetailModal />);
     });
     expect(screen.getByRole('progressbar').getAttribute('value')).toBe('100');
-    expect(
-      screen.getByText(ETranslations.swap_twap_parts_filled__desc),
-    ).toBeTruthy();
+    expect(screen.getByText('-3').nextElementSibling?.textContent).toBe('USDT');
+    const count = screen.getByText(ETranslations.swap_twap_parts_filled__desc);
+    expect(count.nextElementSibling?.textContent).toBe(
+      ETranslations.Limit_order_status_filled,
+    );
     expect(
       screen.getAllByText(ETranslations.Limit_order_status_filled),
-    ).toHaveLength(state.numberOfParts);
+    ).toHaveLength(state.numberOfParts + 1);
   });
 
   it('shows tiny received amounts from actual fills, not the buy limit', async () => {
@@ -1703,6 +2095,22 @@ describe('TWAP order details', () => {
     ).toBeTruthy();
     expect(screen.getByRole('progressbar').getAttribute('value')).toBe('0');
     expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
+  });
+
+  it('does not prepare or sign a top-up if sibling reservations cannot be refreshed', async () => {
+    await openUnapproved();
+    const refresh = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockRejectedValueOnce(new Error('wallet offline'));
+    await act(async () => {
+      fireEvent.click(screen.getByText('global.approve'));
+    });
+    expect(refresh).toHaveBeenNthCalledWith(1, {
+      networkId: mockOrder.networkId,
+      userAddress: mockOrder.userAddress,
+    });
+    expect(mockPrepareApproval).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
   });
 
   it('approves the total it shows when another open order shares the allowance', async () => {

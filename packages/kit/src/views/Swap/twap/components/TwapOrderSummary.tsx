@@ -3,34 +3,46 @@ import type { ReactElement } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Badge, SizableText, XStack, YStack } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import { sanitizeSwapTwapLogoUri } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import type {
-  ISwapTwapLocalOrder,
-  ISwapTwapOrderState,
+import {
+  isSwapTwapCancelling,
+  sanitizeSwapTwapLogoUri,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  ESwapTwapOrderStatus,
+  type ISwapTwapLocalOrder,
+  type ISwapTwapOrderState,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { SwapTxHistoryAvatar } from '../../components/SwapTxHistoryAvatar';
 import {
-  formatTwapAtomAmount,
+  formatTwapOrderAmount,
+  getTwapKnownFillAmounts,
   getTwapOrderStatusBadgeConfig,
-  isTwapOrderAtomAmount,
 } from '../utils/twapDisplayUtils';
 
+import type { IntlShape } from 'react-intl';
+
+const AMOUNT_MAX_WIDTH = {
+  open: '50%',
+  history: '36%',
+  detail: '46%',
+} as const;
+
 function TwapOrderAmount({
-  atoms,
-  token,
+  amount,
+  symbol,
   size,
   received = false,
+  compact = false,
 }: {
-  atoms: string;
-  token: Pick<ISwapTwapLocalOrder['fromToken'], 'symbol' | 'decimals'>;
+  amount: string | undefined;
+  symbol: string;
   size: '$bodySm' | '$bodyMd' | '$bodyMdMedium' | '$bodyLgMedium';
   received?: boolean;
+  compact?: boolean;
 }) {
-  const amount = isTwapOrderAtomAmount(atoms)
-    ? formatTwapAtomAmount(atoms, token.decimals)
-    : undefined;
   const showSign = amount !== undefined && amount !== '0';
   const sign = received ? '+' : '-';
   const textProps = {
@@ -41,47 +53,88 @@ function TwapOrderAmount({
     textAlign: 'right',
   } as const;
   return (
-    <XStack maxWidth="100%" gap="$1" justifyContent="flex-end">
-      <SizableText {...textProps} flexShrink={1}>
+    <XStack
+      maxWidth={compact ? '56%' : '100%'}
+      flexShrink={compact ? 1 : 0}
+      gap="$1"
+      justifyContent="flex-end"
+    >
+      <SizableText
+        {...textProps}
+        flexShrink={compact ? 0 : 1}
+        maxWidth={compact ? '75%' : undefined}
+      >
         {showSign ? `${sign}${amount}` : (amount ?? '–')}
       </SizableText>
       <SizableText
         {...textProps}
-        flexShrink={0}
+        flexShrink={compact ? 1 : 0}
+        ellipsizeMode={compact ? 'middle' : 'tail'}
         maxWidth="$16"
         $gtMd={{ maxWidth: '$24' }}
       >
-        {token.symbol}
+        {symbol}
       </SizableText>
     </XStack>
   );
+}
+
+function getOrderAmounts(
+  intl: IntlShape,
+  order: ISwapTwapLocalOrder,
+  state: ISwapTwapOrderState,
+  compact: boolean,
+  isOpen: boolean,
+) {
+  const { decimals, symbol } = order.fromToken;
+  const { sold, received, knownSold, knownReceived, hasFill } =
+    getTwapKnownFillAmounts(order, state, compact);
+  if (!isOpen) return { sold, received };
+
+  const total = formatTwapOrderAmount(state.totalSellAmount, decimals, compact);
+  const planned = `${total ?? '–'} ${symbol}`;
+
+  const text = hasFill
+    ? intl.formatMessage(
+        { id: ETranslations.swap_twap_history_sold_none__desc },
+        { sold: knownSold ?? '–', total: planned },
+      )
+    : intl.formatMessage(
+        { id: ETranslations.swap_twap_planned_sell__desc },
+        { amount: planned },
+      );
+  return { received: knownReceived, openSale: { hasFill, text } };
 }
 
 export function TwapOrderSummary({
   order,
   state,
   variant,
+  compact = false,
   networkAction,
 }: {
   order: ISwapTwapLocalOrder;
   state: ISwapTwapOrderState;
   variant: 'open' | 'history' | 'detail';
+  compact?: boolean;
   networkAction?: ReactElement;
 }) {
   const intl = useIntl();
   const isDetail = variant === 'detail';
   const titleSize = isDetail ? '$bodyLgMedium' : '$bodyMdMedium';
   const subtitleSize = isDetail ? '$bodyMd' : '$bodySm';
-  const badgeConfig = isDetail
-    ? undefined
-    : getTwapOrderStatusBadgeConfig(state.status, order);
+  const badgeConfig =
+    (variant === 'history' && state.status !== ESwapTwapOrderStatus.FILLED) ||
+    (variant === 'open' && isSwapTwapCancelling(order))
+      ? getTwapOrderStatusBadgeConfig(state.status, order)
+      : undefined;
   const networkName =
     networkUtils.getLocalNetworkInfo(order.networkId)?.name ?? order.networkId;
   const statusBadge = badgeConfig ? (
     <Badge
       badgeSize="sm"
       badgeType={badgeConfig.badgeType}
-      px={variant === 'open' ? '$2' : '$1.5'}
+      px="$1.5"
       flexShrink={0}
       maxWidth="50%"
     >
@@ -90,6 +143,120 @@ export function TwapOrderSummary({
       </Badge.Text>
     </Badge>
   ) : null;
+
+  const avatar = (
+    <SwapTxHistoryAvatar
+      fromUri={
+        sanitizeSwapTwapLogoUri(state.fromTokenInfo?.logoURI) ||
+        sanitizeSwapTwapLogoUri(order.fromToken.logoURI) ||
+        ''
+      }
+      toUri={
+        sanitizeSwapTwapLogoUri(state.toTokenInfo?.logoURI) ||
+        sanitizeSwapTwapLogoUri(order.toToken.logoURI) ||
+        ''
+      }
+      fromSymbol={order.fromToken.symbol}
+      toSymbol={order.toToken.symbol}
+    />
+  );
+  const from = order.fromToken.symbol;
+  const to = order.toToken.symbol;
+  const renderSymbol = (symbol: string, other: string) => (
+    <SizableText
+      size={titleSize}
+      numberOfLines={1}
+      ellipsizeMode={compact ? 'middle' : 'tail'}
+      flexShrink={compact && symbol.length <= 5 && other.length > 5 ? 0 : 1}
+    >
+      {symbol}
+    </SizableText>
+  );
+  const pair = (
+    <XStack
+      alignItems="center"
+      gap="$1"
+      flexShrink={1}
+      minWidth={compact ? '$24' : 0}
+    >
+      <XStack gap={compact ? '$0.5' : '$1'} flexShrink={1} minWidth={0}>
+        {renderSymbol(from, to)}
+        <SizableText size={titleSize}>→</SizableText>
+        {renderSymbol(to, from)}
+      </XStack>
+      {statusBadge}
+    </XStack>
+  );
+  const network = (
+    <XStack alignItems="center" gap="$1.5" flexShrink={1} minWidth={0}>
+      <SizableText
+        size={subtitleSize}
+        color="$textSubdued"
+        numberOfLines={1}
+        flexShrink={1}
+      >
+        {networkName}
+      </SizableText>
+      {networkAction}
+    </XStack>
+  );
+  const isOpen =
+    variant === 'open' ||
+    (isDetail &&
+      !order.manualCancel &&
+      state.status === ESwapTwapOrderStatus.OPEN);
+  const amounts = getOrderAmounts(intl, order, state, compact, isOpen);
+  const { openSale } = amounts;
+  const received =
+    openSale && !openSale.hasFill ? null : (
+      <TwapOrderAmount
+        amount={amounts.received}
+        symbol={order.toToken.symbol}
+        size={titleSize}
+        received
+        compact={compact}
+      />
+    );
+  const sale = openSale ? (
+    <SizableText
+      size={subtitleSize}
+      color="$textSubdued"
+      textAlign="right"
+      maxWidth={compact ? '75%' : '100%'}
+      numberOfLines={compact ? 1 : 2}
+    >
+      {openSale.text}
+    </SizableText>
+  ) : (
+    <TwapOrderAmount
+      amount={amounts.sold}
+      symbol={order.fromToken.symbol}
+      size={subtitleSize}
+    />
+  );
+
+  // Size the two lines independently so a long sale doesn't squeeze the pair.
+  if (compact && openSale) {
+    return (
+      <XStack
+        alignItems="center"
+        gap={isDetail ? '$8' : '$6'}
+        $platform-web={{ gap: isDetail ? '$8' : '$7' }}
+      >
+        {avatar}
+        <YStack gap="$0.5" flex={1} minWidth={0}>
+          <XStack alignItems="center" justifyContent="space-between" gap="$1.5">
+            {pair}
+            {received}
+          </XStack>
+          <XStack alignItems="center" justifyContent="space-between" gap="$1.5">
+            {network}
+            {sale}
+          </XStack>
+        </YStack>
+      </XStack>
+    );
+  }
 
   return (
     <XStack alignItems="center" gap={isDetail ? '$3' : '$1.5'}>
@@ -100,67 +267,20 @@ export function TwapOrderSummary({
         flex={1}
         minWidth={0}
       >
-        <SwapTxHistoryAvatar
-          fromUri={
-            sanitizeSwapTwapLogoUri(state.fromTokenInfo?.logoURI) ||
-            sanitizeSwapTwapLogoUri(order.fromToken.logoURI) ||
-            ''
-          }
-          toUri={
-            sanitizeSwapTwapLogoUri(state.toTokenInfo?.logoURI) ||
-            sanitizeSwapTwapLogoUri(order.toToken.logoURI) ||
-            ''
-          }
-          fromSymbol={order.fromToken.symbol}
-          toSymbol={order.toToken.symbol}
-        />
+        {avatar}
         <YStack gap="$0.5" flex={1} minWidth={0}>
-          <XStack alignItems="center" gap="$1">
-            <XStack gap="$1" flexShrink={1} minWidth={0}>
-              <SizableText size={titleSize} numberOfLines={1} flexShrink={1}>
-                {order.fromToken.symbol}
-              </SizableText>
-              <SizableText size={titleSize}>→</SizableText>
-              <SizableText size={titleSize} numberOfLines={1} flexShrink={1}>
-                {order.toToken.symbol}
-              </SizableText>
-            </XStack>
-            {variant === 'history' ? statusBadge : null}
-          </XStack>
-          <XStack alignItems="center" gap="$1.5">
-            <SizableText
-              size={subtitleSize}
-              color="$textSubdued"
-              numberOfLines={1}
-              flexShrink={1}
-            >
-              {networkName}
-            </SizableText>
-            {networkAction}
-          </XStack>
+          {pair}
+          {network}
         </YStack>
       </XStack>
-      {variant === 'open' ? (
-        statusBadge
-      ) : (
-        <YStack
-          gap="$0.5"
-          alignItems="flex-end"
-          maxWidth={isDetail ? '46%' : '36%'}
-        >
-          <TwapOrderAmount
-            atoms={state.executedBuyAmount}
-            token={order.toToken}
-            size={titleSize}
-            received
-          />
-          <TwapOrderAmount
-            atoms={state.executedSellAmount}
-            token={order.fromToken}
-            size={subtitleSize}
-          />
-        </YStack>
-      )}
+      <YStack
+        gap="$0.5"
+        alignItems="flex-end"
+        maxWidth={AMOUNT_MAX_WIDTH[variant]}
+      >
+        {received}
+        {sale}
+      </YStack>
     </XStack>
   );
 }

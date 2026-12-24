@@ -361,6 +361,136 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
 
 describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
   const scope = { userAddress: USER_ADDRESS };
+
+  const detailScope = {
+    ...scope,
+    networkId: 'evm--1',
+    cowTwapHash: SINGLE_ORDER_HASH,
+  };
+
+  function partsWithSkippedWindow(summary: ReturnType<typeof flatOrder>) {
+    return buildServerState().parts.map((part, index) => ({
+      ...part,
+      status: index ? ESwapTwapPartStatus.PENDING : ESwapTwapPartStatus.SKIPPED,
+      sellAmount: summary.partSellAmount,
+      validFrom: summary.t0 + index * summary.timeBetweenParts,
+      validTo: summary.t0 + (index + 1) * summary.timeBetweenParts - 1,
+    }));
+  }
+
+  it('fetches just the selected TWAP and retains its parts and sibling allowance on list refresh', async () => {
+    const { service, post } = createService();
+    const summary = {
+      ...flatOrder(),
+      skippedParts: 1,
+      hasPartActivity: true,
+      fundingWindows: [
+        {
+          index: 2,
+          validFrom: 4600,
+          validTo: 8199,
+          sellAmount: '6000000',
+          executedSellAmount: '0',
+        },
+      ],
+    };
+    const sibling = flatOrder(`0x${'f1'.repeat(32)}`);
+    const parts = partsWithSkippedWindow(summary);
+    const list = { data: { code: 0, data: [summary, sibling] } };
+    post
+      .mockResolvedValueOnce(list)
+      .mockResolvedValueOnce({
+        data: {
+          code: 0,
+          data: {
+            ...summary,
+            orderId: 'server-id',
+            parts: parts.toReversed(),
+          },
+        },
+      })
+      .mockResolvedValueOnce(list);
+    const orders = await service.refreshTwapOrders(scope);
+    const selected = (row: ISwapTwapLocalOrder) =>
+      row.cowTwapHash === SINGLE_ORDER_HASH;
+    expect(orders.find(selected)?.lastState).toMatchObject({
+      skippedParts: 1,
+      hasPartActivity: true,
+      fundingWindows: summary.fundingWindows,
+      parts: [],
+    });
+    const [detail, duplicate] = await Promise.all([
+      service.refreshTwapOrders(detailScope),
+      service.refreshTwapOrders(detailScope),
+    ]);
+    expect(post).toHaveBeenNthCalledWith(2, '/swap/v1/twap-order-detail', {
+      ...detailScope,
+      provider: SWAP_TWAP_PROVIDER,
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(duplicate).toEqual(detail);
+    expect(detail).toHaveLength(2);
+    const refreshed = await service.refreshTwapOrders(scope);
+    expect(refreshed.find(selected)).toMatchObject({
+      swapOrderId: 'server-id',
+      lastState: { parts },
+    });
+    expect(
+      refreshed.find((row) => row.cowTwapHash === sibling.cowTwapHash)
+        ?.lastState?.parts,
+    ).toEqual([]);
+    // The detail can describe skipped windows solely through its parts.
+    const detailOnly = {
+      ...flatOrder(),
+      parts: parts.map((part) => ({ ...part, orderUid: '' })),
+    };
+    post.mockResolvedValueOnce({ data: { code: 0, data: detailOnly } });
+    const updated = await service.refreshTwapOrders(detailScope);
+    expect(updated.find(selected)?.lastState?.parts).toEqual(detailOnly.parts);
+    post.mockResolvedValueOnce(list);
+    const sameProgress = await service.refreshTwapOrders(scope);
+    expect(sameProgress.find(selected)?.lastState?.parts).toEqual(
+      detailOnly.parts,
+    );
+    // Older summaries must not reopen a skipped window or discard newer details.
+    post.mockResolvedValueOnce({
+      data: { code: 0, data: [{ ...summary, skippedParts: 0 }] },
+    });
+    const stale = await service.refreshTwapOrders(scope);
+    expect(stale.find(selected)?.lastState?.parts).toEqual(detailOnly.parts);
+  });
+
+  it('rejects missing, partial or mismatched detail without replacing a cached fill', async () => {
+    const { service, post } = createService();
+    const parts = buildServerState().parts;
+    const row = { ...flatOrder(), parts };
+    post.mockResolvedValueOnce({ data: { code: 0, data: row } });
+    const cached = await service.refreshTwapOrders(detailScope);
+    for (const data of [
+      null,
+      { ...row, parts: [] },
+      { ...row, parts: [parts[0]] },
+      { ...row, parts: [parts[0], parts[0]] },
+      { ...row, executedSellAmount: 'bad' },
+      { ...row, executedSellAmount: '12000001' },
+      { ...row, cowTwapHash: `0x${'fe'.repeat(32)}` },
+      { ...row, userAddress: `0x${'ee'.repeat(20)}` },
+      { ...row, networkId: 'evm--42161' },
+    ]) {
+      post.mockResolvedValueOnce({ data: { code: 0, data } });
+      await expect(service.refreshTwapOrders(detailScope)).rejects.toThrow();
+      expect(await service.getTwapOrders(scope)).toEqual(cached);
+    }
+  });
+
+  it('rejects non-EVM TWAP owners before sending a request', async () => {
+    const { service, post } = createService();
+    post.mockResolvedValue({ data: { code: 0, data: [] } });
+    await expect(
+      service.refreshTwapOrders({ userAddress: `4${'a'.repeat(94)}` }),
+    ).rejects.toThrow();
+    expect(post).not.toHaveBeenCalled();
+  });
   const previousBackgroundScope = globalThis.$onekeyIsInBackground;
 
   beforeAll(() => {
@@ -1435,6 +1565,38 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       expect(updated.cancelTxId).toBe(expected);
       expect(updated.lastState?.status).toBe(ESwapTwapOrderStatus.OPEN);
       expect(updated.manualCancel).toBe(false);
+    },
+  );
+
+  it.each([undefined, 0])(
+    'unlocks a failed cancellation without losing skipped parts when the list reports %s skips',
+    async (skippedParts) => {
+      const { service, post } = createService();
+      const summary = flatOrder();
+      const parts = partsWithSkippedWindow(summary);
+      post.mockResolvedValueOnce({
+        data: { code: 0, data: { ...summary, orderId: '8765', parts } },
+      });
+      const [order] = await service.refreshTwapOrders(detailScope);
+      await service.markTwapOrderCancelSent({
+        orderId: order.id,
+        cancelTxId: CANCEL_TX_ID,
+      });
+
+      post
+        .mockResolvedValueOnce({
+          data: { code: 0, data: [{ ...summary, skippedParts }] },
+        })
+        .mockResolvedValueOnce({
+          data: { code: 0, data: { state: ESwapTxHistoryStatus.FAILED } },
+        });
+      const [updated] = await service.refreshTwapOrders(scope);
+      expect(updated.cancelTxId).toBeUndefined();
+      expect(updated.manualCancel).toBe(false);
+      expect(updated.lastState).toMatchObject({
+        status: ESwapTwapOrderStatus.OPEN,
+        parts,
+      });
     },
   );
 

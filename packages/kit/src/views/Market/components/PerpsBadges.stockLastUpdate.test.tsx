@@ -274,6 +274,9 @@ describe('StockMarketStatusBadge token price mode', () => {
         description: ETranslations.market_token_trading_24_7__desc,
       }),
     );
+    expect(mockShowTradingHoursDialog).not.toHaveBeenCalledWith(
+      expect.objectContaining({ icon: expect.anything() }),
+    );
   });
 
   it('reports a closed 24/5 token with a countdown but no last update', () => {

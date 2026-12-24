@@ -20,8 +20,6 @@ import {
   useSafeAreaInsets,
   useTheme,
 } from '@onekeyhq/components';
-import type { IModalNavigationProp } from '@onekeyhq/components';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useIntercomUnreadCount } from '@onekeyhq/kit/src/hooks/useIntercomUnreadCount';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { getIntercomResponseCache } from '@onekeyhq/kit/src/views/Intercom/client';
@@ -36,10 +34,7 @@ import type {
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EIntercomRoutes } from '@onekeyhq/shared/src/routes/intercom';
-import type {
-  IIntercomParamList,
-  IIntercomSupportRoute,
-} from '@onekeyhq/shared/src/routes/intercom';
+import type { IIntercomSupportRoute } from '@onekeyhq/shared/src/routes/intercom';
 import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { appendUtmSourceToUrl } from '@onekeyhq/shared/src/utils/uriUtils';
@@ -54,11 +49,12 @@ import {
   SupportHomeBar,
   SupportHomeHeader,
   getSupportCloseInset,
-  getSupportHomeBarHeight,
+  getSupportHomeScrollPadding,
   useNativeHomeBarScroll,
 } from '../components/SupportHomeHeader';
 import { SupportNavigation } from '../components/SupportNavigation';
 import { SupportPrimeNote } from '../components/SupportPrimeNote';
+import { useSupportNavigation } from '../hooks/useSupportNavigation';
 import { useSupportResource } from '../hooks/useSupportResource';
 
 import { SupportError } from './SupportError';
@@ -261,8 +257,7 @@ export function SupportInbox({
   const top = platformEnv.isNativeAndroid ? insets.top : 0;
   const theme = useTheme();
   const dark = useThemeVariant() === 'dark';
-  const navigation =
-    useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
+  const navigation = useSupportNavigation();
   const unread = useIntercomUnreadCount();
   const [tab, setTab] = useState(initialTab);
   // Support reopened on this screen with new params (say, for an unread
@@ -506,7 +501,7 @@ export function SupportInbox({
         )}
       </XStack>
       {refreshButton}
-      <SupportCloseButton onPress={navigation.popStack} />
+      <SupportCloseButton onPress={navigation.close} />
     </XStack>
   );
   // Cards that already answered stay behind the placeholders until then.
@@ -517,7 +512,7 @@ export function SupportInbox({
       appearance={appearance}
       avatars={open.data?.header.avatars}
       loading={homeLoading}
-      onClose={navigation.popStack}
+      onClose={navigation.close}
       scrollOffset={scrollOffset}
       top={top}
     />
@@ -749,12 +744,10 @@ export function SupportInbox({
             ref={list}
             testID="support-conversation-list"
             onScroll={nativeScroll?.onScroll}
-            // On web a card that takes the keyboard focus scrolls clear of the
-            // home bar, with room for its focus ring.
             style={
               home && !platformEnv.isNative
                 ? ({
-                    scrollPaddingTop: getSupportHomeBarHeight() + 12,
+                    scrollPaddingTop: getSupportHomeScrollPadding(),
                   } as ViewStyle)
                 : undefined
             }

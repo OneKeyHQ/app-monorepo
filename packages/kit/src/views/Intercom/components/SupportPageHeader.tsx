@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef } from 'react';
 import type { ReactNode } from 'react';
 
 import { HeaderTitle } from '@react-navigation/elements';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useNavigationState, useRoute } from '@react-navigation/native';
 
 import {
   HeaderButtonGroup,
@@ -13,10 +13,9 @@ import {
   YStack,
   useTheme,
 } from '@onekeyhq/components';
-import type { IModalNavigationProp } from '@onekeyhq/components';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type { IIntercomParamList } from '@onekeyhq/shared/src/routes/intercom';
+
+import { useSupportNavigation } from '../hooks/useSupportNavigation';
 
 type ISupportPageHeaderProps = {
   title?: string;
@@ -30,17 +29,15 @@ const TITLE_STYLE = { lineHeight: 28, fontWeight: '600' } as const;
 
 function InPageHeader({ title, headerTitle }: ISupportPageHeaderProps) {
   const theme = useTheme();
-  const navigation =
-    useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
-  const stack = useNavigation();
+  const navigation = useSupportNavigation();
   const { key } = useRoute();
-  // Whether a page lies under this one holds for the page's whole life. Read
-  // once: after a pop the navigator's state no longer lists this page while it
-  // still slides out, and its arrow must not turn into a close button then.
-  const [canGoBack] = useState(() => {
-    const routes = stack.getState()?.routes ?? [];
-    return routes.findIndex((route) => route.key === key) > 0;
-  });
+  const index = useNavigationState((state) =>
+    state.routes.findIndex((route) => route.key === key),
+  );
+  // After a pop the navigator's state no longer lists this page while it still
+  // slides out, and its arrow must not turn into a close button then.
+  const lastIndex = useRef(index);
+  if (index >= 0) lastIndex.current = index;
   return (
     <>
       <Page.Header headerShown={false} />
@@ -51,10 +48,10 @@ function InPageHeader({ title, headerTitle }: ISupportPageHeaderProps) {
         alignItems="center"
       >
         <HeaderButtonGroup mr="$3">
-          {canGoBack ? (
+          {lastIndex.current > 0 ? (
             <NavBackButton onPress={navigation.pop} />
           ) : (
-            <NavCloseButton onPress={navigation.popStack} />
+            <NavCloseButton onPress={navigation.close} />
           )}
         </HeaderButtonGroup>
         <YStack flexShrink={1} ml="$1">
