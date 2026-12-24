@@ -287,6 +287,11 @@ function AddressCapsuleTitleComponent({
   // The Popover trigger opens on its own press too, so the open state itself
   // is gated: no site info for an empty tab or an unchecked host.
   const canShowSiteInfo = !!url && !!hostSecurity;
+  // Moving to another site clears the result and closes the site info. Reset
+  // the open state too, or it would reopen by itself with the next result.
+  useEffect(() => {
+    if (!canShowSiteInfo) setSiteInfoOpen(false);
+  }, [canShowSiteInfo]);
   // Measured insets of the domain's area within the capsule, so the domain
   // centers in the whole capsule exactly. Until measured, an estimate of
   // what sits left of it but not right of it (badge, its gap, the back
