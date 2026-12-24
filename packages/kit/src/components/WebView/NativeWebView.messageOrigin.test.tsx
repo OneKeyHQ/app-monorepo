@@ -188,14 +188,26 @@ describe('NativeWebView message origin', () => {
     it('counts a message under its address, or under src without one', () => {
       const { originsOf } = setup({ src: FIRST_PAGE });
 
-      expect(
-        originsOf('https://second.example', 'null', '', undefined),
-      ).toEqual([
+      expect(originsOf('https://second.example', '', undefined)).toEqual([
         'https://second.example',
-        'null',
         'https://first.example',
         'https://first.example',
       ]);
+    });
+
+    it("delivers no message of a site that comes with 'null'", () => {
+      const { onMessage, originsOf } = setup({ src: FIRST_PAGE });
+
+      expect(originsOf('null')).toEqual([]);
+      expect(onMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the origin 'null' for the app's own files", () => {
+      const { originsOf } = setup({
+        source: { uri: 'file:///android_asset/web-embed/index.html' },
+      });
+
+      expect(originsOf('null')).toEqual(['null']);
     });
 
     it("counts the app's own page under its local address", () => {

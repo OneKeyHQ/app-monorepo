@@ -153,14 +153,13 @@ const NativeWebView = forwardRef(
         if (!disableBridge) {
           try {
             // On iOS a message comes with the address of its frame, and counts
-            // under that address only. The origin 'null' is left to the app's
-            // own files, which are loaded through `source`.
+            // under that address only.
             const origin = uriUtils.getOriginFromUrl({
               url: platformEnv.isNativeIOS ? url : url || src,
             });
-            const isNullOriginOnSite =
-              origin === 'null' && platformEnv.isNativeIOS && !props.source;
-            if (origin && !isNullOriginOnSite) {
+            // 'null' is no site. It counts only for the app's own files, which
+            // are loaded through `source`.
+            if (origin && (origin !== 'null' || props.source)) {
               jsBridge.receive(data, { origin });
             }
           } catch (_error) {
