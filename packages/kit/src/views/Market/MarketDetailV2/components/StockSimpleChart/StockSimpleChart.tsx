@@ -451,7 +451,7 @@ export function StockSimpleChartContent({
               break;
             }
             const excludeAllFallbackIntervals =
-              fallbackRange === 'All'
+              fallbackRange === 'All' && !requestCoinGeckoId
                 ? getTokenSimpleChartExcludedAllFallbackIntervals(probedRanges)
                 : undefined;
             let fallbackData: IMarketTokenChart = [];

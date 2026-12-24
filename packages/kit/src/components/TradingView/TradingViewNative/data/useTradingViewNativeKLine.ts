@@ -5042,12 +5042,19 @@ export function useTradingViewNativeKLine({
           setChartData((currentData) =>
             currentData?.seriesKey === seriesKey ? null : currentData,
           );
-          setHistoryState({
-            interval: requestedInterval.value,
-            lastUpdatedAt: Date.now(),
-            seriesKey,
-            status: 'empty',
-          });
+          setHistoryState((current) =>
+            isTimerRefresh &&
+            current.seriesKey === seriesKey &&
+            current.interval === requestedInterval.value &&
+            current.status === 'error'
+              ? current
+              : {
+                  interval: requestedInterval.value,
+                  lastUpdatedAt: Date.now(),
+                  seriesKey,
+                  status: 'empty',
+                },
+          );
           return;
         }
         const error =

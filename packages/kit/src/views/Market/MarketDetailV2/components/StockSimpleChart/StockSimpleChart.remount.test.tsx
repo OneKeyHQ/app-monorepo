@@ -748,3 +748,34 @@ it('shows error retry instead of empty state when a fallback range probe fails',
   );
   expect(onRangeFallback).not.toHaveBeenCalled();
 });
+
+it('does not exclude DEX All fallback intervals when earlier probes queried CoinGecko', async () => {
+  const allPoints: IMarketTokenChart = [
+    [1_700_000_000, 10],
+    [1_700_086_400, 12],
+  ];
+  mockFetchPoints.mockImplementation(async ({ range }) =>
+    range === 'All' ? allPoints : [],
+  );
+  const onRangeFallback = jest.fn();
+
+  render(
+    <StockSimpleChartContent
+      coinGeckoId="aapl-xstock"
+      isNative={false}
+      networkId="sol--101"
+      tokenAddress="0xcontract"
+      priceMode="token"
+      range="1D"
+      retainOnRemount={false}
+      retainPreviousRange={false}
+      onRangeFallback={onRangeFallback}
+    />,
+  );
+
+  await waitFor(() => expect(onRangeFallback).toHaveBeenCalledWith('All'));
+  const allCall = mockFetchPoints.mock.calls.find(
+    ([arg]) => arg.range === 'All',
+  )?.[0];
+  expect(allCall?.excludeAllFallbackIntervals).toBeUndefined();
+});

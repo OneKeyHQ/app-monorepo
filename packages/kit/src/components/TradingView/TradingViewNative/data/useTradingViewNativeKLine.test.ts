@@ -5102,6 +5102,7 @@ describe('TradingViewNative K-line data state machine', () => {
   });
 
   it('surfaces error retry instead of empty state when fallback probes fail transiently', async () => {
+    jest.useFakeTimers();
     mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
     mockFetchHistory.mockImplementation(async ({ interval }) => {
       if (interval.value === '15') {
@@ -5114,7 +5115,20 @@ describe('TradingViewNative K-line data state machine', () => {
       useTradingViewNativeKLine({ source: buildMarketSource() }),
     );
 
-    await waitFor(() => expect(result.current.dataState.status).toBe('error'));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.dataState.status).toBe('error');
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+
+    // A later empty timer poll must not overwrite the error/Retry state.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.dataState.status).toBe('error');
     expect(result.current.intervalConfig.activeInterval).toBe('1');
   });
 
