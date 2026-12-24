@@ -24796,6 +24796,8 @@
     "packages/kit/src/views/ApproveEditor/ApproveEditor.tsx": 15597,
     "packages/kit/src/views/ApproveEditor/index.ts": 20527,
     "packages/kit/src/views/ApproveEditor/testIDs.ts": 15508,
+    "packages/kit/src/views/AssetDetails/components/AssetMarketSimpleChart.tsx": 21515,
+    "packages/kit/src/views/AssetDetails/components/ViewInMarketButton.tsx": 16055,
     "packages/kit/src/views/AssetDetails/pages/DeFiProtocolAction.tsx": 22405,
     "packages/kit/src/views/AssetDetails/pages/DeFiProtocolDetails.tsx": 18693,
     "packages/kit/src/views/AssetDetails/pages/HistoryDetails/HistoryDetails.tsx": 5860,
