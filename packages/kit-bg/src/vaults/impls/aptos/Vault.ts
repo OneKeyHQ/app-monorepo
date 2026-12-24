@@ -1015,13 +1015,25 @@ export default class VaultAptos extends VaultBase {
     }
 
     const rawTxn = rawTx.rawTransaction;
+    // Signing stamps a fresh expiration on every transaction the wallet may edit (see
+    // _updateExpirationTimestampSecs), so the simulation has to as well: the one stamped when the page opened passes
+    // while the page stays open, and the simulation would then report a transaction as expired that still signs and
+    // lands. Only a serialized transaction that must be signed as is keeps its own, so a real expiry still surfaces.
+    const isSignedAsIs =
+      !!unSignedEncodedTx.disableEditTx && !!bcsTxn && !isEmpty(bcsTxn);
+    const freshExpirationTimestampSecs = getExpirationTimestampSecs();
+    const simulationExpirationTimestampSecs =
+      isSignedAsIs ||
+      rawTxn.expiration_timestamp_secs > freshExpirationTimestampSecs
+        ? rawTxn.expiration_timestamp_secs
+        : freshExpirationTimestampSecs;
     const newRawTx = new RawTransaction(
       rawTxn.sender,
       rawTxn.sequence_number,
       rawTxn.payload,
       BigInt('200000'),
       BigInt('0'),
-      rawTxn.expiration_timestamp_secs || getExpirationTimestampSecs(),
+      simulationExpirationTimestampSecs || freshExpirationTimestampSecs,
       rawTxn.chain_id,
     );
 
