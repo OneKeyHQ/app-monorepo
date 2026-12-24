@@ -67,6 +67,7 @@ import {
 import { useAddHiddenWallet } from '../WalletDetails/hooks/useAddHiddenWallet';
 
 import { AccountSelectorCreateWalletButton } from './AccountSelectorCreateWalletButton';
+import { HiddenWalletReorder } from './HiddenWalletReorder';
 import {
   buildGroupedAccountSelectorWallets,
   findWalletListScrollTarget,
@@ -628,6 +629,35 @@ export function AccountSelectorWalletListSideBarV2({
     return null;
   }
 
+  const handleReorder = async (event: { key: string; toIndex: number }) => {
+    if (!walletsResult) return;
+    // A hidden wallet is sorted among those of its own hardware wallet.
+    const parent = wallets.find(({ hiddenWallets }) =>
+      hiddenWallets?.some((wallet) => wallet.id === event.key),
+    );
+    const reordered = [...(parent?.hiddenWallets ?? wallets)];
+    const fromIndex = reordered.findIndex((wallet) => wallet.id === event.key);
+    if (fromIndex < 0) return;
+    const [moved] = reordered.splice(fromIndex, 1);
+    const toIndex = Math.max(0, Math.min(event.toIndex, reordered.length));
+    reordered.splice(toIndex, 0, moved);
+    setResult({
+      wallets: parent
+        ? wallets.map((wallet) =>
+            wallet === parent
+              ? { ...parent, hiddenWallets: reordered }
+              : wallet,
+          )
+        : reordered,
+    });
+    await serviceAccount.insertWalletOrder({
+      targetWalletId: moved.id,
+      startWalletId: reordered[toIndex - 1]?.id,
+      endWalletId: reordered[toIndex + 1]?.id,
+      emitEvent: true,
+    });
+  };
+
   return (
     <Stack
       ref={containerRef}
@@ -697,28 +727,19 @@ export function AccountSelectorWalletListSideBarV2({
           }
           if (walletIds.has(event.rowKey)) onWalletPress(event.rowKey);
         }}
-        onReorder={async (event) => {
-          if (!walletsResult) return;
-          const fromIndex = wallets.findIndex(
-            (wallet) => wallet.id === event.key,
-          );
-          if (fromIndex < 0) return;
-          const reordered = [...wallets];
-          const [moved] = reordered.splice(fromIndex, 1);
-          const toIndex = Math.max(
-            0,
-            Math.min(event.toIndex, reordered.length),
-          );
-          reordered.splice(toIndex, 0, moved);
-          setResult({ wallets: reordered });
-          await serviceAccount.insertWalletOrder({
-            targetWalletId: moved.id,
-            startWalletId: reordered[toIndex - 1]?.id,
-            endWalletId: reordered[toIndex + 1]?.id,
-            emitEvent: true,
-          });
-        }}
+        onReorder={handleReorder}
       />
+      {wallets.map(({ id, hiddenWallets }) =>
+        hiddenWallets?.length ? (
+          <HiddenWalletReorder
+            key={id}
+            containerRef={containerRef}
+            walletIds={hiddenWallets.map((wallet) => wallet.id)}
+            onDragStart={closeWalletTooltip}
+            onReorder={handleReorder}
+          />
+        ) : null,
+      )}
       {walletTooltip ? (
         <Stack
           position="absolute"

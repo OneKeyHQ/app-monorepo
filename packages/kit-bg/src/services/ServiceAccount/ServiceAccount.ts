@@ -6832,31 +6832,37 @@ class ServiceAccount extends ServiceBase {
     endWalletId: string | undefined;
     emitEvent?: boolean;
   }) {
-    const checkIsNotHiddenWallet = (wallet: IDBWallet | undefined) => {
-      if (wallet && accountUtils.isHwHiddenWallet({ wallet })) {
+    const targetWallet = await localDb.getWalletSafe({
+      walletId: targetWalletId,
+    });
+    // A hidden wallet is only sorted among those of its own hardware wallet.
+    const getGroup = (wallet: IDBWallet | undefined) =>
+      accountUtils.isHwHiddenWallet({ wallet })
+        ? [wallet?.type, wallet?.associatedDevice].join()
+        : '';
+    const checkIsSameGroup = (wallet: IDBWallet | undefined) => {
+      if (wallet && getGroup(wallet) !== getGroup(targetWallet)) {
         throw new OneKeyLocalError(
-          'insertWalletOrder ERROR: Not supported for HW hidden wallet',
+          'insertWalletOrder ERROR: Not supported across HW hidden wallets',
         );
       }
     };
 
-    const targetWallet = await localDb.getWalletSafe({
-      walletId: targetWalletId,
-    });
-    checkIsNotHiddenWallet(targetWallet);
-
     const startWallet = await localDb.getWalletSafe({
       walletId: startWalletId || '',
     });
-    checkIsNotHiddenWallet(startWallet);
+    checkIsSameGroup(startWallet);
 
     const endWallet = await localDb.getWalletSafe({
       walletId: endWalletId || '',
     });
-    checkIsNotHiddenWallet(endWallet);
+    checkIsSameGroup(endWallet);
 
-    const startOrder = startWallet?.walletOrder ?? 0;
-    const endOrder = endWallet?.walletOrder ?? startOrder + 1;
+    // walletOrder of a hidden wallet also contains the order of its parent.
+    const getOwnOrder = (wallet: IDBWallet | undefined) =>
+      wallet?.walletOrderSaved ?? wallet?.walletNo;
+    const startOrder = getOwnOrder(startWallet) ?? 0;
+    const endOrder = getOwnOrder(endWallet) ?? startOrder + 1;
     await localDb.updateWalletOrder({
       walletId: targetWalletId,
       walletOrder: (startOrder + endOrder) / 2,
