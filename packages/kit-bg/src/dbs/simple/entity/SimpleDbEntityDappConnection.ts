@@ -636,6 +636,57 @@ export class SimpleDbEntityDappConnection extends SimpleDbEntityBase<IDappConnec
     });
   }
 
+  // The permission is a part of the connection and ends with it, so only an
+  // account the site is connected with right now can be added.
+  async allowDecrypt({
+    origin,
+    accountId,
+  }: {
+    origin: string;
+    accountId: string;
+  }) {
+    await this.setRawData((rawData) => {
+      const connectionItem = rawData?.data?.injectedProvider?.[origin];
+      const accountInfo = Object.values(
+        connectionItem?.connectionMap ?? {},
+      ).find((item) => item.accountId === accountId);
+      if (!rawData || !connectionItem || !accountInfo) {
+        return rawData as IDappConnectionData;
+      }
+      const otherAccounts = (
+        connectionItem.decryptAllowedAccounts ?? []
+      ).filter((item) => item.accountId !== accountId);
+      return {
+        ...rawData,
+        data: {
+          ...rawData.data,
+          injectedProvider: {
+            ...rawData.data.injectedProvider,
+            [origin]: {
+              ...connectionItem,
+              decryptAllowedAccounts: [...otherAccounts, accountInfo],
+            },
+          },
+        },
+      };
+    });
+  }
+
+  async isDecryptAllowed({
+    origin,
+    accountId,
+  }: {
+    origin: string;
+    accountId: string;
+  }): Promise<boolean> {
+    const rawData = await this.getRawData();
+    return Boolean(
+      rawData?.data?.injectedProvider?.[origin]?.decryptAllowedAccounts?.some(
+        (item) => item.accountId === accountId,
+      ),
+    );
+  }
+
   private removeFromNetworkImplMap(
     connectionItem: IConnectionItem,
     networkImpl: string,
@@ -688,6 +739,15 @@ export class SimpleDbEntityDappConnection extends SimpleDbEntityBase<IDappConnec
         delete connectionItem.connectionMap[index];
       }
     });
+
+    // Also for an account the site was switched away from, and for a chain it
+    // is no longer connected with.
+    connectionItem.decryptAllowedAccounts =
+      connectionItem.decryptAllowedAccounts?.filter(
+        (item) =>
+          item[key] !== value &&
+          connectionItem.networkImplMap[item.networkImpl]?.length,
+      );
 
     if (Object.keys(connectionItem.connectionMap).length === 0) {
       // If empty, delete the entire connectionItem from the parent provider
