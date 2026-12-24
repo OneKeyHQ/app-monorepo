@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -61,6 +61,7 @@ export function AssetMarketSimpleChart({
   networkId = '',
   tokenAddress = '',
   isNative = false,
+  livePrice,
   onPriceUpdate,
   onRangeChange,
 }: {
@@ -68,12 +69,21 @@ export function AssetMarketSimpleChart({
   networkId?: string;
   tokenAddress?: string;
   isNative?: boolean;
+  /** The page's own USD quote; the line ends on it so the two agree. */
+  livePrice?: number | string;
   onPriceUpdate?: (price: number | undefined) => void;
   onRangeChange: (change: IStockSimpleChartRangeChange | undefined) => void;
 }) {
   const intl = useIntl();
   const [range, setRange] =
     useState<(typeof TOKEN_SIMPLE_CHART_RANGES)[number]>('1D');
+  const tokenDetail = useMemo(
+    () =>
+      livePrice === undefined || livePrice === null
+        ? undefined
+        : { price: String(livePrice) },
+    [livePrice],
+  );
   return (
     <YStack width="100%" testID="asset-market-simple-chart">
       <XStack
@@ -114,6 +124,7 @@ export function AssetMarketSimpleChart({
           networkId={networkId}
           tokenAddress={tokenAddress}
           isNative={isNative}
+          tokenDetail={tokenDetail}
           range={range}
           priceMode="token"
           priceScaleFormat="full"

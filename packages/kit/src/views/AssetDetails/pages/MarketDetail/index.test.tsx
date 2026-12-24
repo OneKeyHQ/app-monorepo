@@ -17,7 +17,10 @@ import type { IMarketTokenDetail } from '@onekeyhq/shared/types/market';
 
 const mockChartMount = jest.fn<void, []>();
 const mockChartUnmount = jest.fn<void, []>();
-const mockChartProps = jest.fn<void, [{ coinGeckoId?: string }]>();
+const mockChartProps = jest.fn<
+  void,
+  [{ coinGeckoId?: string; livePrice?: string }]
+>();
 const mockMarketTarget = jest.fn<void, [unknown]>();
 
 jest.mock('react-intl', () => ({
@@ -92,7 +95,10 @@ jest.mock('../../components/AssetMarketSimpleChart', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
     AssetMarketPriceChange: () => null,
-    AssetMarketSimpleChart: (props: { coinGeckoId?: string }) => {
+    AssetMarketSimpleChart: (props: {
+      coinGeckoId?: string;
+      livePrice?: string;
+    }) => {
       mockChartProps(props);
       React.useEffect(() => {
         mockChartMount();
@@ -191,7 +197,7 @@ it('shows the simple chart and the Market link for the wallet asset', async () =
   expect(screen.getByText('$1000')).toBeTruthy();
   expect(screen.getByText('Trade')).toBeTruthy();
   expect(mockChartProps).toHaveBeenLastCalledWith(
-    expect.objectContaining({ coinGeckoId: 'ethereum' }),
+    expect.objectContaining({ coinGeckoId: 'ethereum', livePrice: '1000' }),
   );
   expect(mockMarketTarget).toHaveBeenLastCalledWith({
     coinGeckoId: 'ethereum',
@@ -209,6 +215,9 @@ it('keeps the chart mounted while polling, also when a poll fails', async () => 
   });
   await poll();
   expect(screen.getByText('$1001')).toBeTruthy();
+  expect(mockChartProps).toHaveBeenLastCalledWith(
+    expect.objectContaining({ livePrice: '1001' }),
+  );
   mockFetch.mockRejectedValueOnce(new Error('transient public API failure'));
   await poll();
   expect(screen.getByTestId('simple-chart')).toBeTruthy();

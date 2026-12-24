@@ -139,6 +139,7 @@ export function NativeMarketDetailContent({
             </YStack>
             <AssetMarketSimpleChart
               coinGeckoId={coinGeckoId}
+              livePrice={token.stats.currentPrice}
               onRangeChange={setRangeChange}
             />
             {marketTarget ? <ViewInMarketButton target={marketTarget} /> : null}
