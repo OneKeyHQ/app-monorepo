@@ -26637,6 +26637,7 @@
     "packages/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/components/TokenListItem.tsx": 9647,
     "packages/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/components/TokenListSkeleton.tsx": 267,
     "packages/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/components/Txns.tsx": 4694,
+    "packages/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/marketRecentTokenQuotes.ts": 16199,
     "packages/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/marketTokenBatchPlatformApi.ts": 23295,
     "packages/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/marketTokenListPlatformApi.ts": 16229,
     "packages/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/marketTokenListQueryUtils.ts": 1697,
