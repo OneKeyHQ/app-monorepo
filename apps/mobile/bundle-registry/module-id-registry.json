@@ -24704,6 +24704,7 @@
     "packages/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/WalletList/AccountSelectorCreateWalletButton.tsx": 15866,
     "packages/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/WalletList/AccountSelectorWalletListSideBar.tsx": 8589,
     "packages/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/WalletList/AccountSelectorWalletListSideBarV2.tsx": 21110,
+    "packages/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/WalletList/HiddenWalletReorder.native.tsx": 22352,
     "packages/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/WalletList/WalletListItem.tsx": 6670,
     "packages/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/WalletList/index.tsx": 9583,
     "packages/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/WalletList/useAccountSelectorWallets.ts": 13831,
