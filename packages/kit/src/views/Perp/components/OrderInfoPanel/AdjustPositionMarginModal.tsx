@@ -282,7 +282,24 @@ const AdjustPositionMarginForm = memo(
       />
     );
 
-    return (
+    const confirmButton = (
+      <TradingGuardWrapper buttonSize={dialogButtonSize}>
+        <Button
+          testID="perp-btn"
+          size={dialogButtonSize}
+          variant="primary"
+          onPress={handleSubmit}
+          disabled={!isValidAmount || isSubmitting}
+          loading={isSubmitting}
+        >
+          {intl.formatMessage({
+            id: ETranslations.global_confirm,
+          })}
+        </Button>
+      </TradingGuardWrapper>
+    );
+
+    const renderForm = (actionPinned: boolean) => (
       <YStack flex={1}>
         <YStack flex={1} gap="$4" pb={platformEnv.isNative ? '$6' : '$4'}>
           {/* Position Info */}
@@ -375,21 +392,16 @@ const AdjustPositionMarginForm = memo(
           </YStack>
         </YStack>
 
-        <TradingGuardWrapper buttonSize={dialogButtonSize}>
-          <Button
-            testID="perp-btn"
-            size={dialogButtonSize}
-            variant="primary"
-            onPress={handleSubmit}
-            disabled={!isValidAmount || isSubmitting}
-            loading={isSubmitting}
-          >
-            {intl.formatMessage({
-              id: ETranslations.global_confirm,
-            })}
-          </Button>
-        </TradingGuardWrapper>
+        {actionPinned ? null : confirmButton}
       </YStack>
+    );
+
+    return (
+      <PerpKeyboardAwareDialogContent
+        keypadAction={tradingUiMode === 'simple' ? undefined : confirmButton}
+      >
+        {renderForm}
+      </PerpKeyboardAwareDialogContent>
     );
   },
 );
@@ -419,16 +431,14 @@ export function showAdjustPositionMarginDialog({
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
-          <PerpKeyboardAwareDialogContent>
-            <AdjustPositionMarginForm
-              tradingUiMode={tradingUiMode}
-              coin={coin}
-              expectedAccountAddress={expectedAccountAddress}
-              onClose={() => {
-                void dialogInstance.close();
-              }}
-            />
-          </PerpKeyboardAwareDialogContent>
+          <AdjustPositionMarginForm
+            tradingUiMode={tradingUiMode}
+            coin={coin}
+            expectedAccountAddress={expectedAccountAddress}
+            onClose={() => {
+              void dialogInstance.close();
+            }}
+          />
         </PerpsProviderMirror>
       </PerpsAccountSelectorProviderMirror>
     ),

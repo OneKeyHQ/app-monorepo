@@ -222,6 +222,8 @@ export interface ILightweightChartProps {
   // handler set after that is told about the next frame, but not one that
   // replaces another.
   onChartDrawn?: (drawnAt: number) => void;
+  // Reserve equal space for every character, including decimal points and ellipses.
+  monospaceAxis?: boolean;
   // Opt in to right-aligned tick labels at the outer edge of the price axis.
   priceScaleLabelAlign?: 'left' | 'right';
   // Crosshair vertical line overrides. Left unset the chart keeps its default

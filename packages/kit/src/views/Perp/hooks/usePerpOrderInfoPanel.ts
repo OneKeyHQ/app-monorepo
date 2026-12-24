@@ -24,6 +24,7 @@ import type { IFill, IUserFunding } from '@onekeyhq/shared/types/hyperliquid';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useListenTabFocusState from '../../../hooks/useListenTabFocusState';
+import { getIsPerpPairOverOtherTab } from '../PerpTabLayout/perpTabLayoutState';
 import {
   getPerpsAccountScopedListData,
   isPerpsAccountAddressMatched,
@@ -83,7 +84,7 @@ export function usePerpTradesHistory() {
   useListenTabFocusState(
     ETabRoutes.Perp,
     useCallback((isFocus: boolean) => {
-      isFocusedRef.current = isFocus;
+      isFocusedRef.current = isFocus || getIsPerpPairOverOtherTab();
     }, []),
   );
 

@@ -21,6 +21,10 @@ import {
   setIntercomInAppMessageVisibility,
   subscribeToIntercomNotifications,
 } from '@onekeyhq/kit/src/views/Intercom/client';
+import {
+  isSupportPanelOpen,
+  subscribeToSupportPanel,
+} from '@onekeyhq/kit/src/views/Intercom/client/supportPanel';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import {
   EAppEventBusNames,
@@ -46,6 +50,10 @@ export function IntercomNotificationContainer() {
     subscribeToIntercomNotifications,
     getIntercomNotification,
     getIntercomNotification,
+  );
+  const isPanelOpen = useSyncExternalStore(
+    subscribeToSupportPanel,
+    isSupportPanelOpen,
   );
   useEffect(() => onVisibilityStateChange(setForeground), []);
   useEffect(() => {
@@ -76,7 +84,7 @@ export function IntercomNotificationContainer() {
     );
   }, [handleRouterChange]);
 
-  const visible = foreground && !isLocked && isRouteAllowed;
+  const visible = foreground && !isLocked && isRouteAllowed && !isPanelOpen;
   useLayoutEffect(() => {
     setIntercomInAppMessageVisibility(visible);
     return () => setIntercomInAppMessageVisibility(false);

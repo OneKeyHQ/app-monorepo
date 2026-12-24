@@ -40,6 +40,7 @@ import {
   useWebTabs,
 } from '../../hooks/useWebTabs';
 import { DiscoveryTestIDs } from '../../testIDs';
+import { closeWebPage } from '../../utils/webPageTrip';
 import { withBrowserProvider } from '../Browser/WithBrowserProvider';
 
 import type { IWebTab } from '../../types';
@@ -211,12 +212,17 @@ function MobileTabListModal() {
     (id: string) => {
       const isClosingActiveTab = id === activeTabId;
       const hasRemainingTabs = tabs.some((tab) => tab.id !== id);
-      void closeWebTab({ tabId: id, entry: 'Menu' });
-
       if (isClosingActiveTab || !hasRemainingTabs) {
-        setDisplayHomePage(true);
-        navigation.pop();
+        void closeWebPage((isReturned) => {
+          void closeWebTab({ tabId: id, entry: 'Menu' });
+          setDisplayHomePage(true);
+          if (!isReturned) {
+            navigation.pop();
+          }
+        });
+        return;
       }
+      void closeWebTab({ tabId: id, entry: 'Menu' });
     },
     [activeTabId, closeWebTab, navigation, setDisplayHomePage, tabs],
   );
@@ -460,11 +466,17 @@ function MobileTabListModal() {
           closeAllDisabled={data.length <= 0}
           onAddTab={handleAddNewTab}
           onCloseAll={() => {
-            void closeAllWebTabs({ navigation });
             if (pinnedData.length === 0) {
-              setDisplayHomePage(true);
-              navigation.pop();
+              void closeWebPage((isReturned) => {
+                void closeAllWebTabs({ navigation });
+                setDisplayHomePage(true);
+                if (!isReturned) {
+                  navigation.pop();
+                }
+              });
+              return;
             }
+            void closeAllWebTabs({ navigation });
           }}
           onDone={() => {
             navigation.pop();
