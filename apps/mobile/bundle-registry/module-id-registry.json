@@ -28300,6 +28300,7 @@
     "packages/kit/src/views/SignatureConfirm/utils/exactAmount.ts": 11903,
     "packages/kit/src/views/SignatureConfirm/utils/gasAccountAnalytics.ts": 490,
     "packages/kit/src/views/SignatureConfirm/utils/gasAccountPayerSelection.ts": 643,
+    "packages/kit/src/views/SignatureConfirm/utils/maxSweep.ts": 12333,
     "packages/kit/src/views/SignatureConfirm/utils/safeTransaction.ts": 1768,
     "packages/kit/src/views/Staking/components/ApyChartBase.tsx": 14302,
     "packages/kit/src/views/Staking/components/BabylonTrackingAlert/index.tsx": 8917,

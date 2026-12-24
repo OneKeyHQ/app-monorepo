@@ -12,6 +12,7 @@ import {
   useUnsignedTxsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
 import {
   calculateNativeAmountInActions,
@@ -79,6 +80,9 @@ function usePreCheckTokenBalance({
         });
       } catch {
         // The build before signing fails the same way and says why.
+        defaultLogger.app.error.log(
+          `Max sweep amount rebuild failed (${networkId})`,
+        );
       }
       if (checkIdRef.current !== checkId) {
         return;

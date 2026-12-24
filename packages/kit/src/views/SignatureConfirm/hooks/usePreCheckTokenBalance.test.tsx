@@ -8,6 +8,7 @@ import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import { usePreCheckTokenBalance } from './usePreCheckTokenBalance';
 
 const mockUpdateUnsignedTx = jest.fn();
+const mockLogError = jest.fn<void, [string]>();
 const mockUpdateAmount = jest.fn<void, [unknown]>();
 const sweepTx = {
   transfersInfo: [
@@ -47,6 +48,11 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => {
     useSignatureConfirmActions: () => actions,
   };
 });
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: (message: string) => mockLogError(message) } },
+  },
+}));
 jest.mock('@onekeyhq/shared/src/utils/txActionUtils', () => ({
   isSendNativeTokenAction: () => true,
 }));
@@ -107,6 +113,22 @@ describe('usePreCheckTokenBalance', () => {
         feeInfo: { feeUTXO: { feeRate: '1' } },
       }),
     );
+  });
+
+  it('logs a failed rebuild without the reason, which can name the address', async () => {
+    mockUnsignedTxs = [sweepTx];
+    mockUpdateUnsignedTx.mockRejectedValue(new Error('no coins for 1wallet'));
+    renderHook(() =>
+      usePreCheckTokenBalance({
+        accountId: 'account',
+        networkId: 'bch--0',
+        transferPayload,
+      }),
+    );
+    await waitFor(() => expect(mockUpdateAmount).toHaveBeenCalled());
+    expect(mockLogError.mock.calls).toEqual([
+      ['Max sweep amount rebuild failed (bch--0)'],
+    ]);
   });
 
   it('leaves other Max sends to the balance', async () => {
