@@ -571,6 +571,43 @@ describe('resolveStockShareTitleQuote', () => {
       expect(quote?.latest?.priceChangePercent).toBeUndefined();
     });
 
+    it('keeps the close when the trade feed crosses the open first', () => {
+      // 09:31 in New York: the feed already holds today's first regular
+      // bucket, while the session read without a schedule is still pre-market.
+      const quote = resolveStockShareTitleQuote({
+        ...base,
+        stockDetail: quoteAt('102', seconds('2026-12-22T06:51:30Z')),
+        currentSession: 'preMarket',
+        nowSeconds: seconds('2026-12-22T14:31:00Z'),
+        tradePoints: [
+          point('2026-12-21T20:59:00Z', 141.4, 'regular'),
+          point('2026-12-22T06:51:00Z', 102, 'overnight'),
+          point('2026-12-22T14:30:00Z', 103, 'regular'),
+        ],
+      });
+      expect(quote).toMatchObject({
+        main: { price: '141.44', time: bell },
+        latest: { price: '102', session: 'overnight' },
+        isCloseConfirmed: true,
+      });
+    });
+
+    it('drops a daily close once a short day has gone on to post-market', () => {
+      // 14:00 in New York on a short day, with the daily feed a day behind.
+      const quote = resolveStockShareTitleQuote({
+        isHalted: false,
+        dailyPoints: [point('2026-11-25T21:00:00Z', 100)],
+        stockDetail: quoteAt('105', seconds('2026-11-27T18:30:00Z')),
+        currentSession: 'postMarket',
+        nowSeconds: seconds('2026-11-27T19:00:00Z'),
+        tradePoints: [
+          point('2026-11-27T17:59:00Z', 110, 'regular'),
+          point('2026-11-27T18:30:00Z', 105),
+        ],
+      });
+      expect(quote?.isCloseConfirmed).toBe(false);
+    });
+
     it('does not take a midday quote for the close of a full day', () => {
       // 13:00 in New York is the bell on a short day only: here the day's
       // feed went on trading regular hours after it.

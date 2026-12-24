@@ -344,12 +344,27 @@ export function resolveStockShareTitleQuote({
   const isPastClose = (time: number) => time <= nowSeconds;
   const newestClose = lastValidPoint(dailyPoints, isPastClose);
   const scheduledClose = getScheduledClose(sessionWindows, nowSeconds);
-  // The start of the newest regular bucket. A close or a quote from before it
-  // was overtaken by regular trading, so neither is the last close.
-  const lastRegularTradeTime = lastValidPoint(
+  // The start of the newest regular bucket of a session that has ended. A
+  // close or a quote from before it was overtaken by that session, so neither
+  // is the last close. A session still trading proves nothing yet: its buckets
+  // can arrive before the session this title was given catches up.
+  const nowClock = getNewYorkClock(nowSeconds);
+  const lastTradeAfterRegular = lastValidPoint(
     tradePoints,
-    (time, point) => time <= nowSeconds && point.session === 'regular',
+    (time, point) => time <= nowSeconds && point.session !== 'regular',
   )?.time;
+  const lastRegularTradeTime = lastValidPoint(tradePoints, (time, point) => {
+    if (time > nowSeconds || point.session !== 'regular') {
+      return false;
+    }
+    return (
+      nowClock.day > getNewYorkClock(time).day ||
+      nowClock.hour >= REGULAR_CLOSE_HOUR ||
+      // Other sessions only trade again once regular hours are over, which
+      // also covers a short day.
+      (lastTradeAfterRegular !== undefined && lastTradeAfterRegular > time)
+    );
+  })?.time;
   const isPreMarket = currentSession === 'preMarket';
   // Traded in this pre-market, after the feed's newest close. An older quote
   // says nothing about the last close: its previous close is from the day
