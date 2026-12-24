@@ -189,6 +189,38 @@ describe('log entries of a site request', () => {
     ]);
   });
 
+  it('answers a request when its entry cannot be written', async () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const payload = {
+      ...request,
+      data: { ...(request.data as object), params: circular },
+    };
+    const error = web3Errors.rpc.internal('ERROR-TEXT');
+    const handle = jest
+      .fn<Promise<unknown>, []>()
+      .mockResolvedValueOnce('REPLY-TEXT')
+      .mockRejectedValueOnce(error);
+    const failures = jest.spyOn(console, 'error').mockImplementation();
+    const run = () =>
+      send(payload, async () => {
+        defaultLogger.discovery.dapp.dappRequest({ request: payload });
+        return handle();
+      });
+
+    await expect(run()).resolves.toMatchObject({ result: 'REPLY-TEXT' });
+    await expect(run()).rejects.toBe(error);
+
+    expect(failures.mock.calls).toEqual([
+      [expect.any(TypeError)],
+      [expect.any(TypeError)],
+    ]);
+    expect(getEntries().map(([name]) => name)).toEqual([
+      'dappRequest',
+      'dappRequest',
+    ]);
+  });
+
   it('writes nothing for a request without an entry', async () => {
     await send(request, async () => 'REPLY-TEXT');
     await expect(

@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { CoreSDKLoader } from '@onekeyhq/shared/src/hardware/coreSdkLoader';
 
 import serviceHardwareUtils from './serviceHardwareUtils';
 
@@ -138,6 +139,38 @@ describe('serviceHardwareUtils', () => {
       ).toBe(
         '@onekey/hd-core [1][CALL_API] [btcSignMessage] {"method":"btcSignMessage"}',
       );
+    });
+
+    it('describes a call that the installed SDK runs and prints', async () => {
+      const sdk = await CoreSDKLoader();
+      const printed: unknown[][] = [];
+      sdk.setLoggerPostMessage(({ payload }) => {
+        printed.push(payload as unknown[]);
+      });
+      await new sdk.Core().handleMessage({
+        id: '5',
+        event: sdk.IFRAME.CALL,
+        type: sdk.IFRAME.CALL,
+        payload: {
+          method: 'evmSignMessage',
+          path: 'CALL-PATH',
+          messageHex: 'CALL-TEXT',
+        },
+      });
+      const lines = printed.map((payload) =>
+        serviceHardwareUtils
+          .buildSdkLogMessage(payload)
+          .replace(/SDK-\d+-\d+|\[\d+\]|\d+ms|(?<="size":)\d+/g, '*'),
+      );
+
+      expect(printed.join('\n')).toMatch(/CALL-PATH.*CALL-TEXT/);
+      expect(printed.join('\n')).toContain('Parameter [messageHex]');
+      expect(lines.join('\n')).not.toMatch(/CALL-(PATH|TEXT)|messageHex/);
+      expect(lines.filter((item) => /CALL_API|Error/.test(item))).toEqual([
+        '@onekey/hd-core *[CALL_API] {"id":"5","type":"iframe-call","method":"evmSignMessage","size":*}',
+        '@onekey/hd-core [RequestContext] [completeRequestContext] Error: [req:5] sdk=* method=evmSignMessage duration=* status=error',
+        '@onekey/hd-core *[CALL_API_RESPONSE] {"id":"5","type":"RESPONSE_EVENT","success":false,"errorCode":405,"size":*}',
+      ]);
     });
 
     it('keeps what is about the device', () => {
