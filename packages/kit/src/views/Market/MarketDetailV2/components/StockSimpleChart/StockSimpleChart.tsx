@@ -432,17 +432,22 @@ export function StockSimpleChartContent({
           canAutoFallbackStockSimpleChartRange({
             coinGeckoId: requestCoinGeckoId,
             marketAssetId: requestMarketAssetId,
+            networkId: requestNetworkId,
             priceMode: requestPriceMode,
+            tokenAddress: requestTokenAddress,
           }) &&
           autoFallbackAttemptedAssetKeyRef.current !== assetKey;
 
         if (data.length === 0 && canAutoFallback) {
-          autoFallbackAttemptedAssetKeyRef.current = assetKey;
           const fallbackRanges =
             getTokenSimpleChartFallbackRanges(requestRange);
           const probedRanges: IStockSimpleChartRange[] = [requestRange];
+          let fallbackError: unknown;
           for (const fallbackRange of fallbackRanges) {
-            if (!isCurrentRequest()) {
+            if (
+              !isCurrentRequest() ||
+              !requestScopeRef.current.allowAutoFallback
+            ) {
               break;
             }
             const excludeAllFallbackIntervals =
@@ -464,14 +469,19 @@ export function StockSimpleChartContent({
                 stockId: requestStockId,
                 tokenAddress: requestTokenAddress,
               });
-            } catch (_fallbackError) {
+              probedRanges.push(fallbackRange);
+            } catch (error) {
+              fallbackError ??= error;
               fallbackData = [];
             }
-            probedRanges.push(fallbackRange);
-            if (!isCurrentRequest()) {
+            if (
+              !isCurrentRequest() ||
+              !requestScopeRef.current.allowAutoFallback
+            ) {
               break;
             }
             if (fallbackData.length > 0) {
+              autoFallbackAttemptedAssetKeyRef.current = assetKey;
               const fallbackScopeKey = buildStockSimpleChartScopeKey({
                 coinGeckoId: requestCoinGeckoId,
                 marketAssetId: requestMarketAssetId,
@@ -496,7 +506,12 @@ export function StockSimpleChartContent({
                 seq,
               };
               lastLoadedRef.current = fallbackSeries;
-              if (retainOnRemount && isMountedRef.current) {
+              if (
+                retainOnRemount &&
+                isMountedRef.current &&
+                (stockSimpleChartSeriesCache.get(fallbackRemountCacheKey)
+                  ?.requestedSeq ?? 0) <= seq
+              ) {
                 stockSimpleChartSeriesCache.set(fallbackRemountCacheKey, {
                   requestedSeq: seq,
                   series: fallbackSeries,
@@ -512,6 +527,12 @@ export function StockSimpleChartContent({
                 status: 'success',
               };
             }
+          }
+          if (isCurrentRequest() && requestScopeRef.current.allowAutoFallback) {
+            if (fallbackError !== undefined) {
+              throw fallbackError;
+            }
+            autoFallbackAttemptedAssetKeyRef.current = assetKey;
           }
         }
 

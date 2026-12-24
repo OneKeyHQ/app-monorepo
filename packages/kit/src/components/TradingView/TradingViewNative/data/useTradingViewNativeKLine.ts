@@ -162,7 +162,7 @@ function isSingleValueHistoryClassification(
 interface IChartData {
   chartPictureVersion: number;
   interval: ITradingViewNativeChartInterval;
-  isAutoFallback?: boolean;
+  autoFallbackRestoreInterval?: ITradingViewNativeChartInterval;
   seriesKey: string;
   points: IMarketTokenKLineDataPoint[];
 }
@@ -2421,7 +2421,8 @@ export function useTradingViewNativeKLine({
       return;
     }
     if (
-      visibleChartData.isAutoFallback ||
+      isShowingRecentChartData ||
+      visibleChartData.autoFallbackRestoreInterval ||
       (autoFallbackIntervalRef.current?.seriesKey === seriesKey &&
         autoFallbackIntervalRef.current.interval === activeInterval)
     ) {
@@ -2443,9 +2444,10 @@ export function useTradingViewNativeKLine({
     activeInterval,
     activeIntervalState.namespace,
     intervalStorageNamespace,
+    isShowingRecentChartData,
     seriesKey,
+    visibleChartData?.autoFallbackRestoreInterval,
     visibleChartData?.interval,
-    visibleChartData?.isAutoFallback,
     visibleChartData?.seriesKey,
   ]);
 
@@ -2467,8 +2469,8 @@ export function useTradingViewNativeKLine({
         setChartData((currentData) =>
           currentData?.seriesKey === seriesKey &&
           currentData.interval === nextInterval.value &&
-          currentData.isAutoFallback
-            ? { ...currentData, isAutoFallback: false }
+          currentData.autoFallbackRestoreInterval
+            ? { ...currentData, autoFallbackRestoreInterval: undefined }
             : currentData,
         );
         manualIntervalSelectionRef.current = {
@@ -3244,6 +3246,9 @@ export function useTradingViewNativeKLine({
                 ? currentData.chartPictureVersion + 1
                 : 0,
               interval: activeInterval,
+              autoFallbackRestoreInterval: isCurrentInterval
+                ? currentData.autoFallbackRestoreInterval
+                : undefined,
               seriesKey,
               points: isCurrentInterval
                 ? mergeNavigationPoints(currentData.points, targetPoints)
@@ -4765,11 +4770,15 @@ export function useTradingViewNativeKLine({
           level: 'warning',
           name: 'interval.change.rolled-back',
         });
-        if (currentChartData.isAutoFallback) {
+        if (currentChartData.autoFallbackRestoreInterval) {
           autoFallbackIntervalRef.current = {
             interval: currentChartData.interval,
             seriesKey,
           };
+          void saveTradingViewNativeActiveInterval({
+            interval: currentChartData.autoFallbackRestoreInterval,
+            namespace: intervalStorageNamespace,
+          });
         }
         skipNextRequestRef.current = {
           interval: currentChartData.interval,
@@ -4820,9 +4829,17 @@ export function useTradingViewNativeKLine({
         manualIntervalSelectionRef.current.interval === requestedInterval.value;
       const canAutoFallbackInterval =
         sourceKind === 'market' &&
-        !refreshReason &&
+        refreshReason !== 'timer' &&
         !isManualIntervalSelection &&
         chartDataRef.current?.seriesKey !== seriesKey;
+      const storedPreFallbackInterval = readStoredTradingViewActiveInterval(
+        intervalStorageNamespace,
+      );
+      const preFallbackStoredInterval: ITradingViewNativeChartInterval =
+        (storedPreFallbackInterval &&
+          getTradingViewNativeKLineInterval(storedPreFallbackInterval)
+            ?.value) ||
+        requestedInterval.value;
       let resolvedInterval = requestedInterval;
       let attemptOutcome: 'empty' | 'error' = 'error';
       let lastError: unknown;
@@ -4914,16 +4931,25 @@ export function useTradingViewNativeKLine({
         chartDataRef.current?.seriesKey === seriesKey &&
         chartDataRef.current.interval === requestedInterval.value &&
         chartDataRef.current.points.length > 0;
-      const isExplicitEmptyResponse =
+      if (
         !initialData &&
         attemptOutcome === 'empty' &&
-        (refreshReason !== 'return' || !hasLoadedPointsForRequestedInterval);
+        isTimerRefresh &&
+        hasLoadedPointsForRequestedInterval
+      ) {
+        return;
+      }
+      let isExplicitEmptyResponse =
+        !initialData &&
+        attemptOutcome === 'empty' &&
+        !hasLoadedPointsForRequestedInterval;
 
       if (isExplicitEmptyResponse && canAutoFallbackInterval) {
         const fallbackIntervals = getTradingViewNativeEmptyIntervalFallbacks({
           interval: requestedInterval.value,
           intervals: supportedIntervals,
         });
+        let fallbackError: unknown;
         for (const fallbackInterval of fallbackIntervals) {
           if (
             isCancelled ||
@@ -4956,6 +4982,11 @@ export function useTradingViewNativeKLine({
               latestRequestIdRef.current !== requestId
             ) {
               return;
+            }
+            if (!fallbackData) {
+              fallbackError ??= new OneKeyLocalError(
+                'No candle data is available',
+              );
             }
             const fallbackPoints = fallbackData
               ? normalizeKLinePoints(fallbackData.points)
@@ -4993,7 +5024,12 @@ export function useTradingViewNativeKLine({
             if (isCancelled || isAbortError(error)) {
               return;
             }
+            fallbackError ??= error;
           }
+        }
+        if (!initialData && fallbackError !== undefined) {
+          lastError = fallbackError;
+          isExplicitEmptyResponse = false;
         }
       }
 
@@ -5134,6 +5170,10 @@ export function useTradingViewNativeKLine({
         pagination.hasMoreAfter = false;
         pagination.newerCursorTimestamp = timeTo;
       }
+      const nextAutoFallbackRestoreInterval =
+        resolvedInterval.value !== requestedInterval.value
+          ? preFallbackStoredInterval
+          : undefined;
       setChartData((currentData) => {
         const sameChart =
           currentData?.seriesKey === seriesKey &&
@@ -5151,9 +5191,9 @@ export function useTradingViewNativeKLine({
             ? currentData.chartPictureVersion + 1
             : 0,
           interval: resolvedInterval.value,
-          isAutoFallback: sameChart
-            ? currentData.isAutoFallback
-            : resolvedInterval.value !== requestedInterval.value,
+          autoFallbackRestoreInterval: sameChart
+            ? currentData.autoFallbackRestoreInterval
+            : nextAutoFallbackRestoreInterval,
           seriesKey,
           points: mergedPoints,
         };
@@ -5313,6 +5353,7 @@ export function useTradingViewNativeKLine({
     fixedHyperliquidCandles,
     historyProvider,
     historyRefreshRevision,
+    intervalStorageNamespace,
     candleRevisions,
     providerIsReady,
     seriesKey,

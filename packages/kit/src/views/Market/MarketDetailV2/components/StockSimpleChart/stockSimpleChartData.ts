@@ -134,6 +134,10 @@ export type IStockSimpleChartSelection = {
   // The session last drawn. It outlives a range pick so the capsule keeps
   // naming it and can return to it.
   lastSession: IStockSimpleChartSession;
+  // Optional token identity + provenance so switching token variants or DEX
+  // tokens never leaks a prior token's auto-fallback selection.
+  tokenScopeKey?: string;
+  isAutoFallback?: boolean;
 };
 
 export const STOCK_SIMPLE_CHART_DEFAULT_SELECTION: IStockSimpleChartSelection =
@@ -268,13 +272,21 @@ function attachStockSimpleChartFallbackBucketSeconds(
 export function canAutoFallbackStockSimpleChartRange({
   coinGeckoId,
   marketAssetId,
+  networkId,
   priceMode,
+  tokenAddress,
 }: {
   coinGeckoId?: string;
   marketAssetId?: string;
+  networkId?: string;
   priceMode: 'share' | 'token';
+  tokenAddress?: string;
 }): boolean {
-  return priceMode === 'token' && !marketAssetId && !coinGeckoId;
+  return (
+    priceMode === 'token' &&
+    !marketAssetId &&
+    (!coinGeckoId || Boolean(networkId && tokenAddress))
+  );
 }
 
 /**
@@ -1359,7 +1371,6 @@ async function fetchDexTokenAllKLineFallback({
   let singlePointFallback: IMarketTokenChart = [];
   let singlePointFallbackInterval: string | undefined;
   let lastError: unknown;
-  let hasSucceeded = false;
 
   for (const candidate of candidates) {
     try {
@@ -1371,7 +1382,6 @@ async function fetchDexTokenAllKLineFallback({
         timeTo,
         tokenAddress,
       });
-      hasSucceeded = true;
       if (points.length >= 2) {
         attachStockSimpleChartFallbackBucketSeconds(points, candidate.interval);
         return points;
@@ -1394,7 +1404,7 @@ async function fetchDexTokenAllKLineFallback({
     }
     return singlePointFallback;
   }
-  if (!hasSucceeded && lastError !== undefined) {
+  if (lastError !== undefined) {
     throw lastError;
   }
   return [];

@@ -640,3 +640,111 @@ it('caches empty All probes for the All refresh floor instead of re-probing ever
     jest.useRealTimers();
   }
 });
+
+it('resumes initial auto-fallback after a retained chart becomes active again', async () => {
+  const initialRequest = deferred<IMarketTokenChart>();
+  const interruptedProbe = deferred<IMarketTokenChart>();
+  const weekPoints: IMarketTokenChart = [
+    [1_700_000_000, 10],
+    [1_700_003_600, 12],
+  ];
+  mockFetchPoints
+    .mockReturnValueOnce(initialRequest.promise)
+    .mockReturnValueOnce(interruptedProbe.promise)
+    .mockImplementation(async ({ range }) =>
+      range === '1W' ? weekPoints : [],
+    );
+  const onRangeFallback = jest.fn();
+  const dexBase = {
+    isNative: false,
+    networkId: 'sol--101',
+    tokenAddress: '5dvXTZ-RESUME',
+    priceMode: 'token' as const,
+    retainOnRemount: false,
+    retainPreviousRange: false,
+    onRangeFallback,
+  };
+
+  const { rerender } = render(
+    <StockSimpleChartContent {...dexBase} active range="1D" />,
+  );
+  await waitFor(() => expect(mockFetchPoints).toHaveBeenCalledTimes(1));
+  await act(async () => initialRequest.resolve([]));
+  await waitFor(() => expect(mockFetchPoints).toHaveBeenCalledTimes(2));
+
+  rerender(<StockSimpleChartContent {...dexBase} active={false} range="1D" />);
+  await act(async () => interruptedProbe.resolve(weekPoints));
+  expect(onRangeFallback).not.toHaveBeenCalled();
+
+  rerender(<StockSimpleChartContent {...dexBase} active range="1D" />);
+  await waitFor(() => expect(onRangeFallback).toHaveBeenCalledWith('1W'));
+});
+
+it('ignores a pending fallback probe when allowAutoFallback flips to false mid-flight', async () => {
+  const initialRequest = deferred<IMarketTokenChart>();
+  const fallbackProbe = deferred<IMarketTokenChart>();
+  mockFetchPoints
+    .mockReturnValueOnce(initialRequest.promise)
+    .mockReturnValueOnce(fallbackProbe.promise);
+  const onRangeFallback = jest.fn();
+  const dexBase = {
+    isNative: false,
+    networkId: 'sol--101',
+    tokenAddress: '5dvXTZ-SAME-CLICK',
+    priceMode: 'token' as const,
+    retainOnRemount: false,
+    retainPreviousRange: false,
+    onRangeFallback,
+  };
+
+  const { rerender } = render(
+    <StockSimpleChartContent {...dexBase} allowAutoFallback range="1D" />,
+  );
+  await waitFor(() => expect(mockFetchPoints).toHaveBeenCalledTimes(1));
+  await act(async () => initialRequest.resolve([]));
+  await waitFor(() => expect(mockFetchPoints).toHaveBeenCalledTimes(2));
+
+  rerender(
+    <StockSimpleChartContent
+      {...dexBase}
+      allowAutoFallback={false}
+      range="1D"
+    />,
+  );
+  await act(async () =>
+    fallbackProbe.resolve([
+      [1_700_000_000, 10],
+      [1_700_003_600, 12],
+    ]),
+  );
+
+  expect(onRangeFallback).not.toHaveBeenCalled();
+});
+
+it('shows error retry instead of empty state when a fallback range probe fails', async () => {
+  mockFetchPoints.mockImplementation(async ({ range }) => {
+    if (range === '1W') {
+      return Promise.reject(new Error('probe failed'));
+    }
+    return [];
+  });
+  const onRangeFallback = jest.fn();
+
+  render(
+    <StockSimpleChartContent
+      isNative={false}
+      networkId="sol--101"
+      tokenAddress="5dvXTZ-PROBE-ERR"
+      priceMode="token"
+      range="1D"
+      retainOnRemount={false}
+      retainPreviousRange={false}
+      onRangeFallback={onRangeFallback}
+    />,
+  );
+
+  await waitFor(() =>
+    expect(screen.getByTestId('stock-simple-chart-error')).toBeTruthy(),
+  );
+  expect(onRangeFallback).not.toHaveBeenCalled();
+});

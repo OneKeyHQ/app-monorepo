@@ -860,11 +860,26 @@ describe('fetchStockSimpleChartPoints', () => {
         tokenAddress: 'unlisted',
       }),
     ).rejects.toThrow('offline');
+
+    // A failed coarse candidate must not be masked by an empty finer candidate.
+    serviceMarket.fetchTokenChart.mockResolvedValueOnce([]);
+    serviceMarketV2.fetchMarketTokenKline
+      .mockRejectedValueOnce(new Error('weekly failed'))
+      .mockResolvedValue({ total: 0, points: [] });
+    await expect(
+      fetchStockSimpleChartPoints({
+        isNative: false,
+        networkId: 'sol--101',
+        priceMode: 'token',
+        range: 'All',
+        tokenAddress: 'unlisted',
+      }),
+    ).rejects.toThrow('weekly failed');
   });
 });
 
 describe('DEX token simple chart fallback ranges', () => {
-  it('enables auto-fallback only for token mode without marketAssetId or coinGeckoId', () => {
+  it('enables auto-fallback for token mode without marketAssetId when DEX or contract identity is present', () => {
     expect(canAutoFallbackStockSimpleChartRange({ priceMode: 'token' })).toBe(
       true,
     );
@@ -880,6 +895,14 @@ describe('DEX token simple chart fallback ranges', () => {
         coinGeckoId: 'bitcoin',
       }),
     ).toBe(false);
+    expect(
+      canAutoFallbackStockSimpleChartRange({
+        priceMode: 'token',
+        coinGeckoId: 'aapl-xstock',
+        networkId: 'sol--101',
+        tokenAddress: '0xcontract',
+      }),
+    ).toBe(true);
     expect(canAutoFallbackStockSimpleChartRange({ priceMode: 'share' })).toBe(
       false,
     );

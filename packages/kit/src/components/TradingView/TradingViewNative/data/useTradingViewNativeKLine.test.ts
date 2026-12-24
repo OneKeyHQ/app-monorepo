@@ -5055,7 +5055,14 @@ describe('TradingViewNative K-line data state machine', () => {
     });
 
     expect(result.current.intervalConfig.activeInterval).toBe('15');
-    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalled();
+    expect(mockSaveTradingViewNativeActiveInterval).toHaveBeenCalledWith({
+      interval: '5',
+      namespace: 'token',
+    });
+    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalledWith({
+      interval: '15',
+      namespace: 'token',
+    });
 
     // Switching to another token still restores the stored preference rather than 15m.
     mockFetchHistory
@@ -5067,6 +5074,48 @@ describe('TradingViewNative K-line data state machine', () => {
       await Promise.resolve();
     });
     expect(result.current.intervalConfig.activeInterval).toBe('5');
+  });
+
+  it('keeps loaded candles visible when a timer refresh returns an empty window', async () => {
+    jest.useFakeTimers();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 1_000_000))
+      .mockResolvedValue({ points: [], total: 0 });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.points.map((point) => point.c)).toEqual([100]);
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.points.map((point) => point.c)).toEqual([100]);
+    expect(result.current.dataState.status).not.toBe('empty');
+  });
+
+  it('surfaces error retry instead of empty state when fallback probes fail transiently', async () => {
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockFetchHistory.mockImplementation(async ({ interval }) => {
+      if (interval.value === '15') {
+        return null;
+      }
+      return { points: [], total: 0 };
+    });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.dataState.status).toBe('error'));
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
   });
 
   it('preserves older-history recovery when initial auto-fallback lands on a sparse 5m page', async () => {
