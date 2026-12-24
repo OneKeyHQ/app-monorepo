@@ -743,6 +743,9 @@ export type ITransferInfo = {
   // BTC Coin Control
   selectedUtxoKeys?: string[]; // Format: "txid:vout" for manually selected UTXOs
   utxoSelectionStrategy?: EUtxoSelectionStrategy; // Strategy for UTXO selection
+  // BTC forks: the amount was picked with "Max". Kept on the transfer, which is all a fee change rebuilds the
+  // transaction from.
+  isMaxSend?: boolean;
 
   // Bulk send: fee-on-transfer tokens require direct transferFrom per recipient
   isFeeOnTransferToken?: boolean;

@@ -726,14 +726,19 @@ export default class VaultBtc extends VaultBase {
   override async buildUnsignedTx(
     params: IBuildUnsignedTxParams,
   ): Promise<IUnsignedTxPro> {
+    const transfersInfo =
+      params.transferPayload?.isMaxSend === true &&
+      params.transfersInfo?.length === 1
+        ? [{ ...params.transfersInfo[0], isMaxSend: true }]
+        : params.transfersInfo;
     const encodedTx =
       (params.encodedTx as IEncodedTxBtc) ??
-      (await this.buildEncodedTx(params));
+      (await this.buildEncodedTx({ ...params, transfersInfo }));
 
     if (encodedTx) {
       return this._buildUnsignedTxFromEncodedTx({
         encodedTx,
-        transfersInfo: params.transfersInfo ?? [],
+        transfersInfo: transfersInfo ?? [],
       });
     }
     throw new OneKeyInternalError();
@@ -1137,7 +1142,7 @@ export default class VaultBtc extends VaultBase {
             .toFixed()
         : (await this._getFeeRate())[1];
 
-    const inputsForCoinSelect: ICoinSelectUTXO[] = utxosInfo.map(
+    let inputsForCoinSelect: ICoinSelectUTXO[] = utxosInfo.map(
       ({ txid, vout, value, address, path, confirmations }) => ({
         txId: txid,
         vout,
@@ -1178,7 +1183,25 @@ export default class VaultBtc extends VaultBase {
         });
       }
 
-      const max = allUtxoAmount.lte(amount);
+      let max = allUtxoAmount.lte(amount);
+
+      // "Max" asks for the balance the send form showed. On some networks that balance counts confirmed coins only,
+      // while the coin list also has the ones that just arrived: the amount is then what the confirmed coins add up
+      // to, a little below the whole list, and it would be paid as a plain amount, its fee drawn from the new coins
+      // or, where they can't cover it, not paid at all. Those confirmed coins are what "Max" means to sweep, and what
+      // the confirm page shows leaving. Only for an amount picked with "Max": a typed one is paid as typed.
+      if (!max && transferInfo.isMaxSend === true) {
+        const confirmedInputs = inputsForCoinSelect.filter(
+          (input) => Number(input.confirmations) > 0,
+        );
+        const confirmedAmount = confirmedInputs
+          .reduce((v, input) => v.plus(input.value), new BigNumber('0'))
+          .shiftedBy(-network.decimals);
+        if (confirmedAmount.eq(amount)) {
+          inputsForCoinSelect = confirmedInputs;
+          max = true;
+        }
+      }
 
       const value = new BigNumber(amount).shiftedBy(network.decimals).toFixed();
 
