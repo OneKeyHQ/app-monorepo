@@ -410,6 +410,29 @@ describe('messages for a connected site, app unlocked', () => {
     expect(messages[1]).toEqual(read('message 1'));
   });
 
+  test('do not wait for a page that asks to sign', async () => {
+    const { connect, ask, pages, yes, getProvider } = setup();
+    await connect(chat, first);
+    ask(chat, 'hello');
+    await settle();
+    await yes(pages[0]);
+
+    const event = { kind: 1, content: 'note', tags: [], created_at: 1 };
+    void getProvider().signEvent({
+      origin: chat,
+      scope: 'nostr',
+      data: { method: 'signEvent', params: { event } },
+    });
+    await settle();
+    expect(pages).toHaveLength(2);
+    expect(pages[1].params).toMatchObject({ event });
+
+    const message = ask(chat, 'while the page is open');
+    await settle();
+    expect(message).toEqual(read('while the page is open'));
+    expect(pages).toHaveLength(2);
+  });
+
   test('are not written to the console', async () => {
     const { connect, ask, pages, yes } = setup();
     const log = jest.spyOn(console, 'log');

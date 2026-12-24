@@ -49,7 +49,8 @@ export class DecryptApproval {
   // One question at a time: its answer can cover the messages waiting behind it.
   private questionMutex = new Semaphore(1);
 
-  private openPageKey: string | undefined;
+  // What waits for the answer on the page that is opened here.
+  private openPageKeys: string[] = [];
 
   private refusedAt: Partial<Record<string, number>> = {};
 
@@ -84,8 +85,7 @@ export class DecryptApproval {
       if (!answer) {
         const pageKey = this.getPageKey(decryptRequest, account);
         this.checkRefusal(pageKey, receivedAt);
-        if (pageKey === this.openPageKey) {
-          // The answer on the open page also counts for this message.
+        if (this.openPageKeys.includes(pageKey)) {
           return undefined;
         }
       }
@@ -115,7 +115,9 @@ export class DecryptApproval {
     if (isAllowed && (await this.isUnlocked(account))) {
       return undefined;
     }
-    this.openPageKey = pageKey;
+    // The answer on a page counts for all requests of its kind. A no also ends
+    // the permission, so messages wait for the other kind of page as well.
+    this.openPageKeys = [pageKey, this.getPageKey({ request }, account)];
     try {
       const answer = (await this.backgroundApi.serviceDApp.openModal({
         request,
@@ -147,14 +149,17 @@ export class DecryptApproval {
       }
       throw error;
     } finally {
-      this.openPageKey = undefined;
+      this.openPageKeys = [];
     }
   }
 
   // An answer counts for one account of a site. Requests that need only the
   // passcode have their own pages.
-  private getPageKey<T>(
-    { request, unlockOnly = false }: IDecryptRequest<T>,
+  private getPageKey(
+    {
+      request,
+      unlockOnly = false,
+    }: Pick<IDecryptRequest<unknown>, 'request' | 'unlockOnly'>,
     { accountId }: IDecryptAccount,
   ) {
     return [request.origin, accountId, unlockOnly].join(' ');

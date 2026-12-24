@@ -258,6 +258,19 @@ describe('Secret Network for a connected site, app unlocked', () => {
     expect(pages).toHaveLength(0);
   });
 
+  test('the public key does not wait for an open question', async () => {
+    const { connect, seal, decrypt, publicKey, pages } = setup();
+    await connect(swap, first);
+    const message = decrypt(swap, await seal(swap, { balance: 1 }));
+    await settle();
+    expect(pages).toHaveLength(1);
+
+    const key = publicKey(swap);
+    await settle();
+    expect(key).toEqual(publicKeyOf(0));
+    expect(message).toEqual({});
+  });
+
   test('another account and a new connection are asked for again', async () => {
     const { connect, disconnect, seal, decrypt, pages, yes } = setup();
     await connect(swap, first);
@@ -389,6 +402,41 @@ describe('Secret Network for a connected site, app locked', () => {
     expect(message).toEqual({});
     expect(pages).toHaveLength(3);
     expect(pages[2].params.unlockOnly).toBe(false);
+  });
+
+  // The page stays open after the unlock when there is a warning about the site.
+  test('messages wait for the page of the other requests', async () => {
+    const { app, connect, seal, decrypt, publicKey, ...rest } = setup();
+    const { transactionKey, pages, yes, no, lock, unlock } = rest;
+    await connect(swap, first);
+    const balance = await seal(swap, { balance: 1 });
+    decrypt(swap, balance);
+    await settle();
+    await yes(pages[0]);
+    const askBehindThePage = async () => {
+      lock();
+      const key = publicKey(swap);
+      await settle();
+      app.password = 'cached';
+      app.isLocked = false;
+      const messages = [decrypt(swap, balance), transactionKey(swap)];
+      await settle();
+      expect(messages).toEqual([{}, {}]);
+      return { key, messages };
+    };
+
+    const accepted = await askBehindThePage();
+    await unlock(pages[1]);
+    expect(accepted.key).toEqual(publicKeyOf(0));
+    expect(accepted.messages).toEqual([text({ balance: 1 }), someKey]);
+    expect(pages).toHaveLength(2);
+
+    const declined = await askBehindThePage();
+    await no(pages[2]);
+    expect(declined.key).toEqual(refused);
+    expect(declined.messages).toEqual([{}, {}]);
+    expect(pages).toHaveLength(4);
+    expect(pages[3].params.unlockOnly).toBe(false);
   });
 
   test('a no to the question leaves the passcode to the other requests', async () => {
