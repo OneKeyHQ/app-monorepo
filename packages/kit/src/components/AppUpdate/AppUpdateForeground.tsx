@@ -212,18 +212,22 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     [holdDeferredGuides, showUpdateInCompleteDialog],
   );
 
-  const prepareReleaseInfo = useCallback(async () => {
-    if (platformEnv.isE2E) return () => undefined;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    return (
-      (await prepareFeaturedDialog(false)) ??
-      (() => {
-        navigation.pushModal(EModalRoutes.AppUpdateModal, {
-          screen: EAppUpdateRoutes.WhatsNew,
-        });
-      })
-    );
-  }, [navigation]);
+  const prepareReleaseInfo = useCallback(
+    async (bundle: boolean) => {
+      if (platformEnv.isE2E) return () => undefined;
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      return (
+        (await prepareFeaturedDialog(false)) ??
+        (() => {
+          navigation.pushModal(EModalRoutes.AppUpdateModal, {
+            screen: EAppUpdateRoutes.WhatsNew,
+            params: { bundle },
+          });
+        })
+      );
+    },
+    [navigation],
+  );
 
   const toUpdatePreviewPage = useCallback(
     (
@@ -588,14 +592,14 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           : EUpdateFileType.appShell;
         // A bridge call can outlive the activation that requested it. Consume
         // markers only after rechecking the live release and foreground owner.
-        const withCurrentRelease = async (
-          proceed: (live: NonNullable<typeof info>) => unknown,
-        ): Promise<void> => {
+        const withCurrentRelease = async <T,>(
+          proceed: (live: NonNullable<typeof info>) => Promise<T>,
+        ): Promise<T | PolicyEvent.Superseded | PolicyEvent.Deferred> => {
           const defer = await shouldDeferPostUpdateUi();
           const live = await service.getUpdateInfo();
           const locked = await backgroundApiProxy.serviceApp.isAppLocked();
-          if (cancelled) return;
-          await Machine.flow(
+          if (cancelled) return PolicyEvent.Deferred;
+          return Machine.flow(
             'CompletionCommit',
             {
               same: updateIntent(live) === intent,
@@ -604,41 +608,121 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               defer,
             },
             {
-              Wait: () => undefined,
-              Superseded: () => undefined,
+              Wait: () => PolicyEvent.Deferred as const,
+              Superseded: () => PolicyEvent.Superseded as const,
               Unlock: async () => {
                 await whenAppUnlocked(completion.signal);
-                if (!cancelled) await withCurrentRelease(proceed);
+                if (cancelled) return PolicyEvent.Deferred as const;
+                return withCurrentRelease(proceed);
               },
               Commit: () => proceed(live),
             },
           );
         };
-        const commit = (present: () => void) =>
-          withCurrentRelease(async (live) => {
-            defaultLogger.app.appUpdate.softwareUpdateResult({
-              ...buildSoftwareUpdateParams(
-                fileType,
-                live,
-                live.currentUpdateAttemptId,
-              ),
-              status: 'success',
-            });
-            present();
-            await service.recordCompletion(intent);
-            if (cancelled) return;
-            awaitingUpdateCheck = true;
-            setTimeout(async () => {
-              if (cancelled) return;
-              try {
-                await service.refreshUpdateStatus(intent);
-                scheduleFetchUpdateInfo();
-              } catch (error) {
-                releaseStartup();
-                throw error;
-              }
-            }, 250);
-          });
+        let present: () => void = () => undefined;
+        const prepare = async (load: () => Promise<() => void>) => {
+          try {
+            present = await load();
+            return PolicyEvent.NoticePrepared as const;
+          } catch (error) {
+            defaultLogger.app.appUpdate.log(
+              getUpdateError(error, 'install').code,
+            );
+            return PolicyEvent.ActionFailed as const;
+          }
+        };
+        type ICommit =
+          | PolicyEvent.Committed
+          | PolicyEvent.Deferred
+          | PolicyEvent.ActionFailed
+          | PolicyEvent.Superseded;
+        const commit = async (): Promise<ICommit> => {
+          try {
+            const claim = await service.claimCompletion(
+              intent,
+              isWhatsNewShown(),
+            );
+            const finish = () => {
+              if (cancelled) return PolicyEvent.Deferred as const;
+              awaitingUpdateCheck = true;
+              setTimeout(() => {
+                if (cancelled) return;
+                void Promise.resolve()
+                  .then(() => service.refreshUpdateStatus(intent))
+                  .then(() => scheduleFetchUpdateInfo())
+                  .catch((error: unknown) => {
+                    defaultLogger.app.appUpdate.log(
+                      getUpdateError(error, 'install').code,
+                    );
+                    scheduleFetchUpdateInfo(true);
+                  });
+              }, 250);
+              return PolicyEvent.Committed as const;
+            };
+            return await Machine.act<typeof claim.result, Promise<ICommit>>(
+              claim.result,
+              {
+                Superseded: async () => PolicyEvent.Superseded,
+                Deferred: async () => PolicyEvent.Deferred,
+                AlreadySeen: async () => finish(),
+                Claimed: async () => {
+                  let presented = false;
+                  try {
+                    return await withCurrentRelease<ICommit>(async (live) => {
+                      return Machine.flow(
+                        'NoticeDisplay',
+                        {
+                          expired: Date.now() >= claim.expires,
+                          approval:
+                            !!platformEnv.isExtensionUiSidePanel &&
+                            sidePanelUiState.hasReceivedPushedModal,
+                        },
+                        {
+                          Wait: () => PolicyEvent.Deferred as const,
+                          Present: async () => {
+                            present();
+                            presented = true;
+                            const ack = await service.recordCompletion(
+                              intent,
+                              claim.id,
+                              true,
+                            );
+                            return Machine.act<typeof ack, ICommit>(ack, {
+                              Deferred: () => PolicyEvent.Deferred,
+                              Superseded: () => PolicyEvent.Superseded,
+                              AlreadySeen: finish,
+                              Committed: () => {
+                                defaultLogger.app.appUpdate.softwareUpdateResult(
+                                  {
+                                    ...buildSoftwareUpdateParams(
+                                      fileType,
+                                      live,
+                                      live.currentUpdateAttemptId,
+                                    ),
+                                    status: 'success',
+                                  },
+                                );
+                                return finish();
+                              },
+                            });
+                          },
+                        },
+                      );
+                    });
+                  } finally {
+                    if (!presented)
+                      await service.recordCompletion(intent, claim.id, false);
+                  }
+                },
+              },
+            );
+          } catch (error) {
+            defaultLogger.app.appUpdate.log(
+              getUpdateError(error, 'install').code,
+            );
+            return PolicyEvent.ActionFailed;
+          }
+        };
         const finalize = (
           command: PolicyEvent.Startup | PolicyEvent.Unlocked,
         ) =>
@@ -658,27 +742,26 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                     await service.wasCompletionShown(isWhatsNewShown()),
                 })
               ],
-            onCommitCompletion: async () => {
-              await commit(() => undefined);
-              return null;
-            },
-            onNotifyDesktop: async () => {
-              await service.refreshCurrentFeaturedChangelog();
-              await commit(() => {
-                if (!info.latestVersion) return;
-                desktopUpdateBanner = { version: info.latestVersion };
-                appEventBus.emit(EAppEventBusNames.AppUpdateCompleted, {
-                  version: info.latestVersion,
-                });
-              });
-              return null;
-            },
-            onShowChangelog: async () => {
-              if (fileType === EUpdateFileType.appShell)
+            onCommitCompletion: commit,
+            onNotifyDesktop: () =>
+              prepare(async () => {
                 await service.refreshCurrentFeaturedChangelog();
-              await commit(await prepareReleaseInfo());
-              return null;
-            },
+                return () => {
+                  if (!info.latestVersion) return;
+                  desktopUpdateBanner = { version: info.latestVersion };
+                  appEventBus.emit(EAppEventBusNames.AppUpdateCompleted, {
+                    version: info.latestVersion,
+                  });
+                };
+              }),
+            onShowChangelog: () =>
+              prepare(async () => {
+                if (fileType === EUpdateFileType.appShell)
+                  await service.refreshCurrentFeaturedChangelog();
+                return prepareReleaseInfo(
+                  fileType === EUpdateFileType.jsBundle,
+                );
+              }),
           });
         try {
           const defer = await shouldDeferPostUpdateUi();
@@ -924,55 +1007,70 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         const running = getInFlightDownloadPackage();
         if (running) await running.catch(() => undefined);
         if (disposed) return;
-        if (payload?.step) {
-          await resumeTransfer(
-            onForceUpdate,
-            { step: payload.step, recoveryId: payload.recoveryId },
-            () => disposed,
-          );
-          return;
-        }
-        const info = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        const start = () => {
-          if (!disposed) return downloadPackage(payload.intent);
-          return undefined;
-        };
+        const { step } = payload;
         await Machine.flow(
-          'AutoStart',
+          'AutoEntry',
+          { recovery: !!step },
           {
-            same: payload.intent === updateIntent(info),
-            store:
-              !!info.storeUrl &&
-              getUpdateFileType(info) === EUpdateFileType.appShell,
-            rollback: !!info.isRollbackTarget,
-            notify: info.status === EAppUpdateStatus.notify,
-            desktopShell:
-              !!platformEnv.isDesktop &&
-              getUpdateFileType(info) === EUpdateFileType.appShell,
-            auto: isAutoUpdateStrategy(info.updateStrategy),
-          },
-          {
-            Start: start,
-            Ignore: () => undefined,
-            CheckPreference: async () => {
-              const declined = (error: unknown) => {
-                defaultLogger.app.appUpdate.log(
-                  getUpdateError(error, 'download').code,
-                );
-                return false;
+            Resume: () =>
+              resumeTransfer(
+                onForceUpdate,
+                { step: step!, recoveryId: payload.recoveryId },
+                () => disposed,
+              ),
+            Check: async () => {
+              const info =
+                await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+              const start = () => {
+                if (!disposed) return downloadPackage(payload.intent);
+                return undefined;
               };
-              const enabledByUser = await backgroundApiProxy.serviceSetting
-                .getEnableAutoDownloadAppUpdate()
-                .catch(declined);
-              const allowed =
-                enabledByUser &&
-                (await backgroundApiProxy.serviceAppUpdate
-                  .canDownloadCurrentTarget()
-                  .catch(declined));
               await Machine.flow(
-                'AutoConsent',
-                { enabled: enabledByUser, allowed },
-                { Start: start, Ignore: () => undefined },
+                'AutoStart',
+                {
+                  same: payload.intent === updateIntent(info),
+                  store:
+                    !!info.storeUrl &&
+                    getUpdateFileType(info) === EUpdateFileType.appShell,
+                  rollback: !!info.isRollbackTarget,
+                  notify: info.status === EAppUpdateStatus.notify,
+                  desktopShell:
+                    !!platformEnv.isDesktop &&
+                    getUpdateFileType(info) === EUpdateFileType.appShell,
+                  auto: isAutoUpdateStrategy(info.updateStrategy),
+                },
+                {
+                  Start: start,
+                  Ignore: () => undefined,
+                  CheckPreference: async () => {
+                    const declined = (error: unknown) => {
+                      defaultLogger.app.appUpdate.log(
+                        getUpdateError(error, 'download').code,
+                      );
+                      return false;
+                    };
+                    const enabledByUser =
+                      await backgroundApiProxy.serviceSetting
+                        .getEnableAutoDownloadAppUpdate()
+                        .catch(declined);
+                    const allowed = await Machine.flow(
+                      'ConsentProbe',
+                      { enabled: enabledByUser },
+                      {
+                        Ignore: () => false,
+                        Inspect: () =>
+                          backgroundApiProxy.serviceAppUpdate
+                            .canDownloadCurrentTarget()
+                            .catch(declined),
+                      },
+                    );
+                    await Machine.flow(
+                      'AutoConsent',
+                      { enabled: enabledByUser, allowed },
+                      { Start: start, Ignore: () => undefined },
+                    );
+                  },
+                },
               );
             },
           },

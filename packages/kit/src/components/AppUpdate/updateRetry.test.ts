@@ -8,11 +8,13 @@
 // backoff timer are mocked so this runs in milliseconds and never resolves the
 // `@onekeyhq/components` package (keeps it independent of the RN component harness).
 
+import { Event as PolicyEvent } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   EUpdateErrorCode,
   createUpdateError,
   getUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { DownloadGaveUpError, runDownloadWithRetry } from './updateRetry';
 
@@ -272,6 +274,67 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
     expect((caught as DownloadGaveUpError).reason).toBe('urlDead');
     expect(op).toHaveBeenCalledTimes(1);
     expect(refreshUrl).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['network', 'link', 'cleanup'])(
+    'a cancellation during %s never retries the operation',
+    async (stage) => {
+      const cancel = createUpdateError({
+        code: EUpdateErrorCode.cancelled,
+        step: stage === 'cleanup' ? 'cleanup' : 'download',
+      });
+      const op = jest.fn().mockRejectedValue(
+        stage === 'network'
+          ? transientError()
+          : createUpdateError({
+              code: EUpdateErrorCode.httpError,
+              step: 'download',
+              httpStatus: 403,
+            }),
+      );
+      const timer = jest.spyOn(timerUtils, 'wait');
+      const cleanup = jest.fn().mockRejectedValue(cancel);
+      if (stage !== 'cleanup') timer.mockRejectedValueOnce(cancel);
+      try {
+        await expect(
+          runDownloadWithRetry(op, 'downloadPackage', {
+            step: 'download',
+            refreshUrl: async () =>
+              stage === 'cleanup'
+                ? PolicyEvent.DiffWithdrawn
+                : {
+                    refreshed: false as const,
+                    retryableError: {
+                      code: EUpdateErrorCode.networkError,
+                      step: 'download' as const,
+                    },
+                  },
+            clearOldDownload: cleanup,
+          }),
+        ).rejects.toMatchObject({ message: cancel.message });
+        expect(op).toHaveBeenCalledTimes(1);
+        expect(cleanup).toHaveBeenCalledTimes(stage === 'cleanup' ? 1 : 0);
+      } finally {
+        timer.mockRestore();
+      }
+    },
+  );
+
+  test('a failed network wait does not consume another attempt', async () => {
+    const failure = createUpdateError({
+      code: EUpdateErrorCode.timeout,
+      step: 'download',
+    });
+    const timer = jest.spyOn(timerUtils, 'wait').mockRejectedValueOnce(failure);
+    const op = jest.fn().mockRejectedValue(transientError());
+    try {
+      await expect(
+        runDownloadWithRetry(op, 'downloadPackage', { step: 'download' }),
+      ).rejects.toMatchObject({ message: failure.message });
+      expect(op).toHaveBeenCalledTimes(1);
+    } finally {
+      timer.mockRestore();
+    }
   });
 
   test('aborts promptly during signed URL refresh backoff without retrying expired URL', async () => {

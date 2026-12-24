@@ -8,6 +8,7 @@ import {
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
+  type CommandStorage,
   Machine,
   type Operation,
   type OperationStorage,
@@ -33,6 +34,19 @@ export const updateStore = {
   set: (
     update: IAppUpdateInfo | ((current: IAppUpdateInfo) => IAppUpdateInfo),
   ) => write(() => appUpdatePersistAtom.set(update)),
+};
+
+// A single BG heap owns this key. The async adapter also works in the
+// extension service worker, where synchronous storage is a no-op.
+const commandKey = 'app-update:commands:v1';
+export const commandStorage: CommandStorage = {
+  load: async () => (await appStorage.getItem(commandKey)) ?? null,
+  compareAndSet: (previous, next) =>
+    write(async () => {
+      if ((await commandStorage.load()) !== previous) return false;
+      await appStorage.setItem(commandKey, next);
+      return (await commandStorage.load()) === next;
+    }),
 };
 
 export type ILaunchData = { restarting: boolean };
@@ -146,37 +160,86 @@ export async function clearPendingInstallTask() {
 // read only until the first BG commit or explicit developer reset.
 const extensionMarker = () =>
   `app-update:shown:${platformEnv.version}:${platformEnv.bundleVersion ?? '0'}`;
+// A destroyed window may never send the acknowledgement. Its short lease
+// expires without modifying the persisted marker.
+let notice: { intent: string; id: string; expires: number } | undefined;
 export const completionStore = {
   async read(legacy: boolean) {
     if (!platformEnv.isExtension) return isWhatsNewShown();
     const stored = await appStorage.getItem(extensionMarker());
-    return stored === null || stored === undefined ? legacy : stored === '1';
+    return stored === null || stored === undefined
+      ? legacy
+      : stored === '1' || stored === 'bundle' || stored === 'shell';
   },
   reset: () =>
     write(async () => {
+      notice = undefined;
       if (platformEnv.isExtension)
         await appStorage.setItem(extensionMarker(), '0');
       else await clearWhatsNewShown();
     }),
-  record: (intent: string) =>
+  claim: (intent: string, legacy: boolean, id: string) =>
+    write(async () => {
+      const seen = await completionStore.read(legacy);
+      const live = await updateStore.get();
+      const now = Date.now();
+      const expires = now + 30_000;
+      const result = Machine.rules.NoticeClaim({
+        same: updateIntent(live) === intent,
+        installed: !!isFirstLaunchAfterUpdated(live),
+        seen,
+        busy: notice?.intent === intent && notice.expires > now,
+      });
+      const reply = () => ({ result, id, expires });
+      return Machine.act<typeof result, ReturnType<typeof reply>>(result, {
+        AlreadySeen: reply,
+        Superseded: reply,
+        Deferred: reply,
+        Claimed: () => {
+          notice = { intent, id, expires };
+          return reply();
+        },
+      });
+    }),
+  record: (intent: string, id: string, presented: boolean) =>
     write(async () => {
       const live = await updateStore.get();
       return Machine.flow(
-        'CompletionCommit',
+        'NoticeAck',
         {
-          same: updateIntent(live) === intent,
-          installed: !!isFirstLaunchAfterUpdated(live),
-          locked: false,
-          defer: false,
+          owner: notice?.id === id && notice.intent === intent,
+          presented,
+          expired: Date.now() >= (notice?.expires ?? 0),
         },
         {
-          Superseded: () => undefined,
-          Wait: () => undefined,
-          Unlock: () => undefined,
-          Commit: async () => {
-            if (platformEnv.isExtension)
-              await appStorage.setItem(extensionMarker(), '1');
-            else await markWhatsNewShown(!!live.jsBundleVersion);
+          Superseded: () => 'Superseded' as const,
+          Release: () => {
+            notice = undefined;
+            return 'Deferred' as const;
+          },
+          Record: async () => {
+            notice = undefined;
+            return Machine.flow(
+              'CompletionMarker',
+              {
+                same: updateIntent(live) === intent,
+                installed: !!isFirstLaunchAfterUpdated(live),
+                seen: await completionStore.read(false),
+              },
+              {
+                Superseded: () => 'Superseded' as const,
+                AlreadySeen: () => 'AlreadySeen' as const,
+                Commit: async () => {
+                  if (platformEnv.isExtension)
+                    await appStorage.setItem(
+                      extensionMarker(),
+                      live.jsBundleVersion ? 'bundle' : 'shell',
+                    );
+                  else await markWhatsNewShown(!!live.jsBundleVersion);
+                  return 'Committed' as const;
+                },
+              },
+            );
           },
         },
       );

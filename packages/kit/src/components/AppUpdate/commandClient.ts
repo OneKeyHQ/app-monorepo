@@ -12,6 +12,7 @@ export const { runFromSnapshot, runCommand, runCommandResult, subcommand } =
   connectCommands(
     (message) => backgroundApiProxy.serviceAppUpdate.runUpdateStep(message),
     () => generateUUID(),
+    true,
   );
 
 // window.open needs the original click on single-runtime Desktop and Web.

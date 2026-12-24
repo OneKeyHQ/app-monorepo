@@ -126,9 +126,14 @@ class ServicePendingInstallTask {
       refreshUpdateStatus ??
       (async () => {
         const svc = this.backgroundApi?.serviceAppUpdate as
-          | { refreshUpdateStatus?: () => Promise<void> }
+          | {
+              refreshUpdateStatus?: (
+                intent?: string,
+                postTask?: boolean,
+              ) => Promise<void>;
+            }
           | undefined;
-        await svc?.refreshUpdateStatus?.();
+        await svc?.refreshUpdateStatus?.(undefined, true);
       });
   }
 
@@ -2294,6 +2299,7 @@ class ServicePendingInstallTask {
         onInspectActivation: async () =>
           PolicyEvent[
             Machine.rules.ActivationResult({
+              same: pendingTaskMatches(task),
               clock: Machine.rules.TaskClock(clock),
             })
           ],
@@ -2311,10 +2317,6 @@ class ServicePendingInstallTask {
         },
         onRetryInterrupted: async () => {
           await fail(true);
-          return null;
-        },
-        onQuarantine: async () => {
-          await fail(false);
           return null;
         },
       });

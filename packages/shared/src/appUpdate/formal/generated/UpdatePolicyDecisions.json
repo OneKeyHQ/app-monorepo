@@ -22,6 +22,7 @@
     "Channel",
     "CheckLater",
     "Cold",
+    "Committing",
     "Compare",
     "Completed",
     "Completion",
@@ -105,6 +106,7 @@
     "Cancel",
     "Cancelled",
     "Check",
+    "Committed",
     "Compare",
     "Corrupt",
     "DamagedShell",
@@ -138,7 +140,6 @@
     "InvalidReceipt",
     "LegacyReady",
     "LimitReached",
-    "Locked",
     "Manual",
     "ManualDesktop",
     "Marked",
@@ -148,6 +149,7 @@
     "NoTask",
     "NotDue",
     "NotStarted",
+    "NoticePrepared",
     "Offline",
     "OlderCustom",
     "OtherTarget",
@@ -177,7 +179,6 @@
     "RetryScheduled",
     "RetrySignature",
     "Rollback",
-    "RolledBack",
     "Running",
     "Seamless",
     "ShellNewer",
@@ -439,7 +440,12 @@
       "Rechecked",
       "Superseded"
     ],
-    "CommitCompletion": [],
+    "CommitCompletion": [
+      "ActionFailed",
+      "Committed",
+      "Deferred",
+      "Superseded"
+    ],
     "DisableDiff": [
       "ActionFailed",
       "Cancelled",
@@ -489,7 +495,6 @@
       "AlreadySeen",
       "DesktopPackage",
       "Force",
-      "Locked",
       "Manual",
       "Rollback",
       "Seamless",
@@ -505,10 +510,7 @@
       "GraceExpired",
       "HandedOff",
       "Mismatch",
-      "NotStarted",
       "ReceiptExpired",
-      "RestartFailed",
-      "RolledBack",
       "Superseded"
     ],
     "InspectBuiltin": [
@@ -568,7 +570,10 @@
     ],
     "LogBackoff": [],
     "None": [],
-    "NotifyDesktop": [],
+    "NotifyDesktop": [
+      "ActionFailed",
+      "NoticePrepared"
+    ],
     "NotifyRestartFailure": [],
     "OpenStore": [
       "HandedOff",
@@ -779,29 +784,21 @@
       "Withdrawn"
     ],
     "RestoreBuiltin": [
-      "BootFailed",
       "Cancelled",
-      "Deferred",
-      "Expired",
       "HandedOff",
       "Missing",
       "NotStarted",
       "Rejected",
-      "RestartFailed",
       "Withdrawn"
     ],
     "Retire": [],
     "RetryInterrupted": [],
     "RevalidateAndApply": [
-      "BootFailed",
       "Cancelled",
-      "Deferred",
-      "Expired",
       "HandedOff",
       "Missing",
       "NotStarted",
       "Rejected",
-      "RestartFailed",
       "Withdrawn"
     ],
     "RunRequest": [
@@ -812,7 +809,10 @@
       "Transient",
       "UrlExpired"
     ],
-    "ShowChangelog": [],
+    "ShowChangelog": [
+      "ActionFailed",
+      "NoticePrepared"
+    ],
     "ShowForced": [],
     "ShowForcedReady": [],
     "ShowForcedStore": [],
@@ -1092,17 +1092,30 @@
           "Recover",
           "Running",
           "Wait"
+        ],
+        "same": [
+          false,
+          true
         ]
       },
       "results": [
         "Superseded",
+        "Superseded",
+        "Superseded",
         "Active",
+        "Superseded",
         "ReceiptExpired",
         "Superseded",
+        "Superseded",
+        "Superseded",
         "GraceExpired",
+        "Superseded",
         "Mismatch",
+        "Superseded",
         "GraceExpired",
+        "Superseded",
         "HandedOff",
+        "Superseded",
         "HandedOff"
       ]
     },
@@ -1413,6 +1426,18 @@
         "Ignore",
         "Ignore",
         "Start"
+      ]
+    },
+    "AutoEntry": {
+      "axes": {
+        "recovery": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Check",
+        "Resume"
       ]
     },
     "AutoPublish": {
@@ -3199,6 +3224,32 @@
         "Defer"
       ]
     },
+    "CompletionMarker": {
+      "axes": {
+        "installed": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ],
+        "seen": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Commit",
+        "AlreadySeen"
+      ]
+    },
     "ConfirmDialog": {
       "axes": {
         "extension": [
@@ -3223,6 +3274,18 @@
         "CheckLive",
         "CheckLive",
         "CheckLive"
+      ]
+    },
+    "ConsentProbe": {
+      "axes": {
+        "enabled": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Ignore",
+        "Inspect"
       ]
     },
     "ConsentWithdrawn": {
@@ -3397,6 +3460,24 @@
       "results": [
         "Inline",
         "Queue"
+      ]
+    },
+    "DeferredTarget": {
+      "axes": {
+        "present": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Skip",
+        "Skip",
+        "Skip",
+        "Continue"
       ]
     },
     "Desktop": {
@@ -5196,6 +5277,81 @@
         false
       ]
     },
+    "ForegroundOwner": {
+      "axes": {
+        "control": [
+          "Allow",
+          "Freeze",
+          "Ignore"
+        ],
+        "installed": [
+          false,
+          true
+        ],
+        "owned": [
+          false,
+          true
+        ],
+        "ready": [
+          false,
+          true
+        ],
+        "retired": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Wait",
+        "Inspect",
+        "Inspect",
+        "Wait",
+        "Wait",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Wait",
+        "Wait",
+        "Inspect",
+        "Inspect",
+        "Wait",
+        "Wait",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Wait",
+        "Wait",
+        "Inspect",
+        "Inspect",
+        "Wait",
+        "Wait",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect",
+        "Inspect"
+      ]
+    },
     "FullRetry": {
       "axes": {
         "reason": [
@@ -5871,6 +6027,32 @@
         "Install",
         "Replace",
         "RestartOnly"
+      ]
+    },
+    "InstallerSlot": {
+      "axes": {
+        "bg": [
+          false,
+          true
+        ],
+        "busy": [
+          false,
+          true
+        ],
+        "ui": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Acquire",
+        "Wait",
+        "Wait",
+        "Wait",
+        "Wait",
+        "Wait",
+        "Wait",
+        "Wait"
       ]
     },
     "Intent": {
@@ -7111,6 +7293,88 @@
         true,
         false,
         false
+      ]
+    },
+    "NoticeAck": {
+      "axes": {
+        "expired": [
+          false,
+          true
+        ],
+        "owner": [
+          false,
+          true
+        ],
+        "presented": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Superseded",
+        "Release",
+        "Record",
+        "Superseded",
+        "Superseded",
+        "Release",
+        "Release"
+      ]
+    },
+    "NoticeClaim": {
+      "axes": {
+        "busy": [
+          false,
+          true
+        ],
+        "installed": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ],
+        "seen": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Claimed",
+        "AlreadySeen",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Superseded",
+        "Deferred",
+        "AlreadySeen"
+      ]
+    },
+    "NoticeDisplay": {
+      "axes": {
+        "approval": [
+          false,
+          true
+        ],
+        "expired": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Present",
+        "Wait",
+        "Wait",
+        "Wait"
       ]
     },
     "NotifyRetry": {
@@ -9160,13 +9424,21 @@
         "installed": [
           false,
           true
+        ],
+        "postTask": [
+          false,
+          true
         ]
       },
       "results": [
         "Recover",
+        "Recover",
         "Complete",
         "Discard",
-        "Complete"
+        "Discard",
+        "Discard",
+        "Complete",
+        "Discard"
       ]
     },
     "Reenter": {
@@ -13850,6 +14122,24 @@
         "effect": "Retire"
       }
     },
+    "Committing": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "Committed": {
+        "nextState": "Completed",
+        "effect": "None"
+      },
+      "Deferred": {
+        "nextState": "AwaitUnlock",
+        "effect": "None"
+      },
+      "Superseded": {
+        "nextState": "Stopped",
+        "effect": "None"
+      }
+    },
     "Compare": {
       "BundleNewer": {
         "nextState": "Mode",
@@ -13870,36 +14160,40 @@
     },
     "Completed": {},
     "Completion": {
+      "ActionFailed": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
       "AlreadySeen": {
-        "nextState": "Completed",
+        "nextState": "Committing",
         "effect": "CommitCompletion"
       },
       "DesktopPackage": {
-        "nextState": "Completed",
+        "nextState": "Completion",
         "effect": "NotifyDesktop"
       },
       "Force": {
-        "nextState": "Completed",
+        "nextState": "Completion",
         "effect": "ShowChangelog"
-      },
-      "Locked": {
-        "nextState": "AwaitUnlock",
-        "effect": "None"
       },
       "Manual": {
-        "nextState": "Completed",
+        "nextState": "Completion",
         "effect": "ShowChangelog"
       },
+      "NoticePrepared": {
+        "nextState": "Committing",
+        "effect": "CommitCompletion"
+      },
       "Rollback": {
-        "nextState": "Completed",
+        "nextState": "Committing",
         "effect": "CommitCompletion"
       },
       "Seamless": {
-        "nextState": "Completed",
+        "nextState": "Committing",
         "effect": "CommitCompletion"
       },
       "Silent": {
-        "nextState": "Completed",
+        "nextState": "Committing",
         "effect": "CommitCompletion"
       }
     },
@@ -13916,24 +14210,12 @@
         "nextState": "Deferred",
         "effect": "None"
       },
-      "BootFailed": {
-        "nextState": "Stopped",
-        "effect": "Quarantine"
-      },
       "Busy": {
         "nextState": "Gate",
         "effect": "None"
       },
       "Cancelled": {
         "nextState": "Deferred",
-        "effect": "None"
-      },
-      "Deferred": {
-        "nextState": "Deferred",
-        "effect": "None"
-      },
-      "Expired": {
-        "nextState": "Stopped",
         "effect": "None"
       },
       "GraceExpired": {
@@ -13979,10 +14261,6 @@
       "RetryScheduled": {
         "nextState": "RetryTask",
         "effect": "None"
-      },
-      "RolledBack": {
-        "nextState": "Stopped",
-        "effect": "Quarantine"
       },
       "Startup": {
         "nextState": "Confirm",

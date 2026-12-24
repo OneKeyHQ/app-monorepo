@@ -84,6 +84,10 @@ jest.mock('../states/jotai/atoms/devSettings', () => ({
 }));
 
 const appStorageMock = {
+  getItem: async (key: string) => syncStorageBackingMap.get(key) ?? null,
+  setItem: async (key: string, value: string) => {
+    syncStorageBackingMap.set(key, value);
+  },
   syncStorage: {
     // Returns synchronously (the real syncStorage is sync; ServiceAppUpdate's
     // budget reads do not await). The budget key is key-addressed via the
@@ -365,9 +369,19 @@ describe('ServiceAppUpdate state transitions', () => {
       .spyOn(syncStorage, 'setObject')
       .mockImplementation(() => undefined);
     try {
-      await service.recordCompletion('stale');
+      expect((await service.claimCompletion('stale', false)).result).toBe(
+        'Superseded',
+      );
+      const first = await service.claimCompletion(intent, false);
+      expect(first.result).toBe('Claimed');
+      expect((await service.claimCompletion(intent, false)).result).toBe(
+        'Deferred',
+      );
+      await service.recordCompletion(intent, first.id, false);
       expect(store).not.toHaveBeenCalled();
-      await service.recordCompletion(intent);
+      const claim = await service.claimCompletion(intent, false);
+      expect(claim.result).toBe('Claimed');
+      await service.recordCompletion(intent, claim.id, true);
       expect(store).toHaveBeenCalledWith(
         'onekey_whats_new_shown',
         expect.objectContaining({ appVersion: '1.0.0' }),
@@ -375,6 +389,141 @@ describe('ServiceAppUpdate state transitions', () => {
     } finally {
       store.mockRestore();
     }
+  });
+
+  test.each([
+    EPendingInstallTaskStatus.pending,
+    EPendingInstallTaskStatus.running,
+    EPendingInstallTaskStatus.appliedWaitingVerify,
+  ])(
+    'foreground leaves the same target to its %s install task',
+    async (status) => {
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '2',
+        status: EAppUpdateStatus.ready,
+      });
+      resetPendingTask({
+        status,
+        type: EPendingInstallTaskType.jsBundleSwitch,
+        targetAppVersion: '1.0.0',
+        targetBundleVersion: '2',
+      });
+      jest.spyOn(service, 'processPendingInstallTask').mockResolvedValue(false);
+      const reconcile = jest.spyOn(service, 'reconcileAppShellPackage');
+      await expect(service.reconcileForeground()).resolves.toBeUndefined();
+      expect(reconcile).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(['expired', 'exhausted'])(
+    'retired %s task cannot reinstall via the foreground',
+    async (reason) => {
+      const native = platformEnv.isNative;
+      Object.assign(platformEnv, { isNative: true });
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '2',
+        status: EAppUpdateStatus.ready,
+        updateStrategy: EUpdateStrategy.seamless,
+        ...(reason === 'exhausted' ? { freezeUntil: Date.now() + 10_000 } : {}),
+      });
+      if (reason === 'expired')
+        resetPendingTask({
+          status: EPendingInstallTaskStatus.pending,
+          type: EPendingInstallTaskType.jsBundleSwitch,
+          targetAppVersion: '1.0.0',
+          targetBundleVersion: '2',
+          expiresAt: 1,
+        });
+      jest
+        .spyOn(service, 'processPendingInstallTask')
+        .mockImplementation(async () => {
+          resetPendingTask();
+          return false;
+        });
+      try {
+        await expect(service.reconcileForeground()).resolves.toBeUndefined();
+      } finally {
+        Object.assign(platformEnv, { isNative: native });
+      }
+    },
+  );
+
+  test('BG arbitrates manual installation and startup using an owned slot', async () => {
+    resetPendingTask({ status: EPendingInstallTaskStatus.running });
+    expect(await service.claimUiInstall()).toBeUndefined();
+    resetPendingTask({
+      status: EPendingInstallTaskStatus.appliedWaitingVerify,
+    });
+    expect(await service.claimUiInstall()).toBeUndefined();
+    resetPendingTask({ status: EPendingInstallTaskStatus.pending });
+    const owner = await service.claimUiInstall();
+    expect(owner).toBeTruthy();
+    await service.releaseUiInstall('stale');
+    expect(await service.claimUiInstall()).toBeUndefined();
+    expect(await service.processPendingInstallTask()).toBe(false);
+    await service.releaseUiInstall(owner!);
+    expect(await service.claimUiInstall()).toBeTruthy();
+  });
+
+  test('concurrent command receipts only advance from the observed revision', async () => {
+    const { commandStorage } = require('./appUpdateStorage');
+    expect(await commandStorage.load()).toBeNull();
+    expect(
+      await Promise.all([
+        commandStorage.compareAndSet(null, 'first'),
+        commandStorage.compareAndSet(null, 'second'),
+      ]),
+    ).toEqual([true, false]);
+    expect(await commandStorage.load()).toBe('first');
+    expect(await commandStorage.compareAndSet('first', 'next')).toBe(true);
+    expect(await commandStorage.load()).toBe('next');
+  });
+
+  test.each(['budget', 'receipt', 'replaced'])(
+    'resume rejects %s read failures and stale targets',
+    async (scenario) => {
+      resetAtom({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.downloadPackageFailed,
+        updateError: { code: EUpdateErrorCode.networkError, step: 'download' },
+      });
+      const { updateStore } = require('./appUpdateStorage');
+      const control = jest
+        .spyOn(service, 'shouldSkipTargetByControl')
+        .mockImplementationOnce(async () => {
+          if (scenario === 'budget')
+            return Promise.reject(new Error('read failure'));
+          if (scenario === 'receipt')
+            jest
+              .spyOn(updateStore, 'get')
+              .mockRejectedValueOnce(new Error('storage unavailable'));
+          else
+            resetAtom({
+              latestVersion: '3.0.0',
+              status: EAppUpdateStatus.notify,
+            });
+          return false;
+        });
+      try {
+        await expect(service.shouldResumeStalledDownload()).resolves.toBeNull();
+        expect(control).toHaveBeenCalledTimes(1);
+        expect(atomValue.latestVersion).toBe(
+          scenario === 'replaced' ? '3.0.0' : '2.0.0',
+        );
+      } finally {
+        control.mockRestore();
+        if (jest.isMockFunction(updateStore.get)) updateStore.get.mockRestore();
+      }
+    },
+  );
+
+  test('task cleanup preserves installed evidence for foreground confirmation', async () => {
+    resetAtom({ latestVersion: '1.0.0', status: EAppUpdateStatus.ready });
+    const original = await service.getUpdateInfo();
+    await service.refreshUpdateStatus(undefined, true);
+    expect(await service.getUpdateInfo()).toEqual(original);
   });
 
   test('a failed desktop build probe does not block foreground reconciliation', async () => {
@@ -3331,6 +3480,38 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(atomValue.status).toBe(EAppUpdateStatus.done);
     });
 
+    test('a concurrent install supersedes the builtin rollback request', async () => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      BundleUpdate.getJsBundlePath.mockResolvedValueOnce('/custom/bundle.js');
+      resetAtom({
+        status: EAppUpdateStatus.ready,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '5',
+        updateAt: 0,
+      });
+      mockLatestInfo({
+        version: '1.0.0',
+        jsBundleCount: 0,
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+      jest.spyOn(service, 'refreshUpdateStatus').mockResolvedValue(undefined);
+      const newer = {
+        revision: 33,
+        status: EPendingInstallTaskStatus.running,
+        targetBundleVersion: '9',
+      };
+      BundleUpdate.getNativeBuildNumber.mockImplementationOnce(async () => {
+        resetPendingTask(newer);
+        return '2';
+      });
+      await service.fetchAppUpdateInfo(true);
+      expect(pendingInstallTaskValue).toEqual(newer);
+      expect(atomValue.jsBundleVersion).toBe('5');
+    });
+
     test('triggers jsBundleRollbackToBuiltin when jsBundleCount is 0 and custom bundle is active, resetting stale atom status', async () => {
       const {
         BundleUpdate,
@@ -5857,6 +6038,48 @@ describe('ServiceAppUpdate failedRecoveryTimer retry limit', () => {
     await jest.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
     expect(atomValue.status).toBe(EAppUpdateStatus.notify);
   });
+
+  test.each(['write', 'replace'])(
+    'recovery freeze fails safely on %s',
+    async (mode) => {
+      const { updateStore } = require('./appUpdateStorage');
+      for (let i = 0; i < 4; i += 1) {
+        resetAtom({
+          status: EAppUpdateStatus.downloadPackage,
+          latestVersion: '2.0.0',
+        });
+        await service.downloadPackageFailed({
+          code: EUpdateErrorCode.networkError,
+          step: 'download',
+        });
+        if (i === 3) {
+          const save = updateStore.set;
+          const write = jest
+            .spyOn(updateStore, 'set')
+            .mockImplementationOnce(async (update: unknown) => {
+              if (mode === 'write')
+                return Promise.reject(new Error('storage unavailable'));
+              resetAtom({
+                status: EAppUpdateStatus.notify,
+                latestVersion: '3.0.0',
+              });
+              return save(update);
+            });
+          try {
+            await jest.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+            expect(write).toHaveBeenCalled();
+          } finally {
+            write.mockRestore();
+          }
+        } else await jest.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+      }
+      expect(atomValue.latestVersion).toBe(
+        mode === 'write' ? '2.0.0' : '3.0.0',
+      );
+      expect(atomValue.downloadRetryExhausted).not.toBe(true);
+      expect(atomValue.freezeUntil).toBeFalsy();
+    },
+  );
 
   test('exceeding retry limit freezes and ignores target', async () => {
     // Simulate 4 consecutive failures + 2h resets (MAX = 3)

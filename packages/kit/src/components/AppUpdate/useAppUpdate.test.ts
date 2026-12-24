@@ -22,11 +22,23 @@
 
 jest.mock('../../background/instance/backgroundApiProxy', () => {
   const svc = {
+    claimUiInstall: jest.fn(async () => 'ui'),
+    releaseUiInstall: jest.fn(async () => undefined),
     wasCompletionShown: async (legacy: boolean) => legacy,
-    recordCompletion: async () =>
-      require('@onekeyhq/shared/src/appUpdate').markWhatsNewShown(
-        !!(await svc.getUpdateInfo())?.jsBundleVersion,
-      ),
+    claimCompletion: jest.fn(async () => ({
+      result: 'Claimed',
+      id: 'test',
+      expires: Date.now() + 30_000,
+    })),
+    recordCompletion: jest.fn(
+      async (_intent: string, _id: string, presented: boolean) => {
+        if (!presented) return 'Deferred';
+        await require('@onekeyhq/shared/src/appUpdate').markWhatsNewShown(
+          !!(await svc.getUpdateInfo())?.jsBundleVersion,
+        );
+        return 'Committed';
+      },
+    ),
     runUpdateStep:
       require('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions').createCommandHost(),
     reconcileForeground: (): Promise<any> =>
@@ -404,7 +416,9 @@ import {
   Machine,
   Event as PolicyEvent,
   State as PolicyState,
+  createCommandHost,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -2385,6 +2399,100 @@ describe('useDownloadPackage', () => {
       expect(onSuccess).toHaveBeenCalledTimes(1);
     });
 
+    test.each(['retry', 'restartFailed', 'disconnected'])(
+      'a lost install acknowledgement preserves the restart lock until failure (%s)',
+      async (mode) => {
+        svc.getUpdateInfo.mockResolvedValue({
+          status: EAppUpdateStatus.ready,
+          latestVersion: '1.0.0',
+          jsBundleVersion: '24910529',
+          updateStrategy: EUpdateStrategy.silent,
+          downloadedEvent: { downloadUrl: 'https://cdn.onekey.so/bundle.zip' },
+        });
+        const original = svc.runUpdateStep;
+        let ledger: string | null = null;
+        let lost = false;
+        svc.runUpdateStep = async (
+          message: Parameters<ReturnType<typeof createCommandHost>>[0],
+        ) => {
+          const host = createCommandHost({
+            load: async () => ledger,
+            compareAndSet: async (prior, next) => {
+              if (ledger !== prior) return false;
+              ledger = next;
+              return true;
+            },
+          });
+          const response = await host(JSON.parse(JSON.stringify(message)));
+          if (
+            (!lost || mode === 'disconnected') &&
+            message.kind === 'return' &&
+            message.method === 'onRevalidateAndApply'
+          ) {
+            lost = true;
+            if (mode === 'restartFailed')
+              appEventBus.emitToSelf({
+                type: EAppEventBusNames.BundleUpdateRestartFailed,
+                payload: undefined,
+              });
+            throw new OneKeyLocalError('lost BG response');
+          }
+          return JSON.parse(JSON.stringify(response));
+        };
+        try {
+          const { result } = renderHook(() => useDownloadPackage());
+          await act(async () => {
+            const first = result.current.installPackage(jest.fn(), jest.fn());
+            if (mode === 'disconnected')
+              await expect(first).rejects.toThrow('lost BG response');
+            else await first;
+            expect(lost).toBe(true);
+            expect(bundleUpd.installBundle).toHaveBeenCalledTimes(1);
+            await result.current.installPackage(jest.fn(), jest.fn());
+          });
+          expect(bundleUpd.installBundle).toHaveBeenCalledTimes(
+            mode === 'restartFailed' ? 2 : 1,
+          );
+        } finally {
+          svc.runUpdateStep = original;
+        }
+      },
+    );
+
+    test('manual handoff rechecks the shell revision', async () => {
+      const data = { status: EAppUpdateStatus.ready, latestVersion: '2.0.0' };
+      svc.getUpdateInfo
+        .mockResolvedValueOnce(data)
+        .mockResolvedValue({ ...data, latestVersion: '3.0.0' });
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.installPackage(jest.fn(), jest.fn());
+      });
+      expect(svc.getUpdateInfo).toHaveBeenCalledTimes(2);
+      expect(appUpd.installPackage).not.toHaveBeenCalled();
+    });
+
+    test('cancelled native handoff releases the UI installer slot', async () => {
+      svc.getUpdateInfo.mockResolvedValue({
+        status: EAppUpdateStatus.ready,
+        latestVersion: '2.0.0',
+      });
+      appUpd.installPackage.mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.cancelled,
+          step: 'install',
+        }),
+      );
+      const { result } = renderHook(() => useDownloadPackage());
+      const success = jest.fn();
+      await act(async () => {
+        await result.current.installPackage(success, jest.fn());
+      });
+      expect(appUpd.installPackage).toHaveBeenCalledTimes(1);
+      expect(success).not.toHaveBeenCalled();
+      expect(svc.releaseUiInstall).toHaveBeenCalledWith('ui');
+    });
+
     test('jsBundle repeated clicks after install succeeds are ignored until restart', async () => {
       const onSuccess = jest.fn();
       const onFail = jest.fn();
@@ -3308,6 +3416,81 @@ describe('useAppUpdateInfo useEffect', () => {
 
   // ----- C1. First launch after update -----
   describe('first launch after update', () => {
+    test('a panel approval arriving during the completion claim leaves the notice available', async () => {
+      await clearWhatsNewShown();
+      mockPlatformEnv.isExtensionUiSidePanel = true;
+      setAtom({
+        status: EAppUpdateStatus.notify,
+        latestVersion: '1.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      svc.claimCompletion.mockImplementationOnce(async () => {
+        sidePanelUiState.hasReceivedPushedModal = true;
+        return { result: 'Claimed', id: 'old', expires: Date.now() + 30_000 };
+      });
+      const hooks = requireFreshHooks();
+      renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+      expect(svc.recordCompletion).toHaveBeenCalledWith(
+        expect.any(String),
+        'old',
+        false,
+      );
+      expect(nav.pushModal).not.toHaveBeenCalled();
+      expect(svc.refreshUpdateStatus).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      'desktop',
+      'desktopFailed',
+      'prepareFailed',
+      'superseded',
+      'storageFailed',
+      'force',
+      'silent',
+    ])(
+      'completion with %s only publishes a committed notice',
+      async (scenario) => {
+        await clearWhatsNewShown();
+        mockPlatformEnv.isDesktop = scenario.startsWith('desktop');
+        const strategy = {
+          force: EUpdateStrategy.force,
+          silent: EUpdateStrategy.silent,
+        };
+        setAtom({
+          status: EAppUpdateStatus.notify,
+          latestVersion: '1.0.0',
+          updateStrategy:
+            scenario === 'force' || scenario === 'silent'
+              ? strategy[scenario]
+              : EUpdateStrategy.manual,
+        });
+        const failed =
+          scenario === 'desktopFailed' || scenario === 'prepareFailed';
+        if (failed)
+          svc.refreshCurrentFeaturedChangelog.mockRejectedValueOnce(
+            new Error('fetch failed'),
+          );
+        if (scenario === 'superseded')
+          svc.claimCompletion.mockResolvedValueOnce({ result: 'Superseded' });
+        if (scenario === 'storageFailed')
+          svc.claimCompletion.mockRejectedValueOnce(new Error('write failed'));
+        const hooks = requireFreshHooks();
+        renderHook(() => hooks.useAppUpdateInfo(false, true));
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+        expect(svc.claimCompletion).toHaveBeenCalledTimes(failed ? 0 : 1);
+        const success = ['desktop', 'force', 'silent'].includes(scenario);
+        expect(svc.refreshUpdateStatus).toHaveBeenCalledTimes(success ? 1 : 0);
+        expect(nav.pushModal).toHaveBeenCalledTimes(
+          scenario === 'force' ? 1 : 0,
+        );
+      },
+    );
+
     test.each([true, false])(
       'revalidates activation after unlock (replaced=%s)',
       async (replaced) => {
@@ -3383,6 +3566,7 @@ describe('useAppUpdateInfo useEffect', () => {
       });
 
       expect(nav.pushModal).toHaveBeenCalledWith('AppUpdateModal', {
+        params: { bundle: false },
         screen: 'WhatsNew',
       });
       expect(svc.refreshUpdateStatus).toHaveBeenCalled();
@@ -3495,6 +3679,7 @@ describe('useAppUpdateInfo useEffect', () => {
 
       expect(svc.refreshCurrentFeaturedChangelog).not.toHaveBeenCalled();
       expect(nav.pushModal).toHaveBeenCalledWith('AppUpdateModal', {
+        params: { bundle: true },
         screen: 'WhatsNew',
       });
       expect(svc.refreshUpdateStatus).toHaveBeenCalled();
@@ -4046,32 +4231,66 @@ describe('useAppUpdateInfo useEffect', () => {
       mockPlatformEnv.bundleVersion = '1';
     });
 
-    test('status=done + needUpdate + force → toUpdatePreviewPage(full)', async () => {
+    test('a late mandatory release does not open a preview in a closed window', async () => {
       setAtom({
         status: EAppUpdateStatus.done,
         latestVersion: '1.0.0',
         updateStrategy: EUpdateStrategy.manual,
       });
-      svc.fetchAppUpdateInfo.mockResolvedValue({
-        latestVersion: '2.0.0',
-        updateStrategy: EUpdateStrategy.force,
-        status: EAppUpdateStatus.notify,
-      });
-
+      let resolve!: (info: Record<string, unknown>) => void;
+      svc.fetchAppUpdateInfo.mockReturnValueOnce(
+        new Promise((done) => {
+          resolve = done;
+        }),
+      );
       const hooks = requireFreshHooks();
-      renderHook(() => hooks.useAppUpdateInfo(false, true));
-
+      const owner = renderHook(() => hooks.useAppUpdateInfo(false, true));
       await act(async () => {
         await jest.runAllTimersAsync();
       });
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-        jest.runAllTimers();
-      });
-
       expect(svc.fetchAppUpdateInfo).toHaveBeenCalled();
+      owner.unmount();
+      await act(async () => {
+        resolve({
+          latestVersion: '2.0.0',
+          updateStrategy: EUpdateStrategy.force,
+          status: EAppUpdateStatus.notify,
+        });
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushFullModal).not.toHaveBeenCalled();
     });
+
+    test.each([undefined, 'https://apps.apple.com/app/id123'])(
+      'forced release opens preview for store %s',
+      async (storeUrl) => {
+        setAtom({
+          status: EAppUpdateStatus.done,
+          latestVersion: '1.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        svc.fetchAppUpdateInfo.mockResolvedValue({
+          storeUrl,
+          latestVersion: '2.0.0',
+          updateStrategy: EUpdateStrategy.force,
+          status: EAppUpdateStatus.notify,
+        });
+
+        const hooks = requireFreshHooks();
+        renderHook(() => hooks.useAppUpdateInfo(false, true));
+
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+        await act(async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+          jest.runAllTimers();
+        });
+
+        expect(svc.fetchAppUpdateInfo).toHaveBeenCalled();
+      },
+    );
 
     test.each([
       EAppUpdateStatus.downloadPackage,
@@ -5430,6 +5649,236 @@ describe('generated update transfer machine', () => {
     bundleUpd.clearDownload.mockResolvedValue(undefined);
   });
 
+  const failures = [
+    EUpdateErrorCode.invalidArgument,
+    EUpdateErrorCode.storageError,
+    EUpdateErrorCode.cancelled,
+    EUpdateErrorCode.timeout,
+  ] as const;
+  describe.each([false, true])('native errors with incremental=%s', (diff) => {
+    beforeEach(() => {
+      if (!diff) {
+        const full = {
+          ...receipt,
+          diffDownloadUrl: undefined,
+          diffSha256: undefined,
+          diffSignature: undefined,
+        };
+        svc.getUpdateInfo.mockResolvedValue({
+          ...target,
+          jsBundle: full,
+          downloadedEvent: full,
+        });
+        bundleUpd.downloadBundle.mockResolvedValue(full);
+        svc.getDownloadEvent.mockResolvedValue(full);
+      }
+    });
+
+    test('transient admission error stops before native transfer', async () => {
+      svc.downloadPackage.mockRejectedValueOnce(
+        createUpdateError({ code: EUpdateErrorCode.timeout, step: 'download' }),
+      );
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.downloadPackage();
+      });
+      expect(svc.downloadPackage).toHaveBeenCalledTimes(1);
+      expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
+      expect(svc.readyToInstall).not.toHaveBeenCalled();
+    });
+
+    test.each(['downloadASC', 'verifyASC', 'verifyPackage'])(
+      'a new target before %s suppresses the obsolete native effect',
+      async (step) => {
+        const replace = () => {
+          svc.getUpdateInfo.mockResolvedValue({
+            ...target,
+            jsBundleVersion: '99',
+          });
+        };
+        if (step === 'downloadASC')
+          svc.updateDownloadedEvent.mockImplementationOnce(async () => {
+            replace();
+            return true;
+          });
+        if (step === 'verifyASC')
+          bundleUpd.downloadBundleASC.mockImplementationOnce(async () =>
+            replace(),
+          );
+        if (step === 'verifyPackage')
+          bundleUpd.verifyBundleASC.mockImplementationOnce(async () =>
+            replace(),
+          );
+        const { result } = renderHook(() => useDownloadPackage());
+        await act(async () => {
+          await result.current.downloadPackage();
+        });
+        expect(bundleUpd.downloadBundle).toHaveBeenCalledTimes(1);
+        if (step === 'downloadASC')
+          expect(bundleUpd.downloadBundleASC).not.toHaveBeenCalled();
+        if (step === 'verifyASC')
+          expect(bundleUpd.verifyBundleASC).not.toHaveBeenCalled();
+        expect(bundleUpd.verifyBundle).not.toHaveBeenCalled();
+        expect(svc.readyToInstall).not.toHaveBeenCalled();
+      },
+    );
+    test.each(
+      failures.flatMap((code) =>
+        (['downloadASC', 'verifyPackage'] as const).map((step) => ({
+          step,
+          code,
+        })),
+      ),
+    )('$step rejects $code before publication', async ({ step, code }) => {
+      const effect =
+        step === 'downloadASC'
+          ? bundleUpd.downloadBundleASC
+          : bundleUpd.verifyBundle;
+      effect.mockRejectedValueOnce(createUpdateError({ step, code }));
+      svc.cancelInFlightUpdate.mockResolvedValue(true);
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.downloadPackage();
+      });
+      expect(effect).toHaveBeenCalledTimes(1);
+      expect(svc.readyToInstall).not.toHaveBeenCalled();
+      expect(svc.cancelInFlightUpdate).toHaveBeenCalledTimes(
+        code === EUpdateErrorCode.cancelled ? 1 : 0,
+      );
+      if (step === 'downloadASC')
+        expect(bundleUpd.verifyBundleASC).not.toHaveBeenCalled();
+    });
+  });
+
+  test.each([
+    EUpdateErrorCode.invalidArgument,
+    EUpdateErrorCode.storageError,
+    EUpdateErrorCode.cancelled,
+    EUpdateErrorCode.packageMissing,
+  ])('full signature failure %s never retries the delta', async (code) => {
+    const full = {
+      ...receipt,
+      diffDownloadUrl: undefined,
+      diffSha256: undefined,
+      diffSignature: undefined,
+    };
+    svc.getUpdateInfo.mockResolvedValue({
+      ...target,
+      jsBundle: full,
+      downloadedEvent: full,
+    });
+    bundleUpd.downloadBundle.mockResolvedValue(full);
+    svc.getDownloadEvent.mockResolvedValue(full);
+    bundleUpd.verifyBundleASC.mockRejectedValueOnce(
+      createUpdateError({ step: 'verifyASC', code }),
+    );
+    const { result } = renderHook(() => useDownloadPackage());
+    await act(async () => {
+      await result.current.downloadPackage();
+    });
+    expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(1);
+    expect(bundleUpd.verifyBundle).not.toHaveBeenCalled();
+    expect(svc.recoverMissingDiff).not.toHaveBeenCalled();
+  });
+
+  test.each(failures)(
+    'failure while persisting cancellation (%s) stops the transfer',
+    async (code) => {
+      bundleUpd.verifyBundle.mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.cancelled,
+          step: 'verifyPackage',
+        }),
+      );
+      svc.cancelInFlightUpdate.mockRejectedValueOnce(
+        createUpdateError({ code, step: 'cleanup' }),
+      );
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.verifyPackage();
+      });
+      expect(svc.cancelInFlightUpdate).toHaveBeenCalledTimes(1);
+      expect(svc.readyToInstall).not.toHaveBeenCalled();
+      expect(svc.verifyPackageFailed).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(failures)(
+    'failure while recording verification error (%s) cannot publish',
+    async (code) => {
+      bundleUpd.verifyBundle.mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.integrityFailed,
+          step: 'verifyPackage',
+        }),
+      );
+      svc.verifyPackageFailed.mockRejectedValueOnce(
+        createUpdateError({ code, step: 'cleanup' }),
+      );
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.verifyPackage();
+      });
+      expect(svc.verifyPackageFailed).toHaveBeenCalledTimes(1);
+      expect(svc.readyToInstall).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(failures)(
+    'failed transfer read %s never starts a download',
+    async (code) => {
+      svc.getUpdateInfo.mockRejectedValueOnce(
+        createUpdateError({ code, step: 'download' }),
+      );
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.downloadPackage();
+      });
+      expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
+      expect(svc.readyToInstall).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(
+    failures.flatMap((code) => [true, false].map((valid) => ({ code, valid }))),
+  )(
+    'retry storage rejects $code with valid receipt $valid',
+    async ({ code, valid }) => {
+      const status = EAppUpdateStatus.verifyASCFailed;
+      svc.getUpdateInfo.mockResolvedValue({
+        ...target,
+        status,
+        downloadedEvent: valid ? receipt : undefined,
+        updateError: { code: EUpdateErrorCode.networkError, step: 'verifyASC' },
+      });
+      svc.prepareUserUpdateRetry.mockRejectedValueOnce(
+        createUpdateError({ code, step: 'cleanup' }),
+      );
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.requestTransfer(status);
+      });
+      expect(svc.prepareUserUpdateRetry).toHaveBeenCalledTimes(1);
+      expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
+      expect(bundleUpd.verifyBundleASC).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([EUpdateErrorCode.cancelled, EUpdateErrorCode.storageError])(
+    'publication failure %s does not run the installer',
+    async (code) => {
+      svc.readyToInstall.mockRejectedValueOnce(
+        createUpdateError({ code, step: 'verifyPackage' }),
+      );
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.verifyPackage();
+      });
+      expect(svc.readyToInstall).toHaveBeenCalledTimes(1);
+      expect(bundleUpd.installBundle).not.toHaveBeenCalled();
+    },
+  );
+
   test.each([
     [EAppUpdateStatus.downloadASCFailed, 'downloadASC'],
     [EAppUpdateStatus.verifyASCFailed, 'verifyASC'],
@@ -5516,6 +5965,49 @@ describe('generated update transfer machine', () => {
     expect(svc.downloadPackage).not.toHaveBeenCalled();
     expect(svc.downloadPackageFailed).not.toHaveBeenCalled();
   });
+
+  test('a preserved retry stops if the BG receipt was replaced', async () => {
+    const status = EAppUpdateStatus.verifyASCFailed;
+    svc.getUpdateInfo.mockResolvedValue({
+      ...target,
+      status,
+      updateError: { code: EUpdateErrorCode.networkError, step: 'verifyASC' },
+    });
+    svc.prepareUserUpdateRetry.mockResolvedValueOnce({
+      ...target,
+      status,
+      jsBundleVersion: '99',
+    });
+    const { result } = renderHook(() => useDownloadPackage());
+    await act(async () => {
+      await result.current.requestTransfer(status);
+    });
+    expect(svc.prepareUserUpdateRetry).toHaveBeenCalledTimes(1);
+    expect(bundleUpd.verifyBundleASC).not.toHaveBeenCalled();
+    expect(svc.readyToInstall).not.toHaveBeenCalled();
+  });
+
+  test.each(failures)(
+    'desktop preparation fails closed on %s',
+    async (code) => {
+      mockPlatformEnv.isDesktop = true;
+      svc.getUpdateInfo.mockResolvedValue({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.notify,
+        downloadUrl: 'https://cdn.onekey.so/app.exe',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      svc.verifyDesktopAppShellBeforeDownload.mockRejectedValueOnce(
+        createUpdateError({ code, step: 'download' }),
+      );
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.downloadPackage();
+      });
+      expect(svc.verifyDesktopAppShellBeforeDownload).toHaveBeenCalledTimes(1);
+      expect(svc.downloadPackage).not.toHaveBeenCalled();
+    },
+  );
 
   test('a superseded retry cannot start a replacement download', async () => {
     svc.prepareUserUpdateRetry.mockResolvedValueOnce(undefined);
@@ -6052,6 +6544,39 @@ describe('generated update transfer machine', () => {
 });
 
 describe('useDownloadPackage incremental diff orchestration', () => {
+  test.each([
+    EUpdateErrorCode.invalidArgument,
+    EUpdateErrorCode.cancelled,
+    EUpdateErrorCode.storageError,
+  ])('incremental download exits before verification on %s', async (code) => {
+    const jsBundle = {
+      downloadUrl: 'https://cdn.onekey.so/full.zip',
+      fileSize: 2048,
+      sha256: 'a'.repeat(64),
+      signature: 'full-sig',
+      diffDownloadUrl: 'https://cdn.onekey.so/diff.zip',
+      diffFileSize: 256,
+      diffSha256: 'b'.repeat(64),
+      diffSignature: 'diff-sig',
+    };
+    svc.getUpdateInfo.mockResolvedValue({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '50',
+      jsBundle,
+      updateStrategy: EUpdateStrategy.silent,
+    });
+    bundleUpd.downloadBundle.mockRejectedValueOnce(
+      createUpdateError({ code, step: 'download' }),
+    );
+    const { result } = renderHook(() => useDownloadPackage());
+    await act(async () => {
+      await result.current.downloadPackage();
+    });
+    expect(bundleUpd.downloadBundle).toHaveBeenCalledTimes(1);
+    expect(bundleUpd.downloadBundleASC).not.toHaveBeenCalled();
+    expect(svc.readyToInstall).not.toHaveBeenCalled();
+  });
+
   test('forwards diff metadata to BundleUpdate.downloadBundle and preserves it in downloadedEvent', async () => {
     const jsBundle = {
       downloadUrl: 'https://cdn.onekey.so/full.zip',

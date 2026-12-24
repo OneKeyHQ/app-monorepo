@@ -13,11 +13,18 @@ only an interrupted first action can be resumed. Old completed results and
 incompatible receipts trigger a new inspection of the real task. Never delete
 the native task to repair a receipt.
 
-Transient foreground commands send a session ID, policy fingerprint and
+Foreground commands send a session ID, policy fingerprint and
 typed event over the bridge. BG advances the Machine. UI executes the
 requested handler and returns an outcome with the same step and method.
-Payloads, exceptions and closures stay on their originating side. These
-sessions are in memory. Reconcile interrupted work from stored evidence.
+BG stores the symbolic command prefix and the pending method and step in
+one revisioned journal. No payloads, exceptions or closures cross this boundary.
+A live UI can return the same result after a BG restart. The host reconstructs
+the pure prefix and returns the committed reply to an exact retransmission.
+It never replays a native effect to reconstruct the prefix. Session IDs are
+unique. At most 128 open sessions and 32 completed receipts are retained,
+with a 24-hour expiry. A stale policy or unreadable journal requires a new
+command. A closed UI must reconcile stored evidence with the live target.
+The storage comparison assumes a single BG heap for each journal.
 Web and Desktop keep window.open in the click stack in their shared runtime.
 A single BG writer serializes atom updates. The synchronous install slot uses
 compare-and-set against the entire task. This does not make writes to separate
@@ -55,6 +62,17 @@ results still determine whether anything may be committed.
   An in-flight handoff goes through Confirm.Refresh on a release check.
   After unlock, the foreground reads the live
   activation again before reporting success or consuming a changelog marker.
+- The BG installer slot coordinates foreground and startup work. Running
+  and applied tasks block manual handoff. The same pending target, a retired
+  startup task and active control limits also fence automatic handoff.
+  The UI releases its token on failure or restart timeout. A lost UI lease
+  expires after two minutes. The UI restart listener is armed before replying
+  to BG. A late reply cannot release a newer installation.
+- The completion notice has a 30-second BG lease. Prepare the view, acquire
+  the lease, then recheck the current version, lock and extension approval.
+  A cancelled window releases the lease without marking the notice as seen.
+  Persist the marker only after the presentation callback returns. A crash
+  between presentation and acknowledgement can cause a later re-prompt.
 
 - Store handoff returns Unconfirmed when Electron denies window creation
   without reporting whether the external browser launched. Anonymous native
@@ -208,7 +226,7 @@ return even if the host reports success.
 | Prepare → Ready / Queue / Cold | Desktop preparation can be unavailable or denied. Manual and forced direct installs require user action. A new seamless task yields. Rollbacks wait for startup. Store handoff opens an external destination. |
 | StartupCheck → Missing / Gate | servicePendingInstallTask reconciles prelaunch, build identity, expiry, backoff and missing older bundles. Before handoff it checks durable task identity, revision, running attempt and boot quarantine. UI callbacks independently re-read the live receipt and cannot downgrade. |
 | Confirm → Restart / Deferred / Completion | A switch can terminate the process. An installer return, a prepared quit handler and a five-second healthy signal do not prove activation. Inspect the next launch. A failed restart can require only a restart. A confirmed rollback quarantines the failed target. |
-| Completion → AwaitUnlock / Completed | Keep an unconsumed receipt while locked. Auto and rollback flows skip the changelog. An eligible desktop shell uses its banner. Show a manual or forced changelog at most once. |
+| Completion → AwaitUnlock / Completed | Keep an unconsumed receipt while locked. Auto and rollback flows skip the changelog. An eligible desktop shell uses its banner. Serialize competing manual and forced changelog requests. |
 
 ## Decisions and actions
 
@@ -228,7 +246,7 @@ Only the App TypeScript target uses these rules.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/341a9870b2d43e519ba44c937fa3f32735f3af53/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/88fb3e0df8a5ec2e147b8473ab092bd957325e5a/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.

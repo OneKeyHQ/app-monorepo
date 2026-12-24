@@ -13,7 +13,7 @@ esac
 
 # Build the pinned CLI in isolation until a released dev dependency supports
 # single-target verification. Do not install or execute a workspace lifecycle.
-revision=341a9870b2d43e519ba44c937fa3f32735f3af53
+revision=88fb3e0df8a5ec2e147b8473ab092bd957325e5a
 cli="${TLA_DECISIONS_CLI:-}"
 work=
 scratch=
@@ -68,7 +68,7 @@ if [[ "$command" = verify ]]; then
   yarn jest --runInBand --reporters=default --runTestsByPath \
     packages/kit/src/{provider/SplashProvider,routes/config/coldStartOnboardingState}.test.ts \
     packages/shared/src/appUpdate/{policy,machineDispatch,stateMachineContract}.test.ts \
-    packages/kit/src/components/AppUpdate/{transferMachine,updateRetry,updateMutex}.test.ts
+    packages/kit/src/components/AppUpdate/{transferMachine,updateMutex}.test.ts
   scratch="$(mktemp -d "$root/.update-bindings.XXXXXXXX")"
   node "$cli" instrument --owner "$here/generated/UpdatePolicyDecisions.json" --out "$scratch/host"
   cat > "$scratch/jest.config.cjs" <<'EOF'
@@ -84,7 +84,7 @@ module.exports = async () => {
 };
 EOF
   yarn jest --config "$scratch/jest.config.cjs" --runInBand --reporters=default --runTestsByPath \
-    packages/kit/src/components/AppUpdate/useAppUpdate.test.ts packages/kit/src/components/AppUpdate/useDesktopUpdateMenu.test.tsx \
+    packages/kit/src/components/AppUpdate/updateRetry.test.ts packages/kit/src/components/AppUpdate/useAppUpdate.test.ts packages/kit/src/components/AppUpdate/useDesktopUpdateMenu.test.tsx \
     packages/shared/src/utils/openUrlUtils.test.ts \
     packages/shared/src/modules3rdParty/auto-update/index.{desktop,native}.test.ts \
     packages/kit/src/views/AppUpdate/pages/DownloadVerify.test.tsx \

@@ -300,11 +300,11 @@ export function isLastUpdateJsBundle(): boolean {
   return data?.isJsBundleUpdate === true;
 }
 
-export const displayWhatsNewVersion = () =>
+export const displayWhatsNewVersion = (bundle = isLastUpdateJsBundle()) =>
   displayFullVersion(
     APP_VERSION,
     undefined,
-    isLastUpdateJsBundle() ? APP_BUNDLE_VERSION : undefined,
+    bundle ? APP_BUNDLE_VERSION : undefined,
   );
 
 export const displayAppUpdateVersion = (

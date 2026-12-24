@@ -205,28 +205,30 @@ Installation == {
 \* compares the live revision and platform evidence inside the owner's lock.
 Confirmation == {
   Row("Confirm", {"RevalidateAndApply","RestoreBuiltin"}, [
-    HandedOff |-> Wait("Confirm"), NotStarted |-> Wait("Deferred"), Cancelled |-> Wait("Deferred"), Deferred |-> Wait("Deferred"),
-    RestartFailed |-> Wait("Restart"), Withdrawn |-> Stop, Expired |-> Stop,
-    BootFailed |-> Isolate, Missing |-> Wait("Recovery"), Rejected |-> Stop]),
+    HandedOff |-> Wait("Confirm"), NotStarted |-> Wait("Deferred"), Cancelled |-> Wait("Deferred"),
+    Withdrawn |-> Stop, Missing |-> Wait("Recovery"), Rejected |-> Stop]),
   Input("Confirm", [Startup |-> Inspect, RetryDue |-> Inspect, RestartError |-> <<"Restart","NotifyRestartFailure">>]),
   Input("Restart", [InstallNow |-> <<"Confirm","RestartOnly">>, RetryDue |-> <<"Confirm","RestartOnly">>, Startup |-> Inspect]),
   Row("Confirm", {"RestartOnly"}, [HandedOff |-> Wait("Confirm"),
     RestartFailed |-> Wait("Restart"), Withdrawn |-> Stop]),
   Row("Confirm", {"InspectActivation"}, [
-    HandedOff |-> Wait("Confirm"), Active |-> <<"AwaitUnlock","Acknowledge">>, NotStarted |-> Wait("Deferred"),
-    RestartFailed |-> Wait("Restart"), GraceExpired |-> <<"RetryTask","RetryInterrupted">>,
-    RolledBack |-> Isolate, Superseded |-> Stop, Mismatch |-> <<"Stopped","RejectMismatch">>, ReceiptExpired |-> <<"Stopped","ExpireTask">>])
+    HandedOff |-> Wait("Confirm"), Active |-> <<"AwaitUnlock","Acknowledge">>,
+    GraceExpired |-> <<"RetryTask","RetryInterrupted">>, Superseded |-> Stop, Mismatch |-> <<"Stopped","RejectMismatch">>, ReceiptExpired |-> <<"Stopped","ExpireTask">>])
 }
 \* The foreground consumes the activation receipt only when the app is unlocked.
 \* A prepared desktop shell can use its banner even in automatic mode.
-CommitCompletion == <<"Completed","CommitCompletion">>
+CommitCompletion == <<"Committing","CommitCompletion">>
 Completion == {
   Row("Completion", {"Finalize"}, [
-    Manual |-> <<"Completed","ShowChangelog">>, Force |-> <<"Completed","ShowChangelog">>,
-    DesktopPackage |-> <<"Completed","NotifyDesktop">>,
+    Manual |-> <<"Completion","ShowChangelog">>, Force |-> <<"Completion","ShowChangelog">>,
+    DesktopPackage |-> <<"Completion","NotifyDesktop">>,
     AlreadySeen |-> CommitCompletion, Rollback |-> CommitCompletion,
-    Silent |-> CommitCompletion, Seamless |-> CommitCompletion,
-    Locked |-> Wait("AwaitUnlock")]),
+    Silent |-> CommitCompletion, Seamless |-> CommitCompletion]),
+  Row("Completion", {"ShowChangelog","NotifyDesktop"}, [
+    NoticePrepared |-> CommitCompletion, ActionFailed |-> Stop]),
+  Row("Committing", {"CommitCompletion"}, [
+    Committed |-> Wait("Completed"), Superseded |-> Stop,
+    Deferred |-> Wait("AwaitUnlock"), ActionFailed |-> Stop]),
   Input("AwaitUnlock", [Startup |-> Finish, Unlocked |-> Finish])
 }
 \* The request action is bound to the interrupted operation. Renewing a URL
@@ -262,15 +264,15 @@ Transport == {
     Elapsed |-> RenewAt(i+1), ActionFailed |-> Stop, Cancelled |-> Stop]) : i \in 1..(MaxRenewals-1)}
 
 Rules == Settlement \cup Transport \cup Completion \cup Assessment \cup Refresh \cup Delivery \cup RetryRules \cup Installation \cup Confirmation
-Reads == {"ReadPending","ReadPrompt","ReadReentry","RequestLink","RenewLink","WaitNetwork","WaitLink","RecordFailure","CancelAttempt","ReconcileMissing",
+Reads == {"CommitCompletion","ShowChangelog","NotifyDesktop","ReadPending","ReadPrompt","ReadReentry","RequestLink","RenewLink","WaitNetwork","WaitLink","RecordFailure","CancelAttempt","ReconcileMissing",
           "ReadReceipt","KeepRetry","ResetRetry","FetchFullSignature","VerifyFullSignature","CheckFullPackage",
           "ReadTransfer","Finalize","ReadRelease","AssessTarget","ReadChannel","ReadMode","ReadPreference","ReadRevision",
           "ReadArtifact","DisableDiff","ClearOldDownload","FetchSignature","VerifySignature",
           "CheckPackage","PrepareTarget","ReadRollback","ReadBudget","ReadRecoveryBudget","ReadLossKind","ReadMissingBudget","Freeze",
           "ReadReadyMode","CheckManualGate","CheckGate","ReadStartup","InspectActivation","InspectStore"}
 \* UI actions publish idempotent views. Input is delivered on a later turn.
-Views == {"CommitCompletion","DismissOffer","NotifyRestartFailure","RequestTransfer","ShowStore","ShowForcedStore","ShowOffer","ShowForced",
-          "ShowReady","ShowForcedReady","ShowChangelog","NotifyDesktop"}
+Views == {"DismissOffer","NotifyRestartFailure","RequestTransfer","ShowStore","ShowForcedStore","ShowOffer","ShowForced",
+          "ShowReady","ShowForcedReady"}
 NoResult == Views \cup {"Acknowledge","LogBackoff","RetryInterrupted","RejectMismatch","ExpireTask","Quarantine","Retire","ClearBuiltin"}
 Checks == [ReconcileLaunch |-> "InspectLaunch", ApplyPending |-> "InspectActivation", DownloadFull |-> "InspectFull", DownloadDiff |-> "InspectDownload",
            RunRequest |-> "InspectRequest", QueueTarget |-> "InspectQueue",
@@ -393,6 +395,8 @@ MachineRules == [
   Prepared |-> [f \in [result:{"Published","Rejected","Superseded"}] |->
     IF Decide("Prepare",f.result)[1] = "Ready" THEN "Publish" ELSE "Stop"],
   ReleaseOwner |-> [f \in [current:BOOLEAN] |-> IF f.current THEN "Commit" ELSE "Discard"],
+  InstallerSlot |-> [f \in [ui:BOOLEAN,bg:BOOLEAN,busy:BOOLEAN] |->
+    IF f.ui \/ f.bg \/ f.busy THEN "Wait" ELSE "Acquire"],
   InstallOwner |-> [f \in [same:BOOLEAN,ready:BOOLEAN,manual:BOOLEAN,manualPage:BOOLEAN] |->
     f.same /\ IF f.manualPage THEN f.manual ELSE f.ready \/ f.manual],
   ResumeClaim |-> [f \in [claimed:BOOLEAN,cancelled:BOOLEAN] |->
@@ -430,6 +434,15 @@ MachineRules == [
     IF ~f.ready THEN "Wait" ELSE IF ~f.matches THEN "Missing" ELSE IF f.shell THEN "Shell" ELSE "Bundle"],
   AfterTask |-> [f \in [started:BOOLEAN,cancelled:BOOLEAN,terminal:BOOLEAN,acknowledged:BOOLEAN] |->
     f.started /\ ~f.cancelled /\ ~f.terminal /\ ~f.acknowledged],
+  ForegroundOwner |-> [f \in [installed:BOOLEAN,ready:BOOLEAN,owned:BOOLEAN,retired:BOOLEAN,control:{"Allow","Freeze","Ignore"}] |->
+    IF f.ready /\ ~f.installed /\ (f.control # "Allow" \/ f.retired \/ f.owned) THEN "Wait" ELSE "Inspect"],
+  NoticeClaim |-> [f \in [same:BOOLEAN,installed:BOOLEAN,seen:BOOLEAN,busy:BOOLEAN] |->
+    IF ~f.same \/ ~f.installed THEN "Superseded" ELSE IF f.seen THEN "AlreadySeen"
+    ELSE IF f.busy THEN "Deferred" ELSE "Claimed"],
+  NoticeAck |-> [f \in [owner:BOOLEAN,presented:BOOLEAN,expired:BOOLEAN] |->
+    IF ~f.owner THEN "Superseded" ELSE IF f.expired \/ ~f.presented THEN "Release" ELSE "Record"],
+  CompletionMarker |-> [f \in [same:BOOLEAN,installed:BOOLEAN,seen:BOOLEAN] |->
+    IF ~f.same \/ ~f.installed THEN "Superseded" ELSE IF f.seen THEN "AlreadySeen" ELSE "Commit"],
   LaunchHost |-> [f \in [host:BOOLEAN] |-> IF f.host THEN "Start" ELSE "Skip"],
   LaunchResult |-> [f \in [restarting:BOOLEAN] |-> IF f.restarting THEN "HandedOff" ELSE "Deferred"],
   CorruptCleanup |-> [f \in [bundle:BOOLEAN,desktop:BOOLEAN,android:BOOLEAN,integrity:BOOLEAN] |->
@@ -449,13 +462,17 @@ MachineRules == [
     ELSE IF f.version THEN "Review" ELSE "Missing"],
   SyncRequest |-> [f \in [due:BOOLEAN,revalidate:BOOLEAN] |-> IF f.revalidate \/ f.due THEN "Fetch" ELSE "Skip"],
   PublishClaim |-> [f \in [step:BOOLEAN,same:BOOLEAN,allowed:BOOLEAN] |-> f.step /\ f.same /\ f.allowed],
-  RecoveryStatus |-> [f \in [installed:BOOLEAN,expected:BOOLEAN] |->
-    IF f.installed THEN "Complete" ELSE IF f.expected THEN "Discard" ELSE "Recover"],
+  RecoveryStatus |-> [f \in [installed:BOOLEAN,expected:BOOLEAN,postTask:BOOLEAN] |->
+    IF f.installed /\ f.postTask THEN "Discard" ELSE IF f.installed THEN "Complete" ELSE IF f.expected THEN "Discard" ELSE "Recover"],
   LegacyQueue |-> [f \in [desktop:BOOLEAN,manual:BOOLEAN,shell:BOOLEAN,store:BOOLEAN,ready:BOOLEAN,validWindow:BOOLEAN] |->
     f.desktop /\ f.manual /\ f.shell /\ ~f.store /\ f.ready /\ f.validWindow],
   TaskLoss |-> [f \in [bundle:BOOLEAN,invalidated:BOOLEAN,duplicate:BOOLEAN,conflict:BOOLEAN] |->
     IF f.conflict \/ (~f.bundle /\ ~f.invalidated) \/ f.duplicate THEN "Skip" ELSE "Charge"],
   CorruptRetry |-> [f \in [same:BOOLEAN,ready:BOOLEAN,auto:BOOLEAN] |-> f.same /\ f.ready /\ f.auto],
+  AutoEntry |-> [f \in [recovery:BOOLEAN] |-> IF f.recovery THEN "Resume" ELSE "Check"],
+  ConsentProbe |-> [f \in [enabled:BOOLEAN] |-> IF f.enabled THEN "Inspect" ELSE "Ignore"],
+  NoticeDisplay |-> [f \in [expired:BOOLEAN,approval:BOOLEAN] |-> IF f.expired \/ f.approval THEN "Wait" ELSE "Present"],
+  DeferredTarget |-> [f \in [present:BOOLEAN,same:BOOLEAN] |-> IF f.present /\ f.same THEN "Continue" ELSE "Skip"],
   AutoConsent |-> [f \in [enabled:BOOLEAN,allowed:BOOLEAN] |-> IF f.enabled /\ f.allowed THEN "Start" ELSE "Ignore"],
   ConsentWithdrawn |-> [f \in [manual:BOOLEAN,bundle:BOOLEAN,wasManual:BOOLEAN] |-> f.manual /\ (f.bundle \/ ~f.wasManual)],
   RevisionPlan |-> [f \in [hold:BOOLEAN,preserve:BOOLEAN,relax:BOOLEAN] |->
@@ -491,8 +508,8 @@ MachineRules == [
     LET mode == IF f.decision = "jsBundleRollback" THEN "Rollback"
                 ELSE IF f.decision = "appShellUpdate" /\ f.manualDesktop /\ f.mode = "Manual" THEN "ManualDesktop" ELSE f.mode
     IN f.decision \in Upgrades \cup {"jsBundleRollback"} /\ mode # "Unknown" /\ Decide("Ready",mode)[1] \in {"Queue","Cold"}],
-  ActivationResult |-> [f \in [clock:{"Expired","Failed","Wait","Running","Complete","Interrupted","Mismatch","Recover","Check"}] |->
-    CASE f.clock="Complete" -> "Active" [] f.clock \in {"Interrupted","Recover"} -> "GraceExpired"
+  ActivationResult |-> [f \in [same:BOOLEAN,clock:{"Expired","Failed","Wait","Running","Complete","Interrupted","Mismatch","Recover","Check"}] |->
+    IF ~f.same THEN "Superseded" ELSE CASE f.clock="Complete" -> "Active" [] f.clock \in {"Interrupted","Recover"} -> "GraceExpired"
       [] f.clock="Mismatch" -> "Mismatch" [] f.clock="Expired" -> "ReceiptExpired"
       [] f.clock \in {"Wait","Running"} -> "HandedOff" [] OTHER -> "Superseded"],
   TaskExit |-> [f \in [same:BOOLEAN,retry:BOOLEAN] |-> IF ~f.same THEN "Superseded" ELSE IF f.retry THEN "RetryScheduled" ELSE "Rejected"],
@@ -838,6 +855,26 @@ MachineRules == [
 \* The CLI instantiates the policy. Make every check reachable from
 \* ValidDecision even when the model checker skips imported assumptions.
 PolicyChecks ==
+  /\ (\A f \in DOMAIN MachineRules.ForegroundOwner :
+        f.owned /\ f.ready /\ ~f.installed => MachineRules.ForegroundOwner[f] = "Wait")
+  /\ (\A f \in DOMAIN MachineRules.ForegroundOwner :
+        f.ready /\ ~f.installed /\ (f.retired \/ f.control # "Allow") => MachineRules.ForegroundOwner[f] = "Wait")
+  /\ (\A f \in DOMAIN MachineRules.InstallerSlot :
+        MachineRules.InstallerSlot[f] = "Acquire" => ~f.bg /\ ~f.ui /\ ~f.busy)
+  /\ (\A f \in DOMAIN MachineRules.ActivationResult :
+        ~f.same => MachineRules.ActivationResult[f] = "Superseded")
+  /\ (\A f \in DOMAIN MachineRules.DeferredTarget :
+        MachineRules.DeferredTarget[f] = "Continue" => f.same /\ f.present)
+  /\ (\A f \in DOMAIN MachineRules.NoticeDisplay :
+        MachineRules.NoticeDisplay[f] = "Present" => ~f.expired /\ ~f.approval)
+  /\ (\A f \in DOMAIN MachineRules.NoticeClaim :
+        MachineRules.NoticeClaim[f] = "Claimed" => f.same /\ f.installed /\ ~f.seen /\ ~f.busy)
+  /\ (\A f \in DOMAIN MachineRules.NoticeAck :
+        MachineRules.NoticeAck[f] = "Record" => f.owner /\ f.presented /\ ~f.expired)
+  /\ (\A f \in DOMAIN MachineRules.CompletionMarker :
+        MachineRules.CompletionMarker[f] = "Commit" => f.same /\ f.installed /\ ~f.seen)
+  /\ (\A f \in DOMAIN MachineRules.RecoveryStatus :
+        f.postTask /\ f.installed => MachineRules.RecoveryStatus[f] = "Discard")
   /\ (\A s \in Wire : MayCommit(s,"ready") => s \in {"verifyPackage","ready"})
   /\ (\A f \in DOMAIN MachineRules.Receipt :
         MachineRules.Receipt[f] \in DOMAIN ReceiptStages => f.valid /\ ~f.unsafe)
@@ -910,9 +947,10 @@ ValidDecision(s,e,r) ==
   /\ (r[2] = "DisableDiff" => s \in {"SignatureCheck","Package"} /\ e = "DiffMissing")
   /\ (r[2] = "PrepareTarget" => (s = "Package" /\ e = "PackageValid"))
   /\ (r[2] = "Finalize" => (s \in {"Confirm","Store","ForcedStore"} /\ e = "Active") \/ (s = "StartupCheck" /\ e = "Aligned") \/ (s = "AwaitUnlock" /\ e \in {"Unlocked","Startup"}))
+  /\ (r[1] = "Completed" /\ s # "Completed" => s = "Committing" /\ e = "Committed")
   /\ (r[2] = "ShowChangelog" => s = "Completion" /\ e \in {"Manual","Force"})
   /\ (r[2] = "NotifyDesktop" => s = "Completion" /\ e = "DesktopPackage")
-  /\ (r[2] = "Quarantine" => e \in {"RolledBack","BootFailed"})
+  /\ (r[2] = "Quarantine" => e = "BootFailed")
   /\ (e \in {"Rejected","ActionFailed","Exhausted","Superseded"} => r[1] = "Stopped" \/ r = <<"Freezing","Freeze">> \/ r = Fail \/ r = Wait(s))
   /\ (s \in {"Forced","ForcedStore"} /\ e = "Cancel" => r = Wait(s))
   /\ (s = "Cold" /\ e = "InstallNow" => r = Wait(s))
@@ -991,6 +1029,9 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @state CheckLater 等待下次检查
 \* @state Cold 等待下次启动
 \* @state Compare 比较版本
+\* @state Committing 后台重新核对版本并提交完成回执
+\* @event NoticePrepared 展示内容已就绪
+\* @event Committed 完成回执已确认
 \* @state Completed 更新完成
 \* @state Confirm 确认是否生效
 \* @state Deferred 本次启动暂缓安装
@@ -1101,7 +1142,7 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @event DiffMissing 缺包且存在增量信息
 \* @event DiffWithdrawn 增量已撤回或信息不完整
 \* @event Direct 允许直接安装
-\* @action CommitCompletion 记录已完成，无需展示
+\* @action CommitCompletion 串行提交完成回执，首次提交后才允许展示
 \* @event Unconfirmed 已请求外部打开，系统未提供结果
 \* @action ReadPending 核对当前版本、构建与重试时间
 \* @action ApplyPending 复核队列并交给安装器
@@ -1157,7 +1198,6 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @event RestartFailed 重启失败
 \* @event RetryDue 收到重试请求
 \* @event Rollback 需要回滚
-\* @event RolledBack 已发生回滚
 \* @event Running 任务仍在运行
 \* @event Seamless 无感更新
 \* @event ShellNewer 有新版应用
@@ -1178,11 +1218,10 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @event Withdrawn 发布方撤回版本
 \* @state Completion 选择更新成功后的提示
 \* @state AwaitUnlock 等待解锁后再提示
-\* @action ShowChangelog 展示更新说明
+\* @action ShowChangelog 准备更新说明
 \* @action NotifyDesktop 刷新桌面更新横幅
 \* @event DesktopPackage 桌面非强制直装更新
 \* @event AlreadySeen 已看过更新说明
-\* @event Locked 当前不能显示提示
 \* @event Unlocked 可恢复显示
 \* @state Transfer 核对传输入口
 \* @action ReadTransfer 读取已获准的传输阶段

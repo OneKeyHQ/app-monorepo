@@ -8,10 +8,15 @@ import {
   ScrollView,
   useTheme,
 } from '@onekeyhq/components';
+import type { IPageScreenProps } from '@onekeyhq/components';
 import { Markdown } from '@onekeyhq/components/src/content/Markdown';
 import { displayWhatsNewVersion } from '@onekeyhq/shared/src/appUpdate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type {
+  EAppUpdateRoutes,
+  IAppUpdatePagesParamList,
+} from '@onekeyhq/shared/src/routes';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useAppChangeLog } from '../../../components/AppUpdate';
@@ -37,7 +42,9 @@ const FooterGradient = memo(() => {
 
 FooterGradient.displayName = 'FooterGradient';
 
-function WhatsNew() {
+function WhatsNew({
+  route,
+}: IPageScreenProps<IAppUpdatePagesParamList, EAppUpdateRoutes.WhatsNew>) {
   const intl = useIntl();
   const changeLog = useAppChangeLog();
   const navigation = useAppNavigation();
@@ -62,7 +69,7 @@ function WhatsNew() {
         title={intl.formatMessage(
           { id: ETranslations.update_changelog_updated_title },
           {
-            ver: displayWhatsNewVersion(),
+            ver: displayWhatsNewVersion(route.params?.bundle),
           },
         )}
       />

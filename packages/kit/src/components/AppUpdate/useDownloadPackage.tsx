@@ -221,6 +221,18 @@ enum EInstallPackageState {
 }
 
 let installPackageState: EInstallPackageState | undefined;
+let installerToken: string | undefined;
+function releaseInstallSlot() {
+  const token = installerToken;
+  installerToken = undefined;
+  installPackageState = undefined;
+  if (token)
+    void backgroundApiProxy.serviceAppUpdate
+      .releaseUiInstall(token)
+      .catch((error: unknown) => {
+        defaultLogger.app.appUpdate.log(getUpdateError(error, 'install').code);
+      });
+}
 let bundleRestartLockTimer: ReturnType<typeof setTimeout> | undefined;
 
 function clearBundleRestartLockTimer() {
@@ -250,36 +262,39 @@ function setAwaitingBundleRestartLock() {
 }
 
 export async function runWithInstallPackageLock(
-  run: () => Promise<{ lockUntilRestart?: boolean } | void>,
+  run: (handoff: () => void) => Promise<{ lockUntilRestart?: boolean } | void>,
 ): Promise<boolean> {
   if (installPackageState) return false;
   installPackageState = EInstallPackageState.installing;
-  let lockUntilRestart = false;
+  let handedOff = false;
+  const handoff = () => {
+    if (handedOff) return;
+    handedOff = true;
+    setAwaitingBundleRestartLock();
+  };
   try {
-    const result = await run();
-    if (result?.lockUntilRestart) {
-      setAwaitingBundleRestartLock();
-      lockUntilRestart = true;
-    }
+    installerToken = await backgroundApiProxy.serviceAppUpdate.claimUiInstall();
+    if (!installerToken) return false;
+    const result = await run(handoff);
+    if (result?.lockUntilRestart) handoff();
     return true;
   } finally {
-    if (!lockUntilRestart) {
-      clearBundleRestartLockTimer();
-      installPackageState = undefined;
-    }
+    // A restart failure may release the handoff and admit another install
+    // before the old command reply arrives. Never clear that newer lock.
+    if (!handedOff) releaseInstallSlot();
   }
 }
 
 function releaseBundleRestartLock() {
   if (installPackageState === EInstallPackageState.awaitingBundleRestart) {
     clearBundleRestartLockTimer();
-    installPackageState = undefined;
+    releaseInstallSlot();
   }
 }
 
 export function resetInstallPackageLockForTest() {
   clearBundleRestartLockTimer();
-  installPackageState = undefined;
+  releaseInstallSlot();
 }
 
 const diffFallbackTargets = new Set<string>();
@@ -809,8 +824,7 @@ const useDownloadPackageImpl = () => {
         intent?: string;
       },
     ) => {
-      await runWithInstallPackageLock(async () => {
-        let lockUntilRestart = false;
+      await runWithInstallPackageLock(async (handoff) => {
         let nativeInstallStarted = false;
         let recordedInstallSource = false;
         let installSourceSnapshot: IAppUpdateInfo | undefined;
@@ -868,9 +882,8 @@ const useDownloadPackageImpl = () => {
                       {
                         false: () => Outcome.NotStarted as const,
                         true: () => {
-                          lockUntilRestart =
-                            fileType === EUpdateFileType.jsBundle;
-                          nativeInstallStarted = !lockUntilRestart;
+                          nativeInstallStarted = true;
+                          if (fileType === EUpdateFileType.jsBundle) handoff();
                           defaultLogger.app.appUpdate.endInstallPackage(true);
                           onSuccess();
                           return Outcome.HandedOff as const;
@@ -1005,12 +1018,7 @@ const useDownloadPackageImpl = () => {
               }
             },
             onRevalidateAndApply: install,
-            onQuarantine: async () => {
-              onFail();
-              return null;
-            },
           });
-          return { lockUntilRestart };
         } finally {
           if (
             recordedInstallSource &&
@@ -1214,9 +1222,7 @@ const useDownloadPackageImpl = () => {
         log.startCheckForUpdates(fileType, params.updateStrategy);
         try {
           const canStart = await service.downloadPackage(params, attemptId);
-          if (!canStart) {
-            return Outcome.Rejected;
-          }
+          if (!canStart) return Outcome.Superseded;
           const result = await downloadArtifact(params, allowDiff, attemptId);
           if (!result) {
             failure = {
@@ -1623,18 +1629,23 @@ const useDownloadPackageImpl = () => {
             Queue: async () => {
               scheduleAfterPendingNativeOperation(() => {
                 void (async () => {
-                  if ((await readPendingSignatureTarget(options)) !== target)
-                    return;
-                  await withDownloadMutex(
-                    async () => {
-                      if (
-                        (await readPendingSignatureTarget(options)) !== target
-                      )
-                        return 'skipped';
-                      return resume();
-                    },
-                    { isDeferredRecovery: true },
-                  );
+                  const current = async () => ({
+                    present: !!target,
+                    same:
+                      (await readPendingSignatureTarget(options)) === target,
+                  });
+                  await Machine.flow('DeferredTarget', await current(), {
+                    Skip: () => undefined,
+                    Continue: () =>
+                      withDownloadMutex(
+                        async () =>
+                          Machine.flow('DeferredTarget', await current(), {
+                            Skip: () => 'skipped' as const,
+                            Continue: resume,
+                          }),
+                        { isDeferredRecovery: true },
+                      ),
+                  });
                 })();
               });
             },

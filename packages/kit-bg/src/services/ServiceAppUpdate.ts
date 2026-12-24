@@ -99,8 +99,10 @@ import {
   reconcileForeground,
 } from './appUpdateForeground';
 import {
+  commandStorage,
   completionStore,
   launchStorage,
+  readTask,
   updateStore,
 } from './appUpdateStorage';
 import ServiceBase from './ServiceBase';
@@ -943,7 +945,7 @@ class ServiceAppUpdate extends ServiceBase {
     });
   }
 
-  private readonly commandHost = createCommandHost();
+  private readonly commandHost = createCommandHost(commandStorage);
 
   @backgroundMethod()
   async runUpdateStep(message: CommandMessage) {
@@ -951,6 +953,8 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   private readonly launchId = generateUUID();
+
+  private startupTask?: IPendingInstallTask | null;
 
   private readonly launch = createOwner(
     PolicyState.Launch,
@@ -960,6 +964,7 @@ class ServiceAppUpdate extends ServiceBase {
       // Re-enter through the task inspector. A running or applied task must
       // be reconciled against the native target before any new handoff.
       const reconcile = async (step: number) => {
+        this.startupTask = await getPendingInstallTask();
         const restarting = await this.processPendingInstallTask();
         context.stage(step, { restarting });
         return PolicyEvent[Machine.rules.LaunchResult({ restarting })];
@@ -983,23 +988,61 @@ class ServiceAppUpdate extends ServiceBase {
     return Machine.flow('LaunchResult', launch, {
       HandedOff: () => undefined,
       Deferred: async () => {
-        await Machine.flow(
-          'DesktopHost',
+        const info = await updateStore.get();
+        const task = await getPendingInstallTask();
+        const bundle = getUpdateFileType(info) === EUpdateFileType.jsBundle;
+        const matches = (candidate?: IPendingInstallTask | null) =>
+          !!candidate &&
+          candidate.targetAppVersion === info.latestVersion &&
+          (bundle
+            ? candidate.type === EPendingInstallTaskType.jsBundleSwitch &&
+              candidate.targetBundleVersion === info.jsBundleVersion
+            : candidate.type === EPendingInstallTaskType.appInstall);
+        const target = this.computeUpdateTargetKey(info);
+        const ignored = target ? info.ignoredTargets?.[target] : undefined;
+        const now = Date.now();
+        return Machine.flow(
+          'ForegroundOwner',
           {
-            desktop: !!platformEnv.isDesktop,
-            store: !!platformEnv.isDesktopStore,
+            installed: !!isFirstLaunchAfterUpdated(info),
+            ready: info.status === EAppUpdateStatus.ready,
+            owned:
+              matches(task) &&
+              (task?.status === EPendingInstallTaskStatus.pending ||
+                task?.status === EPendingInstallTaskStatus.running ||
+                task?.status ===
+                  EPendingInstallTaskStatus.appliedWaitingVerify),
+            retired: matches(this.startupTask) && !matches(task),
+            control: Machine.rules.Control({
+              forced: info.updateStrategy === EUpdateStrategy.force,
+              ignored: !!ignored && ignored.expiresAt > now,
+              boot: ignored?.reason === 'BOOT_FAILED',
+              frozen: (info.freezeUntil ?? 0) > now,
+            }),
           },
           {
-            false: () => undefined,
-            true: () =>
-              checkDesktopRecovery(this).catch((error: unknown) => {
-                defaultLogger.app.appUpdate.log(
-                  `Desktop update probe unavailable: ${getUpdateError(error, 'install').code}`,
-                );
-              }),
+            Wait: () => undefined,
+            Inspect: async () => {
+              await Machine.flow(
+                'DesktopHost',
+                {
+                  desktop: !!platformEnv.isDesktop,
+                  store: !!platformEnv.isDesktopStore,
+                },
+                {
+                  false: () => undefined,
+                  true: () =>
+                    checkDesktopRecovery(this).catch((error: unknown) => {
+                      defaultLogger.app.appUpdate.log(
+                        `Desktop update probe unavailable: ${getUpdateError(error, 'install').code}`,
+                      );
+                    }),
+                },
+              );
+              return reconcileForeground(this);
+            },
           },
         );
-        return reconcileForeground(this);
       },
     });
   }
@@ -1010,8 +1053,13 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   @backgroundMethod()
-  async recordCompletion(intent: string) {
-    return completionStore.record(intent);
+  async claimCompletion(intent: string, legacy: boolean) {
+    return completionStore.claim(intent, legacy, generateUUID());
+  }
+
+  @backgroundMethod()
+  async recordCompletion(intent: string, id: string, presented: boolean) {
+    return completionStore.record(intent, id, presented);
   }
 
   @backgroundMethod()
@@ -1028,11 +1076,55 @@ class ServiceAppUpdate extends ServiceBase {
     return (await this.launch.start(this.launchId, { restarting: false })).data;
   }
 
+  // This slot spans the native handoff, including the restart listener.
+  // An abandoned renderer cannot hold the BG writer forever.
+  private uiInstaller?: { id: string; expires: number };
+  private activeTaskCalls = 0;
+
+  private installerSlot(ui: boolean) {
+    const task = readTask();
+    return {
+      ui: (this.uiInstaller?.expires ?? 0) > Date.now(),
+      bg: ui && this.activeTaskCalls > 0,
+      busy:
+        ui &&
+        (task?.status === EPendingInstallTaskStatus.running ||
+          task?.status === EPendingInstallTaskStatus.appliedWaitingVerify),
+    };
+  }
+
+  @backgroundMethod()
+  async claimUiInstall() {
+    return Machine.flow('InstallerSlot', this.installerSlot(true), {
+      Wait: () => undefined,
+      Acquire: () => {
+        const id = generateUUID();
+        this.uiInstaller = { id, expires: Date.now() + 120_000 };
+        return id;
+      },
+    });
+  }
+
+  @backgroundMethod()
+  async releaseUiInstall(id: string) {
+    if (this.uiInstaller?.id === id) this.uiInstaller = undefined;
+  }
+
   async processPendingInstallTask() {
-    return (
-      (await this.pendingInstallTaskService.processPendingInstallTask()) ===
-      true
-    );
+    return Machine.flow('InstallerSlot', this.installerSlot(false), {
+      Wait: () => false,
+      Acquire: async () => {
+        this.activeTaskCalls += 1;
+        try {
+          return (
+            (await this.pendingInstallTaskService.processPendingInstallTask()) ===
+            true
+          );
+        } finally {
+          this.activeTaskCalls -= 1;
+        }
+      },
+    });
   }
 
   @backgroundMethod()
@@ -2079,7 +2171,7 @@ class ServiceAppUpdate extends ServiceBase {
   // The failed → notify branch below is a safety net.  The primary
   // failed → notify path is startFailedRecoveryTimer (with retry limit).
   @backgroundMethod()
-  async refreshUpdateStatus(intent?: string) {
+  async refreshUpdateStatus(intent?: string, postTask = false) {
     const appInfo = await updateStore.get();
     if (intent !== undefined && updateIntent(appInfo) !== intent) return;
     return Machine.flow(
@@ -2087,6 +2179,7 @@ class ServiceAppUpdate extends ServiceBase {
       {
         installed: !!isFirstLaunchAfterUpdated(appInfo),
         expected: intent !== undefined,
+        postTask,
       },
       {
         Complete: async () => {

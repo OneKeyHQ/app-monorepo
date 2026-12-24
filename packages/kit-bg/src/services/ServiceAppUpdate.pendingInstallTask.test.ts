@@ -756,35 +756,38 @@ describe('processPendingInstallTask', () => {
     expect(logger.fullFlowRetryTriggered).not.toHaveBeenCalled();
   });
 
-  test('CANCELLED leaves a newer target task untouched', async () => {
-    const newerTask = makeSwitchTask({
-      taskId: 'jsbundle:1.0.0:3',
-      revision: 2,
-      targetBundleVersion: '3',
-      payload: {
-        appVersion: '1.0.0',
-        bundleVersion: '3',
-        signature: 'sig-3',
-      },
-    });
-    autoUpdate.BundleUpdate.switchBundle.mockImplementationOnce(async () => {
-      resetPendingTask(newerTask);
-      throw createUpdateError({
-        code: EUpdateErrorCode.cancelled,
-        step: 'install',
+  test.each([EUpdateErrorCode.cancelled, EUpdateErrorCode.timeout])(
+    'failed handoff leaves a newer target task untouched (%s)',
+    async (code) => {
+      const newerTask = makeSwitchTask({
+        taskId: 'jsbundle:1.0.0:3',
+        revision: 2,
+        targetBundleVersion: '3',
+        payload: {
+          appVersion: '1.0.0',
+          bundleVersion: '3',
+          signature: 'sig-3',
+        },
       });
-    });
-    resetPendingTask(makeSwitchTask());
+      autoUpdate.BundleUpdate.switchBundle.mockImplementationOnce(async () => {
+        resetPendingTask(newerTask);
+        throw createUpdateError({
+          code,
+          step: 'install',
+        });
+      });
+      resetPendingTask(makeSwitchTask());
 
-    await service.processPendingInstallTask();
+      await service.processPendingInstallTask();
 
-    expect(pendingTaskValue).toEqual(newerTask);
-    expect(appUpdateState.fullFlowRetryByTarget).toEqual({});
-    const logger = require('@onekeyhq/shared/src/logger/logger').defaultLogger
-      .app.appUpdate;
-    expect(logger.pendingRetryScheduled).not.toHaveBeenCalled();
-    expect(logger.fullFlowRetryTriggered).not.toHaveBeenCalled();
-  });
+      expect(pendingTaskValue).toEqual(newerTask);
+      expect(appUpdateState.fullFlowRetryByTarget).toEqual({});
+      const logger = require('@onekeyhq/shared/src/logger/logger').defaultLogger
+        .app.appUpdate;
+      expect(logger.pendingRetryScheduled).not.toHaveBeenCalled();
+      expect(logger.fullFlowRetryTriggered).not.toHaveBeenCalled();
+    },
+  );
 
   test('expired task is cleared', async () => {
     resetPendingTask(makeSwitchTask({ expiresAt: Date.now() - 1 }));

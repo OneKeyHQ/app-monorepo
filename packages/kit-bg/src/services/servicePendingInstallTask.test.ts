@@ -289,6 +289,27 @@ describe('servicePendingInstallTask', () => {
     expect(AppUpdate.installPackage).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
   });
+  test('replacement during the builtin probe fences the old activation', async () => {
+    const service = createService();
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const task = makeSwitchTask({
+      restartOnly: true,
+      status: 'applied_waiting_verify',
+      runningStartedAt: Date.now() - 3_600_000,
+    });
+    const replacement = makeSwitchTask({ revision: 9 });
+    pendingTaskValue = task;
+    BundleUpdate.getBuiltinBundleVersion.mockImplementationOnce(async () => {
+      pendingTaskValue = replacement;
+      return '1';
+    });
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toEqual(replacement);
+    expect(BundleUpdate.restart).not.toHaveBeenCalled();
+  });
+
   test('JS activation inspection retains a fresh handoff but clears aligned or expired receipts', async () => {
     const service = createService();
     const task = makeSwitchTask({
@@ -1157,50 +1178,63 @@ describe('servicePendingInstallTask', () => {
     },
   );
 
-  test('ready_to_install stage creates rollback jsbundle task when remote bundle is lower than local', async () => {
-    const service = createService();
-    const platformEnvMock = require('@onekeyhq/shared/src/platformEnv').default;
-    platformEnvMock.bundleVersion = '3';
-    setState({
-      status: 'verifyPackage' as any,
-      latestVersion: '1.0.0',
-      jsBundleVersion: '2',
-      updateStrategy: EUpdateStrategy.seamless,
-      downloadedEvent: {
+  test.each([false, true])(
+    'rollback preserves newer tasks when one exists (%s)',
+    async (newer) => {
+      const replacement = makeSwitchTask({
+        revision: 7,
+        targetBundleVersion: '8',
+      });
+      if (newer) pendingTaskValue = replacement;
+      const service = createService();
+      const platformEnvMock =
+        require('@onekeyhq/shared/src/platformEnv').default;
+      platformEnvMock.bundleVersion = '3';
+      setState({
+        status: 'verifyPackage' as any,
         latestVersion: '1.0.0',
-        bundleVersion: '2',
-        downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
-        signature: 'sig-2',
-        sha256: 'a'.repeat(64),
-      },
-    });
-
-    await service.syncPendingInstallTaskWithReleaseInfo({
-      releaseInfo: {
-        version: '1.0.0',
         jsBundleVersion: '2',
         updateStrategy: EUpdateStrategy.seamless,
-        jsBundle: {
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '2',
+          downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
           signature: 'sig-2',
           sha256: 'a'.repeat(64),
-          downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
         },
-      },
-      requestSeq: 3,
-      traceId: 'trace-rollback',
-      stage: 'ready_to_install',
-      appInfo: appUpdateState,
-    });
+      });
 
-    expect(pendingTaskValue).toMatchObject({
-      type: 'jsbundle-switch',
-      targetAppVersion: '1.0.0',
-      targetBundleVersion: '2',
-      payload: {
-        bundleVersion: '2',
-      },
-    });
-  });
+      await service.syncPendingInstallTaskWithReleaseInfo({
+        releaseInfo: {
+          version: '1.0.0',
+          jsBundleVersion: '2',
+          updateStrategy: EUpdateStrategy.seamless,
+          jsBundle: {
+            signature: 'sig-2',
+            sha256: 'a'.repeat(64),
+            downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
+          },
+        },
+        requestSeq: 3,
+        traceId: 'trace-rollback',
+        stage: 'ready_to_install',
+        appInfo: appUpdateState,
+      });
+
+      if (newer) {
+        expect(pendingTaskValue).toEqual(replacement);
+        return;
+      }
+      expect(pendingTaskValue).toMatchObject({
+        type: 'jsbundle-switch',
+        targetAppVersion: '1.0.0',
+        targetBundleVersion: '2',
+        payload: {
+          bundleVersion: '2',
+        },
+      });
+    },
+  );
 
   test('ready_to_install stage does not create pending task when app and bundle are already aligned', async () => {
     const service = createService();
@@ -1230,40 +1264,47 @@ describe('servicePendingInstallTask', () => {
     expect(pendingTaskValue).toBeUndefined();
   });
 
-  test('ready_to_install stage does not create pending task for non-seamless strategy', async () => {
-    const service = createService();
-    setState({
-      latestVersion: '1.0.0',
-      jsBundleVersion: '2',
-      updateStrategy: EUpdateStrategy.manual,
-      downloadedEvent: {
+  test.each([
+    EUpdateStrategy.manual,
+    EUpdateStrategy.force,
+    EUpdateStrategy.silent,
+  ])(
+    'ready_to_install stage defers strategy %s to the UI',
+    async (strategy) => {
+      const service = createService();
+      setState({
         latestVersion: '1.0.0',
-        bundleVersion: '2',
-        downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
-        signature: 'sig-2',
-        sha256: 'a'.repeat(64),
-      },
-    });
-
-    await service.syncPendingInstallTaskWithReleaseInfo({
-      releaseInfo: {
-        version: '1.0.0',
         jsBundleVersion: '2',
-        updateStrategy: EUpdateStrategy.manual,
-        jsBundle: {
+        updateStrategy: strategy,
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '2',
+          downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
           signature: 'sig-2',
           sha256: 'a'.repeat(64),
-          downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
         },
-      },
-      requestSeq: 5,
-      traceId: 'trace-manual',
-      stage: 'ready_to_install',
-      appInfo: appUpdateState,
-    });
+      });
 
-    expect(pendingTaskValue).toBeUndefined();
-  });
+      await service.syncPendingInstallTaskWithReleaseInfo({
+        releaseInfo: {
+          version: '1.0.0',
+          jsBundleVersion: '2',
+          updateStrategy: strategy,
+          jsBundle: {
+            signature: 'sig-2',
+            sha256: 'a'.repeat(64),
+            downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
+          },
+        },
+        requestSeq: 5,
+        traceId: 'trace-manual',
+        stage: 'ready_to_install',
+        appInfo: appUpdateState,
+      });
+
+      expect(pendingTaskValue).toBeUndefined();
+    },
+  );
 
   test('newer requestSeq replaces existing pending target even when new bundle version is lower', async () => {
     const service = createService();
