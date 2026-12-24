@@ -3,7 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ReactNativeBundleUpdate } from '@onekeyfe/react-native-bundle-update';
 import { useThrottledCallback } from 'use-debounce';
 
-import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import {
+  Machine,
+  Event as PolicyEvent,
+  State as PolicyState,
+  runFromSnapshot,
+} from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
@@ -559,16 +564,30 @@ export const BundleUpdate: IBundleUpdate = {
             await restartBundle('ota.installBundle');
             // If restart resolved without terminating the JS runtime, allow retries.
             bundleRestartPromise = undefined;
-          })().catch(() => {
-            bundleRestartPromise = undefined;
-            bundleRestartFailed = true;
-            defaultLogger.app.appUpdate.log(
-              'BundleUpdate.installBundle: restart failed',
+          })().catch(async () => {
+            await runFromSnapshot(
+              PolicyState.Confirm,
+              PolicyEvent.RestartError,
+              {
+                onNotifyRestartFailure: async () => {
+                  if (
+                    bundleInstallTarget !== target ||
+                    pending !== bundleInstallPromise
+                  )
+                    return null;
+                  bundleRestartPromise = undefined;
+                  bundleRestartFailed = true;
+                  defaultLogger.app.appUpdate.log(
+                    'BundleUpdate.installBundle: restart failed',
+                  );
+                  appEventBus.emitToSelf({
+                    type: EAppEventBusNames.BundleUpdateRestartFailed,
+                    payload: undefined,
+                  });
+                  return null;
+                },
+              },
             );
-            appEventBus.emitToSelf({
-              type: EAppEventBusNames.BundleUpdateRestartFailed,
-              payload: undefined,
-            });
           });
         }
         // Do not await restart: it can terminate this runtime without resolving.

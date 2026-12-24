@@ -90,6 +90,7 @@ export enum EPendingInstallTaskStatus {
 }
 
 export interface IJsBundleSwitchTaskPayload {
+  sha256?: string;
   appVersion: string;
   bundleVersion: string;
   signature: string;
@@ -103,6 +104,7 @@ export interface IAppUpdateInstallTaskPayload {
   downloadUrl?: string;
   fileSize?: number;
   sha256?: string;
+  sha512?: string;
   signature?: string;
 }
 

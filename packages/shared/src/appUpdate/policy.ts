@@ -12,6 +12,59 @@ import { EAppUpdateStatus, EUpdateStrategy } from './type';
 
 import type { IAppUpdateInfo, IUpdateDecision } from './type';
 
+// Older shell tasks did not persist SHA-512. Only borrow it from the
+// corresponding downloaded file and compare it with the release digest.
+export function shellReceiptDigest(
+  queued: { latestVersion?: string; downloadUrl?: string; sha512?: string },
+  receipt?: IAppUpdateInfo['downloadedEvent'],
+) {
+  return (
+    queued.sha512 ??
+    (queued.downloadUrl &&
+    queued.downloadUrl === receipt?.downloadUrl &&
+    queued.latestVersion === receipt.latestVersion
+      ? receipt.sha512
+      : undefined)
+  );
+}
+
+// A signed URL may rotate while the immutable artifact stays the same.
+export function sameUpdateArtifact(
+  version: boolean,
+  queued: {
+    latestVersion?: string;
+    downloadUrl?: string;
+    sha256?: string;
+    sha512?: string;
+    signature?: string;
+  } = {},
+  incoming?: { sha256?: string; sha512?: string; signature?: string },
+  legacyReceipt?: IAppUpdateInfo['downloadedEvent'],
+) {
+  // The original JS task stored the signature but omitted the digest.
+  const receiptMatches =
+    !!legacyReceipt &&
+    !!queued.signature &&
+    queued.signature === legacyReceipt.signature &&
+    'appVersion' in queued &&
+    queued.appVersion === legacyReceipt.latestVersion &&
+    'bundleVersion' in queued &&
+    queued.bundleVersion === legacyReceipt.bundleVersion &&
+    !!incoming?.sha256 &&
+    /^[a-fA-F0-9]{64}$/.test(incoming.sha256) &&
+    legacyReceipt.sha256?.toLowerCase() === incoming.sha256.toLowerCase();
+  return Machine.rules.ArtifactOwner({
+    version,
+    digest:
+      (!incoming?.sha256 ||
+        queued.sha256?.toLowerCase() === incoming.sha256.toLowerCase() ||
+        (!queued.sha256 && receiptMatches)) &&
+      (!incoming?.sha512 ||
+        shellReceiptDigest(queued, legacyReceipt) === incoming.sha512),
+    signature: !incoming?.signature || queued.signature === incoming.signature,
+  });
+}
+
 // Keep the wire enums and persisted statuses independent of generated ordinals.
 const modes = {
   [EUpdateStrategy.manual]: 'Manual',

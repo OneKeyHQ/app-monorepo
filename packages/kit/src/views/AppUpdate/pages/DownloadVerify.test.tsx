@@ -19,6 +19,8 @@ import { EUpdateErrorCode } from '@onekeyhq/shared/src/modules3rdParty/auto-upda
 
 import { AppUpdateTestIDs } from '../testIDs';
 
+const mockHeartbeat = jest.fn();
+let mockPercent = 0;
 const mockDownloadPackage = jest.fn();
 const mockDownloadASC = jest.fn();
 const mockInstallPackage = jest.fn();
@@ -193,7 +195,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceApp: { isAppLocked: () => mockLocked() },
     serviceAppUpdate: {
       getUpdateInfo: () => mockGetUpdateInfo(),
-      onDownloadProgressHeartbeat: jest.fn(() => Promise.resolve()),
+      onDownloadProgressHeartbeat: (...args: unknown[]) =>
+        mockHeartbeat(...args),
     },
   },
 }));
@@ -207,7 +210,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 }));
 
 jest.mock('@onekeyhq/shared/src/modules3rdParty/auto-update', () => ({
-  useDownloadProgress: () => 0,
+  useDownloadProgress: () => mockPercent,
 }));
 
 jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
@@ -246,6 +249,7 @@ import DownloadVerify from './DownloadVerify';
 describe('DownloadVerify self-healing UI retry flows', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPercent = 0;
     mockState.isForceUpdate = false;
     mockState.data = {
       latestVersion: '2.0.0',
@@ -264,6 +268,38 @@ describe('DownloadVerify self-healing UI retry flows', () => {
       />,
     );
   }
+
+  test('a cached percentage cannot heal a failed attempt without new progress', () => {
+    mockPercent = 40;
+    mockState.data = {
+      ...mockState.data,
+      status: EAppUpdateStatus.downloadPackage,
+      currentUpdateAttemptId: 'A',
+    };
+    const view = renderPage();
+    const redraw = () =>
+      view.rerender(
+        <DownloadVerify
+          route={{ params: { isForceUpdate: false } } as any}
+          navigation={{} as any}
+        />,
+      );
+    mockState.data = {
+      ...mockState.data,
+      status: EAppUpdateStatus.downloadPackageFailed,
+    };
+    redraw();
+    expect(mockHeartbeat).not.toHaveBeenCalled();
+    mockPercent = 41;
+    redraw();
+    expect(mockHeartbeat).not.toHaveBeenCalled();
+    mockState.data = { ...mockState.data, currentUpdateAttemptId: 'B' };
+    mockPercent = 42;
+    redraw();
+    mockPercent = 55;
+    redraw();
+    expect(mockHeartbeat).not.toHaveBeenCalled();
+  });
 
   test.each([
     [EAppUpdateStatus.verifyASCFailed],

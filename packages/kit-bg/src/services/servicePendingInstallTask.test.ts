@@ -289,6 +289,39 @@ describe('servicePendingInstallTask', () => {
     expect(AppUpdate.installPackage).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
   });
+  test('JS activation inspection retains a fresh handoff but clears aligned or expired receipts', async () => {
+    const service = createService();
+    const task = makeSwitchTask({
+      status: 'applied_waiting_verify',
+      runningStartedAt: Date.now(),
+    });
+    pendingTaskValue = task;
+    await service.inspectActivation(task);
+    expect(pendingTaskValue).toEqual(task);
+    for (const override of [
+      { expiresAt: Date.now() - 1 },
+      {
+        targetBundleVersion: '1',
+        payload: { ...task.payload, bundleVersion: '1' },
+      },
+    ]) {
+      pendingTaskValue = { ...task, ...override };
+      await service.inspectActivation(pendingTaskValue);
+      expect(pendingTaskValue).toBeUndefined();
+    }
+  });
+
+  test('a JS handoff outside the restart window records mismatch without applying it again', async () => {
+    const service = createService();
+    const task = makeSwitchTask({
+      status: 'applied_waiting_verify',
+      runningStartedAt: Date.now() - 3_600_000,
+    });
+    pendingTaskValue = task;
+    await service.inspectActivation(task);
+    expect(pendingTaskValue?.status).not.toBe('applied_waiting_verify');
+  });
+
   test('activation inspection clears only the applied shell already active', async () => {
     const service = createService();
     const task = makeAppShellInstallTask({
@@ -1862,6 +1895,45 @@ describe('servicePendingInstallTask', () => {
 
     expect(pendingTaskValue).toBeUndefined();
   });
+
+  test.each(['match', 'different', 'timeout'] as const)(
+    'legacy shell queue validates SHA-512 against the download receipt (%s)',
+    async (mode) => {
+      const service = createService();
+      const {
+        AppUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const digest = `${'a'.repeat(86)}==`;
+      const task = makeAppShellInstallTask();
+      pendingTaskValue = task;
+      setState({
+        latestVersion: task.targetAppVersion,
+        status: 'ready' as any,
+        sha512: digest,
+        downloadedEvent: {
+          latestVersion: task.targetAppVersion,
+          downloadUrl: task.payload.downloadUrl,
+          sha512: mode === 'different' ? `${'b'.repeat(86)}==` : digest,
+        },
+      });
+      if (mode === 'timeout')
+        AppUpdate.installPackage.mockRejectedValueOnce(
+          createUpdateError({
+            code: EUpdateErrorCode.timeout,
+            step: 'install',
+          }),
+        );
+      await service.processPendingInstallTask();
+      expect(AppUpdate.installPackage).toHaveBeenCalledTimes(
+        mode === 'different' ? 0 : 1,
+      );
+      if (mode === 'timeout')
+        expect(pendingTaskValue).toMatchObject({
+          status: 'pending',
+          nextRetryAt: expect.any(Number),
+        });
+    },
+  );
 
   test('app-install retry exhausted freezes target', async () => {
     const service = createService();

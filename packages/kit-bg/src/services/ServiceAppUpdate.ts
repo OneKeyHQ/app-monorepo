@@ -38,6 +38,7 @@ import {
   isMatchingDownloadedRelease,
   recoverySteps,
   retryEvidence,
+  sameUpdateArtifact,
   shouldDownloadRelease,
   stateName,
 } from '@onekeyhq/shared/src/appUpdate/policy';
@@ -1006,13 +1007,17 @@ class ServiceAppUpdate extends ServiceBase {
     expected?: IAppUpdateInfo;
     forceMissing?: boolean;
     allowJsBundle?: boolean;
-  }) {
+  }): Promise<IAppUpdateInfo & { transferSuperseded?: true }> {
     await this.cleanupUpdateControlState();
     let snapshot = await appUpdatePersistAtom.get();
     const stale = () =>
       options?.expected &&
       !matchesExpectedUpdateSnapshot(snapshot, options.expected);
-    if (stale()) return snapshot;
+    const superseded = () => ({
+      ...snapshot,
+      transferSuperseded: true as const,
+    });
+    if (stale()) return superseded();
     Machine.flow(
       'Wake',
       {
@@ -1081,28 +1086,23 @@ class ServiceAppUpdate extends ServiceBase {
                         verifyErr,
                         'verifyPackage',
                       );
-                      if (
-                        verifyError.code === EUpdateErrorCode.packageMissing
-                      ) {
-                        availability = {
-                          status: EAppUpdatePackageAvailabilityStatus.missing,
-                        };
-                      } else if (
-                        verifyError.code === EUpdateErrorCode.integrityFailed ||
-                        verifyError.code ===
-                          EUpdateErrorCode.securityRejected ||
-                        verifyError.code === EUpdateErrorCode.incompatible
-                      ) {
-                        return this.invalidateCorruptedReadyPackage(
-                          verifyError,
-                          snapshot,
-                        );
-                      } else {
-                        defaultLogger.app.appUpdate.log(
-                          `reconcileAppShellPackage: extracted bundle integrity check failed (${verifyError.code})`,
-                        );
-                        return snapshot;
-                      }
+                      return Machine.flow(
+                        'CheckArtifact',
+                        { code: verifyError.code },
+                        {
+                          Missing: async () =>
+                            (await this.invalidateMissing(
+                              snapshot,
+                              EAppUpdatePackageAvailabilityStatus.missing,
+                            )) ?? superseded(),
+                          Invalidate: () =>
+                            this.invalidateCorruptedReadyPackage(
+                              verifyError,
+                              snapshot,
+                            ),
+                          Keep: () => snapshot,
+                        },
+                      );
                     }
                   }
                 } catch {
@@ -1132,7 +1132,10 @@ class ServiceAppUpdate extends ServiceBase {
                   (await this.invalidateMissing(
                     snapshot,
                     availability.status,
-                  )) ?? appUpdatePersistAtom.get(),
+                  )) ??
+                  (options?.expected
+                    ? superseded()
+                    : appUpdatePersistAtom.get()),
               },
             );
           },
@@ -1159,7 +1162,15 @@ class ServiceAppUpdate extends ServiceBase {
               latestVersion: snapshot.latestVersion,
             });
             snapshot = await appUpdatePersistAtom.get();
-            return result.allowed && !stale() ? reconcile() : snapshot;
+            return Machine.flow(
+              'RecheckResult',
+              { allowed: result.allowed, current: !stale() },
+              {
+                Reconcile: reconcile,
+                Keep: () => snapshot,
+                Superseded: superseded,
+              },
+            );
           },
         },
       );
@@ -1327,55 +1338,60 @@ class ServiceAppUpdate extends ServiceBase {
     const fallbackStep =
       error?.step === 'install' ? 'install' : 'verifyPackage';
     const safeError = normalizeUpdateErrorDTO(error, fallbackStep);
-    if (safeError.code === EUpdateErrorCode.cancelled) {
-      return appUpdatePersistAtom.get();
-    }
     return this.appShellTargetMutex.runExclusive(async () => {
       const snapshot = await appUpdatePersistAtom.get();
-      if (
-        (snapshot.status !== EAppUpdateStatus.ready &&
-          snapshot.status !== EAppUpdateStatus.manualInstall) ||
-        isFirstLaunchAfterUpdated(snapshot) ||
-        (expectedSnapshot &&
-          !matchesExpectedUpdateSnapshot(snapshot, expectedSnapshot))
-      ) {
-        return snapshot;
-      }
+      return Machine.flow(
+        'DiscardCorrupt',
+        {
+          ready:
+            snapshot.status === EAppUpdateStatus.ready ||
+            snapshot.status === EAppUpdateStatus.manualInstall,
+          installed: !!isFirstLaunchAfterUpdated(snapshot),
+          cancelled: safeError.code === EUpdateErrorCode.cancelled,
+          same:
+            !expectedSnapshot ||
+            matchesExpectedUpdateSnapshot(snapshot, expectedSnapshot),
+        },
+        {
+          false: () => snapshot,
+          true: async () => {
+            clearTimeout(downloadTimeoutId);
+            clearTimeout(failedRecoveryTimerId);
 
-      clearTimeout(downloadTimeoutId);
-      clearTimeout(failedRecoveryTimerId);
+            const fileType = getUpdateFileType(snapshot);
+            const isJsBundle = fileType === EUpdateFileType.jsBundle;
+            let postCleanupSnapshot = snapshot;
 
-      const fileType = getUpdateFileType(snapshot);
-      const isJsBundle = fileType === EUpdateFileType.jsBundle;
-      let postCleanupSnapshot = snapshot;
+            if (isJsBundle) {
+              await BundleUpdate.clearDownload?.().catch(() => undefined);
+            } else if (platformEnv.isDesktop) {
+              if (safeError.code === EUpdateErrorCode.integrityFailed) {
+                postCleanupSnapshot = await this.quarantineInvalidAppShell(
+                  safeError,
+                  snapshot,
+                );
+              } else {
+                await AppUpdate.clearPackage?.().catch(() => undefined);
+              }
+              if (snapshot.downloadedEvent?.downloadUrl) {
+                await AppUpdate.prepareQuitInstall?.(undefined, {
+                  latestVersion: snapshot.latestVersion,
+                  downloadUrl: snapshot.downloadedEvent.downloadUrl,
+                }).catch(() => undefined);
+              }
+            } else if (platformEnv.isNativeAndroid) {
+              await AppUpdate.clearPackage?.().catch(() => undefined);
+            }
 
-      if (isJsBundle) {
-        await BundleUpdate.clearDownload?.().catch(() => undefined);
-      } else if (platformEnv.isDesktop) {
-        if (safeError.code === EUpdateErrorCode.integrityFailed) {
-          postCleanupSnapshot = await this.quarantineInvalidAppShell(
-            safeError,
-            snapshot,
-          );
-        } else {
-          await AppUpdate.clearPackage?.().catch(() => undefined);
-        }
-        if (snapshot.downloadedEvent?.downloadUrl) {
-          await AppUpdate.prepareQuitInstall?.(undefined, {
-            latestVersion: snapshot.latestVersion,
-            downloadUrl: snapshot.downloadedEvent.downloadUrl,
-          }).catch(() => undefined);
-        }
-      } else if (platformEnv.isNativeAndroid) {
-        await AppUpdate.clearPackage?.().catch(() => undefined);
-      }
-
-      const published = await this.publishPackageLoss(
-        postCleanupSnapshot,
-        safeError,
+            const published = await this.publishPackageLoss(
+              postCleanupSnapshot,
+              safeError,
+            );
+            if (published) await this.finishPackageLoss(published);
+            return appUpdatePersistAtom.get();
+          },
+        },
       );
-      if (published) await this.finishPackageLoss(published);
-      return appUpdatePersistAtom.get();
     });
   }
 
@@ -1547,7 +1563,8 @@ class ServiceAppUpdate extends ServiceBase {
           data: IResponseAppUpdateInfo;
         }>('/utility/v1/app-update'));
     const { code, data } = response.data;
-    if (code === 0 && data) {
+    const validate = () => {
+      if (code !== 0 || !data) return undefined;
       const normalizedUpdateStrategy =
         data.updateStrategy === undefined ||
         data.updateStrategy === null ||
@@ -1610,7 +1627,7 @@ class ServiceAppUpdate extends ServiceBase {
             `Invalid updateStrategy value: ${String(data.updateStrategy)}`,
           ),
         );
-        return this.cachedUpdateInfo;
+        return undefined;
       }
       if (
         normalizedData.updateStrategy !== undefined &&
@@ -1629,7 +1646,7 @@ class ServiceAppUpdate extends ServiceBase {
             )}`,
           ),
         );
-        return this.cachedUpdateInfo;
+        return undefined;
       }
       // Security: Validate downloadUrl, sha256, and storeUrl.
       if (
@@ -1640,7 +1657,7 @@ class ServiceAppUpdate extends ServiceBase {
           false,
           new Error('downloadUrl must use HTTPS'),
         );
-        return this.cachedUpdateInfo;
+        return undefined;
       }
       if (
         normalizedData.sha256 &&
@@ -1650,7 +1667,7 @@ class ServiceAppUpdate extends ServiceBase {
           false,
           new Error('sha256 is invalid'),
         );
-        return this.cachedUpdateInfo;
+        return undefined;
       }
       if (
         normalizedData.sha512 &&
@@ -1660,7 +1677,7 @@ class ServiceAppUpdate extends ServiceBase {
           false,
           new Error('sha512 is invalid'),
         );
-        return this.cachedUpdateInfo;
+        return undefined;
       }
       if (
         normalizedData.storeUrl &&
@@ -1682,7 +1699,7 @@ class ServiceAppUpdate extends ServiceBase {
             false,
             new Error('jsBundle downloadUrl must use HTTPS'),
           );
-          return this.cachedUpdateInfo;
+          return undefined;
         }
         if (
           normalizedData.jsBundle.sha256 &&
@@ -1692,7 +1709,7 @@ class ServiceAppUpdate extends ServiceBase {
             false,
             new Error('jsBundle sha256 is invalid'),
           );
-          return this.cachedUpdateInfo;
+          return undefined;
         }
         if (
           normalizedData.jsBundle.fileSize !== undefined &&
@@ -1705,7 +1722,7 @@ class ServiceAppUpdate extends ServiceBase {
             false,
             new Error('jsBundle fileSize is invalid'),
           );
-          return this.cachedUpdateInfo;
+          return undefined;
         }
         const hasAnyDiffField = Boolean(
           normalizedData.jsBundle.diffDownloadUrl ||
@@ -1735,13 +1752,22 @@ class ServiceAppUpdate extends ServiceBase {
           normalizedData.jsBundle.diffSignature = undefined;
         }
       }
-      if (generation === this.configGeneration) {
-        this.updateAt = Date.now();
-        this.cachedUpdateInfo = normalizedData;
-      }
       return normalizedData;
-    }
-    return this.cachedUpdateInfo;
+    };
+    const release = validate();
+    return Machine.flow(
+      'CacheWrite',
+      { valid: !!release, current: generation === this.configGeneration },
+      {
+        Fallback: () => this.cachedUpdateInfo,
+        Return: () => release,
+        Publish: () => {
+          this.updateAt = Date.now();
+          this.cachedUpdateInfo = release;
+          return release;
+        },
+      },
+    );
   }
 
   // Ops-only Featured Changelog preview. Looks up the changelog configured for
@@ -1838,18 +1864,21 @@ class ServiceAppUpdate extends ServiceBase {
     forceUpdate = false,
     options?: { isManualCheck?: boolean },
   ) {
-    if (
-      !forceUpdate &&
-      !options?.isManualCheck &&
-      Date.now() - this.updateAt <
-        timerUtils.getTimeDurationMs({
-          minute: 5,
-        }) &&
-      this.cachedUpdateInfo
-    ) {
-      return this.cachedUpdateInfo;
-    }
-    return this.fetchConfig(options);
+    return Machine.flow(
+      'CacheRead',
+      {
+        force: forceUpdate,
+        manual: !!options?.isManualCheck,
+        recent:
+          Date.now() - this.updateAt <
+          timerUtils.getTimeDurationMs({ minute: 5 }),
+        cached: !!this.cachedUpdateInfo,
+      },
+      {
+        Fetch: () => this.fetchConfig(options),
+        Reuse: () => this.cachedUpdateInfo,
+      },
+    );
   }
 
   @backgroundMethod()
@@ -2207,62 +2236,6 @@ class ServiceAppUpdate extends ServiceBase {
     );
   }
 
-  /**
-   * Self-heal hook for the failed → resuming race. Native progress events
-   * keep firing while status sits at downloadPackageFailed when the
-   * previous attempt rejected JS-side but native's transfer outlived the
-   * rejection, or the AppState 'active' resume path didn't propagate
-   * cleanly through serviceAppUpdate.downloadPackage. Flipping status
-   * back here lets the UI catch up with reality.
-   *
-   * No-op unless status is exactly downloadPackageFailed — never touches
-   * a healthy in-progress or post-download state. Idempotent against
-   * repeat calls because the second one reads status === downloadPackage
-   * and returns immediately.
-   */
-  @backgroundMethod()
-  async onDownloadProgressHeartbeat(): Promise<void> {
-    // Functional set with a re-check inside the updater closes the
-    // get-then-set window: status may have already advanced to
-    // downloadASC / verifyASC / done by the time we set, and we must
-    // not regress those healthy states back to downloadPackage.
-    let healed = false;
-    let attemptId: string | undefined;
-    await appUpdatePersistAtom.set((prev) => {
-      return Machine.flow(
-        'Heal',
-        {
-          status: prev.status,
-          retryable:
-            !!prev.updateError && isRetryableUpdateError(prev.updateError),
-        },
-        {
-          false: () => prev,
-          true: () => {
-            healed = true;
-            attemptId = prev.currentUpdateAttemptId;
-            return {
-              ...prev,
-              status: EAppUpdateStatus.downloadPackage,
-              errorText: undefined,
-              updateError: undefined,
-            };
-          },
-        },
-      );
-    });
-    if (!healed) return;
-    defaultLogger.app.appUpdate.log(
-      'onDownloadProgressHeartbeat: native still progressing while status=failed → healing to downloadPackage',
-    );
-    // Restart the 30-min watchdog so we never get stuck silently when
-    // native progress stalls or the JS download Promise is dead (e.g.,
-    // the previous JS instance was killed and the foreground download
-    // outlived it). Without this, percent could hit 100% but no further
-    // step transitions would ever fire.
-    this.armStageWatchdog('download', attemptId);
-  }
-
   private async recordTransferFailure(
     stage: 'downloadPackage' | 'downloadASC' | 'verifyASC' | 'verifyPackage',
     error?: IUpdateErrorDTO,
@@ -2585,20 +2558,32 @@ class ServiceAppUpdate extends ServiceBase {
   }) {
     return this.appShellTargetMutex.runExclusive(async () => {
       const current = await appUpdatePersistAtom.get();
-      if (
-        current.status !== EAppUpdateStatus.downloadPackage ||
-        !current.jsBundle ||
-        current.currentUpdateAttemptId !== expected.attemptId ||
-        current.latestVersion !== expected.latestVersion ||
-        current.jsBundleVersion !== expected.jsBundleVersion ||
-        current.jsBundle.sha256 !== expected.sha256 ||
-        current.jsBundle.downloadUrl !== expected.downloadUrl ||
-        current.jsBundle.diffSha256 !== expected.diffSha256 ||
-        current.jsBundle.diffSignature !== expected.diffSignature
-      )
-        return false;
-      await BundleUpdate.clearDownload();
-      return true;
+      return Machine.flow(
+        'ReplaceDiff',
+        {
+          owner:
+            current.status === EAppUpdateStatus.downloadPackage &&
+            !!current.jsBundle &&
+            current.currentUpdateAttemptId === expected.attemptId &&
+            current.latestVersion === expected.latestVersion &&
+            current.jsBundleVersion === expected.jsBundleVersion &&
+            current.jsBundle?.sha256 === expected.sha256,
+          metadata:
+            current.jsBundle?.downloadUrl === expected.downloadUrl &&
+            current.jsBundle?.diffSha256 === expected.diffSha256 &&
+            current.jsBundle?.diffSignature === expected.diffSignature,
+        },
+        {
+          Superseded: () => false,
+          Fail: (): never => {
+            throw new OneKeyLocalError('UPDATE_REFRESH_CHANGED');
+          },
+          Clear: async () => {
+            await BundleUpdate.clearDownload();
+            return true;
+          },
+        },
+      );
     });
   }
 
@@ -3282,9 +3267,9 @@ class ServiceAppUpdate extends ServiceBase {
                 );
                 reachedReady = accepted;
                 if (!reachedReady)
-                  return publication.result === 'Rejected'
-                    ? ('Rejected' as const)
-                    : ('Superseded' as const);
+                  return Machine.rules.PublishFailure({
+                    result: publication.result,
+                  });
               } finally {
                 try {
                   if (!reachedReady && written) replacePendingTask(written);
@@ -3825,23 +3810,34 @@ class ServiceAppUpdate extends ServiceBase {
         );
 
         const schedule = async () => {
-          await this.scheduleRollbackToBuiltinTask({
-            existingTask: pendingTask,
-            reason: 'jsBundleCount_is_zero',
-            requestSeq,
-            appVersion: platformEnv.version || '',
+          await runFromSnapshot(PolicyState.Recovery, PolicyEvent.Check, {
+            onQueueBuiltin: async () => {
+              const stored = await this.scheduleRollbackToBuiltinTask({
+                existingTask: pendingTask,
+                reason: 'jsBundleCount_is_zero',
+                requestSeq,
+                appVersion: platformEnv.version || '',
+              });
+              return PolicyEvent[Machine.rules.QueueResult({ stored })];
+            },
           });
           return appUpdatePersistAtom.get();
         };
         const review = async () => {
           let isPendingTaskSameTarget = false;
           if (pendingTask?.status === EPendingInstallTaskStatus.pending) {
-            isPendingTaskSameTarget =
+            isPendingTaskSameTarget = sameUpdateArtifact(
               pendingTask.targetAppVersion === releaseInfo.version &&
-              (pendingTask.type === EPendingInstallTaskType.appInstall
-                ? decision.decision === 'appShellUpdate'
-                : pendingTask.targetBundleVersion ===
-                  String(releaseInfo.jsBundleVersion || ''));
+                (pendingTask.type === EPendingInstallTaskType.appInstall
+                  ? decision.decision === 'appShellUpdate'
+                  : pendingTask.targetBundleVersion ===
+                    String(releaseInfo.jsBundleVersion || '')),
+              pendingTask.payload,
+              pendingTask.type === EPendingInstallTaskType.appInstall
+                ? { sha256: releaseInfo.sha256, sha512: releaseInfo.sha512 }
+                : releaseInfo.jsBundle,
+              (await appUpdatePersistAtom.get()).downloadedEvent,
+            );
           }
           const ownsRelease = (prev: IAppUpdateInfo) =>
             !!pendingTask &&
@@ -3930,7 +3926,17 @@ class ServiceAppUpdate extends ServiceBase {
                   const isDifferentTarget =
                     prev.latestVersion !== releaseInfo.version ||
                     prevTargetBundle !== nextTargetBundle ||
-                    prev.jsBundle?.sha256 !== effectiveJsBundle?.sha256 ||
+                    prev.jsBundle?.sha256?.toLowerCase() !==
+                      effectiveJsBundle?.sha256?.toLowerCase() ||
+                    prev.jsBundle?.signature !== effectiveJsBundle?.signature ||
+                    (pendingTask?.status ===
+                      EPendingInstallTaskStatus.pending &&
+                      !!pendingTask.payload &&
+                      !isPendingTaskSameTarget) ||
+                    (shell &&
+                      (prev.sha256?.toLowerCase() !==
+                        releaseInfo.sha256?.toLowerCase() ||
+                        prev.sha512 !== releaseInfo.sha512)) ||
                     Boolean(prev.isRollbackTarget) !== isRollbackDecision;
 
                   const isDiffIdentityChanged =
@@ -4306,44 +4312,57 @@ class ServiceAppUpdate extends ServiceBase {
                 );
                 return wait();
               },
-              Retire: async () =>
-                this.appShellTargetMutex.runExclusive(async () => {
-                  if (!pendingTask) return wait();
-                  const snapshot = await appUpdatePersistAtom.get();
-                  if (!ownsRelease(snapshot)) return wait();
-                  if (
-                    pendingTask.type === EPendingInstallTaskType.appInstall &&
-                    snapshot.latestVersion === pendingTask.targetAppVersion &&
-                    snapshot.downloadedEvent?.downloadUrl
-                  ) {
-                    await AppUpdate.prepareQuitInstall?.(undefined, {
-                      latestVersion: snapshot.latestVersion,
-                      downloadUrl: snapshot.downloadedEvent.downloadUrl,
-                    });
-                  }
-                  await appUpdatePersistAtom.set((prev) => {
-                    if (
-                      updateIntent(prev) !== updateIntent(snapshot) ||
-                      prev.latestVersion !== pendingTask.targetAppVersion ||
-                      (pendingTask.type ===
-                        EPendingInstallTaskType.jsBundleSwitch &&
-                        prev.jsBundleVersion !==
-                          pendingTask.targetBundleVersion) ||
-                      !replacePendingTask(pendingTask)
-                    )
-                      return prev;
-                    return {
-                      ...prev,
-                      updateStrategy: releaseInfo.updateStrategy,
-                      status: EAppUpdateStatus.notify,
-                      readyAt: undefined,
-                      installSource: undefined,
-                      currentUpdateAttemptId: undefined,
-                      updateAt: Date.now(),
-                    };
-                  });
-                  return wait();
-                }),
+              Retire: async () => {
+                await runFromSnapshot(
+                  PolicyState.Pending,
+                  PolicyEvent.Withdraw,
+                  {
+                    onRetire: async () => {
+                      await this.appShellTargetMutex.runExclusive(async () => {
+                        if (!pendingTask) return wait();
+                        const snapshot = await appUpdatePersistAtom.get();
+                        if (!ownsRelease(snapshot)) return wait();
+                        if (
+                          pendingTask.type ===
+                            EPendingInstallTaskType.appInstall &&
+                          snapshot.latestVersion ===
+                            pendingTask.targetAppVersion &&
+                          snapshot.downloadedEvent?.downloadUrl
+                        ) {
+                          await AppUpdate.prepareQuitInstall?.(undefined, {
+                            latestVersion: snapshot.latestVersion,
+                            downloadUrl: snapshot.downloadedEvent.downloadUrl,
+                          });
+                        }
+                        await appUpdatePersistAtom.set((prev) => {
+                          if (
+                            updateIntent(prev) !== updateIntent(snapshot) ||
+                            prev.latestVersion !==
+                              pendingTask.targetAppVersion ||
+                            (pendingTask.type ===
+                              EPendingInstallTaskType.jsBundleSwitch &&
+                              prev.jsBundleVersion !==
+                                pendingTask.targetBundleVersion) ||
+                            !replacePendingTask(pendingTask)
+                          )
+                            return prev;
+                          return {
+                            ...prev,
+                            updateStrategy: releaseInfo.updateStrategy,
+                            status: EAppUpdateStatus.notify,
+                            readyAt: undefined,
+                            installSource: undefined,
+                            currentUpdateAttemptId: undefined,
+                            updateAt: Date.now(),
+                          };
+                        });
+                      });
+                      return null;
+                    },
+                  },
+                );
+                return wait();
+              },
             },
           );
         };
@@ -4617,19 +4636,6 @@ class ServiceAppUpdate extends ServiceBase {
     return match ? [{ version: currentVersion, bundle: match }] : [];
   }
 
-  // Statuses that mean an OTA bundle / app-shell update transfer or install
-  // is mid-flight. While in any of these, the bundle prune is skipped so we
-  // never delete a directory that is actively being written / installed.
-  // The native / desktop prune additionally hard-refuses to delete the
-  // current appVersion, so this is a second, conservative belt.
-  static IN_PROGRESS_STATUSES: EAppUpdateStatus[] = [
-    EAppUpdateStatus.downloadPackage,
-    EAppUpdateStatus.downloadASC,
-    EAppUpdateStatus.verifyASC,
-    EAppUpdateStatus.verifyPackage,
-    EAppUpdateStatus.ready,
-  ];
-
   // Persistent rate-limit window for pruneStaleArtifacts: at most one sweep
   // per 24h across launches (the per-launch flag only dedupes within a
   // single process).
@@ -4675,112 +4681,57 @@ class ServiceAppUpdate extends ServiceBase {
       );
     }
 
-    const appInfo = await appUpdatePersistAtom.get();
-    const { status } = appInfo;
-
-    // Persistent 24h rate-limit (survives relaunch). The per-launch flag above
-    // only dedupes within one process; this caps the sweep to once per day
-    // across cold starts so frequent restarts don't repeatedly hit the disk.
     const now = Date.now();
-    const lastPrunedAt = appInfo.lastPruneStaleArtifactsAt ?? 0;
-    if (
-      now - lastPrunedAt <
-      ServiceAppUpdate.PRUNE_STALE_ARTIFACTS_MIN_INTERVAL
-    ) {
-      defaultLogger.app.appUpdate.log(
-        `pruneStaleArtifacts: skip — last sweep ${Math.round(
-          (now - lastPrunedAt) / 1000,
-        )}s ago (<24h)`,
-      );
-      return;
-    }
-    // Stamp the attempt up-front so a partial failure still respects the 24h
-    // window — cleanup is best-effort and must not retry every launch.
-    await appUpdatePersistAtom.set((prev) => ({
-      ...prev,
-      lastPruneStaleArtifactsAt: now,
-    }));
-
-    // An in-progress OTA transfer/install is reflected either in the
-    // app-update status machine or in a running/pending install task.
-    let pendingTaskInProgress = false;
-    try {
-      const pendingTask = await getPendingInstallTask();
-      pendingTaskInProgress = Boolean(
-        pendingTask &&
-        (pendingTask.status === EPendingInstallTaskStatus.pending ||
-          pendingTask.status === EPendingInstallTaskStatus.running ||
-          pendingTask.status ===
-            EPendingInstallTaskStatus.appliedWaitingVerify),
-      );
-    } catch (error) {
-      defaultLogger.app.appUpdate.log(
-        `pruneStaleArtifacts: failed to read pending install task: ${
-          (error as Error)?.message ?? 'unknown'
-        }`,
-      );
-    }
-
-    const bundleUpdateInProgress =
-      ServiceAppUpdate.IN_PROGRESS_STATUSES.includes(status) ||
-      pendingTaskInProgress;
-
-    // --- Bundle prune (all platforms) ---
-    if (bundleUpdateInProgress) {
-      defaultLogger.app.appUpdate.log(
-        `pruneStaleArtifacts: skip bundle prune — update in progress (status=${status}, pendingTask=${String(
-          pendingTaskInProgress,
-        )})`,
-      );
-    } else {
-      try {
-        const deletedDirCount =
-          await BundleUpdate.pruneStaleAppVersionBundles();
-        defaultLogger.app.appUpdate.log(
-          `pruneStaleArtifacts: bundle prune done, deletedDirCount=${deletedDirCount}`,
-        );
-      } catch (error) {
-        // Swallow — cleanup must never crash boot.
-        defaultLogger.app.appUpdate.log(
-          `pruneStaleArtifacts: bundle prune failed: ${
-            (error as Error)?.message ?? 'unknown'
-          }`,
-        );
-      }
-    }
-
-    // --- APK cache wipe (Android only) ---
-    // Only when there is genuinely no update available do we wipe the
-    // standalone APK cache (install-then-dead packages). Any
-    // available / downloading / downloaded-pending-install state keeps the
-    // apks so the pending package is not destroyed.
-    if (!platformEnv.isNativeAndroid) {
-      return;
-    }
-    const noUpdateAvailable =
-      status === EAppUpdateStatus.done && !pendingTaskInProgress;
-    if (!noUpdateAvailable) {
-      defaultLogger.app.appUpdate.log(
-        `pruneStaleArtifacts: skip apk cache wipe — update present (status=${status}, pendingTask=${String(
-          pendingTaskInProgress,
-        )})`,
-      );
-      return;
-    }
-    try {
-      await AppUpdate.clearApkCache();
-      defaultLogger.app.appUpdate.log(
-        'pruneStaleArtifacts: apk cache wiped (no update available)',
-      );
-    } catch (error) {
-      // Swallow — cacheDir may already be reclaimed by the OS, and cleanup
-      // must never crash boot.
-      defaultLogger.app.appUpdate.log(
-        `pruneStaleArtifacts: apk cache wipe failed: ${
-          (error as Error)?.message ?? 'unknown'
-        }`,
-      );
-    }
+    const previous =
+      (await appUpdatePersistAtom.get()).lastPruneStaleArtifactsAt ?? 0;
+    await Machine.flow(
+      'SweepDue',
+      {
+        recent:
+          now - previous < ServiceAppUpdate.PRUNE_STALE_ARTIFACTS_MIN_INTERVAL,
+      },
+      {
+        false: () => undefined,
+        true: async () => {
+          await appUpdatePersistAtom.set((prev) => ({
+            ...prev,
+            lastPruneStaleArtifactsAt: now,
+          }));
+          const sweep = (apk: boolean, clear: () => Promise<unknown>) =>
+            this.appShellTargetMutex.runExclusive(async () => {
+              const phase = await getPendingInstallTask()
+                .then((task) => task?.status ?? ('absent' as const))
+                .catch(() => 'unknown' as const);
+              const { status } = await appUpdatePersistAtom.get();
+              await Machine.flow(
+                'Sweep',
+                {
+                  blocked: Machine.rules.SweepBlocked({ phase }),
+                  status,
+                  apk,
+                  android: !!platformEnv.isNativeAndroid,
+                },
+                {
+                  Keep: () => undefined,
+                  Clear: async () => {
+                    try {
+                      await clear();
+                    } catch (error) {
+                      defaultLogger.app.appUpdate.log(
+                        `pruneStaleArtifacts: ${
+                          getUpdateError(error, 'cleanup').code
+                        }`,
+                      );
+                    }
+                  },
+                },
+              );
+            });
+          await sweep(false, () => BundleUpdate.pruneStaleAppVersionBundles());
+          await sweep(true, () => AppUpdate.clearApkCache());
+        },
+      },
+    );
   }
 }
 

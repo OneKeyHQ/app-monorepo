@@ -135,6 +135,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 // ---------------------------------------------------------------------------
 jest.mock('@onekeyhq/shared/src/modules3rdParty/auto-update', () => ({
   AppUpdate: {
+    clearApkCache: jest.fn(),
     checkPackageAvailability: jest.fn(async () => ({
       status: 'notApplicable',
     })),
@@ -148,6 +149,7 @@ jest.mock('@onekeyhq/shared/src/modules3rdParty/auto-update', () => ({
     clearPackage: jest.fn(async () => undefined),
   },
   BundleUpdate: {
+    pruneStaleAppVersionBundles: jest.fn(),
     downloadBundle: jest.fn(async () => ({})),
     verifyBundle: jest.fn(async () => undefined),
     verifyBundleASC: jest.fn(async () => undefined),
@@ -331,6 +333,29 @@ describe('ServiceAppUpdate state transitions', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  test('an update queued during bundle cleanup prevents the subsequent APK wipe', async () => {
+    const {
+      AppUpdate,
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const env = require('@onekeyhq/shared/src/platformEnv').default;
+    const android = env.isNativeAndroid;
+    env.isNativeAndroid = true;
+    try {
+      resetAtom({ status: EAppUpdateStatus.done });
+      BundleUpdate.pruneStaleAppVersionBundles.mockImplementationOnce(
+        async () => {
+          resetPendingTask({ status: EPendingInstallTaskStatus.pending });
+        },
+      );
+      await service.pruneStaleArtifacts(0);
+      expect(BundleUpdate.pruneStaleAppVersionBundles).toHaveBeenCalledTimes(1);
+      expect(AppUpdate.clearApkCache).not.toHaveBeenCalled();
+    } finally {
+      env.isNativeAndroid = android;
+    }
   });
 
   describe('failed OTA quarantine', () => {
@@ -3928,6 +3953,105 @@ describe('ServiceAppUpdate state transitions', () => {
       // Atom should remain unchanged because pending task matches the non-urgent target
       expect(atomValue.status).toBe(EAppUpdateStatus.done);
     });
+
+    test.each(['sha256', 'sha512'] as const)(
+      'changing only %s retires a queued shell at the same version',
+      async (key) => {
+        const downloadUrl = 'https://cdn.onekey.so/installer';
+        resetAtom({
+          status: EAppUpdateStatus.ready,
+          latestVersion: '2.0.0',
+          downloadUrl,
+          [key]: 'old',
+          updateAt: 0,
+          updateStrategy: EUpdateStrategy.silent,
+          downloadedEvent: {
+            latestVersion: '2.0.0',
+            downloadUrl,
+            [key]: 'old',
+          },
+        });
+        resetPendingTask({
+          taskId: 'shell',
+          revision: 1,
+          action: EPendingInstallTaskAction.installApp,
+          type: EPendingInstallTaskType.appInstall,
+          targetAppVersion: '2.0.0',
+          targetBundleVersion: '1',
+          scheduledEnvAppVersion: '1.0.0',
+          scheduledEnvBundleVersion: '1',
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 86_400_000,
+          retryCount: 0,
+          status: EPendingInstallTaskStatus.pending,
+          payload: {
+            latestVersion: '2.0.0',
+            updateStrategy: EUpdateStrategy.silent,
+            channel: 'direct',
+            downloadUrl,
+            [key]: 'old',
+          },
+        });
+        jest.spyOn(service, 'getAppLatestInfo').mockResolvedValue({
+          version: '2.0.0',
+          downloadUrl,
+          [key]: 'new',
+          updateStrategy: EUpdateStrategy.silent,
+        } as any);
+        await service.fetchAppUpdateInfo(true);
+        expect(pendingInstallTaskValue).toBeFalsy();
+        expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+        expect(atomValue.downloadedEvent).toBeUndefined();
+        expect(atomValue[key]).toBe('new');
+      },
+    );
+    test.each(['new', 'old'])(
+      'replacement signature with digest %s retires a queued bundle even at the same version',
+      async (digest) => {
+        resetAtom({
+          status: EAppUpdateStatus.ready,
+          latestVersion: '1.0.0',
+          jsBundleVersion: '101',
+          jsBundle: { sha256: 'old', signature: 'sig' },
+          updateAt: 0,
+        });
+        resetPendingTask({
+          taskId: 'task-v101',
+          revision: 1,
+          action: EPendingInstallTaskAction.switchBundle,
+          type: EPendingInstallTaskType.jsBundleSwitch,
+          targetAppVersion: '1.0.0',
+          targetBundleVersion: '101',
+          scheduledEnvAppVersion: '1.0.0',
+          scheduledEnvBundleVersion: '1',
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 86_400_000,
+          retryCount: 0,
+          status: EPendingInstallTaskStatus.pending,
+          payload: {
+            appVersion: '1.0.0',
+            bundleVersion: '101',
+            signature: 'sig',
+            sha256: 'old',
+          },
+        });
+        const mockLatest = jest
+          .spyOn(service, 'getAppLatestInfo')
+          .mockResolvedValue({
+            version: '1.0.0',
+            jsBundleVersion: '101',
+            jsBundle: { sha256: digest, signature: 'new' },
+            updateStrategy: EUpdateStrategy.seamless,
+          } as any);
+
+        await service.fetchAppUpdateInfo(true);
+
+        expect(mockLatest).toHaveBeenCalled();
+        expect(pendingInstallTaskValue?.payload.sha256).not.toBe('old');
+        expect(atomValue.jsBundle?.sha256).toBe(digest);
+        expect(atomValue.jsBundle?.signature).toBe('new');
+      },
+    );
 
     test('switching a queued silent bundle to manual retires the unattended install', async () => {
       resetAtom({
@@ -8038,7 +8162,13 @@ describe('update self-healing and startup self-check', () => {
       ).resolves.toBe(false);
       await expect(
         service.clearReplacedDiff({ ...expected, diffSha256: 'stale' }),
-      ).resolves.toBe(false);
+      ).rejects.toThrow('UPDATE_REFRESH_CHANGED');
+      await expect(
+        service.clearReplacedDiff({
+          ...expected,
+          downloadUrl: 'https://cdn.onekey.so/old.zip',
+        }),
+      ).rejects.toThrow();
       expect(BundleUpdate.clearDownload).not.toHaveBeenCalled();
       await expect(service.clearReplacedDiff(expected)).resolves.toBe(true);
       expect(BundleUpdate.clearDownload).toHaveBeenCalledTimes(1);

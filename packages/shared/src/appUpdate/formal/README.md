@@ -29,11 +29,16 @@ results still determine whether anything may be committed.
 - Manual installation rechecks admission. A matching installed bundle with
   a failed restart reuses its install promise and retries only the restart.
 - The startup worker owns activation while a handoff is awaiting verification.
-  Refresh inspects the matching shell handoff without launching other tasks.
+  Refresh inspects shell and JS handoffs without launching other tasks.
+  The startup worker sends Pending.Startup after checking the task clock.
+  An in-flight handoff goes through Confirm.Refresh on a release check.
   After unlock, the foreground reads the live
   activation again before reporting success or consuming a changelog marker.
 
-- Deferred prompts and download events carry the release and attempt identity.
+- Store handoff returns Unconfirmed when Electron denies window creation
+  without reporting whether the external browser launched. Anonymous native
+  progress is display-only. A claimed retry can resume a failed download.
+- Deferred prompts and download requests carry the release and attempt identity.
   A newer target, changed consent or a different receipt invalidates the intent.
 - Pending writes compare the observed revision and phase synchronously in the
   background runtime. This is a single-writer protocol within that runtime.
@@ -53,6 +58,15 @@ before install. A rejected queue revokes the prepared desktop installer.
 The App and pending-task services load on demand through the background
 service proxy. Web has no OTA host and skips automatic installer startup.
 Explicit checks and extension startup remain separate.
+
+The script instruments an isolated test copy from the committed table. Only
+production entry suites feed the recorder. Synthetic handler suites run
+separately. The verifier checks each observed transition and its return
+against the independently exported TLA+ table. It rejects unseen commands,
+lost entries and newly uncovered results against [bindings.json](bindings.json).
+The report directory contains bindings.jsonl.coverage.json with the remaining
+gaps, including recovery probes. A recorded event uses real handler code with
+test doubles for external I/O. This does not establish device coverage.
 
 TLC checks each reachable
 idle, nonterminal state against every external command. `Rules` supplies
@@ -193,7 +207,7 @@ Only the App TypeScript target uses these rules.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/73d24ab8f4ea9245e8aac9c87dfee7677af7b70a/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/9419e569f4b655632766096b7847036ce7f7e5bc/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.

@@ -10,6 +10,10 @@
 //
 // yarn jest packages/kit/src/components/AppUpdate/updateDialogs.test.tsx
 
+jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
+  openStoreUrl: jest.fn(),
+}));
+
 jest.mock('@onekeyhq/components', () => {
   const { forwardRef, useImperativeHandle } = jest.requireActual('react');
   const dialogShow = jest.fn();

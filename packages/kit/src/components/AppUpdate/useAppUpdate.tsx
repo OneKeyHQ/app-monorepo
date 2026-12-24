@@ -14,7 +14,6 @@ import { wireMode } from '@onekeyhq/shared/src/appUpdate/policy';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
-import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../hooks/useAppNavigation';
@@ -22,6 +21,7 @@ import { usePromiseResult } from '../../hooks/usePromiseResult';
 import { tryShowFeaturedDialog } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
 import { useAppUpdateForegroundEffects } from './AppUpdateForeground';
+import { openUpdateStore } from './updateDialogs';
 import { isForceUpdateStrategy } from './updateStrategy';
 import { useDownloadPackage } from './useDownloadPackage';
 
@@ -259,7 +259,10 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
         },
         Store: () => {
           if (storeUrl?.startsWith('https://'))
-            openUrlExternal(storeUrl, { useSystemBrowser: true });
+            void openUpdateStore(
+              storeUrl,
+              isForceUpdateStrategy(appUpdateInfo.updateStrategy),
+            );
         },
         Ignore: () => {},
       },

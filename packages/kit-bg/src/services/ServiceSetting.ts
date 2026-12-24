@@ -9,7 +9,12 @@ import {
 // oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { IAccountSelectorAvailableNetworksMap } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { reentryFacts, updateIntent } from '@onekeyhq/shared/src/appUpdate';
-import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import {
+  Machine,
+  Event as PolicyEvent,
+  State as PolicyState,
+  runFromSnapshot,
+} from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   backgroundClass,
   backgroundMethod,
@@ -1234,7 +1239,7 @@ class ServiceSetting extends ServiceBase {
           await Machine.flow('Reenter', reentryFacts(update, 'AutoEnabled'), {
             Ineligible: () => undefined,
             Eligible: async () => {
-              Machine.flow(
+              await Machine.flow(
                 'AutoConsent',
                 {
                   enabled: value,
@@ -1243,14 +1248,24 @@ class ServiceSetting extends ServiceBase {
                 },
                 {
                   Ignore: () => undefined,
-                  Start: () =>
-                    appEventBus.emit(
-                      EAppEventBusNames.StartAutoDownloadUpdate,
+                  Start: async () => {
+                    await runFromSnapshot(
+                      PolicyState.OptIn,
+                      PolicyEvent.AutoEnabled,
                       {
-                        decision: 'autoDownloadEnabled',
-                        intent: updateIntent(update),
+                        onRequestTransfer: async () => {
+                          appEventBus.emit(
+                            EAppEventBusNames.StartAutoDownloadUpdate,
+                            {
+                              decision: 'autoDownloadEnabled',
+                              intent: updateIntent(update),
+                            },
+                          );
+                          return null;
+                        },
                       },
-                    ),
+                    );
+                  },
                 },
               );
             },

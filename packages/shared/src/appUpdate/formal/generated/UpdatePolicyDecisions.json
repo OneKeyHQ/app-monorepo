@@ -2,7 +2,16 @@
   "start": "Assess",
   "initialStates": [
     "Assess",
-    "Recovery"
+    "AwaitUnlock",
+    "Confirm",
+    "Forced",
+    "ForcedStore",
+    "Offer",
+    "OptIn",
+    "Pending",
+    "Ready",
+    "Recovery",
+    "Store"
   ],
   "states": [
     "Artifact",
@@ -32,6 +41,7 @@
     "Gate",
     "Incomplete",
     "Lost",
+    "ManualGate",
     "Missing",
     "Mode",
     "Offer",
@@ -106,7 +116,6 @@
     "DispatchReady",
     "Elapsed",
     "Eligible",
-    "EmptyCustom",
     "Enabled",
     "Exhausted",
     "Expired",
@@ -123,7 +132,6 @@
     "InProgress",
     "Ineligible",
     "InstallNow",
-    "Invalid",
     "InvalidReceipt",
     "LegacyReady",
     "LimitReached",
@@ -146,6 +154,7 @@
     "PolicyChanged",
     "PreApplied",
     "Published",
+    "ReceiptExpired",
     "Rechecked",
     "Reconciled",
     "Recorded",
@@ -162,6 +171,7 @@
     "RetryArchive",
     "RetryDue",
     "RetryFetchOnly",
+    "RetryScheduled",
     "RetrySignature",
     "Rollback",
     "RolledBack",
@@ -182,24 +192,30 @@
     "Transient",
     "Transport",
     "Unchanged",
+    "Unconfirmed",
     "Unlocked",
     "Unresolved",
-    "Unsupported",
     "UrlExpired",
     "Withdraw",
     "Withdrawn"
   ],
   "effects": [
+    "Acknowledge",
+    "ApplyPending",
     "AssessTarget",
     "CancelAttempt",
     "CheckFullPackage",
     "CheckGate",
+    "CheckManualGate",
     "CheckPackage",
     "ClearBuiltin",
     "ClearOldDownload",
+    "CommitCompletion",
     "DisableDiff",
+    "DismissOffer",
     "DownloadDiff",
     "DownloadFull",
+    "ExpireTask",
     "FetchFullSignature",
     "FetchSignature",
     "Finalize",
@@ -213,8 +229,10 @@
     "InspectRollback",
     "InspectStore",
     "KeepRetry",
+    "LogBackoff",
     "None",
     "NotifyDesktop",
+    "NotifyRestartFailure",
     "OpenStore",
     "PrepareTarget",
     "Quarantine",
@@ -227,7 +245,9 @@
     "ReadLossKind",
     "ReadMissingBudget",
     "ReadMode",
+    "ReadPending",
     "ReadPreference",
+    "ReadPrompt",
     "ReadReadyMode",
     "ReadReceipt",
     "ReadRecoveryBudget",
@@ -239,12 +259,15 @@
     "ReadTransfer",
     "ReconcileMissing",
     "RecordFailure",
+    "RejectMismatch",
     "RenewLink",
     "RequestLink",
+    "RequestTransfer",
     "ResetRetry",
     "RestartOnly",
     "RestoreBuiltin",
     "Retire",
+    "RetryInterrupted",
     "RevalidateAndApply",
     "RunRequest",
     "ShowChangelog",
@@ -252,7 +275,6 @@
     "ShowForcedReady",
     "ShowForcedStore",
     "ShowOffer",
-    "ShowOptIn",
     "ShowReady",
     "ShowStore",
     "VerifyFullSignature",
@@ -261,16 +283,22 @@
     "WaitNetwork"
   ],
   "resume": {
+    "Acknowledge": "Acknowledge",
+    "ApplyPending": "InspectActivation",
     "AssessTarget": "AssessTarget",
     "CancelAttempt": "CancelAttempt",
     "CheckFullPackage": "CheckFullPackage",
     "CheckGate": "CheckGate",
+    "CheckManualGate": "CheckManualGate",
     "CheckPackage": "CheckPackage",
     "ClearBuiltin": "ClearBuiltin",
     "ClearOldDownload": "ClearOldDownload",
+    "CommitCompletion": "CommitCompletion",
     "DisableDiff": "DisableDiff",
+    "DismissOffer": "DismissOffer",
     "DownloadDiff": "InspectDownload",
     "DownloadFull": "InspectFull",
+    "ExpireTask": "ExpireTask",
     "FetchFullSignature": "FetchFullSignature",
     "FetchSignature": "FetchSignature",
     "Finalize": "Finalize",
@@ -284,8 +312,10 @@
     "InspectRollback": "None",
     "InspectStore": "InspectStore",
     "KeepRetry": "KeepRetry",
+    "LogBackoff": "LogBackoff",
     "None": "None",
     "NotifyDesktop": "NotifyDesktop",
+    "NotifyRestartFailure": "NotifyRestartFailure",
     "OpenStore": "InspectStore",
     "PrepareTarget": "PrepareTarget",
     "Quarantine": "Quarantine",
@@ -298,7 +328,9 @@
     "ReadLossKind": "ReadLossKind",
     "ReadMissingBudget": "ReadMissingBudget",
     "ReadMode": "ReadMode",
+    "ReadPending": "ReadPending",
     "ReadPreference": "ReadPreference",
+    "ReadPrompt": "ReadPrompt",
     "ReadReadyMode": "ReadReadyMode",
     "ReadReceipt": "ReadReceipt",
     "ReadRecoveryBudget": "ReadRecoveryBudget",
@@ -310,12 +342,15 @@
     "ReadTransfer": "ReadTransfer",
     "ReconcileMissing": "ReconcileMissing",
     "RecordFailure": "RecordFailure",
+    "RejectMismatch": "RejectMismatch",
     "RenewLink": "RenewLink",
     "RequestLink": "RequestLink",
+    "RequestTransfer": "RequestTransfer",
     "ResetRetry": "ResetRetry",
     "RestartOnly": "InspectActivation",
     "RestoreBuiltin": "InspectActivation",
     "Retire": "Retire",
+    "RetryInterrupted": "RetryInterrupted",
     "RevalidateAndApply": "InspectActivation",
     "RunRequest": "InspectRequest",
     "ShowChangelog": "ShowChangelog",
@@ -323,7 +358,6 @@
     "ShowForcedReady": "ShowForcedReady",
     "ShowForcedStore": "ShowForcedStore",
     "ShowOffer": "ShowOffer",
-    "ShowOptIn": "ShowOptIn",
     "ShowReady": "ShowReady",
     "ShowStore": "ShowStore",
     "VerifyFullSignature": "VerifyFullSignature",
@@ -332,15 +366,23 @@
     "WaitNetwork": "WaitNetwork"
   },
   "outcomes": {
+    "Acknowledge": [],
+    "ApplyPending": [
+      "Aligned",
+      "AlreadyTried",
+      "Busy",
+      "Cancelled",
+      "HandedOff",
+      "NotStarted",
+      "Rejected",
+      "RetryScheduled",
+      "Superseded"
+    ],
     "AssessTarget": [
-      "BootFailed",
       "BundleNewer",
       "BundleOlder",
-      "Frozen",
-      "Invalid",
       "NoChange",
-      "ShellNewer",
-      "Stale"
+      "ShellNewer"
     ],
     "CancelAttempt": [
       "ActionFailed",
@@ -368,6 +410,11 @@
       "Rejected",
       "Withdrawn"
     ],
+    "CheckManualGate": [
+      "Allowed",
+      "Busy",
+      "Rejected"
+    ],
     "CheckPackage": [
       "ActionFailed",
       "Cancelled",
@@ -385,15 +432,16 @@
       "Rechecked",
       "Superseded"
     ],
+    "CommitCompletion": [],
     "DisableDiff": [
       "ActionFailed",
       "Cancelled",
       "Marked",
       "Rejected",
       "Superseded",
-      "Transient",
-      "Unresolved"
+      "Transient"
     ],
+    "DismissOffer": [],
     "DownloadDiff": [
       "ActionFailed",
       "Cancelled",
@@ -411,6 +459,7 @@
       "Superseded",
       "Transient"
     ],
+    "ExpireTask": [],
     "FetchFullSignature": [
       "ActionFailed",
       "Cancelled",
@@ -446,11 +495,11 @@
     ],
     "InspectActivation": [
       "Active",
-      "Expired",
       "GraceExpired",
       "HandedOff",
       "Mismatch",
       "NotStarted",
+      "ReceiptExpired",
       "RestartFailed",
       "RolledBack",
       "Superseded"
@@ -506,12 +555,15 @@
       "Superseded",
       "Transient"
     ],
+    "LogBackoff": [],
     "None": [],
     "NotifyDesktop": [],
+    "NotifyRestartFailure": [],
     "OpenStore": [
       "HandedOff",
       "NotStarted",
-      "Rejected"
+      "Rejected",
+      "Unconfirmed"
     ],
     "PrepareTarget": [
       "ActionFailed",
@@ -552,8 +604,7 @@
     "ReadChannel": [
       "Direct",
       "ForcedStore",
-      "Store",
-      "Unsupported"
+      "Store"
     ],
     "ReadLossKind": [
       "Corrupt",
@@ -568,13 +619,23 @@
     "ReadMode": [
       "Force",
       "Manual",
-      "ManualDesktop",
       "Seamless",
       "Silent"
     ],
+    "ReadPending": [
+      "Aligned",
+      "BuildChanged",
+      "NotDue",
+      "PendingValid"
+    ],
     "ReadPreference": [
       "AutoOff",
-      "Enabled"
+      "Enabled",
+      "Rejected"
+    ],
+    "ReadPrompt": [
+      "Replaced",
+      "Unchanged"
     ],
     "ReadReadyMode": [
       "Force",
@@ -608,11 +669,7 @@
       "Superseded"
     ],
     "ReadRelease": [
-      "BootFailed",
       "Compare",
-      "EmptyCustom",
-      "Frozen",
-      "Invalid",
       "Offline",
       "Stale"
     ],
@@ -676,6 +733,7 @@
       "Rejected",
       "Transient"
     ],
+    "RejectMismatch": [],
     "RenewLink": [
       "ActionFailed",
       "Cancelled",
@@ -691,6 +749,7 @@
       "TargetChanged",
       "Transient"
     ],
+    "RequestTransfer": [],
     "ResetRetry": [
       "ActionFailed",
       "Cancelled",
@@ -717,6 +776,7 @@
       "Withdrawn"
     ],
     "Retire": [],
+    "RetryInterrupted": [],
     "RevalidateAndApply": [
       "BootFailed",
       "Cancelled",
@@ -742,7 +802,6 @@
     "ShowForcedReady": [],
     "ShowForcedStore": [],
     "ShowOffer": [],
-    "ShowOptIn": [],
     "ShowReady": [],
     "ShowStore": [],
     "VerifyFullSignature": [
@@ -1006,6 +1065,32 @@
         "Wait"
       ]
     },
+    "ActivationResult": {
+      "axes": {
+        "clock": [
+          "Check",
+          "Complete",
+          "Expired",
+          "Failed",
+          "Interrupted",
+          "Mismatch",
+          "Recover",
+          "Running",
+          "Wait"
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Active",
+        "ReceiptExpired",
+        "Superseded",
+        "GraceExpired",
+        "Mismatch",
+        "GraceExpired",
+        "HandedOff",
+        "HandedOff"
+      ]
+    },
     "AdmitCheck": {
       "axes": {
         "resume": [
@@ -1147,6 +1232,40 @@
         false
       ]
     },
+    "ApplyError": {
+      "axes": {
+        "code": [
+          "CANCELLED",
+          "HTTP_ERROR",
+          "INCOMPATIBLE",
+          "INSTALL_FAILED",
+          "INSTALL_LOCATION",
+          "INTEGRITY_FAILED",
+          "INVALID_ARGUMENT",
+          "NETWORK_ERROR",
+          "PACKAGE_MISSING",
+          "SECURITY_REJECTED",
+          "STORAGE_ERROR",
+          "TIMEOUT",
+          "UNKNOWN"
+        ]
+      },
+      "results": [
+        "Cancelled",
+        "Rejected",
+        "Rejected",
+        "Rejected",
+        "Rejected",
+        "Rejected",
+        "Rejected",
+        "Rejected",
+        "Missing",
+        "Rejected",
+        "Rejected",
+        "Rejected",
+        "Rejected"
+      ]
+    },
     "ArchiveResult": {
       "axes": {
         "allowed": [
@@ -1197,6 +1316,32 @@
         "FullOnly",
         "DiffEligible",
         "FullOnly"
+      ]
+    },
+    "ArtifactOwner": {
+      "axes": {
+        "digest": [
+          false,
+          true
+        ],
+        "signature": [
+          false,
+          true
+        ],
+        "version": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
       ]
     },
     "Attempt": {
@@ -1371,6 +1516,62 @@
         "Reject",
         "Reject",
         "Install"
+      ]
+    },
+    "CacheRead": {
+      "axes": {
+        "cached": [
+          false,
+          true
+        ],
+        "force": [
+          false,
+          true
+        ],
+        "manual": [
+          false,
+          true
+        ],
+        "recent": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Fetch",
+        "Fetch",
+        "Fetch",
+        "Fetch",
+        "Fetch",
+        "Fetch",
+        "Fetch",
+        "Fetch",
+        "Fetch",
+        "Reuse",
+        "Fetch",
+        "Fetch",
+        "Fetch",
+        "Fetch",
+        "Fetch",
+        "Fetch"
+      ]
+    },
+    "CacheWrite": {
+      "axes": {
+        "current": [
+          false,
+          true
+        ],
+        "valid": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Fallback",
+        "Return",
+        "Fallback",
+        "Publish"
       ]
     },
     "CanApplyBundle": {
@@ -1737,6 +1938,58 @@
       "results": [
         "Retry",
         "Move"
+      ]
+    },
+    "ChannelResult": {
+      "axes": {
+        "force": [
+          false,
+          true
+        ],
+        "store": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Direct",
+        "Store",
+        "Direct",
+        "ForcedStore"
+      ]
+    },
+    "CheckArtifact": {
+      "axes": {
+        "code": [
+          "CANCELLED",
+          "HTTP_ERROR",
+          "INCOMPATIBLE",
+          "INSTALL_FAILED",
+          "INSTALL_LOCATION",
+          "INTEGRITY_FAILED",
+          "INVALID_ARGUMENT",
+          "NETWORK_ERROR",
+          "PACKAGE_MISSING",
+          "SECURITY_REJECTED",
+          "STORAGE_ERROR",
+          "TIMEOUT",
+          "UNKNOWN"
+        ]
+      },
+      "results": [
+        "Keep",
+        "Keep",
+        "Invalidate",
+        "Keep",
+        "Keep",
+        "Invalidate",
+        "Keep",
+        "Keep",
+        "Missing",
+        "Invalidate",
+        "Keep",
+        "Keep",
+        "Keep"
       ]
     },
     "CheckSetting": {
@@ -3139,6 +3392,24 @@
         "Reject"
       ]
     },
+    "DesktopArtifact": {
+      "axes": {
+        "allowed": [
+          false,
+          true
+        ],
+        "force": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Stop",
+        "Prompt",
+        "Continue",
+        "Continue"
+      ]
+    },
     "DesktopCheck": {
       "axes": {
         "done": [
@@ -3653,6 +3924,44 @@
         "Transfer"
       ]
     },
+    "DiscardCorrupt": {
+      "axes": {
+        "cancelled": [
+          false,
+          true
+        ],
+        "installed": [
+          false,
+          true
+        ],
+        "ready": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
     "Discovery": {
       "axes": {
         "custom": [
@@ -3811,6 +4120,113 @@
         "Schedule",
         "Missing",
         "Review"
+      ]
+    },
+    "DispatchMode": {
+      "axes": {
+        "decision": [
+          "appShellUpdate",
+          "invalidLocal",
+          "invalidRemote",
+          "jsBundleRollback",
+          "jsBundleRollbackToBuiltin",
+          "jsBundleUpgrade",
+          "none",
+          "staleRemote"
+        ],
+        "manualDesktop": [
+          false,
+          true
+        ],
+        "mode": [
+          "Force",
+          "Manual",
+          "Seamless",
+          "Silent",
+          "Unknown"
+        ]
+      },
+      "results": [
+        "Force",
+        "Manual",
+        "Seamless",
+        "Silent",
+        "Manual",
+        "Force",
+        "ManualDesktop",
+        "Seamless",
+        "Silent",
+        "Manual",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Rollback",
+        "Rollback",
+        "Rollback",
+        "Rollback",
+        "Rollback",
+        "Rollback",
+        "Rollback",
+        "Rollback",
+        "Rollback",
+        "Rollback",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Force",
+        "Manual",
+        "Seamless",
+        "Silent",
+        "Manual",
+        "Force",
+        "Manual",
+        "Seamless",
+        "Silent",
+        "Manual",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced",
+        "Replaced"
       ]
     },
     "DownloadEntry": {
@@ -4444,6 +4860,71 @@
         "appShell"
       ]
     },
+    "FinalResult": {
+      "axes": {
+        "alreadySeen": [
+          false,
+          true
+        ],
+        "desktopPackage": [
+          false,
+          true
+        ],
+        "mode": [
+          "Force",
+          "Manual",
+          "Seamless",
+          "Silent",
+          "Unknown"
+        ],
+        "rollback": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Force",
+        "Rollback",
+        "Manual",
+        "Rollback",
+        "Seamless",
+        "Rollback",
+        "Silent",
+        "Rollback",
+        "AlreadySeen",
+        "Rollback",
+        "DesktopPackage",
+        "Rollback",
+        "DesktopPackage",
+        "Rollback",
+        "DesktopPackage",
+        "Rollback",
+        "DesktopPackage",
+        "Rollback",
+        "DesktopPackage",
+        "Rollback",
+        "AlreadySeen",
+        "Rollback",
+        "AlreadySeen",
+        "Rollback",
+        "AlreadySeen",
+        "Rollback",
+        "AlreadySeen",
+        "Rollback",
+        "AlreadySeen",
+        "Rollback",
+        "DesktopPackage",
+        "Rollback",
+        "DesktopPackage",
+        "Rollback",
+        "DesktopPackage",
+        "Rollback",
+        "DesktopPackage",
+        "Rollback",
+        "DesktopPackage",
+        "Rollback"
+      ]
+    },
     "Footer": {
       "axes": {
         "status": [
@@ -4696,20 +5177,30 @@
     },
     "HandoffResult": {
       "axes": {
-        "busy": [
-          false,
-          true
-        ],
+        "result": [
+          "Busy",
+          "Cancelled",
+          "HandedOff",
+          "NotStarted"
+        ]
+      },
+      "results": [
+        "Busy",
+        "Defer",
+        "Confirm",
+        "Defer"
+      ]
+    },
+    "HandoffStarted": {
+      "axes": {
         "started": [
           false,
           true
         ]
       },
       "results": [
-        "Defer",
-        "Confirm",
-        "Busy",
-        "Busy"
+        false,
+        true
       ]
     },
     "HandoffTarget": {
@@ -4728,114 +5219,6 @@
         false,
         false,
         true
-      ]
-    },
-    "Heal": {
-      "axes": {
-        "retryable": [
-          false,
-          true
-        ],
-        "status": [
-          "done",
-          "downloadASC",
-          "downloadASCFailed",
-          "downloadPackage",
-          "downloadPackageFailed",
-          "failed",
-          "manualInstall",
-          "notify",
-          "ready",
-          "updateIncomplete",
-          "verifyASC",
-          "verifyASCFailed",
-          "verifyPackage",
-          "verifyPackageFailed"
-        ]
-      },
-      "results": [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        true,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-      ]
-    },
-    "Heartbeat": {
-      "axes": {
-        "progress": [
-          false,
-          true
-        ],
-        "status": [
-          "done",
-          "downloadASC",
-          "downloadASCFailed",
-          "downloadPackage",
-          "downloadPackageFailed",
-          "failed",
-          "manualInstall",
-          "notify",
-          "ready",
-          "updateIncomplete",
-          "verifyASC",
-          "verifyASCFailed",
-          "verifyPackage",
-          "verifyPackageFailed"
-        ]
-      },
-      "results": [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        true,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
       ]
     },
     "HideIndicator": {
@@ -5136,6 +5519,64 @@
         false,
         false,
         false
+      ]
+    },
+    "InspectHandoff": {
+      "axes": {
+        "aligned": [
+          false,
+          true
+        ],
+        "applied": [
+          false,
+          true
+        ],
+        "expired": [
+          false,
+          true
+        ],
+        "grace": [
+          false,
+          true
+        ],
+        "shell": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
       ]
     },
     "InspectStage": {
@@ -6613,6 +7054,36 @@
         "verifyPackageFailed"
       ]
     },
+    "OfferHost": {
+      "axes": {
+        "host": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        true
+      ]
+    },
+    "OfferMode": {
+      "axes": {
+        "mode": [
+          "Force",
+          "Manual",
+          "Seamless",
+          "Silent",
+          "Unknown"
+        ]
+      },
+      "results": [
+        "Force",
+        "Manual",
+        "Seamless",
+        "Silent",
+        "Manual"
+      ]
+    },
     "OnBlocked": {
       "axes": {
         "manual": [
@@ -6665,6 +7136,44 @@
         "Details",
         "Details",
         "Details"
+      ]
+    },
+    "PendingEvent": {
+      "axes": {
+        "aligned": [
+          false,
+          true
+        ],
+        "retryDue": [
+          false,
+          true
+        ],
+        "sameBuild": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "BuildChanged",
+        "NotDue",
+        "BuildChanged",
+        "PendingValid",
+        "Aligned",
+        "Aligned",
+        "Aligned",
+        "Aligned"
+      ]
+    },
+    "PreferenceResult": {
+      "axes": {
+        "enabled": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "AutoOff",
+        "Enabled"
       ]
     },
     "Prepare": {
@@ -6983,6 +7492,24 @@
         false
       ]
     },
+    "PromptOwner": {
+      "axes": {
+        "locked": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        true,
+        false,
+        false
+      ]
+    },
     "Publication": {
       "axes": {
         "changed": [
@@ -7245,6 +7772,24 @@
         "Replace"
       ]
     },
+    "PublicationResult": {
+      "axes": {
+        "event": [
+          "Force",
+          "Manual",
+          "Rejected",
+          "Replaced",
+          "Stored"
+        ]
+      },
+      "results": [
+        "Skipped",
+        "Skipped",
+        "Rejected",
+        "Rejected",
+        "Stored"
+      ]
+    },
     "PublishClaim": {
       "axes": {
         "allowed": [
@@ -7269,6 +7814,20 @@
         false,
         false,
         true
+      ]
+    },
+    "PublishFailure": {
+      "axes": {
+        "result": [
+          "Rejected",
+          "Skipped",
+          "Stored"
+        ]
+      },
+      "results": [
+        "Rejected",
+        "Superseded",
+        "Superseded"
       ]
     },
     "PublishLoss": {
@@ -7381,6 +7940,18 @@
         "Wait",
         "Bundle",
         "Shell"
+      ]
+    },
+    "QueueResult": {
+      "axes": {
+        "stored": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Rejected",
+        "Stored"
       ]
     },
     "QueueWindow": {
@@ -7776,6 +8347,24 @@
         "RetryArchive",
         "InvalidReceipt",
         "InvalidReceipt"
+      ]
+    },
+    "RecheckResult": {
+      "axes": {
+        "allowed": [
+          false,
+          true
+        ],
+        "current": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Keep",
+        "Superseded",
+        "Reconcile"
       ]
     },
     "Reconcile": {
@@ -8219,6 +8808,24 @@
         false,
         false,
         false
+      ]
+    },
+    "RecoverResult": {
+      "axes": {
+        "recovered": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Unresolved",
+        "Superseded",
+        "Reconciled"
       ]
     },
     "Recovered": {
@@ -9336,6 +9943,24 @@
         "Commit"
       ]
     },
+    "ReleaseResult": {
+      "axes": {
+        "available": [
+          false,
+          true
+        ],
+        "current": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Stale",
+        "Offline",
+        "Stale",
+        "Compare"
+      ]
+    },
     "ReleaseView": {
       "axes": {
         "effect": [
@@ -9483,6 +10108,24 @@
         false
       ]
     },
+    "ReplaceDiff": {
+      "axes": {
+        "metadata": [
+          false,
+          true
+        ],
+        "owner": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Fail",
+        "Superseded",
+        "Clear"
+      ]
+    },
     "RequestBudget": {
       "axes": {
         "exhausted": [
@@ -9618,6 +10261,18 @@
       "results": [
         "Busy",
         "Proceed"
+      ]
+    },
+    "RestartResult": {
+      "axes": {
+        "started": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "NotStarted",
+        "HandedOff"
       ]
     },
     "ResumeAction": {
@@ -10333,6 +10988,24 @@
         "Relax"
       ]
     },
+    "RevisionResult": {
+      "axes": {
+        "locked": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Replaced",
+        "Unchanged",
+        "Replaced",
+        "Replaced"
+      ]
+    },
     "RevisionWrite": {
       "axes": {
         "busy": [
@@ -10421,24 +11094,6 @@
         false
       ]
     },
-    "RollbackDownload": {
-      "axes": {
-        "notify": [
-          false,
-          true
-        ],
-        "rollback": [
-          false,
-          true
-        ]
-      },
-      "results": [
-        false,
-        false,
-        false,
-        true
-      ]
-    },
     "ShowError": {
       "axes": {
         "seamless": [
@@ -10511,13 +11166,25 @@
         false
       ]
     },
-    "StartRelease": {
+    "StartOffer": {
       "axes": {
+        "notify": [
+          false,
+          true
+        ],
         "prompted": [
           false,
           true
         ],
         "ready": [
+          false,
+          true
+        ],
+        "rollback": [
+          false,
+          true
+        ],
+        "shell": [
           false,
           true
         ],
@@ -10527,14 +11194,70 @@
         ]
       },
       "results": [
-        "CheckRollback",
-        "Evaluate",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore",
-        "Ignore"
+        "NoChange",
+        "BundleNewer",
+        "NoChange",
+        "ShellNewer",
+        "NoChange",
+        "BundleNewer",
+        "NoChange",
+        "ShellNewer",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "BundleNewer",
+        "NoChange",
+        "ShellNewer",
+        "BundleOlder",
+        "BundleNewer",
+        "BundleOlder",
+        "ShellNewer",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange",
+        "NoChange"
       ]
     },
     "Startup": {
@@ -10597,6 +11320,184 @@
         true,
         false,
         true
+      ]
+    },
+    "Sweep": {
+      "axes": {
+        "android": [
+          false,
+          true
+        ],
+        "apk": [
+          false,
+          true
+        ],
+        "blocked": [
+          false,
+          true
+        ],
+        "status": [
+          "done",
+          "downloadASC",
+          "downloadASCFailed",
+          "downloadPackage",
+          "downloadPackageFailed",
+          "failed",
+          "manualInstall",
+          "notify",
+          "ready",
+          "updateIncomplete",
+          "verifyASC",
+          "verifyASCFailed",
+          "verifyPackage",
+          "verifyPackageFailed"
+        ]
+      },
+      "results": [
+        "Clear",
+        "Keep",
+        "Clear",
+        "Keep",
+        "Clear",
+        "Clear",
+        "Clear",
+        "Clear",
+        "Keep",
+        "Clear",
+        "Keep",
+        "Clear",
+        "Keep",
+        "Clear",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Clear",
+        "Keep",
+        "Clear",
+        "Keep",
+        "Clear",
+        "Clear",
+        "Clear",
+        "Clear",
+        "Keep",
+        "Clear",
+        "Keep",
+        "Clear",
+        "Keep",
+        "Clear",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Clear",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep",
+        "Keep"
+      ]
+    },
+    "SweepBlocked": {
+      "axes": {
+        "phase": [
+          "absent",
+          "applied_waiting_verify",
+          "failed",
+          "pending",
+          "running",
+          "unknown"
+        ]
+      },
+      "results": [
+        false,
+        true,
+        false,
+        true,
+        true,
+        true
+      ]
+    },
+    "SweepDue": {
+      "axes": {
+        "recent": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        true,
+        false
       ]
     },
     "Sync": {
@@ -11343,6 +12244,24 @@
         "Expired"
       ]
     },
+    "TaskExit": {
+      "axes": {
+        "retry": [
+          false,
+          true
+        ],
+        "same": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Superseded",
+        "Rejected",
+        "Superseded",
+        "RetryScheduled"
+      ]
+    },
     "TaskFailure": {
       "axes": {
         "code": [
@@ -11808,10 +12727,6 @@
           "verifyPackage",
           "verifyPackageFailed"
         ],
-        "unsafe": [
-          false,
-          true
-        ],
         "valid": [
           false,
           true
@@ -11874,62 +12789,30 @@
         "BeginDownload",
         "BeginDownload",
         "BeginDownload",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "RetryFetchOnly",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
         "BeginDownload",
         "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "InvalidReceipt",
+        "ResumeVerify",
+        "InvalidReceipt",
+        "RetrySignature",
         "InvalidReceipt",
         "InvalidReceipt",
         "InvalidReceipt",
@@ -11948,24 +12831,8 @@
         "InvalidReceipt",
         "InvalidReceipt",
         "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
         "BeginDownload",
         "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
         "InvalidReceipt",
         "InvalidReceipt",
         "InvalidReceipt",
@@ -11973,747 +12840,347 @@
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
         "RetrySignature",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "RetryFetchOnly",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "BeginDownload",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "RetrySignature",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
         "InvalidReceipt",
         "InvalidReceipt",
         "InvalidReceipt",
         "RetryArchive",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeFetch",
         "InvalidReceipt",
         "ResumeFetch",
         "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeFetch",
-        "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumeVerify",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
         "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumeVerify",
-        "InvalidReceipt",
-        "InvalidReceipt",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
         "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
         "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
         "InvalidReceipt",
         "ResumeVerify",
         "InvalidReceipt",
-        "InvalidReceipt",
+        "ResumePackage",
         "InvalidReceipt",
         "ResumePackage",
         "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "InvalidReceipt",
-        "ResumePackage",
-        "InvalidReceipt",
-        "InvalidReceipt"
+        "ResumePackage"
       ]
     },
     "TransportExit": {
@@ -12736,6 +13203,24 @@
         "Discard",
         "Fail",
         "Fail"
+      ]
+    },
+    "TrustedReceipt": {
+      "axes": {
+        "unsafe": [
+          false,
+          true
+        ],
+        "valid": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        true,
+        false,
+        false
       ]
     },
     "UndoPrepare": {
@@ -13103,10 +13588,6 @@
       }
     },
     "Assess": {
-      "BootFailed": {
-        "nextState": "Stopped",
-        "effect": "Quarantine"
-      },
       "Check": {
         "nextState": "Assess",
         "effect": "ReadRelease"
@@ -13114,18 +13595,6 @@
       "Compare": {
         "nextState": "Compare",
         "effect": "AssessTarget"
-      },
-      "EmptyCustom": {
-        "nextState": "Builtin",
-        "effect": "QueueBuiltin"
-      },
-      "Frozen": {
-        "nextState": "Stopped",
-        "effect": "None"
-      },
-      "Invalid": {
-        "nextState": "Stopped",
-        "effect": "None"
       },
       "Offline": {
         "nextState": "CheckLater",
@@ -13184,10 +13653,6 @@
       "Store": {
         "nextState": "Store",
         "effect": "ShowStore"
-      },
-      "Unsupported": {
-        "nextState": "Stopped",
-        "effect": "None"
       }
     },
     "CheckLater": {
@@ -13283,7 +13748,7 @@
       },
       "Withdraw": {
         "nextState": "Stopped",
-        "effect": "None"
+        "effect": "Retire"
       },
       "Withdrawn": {
         "nextState": "Stopped",
@@ -13291,25 +13756,13 @@
       }
     },
     "Compare": {
-      "BootFailed": {
-        "nextState": "Stopped",
-        "effect": "Quarantine"
-      },
       "BundleNewer": {
         "nextState": "Mode",
         "effect": "ReadMode"
       },
       "BundleOlder": {
-        "nextState": "Artifact",
-        "effect": "ReadArtifact"
-      },
-      "Frozen": {
-        "nextState": "Stopped",
-        "effect": "None"
-      },
-      "Invalid": {
-        "nextState": "Stopped",
-        "effect": "None"
+        "nextState": "Recovery",
+        "effect": "RequestTransfer"
       },
       "NoChange": {
         "nextState": "Stopped",
@@ -13318,17 +13771,13 @@
       "ShellNewer": {
         "nextState": "Channel",
         "effect": "ReadChannel"
-      },
-      "Stale": {
-        "nextState": "Stopped",
-        "effect": "None"
       }
     },
     "Completed": {},
     "Completion": {
       "AlreadySeen": {
         "nextState": "Completed",
-        "effect": "None"
+        "effect": "CommitCompletion"
       },
       "DesktopPackage": {
         "nextState": "Completed",
@@ -13348,25 +13797,37 @@
       },
       "Rollback": {
         "nextState": "Completed",
-        "effect": "None"
+        "effect": "CommitCompletion"
       },
       "Seamless": {
         "nextState": "Completed",
-        "effect": "None"
+        "effect": "CommitCompletion"
       },
       "Silent": {
         "nextState": "Completed",
-        "effect": "None"
+        "effect": "CommitCompletion"
       }
     },
     "Confirm": {
       "Active": {
-        "nextState": "Completion",
-        "effect": "Finalize"
+        "nextState": "AwaitUnlock",
+        "effect": "Acknowledge"
+      },
+      "Aligned": {
+        "nextState": "AwaitUnlock",
+        "effect": "None"
+      },
+      "AlreadyTried": {
+        "nextState": "Deferred",
+        "effect": "None"
       },
       "BootFailed": {
         "nextState": "Stopped",
         "effect": "Quarantine"
+      },
+      "Busy": {
+        "nextState": "Gate",
+        "effect": "None"
       },
       "Cancelled": {
         "nextState": "Deferred",
@@ -13382,11 +13843,11 @@
       },
       "GraceExpired": {
         "nextState": "RetryTask",
-        "effect": "None"
+        "effect": "RetryInterrupted"
       },
       "Mismatch": {
         "nextState": "Stopped",
-        "effect": "None"
+        "effect": "RejectMismatch"
       },
       "Missing": {
         "nextState": "Recovery",
@@ -13395,6 +13856,10 @@
       "NotStarted": {
         "nextState": "Deferred",
         "effect": "None"
+      },
+      "ReceiptExpired": {
+        "nextState": "Stopped",
+        "effect": "ExpireTask"
       },
       "Refresh": {
         "nextState": "Confirm",
@@ -13406,7 +13871,7 @@
       },
       "RestartError": {
         "nextState": "Restart",
-        "effect": "None"
+        "effect": "NotifyRestartFailure"
       },
       "RestartFailed": {
         "nextState": "Restart",
@@ -13415,6 +13880,10 @@
       "RetryDue": {
         "nextState": "Confirm",
         "effect": "InspectActivation"
+      },
+      "RetryScheduled": {
+        "nextState": "RetryTask",
+        "effect": "None"
       },
       "RolledBack": {
         "nextState": "Stopped",
@@ -13535,8 +14004,8 @@
     },
     "Forced": {
       "Accept": {
-        "nextState": "Artifact",
-        "effect": "ReadArtifact"
+        "nextState": "Recovery",
+        "effect": "RequestTransfer"
       },
       "BootFailed": {
         "nextState": "Stopped",
@@ -13556,7 +14025,7 @@
       },
       "Withdraw": {
         "nextState": "Stopped",
-        "effect": "None"
+        "effect": "Retire"
       },
       "Withdrawn": {
         "nextState": "Stopped",
@@ -13602,7 +14071,7 @@
       },
       "Withdraw": {
         "nextState": "Stopped",
-        "effect": "None"
+        "effect": "Retire"
       },
       "Withdrawn": {
         "nextState": "Stopped",
@@ -13793,10 +14262,6 @@
       "Transient": {
         "nextState": "CheckLater",
         "effect": "RecordFailure"
-      },
-      "Unresolved": {
-        "nextState": "Failing",
-        "effect": "RecordFailure"
       }
     },
     "Gate": {
@@ -13850,7 +14315,7 @@
       },
       "Withdraw": {
         "nextState": "Stopped",
-        "effect": "None"
+        "effect": "Retire"
       },
       "Withdrawn": {
         "nextState": "Stopped",
@@ -13884,7 +14349,7 @@
       },
       "Withdraw": {
         "nextState": "Stopped",
-        "effect": "None"
+        "effect": "Retire"
       },
       "Withdrawn": {
         "nextState": "Stopped",
@@ -13902,6 +14367,20 @@
       },
       "Manual": {
         "nextState": "Incomplete",
+        "effect": "None"
+      }
+    },
+    "ManualGate": {
+      "Allowed": {
+        "nextState": "Confirm",
+        "effect": "RevalidateAndApply"
+      },
+      "Busy": {
+        "nextState": "Ready",
+        "effect": "None"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
         "effect": "None"
       }
     },
@@ -13928,10 +14407,6 @@
         "nextState": "Offer",
         "effect": "ShowOffer"
       },
-      "ManualDesktop": {
-        "nextState": "Offer",
-        "effect": "ShowOffer"
-      },
       "Seamless": {
         "nextState": "Preference",
         "effect": "ReadPreference"
@@ -13943,46 +14418,38 @@
     },
     "Offer": {
       "Accept": {
-        "nextState": "Artifact",
-        "effect": "ReadArtifact"
-      },
-      "BootFailed": {
-        "nextState": "Stopped",
-        "effect": "Quarantine"
+        "nextState": "Recovery",
+        "effect": "RequestTransfer"
       },
       "Cancel": {
         "nextState": "Stopped",
-        "effect": "None"
-      },
-      "PolicyChanged": {
-        "nextState": "Stopped",
-        "effect": "Retire"
+        "effect": "DismissOffer"
       },
       "Refresh": {
         "nextState": "Offer",
-        "effect": "ReadRevision"
+        "effect": "ReadPrompt"
       },
       "Replaced": {
         "nextState": "Stopped",
-        "effect": "Retire"
-      },
-      "Withdraw": {
-        "nextState": "Stopped",
         "effect": "None"
       },
-      "Withdrawn": {
+      "Unchanged": {
+        "nextState": "Offer",
+        "effect": "ShowOffer"
+      },
+      "Withdraw": {
         "nextState": "Stopped",
         "effect": "Retire"
       }
     },
     "OptIn": {
       "Accept": {
-        "nextState": "Artifact",
-        "effect": "ReadArtifact"
+        "nextState": "Recovery",
+        "effect": "RequestTransfer"
       },
       "AutoEnabled": {
-        "nextState": "Artifact",
-        "effect": "ReadArtifact"
+        "nextState": "Recovery",
+        "effect": "RequestTransfer"
       },
       "BootFailed": {
         "nextState": "Stopped",
@@ -14006,7 +14473,7 @@
       },
       "Withdraw": {
         "nextState": "Stopped",
-        "effect": "None"
+        "effect": "Retire"
       },
       "Withdrawn": {
         "nextState": "Stopped",
@@ -14116,13 +14583,29 @@
       }
     },
     "Pending": {
+      "Aligned": {
+        "nextState": "AwaitUnlock",
+        "effect": "Acknowledge"
+      },
       "BootFailed": {
         "nextState": "Stopped",
         "effect": "Quarantine"
       },
+      "BuildChanged": {
+        "nextState": "Stopped",
+        "effect": "Retire"
+      },
       "InstallNow": {
         "nextState": "Gate",
         "effect": "CheckGate"
+      },
+      "NotDue": {
+        "nextState": "RetryTask",
+        "effect": "LogBackoff"
+      },
+      "PendingValid": {
+        "nextState": "Confirm",
+        "effect": "ApplyPending"
       },
       "PolicyChanged": {
         "nextState": "Stopped",
@@ -14137,12 +14620,12 @@
         "effect": "Retire"
       },
       "Startup": {
-        "nextState": "StartupCheck",
-        "effect": "ReadStartup"
+        "nextState": "Pending",
+        "effect": "ReadPending"
       },
       "Withdraw": {
         "nextState": "Stopped",
-        "effect": "None"
+        "effect": "Retire"
       },
       "Withdrawn": {
         "nextState": "Stopped",
@@ -14152,11 +14635,15 @@
     "Preference": {
       "AutoOff": {
         "nextState": "OptIn",
-        "effect": "ShowOptIn"
+        "effect": "None"
       },
       "Enabled": {
-        "nextState": "Artifact",
-        "effect": "ReadArtifact"
+        "nextState": "Recovery",
+        "effect": "RequestTransfer"
+      },
+      "Rejected": {
+        "nextState": "Stopped",
+        "effect": "None"
       }
     },
     "Prepare": {
@@ -14209,8 +14696,8 @@
         "effect": "ShowForcedReady"
       },
       "InstallNow": {
-        "nextState": "Gate",
-        "effect": "CheckGate"
+        "nextState": "ManualGate",
+        "effect": "CheckManualGate"
       },
       "Manual": {
         "nextState": "Ready",
@@ -14246,7 +14733,7 @@
       },
       "Withdraw": {
         "nextState": "Stopped",
-        "effect": "None"
+        "effect": "Retire"
       },
       "Withdrawn": {
         "nextState": "Stopped",
@@ -14303,6 +14790,10 @@
       "BootFailed": {
         "nextState": "Stopped",
         "effect": "Quarantine"
+      },
+      "Check": {
+        "nextState": "Builtin",
+        "effect": "QueueBuiltin"
       },
       "Corrupt": {
         "nextState": "Damaged",
@@ -15213,7 +15704,7 @@
       },
       "Cancel": {
         "nextState": "Stopped",
-        "effect": "None"
+        "effect": "DismissOffer"
       },
       "PolicyChanged": {
         "nextState": "Stopped",
@@ -15241,7 +15732,7 @@
       },
       "Withdraw": {
         "nextState": "Stopped",
-        "effect": "None"
+        "effect": "Retire"
       },
       "Withdrawn": {
         "nextState": "Stopped",

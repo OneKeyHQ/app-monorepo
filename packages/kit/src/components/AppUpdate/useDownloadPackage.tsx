@@ -24,6 +24,8 @@ import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import {
   Machine,
   Event as Outcome,
+  State as PolicyState,
+  runFromSnapshot,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   type IRecoveryStep,
@@ -685,7 +687,7 @@ const useDownloadPackageImpl = () => {
   );
   const navigation = useAppNavigation();
 
-  const recoverAppShellPackage = useCallback(
+  const reconcilePackage = useCallback(
     async ({
       fileType,
       error,
@@ -696,7 +698,7 @@ const useDownloadPackageImpl = () => {
       fileType: EUpdateFileType;
       error: IUpdateErrorDTO;
       showIncompleteDialog: boolean;
-    }): Promise<EAppUpdateStatus | undefined> => {
+    }): Promise<EAppUpdateStatus | 'Superseded' | undefined> => {
       const service = backgroundApiProxy.serviceAppUpdate;
       const force = () =>
         service.reconcileAppShellPackage({
@@ -704,52 +706,60 @@ const useDownloadPackageImpl = () => {
           forceMissing: true,
           allowJsBundle: true,
         });
+      const info = await Machine.flow(
+        'MissingSource',
+        {
+          desktop: !!platformEnv.isDesktop,
+          native: !!platformEnv.isNative,
+          shell: fileType === EUpdateFileType.appShell,
+          bundle: fileType === EUpdateFileType.jsBundle,
+          missing: error.code === EUpdateErrorCode.packageMissing,
+        },
+        {
+          Ignore: () => undefined,
+          Force: force,
+          Probe: async () => {
+            const found = await service.reconcileAppShellPackage({
+              expected,
+            });
+            if (!found?.status) return undefined;
+            return Machine.flow(
+              'RepeatProbe',
+              { status: found.status },
+              { true: force, false: () => found },
+            );
+          },
+        },
+      );
+      if (!info?.status) return undefined;
+      if (info.transferSuperseded) return 'Superseded' as const;
+      return Machine.flow(
+        'Recovered',
+        { status: info.status, corrupt: false },
+        {
+          true: () => {
+            promptIncomplete(info, showIncompleteDialog);
+            return info.status;
+          },
+          false: () => undefined,
+        },
+      );
+    },
+    [],
+  );
+  const recoverAppShellPackage = useCallback(
+    async (request: Parameters<typeof reconcilePackage>[0]) => {
       try {
-        const info = await Machine.flow(
-          'MissingSource',
-          {
-            desktop: !!platformEnv.isDesktop,
-            native: !!platformEnv.isNative,
-            shell: fileType === EUpdateFileType.appShell,
-            bundle: fileType === EUpdateFileType.jsBundle,
-            missing: error.code === EUpdateErrorCode.packageMissing,
-          },
-          {
-            Ignore: () => undefined,
-            Force: force,
-            Probe: async () => {
-              const found = await service.reconcileAppShellPackage({
-                expected,
-              });
-              if (!found?.status) return undefined;
-              return Machine.flow(
-                'RepeatProbe',
-                { status: found.status },
-                { true: force, false: () => found },
-              );
-            },
-          },
-        );
-        if (!info?.status) return undefined;
-        return Machine.flow(
-          'Recovered',
-          { status: info.status, corrupt: false },
-          {
-            true: () => {
-              promptIncomplete(info, showIncompleteDialog);
-              return info.status;
-            },
-            false: () => undefined,
-          },
-        );
-      } catch {
+        const status = await reconcilePackage(request);
+        return status === 'Superseded' ? undefined : status;
+      } catch (error) {
         defaultLogger.app.appUpdate.log(
-          'recoverAppShellPackage: reconciliation failed',
+          `reconcileAppShellPackage: ${getUpdateError(error, 'cleanup').code}`,
         );
         return undefined;
       }
     },
-    [],
+    [reconcilePackage],
   );
 
   const recoverCorruptedReadyPackage = useCallback(
@@ -835,7 +845,7 @@ const useDownloadPackageImpl = () => {
                 'InstallOwner',
                 installFacts(data, live, false),
                 {
-                  false: () => ({ lockUntilRestart: false }),
+                  false: () => Outcome.Withdrawn as const,
                   true: async () => {
                     defaultLogger.app.appUpdate.startInstallPackage({
                       fileType,
@@ -845,22 +855,28 @@ const useDownloadPackageImpl = () => {
                         ? Math.max(0, Date.now() - data.readyAt)
                         : undefined,
                     });
-                    if (fileType === EUpdateFileType.jsBundle) {
-                      lockUntilRestart = await installReadyBundle(data);
-                      if (!lockUntilRestart) return { lockUntilRestart };
-                    } else {
-                      const installStarted = await AppUpdate.installPackage({
-                        ...data,
-                        ...options,
-                      });
-                      if (!installStarted) {
-                        return { lockUntilRestart: false };
-                      }
-                      nativeInstallStarted = true;
-                    }
-                    defaultLogger.app.appUpdate.endInstallPackage(true);
-                    onSuccess();
-                    return { lockUntilRestart };
+                    const started =
+                      fileType === EUpdateFileType.jsBundle
+                        ? await installReadyBundle(data)
+                        : await AppUpdate.installPackage({
+                            ...data,
+                            ...options,
+                          });
+                    return Machine.flow(
+                      'HandoffStarted',
+                      { started: !!started },
+                      {
+                        false: () => Outcome.NotStarted as const,
+                        true: () => {
+                          lockUntilRestart =
+                            fileType === EUpdateFileType.jsBundle;
+                          nativeInstallStarted = !lockUntilRestart;
+                          defaultLogger.app.appUpdate.endInstallPackage(true);
+                          onSuccess();
+                          return Outcome.HandedOff as const;
+                        },
+                      },
+                    );
                   },
                 },
               );
@@ -936,10 +952,10 @@ const useDownloadPackageImpl = () => {
                   Report: report,
                 },
               );
+              return Outcome[Machine.rules.ApplyError({ code: error.code })];
             }
-            return { lockUntilRestart };
           };
-          const gate = () =>
+          const checkGate = () =>
             Machine.flow(
               'RestartGate',
               {
@@ -948,7 +964,7 @@ const useDownloadPackageImpl = () => {
                 forced: data.updateStrategy === EUpdateStrategy.force,
               },
               {
-                Allow: install,
+                Allow: () => Outcome.Allowed as const,
                 Probe: async () =>
                   Machine.flow(
                     'RestartProbe',
@@ -957,27 +973,44 @@ const useDownloadPackageImpl = () => {
                         !!(await backgroundApiProxy.serviceAppUpdate.canRestartForUpdate()),
                     },
                     {
-                      Proceed: install,
-                      Busy: () => ({ lockUntilRestart: false }),
+                      Proceed: () => Outcome.Allowed as const,
+                      Busy: () => Outcome.Busy as const,
                     },
                   ),
               },
             );
-          return await Machine.flow(
-            'Intent',
-            {
-              same:
-                options?.intent === undefined ||
-                options.intent === updateIntent(data),
-              current: !!data,
-              manual: true,
+          await runFromSnapshot(PolicyState.Ready, Outcome.InstallNow, {
+            onCheckManualGate: async () => {
+              try {
+                return await Machine.flow(
+                  'Intent',
+                  {
+                    same:
+                      options?.intent === undefined ||
+                      options.intent === updateIntent(data),
+                    current: !!data,
+                    manual: true,
+                  },
+                  {
+                    Discard: () => Outcome.Rejected as const,
+                    Accept: checkGate,
+                    AutoEnabled: checkGate,
+                  },
+                );
+              } catch (error) {
+                defaultLogger.app.appUpdate.log(
+                  getUpdateError(error, 'install').code,
+                );
+                return Outcome.Rejected;
+              }
             },
-            {
-              Discard: () => ({ lockUntilRestart: false }),
-              Accept: gate,
-              AutoEnabled: gate,
+            onRevalidateAndApply: install,
+            onQuarantine: async () => {
+              onFail();
+              return null;
             },
-          );
+          });
+          return { lockUntilRestart };
         } finally {
           if (
             recordedInstallSource &&
@@ -1280,15 +1313,21 @@ const useDownloadPackageImpl = () => {
         {
           async onReadTransfer() {
             setTarget(snapshot ?? (await service.getUpdateInfo()));
-            const read = () =>
-              Outcome[
+            const read = () => {
+              const { valid, unsafe, retryable } = receiptFacts(
+                params,
+                isJsBundle,
+              );
+              return Outcome[
                 Machine.rules.TransferEntry({
-                  ...receiptFacts(params, isJsBundle),
+                  valid: Machine.rules.TrustedReceipt({ valid, unsafe }),
+                  retryable,
                   status: params.status ?? EAppUpdateStatus.notify,
                   entry,
                   manual: !!options?.userInitiated,
                 })
               ];
+            };
             const discard = () => Outcome.Superseded as const;
             return Machine.flow(
               'Intent',
@@ -1307,36 +1346,49 @@ const useDownloadPackageImpl = () => {
           onKeepRetry: () => prepareRetry(true),
           onResetRetry: () => prepareRetry(false),
           async onReadArtifact() {
-            if (isDesktopAppShell) {
-              const checkResult =
-                await service.verifyDesktopAppShellBeforeDownload({
-                  latestVersion: params.latestVersion,
-                  isManualCheck: options?.userInitiated,
-                });
-              if (!checkResult.allowed) {
-                if (checkResult.forceUpdateVersion) {
-                  options?.onForceUpdate?.(checkResult.forceUpdateVersion);
-                }
-                return Outcome.Rejected;
-              }
-              setTarget(checkResult.updateInfo ?? params);
-            }
-
-            const bundle = params.jsBundle;
-            const key = getDiffFallbackTargetKey(
-              params.latestVersion,
-              params.jsBundleVersion,
-              bundle?.sha256,
-              bundle?.diffSha256,
-              bundle?.diffSignature,
+            const select = () => {
+              const bundle = params.jsBundle;
+              const key = getDiffFallbackTargetKey(
+                params.latestVersion,
+                params.jsBundleVersion,
+                bundle?.sha256,
+                bundle?.diffSha256,
+                bundle?.diffSignature,
+              );
+              return Outcome[
+                Machine.rules.Artifact({
+                  bundle: isJsBundle,
+                  advertised: !!bundle?.diffDownloadUrl,
+                  disabled: diffFallbackTargets.has(key),
+                })
+              ];
+            };
+            if (!isDesktopAppShell) return select();
+            const checkResult =
+              await service.verifyDesktopAppShellBeforeDownload({
+                latestVersion: params.latestVersion,
+                isManualCheck: options?.userInitiated,
+              });
+            const forced =
+              'forceUpdateVersion' in checkResult
+                ? checkResult.forceUpdateVersion
+                : undefined;
+            return Machine.flow(
+              'DesktopArtifact',
+              { allowed: checkResult.allowed, force: !!forced },
+              {
+                Stop: () => Outcome.Rejected as const,
+                Prompt: () => {
+                  if (forced) options?.onForceUpdate?.(forced);
+                  return Outcome.Rejected as const;
+                },
+                Continue: () => {
+                  if ('updateInfo' in checkResult)
+                    setTarget(checkResult.updateInfo ?? params);
+                  return select();
+                },
+              },
             );
-            return Outcome[
-              Machine.rules.Artifact({
-                bundle: isJsBundle,
-                advertised: !!bundle?.diffDownloadUrl,
-                disabled: diffFallbackTargets.has(key),
-              })
-            ];
           },
           onDownloadFull: () => download(false),
           async onFetchFullSignature() {
@@ -1394,17 +1446,28 @@ const useDownloadPackageImpl = () => {
           async onReconcileMissing() {
             if (!failure || !stageInfo || failure.step === 'download')
               return Outcome.Unresolved;
-            const recovered = await recoverAppShellPackage({
-              expected: {
-                ...stageInfo,
-                status: EAppUpdateStatus[failure.step],
-                downloadedEvent: stageInfo.downloadedEvent ?? receipt,
-              },
-              fileType,
-              error: failure.error,
-              showIncompleteDialog: true,
-            });
-            return recovered ? Outcome.Reconciled : Outcome.Unresolved;
+            try {
+              const recovered = await reconcilePackage({
+                expected: {
+                  ...stageInfo,
+                  status: EAppUpdateStatus[failure.step],
+                  downloadedEvent: stageInfo.downloadedEvent ?? receipt,
+                },
+                fileType,
+                error: failure.error,
+                showIncompleteDialog: true,
+              });
+              return Outcome[
+                Machine.rules.RecoverResult({
+                  same: recovered !== 'Superseded',
+                  recovered: !!recovered,
+                })
+              ];
+            } catch (e) {
+              const error = getUpdateError(e, 'cleanup');
+              failure = { step: failure.step, error };
+              return failureOutcome(error);
+            }
           },
           async onCancelAttempt() {
             const target = stageInfo ?? params;
@@ -1528,11 +1591,15 @@ const useDownloadPackageImpl = () => {
         },
       );
     },
-    [showUpdateError, recoverAppShellPackage],
+    [showUpdateError, reconcilePackage],
   );
 
   const onBlocked = useCallback(
-    async (entry: 'download' | ICheckStep, options?: ITransferOptions) => {
+    async (
+      entry: 'download' | ICheckStep,
+      options?: ITransferOptions,
+      claim?: () => Promise<'executed' | 'skipped'>,
+    ) => {
       defaultLogger.app.appUpdate.log(
         `${entry}: blocked by unsettled prior native update operation after bounded wait; preserving resume artifacts`,
       );
@@ -1541,7 +1608,10 @@ const useDownloadPackageImpl = () => {
       const defer = async (next: 'download' | 'verifyASC') => {
         const target = await readPendingSignatureTarget(options);
         if (!target) return;
-        const resume = () => runTransfer(next, options);
+        const resume = async () =>
+          claim
+            ? claim()
+            : runTransfer(next, options).then(() => 'executed' as const);
         await Machine.flow(
           'Defer',
           { pending: hasPendingNativeOperation() },
@@ -1561,8 +1631,7 @@ const useDownloadPackageImpl = () => {
                         (await readPendingSignatureTarget(options)) !== target
                       )
                         return 'skipped';
-                      await resume();
-                      return 'executed';
+                      return resume();
                     },
                     { isDeferredRecovery: true },
                   );
@@ -1612,44 +1681,44 @@ const useDownloadPackageImpl = () => {
         onForceUpdate: ITransferOptions['onForceUpdate'],
         request?: { step?: IRecoveryStep; recoveryId?: string },
         cancelled?: () => boolean,
-      ) =>
-        withDownloadMutex(
-          async () => {
-            const service = backgroundApiProxy.serviceAppUpdate;
-            const expected = await service.getUpdateInfo();
-            const cancelledBeforeClaim = !!cancelled?.();
-            const step = cancelledBeforeClaim
-              ? undefined
-              : await service.shouldResumeStalledDownload({
-                  ...request,
+      ) => {
+        const claim = async () => {
+          const service = backgroundApiProxy.serviceAppUpdate;
+          const expected = await service.getUpdateInfo();
+          const cancelledBeforeClaim = !!cancelled?.();
+          const step = cancelledBeforeClaim
+            ? undefined
+            : await service.shouldResumeStalledDownload({
+                ...request,
+                expected,
+              });
+          return Machine.flow(
+            'ResumeClaim',
+            { claimed: !!step, cancelled: cancelledBeforeClaim },
+            {
+              Skip: () => 'skipped' as const,
+              Execute: async () => {
+                if (!step) return 'skipped' as const;
+                await runTransfer(
+                  Machine.rules.ResumeAction({ entry: step }),
+                  { onForceUpdate },
                   expected,
-                });
-            return Machine.flow(
-              'ResumeClaim',
-              { claimed: !!step, cancelled: cancelledBeforeClaim },
-              {
-                Skip: () => 'skipped' as const,
-                Execute: async () => {
-                  if (!step) return 'skipped' as const;
-                  await runTransfer(
-                    Machine.rules.ResumeAction({ entry: step }),
-                    { onForceUpdate },
-                    expected,
-                  );
-                  return 'executed' as const;
-                },
+                );
+                return 'executed' as const;
               },
-            );
-          },
-          {
-            isDeferredRecovery: true,
-            onPendingTimeout: () => onBlocked('download'),
-          },
-        ).catch((error: unknown) => {
+            },
+          );
+        };
+        return withDownloadMutex(claim, {
+          isDeferredRecovery: true,
+          onPendingTimeout: () =>
+            onBlocked('verifyASC', { onForceUpdate }, claim),
+        }).catch((error: unknown) => {
           defaultLogger.app.appUpdate.log(
             `Recovery failed ${getUpdateError(error, 'download').code}`,
           );
-        }),
+        });
+      },
     };
   }, [onBlocked, runTransfer]);
 
@@ -1753,14 +1822,24 @@ const useDownloadPackageImpl = () => {
                     initialUpdateInfo,
                     params,
                   );
-                  if (!lockUntilRestart) return { lockUntilRestart };
                 } else {
                   await AppUpdate.manualInstallPackage({
                     ...params,
                     buildNumber: String(platformEnv.buildNumber || 1),
                   });
                 }
-                defaultLogger.app.appUpdate.endManualInstallPackage(true);
+                Machine.flow(
+                  'HandoffStarted',
+                  {
+                    started:
+                      fileType !== EUpdateFileType.jsBundle || lockUntilRestart,
+                  },
+                  {
+                    true: () =>
+                      defaultLogger.app.appUpdate.endManualInstallPackage(true),
+                    false: () => undefined,
+                  },
+                );
               } catch (e) {
                 const error = getUpdateError(e, 'install');
                 const report = async () => {

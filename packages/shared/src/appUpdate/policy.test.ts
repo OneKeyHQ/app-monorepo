@@ -287,7 +287,9 @@ describe('update checkpoints and action dispatch', () => {
         expect(Machine.rules.Receipt(evidence)).toBe('InvalidReceipt');
         expect(
           Machine.rules.TransferEntry({
-            ...evidence,
+            status,
+            valid: Machine.rules.TrustedReceipt(facts),
+            retryable: true,
             manual: true,
             entry: 'download',
           }),

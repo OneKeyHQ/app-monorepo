@@ -8,6 +8,7 @@ import {
   useAppUpdateInfo,
   useDownloadPackage,
 } from '@onekeyhq/kit/src/components/AppUpdate';
+import { openUpdateStore } from '@onekeyhq/kit/src/components/AppUpdate/updateDialogs';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
@@ -19,7 +20,6 @@ import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdateP
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EAppUpdateRoutes } from '@onekeyhq/shared/src/routes/appUpdate';
-import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import { AppUpdateTestIDs } from '../../testIDs';
 
@@ -66,7 +66,7 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
     Machine.act(previewAction, {
       Store: () => {
         if (data.storeUrl?.startsWith('https://'))
-          openUrlExternal(data.storeUrl, { useSystemBrowser: true });
+          void openUpdateStore(data.storeUrl, !!isForceUpdate);
       },
       Transfer: () => {
         void requestTransfer(data.status, updateIntent(data));

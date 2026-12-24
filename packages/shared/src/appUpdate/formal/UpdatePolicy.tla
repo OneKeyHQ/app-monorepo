@@ -1,10 +1,11 @@
 ---------------------------- MODULE UpdatePolicy ----------------------------
 EXTENDS TLC, Naturals, Sequences
 Start == "Assess"
-InitialStates == {Start,"Recovery"}
+InitialStates == {Start,"Recovery","Store","ForcedStore","Ready","AwaitUnlock","Confirm","OptIn","Offer","Forced","Pending"}
 Wait(s) == <<s,"None">>
 Stop == Wait("Stopped")
 Select == <<"Artifact","ReadArtifact">>
+Enqueue == <<"Recovery","RequestTransfer">>
 Download == <<"Downloading","DownloadFull">>
 Delta == <<"Downloading","DownloadDiff">>
 Fetch == <<"SignatureFile","FetchSignature">>
@@ -25,29 +26,29 @@ Input(s, edges) == Row(s, {}, edges)
 \* Read one revision. A fresh explicit zero count and active custom bundle
 \* precede the ordinary shell-first comparison. Missing version alone is inert.
 Assessment == {
+  Input("Recovery", [Check |-> Builtin]),
   Input(Start, [Check |-> <<Start,"ReadRelease">>, Startup |-> StartupCheck]),
-  Row(Start, {"ReadRelease"}, [Offline |-> Wait("CheckLater"), EmptyCustom |-> Builtin, Compare |-> <<"Compare","AssessTarget">>,
-       Stale |-> Stop, Invalid |-> Stop, BootFailed |-> Isolate, Frozen |-> Stop]),
+  Row(Start, {"ReadRelease"}, [Offline |-> Wait("CheckLater"), Compare |-> <<"Compare","AssessTarget">>,
+       Stale |-> Stop]),
   Input("CheckLater", [RetryDue |-> <<Start,"ReadRelease">>, Cancel |-> Stop]),
   Row("Compare", {"AssessTarget"}, [
     ShellNewer |-> <<"Channel","ReadChannel">>, BundleNewer |-> <<"Mode","ReadMode">>,
-    BundleOlder |-> Select, NoChange |-> Stop,
-    Invalid |-> Stop, Stale |-> Stop, BootFailed |-> Isolate, Frozen |-> Stop]),
+    BundleOlder |-> Enqueue, NoChange |-> Stop]),
   Row("Channel", {"ReadChannel"}, [
     Direct |-> <<"Mode","ReadMode">>, Store |-> <<"Store","ShowStore">>,
-    ForcedStore |-> <<"ForcedStore","ShowForcedStore">>, Unsupported |-> Stop]),
+    ForcedStore |-> <<"ForcedStore","ShowForcedStore">>]),
   Row("Mode", {"ReadMode"}, [
-    Manual |-> <<"Offer","ShowOffer">>, ManualDesktop |-> <<"Offer","ShowOffer">>,
+    Manual |-> <<"Offer","ShowOffer">>,
     Force |-> <<"Forced","ShowForced">>, Silent |-> <<"Preference","ReadPreference">>,
     Seamless |-> <<"Preference","ReadPreference">>]),
-  Row("Preference", {"ReadPreference"}, [AutoOff |-> <<"OptIn","ShowOptIn">>, Enabled |-> Select]),
-  Input("OptIn", [Accept |-> Select, AutoEnabled |-> Select, Cancel |-> Stop]),
-  Input("Offer", [Accept |-> Select, Cancel |-> Stop]),
-  Input("Forced", [Accept |-> Select, Cancel |-> Wait("Forced")]),
-  Input("Store", [Accept |-> <<"Store","OpenStore">>, Cancel |-> Stop]),
+  Row("Preference", {"ReadPreference"}, [AutoOff |-> Wait("OptIn"), Enabled |-> Enqueue, Rejected |-> Stop]),
+  Input("OptIn", [Accept |-> Enqueue, AutoEnabled |-> Enqueue, Cancel |-> Stop]),
+  Input("Offer", [Accept |-> Enqueue, Cancel |-> <<"Stopped","DismissOffer">>]),
+  Input("Forced", [Accept |-> Enqueue, Cancel |-> Wait("Forced")]),
+  Input("Store", [Accept |-> <<"Store","OpenStore">>, Cancel |-> <<"Stopped","DismissOffer">>]),
   Input("ForcedStore", [Accept |-> <<"ForcedStore","OpenStore">>, Cancel |-> Wait("ForcedStore")])
 } \cup {Row(s, {"OpenStore"}, [
-            HandedOff |-> Wait(s), NotStarted |-> Wait(s), Rejected |-> Stop]) :
+            HandedOff |-> Wait(s), Unconfirmed |-> Wait(s), NotStarted |-> Wait(s), Rejected |-> Stop]) :
          s \in {"Store","ForcedStore"}}
   \cup {Input(s, [Startup |-> <<s,"InspectStore">>]) : s \in {"Store","ForcedStore"}}
   \cup {Row(s, {"InspectStore"}, [Active |-> Finish, Superseded |-> Stop,
@@ -58,8 +59,10 @@ Refreshable == {"Offer","Forced","OptIn","Store","ForcedStore","Ready","Pending"
 Reviewable == Refreshable \cup {"RetryDownload","RetryFetch","RetryVerify","RetryPackage",
                                "Paused","Deferred","RetryTask","Restart","CheckLater","Recovery"}
 Reentry == {"Paused","CheckLater","Recovery"}
-Refresh == {Input(s, [Refresh |-> <<s,"ReadRevision">>]) : s \in Reviewable}
-  \cup {Input(s, [Withdraw |-> Stop]) : s \in Refreshable}
+Refresh == {Input(s, [Refresh |-> <<s,"ReadRevision">>]) : s \in Reviewable \ {"Offer"}}
+  \cup {Input("Offer",[Refresh |-> <<"Offer","ReadPrompt">>]),
+         Row("Offer",{"ReadPrompt"},[Unchanged |-> <<"Offer","ShowOffer">>, Replaced |-> Stop])}
+  \cup {Input(s, [Withdraw |-> <<"Stopped","Retire">>]) : s \in Refreshable}
   \* A withdrawal without current evidence must not remove an installed target.
   \cup {Input(s, [Withdraw |-> <<s,"ReadRevision">>]) : s \in {"Restart","CheckLater"}}
   \cup {Input("Confirm", [Refresh |-> Inspect])}
@@ -70,7 +73,7 @@ Refresh == {Input(s, [Refresh |-> <<s,"ReadRevision">>]) : s \in Reviewable}
   \cup {Row(s, {"ReadRevision"}, [
      Stale |-> Wait(s), Unchanged |-> Wait(s), InProgress |-> Wait(s),
      Replaced |-> <<"Stopped","Retire">>, Withdrawn |-> <<"Stopped","Retire">>,
-     PolicyChanged |-> <<"Stopped","Retire">>, BootFailed |-> Isolate]) : s \in Reviewable}
+     PolicyChanged |-> <<"Stopped","Retire">>, BootFailed |-> Isolate]) : s \in Reviewable \ {"Offer"}}
 
 \* Bundle download and verification are composite host operations.
 \* Only PACKAGE_MISSING with diff evidence permits JS to mark a full-only retry.
@@ -118,7 +121,7 @@ Delivery == {
   TransferRow("Package", {"CheckPackage"}, "RetryPackage", [
     PackageValid |-> <<"Prepare","PrepareTarget">>, DiffMissing |-> MissingDiff, Missing |-> Reconcile, Superseded |-> Stop]),
   TransferRow("FullOnly", {"DisableDiff"}, "CheckLater", [
-    Marked |-> Recover, Unresolved |-> Fail, Superseded |-> Stop]),
+    Marked |-> Recover, Superseded |-> Stop]),
   TransferRow("Reconciling", {"ReconcileMissing"}, "CheckLater", [
     Reconciled |-> Recover, Unresolved |-> Fail, Superseded |-> Stop]),
   Row("Pausing", {"CancelAttempt"}, [Superseded |-> Stop, Cancelled |-> Wait("Paused"), Transient |-> Stop,
@@ -163,11 +166,19 @@ Installation == {
     Manual |-> <<"Ready","ShowReady">>, Force |-> <<"Ready","ShowForcedReady">>, ManualDesktop |-> Queue,
     Silent |-> Queue, Seamless |-> Queue, Rollback |-> <<"Cold","QueueRollback">>,
     Replaced |-> <<"Stopped","Retire">>]),
-  Input("Ready", [InstallNow |-> Gate, DispatchReady |-> <<"Ready","ReadReadyMode">>]),
+  Row("ManualGate", {"CheckManualGate"}, [Allowed |-> <<"Confirm","RevalidateAndApply">>, Busy |-> Wait("Ready"), Rejected |-> Stop]),
+  Input("Ready", [InstallNow |-> <<"ManualGate","CheckManualGate">>, DispatchReady |-> <<"Ready","ReadReadyMode">>]),
   Row("Queue", {"QueueTarget","InspectQueue"}, [Stored |-> Wait("Pending"), Rejected |-> Stop]),
   Row("Cold", {"QueueRollback","InspectRollback"}, [Stored |-> Wait("Cold"), Rejected |-> Stop]),
   Row("Builtin", {"QueueBuiltin","InspectBuiltin"}, [Stored |-> Wait("Cold"), Rejected |-> Stop]),
-  Input("Pending", [Startup |-> StartupCheck, InstallNow |-> Gate]),
+  Input("Pending", [Startup |-> <<"Pending","ReadPending">>, InstallNow |-> Gate]),
+  Row("Pending", {"ReadPending"}, [
+    Aligned |-> <<"AwaitUnlock","Acknowledge">>, BuildChanged |-> <<"Stopped","Retire">>,
+    NotDue |-> <<"RetryTask","LogBackoff">>, PendingValid |-> <<"Confirm","ApplyPending">>]),
+  Row("Confirm",{"ApplyPending"},[
+    HandedOff |-> Wait("Confirm"), Busy |-> Wait("Gate"), Cancelled |-> Wait("Deferred"),
+    AlreadyTried |-> Wait("Deferred"), NotStarted |-> Wait("Deferred"), Aligned |-> Wait("AwaitUnlock"),
+    RetryScheduled |-> Wait("RetryTask"), Superseded |-> Stop, Rejected |-> Stop]),
   Input("Cold", [Startup |-> StartupCheck, InstallNow |-> Wait("Cold")]),
   Row("StartupCheck", {"ReadStartup"}, [
     PreApplied |-> Inspect, BootFailed |-> Isolate, Aligned |-> Finish,
@@ -194,23 +205,24 @@ Confirmation == {
     HandedOff |-> Wait("Confirm"), NotStarted |-> Wait("Deferred"), Cancelled |-> Wait("Deferred"), Deferred |-> Wait("Deferred"),
     RestartFailed |-> Wait("Restart"), Withdrawn |-> Stop, Expired |-> Stop,
     BootFailed |-> Isolate, Missing |-> Wait("Recovery"), Rejected |-> Stop]),
-  Input("Confirm", [Startup |-> Inspect, RetryDue |-> Inspect, RestartError |-> Wait("Restart")]),
+  Input("Confirm", [Startup |-> Inspect, RetryDue |-> Inspect, RestartError |-> <<"Restart","NotifyRestartFailure">>]),
   Input("Restart", [InstallNow |-> <<"Confirm","RestartOnly">>, RetryDue |-> <<"Confirm","RestartOnly">>, Startup |-> Inspect]),
   Row("Confirm", {"RestartOnly"}, [HandedOff |-> Wait("Confirm"),
     RestartFailed |-> Wait("Restart"), Withdrawn |-> Stop]),
   Row("Confirm", {"InspectActivation"}, [
-    HandedOff |-> Wait("Confirm"), Active |-> Finish, NotStarted |-> Wait("Deferred"),
-    RestartFailed |-> Wait("Restart"), GraceExpired |-> Wait("RetryTask"),
-    RolledBack |-> Isolate, Superseded |-> Stop, Mismatch |-> Stop, Expired |-> Stop])
+    HandedOff |-> Wait("Confirm"), Active |-> <<"AwaitUnlock","Acknowledge">>, NotStarted |-> Wait("Deferred"),
+    RestartFailed |-> Wait("Restart"), GraceExpired |-> <<"RetryTask","RetryInterrupted">>,
+    RolledBack |-> Isolate, Superseded |-> Stop, Mismatch |-> <<"Stopped","RejectMismatch">>, ReceiptExpired |-> <<"Stopped","ExpireTask">>])
 }
 \* The foreground consumes the activation receipt only when the app is unlocked.
 \* A prepared desktop shell can use its banner even in automatic mode.
+CommitCompletion == <<"Completed","CommitCompletion">>
 Completion == {
   Row("Completion", {"Finalize"}, [
     Manual |-> <<"Completed","ShowChangelog">>, Force |-> <<"Completed","ShowChangelog">>,
     DesktopPackage |-> <<"Completed","NotifyDesktop">>,
-    AlreadySeen |-> Wait("Completed"), Rollback |-> Wait("Completed"),
-    Silent |-> Wait("Completed"), Seamless |-> Wait("Completed"),
+    AlreadySeen |-> CommitCompletion, Rollback |-> CommitCompletion,
+    Silent |-> CommitCompletion, Seamless |-> CommitCompletion,
     Locked |-> Wait("AwaitUnlock")]),
   Input("AwaitUnlock", [Startup |-> Finish, Unlocked |-> Finish])
 }
@@ -247,17 +259,17 @@ Transport == {
     Elapsed |-> RenewAt(i+1), ActionFailed |-> Stop, Cancelled |-> Stop]) : i \in 1..(MaxRenewals-1)}
 
 Rules == Settlement \cup Transport \cup Completion \cup Assessment \cup Refresh \cup Delivery \cup RetryRules \cup Installation \cup Confirmation
-Reads == {"ReadReentry","RequestLink","RenewLink","WaitNetwork","WaitLink","RecordFailure","CancelAttempt","ReconcileMissing",
+Reads == {"ReadPending","ReadPrompt","ReadReentry","RequestLink","RenewLink","WaitNetwork","WaitLink","RecordFailure","CancelAttempt","ReconcileMissing",
           "ReadReceipt","KeepRetry","ResetRetry","FetchFullSignature","VerifyFullSignature","CheckFullPackage",
           "ReadTransfer","Finalize","ReadRelease","AssessTarget","ReadChannel","ReadMode","ReadPreference","ReadRevision",
           "ReadArtifact","DisableDiff","ClearOldDownload","FetchSignature","VerifySignature",
           "CheckPackage","PrepareTarget","ReadRollback","ReadBudget","ReadRecoveryBudget","ReadLossKind","ReadMissingBudget","Freeze",
-          "ReadReadyMode","CheckGate","ReadStartup","InspectActivation","InspectStore"}
+          "ReadReadyMode","CheckManualGate","CheckGate","ReadStartup","InspectActivation","InspectStore"}
 \* UI actions publish idempotent views. Input is delivered on a later turn.
-Views == {"ShowStore","ShowForcedStore","ShowOffer","ShowForced","ShowOptIn",
+Views == {"CommitCompletion","DismissOffer","NotifyRestartFailure","RequestTransfer","ShowStore","ShowForcedStore","ShowOffer","ShowForced",
           "ShowReady","ShowForcedReady","ShowChangelog","NotifyDesktop"}
-NoResult == Views \cup {"Quarantine","Retire","ClearBuiltin"}
-Checks == [DownloadFull |-> "InspectFull", DownloadDiff |-> "InspectDownload",
+NoResult == Views \cup {"Acknowledge","LogBackoff","RetryInterrupted","RejectMismatch","ExpireTask","Quarantine","Retire","ClearBuiltin"}
+Checks == [ApplyPending |-> "InspectActivation", DownloadFull |-> "InspectFull", DownloadDiff |-> "InspectDownload",
            RunRequest |-> "InspectRequest", QueueTarget |-> "InspectQueue",
            QueueBuiltin |-> "InspectBuiltin", QueueRollback |-> "InspectRollback",
            RestoreBuiltin |-> "InspectActivation", RestartOnly |-> "InspectActivation",
@@ -332,7 +344,8 @@ DeliveryWaits == {"Ready","Pending","Cold","Gate","Deferred","RetryTask","Restar
 LossIgnored == {"RetryDownload","Paused","Incomplete"}
 CommandBoundaries ==
   \* The caller must start an independent transaction. No redispatch here.
-  UNION {SeparateCommand(Reviewed \ {Start}, e, Start, e) : e \in {"Check","Transfer","Transport","Renew"}}
+  SeparateCommand(Reviewed \ {Start,"Recovery"}, "Check", Start, "Check")
+  \cup UNION {SeparateCommand(Reviewed \ {Start}, e, Start, e) : e \in {"Transfer","Transport","Renew"}}
   \cup SeparateCommand(TransferRetries, "Accept", Start, "Transfer")
   \cup SeparateCommand(Reviewed \ (LossIgnored \cup {"Recovery"}), "PackageLost", "Recovery", "PackageLost")
   \cup SeparateCommand(TransferRetries \cup {"CheckLater","Forced","Offer","OptIn","Recovery","Paused","Incomplete","Ready"},
@@ -360,8 +373,9 @@ ReleasePath(f) ==
       channel == IF ~f.store THEN "Direct" ELSE IF f.mode = "Force" THEN "ForcedStore" ELSE "Store"
       second == IF first = "ReadChannel" THEN Decide("Channel",channel)[2] ELSE first
       mode == IF second = "ReadMode" THEN Decide("Mode",f.mode)[2] ELSE second
-  IN IF f.mode = "Unknown" /\ source # "BundleOlder" THEN "None"
-     ELSE IF mode = "ReadPreference" THEN Decide("Preference", IF f.enabled THEN "Enabled" ELSE "AutoOff")[2] ELSE mode
+  IN LET effect == IF f.mode = "Unknown" /\ source # "BundleOlder" THEN "None"
+                   ELSE IF mode = "ReadPreference" THEN IF f.enabled THEN Decide("Preference","Enabled")[2] ELSE "ShowOptIn" ELSE mode
+      IN IF effect = "RequestTransfer" THEN "ReadArtifact" ELSE effect
 MachineRules == [
   ForegroundHost |-> [f \in [web:BOOLEAN] |-> ~f.web],
   LaunchEvents |-> [f \in [ready:BOOLEAN] |-> IF f.ready THEN "Wait" ELSE "Launch"],
@@ -378,6 +392,27 @@ MachineRules == [
     f.same /\ IF f.manualPage THEN f.manual ELSE f.ready \/ f.manual],
   ResumeClaim |-> [f \in [claimed:BOOLEAN,cancelled:BOOLEAN] |->
     IF f.claimed /\ ~f.cancelled THEN "Execute" ELSE "Skip"],
+  ArtifactOwner |-> [f \in [version:BOOLEAN,digest:BOOLEAN,signature:BOOLEAN] |-> f.version /\ f.digest /\ f.signature],
+  ReplaceDiff |-> [f \in [owner:BOOLEAN,metadata:BOOLEAN] |->
+    IF ~f.owner THEN "Superseded" ELSE IF f.metadata THEN "Clear" ELSE "Fail"],
+  RecoverResult |-> [f \in [same:BOOLEAN,recovered:BOOLEAN] |->
+    IF ~f.same THEN "Superseded" ELSE IF f.recovered THEN "Reconciled" ELSE "Unresolved"],
+  RecheckResult |-> [f \in [allowed:BOOLEAN,current:BOOLEAN] |-> IF ~f.current THEN "Superseded" ELSE IF f.allowed THEN "Reconcile" ELSE "Keep"],
+  CacheRead |-> [f \in [force:BOOLEAN,manual:BOOLEAN,recent:BOOLEAN,cached:BOOLEAN] |->
+     IF f.force \/ f.manual \/ ~f.recent \/ ~f.cached THEN "Fetch" ELSE "Reuse"],
+  CacheWrite |-> [f \in [valid:BOOLEAN,current:BOOLEAN] |->
+     IF ~f.valid THEN "Fallback" ELSE IF f.current THEN "Publish" ELSE "Return"],
+  SweepDue |-> [f \in [recent:BOOLEAN] |-> ~f.recent],
+  SweepBlocked |-> [f \in [phase:TaskPhase \cup {"absent","unknown"}] |-> f.phase \notin {"absent","failed"}],
+  Sweep |-> [f \in [status:Wire,blocked:BOOLEAN,apk:BOOLEAN,android:BOOLEAN] |->
+    IF f.blocked THEN "Keep"
+    ELSE IF f.apk THEN IF f.android /\ f.status = "done" THEN "Clear" ELSE "Keep"
+    ELSE IF f.status \in Transfers \cup {"ready"} THEN "Keep" ELSE "Clear"],
+  CheckArtifact |-> [f \in [code:Codes] |-> IF f.code = "PACKAGE_MISSING" THEN "Missing" ELSE IF f.code \in InvalidBytes THEN "Invalidate" ELSE "Keep"],
+  DiscardCorrupt |-> [f \in [ready:BOOLEAN,installed:BOOLEAN,same:BOOLEAN,cancelled:BOOLEAN] |->
+    f.ready /\ ~f.installed /\ f.same /\ ~f.cancelled],
+  RevisionResult |-> [f \in [same:BOOLEAN,locked:BOOLEAN] |-> IF f.same /\ ~f.locked THEN "Unchanged" ELSE "Replaced"],
+  PromptOwner |-> [f \in [same:BOOLEAN,locked:BOOLEAN] |-> f.same /\ ~f.locked],
   HandoffTarget |-> [f \in [conflict:BOOLEAN,active:BOOLEAN] |-> f.conflict /\ f.active],
   ReleaseAdmission |-> [f \in [update:BOOLEAN,blocked:BOOLEAN,revalidate:BOOLEAN] |->
     IF f.update /\ ~f.blocked THEN "Update" ELSE IF f.revalidate THEN "Withdraw" ELSE "Keep"],
@@ -390,8 +425,8 @@ MachineRules == [
     IF ~f.ready THEN "Wait" ELSE IF ~f.matches THEN "Missing" ELSE IF f.shell THEN "Shell" ELSE "Bundle"],
   AfterTask |-> [f \in [started:BOOLEAN,cancelled:BOOLEAN,terminal:BOOLEAN] |-> f.started /\ ~f.cancelled /\ ~f.terminal],
   TaskFinished |-> [f \in [restarting:BOOLEAN] |-> ~f.restarting],
-  HandoffResult |-> [f \in [busy:BOOLEAN,started:BOOLEAN] |->
-    IF f.busy THEN "Busy" ELSE IF f.started THEN "Confirm" ELSE "Defer"],
+  HandoffResult |-> [f \in [result:{"Busy","HandedOff","NotStarted","Cancelled"}] |->
+    IF f.result = "Busy" THEN "Busy" ELSE IF f.result = "HandedOff" THEN "Confirm" ELSE "Defer"],
   HandoffError |-> [f \in [cancelled:BOOLEAN,builtin:BOOLEAN,relaunched:BOOLEAN] |->
     IF f.builtin THEN "Complete" ELSE IF f.relaunched THEN "Restart" ELSE IF f.cancelled THEN "Cancel" ELSE "Fail"],
   CapsuleRecovery |-> [f \in [location:BOOLEAN] |-> IF f.location THEN "Move" ELSE "Retry"],
@@ -411,24 +446,48 @@ MachineRules == [
     IF f.conflict \/ (~f.bundle /\ ~f.invalidated) \/ f.duplicate THEN "Skip" ELSE "Charge"],
   CorruptRetry |-> [f \in [same:BOOLEAN,ready:BOOLEAN,auto:BOOLEAN] |-> f.same /\ f.ready /\ f.auto],
   AutoConsent |-> [f \in [enabled:BOOLEAN,allowed:BOOLEAN] |-> IF f.enabled /\ f.allowed THEN "Start" ELSE "Ignore"],
-  StartRelease |-> [f \in [update:BOOLEAN,ready:BOOLEAN,prompted:BOOLEAN] |->
-    IF f.prompted \/ f.ready THEN "Ignore" ELSE IF f.update THEN "Evaluate" ELSE "CheckRollback"],
   ConsentWithdrawn |-> [f \in [manual:BOOLEAN,bundle:BOOLEAN,wasManual:BOOLEAN] |-> f.manual /\ (f.bundle \/ ~f.wasManual)],
   RevisionPlan |-> [f \in [hold:BOOLEAN,preserve:BOOLEAN,relax:BOOLEAN] |->
     IF f.hold /\ f.relax THEN "Relax" ELSE IF f.hold \/ f.preserve THEN "Keep" ELSE "Publish"],
   RevokeQuit |-> [f \in [desktop:BOOLEAN,clear:BOOLEAN,url:BOOLEAN,revoked:BOOLEAN] |-> f.desktop /\ f.clear /\ f.url /\ ~f.revoked],
   AutoPublish |-> [f \in [notify:BOOLEAN,download:BOOLEAN] |-> f.notify /\ f.download],
   GuardRevision |-> [f \in [same:BOOLEAN] |-> IF f.same THEN "Commit" ELSE "Discard"],
+  PublicationResult |-> [f \in [event:{"Stored","Rejected","Manual","Force","Replaced"}] |->
+    IF f.event \in {"Manual","Force"} THEN "Skipped" ELSE IF f.event="Stored" THEN "Stored" ELSE "Rejected"],
+  PublishFailure |-> [f \in [result:{"Stored","Rejected","Skipped"}] |-> IF f.result="Rejected" THEN "Rejected" ELSE "Superseded"],
+  QueueResult |-> [f \in [stored:BOOLEAN] |-> IF f.stored THEN "Stored" ELSE "Rejected"],
+  ReleaseResult |-> [f \in [current:BOOLEAN,available:BOOLEAN] |-> IF ~f.current THEN "Stale" ELSE IF ~f.available THEN "Offline" ELSE "Compare"],
+  OfferMode |-> [f \in [mode:WireModes] |-> IF f.mode = "Unknown" THEN "Manual" ELSE f.mode],
+  PreferenceResult |-> [f \in [enabled:BOOLEAN] |-> IF f.enabled THEN "Enabled" ELSE "AutoOff"],
+  ChannelResult |-> [f \in [store:BOOLEAN,force:BOOLEAN] |-> IF ~f.store THEN "Direct" ELSE IF f.force THEN "ForcedStore" ELSE "Store"],
+  StartOffer |-> [f \in [shell:BOOLEAN,ready:BOOLEAN,prompted:BOOLEAN,update:BOOLEAN,rollback:BOOLEAN,notify:BOOLEAN] |->
+    IF f.prompted \/ f.ready THEN "NoChange" ELSE IF f.update THEN IF f.shell THEN "ShellNewer" ELSE "BundleNewer"
+    ELSE IF f.rollback /\ f.notify THEN "BundleOlder" ELSE "NoChange"],
   Release |-> [f \in ReleaseFacts |-> ReleasePath(f)],
   DownloadRelease |-> [f \in ReleaseFacts |-> ReleasePath(f) = "ReadArtifact"],
   IsAuto |-> [f \in [mode:WireModes] |-> f.mode # "Unknown" /\ Decide("Mode",f.mode)[1] = "Preference"],
+  FinalResult |-> [f \in [mode:WireModes,rollback:BOOLEAN,desktopPackage:BOOLEAN,alreadySeen:BOOLEAN] |->
+    IF f.rollback THEN "Rollback" ELSE IF f.desktopPackage THEN "DesktopPackage" ELSE IF f.alreadySeen \/ f.mode = "Unknown" THEN "AlreadySeen" ELSE f.mode],
   CompletionAction |-> [f \in [mode:WireModes,rollback:BOOLEAN,desktopPackage:BOOLEAN,alreadySeen:BOOLEAN] |->
     LET event == IF f.rollback THEN "Rollback" ELSE IF f.desktopPackage THEN "DesktopPackage" ELSE IF f.alreadySeen THEN "AlreadySeen" ELSE f.mode
-    IN IF event = "Unknown" THEN "None" ELSE Decide("Completion",event)[2]],
+    IN IF event = "Unknown" \/ Decide("Completion",event) = CommitCompletion THEN "None" ELSE Decide("Completion",event)[2]],
+  DispatchMode |-> [f \in [decision:ReleaseKinds,manualDesktop:BOOLEAN,mode:WireModes] |->
+    IF f.decision = "jsBundleRollback" THEN "Rollback"
+    ELSE IF f.decision \notin Upgrades THEN "Replaced"
+    ELSE IF f.mode = "Unknown" THEN "Manual"
+    ELSE IF f.decision = "appShellUpdate" /\ f.manualDesktop /\ f.mode = "Manual" THEN "ManualDesktop" ELSE f.mode],
   ReadyQueue |-> [f \in [decision:ReleaseKinds,manualDesktop:BOOLEAN,mode:WireModes] |->
     LET mode == IF f.decision = "jsBundleRollback" THEN "Rollback"
                 ELSE IF f.decision = "appShellUpdate" /\ f.manualDesktop /\ f.mode = "Manual" THEN "ManualDesktop" ELSE f.mode
     IN f.decision \in Upgrades \cup {"jsBundleRollback"} /\ mode # "Unknown" /\ Decide("Ready",mode)[1] \in {"Queue","Cold"}],
+  ActivationResult |-> [f \in [clock:{"Expired","Failed","Wait","Running","Complete","Interrupted","Mismatch","Recover","Check"}] |->
+    CASE f.clock="Complete" -> "Active" [] f.clock \in {"Interrupted","Recover"} -> "GraceExpired"
+      [] f.clock="Mismatch" -> "Mismatch" [] f.clock="Expired" -> "ReceiptExpired"
+      [] f.clock \in {"Wait","Running"} -> "HandedOff" [] OTHER -> "Superseded"],
+  TaskExit |-> [f \in [same:BOOLEAN,retry:BOOLEAN] |-> IF ~f.same THEN "Superseded" ELSE IF f.retry THEN "RetryScheduled" ELSE "Rejected"],
+  DesktopArtifact |-> [f \in [allowed:BOOLEAN,force:BOOLEAN] |-> IF f.allowed THEN "Continue" ELSE IF f.force THEN "Prompt" ELSE "Stop"],
+  PendingEvent |-> [f \in [aligned:BOOLEAN,sameBuild:BOOLEAN,retryDue:BOOLEAN] |->
+    IF f.aligned THEN "Aligned" ELSE IF ~f.sameBuild THEN "BuildChanged" ELSE IF ~f.retryDue THEN "NotDue" ELSE "PendingValid"],
   Startup |-> [f \in [aligned:BOOLEAN,sameBuild:BOOLEAN,retryDue:BOOLEAN] |->
     LET event == IF f.aligned THEN "Aligned" ELSE IF ~f.sameBuild THEN "BuildChanged" ELSE IF ~f.retryDue THEN "NotDue" ELSE "PendingValid"
         next == Decide("StartupCheck",event)[1]
@@ -459,10 +518,13 @@ MachineRules == [
     ELSE IF f.refreshed THEN "Renewed" ELSE "Expired"],
   LinkUpdate |-> [f \in [url:BOOLEAN,same:BOOLEAN,owner:BOOLEAN] |->
     IF ~f.owner THEN "Superseded" ELSE IF ~f.url \/ f.same THEN "Expired" ELSE "Renewed"],
+  InspectHandoff |-> [f \in [shell:BOOLEAN,applied:BOOLEAN,aligned:BOOLEAN,expired:BOOLEAN,grace:BOOLEAN] |->
+    f.applied /\ (f.shell \/ f.aligned \/ f.expired \/ ~f.grace)],
   TaskScope |-> [f \in [inspect:BOOLEAN,same:BOOLEAN,applied:BOOLEAN,running:BOOLEAN] |->
     IF ~f.inspect THEN "Startup" ELSE IF f.same /\ (f.applied \/ f.running) THEN "Inspect" ELSE "Discard"],
   Activation |-> [f \in [same:BOOLEAN,applied:BOOLEAN,running:BOOLEAN] |->
     IF f.running \/ f.applied \/ ~f.same THEN "Wait" ELSE "Refresh"],
+  OfferHost |-> [f \in [host:BOOLEAN] |-> f.host],
   ReleaseView |-> [f \in [host:BOOLEAN,effect:{"ShowOffer","ShowStore","ShowForced","ShowForcedStore","ReadArtifact","ShowOptIn","None"}] |->
     IF f.effect = "ReadArtifact" THEN "Start" ELSE IF f.effect \in {"ShowForced","ShowForcedStore"} THEN "Force"
     ELSE IF f.host /\ f.effect \in {"ShowOffer","ShowStore"} THEN "Prompt" ELSE "Ignore"],
@@ -579,7 +641,6 @@ MachineRules == [
   SyncPrompt |-> [f \in [status:Wire,forced:BOOLEAN,auto:BOOLEAN,update:BOOLEAN,host:BOOLEAN,prompted:BOOLEAN] |->
     IF f.prompted THEN "Ignore" ELSE IF f.status \notin {"ready","done"} /\ f.forced THEN "Force"
     ELSE IF f.update /\ f.status = "notify" /\ ~f.auto /\ f.host THEN "Offer" ELSE "Ignore"],
-  RollbackDownload |-> [f \in [rollback:BOOLEAN,notify:BOOLEAN] |-> f.rollback /\ f.notify],
   Reminder |-> [f \in [ready:BOOLEAN,bundle:BOOLEAN] |-> f.ready /\ f.bundle],
   HideIndicator |-> [f \in [desktop:BOOLEAN,bundle:BOOLEAN] |-> f.desktop /\ f.bundle],
 
@@ -618,7 +679,6 @@ MachineRules == [
       [] f.status \in {"verifyPackage","verifyPackageFailed"} -> "CheckArchive"
       [] f.status = "ready" -> "Ready" [] OTHER -> "Finished"],
   StepError |-> [f \in [status:Wire] |-> f.status \in Broken],
-  Heartbeat |-> [f \in [status:Wire,progress:BOOLEAN] |-> f.progress /\ f.status = "downloadPackageFailed"],
   FooterHelp |-> [f \in [status:Wire,forced:BOOLEAN] |->
     f.forced /\ f.status \notin {"verifyASCFailed","verifyPackageFailed"}],
   Footer |-> [f \in [status:Wire] |->
@@ -659,6 +719,9 @@ MachineRules == [
   TransportExit |-> [f \in [exit:{"Rejected","Succeeded","Superseded","ActionFailed","Cancelled","Transient","UrlExpired"}] |->
     IF f.exit = "Superseded" THEN "Discard" ELSE IF f.exit = "Succeeded" THEN "Return"
     ELSE "Fail"],
+  RestartResult |-> [f \in [started:BOOLEAN] |-> IF f.started THEN "HandedOff" ELSE "NotStarted"],
+  ApplyError |-> [f \in [code:Codes] |-> IF f.code = "CANCELLED" THEN "Cancelled" ELSE IF f.code = "PACKAGE_MISSING" THEN "Missing" ELSE "Rejected"],
+  HandoffStarted |-> [f \in [started:BOOLEAN] |-> f.started],
   OnBlocked |-> [f \in [manual:BOOLEAN,verify:BOOLEAN] |->
     IF f.manual THEN "download" ELSE IF f.verify THEN "verifyASC" ELSE "Ignore"],
   Defer |-> [f \in [pending:BOOLEAN] |-> IF f.pending THEN "Queue" ELSE "Inline"],
@@ -703,13 +766,14 @@ MachineRules == [
   Receipt |-> [f \in [status:Wire,valid:BOOLEAN,unsafe:BOOLEAN,retryable:BOOLEAN] |-> ReceiptChoice(f)],
   Manual |-> [f \in [status:Wire] |-> IF f.status = "notify" THEN "Start"
     ELSE IF f.status \in Failures \cup {"done"} THEN "Retry" ELSE "Ignore"],
-  TransferEntry |-> [f \in [status:Wire,manual:BOOLEAN,valid:BOOLEAN,unsafe:BOOLEAN,retryable:BOOLEAN,entry:ChecksOnly \cup {"download"}] |->
-    IF (f.entry \in ChecksOnly \/ (f.manual /\ f.status = "verifyASC")) /\ (~f.valid \/ f.unsafe) THEN "InvalidReceipt"
+  TrustedReceipt |-> [f \in [valid:BOOLEAN,unsafe:BOOLEAN] |-> f.valid /\ ~f.unsafe],
+  TransferEntry |-> [f \in [status:Wire,manual:BOOLEAN,valid:BOOLEAN,retryable:BOOLEAN,entry:ChecksOnly \cup {"download"}] |->
+    IF (f.entry \in ChecksOnly \/ (f.manual /\ f.status = "verifyASC")) /\ ~f.valid THEN "InvalidReceipt"
     ELSE IF f.manual /\ f.status = "verifyASC" THEN "ResumeVerify"
     ELSE CASE f.entry = "verifyASC" -> "ResumeVerify" [] f.entry = "downloadASC" -> "ResumeFetch"
       [] f.entry = "verifyPackage" -> "ResumePackage"
       [] OTHER -> IF ~f.manual \/ f.status = "notify" THEN "BeginDownload"
-        ELSE IF ReceiptChoice(f) = "BeginDownload" THEN "InvalidReceipt" ELSE ReceiptChoice(f)],
+        ELSE LET choice == ReceiptChoice([valid |-> f.valid, unsafe |-> FALSE, status |-> f.status, retryable |-> f.retryable]) IN IF choice = "BeginDownload" THEN "InvalidReceipt" ELSE choice],
   Artifact |-> [f \in [bundle:BOOLEAN,advertised:BOOLEAN,disabled:BOOLEAN] |->
     IF f.bundle /\ f.advertised /\ ~f.disabled THEN "DiffEligible" ELSE "FullOnly"],
   DiffLoss |-> [f \in [missing:BOOLEAN,sameStep:BOOLEAN,bundle:BOOLEAN,diff:BOOLEAN] |->
@@ -731,7 +795,6 @@ MachineRules == [
   Claim |-> [f \in [cooling:BOOLEAN,requested:BOOLEAN,matching:BOOLEAN,offered:BOOLEAN] |->
     IF f.cooling \/ (f.requested /\ (~f.matching \/ ~f.offered)) THEN "Decline"
     ELSE IF f.offered THEN "Claim" ELSE "Evaluate"],
-  Heal |-> [f \in [status:Wire,retryable:BOOLEAN] |-> f.status = "downloadPackageFailed" /\ f.retryable],
   Reconcile |-> [f \in [status:Wire,bundle:BOOLEAN,missing:BOOLEAN,installed:BOOLEAN,store:BOOLEAN] |->
     ~f.installed /\ (f.missing \/ (f.status \in Checkpoints /\ (f.bundle \/ ~f.store))
     \/ (~f.bundle /\ ~f.store /\ f.status \in ChecksOnly \cup Recoverable))],
@@ -786,11 +849,14 @@ PolicyChecks ==
   /\ (\A f \in DOMAIN MachineRules.Foreground :
         MachineRules.Foreground[f] = "Recover" => RecoveryChoice([status |-> f.status, timer |-> FALSE, retryable |-> f.retryable, exhausted |-> FALSE]) = "ReadControl")
   /\ (\A f \in DOMAIN MachineRules.TransferEntry :
-        MachineRules.TransferEntry[f] \in {"ResumeFetch","ResumeVerify","ResumePackage"} => f.valid /\ ~f.unsafe)
+        MachineRules.TransferEntry[f] \in {"ResumeFetch","ResumeVerify","ResumePackage"} => f.valid)
+  /\ (\A f \in DOMAIN MachineRules.TrustedReceipt : MachineRules.TrustedReceipt[f] => f.valid /\ ~f.unsafe)
   /\ (\A f \in DOMAIN MachineRules.Discovery :
         MachineRules.Discovery[f] = "Schedule" => f.custom /\ f.empty)
   /\ (\A f \in DOMAIN MachineRules.RestartGate :
         f.desktop /\ f.source = "Capsule" => MachineRules.RestartGate[f] = "Probe")
+  /\ (\A f \in DOMAIN MachineRules.Sweep :
+        MachineRules.Sweep[f] = "Clear" => ~f.blocked /\ (f.apk => f.android /\ f.status = "done"))
   /\ (\A f \in DOMAIN MachineRules.RetainTask :
         f.same /\ ~f.empty /\ ~f.rollback /\ f.consent => MachineRules.RetainTask[f] = "Retire")
   /\ (\A f \in DOMAIN MachineRules.CompletionCommit :
@@ -829,7 +895,7 @@ ValidDecision(s,e,r) ==
   /\ (s = "Refreshing" /\ e = "Superseded" => r = Stop)
   /\ (r[2] = "KeepRetry" => e \in DOMAIN ReceiptStages)
   /\ (r[2] = "RenewLink" => e = "UrlExpired" /\ s \in {Stage("Request",i) : i \in 1..(MaxAttempts-1)})
-  /\ (r[2] = "RevalidateAndApply" => s = "Gate" /\ e = "Allowed")
+  /\ (r[2] = "RevalidateAndApply" => s \in {"Gate","ManualGate"} /\ e = "Allowed")
   /\ (r[2] = "DisableDiff" => s \in {"SignatureCheck","Package"} /\ e = "DiffMissing")
   /\ (r[2] = "PrepareTarget" => (s = "Package" /\ e = "PackageValid"))
   /\ (r[2] = "Finalize" => (s \in {"Confirm","Store","ForcedStore"} /\ e = "Active") \/ (s = "StartupCheck" /\ e = "Aligned") \/ (s = "AwaitUnlock" /\ e \in {"Unlocked","Startup"}))
@@ -839,12 +905,12 @@ ValidDecision(s,e,r) ==
   /\ (e \in {"Rejected","ActionFailed","Exhausted","Superseded"} => r[1] = "Stopped" \/ r = <<"Freezing","Freeze">> \/ r = Fail \/ r = Wait(s))
   /\ (s \in {"Forced","ForcedStore"} /\ e = "Cancel" => r = Wait(s))
   /\ (s = "Cold" /\ e = "InstallNow" => r = Wait(s))
-  /\ (s = "Pending" /\ e = "Startup" => r = StartupCheck)
+  /\ (s = "Pending" /\ e = "Startup" => r = <<"Pending","ReadPending">>)
   /\ (s \in {"Deferred","RetryTask","Gate"} /\ e = "InstallNow" => r = Gate)
   /\ (s = "Restart" /\ e = "InstallNow" => r = <<"Confirm","RestartOnly">>)
   /\ (s = "Confirm" /\ e = "Refresh" => r = Inspect)
   /\ (s = "Pausing" /\ e = "Superseded" => r = Stop)
-  /\ (s \in Reviewable /\ e = "Refresh" => r = <<s,"ReadRevision">>)
+  /\ (s \in Reviewable \ {"Offer"} /\ e = "Refresh" => r = <<s,"ReadRevision">>)
   /\ (Terminal(s) => r = Wait(s))
 
 \* Verification facts are finite. Exact versions, clocks, revocation and
@@ -873,9 +939,10 @@ AdvanceFacts(f,s,e,a,o) ==
         /\ Assert(op \notin {"CheckPackage","CheckFullPackage"} \/ ProofOf(f) = "signed", "Unsigned package")
         /\ Assert(op # "PrepareTarget" \/ ProofOf(f) = "checked", "Unverified package")
         /\ Assert(op \notin {"QueueTarget","QueueRollback"} \/ ProofOf(f) = "ready", "Unprepared task")
+        /\ Assert(op # "ApplyPending" \/ (e = "PendingValid" /\ s = "Pending" /\ Resume(op) = "InspectActivation"), "Invalid queued handoff")
         /\ Assert(op # "RevalidateAndApply" \/ ProofOf(f) = "gate", "Unsafe apply")
         /\ Assert(op \notin {"ShowChangelog","NotifyDesktop"} \/ ProofOf(f) = "active", "Unconfirmed UI success")
-        /\ Assert(op # "Finalize" \/ ProofOf(f) = "active", "Missing activation evidence")
+        /\ Assert(op # "Finalize" \/ ProofOf(f) = "active" \/ s = "AwaitUnlock", "Missing activation evidence")
         /\ Assert(op \notin {"RevalidateAndApply","RestoreBuiltin","RestartOnly"} \/ Resume(op) = "InspectActivation", "Blind handoff replay")
         /\ Assert(op = "None" \/ Resume(op) # "None", "Blocked recovery")
       \* A new release lookup cannot inherit the previous artifact's proof.
@@ -889,7 +956,7 @@ AdvanceFacts(f,s,e,a,o) ==
                       [] a = "ReadMode" -> o
                       [] reset -> ""
                       [] OTHER -> ModeOf(f),
-        ![2] = CASE o \in {"Active","Aligned"} -> "active"
+        ![2] = CASE o \in {"Active","Aligned"} \/ (op = "Finalize" /\ s = "AwaitUnlock") -> "active"
                        [] reset \/ op \in {"ReadRollback","ReadRecoveryBudget"} \/ o \in {"Cancelled","Missing","DiffMissing","Marked","UrlExpired"} -> ""
                        [] o \in {"FullOnly","DiffEligible"} -> "selected"
                        [] o \in {"FullDownloaded","DiffDownloaded","ResumeFetch","RetryFetchOnly"} -> "downloaded"
@@ -897,7 +964,7 @@ AdvanceFacts(f,s,e,a,o) ==
                        [] o \in {"FullSigned","SignatureValid","ResumePackage","RetryArchive"} -> "signed"
                        [] op = "PrepareTarget" /\ o = "Transient" -> "signed"
                        [] o = "PackageValid" -> "checked"
-                       [] o = "Published" -> "ready"
+                       [] o = "Published" \/ op = "ReadReadyMode" -> "ready"
                        [] o = "Allowed" -> "gate"
                        [] OTHER -> ProofOf(f)]
      ELSE f
@@ -969,6 +1036,7 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @action QueueBuiltin 安排恢复内置版本
 \* @action QueueRollback 安排下次启动回滚
 \* @action QueueTarget 保存安装任务
+\* @action RequestTransfer 提交下载请求并等待独立传输命令
 \* @action ReadArtifact 选择允许增量或仅全量
 \* @action ReadBudget 检查本阶段重试次数
 \* @action ReadChannel 确认安装渠道
@@ -988,7 +1056,6 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @action ShowForcedReady 提示必须安装
 \* @action ShowForcedStore 显示强制商店更新页
 \* @action ShowOffer 展示可选更新
-\* @action ShowOptIn 等待手动下载或启用自动下载
 \* @action ShowReady 提示确认安装
 \* @action ShowStore 提示前往应用商店
 \* @action VerifySignature 交给宿主验签和处理增量
@@ -1018,7 +1085,22 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @event DiffMissing 缺包且存在增量信息
 \* @event DiffWithdrawn 增量已撤回或信息不完整
 \* @event Direct 允许直接安装
-\* @event EmptyCustom 自定义资源已清空
+\* @action CommitCompletion 记录已完成，无需展示
+\* @event Unconfirmed 已请求外部打开，系统未提供结果
+\* @action ReadPending 核对当前版本、构建与重试时间
+\* @action ApplyPending 复核队列并交给安装器
+\* @action Acknowledge 清理已经生效的回执
+\* @action LogBackoff 记录重试等待
+\* @action RetryInterrupted 恢复中断的安装任务
+\* @action RejectMismatch 拒绝未生效的资源包
+\* @event RetryScheduled 已持久化下一次重试时间
+\* @event ReceiptExpired 交接回执已到期
+\* @action ExpireTask 清理过期的安装任务
+\* @action ReadPrompt 核对提示的版本、策略、商店地址和锁状态
+\* @action DismissOffer 关闭更新提示
+\* @action NotifyRestartFailure 通知重启失败
+\* @state ManualGate 等待手动安装许可
+\* @action CheckManualGate 复核手动安装许可
 \* @event Enabled 已允许自动下载
 \* @event Exhausted 重试次数已用完
 \* @event Expired 任务已过期

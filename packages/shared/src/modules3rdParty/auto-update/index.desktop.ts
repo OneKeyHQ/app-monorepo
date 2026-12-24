@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useThrottledCallback } from 'use-debounce';
 
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -366,12 +367,7 @@ export const BundleUpdate: IBundleUpdate = {
     ),
   installBundle: (params) => {
     const target = `${params?.latestVersion ?? ''}:${params?.bundleVersion ?? ''}`;
-    if (bundleInstallPromise && bundleInstallTarget !== target) {
-      return Promise.reject(
-        new OneKeyLocalError('BUNDLE_INSTALL_TARGET_CONFLICT'),
-      );
-    }
-    if (!bundleInstallPromise) {
+    const install = () => {
       bundleInstallTarget = target;
       // Keep the successful operation until restart; share failures with all callers.
       bundleInstallPromise = (async () => {
@@ -383,8 +379,29 @@ export const BundleUpdate: IBundleUpdate = {
         bundleInstallTarget = undefined;
         throw error;
       });
-    }
-    return bundleInstallPromise;
+      return bundleInstallPromise;
+    };
+    const pending = bundleInstallPromise;
+    const join = () =>
+      pending ?? Promise.reject(new OneKeyLocalError('BUNDLE_INSTALL_MISSING'));
+    return Machine.flow(
+      'InstallRequest',
+      {
+        pending: !!pending,
+        same: bundleInstallTarget === target,
+        failed: false,
+      },
+      {
+        Conflict: () =>
+          Promise.reject(
+            new OneKeyLocalError('BUNDLE_INSTALL_TARGET_CONFLICT'),
+          ),
+        Join: join,
+        RestartOnly: join,
+        Replace: install,
+        Install: install,
+      },
+    );
   },
   getFallbackBundles: () =>
     globalThis.desktopApiProxy.bundleUpdate.getFallbackUpdateBundleData(),

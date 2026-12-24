@@ -9,10 +9,16 @@ import {
   LottieView,
   YStack,
 } from '@onekeyhq/components';
-import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import {
+  Machine,
+  Event as PolicyEvent,
+  State as PolicyState,
+  runFromSnapshot,
+} from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { openStoreUrl } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
@@ -134,7 +140,25 @@ export const showSilentUpdateDialogUI = throttle(
   DIALOG_THROTTLE_TIME,
 );
 
+export const openUpdateStore = async (url: string, forced = false) =>
+  runFromSnapshot(
+    forced ? PolicyState.ForcedStore : PolicyState.Store,
+    PolicyEvent.Accept,
+    {
+      onOpenStore: async () => {
+        try {
+          const started = await openStoreUrl(url);
+          if (started === undefined) return PolicyEvent.Unconfirmed;
+          return PolicyEvent[Machine.rules.RestartResult({ started })];
+        } catch {
+          return PolicyEvent.Rejected;
+        }
+      },
+    },
+  );
+
 export const showUpdateDialogUI = ({
+  store = false,
   dialog,
   intl,
   themeVariant,
@@ -142,6 +166,7 @@ export const showUpdateDialogUI = ({
   lastUpdateDialogShownAt,
   onConfirm,
 }: {
+  store?: boolean;
   dialog: Pick<typeof Dialog, 'show'>;
   themeVariant: 'light' | 'dark';
   intl: IntlShape;
@@ -177,7 +202,16 @@ export const showUpdateDialogUI = ({
           }),
           showCancelButton: false,
           onHeaderCloseButtonPress: () => {
-            defaultLogger.app.component.closedInUpdateDialog();
+            void runFromSnapshot(
+              store ? PolicyState.Store : PolicyState.Offer,
+              PolicyEvent.Cancel,
+              {
+                onDismissOffer: async () => {
+                  defaultLogger.app.component.closedInUpdateDialog();
+                  return null;
+                },
+              },
+            );
           },
           onConfirm,
         });

@@ -11,6 +11,7 @@ import {
   EAppUpdateStatus,
   EUpdateFileType,
   EUpdateStrategy,
+  type IAppUpdateInfo,
   getUpdateFileType,
   isFirstLaunchAfterUpdated,
   isNeedUpdate,
@@ -18,10 +19,14 @@ import {
   markWhatsNewShown,
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
-import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import {
+  Machine,
+  Event as PolicyEvent,
+  State as PolicyState,
+  runFromSnapshot,
+} from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   type IRecoveryStep,
-  releaseFacts,
   wireMode,
 } from '@onekeyhq/shared/src/appUpdate/policy';
 import {
@@ -37,7 +42,6 @@ import {
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
-import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { sidePanelUiState } from '@onekeyhq/shared/src/utils/sidePanelUtils';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
@@ -52,7 +56,7 @@ import {
 import { buildSoftwareUpdateParams } from './updateAnalytics';
 // OK-55397: showSilentUpdateDialogUI no longer used — silent updates are
 // applied via a pending install task on restart instead of a "ready" dialog.
-import { showUpdateDialogUI } from './updateDialogs';
+import { openUpdateStore, showUpdateDialogUI } from './updateDialogs';
 import { getInFlightDownloadPackage } from './updateMutex';
 import { isAutoUpdateStrategy, isForceUpdateStrategy } from './updateStrategy';
 import {
@@ -154,7 +158,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       const release = holdDeferredGuides();
       setTimeout(async () => {
         try {
-          await task();
+          if (mounted.current) await task();
         } finally {
           release();
         }
@@ -262,75 +266,90 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   );
 
   const showUpdateDialog = useCallback(
-    (
-      isFull = false,
-      params?: {
-        latestVersion?: string;
-        jsBundleVersion?: string;
-        isForceUpdate?: boolean;
-        summary?: string;
-        storeUrl?: string;
-      },
-    ) => {
+    (isFull: boolean, params: IAppUpdateInfo) => {
       scheduleUpdateUi(async () => {
         await whenAppUnlocked();
-        const currentUpdateInfo =
-          await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        showUpdateDialogUI({
-          dialog,
-          intl,
-          themeVariant,
-          summary: params?.summary || '',
-          lastUpdateDialogShownAt: currentUpdateInfo.lastUpdateDialogShownAt,
-          onConfirm: () => {
-            const fileType = getUpdateFileType({
-              latestVersion:
-                params?.latestVersion ?? currentUpdateInfo.latestVersion,
-              jsBundleVersion:
-                params?.jsBundleVersion ?? currentUpdateInfo.jsBundleVersion,
-            });
-            Machine.flow(
-              'ConfirmDialog',
-              {
-                extension: !!platformEnv.isExtension,
-                shell: fileType === EUpdateFileType.appShell,
-                store: !!params?.storeUrl,
-              },
-              {
-                Store: () => {
-                  if (params?.storeUrl)
-                    openUrlExternal(params.storeUrl, {
-                      useSystemBrowser: true,
-                    });
-                },
-                CheckLive: () => {
-                  scheduleUpdateUi(async () => {
-                    const updateInfo =
-                      await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-                    Machine.flow(
-                      'LivePage',
-                      { status: updateInfo.status },
-                      {
-                        Verified: () => {
-                          navigation.pushModal(EModalRoutes.AppUpdateModal, {
-                            screen: EAppUpdateRoutes.DownloadVerify,
-                            params: {
-                              isForceUpdate: isForceUpdateStrategy(
-                                updateInfo.updateStrategy,
-                              ),
+        const service = backgroundApiProxy.serviceAppUpdate;
+        const current = await service.getUpdateInfo();
+        const matches = (expected: IAppUpdateInfo, live: IAppUpdateInfo) =>
+          updateIntent(expected) === updateIntent(live) &&
+          expected.status === live.status &&
+          expected.storeUrl === live.storeUrl;
+        await runFromSnapshot(PolicyState.Offer, PolicyEvent.Refresh, {
+          onReadPrompt: async () =>
+            PolicyEvent[
+              Machine.rules.RevisionResult({
+                same: matches(params, current),
+                locked: await backgroundApiProxy.serviceApp.isAppLocked(),
+              })
+            ],
+          onShowOffer: async () => {
+            if (!mounted.current) return null;
+            const shell =
+              getUpdateFileType(current) === EUpdateFileType.appShell;
+            showUpdateDialogUI({
+              dialog,
+              intl,
+              themeVariant,
+              store: shell && !!current.storeUrl,
+              summary: current.summary ?? '',
+              lastUpdateDialogShownAt: current.lastUpdateDialogShownAt,
+              onConfirm: () => {
+                scheduleUpdateUi(async () => {
+                  const live = await service.getUpdateInfo();
+                  Machine.flow(
+                    'PromptOwner',
+                    {
+                      locked: await backgroundApiProxy.serviceApp.isAppLocked(),
+                      same: mounted.current && matches(current, live),
+                    },
+                    {
+                      false: () => undefined,
+                      true: () => {
+                        defaultLogger.app.component.confirmedInUpdateDialog();
+                        Machine.flow(
+                          'ConfirmDialog',
+                          {
+                            extension: !!platformEnv.isExtension,
+                            shell,
+                            store: !!live.storeUrl,
+                          },
+                          {
+                            Store: () => {
+                              if (live.storeUrl)
+                                void openUpdateStore(live.storeUrl);
                             },
-                          });
-                        },
-                        Preview: () => {
-                          toUpdatePreviewPage(isFull, params);
-                        },
+                            CheckLive: () =>
+                              Machine.flow(
+                                'LivePage',
+                                { status: live.status },
+                                {
+                                  Verified: () => {
+                                    navigation.pushModal(
+                                      EModalRoutes.AppUpdateModal,
+                                      {
+                                        screen: EAppUpdateRoutes.DownloadVerify,
+                                        params: {
+                                          isForceUpdate: isForceUpdateStrategy(
+                                            live.updateStrategy,
+                                          ),
+                                        },
+                                      },
+                                    );
+                                  },
+                                  Preview: () =>
+                                    toUpdatePreviewPage(isFull, params),
+                                },
+                              ),
+                          },
+                        );
                       },
-                    );
-                  }, 120);
-                },
+                    },
+                  );
+                }, 120);
               },
-            );
-            defaultLogger.app.component.confirmedInUpdateDialog();
+            });
+            return null;
           },
         });
       }, 0);
@@ -378,91 +397,103 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     let awaitingUpdateCheck = false;
 
     const fetchUpdateInfo = (_trigger: string) => {
-      void checkForUpdates()
-        .then(
-          async ({
-            isNeedUpdate: needUpdate,
-            updateFileType,
-            isRollback,
-            response,
-          }) => {
-            if (cancelled || !response) return;
-            const start = () => {
-              void downloadPackage(updateIntent(response));
-            };
-            return Machine.flow(
-              'StartRelease',
+      let release: Awaited<ReturnType<typeof checkForUpdates>> | undefined;
+      let response: IAppUpdateInfo | undefined;
+      let shell = false;
+      let strategy = EUpdateStrategy.manual;
+      const force = async () => {
+        if (!cancelled && response)
+          toUpdatePreviewPage(true, { ...response, isForceUpdate: true });
+        return null;
+      };
+      const prompt = async () => {
+        const current = response;
+        Machine.flow(
+          'OfferHost',
+          { host: !!(platformEnv.isNative || platformEnv.isDesktop) },
+          {
+            true: () => {
+              if (!cancelled && current)
+                scheduleUpdateUi(() => showUpdateDialog(false, current), 200);
+            },
+            false: () => undefined,
+          },
+        );
+        return null;
+      };
+      void runFromSnapshot(PolicyState.Assess, PolicyEvent.Check, {
+        onReadRelease: async () => {
+          try {
+            release = await checkForUpdates();
+            response = release.response;
+            shell = release.updateFileType === EUpdateFileType.appShell;
+            strategy = response?.updateStrategy ?? EUpdateStrategy.manual;
+          } catch {
+            return PolicyEvent.Offline;
+          }
+          return PolicyEvent[
+            Machine.rules.ReleaseResult({
+              current: !cancelled,
+              available: !!response,
+            })
+          ];
+        },
+        onAssessTarget: async () =>
+          PolicyEvent[
+            Machine.rules.StartOffer({
+              update: !!release?.isNeedUpdate,
+              ready: response?.status === EAppUpdateStatus.ready,
+              prompted: !!isShowForceUpdatePreviewPage,
+              shell,
+              rollback: !!release?.isRollback,
+              notify: response?.status === EAppUpdateStatus.notify,
+            })
+          ],
+        onReadChannel: async () =>
+          PolicyEvent[
+            Machine.rules.ChannelResult({
+              store: !!response?.storeUrl || !!platformEnv.isDesktopStore,
+              force: strategy === EUpdateStrategy.force,
+            })
+          ],
+        onReadMode: async () =>
+          PolicyEvent[Machine.rules.OfferMode({ mode: wireMode(strategy) })],
+        onReadPreference: async () => {
+          try {
+            const consentEnabled = await Machine.flow(
+              'ReadPreference',
               {
-                update: needUpdate,
-                ready: response.status === EAppUpdateStatus.ready,
-                prompted: isShowForceUpdatePreviewPage,
+                shell,
+                desktop: !!platformEnv.isDesktop,
+                auto: isAutoUpdateStrategy(strategy),
               },
               {
-                Ignore: () => undefined,
-                CheckRollback: () =>
-                  Machine.flow(
-                    'RollbackDownload',
-                    {
-                      rollback: !!isRollback,
-                      notify: response.status === EAppUpdateStatus.notify,
-                    },
-                    {
-                      true: start,
-                      false: () => undefined,
-                    },
-                  ),
-                Evaluate: async () => {
-                  const shell = updateFileType === EUpdateFileType.appShell;
-                  const strategy =
-                    response.updateStrategy ?? EUpdateStrategy.manual;
-                  const autoEnabled = await Machine.flow(
-                    'ReadPreference',
-                    {
-                      shell,
-                      desktop: !!platformEnv.isDesktop,
-                      auto: isAutoUpdateStrategy(strategy),
-                    },
-                    {
-                      true: () =>
-                        backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate(),
-                      false: () => true,
-                    },
-                  );
-                  if (cancelled) return;
-                  const effect = Machine.rules.Release(
-                    releaseFacts({
-                      decision: shell ? 'appShellUpdate' : 'jsBundleUpgrade',
-                      strategy,
-                      store:
-                        !!response.storeUrl || !!platformEnv.isDesktopStore,
-                      autoEnabled,
-                    }),
-                  );
-                  Machine.flow(
-                    'ReleaseView',
-                    {
-                      host: !!(platformEnv.isNative || platformEnv.isDesktop),
-                      effect,
-                    },
-                    {
-                      Start: start,
-                      Force: () =>
-                        toUpdatePreviewPage(true, {
-                          ...response,
-                          isForceUpdate: true,
-                        }),
-                      Prompt: () =>
-                        scheduleUpdateUi(
-                          () => showUpdateDialog(false, response),
-                          200,
-                        ),
-                      Ignore: () => undefined,
-                    },
-                  );
-                },
+                true: () =>
+                  backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate(),
+                false: () => true,
               },
             );
-          },
+            return PolicyEvent[
+              Machine.rules.PreferenceResult({ enabled: consentEnabled })
+            ];
+          } catch {
+            return PolicyEvent.Rejected;
+          }
+        },
+        onShowStore: prompt,
+        onShowOffer: prompt,
+        onShowForced: force,
+        onShowForcedStore: force,
+        onRequestTransfer: async () => {
+          if (!cancelled && response)
+            void downloadPackage(updateIntent(response));
+          return null;
+        },
+      })
+        .catch((error) =>
+          defaultLogger.app.appUpdate.log(
+            getUpdateError(error, 'download').code,
+          ),
         )
         .finally(releaseStartup);
     };
@@ -662,39 +693,46 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               }
             }, 250);
           });
-        const finalize = () =>
-          Machine.flow(
-            'CompletionAction',
-            {
-              mode: wireMode(info.updateStrategy),
-              rollback: !!info.isRollbackTarget,
-              desktopPackage: Machine.rules.DesktopNotice({
-                desktop: !!platformEnv.isDesktop,
-                shell: fileType === EUpdateFileType.appShell,
-                forced: info.updateStrategy === EUpdateStrategy.force,
-                store: !!info.storeUrl,
-              }),
-              alreadySeen: isWhatsNewShown(),
+        const finalize = (
+          command: PolicyEvent.Startup | PolicyEvent.Unlocked,
+        ) =>
+          runFromSnapshot(PolicyState.AwaitUnlock, command, {
+            onFinalize: async () =>
+              PolicyEvent[
+                Machine.rules.FinalResult({
+                  mode: wireMode(info.updateStrategy),
+                  rollback: !!info.isRollbackTarget,
+                  desktopPackage: Machine.rules.DesktopNotice({
+                    desktop: !!platformEnv.isDesktop,
+                    shell: fileType === EUpdateFileType.appShell,
+                    forced: info.updateStrategy === EUpdateStrategy.force,
+                    store: !!info.storeUrl,
+                  }),
+                  alreadySeen: isWhatsNewShown(),
+                })
+              ],
+            onCommitCompletion: async () => {
+              await commit(() => undefined);
+              return null;
             },
-            {
-              None: () => commit(() => undefined),
-              NotifyDesktop: async () => {
-                await service.refreshCurrentFeaturedChangelog();
-                await commit(() => {
-                  if (!info.latestVersion) return;
-                  desktopUpdateBanner = { version: info.latestVersion };
-                  appEventBus.emit(EAppEventBusNames.AppUpdateCompleted, {
-                    version: info.latestVersion,
-                  });
+            onNotifyDesktop: async () => {
+              await service.refreshCurrentFeaturedChangelog();
+              await commit(() => {
+                if (!info.latestVersion) return;
+                desktopUpdateBanner = { version: info.latestVersion };
+                appEventBus.emit(EAppEventBusNames.AppUpdateCompleted, {
+                  version: info.latestVersion,
                 });
-              },
-              ShowChangelog: async () => {
-                if (fileType === EUpdateFileType.appShell)
-                  await service.refreshCurrentFeaturedChangelog();
-                await commit(await prepareReleaseInfo());
-              },
+              });
+              return null;
             },
-          );
+            onShowChangelog: async () => {
+              if (fileType === EUpdateFileType.appShell)
+                await service.refreshCurrentFeaturedChangelog();
+              await commit(await prepareReleaseInfo());
+              return null;
+            },
+          });
         try {
           const defer = await shouldDeferPostUpdateUi();
           const locked =
@@ -705,15 +743,11 @@ export function useAppUpdateForegroundEffects(enabled = true) {
             { defer, locked },
             {
               Defer: () => undefined,
-              Finalize: finalize,
+              Finalize: () => finalize(PolicyEvent.Startup),
               Locked: async () => {
                 await whenAppUnlocked(completion.signal);
                 if (cancelled) return;
-                await withCurrentRelease(() =>
-                  Machine.act(Machine.route('Unlocked', 'AwaitUnlock'), {
-                    Finalize: finalize,
-                  }),
-                );
+                await withCurrentRelease(() => finalize(PolicyEvent.Unlocked));
               },
             },
           );
@@ -777,7 +811,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                   {
                     Ignore: () => {},
                     Prompt: () => {
-                      showUpdateDialog();
+                      showUpdateDialog(false, info);
                     },
                     InstallBundle: () => {
                       void runWithInstallPackageLock(async () => {
@@ -965,11 +999,20 @@ export function useAppUpdateForegroundEffects(enabled = true) {
             Start: start,
             Ignore: () => undefined,
             CheckPreference: async () => {
-              const enabledByUser =
-                await backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate();
+              const declined = (error: unknown) => {
+                defaultLogger.app.appUpdate.log(
+                  getUpdateError(error, 'download').code,
+                );
+                return false;
+              };
+              const enabledByUser = await backgroundApiProxy.serviceSetting
+                .getEnableAutoDownloadAppUpdate()
+                .catch(declined);
               const allowed =
                 enabledByUser &&
-                (await backgroundApiProxy.serviceAppUpdate.canDownloadCurrentTarget());
+                (await backgroundApiProxy.serviceAppUpdate
+                  .canDownloadCurrentTarget()
+                  .catch(declined));
               await Machine.flow(
                 'AutoConsent',
                 { enabled: enabledByUser, allowed },
@@ -978,7 +1021,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
             },
           },
         );
-      })();
+      })().catch((error) =>
+        defaultLogger.app.appUpdate.log(getUpdateError(error, 'download').code),
+      );
     };
     appEventBus.on(EAppEventBusNames.StartAutoDownloadUpdate, handler);
     return () => {

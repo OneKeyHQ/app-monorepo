@@ -161,26 +161,8 @@ function DownloadVerify({
 
   const percent = useDownloadProgress(getAppUpdateProgressScope(data));
 
-  // Self-heal stale failure UI: native progress events imply the download
-  // is actually running. If the atom still says downloadPackageFailed
-  // (race in the AppState 'active' resume path or a previous JS
-  // rejection that outlived the native transfer), nudge bg to flip
-  // status back. percent is integer-bucketed so this fires ~once per
-  // 1% change — the bg method is cheap and a no-op outside the failed
-  // status.
-  useEffect(() => {
-    Machine.flow(
-      'Heartbeat',
-      { status: data.status, progress: percent > 0 },
-      {
-        true: () => {
-          void backgroundApiProxy.serviceAppUpdate.onDownloadProgressHeartbeat();
-        },
-        false: () => undefined,
-      },
-    );
-  }, [percent, data.status]);
-
+  // Neither bridge identifies the attempt that produced a progress sample.
+  // Only a claimed transfer can change a failed download back to running.
   const renderDownloadError = useCallback(
     () => (
       <HyperlinkText
