@@ -15,7 +15,7 @@ import {
 
 const ACCOUNT_1 = '0xAaAa000000000000000000000000000000000001';
 const ACCOUNT_2 = '0xBbBb000000000000000000000000000000000002';
-const TEN_MINUTES = 10 * 60 * 1000;
+const MINUTE = 60 * 1000;
 
 const watch = (address?: string | null) =>
   renderHook(() => usePerpsDepositInFlight(address)).result;
@@ -65,10 +65,10 @@ describe('usePerpsDepositInFlight', () => {
     expect(watch(ACCOUNT_2).current).toBe(false);
   });
 
-  it('gives up after ten minutes on a request that never ends', () => {
+  it('gives up after twenty minutes on a request that never ends', () => {
     const end = prepare(ACCOUNT_1);
     const own = watch(ACCOUNT_1);
-    act(() => jest.advanceTimersByTime(TEN_MINUTES - 1));
+    act(() => jest.advanceTimersByTime(20 * MINUTE - 1));
     expect(own.current).toBe(true);
     act(() => jest.advanceTimersByTime(1));
     expect(own.current).toBe(false);
@@ -83,7 +83,7 @@ describe('usePerpsDepositInFlight', () => {
 
   it('is not kept by a clock that is set back', () => {
     const end = prepare(ACCOUNT_1);
-    jest.setSystemTime(Date.now() - 60 * TEN_MINUTES);
+    jest.setSystemTime(Date.now() - 600 * MINUTE);
     expect(watch(ACCOUNT_1).current).toBe(false);
     end();
   });

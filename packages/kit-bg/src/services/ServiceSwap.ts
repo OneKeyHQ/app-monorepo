@@ -18,7 +18,10 @@ import {
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { XMR_DECIMALS } from '@onekeyhq/shared/src/config/xmr';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
-import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
+import {
+  PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS,
+  PERPS_NETWORK_ID,
+} from '@onekeyhq/shared/src/consts/perp';
 import {
   IMPL_BCH,
   IMPL_BTC,
@@ -8293,6 +8296,15 @@ export default class ServiceSwap extends ServiceBase {
     }
   }
 
+  // The step and the kind of the error only, nothing about the deposit.
+  private logPerpDepositError(step: 'note' | 'order', error: unknown) {
+    defaultLogger.app.error.log(
+      `[perp-deposit] step=${step} outcome=failed error=${
+        error instanceof Error ? error.name : typeof error
+      }`,
+    );
+  }
+
   // Runs the sending of a Perps deposit. Its form can be closed before it ends,
   // so what keeps a second deposit from being started meanwhile, and what is
   // left of this one afterwards, is kept here.
@@ -8306,24 +8318,42 @@ export default class ServiceSwap extends ServiceBase {
     pageSignal?: AbortSignal;
     submit: () => Promise<T>;
   }): Promise<T> {
-    // Shown to the user only: a write that fails must not stop a deposit, nor
-    // report a sent one as failed.
+    // A write that fails must not stop a deposit, nor report a sent one as
+    // failed.
     const updateSending = (
       update: (prev: IPerpsDepositSending[]) => IPerpsDepositSending[],
-    ) => perpsDepositSendingAtom.set(update).catch((e) => console.error(e));
+    ) =>
+      perpsDepositSendingAtom
+        .set(update)
+        .catch((e) => this.logPerpDepositError('note', e));
     const ports = this.backgroundApi.bridgeExtBg?.ports ?? {};
     const windowPortIds = Object.keys(ports).filter(
       (portId) => ports[portId].name === EXT_UI_TO_BG_PORT_NAME,
     );
     const id = generateUUID();
-    await updateSending((prev) => [
-      ...prev,
-      {
-        id,
-        receiverAddress: deposit.receiverAddress.toLowerCase(),
-        startedAt: Date.now(),
-      },
-    ]);
+    const receiverAddress = deposit.receiverAddress.toLowerCase();
+    // The forms of the account are locked meanwhile, but not a confirm page that
+    // is already open in another extension window.
+    let isOtherInFlight = false;
+    await updateSending((prev) => {
+      isOtherInFlight = prev.some(
+        (item) =>
+          item.receiverAddress === receiverAddress &&
+          Math.abs(Date.now() - item.startedAt) <
+            PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS,
+      );
+      return isOtherInFlight
+        ? prev
+        : [...prev, { id, receiverAddress, startedAt: Date.now() }];
+    });
+    if (isOtherInFlight) {
+      throw new OneKeyLocalError({
+        message: appLocale.intl.formatMessage({
+          id: ETranslations.perp_unifold_deposit_processing__title,
+        }),
+        autoToast: true,
+      });
+    }
     try {
       const result = await submit();
       // A closed extension window takes its confirm page with it unnoticed.
@@ -8392,7 +8422,7 @@ export default class ServiceSwap extends ServiceBase {
       }));
       void this.perpDepositOrderFetchLoop(order);
     } catch (e) {
-      console.error(e);
+      this.logPerpDepositError('order', e);
     }
   }
 

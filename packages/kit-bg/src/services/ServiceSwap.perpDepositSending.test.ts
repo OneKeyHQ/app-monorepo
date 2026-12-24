@@ -1,3 +1,6 @@
+import { ENGINE_RPC_OPTS } from '@walletconnect/sign-client';
+
+import { PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS } from '@onekeyhq/shared/src/consts/perp';
 import {
   DeviceNotSame,
   OneKeyLocalError,
@@ -5,6 +8,7 @@ import {
   UserCancelFromOutside,
 } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EXT_UI_TO_BG_PORT_NAME } from '@onekeyhq/shared/types';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
@@ -193,6 +197,74 @@ describe('ServiceSwap.withPerpDeposit', () => {
     ]);
   });
 
+  it('refuses a second deposit of the account before it is signed, also from a confirm page that was already open', async () => {
+    const { service } = makeService();
+    const first = await startSending(service);
+    const second = {
+      deposit: { ...deposit, receiverAddress: ACCOUNT_1.toLowerCase() },
+      pageSignal: new AbortController().signal,
+    };
+    const submit = jest.fn();
+
+    await expect(
+      service.withPerpDeposit({ ...second, submit }),
+    ).rejects.toMatchObject({
+      message: ETranslations.perp_unifold_deposit_processing__title,
+      autoToast: true,
+    });
+    expect(submit).not.toHaveBeenCalled();
+    expect(await sendingAddresses()).toEqual([ACCOUNT_1.toLowerCase()]);
+    expect(await orders()).toEqual([]);
+
+    // The page is still open, and works once the first one is sent.
+    first.resolve({ txid: '0x1' });
+    await first.result;
+    const again = await startSending(service, second);
+    again.resolve({ txid: '0x2' });
+    await expect(again.result).resolves.toEqual({ txid: '0x2' });
+    expect(await sendingAddresses()).toEqual([]);
+  });
+
+  it('sends one of two deposits that are confirmed at the same moment', async () => {
+    const { service } = makeService();
+    const sending = createDeferred<{ txid: string }>();
+    const submits = [1, 2].map(() => jest.fn(() => sending.promise));
+    const [first, second] = submits.map((submit) =>
+      service.withPerpDeposit({ deposit, submit }),
+    );
+    await expect(second).rejects.toBeInstanceOf(OneKeyLocalError);
+    sending.resolve({ txid: '0x1' });
+    await expect(first).resolves.toEqual({ txid: '0x1' });
+    expect(submits.map((submit) => submit.mock.calls.length)).toEqual([1, 0]);
+  });
+
+  it('refuses no longer than the limit because of a request that nobody answers', async () => {
+    const { service } = makeService();
+    const start = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(start);
+    const unanswered = await startSending(service);
+
+    clock.mockReturnValue(start + PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS - 1);
+    await expect(
+      service.withPerpDeposit({ deposit, submit: jest.fn() }),
+    ).rejects.toBeInstanceOf(OneKeyLocalError);
+
+    clock.mockReturnValue(start + PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS);
+    const next = await startSending(service);
+    unanswered.reject(new UserCancelFromOutside());
+    await expect(unanswered.result).rejects.toThrow();
+    expect(await sendingAddresses()).toEqual([ACCOUNT_1.toLowerCase()]);
+    next.resolve({ txid: '0x2' });
+    await expect(next.result).resolves.toEqual({ txid: '0x2' });
+    expect(await sendingAddresses()).toEqual([]);
+  });
+
+  it('keeps the limit above the time after which WalletConnect ends a request', () => {
+    expect(PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS).toBeGreaterThan(
+      ENGINE_RPC_OPTS.wc_sessionRequest.req.ttl * 1000,
+    );
+  });
+
   it('says that a deposit without a confirm page was sent', async () => {
     const { service, showToast } = makeService();
     const sending = await startSending(service);
@@ -271,7 +343,10 @@ describe('ServiceSwap.withPerpDeposit', () => {
   });
 
   it('sends a deposit whose note and order cannot be written, and says so', async () => {
-    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const log = jest.spyOn(defaultLogger.app.error, 'log').mockReturnValue({
+      errorMessage: '',
+      stacktrace: '',
+    });
     jest
       .spyOn(perpsDepositSendingAtom, 'set')
       .mockRejectedValue(new OneKeyLocalError('write failed'));
@@ -283,5 +358,11 @@ describe('ServiceSwap.withPerpDeposit', () => {
     sending.resolve({ txid: '0x1' });
     await expect(sending.result).resolves.toEqual({ txid: '0x1' });
     expect(showToast).toHaveBeenCalledTimes(1);
+    // Writing the note, writing the order, ending the note.
+    expect(log.mock.calls).toEqual(
+      ['note', 'order', 'note'].map((step) => [
+        `[perp-deposit] step=${step} outcome=failed error=OneKeyLocalError`,
+      ]),
+    );
   });
 });

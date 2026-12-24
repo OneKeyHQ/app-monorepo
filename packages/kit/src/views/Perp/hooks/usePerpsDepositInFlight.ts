@@ -1,12 +1,9 @@
 import { useEffect, useReducer } from 'react';
 
 import { usePerpsDepositSendingAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS } from '@onekeyhq/shared/src/consts/perp';
 
 import { createInPageStore } from '../../../components/InPageTwoColumn/createInPageStore';
-
-// A request that never settles must not lock the form for good.
-const IN_FLIGHT_LIMIT_MS = timerUtils.getTimeDurationMs({ minute: 10 });
 
 type IPreparingDeposit = { receiverAddress: string; startedAt: number };
 
@@ -44,12 +41,13 @@ export function usePerpsDepositInFlight(receiverAddress?: string | null) {
       .map((deposit) => deposit.startedAt),
   );
   // In both directions: the clock of the device can be set back meanwhile.
-  const isInFlight = Math.abs(Date.now() - startedAt) < IN_FLIGHT_LIMIT_MS;
+  const isInFlight =
+    Math.abs(Date.now() - startedAt) < PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS;
   useEffect(() => {
     if (!isInFlight) return undefined;
     const timer = setTimeout(
       renderAgain,
-      IN_FLIGHT_LIMIT_MS - Math.abs(Date.now() - startedAt),
+      PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS - Math.abs(Date.now() - startedAt),
     );
     return () => clearTimeout(timer);
   }, [isInFlight, startedAt, renderCount]);
