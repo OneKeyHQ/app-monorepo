@@ -2220,7 +2220,10 @@ class ServiceHardware extends ServiceBase {
               messageType.includes('@onekey/hd-ble-transport') ||
               isFirmwareUpdateLog)
           ) {
-            defaultLogger.hardware.sdkLog.log(messages.event, message);
+            defaultLogger.hardware.sdkLog.log(
+              messages.event,
+              serviceHardwareUtils.buildSdkLogMessage(messages.payload),
+            );
           }
 
           if (messageType.includes('@onekey/hd-ble-transport')) {
