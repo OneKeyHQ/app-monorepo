@@ -108,6 +108,7 @@ export const PQ_DEMO_PRESET_DEPLOYMENTS: Record<
     rpcUrl: 'https://ethereum-sepolia-rpc.publicnode.com',
     verifierAddress: '0x148E83a2bEcB93e9ef288e7336b990593a9B722a',
     tokenAddress: '0x03861b4891577B184fd1595ABa05f5Ba92fd6FFb',
+    externalDeployerUrl: 'https://pro2-pq-relayer.onekey-pro2-pq.workers.dev',
   },
 };
 

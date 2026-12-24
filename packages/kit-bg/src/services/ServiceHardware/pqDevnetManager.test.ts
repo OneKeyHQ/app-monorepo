@@ -1222,7 +1222,7 @@ describe('pqDevnetManager', () => {
     ).toThrow('Invalid QA preset tokenAddress');
   });
 
-  test('resolves built-in Sepolia verifier and MockUSDC presets without manual step 2 deployment', async () => {
+  test('resolves built-in Sepolia verifier, MockUSDC, and hosted relayer presets without manual step 2 deployment', async () => {
     const { resolvePQDemoConfig } = await import('./pqDevnetManager');
     const resolved = resolvePQDemoConfig(undefined, { chainId: 11_155_111 });
     expect(resolved.chainId).toBe(11_155_111);
@@ -1235,7 +1235,15 @@ describe('pqDevnetManager', () => {
     );
     expect(resolved.accountOverride).toBe('');
     expect(resolved.deployerPrivateKey).toBe('');
-    expect(resolved.externalDeployerUrl).toBe('');
+    expect(resolved.externalDeployerUrl).toBe(
+      'https://pro2-pq-relayer.onekey-pro2-pq.workers.dev',
+    );
+
+    const localOverride = resolvePQDemoConfig(
+      { deployerPrivateKey: `0x${'12'.repeat(32)}` },
+      { chainId: 11_155_111 },
+    );
+    expect(localOverride.externalDeployerUrl).toBe('');
   });
 
   test('recognizes Mock USD Coin name with space and mints to zero-balance LeanAccount without throwing', async () => {

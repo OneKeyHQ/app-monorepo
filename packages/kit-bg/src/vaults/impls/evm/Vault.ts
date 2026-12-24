@@ -25,6 +25,7 @@ import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { getPersistedPqDemoSettings } from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqDemoSettingsStore';
 import { resolveEffectiveRpcUrl } from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqDevnetManager';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { getPqDemoPresetDeployment } from '@onekeyhq/shared/src/config/pqDemo';
 import { getBulkSendContractAddress } from '@onekeyhq/shared/src/consts/bulkSendContractAddress';
 import { SEND_TX_SERVER_ERROR_CODES } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
@@ -2139,11 +2140,13 @@ export default class Vault extends VaultBase {
             (configuredRelayer &&
               recipientAddr === configuredRelayer.toLowerCase())),
         );
+        const presetDep = getPqDemoPresetDeployment(chainIdNum);
         const hasConfiguredLivePq = Boolean(
           chainDep?.accountAddress ||
           chainDep?.tokenAddress ||
           pqDemoSettings.deployerPrivateKey ||
-          pqDemoSettings.externalDeployerUrl,
+          pqDemoSettings.externalDeployerUrl ||
+          presetDep?.externalDeployerUrl,
         );
         const isOptInNativeEth = Boolean(
           pqDemoSettings.routeNativeEthSends &&

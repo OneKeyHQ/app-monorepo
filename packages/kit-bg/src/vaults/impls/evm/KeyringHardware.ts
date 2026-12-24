@@ -22,7 +22,10 @@ import type {
   IUnsignedMessageEth,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
-import { PQ_DEMO_CHAIN_ID } from '@onekeyhq/shared/src/config/pqDemo';
+import {
+  PQ_DEMO_CHAIN_ID,
+  getPqDemoPresetDeployment,
+} from '@onekeyhq/shared/src/config/pqDemo';
 import { NotImplemented, OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   convertDeviceError,
@@ -124,11 +127,13 @@ export class KeyringHardware extends KeyringHardwareBase {
           (configuredRelayer &&
             nativeRecipient === configuredRelayer.toLowerCase()))),
     );
+    const presetDeployment = getPqDemoPresetDeployment(numericChainId);
     const hasConfiguredLivePqTarget = Boolean(
       chainDeployment?.accountAddress ||
       chainDeployment?.tokenAddress ||
       pqDemoSettings?.deployerPrivateKey ||
-      pqDemoSettings?.externalDeployerUrl,
+      pqDemoSettings?.externalDeployerUrl ||
+      presetDeployment?.externalDeployerUrl,
     );
     const protocolMode = pqDemoSettings?.protocolMode ?? 'pq_digest';
     const isEmptyDevnetTx = numericChainId === PQ_DEMO_CHAIN_ID && isEmptyData;

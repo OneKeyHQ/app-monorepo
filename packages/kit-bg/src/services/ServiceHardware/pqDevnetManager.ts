@@ -267,6 +267,16 @@ export function resolvePQDemoConfig(
         (useLegacyTopLevel ? (settings?.accountAddress ?? '').trim() : '') ||
         (presetDep?.accountAddress ?? '').trim();
 
+  const explicitExternalDeployerUrl = (
+    (chainDep?.externalDeployerUrl ?? '').trim() ||
+    (settings?.externalDeployerUrl ?? '').trim()
+  ).replace(/\/+$/, '');
+  const externalDeployerUrl =
+    explicitExternalDeployerUrl ||
+    (rawKey
+      ? ''
+      : (presetDep?.externalDeployerUrl ?? '').trim().replace(/\/+$/, ''));
+
   return {
     chainId,
     protocolMode: (settings?.protocolMode ??
@@ -276,9 +286,7 @@ export function resolvePQDemoConfig(
     verifierOverride,
     tokenOverride,
     accountOverride,
-    externalDeployerUrl:
-      (settings?.externalDeployerUrl ?? '').trim().replace(/\/+$/, '') ||
-      (presetDep?.externalDeployerUrl ?? '').trim().replace(/\/+$/, ''),
+    externalDeployerUrl,
   };
 }
 
