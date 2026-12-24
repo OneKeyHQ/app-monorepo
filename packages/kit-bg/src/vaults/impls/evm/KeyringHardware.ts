@@ -109,11 +109,20 @@ export class KeyringHardware extends KeyringHardwareBase {
       (numericChainId === PQ_DEMO_CHAIN_ID
         ? pqDemoSettings?.accountAddress
         : '');
+    const configuredRelayer = chainDeployment?.relayerAddress || '';
+    const isEmptyData = !pqEncodedTx?.data || pqEncodedTx.data === '0x';
+    const nativeRecipient =
+      isEmptyData && pqEncodedTx?.to ? pqEncodedTx.to.toLowerCase() : '';
     const isFundingConfiguredAccount = Boolean(
-      decodedTransfer &&
-      configuredAccount &&
-      decodedTransfer.recipient.toLowerCase() ===
-        configuredAccount.toLowerCase(),
+      (decodedTransfer &&
+        configuredAccount &&
+        decodedTransfer.recipient.toLowerCase() ===
+          configuredAccount.toLowerCase()) ||
+      (nativeRecipient &&
+        ((configuredAccount &&
+          nativeRecipient === configuredAccount.toLowerCase()) ||
+          (configuredRelayer &&
+            nativeRecipient === configuredRelayer.toLowerCase()))),
     );
     const hasConfiguredLivePqTarget = Boolean(
       chainDeployment?.accountAddress ||
@@ -121,15 +130,22 @@ export class KeyringHardware extends KeyringHardwareBase {
       pqDemoSettings?.deployerPrivateKey ||
       pqDemoSettings?.externalDeployerUrl,
     );
-    const isEmptyDevnetTx =
-      numericChainId === PQ_DEMO_CHAIN_ID &&
-      (!pqEncodedTx?.data || pqEncodedTx.data === '0x');
+    const protocolMode = pqDemoSettings?.protocolMode ?? 'pq_digest';
+    const isEmptyDevnetTx = numericChainId === PQ_DEMO_CHAIN_ID && isEmptyData;
+    const isOptInNativeEthTx = Boolean(
+      pqDemoSettings?.routeNativeEthSends &&
+      protocolMode === 'pq_digest' &&
+      isEmptyData &&
+      pqEncodedTx?.to &&
+      hasConfiguredLivePqTarget,
+    );
     const shouldRouteToPQ = Boolean(
       pqDemoSettings?.enabled &&
       isPQDemoChainId(chainId) &&
       isPQDemoEligiblePath(path) &&
       !isFundingConfiguredAccount &&
       (isEmptyDevnetTx ||
+        isOptInNativeEthTx ||
         (decodedTransfer &&
           (numericChainId === PQ_DEMO_CHAIN_ID || hasConfiguredLivePqTarget))),
     );
@@ -147,6 +163,7 @@ export class KeyringHardware extends KeyringHardwareBase {
       const customRpc = await this.backgroundApi?.serviceCustomRpc
         ?.getCustomRpcForNetwork?.(this.networkId)
         .catch(() => undefined);
+      const isNativeTransfer = Boolean(isOptInNativeEthTx && !decodedTransfer);
       return executeEvmPQDualSignTransaction({
         sdk,
         connectId,
@@ -157,8 +174,13 @@ export class KeyringHardware extends KeyringHardwareBase {
         customRpcUrl:
           customRpc?.enabled && customRpc.rpc ? customRpc.rpc : undefined,
         tokenAddress: decodedTransfer ? pqEncodedTx.to : undefined,
-        recipientAddress: decodedTransfer?.recipient,
-        amount: decodedTransfer?.amount,
+        isNativeTransfer,
+        recipientAddress:
+          decodedTransfer?.recipient ??
+          (isNativeTransfer ? pqEncodedTx.to : undefined),
+        amount:
+          decodedTransfer?.amount ??
+          (isNativeTransfer ? pqEncodedTx.value || '0' : undefined),
         encodedTx: pqEncodedTx,
         settings: pqDemoSettings,
         deviceCommonParams,

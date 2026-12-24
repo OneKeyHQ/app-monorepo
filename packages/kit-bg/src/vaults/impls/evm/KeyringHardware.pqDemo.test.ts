@@ -212,6 +212,66 @@ describe('EVM PQ Demo routing in KeyringHardware and Vault', () => {
       password: '',
     });
     expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(2);
+
+    // Opt-in native ETH routing routes non-funding native ETH transfers when enabled in pq_digest mode,
+    // while keeping direct native transfers to configured LeanAccount / Relayer normal.
+    const relayerAddr = '0x5555555555555555555555555555555555555555';
+    jest.mocked(pqDemoSettingsPersistAtom.get).mockResolvedValue({
+      enabled: true,
+      protocolMode: 'pq_digest',
+      routeNativeEthSends: true,
+      deploymentsByChainId: {
+        '11155111': {
+          accountAddress: leanAccAddr,
+          relayerAddress: relayerAddr,
+        },
+      },
+    } as never);
+    await makeKeyring({
+      path: "m/44'/60'/0'/0/0",
+      chainId: '11155111',
+    }).signTransaction({
+      unsignedTx: {
+        encodedTx: {
+          from: '0x1111111111111111111111111111111111111111',
+          to: thirdPartyRecipient,
+          value: '0x38d7ea4c68000',
+          data: '0x',
+        },
+      } as never,
+      deviceParams: pro2DeviceParams as never,
+      signOnly: false,
+      password: '',
+    });
+    expect(executeEvmPQDualSignTransaction).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        chainId: 11_155_111,
+        isNativeTransfer: true,
+        recipientAddress: thirdPartyRecipient,
+        amount: '0x38d7ea4c68000',
+      }),
+    );
+
+    await makeKeyring({
+      path: "m/44'/60'/0'/0/0",
+      chainId: '11155111',
+    }).signTransaction({
+      unsignedTx: {
+        encodedTx: {
+          from: '0x1111111111111111111111111111111111111111',
+          to: relayerAddr,
+          value: '0x38d7ea4c68000',
+          data: '0x',
+          nonce: '0x0',
+          gasLimit: '0x5208',
+          gasPrice: '0x3b9aca00',
+        },
+      } as never,
+      deviceParams: pro2DeviceParams as never,
+      signOnly: false,
+      password: '',
+    });
+    expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(3);
   });
 
   test('Vault.estimateFee upgrades Sepolia legacy ERC-20 quotes to EIP-1559 with PQ_DEMO_GAS_LIMIT', async () => {

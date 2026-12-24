@@ -20,8 +20,11 @@ export const PQ_DEMO_MAX_PRIORITY_FEE_PER_GAS = 100_000_000;
 export const PQ_DEMO_EIP712_NAME = 'OneKeyPro2Lean160';
 export const PQ_DEMO_EIP712_VERSION = '1';
 
+export type IPQDemoProtocolMode = 'pq_digest' | 'legacy_transfer';
+
 // Listed firmware networks configured with SLIP-44 coin type 1 (e.g. Sepolia 11155111).
-// Pro 2 df848884 PQ transfer validates path strictly via chain keychain schema.
+// Pro 2 df848884 PQ transfer (20130/20131) validates path strictly via chain keychain schema.
+// Generic PQ Digest (20140/20141, firmware 3c0f2a7+) uses standard EVM derivation paths.
 export const PQ_DEMO_SLIP44_ONE_TESTNET_CHAIN_IDS = new Set<number>([
   3, 4, 5, 6, 9, 12, 13, 16, 18, 31, 62, 63, 67, 97, 162, 256, 420, 595, 821,
   1001, 1007, 1140, 1287, 19_515, 43_113, 44_787, 49_797, 62_320, 73_799,
@@ -31,8 +34,12 @@ export const PQ_DEMO_SLIP44_ONE_TESTNET_CHAIN_IDS = new Set<number>([
 export function resolvePQHardwarePath(
   chainId?: number | string | null,
   accountPath?: string,
+  protocolMode: IPQDemoProtocolMode = 'pq_digest',
 ): string {
   const normalized = (accountPath?.trim() || PQ_DEMO_PATH).replace(/h/gi, "'");
+  if (protocolMode !== 'legacy_transfer') {
+    return normalized;
+  }
   if (chainId === null || chainId === undefined) {
     return normalized;
   }
@@ -76,6 +83,8 @@ export type IPQDemoChainDeployment = {
 
 export type IPQDemoSettingsAtom = {
   enabled: boolean;
+  protocolMode: IPQDemoProtocolMode;
+  routeNativeEthSends: boolean;
   rpcUrl: string;
   deployerPrivateKey: string;
   verifierAddress: string;
@@ -87,6 +96,8 @@ export type IPQDemoSettingsAtom = {
 
 export const PQ_DEMO_SETTINGS_DEFAULT: IPQDemoSettingsAtom = {
   enabled: false,
+  protocolMode: 'pq_digest',
+  routeNativeEthSends: false,
   rpcUrl: '',
   deployerPrivateKey: '',
   verifierAddress: '',

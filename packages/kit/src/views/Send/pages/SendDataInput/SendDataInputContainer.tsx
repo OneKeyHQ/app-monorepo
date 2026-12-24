@@ -1905,9 +1905,15 @@ function SendDataInputContainer() {
         <YStack gap="$2">
           <Notice
             type="info"
-            title={`Pro 2 PQ Dual-Sign Demo (${
-              network?.name || currentAccount.networkId
-            }): ERC-20 transfers from Owner run CreateSession (20130) → Relayer setSessionPublicKey → Dual-Sign (20131). ETH & LeanAccount deposits sign normally.`}
+            title={
+              (pqDemoSettings?.protocolMode ?? 'pq_digest') === 'pq_digest'
+                ? `Pro 2 PQ Digest Demo (${
+                    network?.name || currentAccount.networkId
+                  }): PQ transfers run pqGetPublicKey (20140) → Relayer setSessionPublicKey → pqSignDigest (20141) → evmSignTransaction. Deposits to Relayer/LeanAccount sign normally.`
+                : `Pro 2 PQ Dual-Sign Demo (${
+                    network?.name || currentAccount.networkId
+                  }): ERC-20 transfers from Owner run CreateSession (20130) → Relayer setSessionPublicKey → Dual-Sign (20131). ETH & LeanAccount deposits sign normally.`
+            }
           />
           <XStack gap="$2" flexWrap="wrap">
             <Button

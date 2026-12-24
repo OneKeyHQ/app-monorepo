@@ -26,6 +26,7 @@ import {
   usePqDemoSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/hardware';
 import {
+  type IPQDemoProtocolMode,
   PQ_DEMO_AMOUNT,
   PQ_DEMO_CHAIN_ID,
   PQ_DEMO_DEFAULT_DEPLOYER_PRIVATE_KEY,
@@ -69,9 +70,16 @@ function PQDemoSettingsContent() {
     return PQ_DEMO_CHAIN_ID;
   }, [activeAccount.network?.chainId, isActiveEvm]);
   const activeChainKey = String(activeChainId);
+  const protocolMode: IPQDemoProtocolMode =
+    settings.protocolMode ?? 'pq_digest';
   const effectiveHardwarePath = useMemo(
-    () => resolvePQHardwarePath(activeChainId, activeAccount.account?.path),
-    [activeChainId, activeAccount.account?.path],
+    () =>
+      resolvePQHardwarePath(
+        activeChainId,
+        activeAccount.account?.path,
+        protocolMode,
+      ),
+    [activeChainId, activeAccount.account?.path, protocolMode],
   );
   const defaultRpcPlaceholder = useMemo(
     () => getDefaultPQRpcUrl(activeChainId) || PQ_DEMO_DEFAULT_RPC_URL,
@@ -84,6 +92,9 @@ function PQDemoSettingsContent() {
   const [tokenAddress, setTokenAddress] = useState('');
   const [accountAddress, setAccountAddress] = useState('');
   const [externalDeployerUrl, setExternalDeployerUrl] = useState('');
+  const [transferAssetType, setTransferAssetType] = useState<
+    'erc20' | 'native'
+  >('erc20');
   const [transferRecipient, setTransferRecipient] = useState('');
   const [transferAmount, setTransferAmount] = useState(String(PQ_DEMO_AMOUNT));
   const [lastTxHash, setLastTxHash] = useState('');
@@ -229,6 +240,55 @@ function PQDemoSettingsContent() {
     }
   }, []);
 
+  const handleToggleRouteNativeEth = useCallback(async (enabled: boolean) => {
+    setIsBusy(true);
+    try {
+      await backgroundApiProxy.serviceHardware.updatePqDemoSettings({
+        routeNativeEthSends: enabled,
+      });
+      Toast.success({
+        title: enabled
+          ? 'Home Wallet native ETH sends will route through LeanAccount PQ'
+          : 'Home Wallet native ETH sends will sign normally (recommended for funding)',
+      });
+    } catch (error) {
+      Toast.error({
+        title: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setIsBusy(false);
+    }
+  }, []);
+
+  const handleSelectProtocolMode = useCallback(
+    async (mode: IPQDemoProtocolMode) => {
+      setIsBusy(true);
+      try {
+        await backgroundApiProxy.serviceHardware.updatePqDemoSettings({
+          protocolMode: mode,
+        });
+        if (mode === 'legacy_transfer' && transferAssetType === 'native') {
+          setTransferAssetType('erc20');
+          setTransferAmount(String(PQ_DEMO_AMOUNT));
+        }
+        await refreshChainStatus();
+        Toast.success({
+          title:
+            mode === 'pq_digest'
+              ? 'Switched to Generic PQ Digest (20140/20141)'
+              : 'Switched to Legacy PQ Transfer (20130/20131)',
+        });
+      } catch (error) {
+        Toast.error({
+          title: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [refreshChainStatus, transferAssetType],
+  );
+
   const handleSaveConfig = useCallback(async () => {
     setIsBusy(true);
     try {
@@ -337,7 +397,11 @@ function PQDemoSettingsContent() {
           networkId: activeNetworkId || PQ_DEMO_NETWORK_ID,
           ownerAddress: activeEvmAddress,
           accountPath: activeAccount.account.path,
-          tokenAddress: tokenAddress.trim() || undefined,
+          assetType: transferAssetType,
+          tokenAddress:
+            transferAssetType === 'erc20'
+              ? tokenAddress.trim() || undefined
+              : undefined,
           recipientAddress: recipient,
           amount,
           rpcUrl: rpcUrl.trim() || undefined,
@@ -345,7 +409,9 @@ function PQDemoSettingsContent() {
       setLastTxHash(res.txid);
       await refreshChainStatus();
       Toast.success({
-        title: `PQ dual-signed transfer broadcast: ${res.txid.slice(0, 12)}...`,
+        title: `PQ ${
+          transferAssetType === 'native' ? 'Native ETH' : 'ERC-20'
+        } transfer broadcast: ${res.txid.slice(0, 12)}...`,
       });
     } catch (error) {
       Toast.error({
@@ -359,6 +425,7 @@ function PQDemoSettingsContent() {
     activeAccount.wallet?.id,
     activeAccount.account?.id,
     activeAccount.account?.path,
+    transferAssetType,
     transferRecipient,
     transferAmount,
     buildChainSettingsPatch,
@@ -407,12 +474,11 @@ function PQDemoSettingsContent() {
             borderColor="$borderSubdued"
           >
             <SizableText size="$bodySm" color="$textSubdued">
-              Works on Ethereum Mainnet, Sepolia, Base Sepolia, Arbitrum
-              Sepolia, and local Devnet 31337 with zero backend changes.
-              Firmware clears the ephemeral PQ session on any non-PQ USB command
-              between 20130 and 20131, so a small client-side Relayer EOA
-              submits setSessionPublicKey (~96k gas) onchain while your Pro 2
-              signs LeanAccount.execute() (ECDSA + leanSPHINCS).
+              Works on Ethereum Mainnet, Sepolia, Base, Arbitrum, and local
+              Devnet 31337 with zero backend changes. In Generic PQ Digest mode
+              (20140/20141, firmware 3c0f2a7+), Pro 2 signs any EIP-712
+              LeanAccount digest (Native ETH or ERC-20) via pqGetPublicKey →
+              Relayer setSessionPublicKey → pqSignDigest → evmSignTransaction.
             </SizableText>
           </YStack>
 
@@ -429,6 +495,60 @@ function PQDemoSettingsContent() {
               testID="pq-demo-enable-switch"
             />
           </ListItem>
+
+          <YStack
+            bg="$bgSubdued"
+            borderRadius="$3"
+            p="$3"
+            gap="$2"
+            borderWidth="$px"
+            borderColor="$borderSubdued"
+          >
+            <SizableText size="$bodyMdMedium">
+              Firmware Protocol Mode
+            </SizableText>
+            <XStack gap="$2" flexWrap="wrap">
+              <Button
+                testID="pq-demo-mode-digest-btn"
+                size="small"
+                variant={protocolMode === 'pq_digest' ? 'primary' : 'secondary'}
+                disabled={isBusy}
+                onPress={() => {
+                  void handleSelectProtocolMode('pq_digest');
+                }}
+              >
+                Generic PQ Digest (20140/20141)
+              </Button>
+              <Button
+                testID="pq-demo-mode-legacy-btn"
+                size="small"
+                variant={
+                  protocolMode === 'legacy_transfer' ? 'primary' : 'secondary'
+                }
+                disabled={isBusy}
+                onPress={() => {
+                  void handleSelectProtocolMode('legacy_transfer');
+                }}
+              >
+                Legacy Transfer (20130/20131)
+              </Button>
+            </XStack>
+            {protocolMode === 'pq_digest' ? (
+              <ListItem
+                title="Route Wallet Native ETH Sends via LeanAccount PQ"
+                subtitle="Off by default so funding Relayer & LeanAccount uses normal EOA signing; Direct PQ Transfer below always supports Native ETH"
+              >
+                <Switch
+                  value={Boolean(settings.routeNativeEthSends)}
+                  disabled={isBusy}
+                  onChange={(checked) => {
+                    void handleToggleRouteNativeEth(checked);
+                  }}
+                  testID="pq-demo-route-native-eth-switch"
+                />
+              </ListItem>
+            ) : null}
+          </YStack>
 
           <YStack
             bg="$bgSubdued"
@@ -462,7 +582,10 @@ function PQDemoSettingsContent() {
             </SizableText>
             <SizableText size="$bodySm">
               {`Firmware BIP-32 Path: ${effectiveHardwarePath}${
-                activeChainId === 11_155_111 ? " (Sepolia SLIP-44 coin 1')" : ''
+                protocolMode === 'legacy_transfer' &&
+                activeChainId === 11_155_111
+                  ? " (Sepolia SLIP-44 coin 1')"
+                  : ''
               }`}
             </SizableText>
             <SizableText size="$bodySm">
@@ -619,6 +742,15 @@ function PQDemoSettingsContent() {
                     : ''
                 }`}
               </SizableText>
+              {chainStatus?.accountEthBalanceWei !== undefined ||
+              prepStatus?.accountEthBalanceWei !== undefined ? (
+                <SizableText size="$bodySm">
+                  {`LeanAccount ETH Balance: ${formatWeiToEth(
+                    prepStatus?.accountEthBalanceWei ??
+                      chainStatus?.accountEthBalanceWei,
+                  )}`}
+                </SizableText>
+              ) : null}
               {chainStatus?.accountTokenBalance !== undefined ||
               prepStatus?.accountTokenBalance !== undefined ? (
                 <SizableText size="$bodySm">
@@ -663,8 +795,42 @@ function PQDemoSettingsContent() {
             borderColor="$borderSubdued"
           >
             <SizableText size="$bodyMdMedium">
-              Direct PQ ERC-20 Transfer (Uses LeanAccount Balance)
+              Direct PQ Transfer (Uses LeanAccount Balance)
             </SizableText>
+            <XStack gap="$2" flexWrap="wrap">
+              <Button
+                testID="pq-demo-asset-erc20-btn"
+                size="small"
+                variant={
+                  transferAssetType === 'erc20' ? 'primary' : 'secondary'
+                }
+                disabled={isBusy}
+                onPress={() => {
+                  setTransferAssetType('erc20');
+                  if (transferAmount === '1000000000000000') {
+                    setTransferAmount(String(PQ_DEMO_AMOUNT));
+                  }
+                }}
+              >
+                ERC-20 Token
+              </Button>
+              <Button
+                testID="pq-demo-asset-native-btn"
+                size="small"
+                variant={
+                  transferAssetType === 'native' ? 'primary' : 'secondary'
+                }
+                disabled={isBusy || protocolMode === 'legacy_transfer'}
+                onPress={() => {
+                  setTransferAssetType('native');
+                  if (transferAmount === String(PQ_DEMO_AMOUNT)) {
+                    setTransferAmount('1000000000000000');
+                  }
+                }}
+              >
+                Native ETH (20140/20141)
+              </Button>
+            </XStack>
             <YStack gap="$1">
               <SizableText size="$bodySm">Recipient Address</SizableText>
               <XStack gap="$2" alignItems="center">
@@ -689,13 +855,19 @@ function PQDemoSettingsContent() {
             </YStack>
             <YStack gap="$1">
               <SizableText size="$bodySm">
-                Amount (raw token units, e.g. 1000000 = 1 USDC / mUSDC)
+                {transferAssetType === 'native'
+                  ? 'Amount (wei, e.g. 1000000000000000 = 0.001 ETH)'
+                  : 'Amount (raw token units, e.g. 1000000 = 1 USDC / mUSDC)'}
               </SizableText>
               <Input
                 testID="pq-demo-transfer-amount-input"
                 value={transferAmount}
                 onChangeText={setTransferAmount}
-                placeholder={String(PQ_DEMO_AMOUNT)}
+                placeholder={
+                  transferAssetType === 'native'
+                    ? '1000000000000000'
+                    : String(PQ_DEMO_AMOUNT)
+                }
               />
             </YStack>
             <Button
@@ -706,7 +878,9 @@ function PQDemoSettingsContent() {
                 void handleDirectPQTransfer();
               }}
             >
-              Sign &amp; Broadcast PQ ERC-20 Transfer
+              {transferAssetType === 'native'
+                ? 'Sign & Broadcast PQ Native ETH Transfer'
+                : 'Sign & Broadcast PQ ERC-20 Transfer'}
             </Button>
             {lastTxHash ? (
               <YStack gap="$1">

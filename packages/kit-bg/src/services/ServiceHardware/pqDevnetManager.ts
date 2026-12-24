@@ -1,8 +1,13 @@
 /* oxlint-disable @cspell/spellchecker */
 import axios from 'axios';
 
+import {
+  buildHardwareEvmTransaction,
+  buildSignedTxFromSignatureEvm,
+} from '@onekeyhq/core/src/chains/evm/sdkEvm';
 import { ethers } from '@onekeyhq/core/src/chains/evm/sdkEvm/ethers';
 import {
+  type IPQDemoProtocolMode,
   PQ_DEMO_ACCOUNT_NONCE,
   PQ_DEMO_ALGORITHM,
   PQ_DEMO_AMOUNT,
@@ -19,6 +24,7 @@ import {
   assertPQFixedHexBytes,
   buildPQUnsignedEip1559Tx,
   computePQAccountExecuteData,
+  computePQInnerDigest,
   computePQTokenTransferData,
   finalizePQSignedEip1559Tx,
   predictCreateAddress,
@@ -76,6 +82,8 @@ export type IPQDevnetPreparedPlan = {
   chainId: number;
   rpcUrl: string;
   path: string;
+  protocolMode: IPQDemoProtocolMode;
+  transferKind: 'erc20' | 'native';
   owner: string;
   verifier: string;
   token: string;
@@ -102,6 +110,7 @@ export type IPQDevnetPreparedEnvStatus = {
   accountNonce?: number;
   ownerAddress?: string;
   ownerEthBalanceWei?: string;
+  accountEthBalanceWei?: string;
   accountTokenBalance?: string;
   ownerTokenBalance?: string;
 };
@@ -123,6 +132,7 @@ export type IPQChainStatusSummary = {
   accountVerifier?: string;
   accountRelayer?: string;
   accountNonce?: number;
+  accountEthBalanceWei?: string;
   accountTokenBalance?: string;
   ownerTokenBalance?: string;
   rpcError?: string;
@@ -233,6 +243,8 @@ export function resolvePQDemoConfig(
 
   return {
     chainId,
+    protocolMode: (settings?.protocolMode ??
+      'pq_digest') as IPQDemoProtocolMode,
     rpcUrl,
     deployerPrivateKey,
     verifierOverride: (
@@ -274,10 +286,13 @@ export function assertPQDistinctNonZeroAddresses(
   owner: string,
   account: string,
   token: string,
+  options?: { allowZeroToken?: boolean },
 ): { owner: string; account: string; token: string } {
   const normOwner = assertPQAddress(owner, 'owner');
   const normAccount = assertPQAddress(account, 'account');
-  const normToken = assertPQAddress(token, 'token');
+  const normToken = assertPQAddress(token, 'token', {
+    nonZero: !options?.allowZeroToken,
+  });
   if (
     normOwner === normAccount ||
     normOwner === normToken ||
@@ -461,7 +476,11 @@ export async function getPQChainStatusSummary({
     customRpcUrl,
     tokenAddress,
   });
-  const hardwarePath = resolvePQHardwarePath(config.chainId, accountPath);
+  const hardwarePath = resolvePQHardwarePath(
+    config.chainId,
+    accountPath,
+    config.protocolMode,
+  );
   const normOwner = ownerAddress
     ? assertPQAddress(ownerAddress, 'ownerAddress')
     : undefined;
@@ -511,8 +530,12 @@ export async function getPQChainStatusSummary({
     }
 
     if (config.accountOverride) {
-      const accountCode = await provider.getCode(config.accountOverride);
+      const [accountCode, accEth] = await Promise.all([
+        provider.getCode(config.accountOverride),
+        provider.getBalance(config.accountOverride),
+      ]);
       summary.accountDeployed = Boolean(accountCode && accountCode !== '0x');
+      summary.accountEthBalanceWei = accEth?.toString();
       if (summary.accountDeployed) {
         const leanAccount = new ethers.Contract(
           config.accountOverride,
@@ -594,7 +617,11 @@ export async function prepareDevnetEnvironment({
 
   const provider = await assertPQEvmProvider(config.rpcUrl, config.chainId);
   const deployer = new ethers.Wallet(config.deployerPrivateKey, provider);
-  const hardwarePath = resolvePQHardwarePath(config.chainId, accountPath);
+  const hardwarePath = resolvePQHardwarePath(
+    config.chainId,
+    accountPath,
+    config.protocolMode,
+  );
   const deployerBalance = await deployer.getBalance();
   if (deployerBalance.isZero()) {
     throw new OneKeyLocalError(
@@ -729,6 +756,23 @@ export async function prepareDevnetEnvironment({
         await tx.wait(1);
       }
     }
+
+    if (config.chainId === PQ_DEMO_CHAIN_ID) {
+      const accEthBal = await provider.getBalance(account);
+      const seedEthWei = ethers.utils.parseEther('0.05');
+      if (accEthBal.lt(seedEthWei)) {
+        const ethTx = await deployer.sendTransaction({
+          to: account,
+          value: seedEthWei.sub(accEthBal),
+        });
+        await ethTx.wait(1);
+      }
+    }
+  }
+
+  let accountEthBalanceWei: string | undefined;
+  if (account) {
+    accountEthBalanceWei = (await provider.getBalance(account)).toString();
   }
 
   let accountTokenBalance: string | undefined;
@@ -762,6 +806,7 @@ export async function prepareDevnetEnvironment({
     accountNonce,
     ownerAddress: normalizedOwner,
     ownerEthBalanceWei: ownerBalanceWei,
+    accountEthBalanceWei,
     accountTokenBalance,
     ownerTokenBalance,
   };
@@ -775,6 +820,7 @@ export async function preparePQDeploymentPlan({
   customRpcUrl,
   accountPath,
   tokenAddress,
+  transferKind = 'erc20',
   requiredMaxTxFee,
   requiredAmount = PQ_DEMO_AMOUNT,
 }: {
@@ -785,6 +831,7 @@ export async function preparePQDeploymentPlan({
   customRpcUrl?: string;
   accountPath?: string;
   tokenAddress?: string;
+  transferKind?: 'erc20' | 'native';
   requiredMaxTxFee?: ethers.BigNumber;
   requiredAmount?: ethers.BigNumberish;
 }): Promise<IPQDevnetPreparedPlan> {
@@ -794,16 +841,25 @@ export async function preparePQDeploymentPlan({
     customRpcUrl,
     tokenAddress,
   });
+  if (transferKind === 'native' && config.protocolMode !== 'pq_digest') {
+    throw new OneKeyLocalError(
+      'Native ETH PQ transfers require Protocol Mode: Generic PQ Digest (20140/20141)',
+    );
+  }
   const normOwner = assertPQAddress(owner, 'owner');
   const provider = await assertPQEvmProvider(config.rpcUrl, config.chainId);
-  const path = resolvePQHardwarePath(config.chainId, accountPath);
+  const path = resolvePQHardwarePath(
+    config.chainId,
+    accountPath,
+    config.protocolMode,
+  );
 
   if (config.externalDeployerUrl) {
     let account = config.accountOverride;
     let token = config.tokenOverride;
     let verifier = config.verifierOverride;
 
-    if (!account || !token) {
+    if (!account || (transferKind === 'erc20' && !token)) {
       const resp = await axios.post<{
         account?: string;
         token?: string;
@@ -819,7 +875,13 @@ export async function preparePQDeploymentPlan({
       verifier = verifier || resp.data?.verifier || '';
     }
 
-    const checked = assertPQDistinctNonZeroAddresses(normOwner, account, token);
+    const effectiveToken = token || ethers.constants.AddressZero;
+    const checked = assertPQDistinctNonZeroAddresses(
+      normOwner,
+      account,
+      effectiveToken,
+      { allowZeroToken: transferKind === 'native' },
+    );
     let accountNonce = PQ_DEMO_ACCOUNT_NONCE;
     let isPersistentAccount = false;
     const code = await provider.getCode(checked.account).catch(() => '0x');
@@ -837,6 +899,8 @@ export async function preparePQDeploymentPlan({
       chainId: config.chainId,
       rpcUrl: config.rpcUrl,
       path,
+      protocolMode: config.protocolMode,
+      transferKind,
       owner: checked.owner,
       verifier: verifier ? assertPQAddress(verifier, 'verifier') : '',
       token: checked.token,
@@ -890,8 +954,13 @@ export async function preparePQDeploymentPlan({
   let nextNonce = expectedBaseNonce;
 
   let token: string;
-  let shouldDeployToken = true;
-  if (config.tokenOverride) {
+  let shouldDeployToken = transferKind === 'erc20';
+  if (transferKind === 'native') {
+    token = config.tokenOverride
+      ? assertPQAddress(config.tokenOverride, 'tokenAddress')
+      : ethers.constants.AddressZero;
+    shouldDeployToken = false;
+  } else if (config.tokenOverride) {
     token = assertPQAddress(config.tokenOverride, 'tokenAddress');
     const tokenCode = await provider.getCode(token);
     if (!tokenCode || tokenCode === '0x') {
@@ -947,7 +1016,14 @@ export async function preparePQDeploymentPlan({
     isPersistentAccount = true;
     accountNonce = onchainNonce.toNumber();
 
-    if (!shouldDeployToken) {
+    if (transferKind === 'native' && config.chainId !== PQ_DEMO_CHAIN_ID) {
+      const accEthBalance = await provider.getBalance(account);
+      if (accEthBalance.lt(requiredAmount)) {
+        throw new OneKeyLocalError(
+          `LeanAccount ${account} holds ${ethers.utils.formatEther(accEthBalance)} ETH, below transfer amount ${ethers.utils.formatEther(requiredAmount)} ETH. Deposit native ETH to ${account} first.`,
+        );
+      }
+    } else if (transferKind === 'erc20' && !shouldDeployToken) {
       const erc20 = new ethers.Contract(
         token,
         PQ_DEMO_MOCK_USDC_ABI,
@@ -967,11 +1043,15 @@ export async function preparePQDeploymentPlan({
     account = predictCreateAddress(deployer.address, nextNonce);
   }
 
-  const checked = assertPQDistinctNonZeroAddresses(normOwner, account, token);
+  const checked = assertPQDistinctNonZeroAddresses(normOwner, account, token, {
+    allowZeroToken: transferKind === 'native',
+  });
   return {
     chainId: config.chainId,
     rpcUrl: config.rpcUrl,
     path,
+    protocolMode: config.protocolMode,
+    transferKind,
     owner: checked.owner,
     verifier,
     token: checked.token,
@@ -994,6 +1074,7 @@ export async function verifyOnChainPQDeployment({
   token,
   expectedPublicKey,
   expectedAccountNonce = PQ_DEMO_ACCOUNT_NONCE,
+  transferKind = 'erc20',
   requiredAmount = PQ_DEMO_AMOUNT,
   requiredMaxTxFee,
 }: {
@@ -1004,6 +1085,7 @@ export async function verifyOnChainPQDeployment({
   token: string;
   expectedPublicKey: string;
   expectedAccountNonce?: number;
+  transferKind?: 'erc20' | 'native';
   requiredAmount?: ethers.BigNumberish;
   requiredMaxTxFee?: ethers.BigNumber;
 }): Promise<number> {
@@ -1016,9 +1098,11 @@ export async function verifyOnChainPQDeployment({
   if (!accountCode || accountCode === '0x') {
     throw new OneKeyLocalError(`LeanAccount ${account} has no deployed code`);
   }
-  const tokenCode = await provider.getCode(token);
-  if (!tokenCode || tokenCode === '0x') {
-    throw new OneKeyLocalError(`ERC-20 token ${token} has no deployed code`);
+  if (transferKind === 'erc20') {
+    const tokenCode = await provider.getCode(token);
+    if (!tokenCode || tokenCode === '0x') {
+      throw new OneKeyLocalError(`ERC-20 token ${token} has no deployed code`);
+    }
   }
 
   const leanAccount = new ethers.Contract(
@@ -1061,17 +1145,26 @@ export async function verifyOnChainPQDeployment({
     );
   }
 
-  const erc20 = new ethers.Contract(
-    token,
-    PQ_DEMO_MOCK_USDC_ABI,
-    provider,
-  ) as IPQMockUsdcContract;
-  const tokenBalance = await erc20.balanceOf(account);
   const reqAmountBn = ethers.BigNumber.from(requiredAmount);
-  if (tokenBalance.lt(reqAmountBn)) {
-    throw new OneKeyLocalError(
-      `LeanAccount ${account} token balance ${tokenBalance.toString()} is below ${reqAmountBn.toString()}`,
-    );
+  if (transferKind === 'native') {
+    const ethBalance = await provider.getBalance(account);
+    if (ethBalance.lt(reqAmountBn)) {
+      throw new OneKeyLocalError(
+        `LeanAccount ${account} ETH balance ${ethers.utils.formatEther(ethBalance)} is below ${ethers.utils.formatEther(reqAmountBn)} ETH`,
+      );
+    }
+  } else {
+    const erc20 = new ethers.Contract(
+      token,
+      PQ_DEMO_MOCK_USDC_ABI,
+      provider,
+    ) as IPQMockUsdcContract;
+    const tokenBalance = await erc20.balanceOf(account);
+    if (tokenBalance.lt(reqAmountBn)) {
+      throw new OneKeyLocalError(
+        `LeanAccount ${account} token balance ${tokenBalance.toString()} is below ${reqAmountBn.toString()}`,
+      );
+    }
   }
 
   const minOwnerWei =
@@ -1127,6 +1220,7 @@ export async function deployAndVerifyPQContracts({
       chainId: plan.chainId,
       rpcUrl: plan.rpcUrl,
       accountNonce: plan.accountNonce,
+      transferKind: plan.transferKind,
       mode: plan.isPersistentAccount ? 'setSessionKey' : 'deploy',
     });
     const eoaNonce = await verifyOnChainPQDeployment({
@@ -1137,6 +1231,7 @@ export async function deployAndVerifyPQContracts({
       token: plan.token,
       expectedPublicKey: normPk,
       expectedAccountNonce: plan.accountNonce,
+      transferKind: plan.transferKind,
       requiredAmount,
       requiredMaxTxFee,
     });
@@ -1207,30 +1302,50 @@ export async function deployAndVerifyPQContracts({
     nextNonce += 1;
   }
 
-  const erc20 = new ethers.Contract(
-    plan.token,
-    PQ_DEMO_MOCK_USDC_ABI,
-    deployer,
-  ) as IPQMockUsdcContract;
   const reqAmountBn = ethers.BigNumber.from(requiredAmount);
-  const currentBalance = await erc20.balanceOf(plan.account);
-  if (currentBalance.lt(reqAmountBn)) {
-    const canMint =
-      plan.shouldDeployToken ||
-      (await isMockUsdcContract(provider, plan.token));
-    if (!canMint) {
-      throw new OneKeyLocalError(
-        `LeanAccount ${plan.account} token balance ${currentBalance.toString()} is below ${reqAmountBn.toString()}`,
-      );
+  if (plan.transferKind === 'native') {
+    const currentEth = await provider.getBalance(plan.account);
+    if (currentEth.lt(reqAmountBn)) {
+      if (plan.chainId !== PQ_DEMO_CHAIN_ID) {
+        throw new OneKeyLocalError(
+          `LeanAccount ${plan.account} ETH balance ${ethers.utils.formatEther(currentEth)} is below ${ethers.utils.formatEther(reqAmountBn)} ETH. Deposit ETH first.`,
+        );
+      }
+      const fundAmount = reqAmountBn.sub(currentEth);
+      const fundTx = await deployer.sendTransaction({
+        to: plan.account,
+        value: fundAmount,
+        nonce: nextNonce,
+        gasLimit: 21_000,
+      });
+      await fundTx.wait(1);
+      nextNonce += 1;
     }
-    const mintTarget = reqAmountBn.gt(DEFAULT_MINT_MUSDC_AMOUNT)
-      ? reqAmountBn
-      : ethers.BigNumber.from(DEFAULT_MINT_MUSDC_AMOUNT);
-    const mintTx = await erc20.mint(plan.account, mintTarget, {
-      nonce: nextNonce,
-      gasLimit: 200_000,
-    });
-    await mintTx.wait(1);
+  } else {
+    const erc20 = new ethers.Contract(
+      plan.token,
+      PQ_DEMO_MOCK_USDC_ABI,
+      deployer,
+    ) as IPQMockUsdcContract;
+    const currentBalance = await erc20.balanceOf(plan.account);
+    if (currentBalance.lt(reqAmountBn)) {
+      const canMint =
+        plan.shouldDeployToken ||
+        (await isMockUsdcContract(provider, plan.token));
+      if (!canMint) {
+        throw new OneKeyLocalError(
+          `LeanAccount ${plan.account} token balance ${currentBalance.toString()} is below ${reqAmountBn.toString()}`,
+        );
+      }
+      const mintTarget = reqAmountBn.gt(DEFAULT_MINT_MUSDC_AMOUNT)
+        ? reqAmountBn
+        : ethers.BigNumber.from(DEFAULT_MINT_MUSDC_AMOUNT);
+      const mintTx = await erc20.mint(plan.account, mintTarget, {
+        nonce: nextNonce,
+        gasLimit: 200_000,
+      });
+      await mintTx.wait(1);
+    }
   }
 
   const eoaNonce = await verifyOnChainPQDeployment({
@@ -1241,6 +1356,7 @@ export async function deployAndVerifyPQContracts({
     token: plan.token,
     expectedPublicKey: normPk,
     expectedAccountNonce: plan.accountNonce,
+    transferKind: plan.transferKind,
     requiredAmount,
     requiredMaxTxFee,
   });
@@ -1355,6 +1471,7 @@ export async function executeEvmPQDualSignTransaction({
   rpcUrl,
   customRpcUrl,
   tokenAddress,
+  isNativeTransfer = false,
   recipientAddress,
   amount = PQ_DEMO_AMOUNT,
   encodedTx,
@@ -1370,6 +1487,7 @@ export async function executeEvmPQDualSignTransaction({
   rpcUrl?: string;
   customRpcUrl?: string;
   tokenAddress?: string;
+  isNativeTransfer?: boolean;
   recipientAddress?: string;
   amount?: ethers.BigNumberish;
   encodedTx: IEncodedTxEvm;
@@ -1382,7 +1500,9 @@ export async function executeEvmPQDualSignTransaction({
     ? assertPQAddress(recipientAddress, 'recipient', { nonZero: false })
     : expectedOwner;
   const effectiveAmount = ethers.BigNumber.from(amount);
-  const hardwarePath = resolvePQHardwarePath(effectiveChainId, accountPath);
+  const transferKind: 'erc20' | 'native' = isNativeTransfer
+    ? 'native'
+    : 'erc20';
 
   const resolvedConfig = resolvePQDemoConfig(settings, {
     chainId: effectiveChainId,
@@ -1390,6 +1510,11 @@ export async function executeEvmPQDualSignTransaction({
     customRpcUrl,
     tokenAddress,
   });
+  const hardwarePath = resolvePQHardwarePath(
+    effectiveChainId,
+    accountPath,
+    resolvedConfig.protocolMode,
+  );
 
   if (
     !resolvedConfig.deployerPrivateKey &&
@@ -1433,9 +1558,154 @@ export async function executeEvmPQDualSignTransaction({
     customRpcUrl,
     accountPath: hardwarePath,
     tokenAddress: tokenAddress || undefined,
+    transferKind,
     requiredMaxTxFee,
     requiredAmount: effectiveAmount,
   });
+
+  if (plan.protocolMode === 'pq_digest') {
+    const pubKeyRes = await convertDeviceResponse(async () =>
+      sdk.pqGetPublicKey(connectId, deviceId, {
+        ...deviceCommonParams,
+      }),
+    );
+
+    let sessionActive = true;
+    try {
+      if (pubKeyRes.algorithm !== PQ_DEMO_ALGORITHM) {
+        throw new OneKeyLocalError(
+          `Unexpected PQ algorithm: ${String(pubKeyRes.algorithm)}`,
+        );
+      }
+
+      const { eoaNonce } = await deployAndVerifyPQContracts({
+        plan,
+        settings,
+        sessionId: pubKeyRes.sessionId,
+        publicKey: pubKeyRes.publicKey,
+        requiredAmount: effectiveAmount,
+        requiredMaxTxFee,
+      });
+
+      const innerTo =
+        transferKind === 'native' ? effectiveRecipient : plan.token;
+      const innerValue =
+        transferKind === 'native' ? effectiveAmount : ethers.BigNumber.from(0);
+      const innerData =
+        transferKind === 'native'
+          ? '0x'
+          : computePQTokenTransferData({
+              recipient: effectiveRecipient,
+              amount: effectiveAmount,
+            });
+      const innerDigest = computePQInnerDigest({
+        account: plan.account,
+        to: innerTo,
+        value: innerValue,
+        data: innerData,
+        accountNonce: plan.accountNonce,
+        chainId: plan.chainId,
+      });
+
+      const pqSigned = await convertDeviceResponse(async () =>
+        sdk.pqSignDigest(connectId, deviceId, {
+          sessionId: pubKeyRes.sessionId,
+          digest: innerDigest,
+          ...deviceCommonParams,
+        }),
+      );
+      sessionActive = false;
+
+      if (pqSigned.algorithm !== PQ_DEMO_ALGORITHM) {
+        throw new OneKeyLocalError(
+          `Unexpected PQ algorithm: ${String(pqSigned.algorithm)}`,
+        );
+      }
+      const reqSid = assertPQFixedHexBytes(
+        pubKeyRes.sessionId,
+        16,
+        'pubKeyRes.sessionId',
+      );
+      const signedSid = assertPQFixedHexBytes(
+        pqSigned.sessionId,
+        16,
+        'pqSigned.sessionId',
+      );
+      if (reqSid !== signedSid) {
+        throw new OneKeyLocalError(
+          'PQSignDigest returned mismatched sessionId',
+        );
+      }
+
+      const executeData = computePQAccountExecuteData({
+        to: innerTo,
+        value: innerValue,
+        data: innerData,
+        pqSignature: pqSigned.signature,
+      });
+
+      await simulatePQExecuteCall({
+        rpcUrl: plan.rpcUrl,
+        chainId: plan.chainId,
+        owner: hardwareOwner,
+        account: plan.account,
+        executeData,
+      });
+
+      const outerEncodedTx = {
+        from: hardwareOwner,
+        to: plan.account,
+        value: '0x0',
+        data: executeData,
+        chainId: plan.chainId,
+        nonce: eoaNonce,
+        gasLimit: fees.gasLimit.toString(),
+        maxFeePerGas: fees.maxGasFee.toString(),
+        maxPriorityFeePerGas: fees.maxPriorityFee.toString(),
+      };
+      const { hwTransaction, unsignedTx } =
+        buildHardwareEvmTransaction(outerEncodedTx);
+      const ecSig = await convertDeviceResponse(async () =>
+        sdk.evmSignTransaction(connectId, deviceId, {
+          path: plan.path,
+          transaction: hwTransaction,
+          ...deviceCommonParams,
+        }),
+      );
+      const { rawTx, txid } = buildSignedTxFromSignatureEvm({
+        tx: unsignedTx,
+        signature: ecSig,
+      });
+      const parsedOuter = ethers.utils.parseTransaction(rawTx);
+      if (
+        !parsedOuter.from ||
+        parsedOuter.from.toLowerCase() !== hardwareOwner.toLowerCase()
+      ) {
+        throw new OneKeyLocalError(
+          'Hardware outer ECDSA signature did not recover expected owner address',
+        );
+      }
+
+      return {
+        rawTx,
+        txid,
+        encodedTx: {
+          ...encodedTx,
+          ...outerEncodedTx,
+          value: '0',
+        },
+      };
+    } catch (error) {
+      if (sessionActive) {
+        try {
+          sdk.cancel(connectId);
+        } catch {
+          // Ignore cleanup errors and propagate original failure without auto-retry.
+        }
+      }
+      throw error;
+    }
+  }
 
   const session = await convertDeviceResponse(async () =>
     sdk.evmPQCreateSession(connectId, deviceId, {
@@ -1551,7 +1821,7 @@ export async function executeEvmPQDualSignTransaction({
   }
 }
 
-export async function executeAndBroadcastPQERC20Transfer(params: {
+export async function executeAndBroadcastPQTransfer(params: {
   sdk: CoreApi;
   connectId: string;
   deviceId: string;
@@ -1560,6 +1830,7 @@ export async function executeAndBroadcastPQERC20Transfer(params: {
   chainId?: number | string;
   rpcUrl?: string;
   customRpcUrl?: string;
+  assetType?: 'erc20' | 'native';
   tokenAddress?: string;
   recipientAddress: string;
   amount: ethers.BigNumberish;
@@ -1584,10 +1855,11 @@ export async function executeAndBroadcastPQERC20Transfer(params: {
     ...params,
     chainId: effectiveChainId,
     rpcUrl: resolvedConfig.rpcUrl,
+    isNativeTransfer: params.assetType === 'native',
     encodedTx: {
       from: params.expectedOwnerAddress,
       to: '',
-      value: '0',
+      value: params.assetType === 'native' ? String(params.amount) : '0',
       data: '0x',
     },
   });
@@ -1604,4 +1876,23 @@ export async function executeAndBroadcastPQERC20Transfer(params: {
     chainId: effectiveChainId,
     rpcUrl: resolvedConfig.rpcUrl,
   };
+}
+
+export async function executeAndBroadcastPQERC20Transfer(params: {
+  sdk: CoreApi;
+  connectId: string;
+  deviceId: string;
+  expectedOwnerAddress: string;
+  accountPath?: string;
+  chainId?: number | string;
+  rpcUrl?: string;
+  customRpcUrl?: string;
+  assetType?: 'erc20' | 'native';
+  tokenAddress?: string;
+  recipientAddress: string;
+  amount: ethers.BigNumberish;
+  settings?: Partial<IPQDemoSettingsAtom>;
+  deviceCommonParams?: CommonParams;
+}) {
+  return executeAndBroadcastPQTransfer(params);
 }

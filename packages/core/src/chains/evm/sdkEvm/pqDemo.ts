@@ -1,5 +1,6 @@
 /* oxlint-disable @cspell/spellchecker */
 import {
+  type IPQDemoProtocolMode,
   PQ_DEMO_ACCOUNT_NONCE,
   PQ_DEMO_ALGORITHM,
   PQ_DEMO_AMOUNT,
@@ -28,6 +29,7 @@ import {
 } from './pqDemoArtifacts';
 
 export {
+  type IPQDemoProtocolMode,
   PQ_DEMO_ACCOUNT_NONCE,
   PQ_DEMO_ALGORITHM,
   PQ_DEMO_AMOUNT,
@@ -159,48 +161,74 @@ export function decodePQERC20TransferData(data?: string):
 }
 
 export function computePQAccountExecuteData({
+  to,
   token,
   value = 0,
+  data,
   transferData,
   pqSignature,
 }: {
-  token: string;
+  to?: string;
+  token?: string;
   value?: ethers.BigNumberish;
-  transferData: string;
+  data?: string;
+  transferData?: string;
   pqSignature: string;
 }): string {
-  const normalizedToken = assertPQAddress(token, 'token');
+  const target = to ?? token ?? '';
+  const normalizedTarget = assertPQAddress(target, to ? 'to' : 'token', {
+    nonZero: !to,
+  });
+  const callData = data ?? transferData ?? '0x';
   const normalizedSig = assertPQFixedHexBytes(
     pqSignature,
     PQ_DEMO_SIGNATURE_BYTES,
     'pqSignature',
   );
   return leanAccountInterface.encodeFunctionData('execute', [
-    normalizedToken,
+    normalizedTarget,
     ethers.BigNumber.from(value),
-    transferData,
+    callData,
     normalizedSig,
   ]);
 }
 
 export function computePQInnerDigest({
   account,
+  to,
   token,
   recipient,
+  value = 0,
+  data,
   amount = PQ_DEMO_AMOUNT,
   accountNonce = PQ_DEMO_ACCOUNT_NONCE,
   chainId = PQ_DEMO_CHAIN_ID,
 }: {
   account: string;
-  token: string;
-  recipient: string;
+  to?: string;
+  token?: string;
+  recipient?: string;
+  value?: ethers.BigNumberish;
+  data?: string;
   amount?: ethers.BigNumberish;
   accountNonce?: ethers.BigNumberish;
   chainId?: number;
 }): string {
   const normalizedAccount = assertPQAddress(account, 'account');
-  const normalizedToken = assertPQAddress(token, 'token');
-  const transferData = computePQTokenTransferData({ recipient, amount });
+  let targetAddress: string;
+  let callData: string;
+  if (to !== undefined) {
+    targetAddress = assertPQAddress(to, 'to', { nonZero: false });
+    callData = data ?? '0x';
+  } else {
+    targetAddress = assertPQAddress(token ?? '', 'token');
+    callData =
+      data ??
+      computePQTokenTransferData({
+        recipient: recipient ?? '',
+        amount,
+      });
+  }
 
   const domainSeparator = ethers.utils.keccak256(
     ethers.utils.defaultAbiCoder.encode(
@@ -220,9 +248,9 @@ export function computePQInnerDigest({
       ['bytes32', 'address', 'uint256', 'bytes32', 'uint256'],
       [
         EXECUTE_TYPEHASH,
-        normalizedToken,
-        0,
-        ethers.utils.keccak256(transferData),
+        targetAddress,
+        ethers.BigNumber.from(value),
+        ethers.utils.keccak256(callData),
         ethers.BigNumber.from(accountNonce),
       ],
     ),

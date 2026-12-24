@@ -135,12 +135,16 @@ describe('pqDemo EVM helpers', () => {
     expect(isPQDemoEligiblePath('m/44h/60h/0h/0/0')).toBe(true);
     expect(isPQDemoEligiblePath("m/44'/60'/0'/0/2")).toBe(true);
     expect(isPQDemoEligiblePath("m/44'/60'/0'/0/0/1")).toBe(false);
+    // Generic PQ digest mode (20140/20141, default) preserves standard EVM paths across all chains.
     expect(resolvePQHardwarePath(11_155_111, "m/44'/60'/0'/0/0")).toBe(
-      "m/44'/1'/0'/0/0",
+      "m/44'/60'/0'/0/0",
     );
-    expect(resolvePQHardwarePath(11_155_111, "m/44'/60'/0'/0/2")).toBe(
-      "m/44'/1'/0'/0/2",
-    );
+    expect(
+      resolvePQHardwarePath(11_155_111, "m/44'/60'/0'/0/0", 'legacy_transfer'),
+    ).toBe("m/44'/1'/0'/0/0");
+    expect(
+      resolvePQHardwarePath(11_155_111, "m/44'/60'/0'/0/2", 'legacy_transfer'),
+    ).toBe("m/44'/1'/0'/0/2");
     expect(resolvePQHardwarePath(84_532, "m/44'/60'/0'/0/0")).toBe(
       "m/44'/60'/0'/0/0",
     );
@@ -149,6 +153,78 @@ describe('pqDemo EVM helpers', () => {
     expect(isPQDemoChainId(11_155_111)).toBe(true);
     expect(isPQDemoChainId(1)).toBe(true);
     expect(isPQDemoChainId(0)).toBe(false);
+  });
+
+  test('matches Pro2-PQ-EVM-vectors.json EIP-712 digests and supports native ETH execute encoding', () => {
+    const vectorRecipient = '0x0505050505050505050505050505050505050505';
+    const vectorToken = '0x0202020202020202020202020202020202020202';
+    const vectorAccount = '0x0303030303030303030303030303030303030303';
+    const expectedDigests: Array<[number, string]> = [
+      [1, '0x98e6cd9ce9f1a28c8f37ef3c1d603ff7d495b002b2ec99cfb04a5488f2a57f47'],
+      [
+        8453,
+        '0xdebed5f4c2b1b2eec95749e41d6ea8959274a5edffc0784ec6e433af54d874d7',
+      ],
+      [
+        42_161,
+        '0x0895b43c0c4eaab425473e43d4fb086d2758ffa34d19054cb02398f2460cbfdb',
+      ],
+      [
+        11_155_111,
+        '0x2965d4823ea5fbcc67fad1dd8fdacc96386cf9ec82c3c3bd84bc465c6585bbb0',
+      ],
+      [
+        84_532,
+        '0x4b70f949d23a0153bf3e0eb196a91f877528831242d1e123f7c52b85d5d818a7',
+      ],
+      [
+        421_614,
+        '0x67ef51bc6f726576469cfa073d7469035a044d1294096589661f4bfe147ec9a7',
+      ],
+      [
+        31_337,
+        '0x6bca92f5769b5aec5589aa856d7b61ed3779df6fea5c501c99ed0d9d0f808489',
+      ],
+      [
+        137,
+        '0xf1e902a4c04c626da48a09e727dd6ce5f5cae631be8506b993c22b73c24ddc45',
+      ],
+      [
+        9_876_543_210,
+        '0xc6c123c345a5e9ada6ee95b1bdc828809f5ddbcc1ed7ef7829e1beb47f966921',
+      ],
+    ];
+    expectedDigests.forEach(([chainId, expectedDigest]) => {
+      expect(
+        computePQInnerDigest({
+          account: vectorAccount,
+          token: vectorToken,
+          recipient: vectorRecipient,
+          amount: 12_500_000,
+          accountNonce: 77,
+          chainId,
+        }),
+      ).toBe(expectedDigest);
+    });
+
+    const nativeValue = '1000000000000000';
+    const nativeDigest = computePQInnerDigest({
+      account: vectorAccount,
+      to: vectorRecipient,
+      value: nativeValue,
+      data: '0x',
+      accountNonce: 2,
+      chainId: 11_155_111,
+    });
+    expect(nativeDigest).toMatch(/^0x[0-9a-f]{64}$/);
+    const nativeExecute = computePQAccountExecuteData({
+      to: vectorRecipient,
+      value: nativeValue,
+      data: '0x',
+      pqSignature: PQ_SIG,
+    });
+    expect(nativeExecute).toMatch(/^0x/);
+    expect((nativeExecute.length - 2) / 2).toBe(6980);
   });
 
   test('decodePQERC20TransferData and multi-chain uint256 PQ signing helpers work together', () => {

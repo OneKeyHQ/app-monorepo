@@ -139,7 +139,7 @@ import {
 } from './pqDemoSettingsStore';
 import {
   type IPQChainStatusSummary,
-  executeAndBroadcastPQERC20Transfer,
+  executeAndBroadcastPQTransfer,
   generateRandomPQRelayerWallet,
   getPQChainStatusSummary,
   prepareDevnetEnvironment,
@@ -6007,6 +6007,7 @@ class ServiceHardware extends ServiceBase {
     networkId: string;
     ownerAddress: string;
     accountPath?: string;
+    assetType?: 'erc20' | 'native';
     tokenAddress?: string;
     recipientAddress: string;
     amount: string;
@@ -6032,7 +6033,7 @@ class ServiceHardware extends ServiceBase {
     const sdk = await this.getSDKInstance({
       connectId,
     });
-    return executeAndBroadcastPQERC20Transfer({
+    return executeAndBroadcastPQTransfer({
       sdk,
       connectId,
       deviceId: dbDevice.deviceId,
@@ -6041,6 +6042,7 @@ class ServiceHardware extends ServiceBase {
       chainId: ctx.chainId,
       rpcUrl: params.rpcUrl,
       customRpcUrl: ctx.customRpcUrl,
+      assetType: params.assetType,
       tokenAddress: params.tokenAddress,
       recipientAddress: params.recipientAddress,
       amount: params.amount,
