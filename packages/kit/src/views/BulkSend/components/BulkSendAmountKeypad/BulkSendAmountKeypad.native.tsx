@@ -21,7 +21,10 @@ import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import { YStack } from '@onekeyhq/components';
 import { ImperativeOverlayMountBody } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
-import { AmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad';
+import {
+  AMOUNT_KEYPAD_RAISED_EDGE,
+  AmountKeypad,
+} from '@onekeyhq/kit/src/components/AmountKeypad';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -132,7 +135,13 @@ function BulkSendAmountKeypadPanel({
           style={[styles.panel, panelStyle]}
         >
           <KeypadGestureRoot>
-            <YStack bg="$bgApp" px="$5" pt="$2" pb={WINDOW_BOTTOM_INSET}>
+            <YStack
+              bg="$bgApp"
+              {...AMOUNT_KEYPAD_RAISED_EDGE}
+              px="$5"
+              pt="$2"
+              pb={WINDOW_BOTTOM_INSET}
+            >
               <AmountKeypad
                 // Fresh keys for each focus session: a key turned away from the amount before can't linger in the keys'
                 // own amount that hasn't been shown back yet

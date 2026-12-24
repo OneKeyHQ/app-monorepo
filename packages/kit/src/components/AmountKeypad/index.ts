@@ -15,6 +15,7 @@ export type {
 } from './AmountKeypadKey.types';
 export { AmountKeypadCover } from './AmountKeypadCover';
 export {
+  AMOUNT_KEYPAD_RAISED_EDGE,
   AMOUNT_KEYPAD_SLOT_ROOM,
   AmountKeypadPanel,
   AmountKeypadShortcut,

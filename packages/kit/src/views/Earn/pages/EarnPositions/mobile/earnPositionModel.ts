@@ -880,7 +880,7 @@ function isPendingReward(asset: IEarnPositionRewardAsset): boolean {
   return asset.status === 'pending';
 }
 
-/** Priced and amounted: the rows the header figure can add up (product rule, see below). */
+/** Only list rewards with a price and a positive amount. */
 function isPricedAmount(asset: IEarnPositionRewardAsset): boolean {
   return (
     !isProtocolAssetValueUnavailable(asset) && new BigNumber(asset.amount).gt(0)
@@ -933,11 +933,9 @@ function buildEarnRewardGroups(
  * their own endpoint): every reward the user claims by hand, claimed in
  * place with the claim the server attached to it. Claimable principal is
  * part of the position on DeFi Assets and never shows up here, and a reward
- * the server marked pending sits on the Pending stage. Product rule: the
- * header Rewards figure equals what the lists add up to, so a reward the
- * server has not priced or amounted stays on the DeFi Assets card and out
- * of the lists. Lista's Check row is the one zero row listed: its button is
- * the way to the amount.
+ * the server marked pending sits on the Pending stage. Rewards without a
+ * price or amount stay on the DeFi Assets card. Lista's Check row is the
+ * only zero row listed because its button reveals the amount.
  */
 export function buildEarnClaimableRewardGroups(
   protocols: IEarnProtocolView[],
@@ -953,8 +951,8 @@ export function buildEarnClaimableRewardGroups(
  * Rewards tab, Pending stage (the protocol part): the rewards the server
  * marked pending — accruing until the next settlement (Morpho, Lista) or
  * settled together with the principal (Bitway) — one row each with the
- * explanation the detail page shows, nothing to press. Same pricing rule as
- * Claimable, so the header adds up to the lists.
+ * explanation the detail page shows, nothing to press. These rewards stay
+ * out of the header total.
  */
 export function buildEarnPendingRewardGroups(
   protocols: IEarnProtocolView[],
@@ -965,8 +963,11 @@ export function buildEarnPendingRewardGroups(
   );
 }
 
-function sumGroups(groups: IEarnPositionRewardGroup[]): number {
-  return groups
+/** Claimable protocol rewards from current, priced positions. */
+export function sumEarnClaimableRewards(
+  protocols: IEarnProtocolView[],
+): number {
+  return buildEarnClaimableRewardGroups(protocols)
     .flatMap((group) => group.rows)
     .filter(
       (row) =>
@@ -974,21 +975,6 @@ function sumGroups(groups: IEarnPositionRewardGroup[]): number {
     )
     .reduce((sum, row) => sum.plus(row.asset.value), new BigNumber(0))
     .toNumber();
-}
-
-/**
- * Header "Rewards", protocol part: what the Claimable stage lists from the
- * positions, so the figure never carries a reward the list does not show.
- */
-export function sumEarnClaimableRewards(
-  protocols: IEarnProtocolView[],
-): number {
-  return sumGroups(buildEarnClaimableRewardGroups(protocols));
-}
-
-/** Header "Rewards", the other protocol part: what the Pending stage lists from the positions. */
-export function sumEarnPendingRewards(protocols: IEarnProtocolView[]): number {
-  return sumGroups(buildEarnPendingRewardGroups(protocols));
 }
 
 /** Network filter: protocol rows are per network, so the match is exact. */
