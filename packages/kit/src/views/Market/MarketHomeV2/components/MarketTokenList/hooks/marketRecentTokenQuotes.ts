@@ -88,14 +88,17 @@ export function recordRecentMarketTokenQuote(
     address: string;
     price?: number;
   },
-  now = Date.now(),
+  updatedAt = Date.now(),
 ) {
+  const now = Date.now();
   if (
     !quote.networkId ||
     quote.address === undefined ||
     quote.price === undefined ||
     !Number.isFinite(quote.price) ||
-    quote.price <= 0
+    quote.price <= 0 ||
+    !Number.isFinite(updatedAt) ||
+    now - updatedAt > RECENT_MARKET_TOKEN_QUOTE_TTL_MS
   ) {
     return;
   }
@@ -106,11 +109,14 @@ export function recordRecentMarketTokenQuote(
     address: quote.address,
   });
   const previous = recentQuotesByKey.get(key);
+  if (previous && updatedAt < previous.updatedAt) {
+    return;
+  }
   const nextEntry: IRecentMarketTokenQuote = {
     networkId: quote.networkId,
     address: quote.address,
     price: quote.price,
-    updatedAt: now,
+    updatedAt,
   };
 
   // Refresh LRU position.

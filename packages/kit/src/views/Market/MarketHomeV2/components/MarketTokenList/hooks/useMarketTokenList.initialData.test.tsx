@@ -1660,4 +1660,73 @@ describe('useMarketTokenList initial data', () => {
       nowSpy.mockRestore();
     }
   });
+
+  it('preserves already-loaded paginated rows across tab switches while explicit refetch resets to page 1 (OK-62112)', async () => {
+    mutablePlatformEnv.isWeb = false;
+    mutablePlatformEnv.isNative = true;
+    let firstPageSymbol = 'P1';
+    mockFetchMarketTokenList.mockImplementation(async ({ page }) =>
+      page === 1
+        ? {
+            ...createResponse('page1', 'Page 1', firstPageSymbol),
+            total: 4,
+          }
+        : {
+            ...createResponse('page2', 'Page 2', 'P2'),
+            total: 4,
+          },
+    );
+
+    let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+    const Probe = ({ isTabActive }: { isTabActive: boolean }) => {
+      latestResult = useMarketTokenList({
+        networkId: 'evm--1',
+        pollingInterval: 0,
+        pageSize: 1,
+        type: 'trending',
+        isTabActive,
+      });
+      return null;
+    };
+
+    const view = render(<Probe isTabActive />);
+    await waitFor(() =>
+      expect(latestResult?.isProvisionalFirstPageResult).toBe(false),
+    );
+
+    await act(async () => {
+      await latestResult?.loadMore();
+    });
+    await waitFor(() =>
+      expect(latestResult?.data.map((item) => item.id)).toEqual([
+        'page1',
+        'page2',
+      ]),
+    );
+    expect(latestResult?.currentPage).toBe(2);
+
+    // Switch away to another pager tab, then return: focus revalidation refreshes
+    // page 1 while keeping already-loaded page 2 intact.
+    firstPageSymbol = 'P1-NEW';
+    view.rerender(<Probe isTabActive={false} />);
+    view.rerender(<Probe isTabActive />);
+
+    await waitFor(() => expect(latestResult?.data[0]?.symbol).toBe('P1-NEW'));
+    expect(latestResult?.data.map((item) => item.id)).toEqual([
+      'page1',
+      'page2',
+    ]);
+    expect(latestResult?.currentPage).toBe(2);
+
+    // Explicit refetch still resets to page 1.
+    firstPageSymbol = 'P1-RESET';
+    await act(async () => {
+      await latestResult?.refetch();
+    });
+    await waitFor(() =>
+      expect(latestResult?.data.map((item) => item.id)).toEqual(['page1']),
+    );
+    expect(latestResult?.data[0]?.symbol).toBe('P1-RESET');
+    expect(latestResult?.currentPage).toBe(1);
+  });
 });

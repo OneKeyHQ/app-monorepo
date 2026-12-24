@@ -294,11 +294,14 @@ export function useMarketTokenList({
 
   // Pagination states
   const [currentPage, setCurrentPage] = useState(1);
+  const currentPageRef = useRef(currentPage);
+  currentPageRef.current = currentPage;
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [isLoadMoreError, setIsLoadMoreError] = useState(false);
   const [isNetworkSwitching, setIsNetworkSwitching] = useState(false);
   const [errorQueryKey, setErrorQueryKey] = useState<string>();
   const forceRemoteFirstPageRef = useRef(false);
+  const shouldResetPaginationOnNextApiResultRef = useRef(false);
   const lastRemoteFirstPageFetchAtRef = useRef(0);
   const firstPageRequestSequenceRef = useRef(0);
   const loadMoreRequestRef = useRef<object | undefined>(undefined);
@@ -645,6 +648,8 @@ export function useMarketTokenList({
     }),
     queryKey: currentQueryKey,
   }));
+  const transformedDataStateRef = useRef(transformedDataState);
+  transformedDataStateRef.current = transformedDataState;
   const hasCurrentQueryState =
     transformedDataState.queryKey === currentQueryKey;
   const hasCurrentQueryData =
@@ -816,26 +821,58 @@ export function useMarketTokenList({
     });
 
     // Update only rows whose visible fields changed so Table row memoization can
-    // survive seed -> remote refresh and polling updates.
+    // survive seed -> remote refresh and polling updates. When a paginated list
+    // receives an automatic first-page refresh (e.g. tab switch or focus
+    // revalidation), keep already-loaded later pages instead of discarding them.
+    const shouldResetPagination =
+      shouldResetPaginationOnNextApiResultRef.current;
+    shouldResetPaginationOnNextApiResultRef.current = false;
+    const prevState = transformedDataStateRef.current;
+    const shouldPreservePaginatedRows =
+      !shouldResetPagination &&
+      currentPageRef.current > 1 &&
+      prevState.queryKey === currentQueryKey &&
+      prevState.data.length > transformed.length;
+
     setTransformedDataState((prev) => {
+      const isSameQuery = prev.queryKey === currentQueryKey;
       const nextByKey =
-        apiResult === preservedInitialRankingResultRef.current &&
-        prev.queryKey === currentQueryKey
+        apiResult === preservedInitialRankingResultRef.current && isSameQuery
           ? new Map(transformed.map((item) => [marketTokenKey(item), item]))
           : undefined;
-      const next = nextByKey?.size
-        ? prev.data.map((item) => nextByKey.get(marketTokenKey(item)) ?? item)
-        : transformed;
+      let next: IMarketToken[];
+      if (nextByKey?.size) {
+        next = prev.data.map(
+          (item) => nextByKey.get(marketTokenKey(item)) ?? item,
+        );
+      } else if (
+        shouldPreservePaginatedRows &&
+        isSameQuery &&
+        prev.data.length > transformed.length
+      ) {
+        const transformedKeys = new Set(
+          transformed.map((item) => marketTokenKey(item)),
+        );
+        const tailRows = prev.data.filter(
+          (item) => !transformedKeys.has(marketTokenKey(item)),
+        );
+        next =
+          tailRows.length > 0 ? [...transformed, ...tailRows] : transformed;
+      } else {
+        next = transformed;
+      }
       return {
         data: reuseStableMarketTokenRows({
-          prev: prev.queryKey === currentQueryKey ? prev.data : [],
+          prev: isSameQuery ? prev.data : [],
           next,
         }),
         queryKey: currentQueryKey,
       };
     });
-    setCurrentPage(1);
-    setHasReachedEnd(false);
+    if (!shouldPreservePaginatedRows) {
+      setCurrentPage(1);
+      setHasReachedEnd(false);
+    }
     setIsLoadMoreError(false);
 
     // Track network loading analytics
@@ -1068,6 +1105,7 @@ export function useMarketTokenList({
   const refetch = useCallback(() => {
     // A user refresh or Retry must reach the server even if a cached request failed.
     forceRemoteFirstPageRef.current = true;
+    shouldResetPaginationOnNextApiResultRef.current = true;
     return fetchMarketTokenList();
   }, [fetchMarketTokenList]);
 

@@ -2,8 +2,6 @@
 
 import { act, renderHook } from '@testing-library/react';
 
-import { setCurrentTokenLiveData } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/useLiveTokenOverride';
-
 import {
   RECENT_MARKET_TOKEN_QUOTE_TTL_MS,
   applyRecentMarketTokenQuotes,
@@ -42,14 +40,12 @@ function buildToken(overrides: Partial<IMarketToken> = {}): IMarketToken {
 describe('marketRecentTokenQuotes (OK-62112)', () => {
   beforeEach(() => {
     clearRecentMarketTokenQuotes();
-    setCurrentTokenLiveData(undefined);
     jest.restoreAllMocks();
   });
 
   afterEach(() => {
     act(() => {
       clearRecentMarketTokenQuotes();
-      setCurrentTokenLiveData(undefined);
     });
   });
 
@@ -74,22 +70,19 @@ describe('marketRecentTokenQuotes (OK-62112)', () => {
     // User opens MarketDetailV2 and receives a newer price (0.8164), then navigates back.
     now += 2000;
     act(() => {
-      setCurrentTokenLiveData({
-        networkId: 'evm--1',
-        address: '0xAbC',
-        price: 0.8164,
-      });
+      recordRecentMarketTokenQuote(
+        {
+          networkId: 'evm--1',
+          address: '0xAbC',
+          price: 0.8164,
+        },
+        now,
+      );
     });
 
     expect(result.current[0].price).toBe(0.8164);
     expect(result.current[0].change24h).toBeCloseTo(2.05, 2);
     expect(Number(result.current[0].priceChangeRaw)).toBeCloseTo(2.05, 2);
-
-    // Leaving detail clears currentTokenLiveData, but the recent quote remains active.
-    act(() => {
-      setCurrentTokenLiveData(undefined);
-    });
-    expect(result.current[0].price).toBe(0.8164);
 
     // Focus refresh returns the same stale cached price from backend: do not snap back.
     now += 1000;
@@ -270,5 +263,61 @@ describe('marketRecentTokenQuotes (OK-62112)', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('ignores expired cached timestamps and does not let older quotes overwrite fresher list or recorded quotes', () => {
+    let now = 5_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+
+    // List mounts empty then receives a fresh REST quote at t = 5_000_000.
+    const { result, rerender } = renderHook(
+      ({ tokens }: { tokens: IMarketToken[] }) =>
+        useApplyRecentMarketTokenQuotes(tokens),
+      { initialProps: { tokens: [] as IMarketToken[] } },
+    );
+    rerender({ tokens: [buildToken({ price: 0.9 })] });
+    expect(result.current[0].price).toBe(0.9);
+
+    // Reopening detail seeds a cached detail price from 20s earlier: must NOT overwrite fresher 0.9.
+    act(() => {
+      recordRecentMarketTokenQuote(
+        { networkId: 'evm--1', address: '0xabc', price: 0.75 },
+        now - 20_000,
+      );
+    });
+    expect(result.current[0].price).toBe(0.9);
+
+    // A fresh detail response arrives at now + 1000: updates list to 0.95.
+    now += 1000;
+    act(() => {
+      recordRecentMarketTokenQuote(
+        { networkId: 'evm--1', address: '0xabc', price: 0.95 },
+        now,
+      );
+    });
+    expect(result.current[0].price).toBe(0.95);
+
+    // An older cached snapshot replayed later cannot downgrade the newer 0.95 quote.
+    act(() => {
+      recordRecentMarketTokenQuote(
+        { networkId: 'evm--1', address: '0xabc', price: 0.8 },
+        now - 5000,
+      );
+    });
+    expect(result.current[0].price).toBe(0.95);
+
+    // An already-expired cached timestamp is rejected outright.
+    act(() => {
+      recordRecentMarketTokenQuote(
+        { networkId: 'evm--1', address: '0xold', price: 1.23 },
+        now - RECENT_MARKET_TOKEN_QUOTE_TTL_MS - 1,
+      );
+    });
+    const oldCheck = renderHook(() =>
+      useApplyRecentMarketTokenQuotes([
+        buildToken({ address: '0xold', price: 1.0 }),
+      ]),
+    );
+    expect(oldCheck.result.current[0].price).toBe(1.0);
   });
 });
