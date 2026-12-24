@@ -176,33 +176,35 @@ export function shouldQueuePreparedUpdate({
   });
 }
 
-export function isMatchingDownloadedRelease({
-  event,
-  appVersion,
-  bundleVersion,
-  sha256,
-  isJsBundle,
-}: {
-  event: IAppUpdateInfo['downloadedEvent'];
-  appVersion?: string;
-  bundleVersion?: string;
-  sha256?: string;
-  isJsBundle: boolean;
-}): boolean {
+export function sameSha256(a?: string, b?: string) {
+  return a?.toLowerCase() === b?.toLowerCase();
+}
+
+export function isMatchingDownloadedRelease(
+  info: IAppUpdateInfo,
+  isJsBundle: boolean,
+): boolean {
+  const { downloadedEvent: event, latestVersion, jsBundle } = info;
   if (
-    !appVersion ||
-    event?.latestVersion !== appVersion ||
+    !latestVersion ||
+    event?.latestVersion !== latestVersion ||
     !event.downloadUrl?.trim()
-  ) {
+  )
     return false;
-  }
-  if (!isJsBundle) return true;
+  if (!isJsBundle)
+    return (
+      (!info.sha256 || sameSha256(info.sha256, event.sha256)) &&
+      (!info.sha512 || info.sha512 === event.sha512)
+    );
   return Boolean(
-    bundleVersion &&
-    event.bundleVersion === bundleVersion &&
-    sha256 &&
-    /^[a-fA-F0-9]{64}$/.test(sha256) &&
-    event.sha256?.toLowerCase() === sha256.toLowerCase(),
+    info.jsBundleVersion &&
+    event.bundleVersion === info.jsBundleVersion &&
+    jsBundle?.sha256 &&
+    /^[a-fA-F0-9]{64}$/.test(jsBundle.sha256) &&
+    sameSha256(event.sha256, jsBundle.sha256) &&
+    (!event.signature || event.signature === jsBundle.signature) &&
+    (!event.diffSha256 || sameSha256(event.diffSha256, jsBundle.diffSha256)) &&
+    (!event.diffSignature || event.diffSignature === jsBundle.diffSignature),
   );
 }
 
@@ -230,26 +232,9 @@ export function retryEvidence(
 
 export function receiptFacts(info: IAppUpdateInfo, isJsBundle: boolean) {
   const { status, downloadedEvent: receipt, updateError: error } = info;
-  const valid = !(
-    !receipt ||
-    !isMatchingDownloadedRelease({
-      event: receipt,
-      appVersion: info.latestVersion,
-      bundleVersion: info.jsBundleVersion,
-      sha256: info.jsBundle?.sha256,
-      isJsBundle,
-    }) ||
-    (!isJsBundle &&
-      info.sha256 &&
-      info.sha256.toLowerCase() !== receipt.sha256?.toLowerCase()) ||
-    (receipt.bundleVersion && receipt.bundleVersion !== info.jsBundleVersion) ||
-    (!isJsBundle && info.sha512 && info.sha512 !== receipt.sha512) ||
-    (receipt.diffSha256 &&
-      info.jsBundle?.diffSha256?.toLowerCase() !==
-        receipt.diffSha256.toLowerCase()) ||
-    (receipt.diffSignature &&
-      info.jsBundle?.diffSignature !== receipt.diffSignature)
-  );
+  const valid =
+    isMatchingDownloadedRelease(info, isJsBundle) &&
+    (!receipt?.bundleVersion || receipt.bundleVersion === info.jsBundleVersion);
   return {
     status,
     valid,

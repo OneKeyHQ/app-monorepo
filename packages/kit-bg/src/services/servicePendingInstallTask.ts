@@ -208,7 +208,7 @@ class ServicePendingInstallTask {
     };
   }
 
-  private async clearPendingTaskWithLog({
+  private clearPendingTaskWithLog({
     traceId,
     requestSeq,
     task,
@@ -465,27 +465,53 @@ class ServicePendingInstallTask {
     });
   }
 
-  private async incrementFullFlowRetry(targetKey: string) {
+  private async incrementFullFlowRetry(
+    task: IPendingInstallTask,
+    targetKey: string,
+    receipt?: IAppUpdateInfo['downloadedEvent'],
+  ) {
     let nextCount = 0;
-    await updateStore.set((prev) => {
-      const fullFlowRetryByTarget = {
-        ...prev.fullFlowRetryByTarget,
-      };
-      const current = fullFlowRetryByTarget[targetKey]?.count || 0;
-      nextCount = current + 1;
-      fullFlowRetryByTarget[targetKey] = {
-        count: nextCount,
-        updatedAt: Date.now(),
-      };
-      return {
-        ...prev,
-        fullFlowRetryByTarget,
-      };
-    });
+    await updateStore.set((prev) =>
+      Machine.flow(
+        'ReleaseOwner',
+        {
+          current:
+            pendingTaskMatches(task) &&
+            !this.targetConflict(prev, task, receipt),
+        },
+        {
+          Discard: () => {
+            // Retire the old running task on a release change, but never
+            // remove a newer revision that has already taken its place.
+            replacePendingTask(task, undefined, true);
+            return prev;
+          },
+          Commit: () => {
+            const fullFlowRetryByTarget = {
+              ...prev.fullFlowRetryByTarget,
+            };
+            const current = fullFlowRetryByTarget[targetKey]?.count || 0;
+            nextCount = current + 1;
+            fullFlowRetryByTarget[targetKey] = {
+              count: nextCount,
+              updatedAt: Date.now(),
+            };
+            return {
+              ...prev,
+              fullFlowRetryByTarget,
+            };
+          },
+        },
+      ),
+    );
     return nextCount;
   }
 
-  private targetConflict(control: IAppUpdateInfo, task: IPendingInstallTask) {
+  private targetConflict(
+    control: IAppUpdateInfo,
+    task: IPendingInstallTask,
+    receipt?: IAppUpdateInfo['downloadedEvent'],
+  ) {
     return Machine.rules.HandoffTarget({
       active:
         !!control.latestVersion &&
@@ -500,27 +526,45 @@ class ServicePendingInstallTask {
         task.type === EPendingInstallTaskType.appInstall
           ? control
           : control.jsBundle,
-        control.downloadedEvent,
+        control.downloadedEvent ?? receipt,
       ),
     });
   }
 
-  private async freezeAndIgnoreTarget(
+  private async settleTask(
     task: IPendingInstallTask,
-    reason: string,
     traceId: string,
+    requestSeq: number | undefined,
+    clearReason: string,
+    commit: (current: IAppUpdateInfo) => IAppUpdateInfo,
+    reason?: string,
+    receipt?: IAppUpdateInfo['downloadedEvent'],
   ) {
     const targetKey = getTargetKey(task);
-    let frozen = false;
+    let settled = false;
     const now = Date.now();
     await updateStore.set((prev) => {
+      // Claim the exact pending revision in the same synchronous callback
+      // that commits retry controls. Cleanup may have yielded to a new task.
+      if (
+        !this.clearPendingTaskWithLog({
+          task,
+          traceId,
+          requestSeq,
+          clearReason,
+          level: 'warn',
+        })
+      )
+        return prev;
       return Machine.flow(
         'ReleaseOwner',
-        { current: !this.targetConflict(prev, task) },
+        { current: !this.targetConflict(prev, task, receipt) },
         {
           Discard: () => prev,
           Commit: () => {
-            frozen = true;
+            settled = true;
+            const next = commit(prev);
+            if (!reason) return next;
             const ignoredTargets = this.pruneIgnoredTargets(
               {
                 ...prev.ignoredTargets,
@@ -533,7 +577,7 @@ class ServicePendingInstallTask {
               now,
             );
             return {
-              ...prev,
+              ...next,
               freezeUntil: now + TASK_FUSE_DURATION_MS,
               ignoredTargets,
             };
@@ -541,7 +585,7 @@ class ServicePendingInstallTask {
         },
       );
     });
-    if (!frozen) return;
+    if (!settled || !reason) return settled;
     defaultLogger.app.appUpdate.updateControlFrozenOrIgnored(
       {
         traceId,
@@ -551,6 +595,7 @@ class ServicePendingInstallTask {
       },
       'error',
     );
+    return settled;
   }
 
   private isValidTaskBase(task: unknown): task is IPendingInstallTask {
@@ -708,14 +753,7 @@ class ServicePendingInstallTask {
       return undefined;
     }
     const downloadUrl = appInfo.downloadedEvent?.downloadUrl;
-    if (
-      !downloadUrl ||
-      !isMatchingDownloadedRelease({
-        event: appInfo.downloadedEvent,
-        appVersion: appInfo.latestVersion,
-        isJsBundle: false,
-      })
-    ) {
+    if (!downloadUrl || !isMatchingDownloadedRelease(appInfo, false)) {
       return undefined;
     }
     const [nativeAppVersion, nativeBuildNumber] = await Promise.all([
@@ -921,13 +959,14 @@ class ServicePendingInstallTask {
     const queue = async () => {
       const runtimeAppInfo = appInfo || (await updateStore.get());
       const downloadedEvent = runtimeAppInfo.downloadedEvent;
-      const isMatchingDownload = isMatchingDownloadedRelease({
-        event: downloadedEvent,
-        appVersion: releaseInfo.version,
-        bundleVersion: releaseInfo.jsBundleVersion,
-        sha256: releaseInfo.jsBundle?.sha256,
-        isJsBundle: decision.decision !== 'appShellUpdate',
-      });
+      const isMatchingDownload = isMatchingDownloadedRelease(
+        {
+          ...runtimeAppInfo,
+          ...releaseInfo,
+          latestVersion: releaseInfo.version,
+        },
+        decision.decision !== 'appShellUpdate',
+      );
 
       const drop = (reason: string) =>
         defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
@@ -992,13 +1031,14 @@ class ServicePendingInstallTask {
                   downloadedEvent?.downloadUrl &&
                 current.downloadedEvent?.signature ===
                   downloadedEvent?.signature &&
-                isMatchingDownloadedRelease({
-                  event: current.downloadedEvent,
-                  appVersion: releaseInfo.version,
-                  bundleVersion: releaseInfo.jsBundleVersion,
-                  sha256: releaseInfo.jsBundle?.sha256,
-                  isJsBundle: decision.decision !== 'appShellUpdate',
-                });
+                isMatchingDownloadedRelease(
+                  {
+                    ...current,
+                    ...releaseInfo,
+                    latestVersion: releaseInfo.version,
+                  },
+                  decision.decision !== 'appShellUpdate',
+                );
               if (!sameTarget) {
                 defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
                   traceId,
@@ -1037,7 +1077,7 @@ class ServicePendingInstallTask {
                 },
                 'warn',
               );
-              await this.clearPendingTaskWithLog({
+              this.clearPendingTaskWithLog({
                 traceId,
                 requestSeq,
                 task: existingRaw as IPendingInstallTask,
@@ -1401,16 +1441,21 @@ class ServicePendingInstallTask {
     let jsBundleAlreadyInvalidated = false;
     let conflict = false;
     let invalidated = false;
+    let receipt: IAppUpdateInfo['downloadedEvent'];
     if (isAppPackageInvalid || bundle) {
       await updateStore.set((current) => {
+        conflict =
+          !pendingTaskMatches(task) || this.targetConflict(current, task);
         if (
           current.latestVersion !== task.targetAppVersion ||
           (bundle && current.jsBundleVersion !== task.targetBundleVersion)
         ) {
-          conflict = this.targetConflict(current, task);
           return current;
         }
         const invalidate = (status: EAppUpdateStatus) => {
+          // Legacy queue payloads omitted the digest. Keep the verified
+          // receipt only for this attempt and compare it to the live release.
+          receipt = current.downloadedEvent;
           invalidated = true;
           didInvalidateJsBundle = bundle;
           return {
@@ -1423,22 +1468,30 @@ class ServicePendingInstallTask {
           };
         };
         return Machine.flow(
-          'Invalidate',
+          'ReleaseOwner',
+          { current: !conflict },
           {
-            status: current.status,
-            bundle,
-            receipt: !!current.downloadedEvent,
-            auto: isAutoUpdateStrategy(current.updateStrategy),
-          },
-          {
-            Duplicate: () => {
-              jsBundleAlreadyInvalidated = true;
-              return current;
-            },
-            Skip: () => current,
-            notify: () => invalidate(EAppUpdateStatus.notify),
-            updateIncomplete: () =>
-              invalidate(EAppUpdateStatus.updateIncomplete),
+            Discard: () => current,
+            Commit: () =>
+              Machine.flow(
+                'Invalidate',
+                {
+                  status: current.status,
+                  bundle,
+                  receipt: !!current.downloadedEvent,
+                  auto: isAutoUpdateStrategy(current.updateStrategy),
+                },
+                {
+                  Duplicate: () => {
+                    jsBundleAlreadyInvalidated = true;
+                    return current;
+                  },
+                  Skip: () => current,
+                  notify: () => invalidate(EAppUpdateStatus.notify),
+                  updateIncomplete: () =>
+                    invalidate(EAppUpdateStatus.updateIncomplete),
+                },
+              ),
           },
         );
       });
@@ -1450,7 +1503,7 @@ class ServicePendingInstallTask {
       { bundle, invalidated, duplicate: jsBundleAlreadyInvalidated, conflict },
       {
         Skip: async () => {
-          await this.clearPendingTaskWithLog({
+          this.clearPendingTaskWithLog({
             traceId,
             requestSeq,
             task,
@@ -1462,8 +1515,12 @@ class ServicePendingInstallTask {
           return false;
         },
         Charge: async () => {
-          const fullFlowRetryCount =
-            await this.incrementFullFlowRetry(targetKey);
+          const fullFlowRetryCount = await this.incrementFullFlowRetry(
+            task,
+            targetKey,
+            receipt,
+          );
+          if (!fullFlowRetryCount) return false;
           defaultLogger.app.appUpdate.fullFlowRetryTriggered(
             {
               traceId,
@@ -1479,24 +1536,14 @@ class ServicePendingInstallTask {
           );
           const freeze = async () => {
             this.reportTaskTerminalFailure(task, error);
-            if (
-              !(await this.clearPendingTaskWithLog({
-                traceId,
-                requestSeq,
-                task,
-                clearReason: 'full_flow_retry_exhausted',
-                level: 'warn',
-              }))
-            )
-              return false;
-            await this.freezeAndIgnoreTarget(
+            const settled = await this.settleTask(
               task,
-              TERMINAL_REASON_FULL_FLOW_RETRY_EXHAUSTED,
               traceId,
-            );
-            if (invalidated) {
-              await updateStore.set((current) => {
+              requestSeq,
+              'full_flow_retry_exhausted',
+              (current) => {
                 if (
+                  !invalidated ||
                   current.latestVersion !== task.targetAppVersion ||
                   (didInvalidateJsBundle &&
                     current.jsBundleVersion !== task.targetBundleVersion) ||
@@ -1508,9 +1555,11 @@ class ServicePendingInstallTask {
                   ...current,
                   status: EAppUpdateStatus.updateIncomplete,
                 };
-              });
-            }
-            return Boolean(invalidated);
+              },
+              TERMINAL_REASON_FULL_FLOW_RETRY_EXHAUSTED,
+              receipt,
+            );
+            return settled && invalidated;
           };
           return Machine.flow(
             'TaskBudget',
@@ -1520,13 +1569,13 @@ class ServicePendingInstallTask {
               FreezeFull: freeze,
               Retry: async () => {
                 if (
-                  !(await this.clearPendingTaskWithLog({
+                  !this.clearPendingTaskWithLog({
                     traceId,
                     requestSeq,
                     task,
                     clearReason: 'full_flow_retry_fallback_to_refetch',
                     level: 'warn',
-                  }))
+                  })
                 )
                   return false;
                 if (invalidated) {
@@ -1600,36 +1649,31 @@ class ServicePendingInstallTask {
   ) {
     this.reportTaskTerminalFailure(task, error);
 
-    const stop = async () => {
-      if (
-        !(await this.clearPendingTaskWithLog({
-          traceId,
-          requestSeq,
-          task,
-          clearReason: 'non_retryable_update_error',
-          level: 'warn',
-        }))
-      )
-        return false;
-      await updateStore.set((current) => {
-        if (
-          current.latestVersion !== task.targetAppVersion ||
-          (task.type === EPendingInstallTaskType.jsBundleSwitch &&
-            current.jsBundleVersion &&
-            current.jsBundleVersion !== task.targetBundleVersion) ||
-          current.status !== EAppUpdateStatus.ready
-        )
-          return current;
-        return {
-          ...current,
-          status: EAppUpdateStatus.verifyPackageFailed,
-          errorText: getUpdateErrorI18nKey(error),
-          updateError: error,
-          ...receiptPatch,
-        };
-      });
-      return true;
-    };
+    const stop = (reason?: string) =>
+      this.settleTask(
+        task,
+        traceId,
+        requestSeq,
+        'non_retryable_update_error',
+        (current) => {
+          if (
+            current.latestVersion !== task.targetAppVersion ||
+            (task.type === EPendingInstallTaskType.jsBundleSwitch &&
+              current.jsBundleVersion &&
+              current.jsBundleVersion !== task.targetBundleVersion) ||
+            current.status !== EAppUpdateStatus.ready
+          )
+            return current;
+          return {
+            ...current,
+            status: EAppUpdateStatus.verifyPackageFailed,
+            errorText: getUpdateErrorI18nKey(error),
+            updateError: error,
+            ...receiptPatch,
+          };
+        },
+        reason,
+      );
     const candidate = (info: IAppUpdateInfo) => ({
       same:
         info.latestVersion === task.targetAppVersion &&
@@ -1646,14 +1690,17 @@ class ServicePendingInstallTask {
         code: error.code,
       },
       {
-        false: stop,
+        false: () => stop(),
         true: async () => {
           const snapshot = await updateStore.get();
           return Machine.flow('CorruptRetry', candidate(snapshot), {
-            false: stop,
+            false: () => stop(),
             true: async () => {
-              const fullFlowRetryCount =
-                await this.incrementFullFlowRetry(targetKey);
+              const fullFlowRetryCount = await this.incrementFullFlowRetry(
+                task,
+                targetKey,
+              );
+              if (!fullFlowRetryCount) return false;
               defaultLogger.app.appUpdate.fullFlowRetryTriggered(
                 {
                   traceId,
@@ -1667,14 +1714,8 @@ class ServicePendingInstallTask {
                 },
                 'warn',
               );
-              const freeze = async () => {
-                await this.freezeAndIgnoreTarget(
-                  task,
-                  TERMINAL_REASON_FULL_FLOW_RETRY_EXHAUSTED,
-                  traceId,
-                );
-                return stop();
-              };
+              const freeze = () =>
+                stop(TERMINAL_REASON_FULL_FLOW_RETRY_EXHAUSTED);
               return Machine.flow(
                 'TaskBudget',
                 { full: fullFlowRetryCount > MAX_FULL_FLOW_RETRY, task: false },
@@ -1682,33 +1723,28 @@ class ServicePendingInstallTask {
                   FreezeFull: freeze,
                   FreezeTask: freeze,
                   Retry: async () => {
-                    if (
-                      !(await this.clearPendingTaskWithLog({
-                        traceId,
-                        requestSeq,
-                        task,
-                        clearReason: 'full_flow_retry_fallback_to_refetch',
-                        level: 'warn',
-                      }))
-                    )
-                      return false;
                     let intent: string | undefined;
-                    await updateStore.set((current) =>
-                      Machine.flow('CorruptRetry', candidate(current), {
-                        false: () => current,
-                        true: () => {
-                          const next = {
-                            ...current,
-                            status: EAppUpdateStatus.notify,
-                            errorText: undefined,
-                            updateError: undefined,
-                            downloadedEvent: undefined,
-                            readyAt: undefined,
-                          };
-                          intent = updateIntent(next);
-                          return next;
-                        },
-                      }),
+                    await this.settleTask(
+                      task,
+                      traceId,
+                      requestSeq,
+                      'full_flow_retry_fallback_to_refetch',
+                      (current) =>
+                        Machine.flow('CorruptRetry', candidate(current), {
+                          false: () => current,
+                          true: () => {
+                            const next = {
+                              ...current,
+                              status: EAppUpdateStatus.notify,
+                              errorText: undefined,
+                              updateError: undefined,
+                              downloadedEvent: undefined,
+                              readyAt: undefined,
+                            };
+                            intent = updateIntent(next);
+                            return next;
+                          },
+                        }),
                     );
                     if (intent)
                       appEventBus.emit(
@@ -1737,20 +1773,13 @@ class ServicePendingInstallTask {
     const now = Date.now();
     const freeze = async () => {
       this.reportTaskTerminalFailure(task, error);
-      if (
-        !(await this.clearPendingTaskWithLog({
-          traceId,
-          requestSeq,
-          task,
-          clearReason: 'switch_retry_exhausted',
-          level: 'warn',
-        }))
-      )
-        return false;
-      await this.freezeAndIgnoreTarget(
+      await this.settleTask(
         task,
-        TERMINAL_REASON_RETRY_EXHAUSTED,
         traceId,
+        requestSeq,
+        'switch_retry_exhausted',
+        (current) => current,
+        TERMINAL_REASON_RETRY_EXHAUSTED,
       );
       return false;
     };
@@ -2436,7 +2465,7 @@ class ServicePendingInstallTask {
       }
     };
     const clear = async (clearReason: string) => {
-      await this.clearPendingTaskWithLog({
+      this.clearPendingTaskWithLog({
         traceId,
         task,
         clearReason,
@@ -2462,7 +2491,7 @@ class ServicePendingInstallTask {
       onAcknowledge?.();
       report();
       if (
-        await this.clearPendingTaskWithLog({
+        this.clearPendingTaskWithLog({
           traceId,
           task,
           clearReason: applied
@@ -2790,7 +2819,7 @@ class ServicePendingInstallTask {
           onAcknowledge: async () => {
             acknowledged = true;
             if (
-              await this.clearPendingTaskWithLog({
+              this.clearPendingTaskWithLog({
                 traceId,
                 task,
                 clearReason: 'target_already_aligned',
@@ -2800,7 +2829,7 @@ class ServicePendingInstallTask {
             return null;
           },
           onRetire: async () => {
-            await this.clearPendingTaskWithLog({
+            this.clearPendingTaskWithLog({
               traceId,
               task,
               clearReason: 'scheduled_env_mismatch',
@@ -2917,7 +2946,7 @@ class ServicePendingInstallTask {
             },
             'warn',
           );
-          await this.clearPendingTaskWithLog({
+          this.clearPendingTaskWithLog({
             traceId,
             task: rawTask as IPendingInstallTask,
             clearReason: 'invalid_task_payload',

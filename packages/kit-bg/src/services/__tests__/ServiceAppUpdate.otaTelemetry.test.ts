@@ -52,6 +52,10 @@ jest.mock('../../states/jotai/atoms/devSettings', () => ({
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
   default: {
+    getItem: async (key: string) => syncStorageBackingMap.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      syncStorageBackingMap.set(key, value);
+    },
     syncStorage: {
       getObject: jest.fn((key: string) => {
         if (syncStorageBackingMap.has(key)) {

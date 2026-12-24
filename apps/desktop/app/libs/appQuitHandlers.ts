@@ -118,7 +118,7 @@ export function createBeforeQuitHandler(
       return;
     }
 
-    if (!deps.isMac && !quitInstallDone) {
+    if (!quitInstallDone) {
       if (quitInstallStarted) {
         event.preventDefault();
         return;

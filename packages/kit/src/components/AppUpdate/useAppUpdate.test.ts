@@ -251,6 +251,11 @@ jest.mock('@onekeyhq/components', () => {
   const guideBlockers = new Set<symbol>();
   (globalThis as any).__mockGuideBlockers = guideBlockers;
   return {
+    Page: Object.assign(({ children }: any) => children, {
+      Header: () => null,
+      Body: () => null,
+      Footer: jest.fn(() => null),
+    }),
     Dialog: { show: ds },
     Toast: { error: te },
     LottieView: () => null,
@@ -404,8 +409,10 @@ jest.mock('react-native', () => ({
 
 import * as React from 'react';
 
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 
+import { Page } from '@onekeyhq/components';
+import ManualInstall from '@onekeyhq/kit/src/views/AppUpdate/pages/ManualInstall';
 import {
   EAppUpdateStatus,
   EUpdateFileType,
@@ -1159,6 +1166,7 @@ describe('useDownloadPackage', () => {
       expect(svc.downloadPackage).toHaveBeenCalledWith(
         expect.any(Object),
         startedAttemptId,
+        false,
       );
     });
 
@@ -1235,6 +1243,7 @@ describe('useDownloadPackage', () => {
       expect(svc.downloadPackage).toHaveBeenCalledWith(
         snapshot,
         expect.any(String),
+        false,
       );
       expect(appUpd.downloadPackage).not.toHaveBeenCalled();
       expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
@@ -2728,8 +2737,73 @@ describe('useDownloadPackage', () => {
     },
   );
 
+  test.each(['getUpdateInfo', 'isAppLocked'])(
+    'incomplete confirmation handles a failed %s without downloading',
+    async (method) => {
+      setAtom({ status: EAppUpdateStatus.updateIncomplete });
+      const onConfirm = jest.fn();
+      const { result } = renderHook(() => useDownloadPackage());
+      result.current.showUpdateInCompleteDialog({
+        intent: updateIntent(mockAtomHolder.value),
+        onConfirm,
+      });
+      const failure = new Error('BG unavailable');
+      const log = jest.spyOn(defaultLogger.app.appUpdate, 'log');
+      svc[method].mockRejectedValueOnce(failure);
+      await expect(
+        mockDialogShow.mock.calls[0][0].onConfirm(),
+      ).resolves.toBeUndefined();
+      expect(log).toHaveBeenCalledWith(
+        getUpdateError(failure, 'download').code,
+      );
+      expect(onConfirm).not.toHaveBeenCalled();
+      expect(svc.downloadPackage).not.toHaveBeenCalled();
+    },
+  );
+
+  test('Later leaves the incomplete page synchronously without a BG read', () => {
+    const { result } = renderHook(() => useDownloadPackage());
+    result.current.showUpdateInCompleteDialog({
+      intent: 'superseded',
+      onCancel: nav.popStack,
+    });
+    mockDialogShow.mock.calls[0][0].onCancel();
+    expect(nav.popStack).toHaveBeenCalledTimes(1);
+    expect(svc.getUpdateInfo).not.toHaveBeenCalled();
+    expect(svc.isAppLocked).not.toHaveBeenCalled();
+  });
+
   // ----- B6. manualInstallPackage -----
   describe('manualInstallPackage', () => {
+    test.each([true, false])(
+      'manual page follows a rotated URL only for the captured release (same: %s)',
+      async (same) => {
+        mockPlatformEnv.isDesktopLinux = true;
+        const release = {
+          ...shellReceipt,
+          sha256: 'a'.repeat(64),
+          status: EAppUpdateStatus.manualInstall,
+          downloadedEvent: shellReceipt,
+        };
+        setAtom(release);
+        const page = render(React.createElement(ManualInstall));
+        setAtom({
+          ...release,
+          downloadUrl: 'https://cdn.onekey.so/refreshed.exe',
+          latestVersion: same ? release.latestVersion : '3.0.0',
+        });
+        page.rerender(React.createElement(ManualInstall));
+        const footer = jest.mocked(Page.Footer).mock.calls.at(-1)?.[0];
+        await act(async () => {
+          footer?.onConfirm?.(jest.fn(), jest.fn());
+        });
+        expect(footer?.onConfirm).toBeDefined();
+        expect(!!footer?.confirmButtonProps?.disabled).toBe(!same);
+        expect(appUpd.manualInstallPackage).toHaveBeenCalledTimes(same ? 1 : 0);
+        mockPlatformEnv.isDesktopLinux = false;
+      },
+    );
+
     test.each([
       { latestVersion: '3.0.0' },
       { status: EAppUpdateStatus.ready },
@@ -4142,7 +4216,11 @@ describe('useAppUpdateInfo useEffect', () => {
       });
 
       expect(svc.fetchAppUpdateInfo).toHaveBeenCalled();
-      expect(svc.downloadPackage).toHaveBeenCalled();
+      expect(svc.downloadPackage).toHaveBeenCalledWith(
+        expect.any(Object),
+        expect.any(String),
+        true,
+      );
       mockPlatformEnv.bundleVersion = '1';
     });
 
@@ -4510,6 +4588,61 @@ describe('useAppUpdateInfo useEffect', () => {
       });
       expect(mockDialogShow).toHaveBeenCalled();
     });
+
+    test.each(['locked', 'release', 'status', 'storeUrl'] as const)(
+      'a %s change during the ShowOffer round trip suppresses display and throttle',
+      async (change) => {
+        mockPlatformEnv.isNative = true;
+        setAtom({ status: EAppUpdateStatus.done });
+        const release = {
+          latestVersion: '2.0.0',
+          status: EAppUpdateStatus.notify,
+          updateStrategy: EUpdateStrategy.manual,
+          storeUrl: 'https://apps.apple.com/current',
+        };
+        svc.getUpdateInfo.mockResolvedValue(release);
+        svc.fetchAppUpdateInfo.mockResolvedValue(release);
+        const original = svc.runUpdateStep;
+        let intercepted = false;
+        svc.runUpdateStep = async (
+          message: Parameters<ReturnType<typeof createCommandHost>>[0],
+        ) => {
+          const reply = await original(message);
+          if (reply.method === 'onShowOffer') {
+            intercepted = true;
+            if (change === 'locked') svc.isAppLocked.mockResolvedValue(true);
+            if (change === 'release')
+              svc.getUpdateInfo.mockResolvedValue({
+                ...release,
+                latestVersion: '3.0.0',
+              });
+            if (change === 'status')
+              svc.getUpdateInfo.mockResolvedValue({
+                ...release,
+                status: EAppUpdateStatus.done,
+              });
+            if (change === 'storeUrl')
+              svc.getUpdateInfo.mockResolvedValue({
+                ...release,
+                storeUrl: 'https://apps.apple.com/other',
+              });
+          }
+          return reply;
+        };
+        try {
+          const hooks = requireFreshHooks();
+          renderHook(() => hooks.useAppUpdateInfo(false, true));
+          await act(async () => {
+            await jest.runAllTimersAsync();
+          });
+          expect(intercepted).toBe(true);
+          expect(mockDialogShow).not.toHaveBeenCalled();
+          expect(svc.updateLastDialogShownAt).not.toHaveBeenCalled();
+        } finally {
+          svc.runUpdateStep = original;
+        }
+      },
+    );
 
     test.each([
       'before',
@@ -6513,7 +6646,7 @@ describe('generated update transfer machine', () => {
       const [stored, id] = svc.updateDownloadedEvent.mock.calls[0];
       expect(stored).not.toHaveProperty('headers');
       expect(stored).not.toHaveProperty('skipGPGVerification');
-      expect(svc.downloadPackage).toHaveBeenCalledWith(target, id);
+      expect(svc.downloadPackage).toHaveBeenCalledWith(target, id, false);
       expect(svc.verifyASC).toHaveBeenCalledWith(false, id);
       expect(svc.readyToInstall).toHaveBeenCalledWith(
         id,

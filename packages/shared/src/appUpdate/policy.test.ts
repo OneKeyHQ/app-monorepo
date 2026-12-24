@@ -228,6 +228,7 @@ describe('App-owned update policy', () => {
       PolicyEvent.RetrySignature,
     );
     for (const change of [
+      { signature: 'old' },
       { bundleVersion: undefined },
       { downloadUrl: ' ' },
       { sha256: 'b'.repeat(64) },

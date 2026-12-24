@@ -139,22 +139,28 @@ const verifyPackage: IVerifyPackage = async (params) => {
   }
 };
 
-const checkPackageAvailability: ICheckPackageAvailability = async ({
-  latestVersion,
-  downloadedEvent,
-}) => {
+const checkPackageAvailability = (
+  { latestVersion, downloadedEvent }: IAppUpdateInfo,
+  checkInstallLocation = false,
+): ReturnType<ICheckPackageAvailability> => {
   if (!latestVersion || downloadedEvent?.latestVersion !== latestVersion) {
-    return { status: EAppUpdatePackageAvailabilityStatus.notPrepared };
+    return Promise.resolve({
+      status: EAppUpdatePackageAvailabilityStatus.notPrepared,
+    });
   }
   return runUpdateOperation('install', () =>
     globalThis.desktopApiProxy.appUpdate.getDownloadedFileAvailability({
       latestVersion,
       downloadUrl: downloadedEvent?.downloadUrl,
+      ...(checkInstallLocation ? { checkInstallLocation: true } : {}),
     }),
   );
 };
 
-const installPackage: IInstallPackage = async (params) => {
+const assertInstallable = async (
+  params: IAppUpdateInfo,
+  checkInstallLocation = false,
+) => {
   const { downloadedEvent } = params;
   if (
     !params.latestVersion ||
@@ -166,7 +172,10 @@ const installPackage: IInstallPackage = async (params) => {
       step: 'install',
     });
   }
-  const availability = await checkPackageAvailability(params);
+  const availability = await checkPackageAvailability(
+    params,
+    checkInstallLocation,
+  );
   if (availability.status === EAppUpdatePackageAvailabilityStatus.missing) {
     throw createUpdateError({
       code: EUpdateErrorCode.packageMissing,
@@ -185,6 +194,17 @@ const installPackage: IInstallPackage = async (params) => {
       step: 'install',
     });
   }
+  return downloadedEvent;
+};
+
+// Older main processes stage irrevocably in prepareMacInstall. Their read-only
+// availability endpoint safely ignores the optional location check.
+const preflightMacInstall = async (params: IAppUpdateInfo) => {
+  await assertInstallable(params, true);
+};
+
+const installPackage: IInstallPackage = async (params) => {
+  const downloadedEvent = await assertInstallable(params);
   return withUpdateError('install', async () => {
     const [installStarted] = await Promise.all([
       globalThis.desktopApiProxy.appUpdate.installPackage({
@@ -200,22 +220,6 @@ const installPackage: IInstallPackage = async (params) => {
     ]);
     return installStarted;
   });
-};
-
-const prepareMacInstall = async (params: IAppUpdateInfo): Promise<void> => {
-  if (!params.downloadedEvent?.downloadUrl || !params.latestVersion) {
-    throw createUpdateError({
-      code: EUpdateErrorCode.packageMissing,
-      step: 'install',
-    });
-  }
-  await runUpdateOperation('install', () =>
-    globalThis.desktopApiProxy.appUpdate.prepareMacInstall({
-      ...params.downloadedEvent,
-      latestVersion: params.latestVersion,
-      buildNumber: String(platformEnv.buildNumber || 1),
-    }),
-  );
 };
 
 const prepareQuitInstall: NonNullable<
@@ -331,7 +335,7 @@ export const AppUpdate: IAppUpdate = {
   downloadASC,
   checkPackageAvailability,
   installPackage,
-  prepareMacInstall,
+  preflightMacInstall,
   prepareQuitInstall,
   manualInstallPackage,
   clearPackage,

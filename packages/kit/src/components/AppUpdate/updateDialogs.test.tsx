@@ -85,6 +85,8 @@ jest.mock('react-intl', () => ({}));
 
 import { act, render } from '@testing-library/react';
 
+import { EAppUpdateStatus } from '@onekeyhq/shared/src/appUpdate';
+
 import {
   LottieViewIcon,
   UPDATE_DIALOG_INTERVAL,
@@ -101,6 +103,7 @@ const intl = {
 } as any;
 
 const baseArgs = (overrides: { lastUpdateDialogShownAt?: number } = {}) => ({
+  owner: { intent: 'current-release', status: EAppUpdateStatus.notify },
   dialog: { show: dialogShow } as any,
   intl,
   themeVariant: 'light' as const,
@@ -153,7 +156,7 @@ describe('showUpdateDialogUI', () => {
   test('shows the dialog and checkpoints the timestamp when no prior dialog has been shown', () => {
     showUpdateDialogUI(baseArgs());
     expect(dialogShow).toHaveBeenCalledTimes(1);
-    expect(updateLastDialogShownAt).toHaveBeenCalledTimes(1);
+    expect(updateLastDialogShownAt).toHaveBeenCalledWith(baseArgs().owner);
   });
 
   test('suppresses the dialog when the previous one was shown <24h ago', () => {

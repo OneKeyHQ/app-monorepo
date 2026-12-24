@@ -209,6 +209,8 @@ function createApi(
     Object.defineProperty(process, 'arch', { configurable: true, value: arch });
   if (channel) process.env.DESK_CHANNEL = channel;
   else delete process.env.DESK_CHANNEL;
+  if (platform === 'darwin')
+    jest.spyOn(fs, 'realpathSync').mockReturnValue('/Applications/OneKey.app');
   jest.resetModules();
   const Api = require('./DesktopApiAppUpdate')
     .default as typeof import('./DesktopApiAppUpdate').default;
@@ -1014,18 +1016,72 @@ test('Windows quit update hands off the verified installer without relaunching',
   expect(mockSpawn).toHaveBeenCalledTimes(1);
 });
 
-test('macOS prepares a native quit update without quitting or relaunching early', async () => {
+test('macOS preflight and withdrawal never call Squirrel or write a build number', async () => {
   const { api, params } = await preparePackage('darwin');
-  jest.spyOn(fs, 'realpathSync').mockReturnValue('/Applications/OneKey.app');
-
   await api.prepareMacInstall(params);
-  await api.prepareMacInstall(params);
+  await api.prepareQuitInstall(params);
+  expect(api.hasPreparedQuitInstall()).toBe(true);
+  await api.prepareQuitInstall(undefined, params);
+  expect(api.hasPreparedQuitInstall()).toBe(false);
+  expect(await api.installOnQuit()).toBe(false);
+  expect(mockNativeUpdater.setFeedURL).not.toHaveBeenCalled();
+  expect(mockNativeUpdater.checkForUpdates).not.toHaveBeenCalled();
+  expect(mockStore.setUpdateBuildNumber).not.toHaveBeenCalled();
+});
 
+test('macOS stages a committed package only at quit without relaunching', async () => {
+  const { api, params } = await preparePackage('darwin');
+  await api.prepareQuitInstall(params);
+  expect(mockNativeUpdater.checkForUpdates).not.toHaveBeenCalled();
+  expect(await api.installOnQuit()).toBe(true);
+  expect(await api.installOnQuit()).toBe(false);
   expect(mockNativeUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+  expect(mockStore.setUpdateBuildNumber).toHaveBeenCalledWith(
+    params.buildNumber,
+  );
   expect(mockNativeUpdater.quitAndInstall).not.toHaveBeenCalled();
   expect(mockShowMessageBox).not.toHaveBeenCalled();
   expect(mockAppQuit).not.toHaveBeenCalled();
   expect(mockAppRelaunch).not.toHaveBeenCalled();
+});
+
+test('macOS silent startup consumes a prepared quit intent without staging twice', async () => {
+  const { api, params } = await preparePackage('darwin');
+  await api.prepareQuitInstall(params);
+  expect(
+    await api.installPackage({ ...params, installSource: 'startup' }),
+  ).toBe(true);
+  expect(api.hasPreparedQuitInstall()).toBe(false);
+  expect(await api.installOnQuit()).toBe(false);
+  expect(mockNativeUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+  expect(mockNativeUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
+  expect(mockShowMessageBox).not.toHaveBeenCalled();
+});
+
+test('macOS quit rechecks the package after publication', async () => {
+  const { api, params, file } = await preparePackage('darwin');
+  await api.prepareQuitInstall(params);
+  fs.unlinkSync(file);
+  expect(await api.installOnQuit()).toBe(false);
+  expect(mockNativeUpdater.checkForUpdates).not.toHaveBeenCalled();
+  expect(mockStore.setUpdateBuildNumber).not.toHaveBeenCalled();
+});
+
+test('macOS rechecks the installation location at preflight and handoff', async () => {
+  const { api, params } = await preparePackage('darwin');
+  await api.prepareQuitInstall(params);
+  jest.spyOn(fs, 'realpathSync').mockReturnValue('/Downloads/OneKey.app');
+  await expect(
+    api.getDownloadedFileAvailability({
+      ...params,
+      checkInstallLocation: true,
+    }),
+  ).rejects.toThrow('INSTALL_LOCATION');
+  expect(await api.installOnQuit()).toBe(false);
+  await expect(
+    api.installPackage({ ...params, userInitiated: true }),
+  ).rejects.toThrow('INSTALL_LOCATION');
+  expect(mockNativeUpdater.checkForUpdates).not.toHaveBeenCalled();
 });
 
 test('Windows rejects a concurrent install before a second confirmation and keeps the handoff locked', async () => {

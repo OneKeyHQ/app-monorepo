@@ -567,6 +567,7 @@ MachineRules == [
   BundleAdmission |-> [f \in [eligible:BOOLEAN,owner:BOOLEAN] |-> IF f.eligible /\ f.owner THEN "Install" ELSE "Reject"],
   Activated |-> [f \in [done:BOOLEAN,app:BOOLEAN,bundle:BOOLEAN,rollback:BOOLEAN,equal:BOOLEAN,newer:BOOLEAN] |->
     ~f.done /\ f.app /\ (~f.bundle \/ f.equal \/ (~f.rollback /\ f.newer))],
+  AdmitTransfer |-> [f \in [eligible:BOOLEAN,matching:BOOLEAN,enabled:BOOLEAN] |-> f.eligible /\ f.matching /\ f.enabled],
   ClaimTarget |-> [f \in [eligible:BOOLEAN,matching:BOOLEAN] |-> f.eligible /\ f.matching],
   RenewResult |-> [f \in [changed:BOOLEAN,refreshed:BOOLEAN,error:BOOLEAN,transient:BOOLEAN] |->
     IF f.changed THEN "TargetChanged" ELSE IF f.error THEN "Classify" ELSE IF f.transient THEN "Retry"

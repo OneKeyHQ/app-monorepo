@@ -42,6 +42,7 @@ import {
   isMatchingDownloadedRelease,
   recoverySteps,
   retryEvidence,
+  sameSha256,
   sameUpdateArtifact,
   shouldDownloadRelease,
   stateName,
@@ -126,6 +127,13 @@ let firstLaunch = true;
 // ---------------------------------------------------------------------------
 // Failed-recovery retry tracking
 // ---------------------------------------------------------------------------
+// Native positional RPC serializes absent array elements as null.
+function ownsAttempt(info: IAppUpdateInfo, attemptId?: string | null) {
+  return (
+    (info.currentUpdateAttemptId ?? undefined) === (attemptId ?? undefined)
+  );
+}
+
 function matchesFailedPackageSnapshot(
   current: IAppUpdateInfo,
   snapshot: IAppUpdateInfo,
@@ -136,16 +144,19 @@ function matchesFailedPackageSnapshot(
     current.latestVersion === snapshot.latestVersion &&
     current.jsBundleVersion === snapshot.jsBundleVersion &&
     current.downloadUrl === snapshot.downloadUrl &&
-    current.sha256 === snapshot.sha256 &&
+    sameSha256(current.sha256, snapshot.sha256) &&
     current.sha512 === snapshot.sha512 &&
-    current.jsBundle?.sha256 === snapshot.jsBundle?.sha256 &&
+    sameSha256(current.jsBundle?.sha256, snapshot.jsBundle?.sha256) &&
     current.downloadedEvent?.latestVersion ===
       snapshot.downloadedEvent?.latestVersion &&
     current.downloadedEvent?.bundleVersion ===
       snapshot.downloadedEvent?.bundleVersion &&
     current.downloadedEvent?.downloadUrl ===
       snapshot.downloadedEvent?.downloadUrl &&
-    current.downloadedEvent?.sha256 === snapshot.downloadedEvent?.sha256 &&
+    sameSha256(
+      current.downloadedEvent?.sha256,
+      snapshot.downloadedEvent?.sha256,
+    ) &&
     current.downloadedEvent?.sha512 === snapshot.downloadedEvent?.sha512
   );
 }
@@ -165,12 +176,14 @@ function matchesExpectedUpdateSnapshot(
     current.storeUrl === expected.storeUrl &&
     current.updateStrategy === expected.updateStrategy &&
     current.jsBundle?.diffDownloadUrl === expected.jsBundle?.diffDownloadUrl &&
-    current.jsBundle?.diffSha256 === expected.jsBundle?.diffSha256 &&
+    sameSha256(current.jsBundle?.diffSha256, expected.jsBundle?.diffSha256) &&
     current.jsBundle?.diffSignature === expected.jsBundle?.diffSignature &&
     current.downloadedEvent?.diffDownloadUrl ===
       expected.downloadedEvent?.diffDownloadUrl &&
-    current.downloadedEvent?.diffSha256 ===
-      expected.downloadedEvent?.diffSha256 &&
+    sameSha256(
+      current.downloadedEvent?.diffSha256,
+      expected.downloadedEvent?.diffSha256,
+    ) &&
     current.downloadedEvent?.diffSignature ===
       expected.downloadedEvent?.diffSignature &&
     current.jsBundle?.downloadUrl === expected.jsBundle?.downloadUrl &&
@@ -436,9 +449,17 @@ async function readInstallerLease() {
   const value = await appStorage.getItem(INSTALLER_KEY);
   if (!value) return undefined;
   const [deadline, id] = value.split(':');
-  const remaining = Number(deadline) - Date.now();
-  return id && remaining > 0 && remaining <= INSTALLER_TTL_MS
-    ? { id, expires: Number(deadline) }
+  const expires = Number(deadline);
+  const now = Date.now();
+  // A renderer reload shares the Electron main process. Only a later main
+  // process proves the previous installer cannot still own this lease.
+  const start = platformEnv.isDesktop
+    ? globalThis.desktopApi?.processStartAt
+    : undefined;
+  const issued = expires - INSTALLER_TTL_MS;
+  const earliest = start && Number.isFinite(start) ? start : 0;
+  return id && expires > now && issued >= earliest && issued <= now
+    ? { id, expires }
     : undefined;
 }
 
@@ -1568,8 +1589,7 @@ class ServiceAppUpdate extends ServiceBase {
         expected.status !== EAppUpdateStatus.verifyPackage) ||
       getUpdateFileType(expected) !== EUpdateFileType.jsBundle ||
       !(receipt?.diffDownloadUrl || receipt?.diffSha256) ||
-      receipt.latestVersion !== expected.latestVersion ||
-      receipt.bundleVersion !== expected.jsBundleVersion
+      !isMatchingDownloadedRelease(expected, true)
     )
       return undefined;
     return this.invalidateMissing(expected, 'diff', true);
@@ -2570,6 +2590,7 @@ class ServiceAppUpdate extends ServiceBase {
   public async downloadPackage(
     revalidatedTarget?: IAppUpdateInfo,
     attemptId?: string,
+    automatic = false,
   ): Promise<boolean> {
     return this.appShellTargetMutex.runExclusive(async () => {
       const current = await updateStore.get();
@@ -2591,9 +2612,25 @@ class ServiceAppUpdate extends ServiceBase {
           },
           true: async () =>
             Machine.flow(
-              'ClaimTarget',
+              'AdmitTransfer',
               {
                 eligible: await this.canDownloadCurrentTarget(),
+                enabled: await Machine.flow(
+                  'ReadPreference',
+                  {
+                    shell:
+                      getUpdateFileType(current) === EUpdateFileType.appShell,
+                    desktop: !!platformEnv.isDesktop,
+                    auto:
+                      automatic && isAutoUpdateStrategy(current.updateStrategy),
+                  },
+                  {
+                    false: () => true,
+                    true: async () =>
+                      (await settingsPersistAtom.get())
+                        .enableAutoDownloadAppUpdate !== false,
+                  },
+                ),
                 matching:
                   !revalidatedTarget ||
                   matchesExpectedUpdateSnapshot(current, revalidatedTarget),
@@ -2687,7 +2724,7 @@ class ServiceAppUpdate extends ServiceBase {
       const snapshot = await updateStore.get();
       if (
         snapshot.status !== EAppUpdateStatus[stage] ||
-        attemptId !== snapshot.currentUpdateAttemptId
+        !ownsAttempt(snapshot, attemptId)
       )
         return false;
       const failed = await prepare(snapshot);
@@ -2964,7 +3001,7 @@ class ServiceAppUpdate extends ServiceBase {
       const live = await updateStore.get();
       if (
         live.status !== EAppUpdateStatus.downloadPackage ||
-        live.currentUpdateAttemptId !== attemptId ||
+        !ownsAttempt(live, attemptId) ||
         (downloadedEvent?.latestVersion &&
           downloadedEvent.latestVersion !== live.latestVersion) ||
         (downloadedEvent?.bundleVersion &&
@@ -3001,10 +3038,10 @@ class ServiceAppUpdate extends ServiceBase {
             current.currentUpdateAttemptId === expected.attemptId &&
             current.latestVersion === expected.latestVersion &&
             current.jsBundleVersion === expected.jsBundleVersion &&
-            current.jsBundle?.sha256 === expected.sha256,
+            sameSha256(current.jsBundle?.sha256, expected.sha256),
           metadata:
             current.jsBundle?.downloadUrl === expected.downloadUrl &&
-            current.jsBundle?.diffSha256 === expected.diffSha256 &&
+            sameSha256(current.jsBundle?.diffSha256, expected.diffSha256) &&
             current.jsBundle?.diffSignature === expected.diffSignature,
         },
         {
@@ -3042,6 +3079,63 @@ class ServiceAppUpdate extends ServiceBase {
     });
   }
 
+  // The caller holds appShellTargetMutex. Revoke the native intent before
+  // removing its receipt, then compare the exact queue revision after IPC.
+  private async withdrawDesktopHandoff(
+    snapshot: IAppUpdateInfo,
+    task: IPendingInstallTask | undefined,
+    reset = false,
+  ) {
+    const owns = (current: IAppUpdateInfo) =>
+      matchesExpectedUpdateSnapshot(current, snapshot) &&
+      pendingTaskMatches(task);
+    if (!owns(await updateStore.get())) return;
+    const receipt = snapshot.downloadedEvent;
+    const shell =
+      !!platformEnv.isDesktop &&
+      getUpdateFileType(snapshot) === EUpdateFileType.appShell;
+    await Machine.flow(
+      'RevokeQuit',
+      {
+        desktop: shell,
+        clear: true,
+        url: !!receipt?.downloadUrl,
+        revoked: false,
+      },
+      {
+        false: () => undefined,
+        true: () =>
+          AppUpdate.prepareQuitInstall?.(undefined, {
+            latestVersion: snapshot.latestVersion,
+            downloadUrl: receipt?.downloadUrl,
+          }),
+      },
+    );
+    const claim = (prev: IAppUpdateInfo) => {
+      if (!owns(prev)) return false;
+      if (
+        !shell ||
+        !task ||
+        task.type !== EPendingInstallTaskType.appInstall ||
+        task.status !== EPendingInstallTaskStatus.pending ||
+        task.targetAppVersion !== snapshot.latestVersion
+      )
+        return true;
+      return Machine.flow(
+        'ReleaseOwner',
+        {
+          current: sameUpdateArtifact(true, task.payload, snapshot, receipt),
+        },
+        { Discard: () => false, Commit: () => replacePendingTask(task) },
+      );
+    };
+    if (reset) await this.resetUnlocked(claim);
+    else
+      await updateStore.set((prev) =>
+        claim(prev) ? clearDesktopAppShellTarget(prev) : prev,
+      );
+  }
+
   @backgroundMethod()
   public async verifyDesktopAppShellBeforeDownload(options?: {
     latestVersion?: string;
@@ -3060,11 +3154,13 @@ class ServiceAppUpdate extends ServiceBase {
       return { allowed: false };
     }
 
+    const task = readTask();
     await this.isNeedSyncAppUpdateInfo(true);
     const generation = await this.claimRelease();
     const latest = await this.fetchConfig(options).catch(() => undefined);
     const matchesTarget = (prev: IAppUpdateInfo) =>
       generation === this.releaseGeneration &&
+      pendingTaskMatches(task) &&
       matchesFailedPackageSnapshot(prev, current) &&
       prev.updateStrategy === current.updateStrategy;
     const currentVersion = platformEnv.version;
@@ -3097,8 +3193,11 @@ class ServiceAppUpdate extends ServiceBase {
             : { allowed: false };
         },
         Withdraw: async () => {
-          await updateStore.set((prev) =>
-            matchesTarget(prev) ? clearDesktopAppShellTarget(prev) : prev,
+          await this.releaseCommitMutex.runExclusive(() =>
+            this.appShellTargetMutex.runExclusive(async () => {
+              if (matchesTarget(await updateStore.get()))
+                await this.withdrawDesktopHandoff(current, task);
+            }),
           );
           return { allowed: false };
         },
@@ -3246,8 +3345,7 @@ class ServiceAppUpdate extends ServiceBase {
                 after.latestVersion === before.latestVersion &&
                 (after.jsBundleVersion || '') ===
                   (before.jsBundleVersion || '') &&
-                (after.jsBundle?.sha256 || '') ===
-                  (before.jsBundle?.sha256 || ''),
+                sameSha256(after.jsBundle?.sha256, before.jsBundle?.sha256),
               active:
                 before.status !== after.status &&
                 Machine.rules.InFlight({ status: after.status }),
@@ -3268,7 +3366,7 @@ class ServiceAppUpdate extends ServiceBase {
               current.status === before.status &&
               current.latestVersion === before.latestVersion &&
               current.jsBundleVersion === before.jsBundleVersion &&
-              current.jsBundle?.sha256 === before.jsBundle?.sha256 &&
+              sameSha256(current.jsBundle?.sha256, before.jsBundle?.sha256) &&
               matchesExpectedUpdateSnapshot(current, after),
           );
           this.retireOffer(before);
@@ -3432,7 +3530,7 @@ class ServiceAppUpdate extends ServiceBase {
       const next = EAppUpdateStatus[step];
       // A cold resume has no proof of the preceding action succeeding.
       // Only the running machine may advance from the previous stage.
-      if (appInfo.currentUpdateAttemptId !== attemptId) return false;
+      if (!ownsAttempt(appInfo, attemptId)) return false;
       return Machine.flow(
         'AdmitCheck',
         { status, step, resume },
@@ -3445,7 +3543,7 @@ class ServiceAppUpdate extends ServiceBase {
           },
           true: async () => {
             if (step === 'downloadASC') clearTimeout(failedRecoveryTimerId);
-            this.armStageWatchdog(step, attemptId);
+            this.armStageWatchdog(step, attemptId ?? undefined);
             await updateStore.set((prev) => ({
               ...prev,
               errorText: undefined,
@@ -3503,7 +3601,7 @@ class ServiceAppUpdate extends ServiceBase {
             await updateStore.set((prev) => {
               if (
                 prev.status !== EAppUpdateStatus.verifyPackage ||
-                attemptId !== prev.currentUpdateAttemptId
+                !ownsAttempt(prev, attemptId)
               )
                 return prev;
               committed = true;
@@ -3595,9 +3693,10 @@ class ServiceAppUpdate extends ServiceBase {
       // A desktop re-prepare of an already ready package has no transfer.
       if (
         !(
-          attemptId === undefined && appInfo.status === EAppUpdateStatus.ready
+          (attemptId ?? undefined) === undefined &&
+          appInfo.status === EAppUpdateStatus.ready
         ) &&
-        attemptId !== appInfo.currentUpdateAttemptId
+        !ownsAttempt(appInfo, attemptId)
       )
         return 'Superseded' as const;
       const { status } = appInfo;
@@ -3614,14 +3713,10 @@ class ServiceAppUpdate extends ServiceBase {
           true: async () => {
             const latest = appInfo;
             const downloadedEvent = latest.downloadedEvent;
-            const isMatchingDownload = isMatchingDownloadedRelease({
-              event: downloadedEvent,
-              appVersion: latest.latestVersion,
-              bundleVersion: latest.jsBundleVersion,
-              sha256: latest.jsBundle?.sha256,
-              isJsBundle:
-                getUpdateFileType(latest) === EUpdateFileType.jsBundle,
-            });
+            const isMatchingDownload = isMatchingDownloadedRelease(
+              latest,
+              getUpdateFileType(latest) === EUpdateFileType.jsBundle,
+            );
             if (!isMatchingDownload) {
               defaultLogger.app.appUpdate.log(
                 'readyToInstall: downloaded release identity does not match target',
@@ -3657,6 +3752,7 @@ class ServiceAppUpdate extends ServiceBase {
                           intent: updateIntent({
                             ...latest,
                             readyAt: undefined,
+                            downloadedEvent: undefined,
                           }),
                         },
                       );
@@ -3836,13 +3932,34 @@ class ServiceAppUpdate extends ServiceBase {
                         return 'Rejected' as const;
                       },
                       true: async () => {
-                        if (!AppUpdate.prepareMacInstall) {
+                        if (!AppUpdate.preflightMacInstall) {
                           throw new OneKeyLocalError(
-                            'macOS update staging is unavailable',
+                            'macOS update preflight is unavailable',
                           );
                         }
-                        await AppUpdate.prepareMacInstall(latest);
-                        return publishReady();
+                        await AppUpdate.preflightMacInstall(latest);
+                        const result = await publishReady();
+                        return Machine.flow(
+                          'Prepared',
+                          { result },
+                          {
+                            Stop: () => result,
+                            Publish: async () => {
+                              // Arm only a revocable quit intent, under the same
+                              // target mutex as publication and withdrawal.
+                              // A lost quit-intent reply cannot undo Ready. The
+                              // published task still provides startup recovery.
+                              await AppUpdate.prepareQuitInstall?.(
+                                latest,
+                              ).catch((error) =>
+                                defaultLogger.app.appUpdate.log(
+                                  `Quit handoff unavailable: ${getUpdateError(error, 'install').code}`,
+                                ),
+                              );
+                              return result;
+                            },
+                          },
+                        );
                       },
                     },
                   );
@@ -3860,10 +3977,7 @@ class ServiceAppUpdate extends ServiceBase {
     });
   }
 
-  private async resetUnlocked() {
-    clearTimeout(syncTimerId);
-    clearTimeout(downloadTimeoutId);
-    clearTimeout(failedRecoveryTimerId);
+  private async resetUnlocked(claim?: (current: IAppUpdateInfo) => boolean) {
     // Full-replace set: every field absent from the object literal becomes
     // undefined. The explicit values below document fields whose clearing
     // is load-bearing — most notably lastUpdateDialogShownAt, so that
@@ -3872,19 +3986,28 @@ class ServiceAppUpdate extends ServiceBase {
     // `undefined`) for that field because the jotai persist layer drops
     // `undefined` keys during JSON serialization, which would leave the
     // previous timestamp on disk and silently re-suppress the dialog.
-    await updateStore.set({
-      latestVersion: platformEnv.version,
-      jsBundleVersion: platformEnv.bundleVersion,
-      updateStrategy: EUpdateStrategy.manual,
-      updateAt: 0,
-      summary: '',
-      status: EAppUpdateStatus.done,
-      jsBundle: undefined,
-      previousAppVersion: undefined,
-      isRollbackTarget: undefined,
-      downloadedEvent: undefined,
-      lastUpdateDialogShownAt: 0,
+    let committed = false;
+    await updateStore.set((current) => {
+      if (claim && !claim(current)) return current;
+      committed = true;
+      return {
+        latestVersion: platformEnv.version,
+        jsBundleVersion: platformEnv.bundleVersion,
+        updateStrategy: EUpdateStrategy.manual,
+        updateAt: 0,
+        summary: '',
+        status: EAppUpdateStatus.done,
+        jsBundle: undefined,
+        previousAppVersion: undefined,
+        isRollbackTarget: undefined,
+        downloadedEvent: undefined,
+        lastUpdateDialogShownAt: 0,
+      };
     });
+    if (!committed) return;
+    clearTimeout(syncTimerId);
+    clearTimeout(downloadTimeoutId);
+    clearTimeout(failedRecoveryTimerId);
     await this.backgroundApi.serviceApp.resetLaunchTimesAfterUpdate();
     // Schedule an immediate check so that if a newer version was released
     // while the user was installing the current one, it's discovered right away
@@ -3905,12 +4028,18 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   public async reset(expected?: IAppUpdateInfo) {
     await this.appShellTargetMutex.runExclusive(async () => {
-      if (
-        expected &&
-        !matchesExpectedUpdateSnapshot(await updateStore.get(), expected)
-      )
+      const snapshot = await updateStore.get();
+      if (expected && !matchesExpectedUpdateSnapshot(snapshot, expected))
         return;
-      await this.resetUnlocked();
+      if (
+        platformEnv.isDesktop &&
+        snapshot.downloadedEvent?.downloadUrl &&
+        getUpdateFileType(snapshot) === EUpdateFileType.appShell
+      ) {
+        await this.withdrawDesktopHandoff(snapshot, readTask(), true);
+      } else {
+        await this.resetUnlocked();
+      }
     });
   }
 
@@ -3944,11 +4073,26 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   @backgroundMethod()
-  public async updateLastDialogShownAt() {
-    await updateStore.set((prev) => ({
-      ...prev,
-      lastUpdateDialogShownAt: Date.now(),
-    }));
+  public async updateLastDialogShownAt(owner: {
+    intent: string;
+    status: EAppUpdateStatus;
+    storeUrl?: string;
+  }) {
+    await updateStore.set((prev) =>
+      Machine.flow(
+        'GuardRevision',
+        {
+          same:
+            updateIntent(prev) === owner.intent &&
+            prev.status === owner.status &&
+            prev.storeUrl === owner.storeUrl,
+        },
+        {
+          Commit: () => ({ ...prev, lastUpdateDialogShownAt: Date.now() }),
+          Discard: () => prev,
+        },
+      ),
+    );
   }
 
   @backgroundMethod()
@@ -4397,6 +4541,7 @@ class ServiceAppUpdate extends ServiceBase {
                 | { latestVersion?: string; downloadUrl?: string }
                 | undefined;
               let revokedQuitTarget: typeof supersededQuitTarget;
+              let withdrawal: IAppUpdateInfo | undefined;
               const publishReleaseInfo = (
                 prev: IAppUpdateInfo,
               ): IAppUpdateInfo => {
@@ -4481,7 +4626,10 @@ class ServiceAppUpdate extends ServiceBase {
                         prevTargetBundle !== nextTargetBundle ||
                         (!!prev.jsBundle?.sha256 &&
                           !!effectiveJsBundle?.sha256 &&
-                          prev.jsBundle.sha256 !== effectiveJsBundle.sha256) ||
+                          !sameSha256(
+                            prev.jsBundle.sha256,
+                            effectiveJsBundle.sha256,
+                          )) ||
                         hasJsBundleDiffRepair(prev, effectiveJsBundle) ||
                         (!!prev.blockedDownloadUrl &&
                           !!releaseInfo.downloadUrl &&
@@ -4678,7 +4826,10 @@ class ServiceAppUpdate extends ServiceBase {
                   },
                   {
                     Update: () => consider(true),
-                    Withdraw: () => clearDesktopAppShellTarget(prev),
+                    Withdraw: () => {
+                      withdrawal = prev;
+                      return prev;
+                    },
                     Keep: () => consider(false),
                   },
                 );
@@ -4686,6 +4837,10 @@ class ServiceAppUpdate extends ServiceBase {
               for (;;) {
                 supersededQuitTarget = undefined;
                 await updateStore.set(publishReleaseInfo);
+                if (withdrawal) {
+                  await this.withdrawDesktopHandoff(withdrawal, pendingTask);
+                  return;
+                }
                 if (!supersededQuitTarget) break;
                 if (!pendingTaskMatches(pendingTask)) return;
                 await AppUpdate.prepareQuitInstall?.(

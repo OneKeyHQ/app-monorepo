@@ -10,6 +10,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import {
+  type EAppUpdateStatus,
   isFirstLaunchAfterUpdated,
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
@@ -22,6 +23,7 @@ import {
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { getUpdateError } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { openStoreUrl } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -189,6 +191,7 @@ export const openUpdateStore = async (url: string, forced = false) => {
 };
 
 export const showUpdateDialogUI = ({
+  owner,
   store = false,
   dialog,
   intl,
@@ -197,6 +200,7 @@ export const showUpdateDialogUI = ({
   lastUpdateDialogShownAt,
   onConfirm,
 }: {
+  owner: { intent: string; status: EAppUpdateStatus; storeUrl?: string };
   store?: boolean;
   dialog: Pick<typeof Dialog, 'show'>;
   themeVariant: 'light' | 'dark';
@@ -215,8 +219,6 @@ export const showUpdateDialogUI = ({
     {
       false: () => undefined,
       true: () => {
-        void backgroundApiProxy.serviceAppUpdate.updateLastDialogShownAt();
-
         dialog.show({
           dismissOnOverlayPress: false,
           renderIcon: <LottieViewIcon themeVariant={themeVariant} />,
@@ -246,6 +248,13 @@ export const showUpdateDialogUI = ({
           },
           onConfirm,
         });
+        void backgroundApiProxy.serviceAppUpdate
+          .updateLastDialogShownAt(owner)
+          .catch((error: unknown) => {
+            defaultLogger.app.appUpdate.log(
+              getUpdateError(error, 'download').code,
+            );
+          });
       },
     },
   );

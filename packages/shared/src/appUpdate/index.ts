@@ -192,18 +192,34 @@ export const getUpdateFileType: (
 
 // A notification binds to the release and consent seen by its producer.
 export function updateIntent(info: IAppUpdateInfo) {
+  // Signed URLs may rotate while the verified artifact stays the same.
+  const artifact = (url?: string, sha256?: string, sha512?: string) => [
+    sha256?.toLowerCase(),
+    sha512,
+    sha256 || sha512 ? undefined : url,
+  ];
+  const { jsBundle, downloadedEvent: receipt } = info;
   return JSON.stringify([
     info.latestVersion,
     info.jsBundleVersion,
     info.currentUpdateAttemptId,
     info.updateStrategy,
-    !!info.storeUrl,
+    info.storeUrl,
     !!info.isRollbackTarget,
-    info.jsBundle?.sha256,
-    info.sha256,
-    info.sha512,
-    info.jsBundle?.diffSha256,
+    artifact(info.downloadUrl, info.sha256, info.sha512),
+    artifact(jsBundle?.downloadUrl, jsBundle?.sha256),
+    jsBundle?.signature,
+    artifact(jsBundle?.diffDownloadUrl, jsBundle?.diffSha256),
+    jsBundle?.diffSignature,
     info.readyAt,
+    receipt && [
+      receipt.latestVersion,
+      receipt.bundleVersion,
+      artifact(receipt.downloadUrl, receipt.sha256, receipt.sha512),
+      receipt.signature,
+      artifact(receipt.diffDownloadUrl, receipt.diffSha256),
+      receipt.diffSignature,
+    ],
   ]);
 }
 export function reentryFacts(

@@ -167,6 +167,7 @@ jest.mock('@onekeyhq/shared/src/modules3rdParty/auto-update', () => ({
     verifyASC: jest.fn(async () => undefined),
     downloadASC: jest.fn(async () => undefined),
     installPackage: jest.fn(async () => true),
+    preflightMacInstall: jest.fn(async () => undefined),
     prepareQuitInstall: jest.fn(async () => undefined),
     manualInstallPackage: jest.fn(async () => undefined),
     clearPackage: jest.fn(async () => undefined),
@@ -359,6 +360,153 @@ describe('ServiceAppUpdate state transitions', () => {
     jest.useRealTimers();
   });
 
+  test('offer identity distinguishes replaced evidence and permits signed link rotation', () => {
+    const old = {
+      ...atomValue,
+      latestVersion: '2.0.0',
+      downloadUrl: 'https://cdn.onekey.so/old',
+    };
+    const next = { ...old, downloadUrl: 'https://cdn.onekey.so/new' };
+    expect(updateIntent(old)).not.toEqual(updateIntent(next));
+    const sha256 = 'a'.repeat(64);
+    expect(updateIntent({ ...old, sha256 })).toEqual(
+      updateIntent({ ...next, sha256: sha256.toUpperCase() }),
+    );
+    const jsBundle = {
+      downloadUrl: old.downloadUrl,
+      sha256,
+      fileSize: 2,
+      signature: 'sig',
+    };
+    const info = { ...old, jsBundle, jsBundleVersion: '7' };
+    expect(updateIntent(info)).not.toEqual(
+      updateIntent({ ...info, jsBundle: { ...jsBundle, signature: 'new' } }),
+    );
+    expect(updateIntent(info)).not.toEqual(
+      updateIntent({
+        ...info,
+        downloadedEvent: {
+          ...jsBundle,
+          signature: 'new',
+          latestVersion: '2.0.0',
+          bundleVersion: '7',
+        },
+      }),
+    );
+  });
+
+  test('a legacy mobile verification keeps absent attempt ownership across JSON RPC', async () => {
+    const args = JSON.parse(JSON.stringify([true, undefined]));
+    resetAtom({ status: EAppUpdateStatus.verifyASC });
+    await expect(service.verifyASC(...args)).resolves.toBe(true);
+    resetAtom({ status: EAppUpdateStatus.verifyPackage });
+    await expect(service.verifyPackage(...args)).resolves.toBe(true);
+    resetAtom({
+      status: EAppUpdateStatus.verifyPackage,
+      currentUpdateAttemptId: 'replacement',
+    });
+    await expect(service.verifyPackage(...args)).resolves.toBe(false);
+    await expect(service.readyToInstall(undefined, atomValue)).resolves.toBe(
+      'Superseded',
+    );
+    await expect(service.readyToInstall(null, atomValue)).resolves.toBe(
+      'Superseded',
+    );
+    expect(atomValue.status).toBe(EAppUpdateStatus.verifyPackage);
+  });
+
+  test.each(['sha256', 'sha512'] as const)(
+    'a shell receipt with a stale %s cannot be published',
+    async (field) => {
+      const downloadUrl = 'https://cdn.onekey.so/app.dmg';
+      const sha256 = 'a'.repeat(64);
+      resetAtom({
+        status: EAppUpdateStatus.verifyPackage,
+        latestVersion: '2.0.0',
+        downloadUrl,
+        sha256,
+        sha512: 'current',
+        downloadedEvent: {
+          latestVersion: '2.0.0',
+          downloadUrl,
+          sha256,
+          sha512: 'current',
+          [field]: 'other',
+        },
+      });
+      await expect(service.readyToInstall()).resolves.toBe('Rejected');
+      expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+      expect(pendingInstallTaskValue).toBeUndefined();
+    },
+  );
+
+  test('BG rechecks desktop consent at admission after a pending target probe', async () => {
+    const { settingsPersistAtom } = require('../states/jotai/atoms');
+    const old = platformEnv.isDesktop;
+    Object.assign(platformEnv, { isDesktop: true });
+    const get = settingsPersistAtom.get;
+    const preference = { enableAutoDownloadAppUpdate: true };
+    settingsPersistAtom.get = jest.fn(async () => preference);
+    try {
+      resetAtom({
+        status: EAppUpdateStatus.notify,
+        updateStrategy: EUpdateStrategy.seamless,
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app.dmg',
+      });
+      jest
+        .spyOn(service, 'canDownloadCurrentTarget')
+        .mockImplementation(async () => {
+          preference.enableAutoDownloadAppUpdate = false;
+          return true;
+        });
+      await expect(
+        service.downloadPackage(atomValue, 'auto', true),
+      ).resolves.toBe(false);
+      expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+      await expect(
+        service.downloadPackage(atomValue, 'manual', false),
+      ).resolves.toBe(true);
+    } finally {
+      settingsPersistAtom.get = get;
+      Object.assign(platformEnv, { isDesktop: old });
+    }
+  });
+
+  test('case-only SHA-256 changes preserve the active URL renewal', async () => {
+    const sha256 = 'a'.repeat(64);
+    const jsBundle = {
+      downloadUrl: 'https://cdn.onekey.so/old',
+      fileSize: 42,
+      signature: 'same',
+      sha256,
+    };
+    resetAtom({
+      status: EAppUpdateStatus.downloadPackage,
+      currentUpdateAttemptId: 'live',
+      latestVersion: '1.0.0',
+      jsBundleVersion: '7',
+      jsBundle,
+    });
+    jest
+      .spyOn(service, 'fetchAppUpdateInfo')
+      .mockImplementationOnce(async () => {
+        atomValue = {
+          ...atomValue,
+          jsBundle: {
+            ...jsBundle,
+            downloadUrl: 'https://cdn.onekey.so/new',
+            sha256: sha256.toUpperCase(),
+          },
+        };
+        return atomValue;
+      });
+    await expect(service.refreshDownloadUrlForRetry()).resolves.toMatchObject({
+      refreshed: true,
+      jsBundleDownloadUrl: 'https://cdn.onekey.so/new',
+    });
+  });
+
   test('completion storage only acknowledges the installed release that is still current', async () => {
     resetAtom({ latestVersion: '1.0.0', status: EAppUpdateStatus.ready });
     const intent = updateIntent(await service.getUpdateInfo());
@@ -473,6 +621,50 @@ describe('ServiceAppUpdate state transitions', () => {
     expect(inspect).toHaveBeenCalledTimes(1);
     expect(await service.claimUiInstall()).toBeTruthy();
   });
+
+  test.each(['restarted', 'reloaded', 'unknown'])(
+    'desktop pending-task reconciliation after the UI owner exits (%s)',
+    async (scenario) => {
+      const original = Object.getOwnPropertyDescriptor(
+        globalThis,
+        'desktopApi',
+      );
+      const previous = platformEnv.isDesktop;
+      const start = Date.now() - 1000;
+      const setStart = (processStartAt?: number) =>
+        Object.defineProperty(globalThis, 'desktopApi', {
+          configurable: true,
+          value: { processStartAt },
+        });
+      try {
+        Object.assign(platformEnv, { isDesktop: true });
+        setStart(start);
+        resetPendingTask({ status: EPendingInstallTaskStatus.pending });
+        const token = await service.claimUiInstall();
+        expect(token).toBeTruthy();
+        jest.advanceTimersByTime(1000);
+        if (scenario === 'restarted') setStart(Date.now());
+        if (scenario === 'unknown') setStart();
+        const replacement = createService();
+        const inspect = jest
+          .spyOn(
+            replacement.pendingInstallTaskService,
+            'processPendingInstallTask',
+          )
+          .mockResolvedValue(true);
+        const pending = replacement.processPendingInstallTask();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(inspect).toHaveBeenCalledTimes(scenario === 'restarted' ? 1 : 0);
+        await replacement.releaseUiInstall(token!);
+        await expect(pending).resolves.toBe(true);
+        expect(inspect).toHaveBeenCalledTimes(1);
+      } finally {
+        Object.assign(platformEnv, { isDesktop: previous });
+        if (original) Object.defineProperty(globalThis, 'desktopApi', original);
+        else Reflect.deleteProperty(globalThis, 'desktopApi');
+      }
+    },
+  );
 
   test.each(['expiry', 'release', 'renewal'])(
     'BG startup rechecks a pending task once after UI lease %s',
@@ -2089,6 +2281,69 @@ describe('ServiceAppUpdate state transitions', () => {
       },
     );
 
+    test.each(['Rejected', 'Superseded', 'Published'] as const)(
+      'macOS only arms quit installation after Ready is committed (%s)',
+      async (result) => {
+        const {
+          AppUpdate,
+        } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+        const platform = require('@onekeyhq/shared/src/platformEnv').default;
+        platform.isDesktop = true;
+        platform.isDesktopMac = true;
+        const receipt = {
+          latestVersion: '2.0.0',
+          downloadUrl: 'https://cdn.onekey.so/release.zip',
+        };
+        resetAtom({
+          ...receipt,
+          status: EAppUpdateStatus.verifyPackage,
+          downloadedEvent: receipt,
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        jest
+          .spyOn(service, 'shouldSkipTargetByControl')
+          .mockResolvedValue(false);
+        jest
+          .spyOn(
+            service.backgroundApi.servicePendingInstallTask,
+            'syncPendingInstallTaskWithReleaseInfo',
+          )
+          .mockImplementationOnce(async () => {
+            expect(AppUpdate.preflightMacInstall).toHaveBeenCalledTimes(1);
+            expect(AppUpdate.prepareQuitInstall).not.toHaveBeenCalled();
+            if (result === 'Superseded') {
+              atomValue = { ...atomValue, latestVersion: '3.0.0' };
+            }
+            return {
+              result: result === 'Rejected' ? 'Rejected' : 'Stored',
+              rollback: false,
+            };
+          });
+        AppUpdate.prepareQuitInstall.mockImplementationOnce(
+          async (target?: IAppUpdateInfo) => {
+            if (target) expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+          },
+        );
+        try {
+          await expect(service.readyToInstall()).resolves.toBe(result);
+          if (result === 'Published') {
+            expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(
+              expect.objectContaining({ downloadedEvent: receipt }),
+            );
+          } else {
+            expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(1);
+            expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(
+              undefined,
+              receipt,
+            );
+          }
+        } finally {
+          platform.isDesktop = false;
+          platform.isDesktopMac = false;
+        }
+      },
+    );
+
     test('a rejected queue write revokes the staged quit installer', async () => {
       const {
         AppUpdate,
@@ -2710,9 +2965,33 @@ describe('ServiceAppUpdate state transitions', () => {
       resetAtom({ lastUpdateDialogShownAt: undefined });
 
       const before = Date.now();
-      await service.updateLastDialogShownAt();
+      await service.updateLastDialogShownAt({
+        intent: updateIntent(atomValue),
+        status: atomValue.status,
+        storeUrl: atomValue.storeUrl,
+      });
 
       expect(atomValue.lastUpdateDialogShownAt).toBeGreaterThanOrEqual(before);
+    });
+
+    test.each([
+      { latestVersion: '3.0.0' },
+      { status: EAppUpdateStatus.done },
+      { storeUrl: 'https://apps.apple.com/other' },
+    ])('a stale offer cannot throttle a replacement %j', async (change) => {
+      resetAtom({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.notify,
+        storeUrl: 'https://apps.apple.com/current',
+      });
+      const owner = {
+        intent: updateIntent(atomValue),
+        status: atomValue.status,
+        storeUrl: atomValue.storeUrl,
+      };
+      resetAtom({ ...atomValue, ...change });
+      await service.updateLastDialogShownAt(owner);
+      expect(atomValue.lastUpdateDialogShownAt).toBeUndefined();
     });
 
     test('clearLastDialogShownAt resets timestamp to 0 (persist-safe sentinel)', async () => {
@@ -8016,6 +8295,89 @@ describe('update self-healing and startup self-check', () => {
     });
   });
 
+  test.each([
+    'withdraw',
+    'blocked',
+    'reset',
+    'replacedBefore',
+    'replacedDuring',
+  ] as const)(
+    'desktop handoff revokes only the owned installer and pending revision (%s)',
+    async (mode) => {
+      Object.assign(platformEnv, { isDesktop: true, isDesktopMac: true });
+      const {
+        AppUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const receipt = {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/artifact-2.zip',
+      };
+      const task = {
+        taskId: 'appShell:2.0.0:direct',
+        revision: 1,
+        status: EPendingInstallTaskStatus.pending,
+        type: EPendingInstallTaskType.appInstall,
+        action: EPendingInstallTaskAction.installApp,
+        targetAppVersion: '2.0.0',
+        targetBundleVersion: '1',
+        payload: {
+          ...receipt,
+          updateStrategy: EUpdateStrategy.silent,
+          channel: 'direct',
+        },
+      };
+      const newer = { ...task, revision: 2 };
+      resetPendingTask(task);
+      resetAtom({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.ready,
+        readyAt: 1234,
+        downloadedEvent: receipt,
+        downloadUrl: 'https://cdn.onekey.so/release.zip',
+        updateStrategy: EUpdateStrategy.silent,
+      });
+      jest.spyOn(service, 'fetchConfig').mockImplementationOnce(async () => {
+        if (mode === 'replacedBefore') resetPendingTask(newer);
+        return mode === 'blocked'
+          ? {
+              version: '3.0.0',
+              updateStrategy: EUpdateStrategy.manual,
+              downloadUrl: 'https://cdn.onekey.so/app-3.0.0.zip',
+              sha256: 'a'.repeat(64),
+            }
+          : { version: '1.0.0', updateStrategy: EUpdateStrategy.manual };
+      });
+      if (mode === 'blocked')
+        jest
+          .spyOn(service, 'shouldSkipTargetByControl')
+          .mockResolvedValue(true);
+      if (mode === 'replacedDuring')
+        AppUpdate.prepareQuitInstall.mockImplementationOnce(async () => {
+          resetPendingTask(newer);
+        });
+      if (mode === 'reset') await service.reset(atomValue);
+      else
+        await service.verifyDesktopAppShellBeforeDownload({
+          latestVersion: '2.0.0',
+        });
+      if (mode === 'replacedBefore')
+        expect(AppUpdate.prepareQuitInstall).not.toHaveBeenCalled();
+      else
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(
+          undefined,
+          receipt,
+        );
+      if (mode === 'replacedDuring' || mode === 'replacedBefore') {
+        expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+        expect(pendingInstallTaskValue).toEqual(newer);
+      } else {
+        expect(atomValue.status).toBe(EAppUpdateStatus.done);
+        expect(atomValue.downloadedEvent).toBeUndefined();
+        expect(pendingInstallTaskValue).toBeUndefined();
+      }
+    },
+  );
+
   test('an older desktop withdrawal cannot override a newer confirmation', async () => {
     Object.assign(platformEnv, { isDesktop: true });
     const release = {
@@ -8828,6 +9190,7 @@ describe('update self-healing and startup self-check', () => {
       BundleUpdate,
     } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
     const downloadedEvent = {
+      downloadUrl: 'https://cdn.onekey.so/full',
       latestVersion: '1.0.0',
       bundleVersion: '91',
       diffSha256: 'b'.repeat(64),
@@ -8839,6 +9202,7 @@ describe('update self-healing and startup self-check', () => {
         latestVersion: '1.0.0',
         jsBundleVersion: '91',
         currentUpdateAttemptId: 'original',
+        jsBundle: { ...downloadedEvent },
         downloadedEvent,
         updateStrategy: EUpdateStrategy.manual,
       });
@@ -8926,6 +9290,36 @@ describe('update self-healing and startup self-check', () => {
       await expect(service.clearReplacedDiff(expected)).resolves.toBe(true);
       expect(BundleUpdate.clearDownload).toHaveBeenCalledTimes(1);
     });
+
+    test.each(['diffSha256', 'diffSignature', 'sha256', 'signature'] as const)(
+      'stale %s cannot consume a diff retry',
+      async (field) => {
+        const jsBundle = {
+          downloadUrl: 'https://cdn.onekey.so/full',
+          sha256: downloadedEvent.sha256,
+          fileSize: 42,
+          signature: 'sig',
+          diffSignature: 'diffSig',
+          diffSha256: downloadedEvent.diffSha256,
+        };
+        resetAtom({
+          ...atomValue,
+          jsBundle,
+          downloadedEvent: {
+            ...downloadedEvent,
+            signature: 'sig',
+            diffSignature: 'diffSig',
+            [field]: 'other',
+          },
+        });
+        const original = atomValue;
+        await expect(
+          service.recoverMissingDiff({ ...atomValue }),
+        ).resolves.toBeUndefined();
+        expect(BundleUpdate.clearDownload).not.toHaveBeenCalled();
+        expect(atomValue).toBe(original);
+      },
+    );
 
     test('concurrent reports clean exactly once', async () => {
       const snapshot = { ...atomValue };

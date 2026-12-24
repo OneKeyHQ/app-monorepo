@@ -2424,6 +2424,144 @@ describe('servicePendingInstallTask', () => {
     });
   });
 
+  test.each(['cleanup', 'budget commit'] as const)(
+    'a newer attempt during corrupt package %s keeps its ready receipt and cannot be frozen',
+    async (stage) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      pendingTaskValue = makeSwitchTask();
+      const replacement = makeSwitchTask({ revision: 2 });
+      setState({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '2',
+        status: EAppUpdateStatus.ready,
+        updateStrategy: EUpdateStrategy.seamless,
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '2',
+          signature: 'sig-2',
+        },
+        fullFlowRetryByTarget: {
+          '1.0.0:2': { count: 2, updatedAt: Date.now() },
+        },
+      });
+      BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+      BundleUpdate.verifyExtractedBundle.mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.integrityFailed,
+          step: 'verifyPackage',
+        }),
+      );
+      if (stage === 'cleanup') {
+        BundleUpdate.clearDownload.mockImplementationOnce(async () => {
+          pendingTaskValue = replacement;
+        });
+      } else {
+        const logger = require('@onekeyhq/shared/src/logger/logger')
+          .defaultLogger.app.appUpdate;
+        logger.fullFlowRetryTriggered.mockImplementationOnce(() => {
+          pendingTaskValue = replacement;
+        });
+      }
+      await createService().processPendingInstallTask();
+      expect(pendingTaskValue).toEqual(replacement);
+      if (stage === 'cleanup')
+        expect(appUpdateState.fullFlowRetryByTarget?.['1.0.0:2']?.count).toBe(
+          2,
+        );
+      expect(appUpdateState.freezeUntil).toBeUndefined();
+      expect(appUpdateState.ignoredTargets?.['1.0.0:2']).toBeUndefined();
+      expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
+      expect(appUpdateState.downloadedEvent?.signature).toBe('sig-2');
+    },
+  );
+
+  test('a legacy missing shell still exhausts the retry budget after invalidating its receipt', async () => {
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const task = makeAppShellInstallTask();
+    pendingTaskValue = task;
+    const sha512 = `${'a'.repeat(86)}==`;
+    setState({
+      latestVersion: task.targetAppVersion,
+      status: EAppUpdateStatus.ready,
+      updateStrategy: EUpdateStrategy.seamless,
+      sha512,
+      downloadedEvent: {
+        latestVersion: task.targetAppVersion,
+        downloadUrl: task.payload.downloadUrl,
+        sha512,
+      },
+      fullFlowRetryByTarget: { '2.0.0:1': { count: 2, updatedAt: Date.now() } },
+    });
+    AppUpdate.checkPackageAvailability.mockResolvedValueOnce({
+      status: 'missing',
+    });
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(appUpdateState.downloadedEvent).toBeUndefined();
+    expect(appUpdateState.freezeUntil).toBeGreaterThan(Date.now());
+    expect(appUpdateState.ignoredTargets?.['2.0.0:1']?.reason).toBe(
+      'FULL_FLOW_RETRY_EXHAUSTED',
+    );
+  });
+
+  test.each([false, true])(
+    'a legacy missing bundle rechecks its digest after cleanup (replacement=%s)',
+    async (replaced) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      pendingTaskValue = makeSwitchTask();
+      const sha256 = 'a'.repeat(64);
+      const jsBundle = {
+        signature: 'sig-2',
+        sha256,
+        downloadUrl: 'https://cdn.onekey.so/bundle-v2.zip',
+      };
+      setState({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '2',
+        status: EAppUpdateStatus.ready,
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle,
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '2',
+          ...jsBundle,
+        },
+        fullFlowRetryByTarget: {
+          '1.0.0:2': { count: 2, updatedAt: Date.now() },
+        },
+      });
+      BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+      BundleUpdate.clearDownload.mockImplementationOnce(async () => {
+        if (replaced)
+          setState({
+            ...appUpdateState,
+            jsBundle: { ...jsBundle, sha256: 'b'.repeat(64) },
+          });
+      });
+      await createService().processPendingInstallTask();
+      expect(appUpdateState.downloadedEvent).toBeUndefined();
+      expect(pendingTaskValue).toBeUndefined();
+      if (replaced) {
+        expect(appUpdateState.fullFlowRetryByTarget?.['1.0.0:2']?.count).toBe(
+          2,
+        );
+        expect(appUpdateState.freezeUntil).toBeUndefined();
+        expect(appUpdateState.ignoredTargets?.['1.0.0:2']).toBeUndefined();
+      } else {
+        expect(appUpdateState.freezeUntil).toBeGreaterThan(Date.now());
+        expect(appUpdateState.ignoredTargets?.['1.0.0:2']?.reason).toBe(
+          'FULL_FLOW_RETRY_EXHAUSTED',
+        );
+      }
+    },
+  );
+
   test('fullFlowRetryCount exceeds MAX_FULL_FLOW_RETRY freezes target', async () => {
     const service = createService();
     const autoUpdate = require('@onekeyhq/shared/src/modules3rdParty/auto-update');

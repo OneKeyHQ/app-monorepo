@@ -31,6 +31,7 @@ import {
   canInstallBundleFromUi,
   eventName,
   receiptFacts,
+  sameSha256,
 } from '@onekeyhq/shared/src/appUpdate/policy';
 import {
   EAppEventBusNames,
@@ -386,6 +387,7 @@ export function resetDiffFallbackTargetsForTest() {
 }
 
 type ITransferOptions = {
+  automatic?: boolean;
   intent?: string;
   expectedStatus?: EAppUpdateStatus;
   userInitiated?: boolean;
@@ -405,7 +407,7 @@ function matchesRequest(
     live.currentUpdateAttemptId === attemptId &&
     live.latestVersion === expected.latestVersion &&
     live.jsBundleVersion === expected.jsBundleVersion &&
-    live.jsBundle?.sha256 === expected.jsBundle?.sha256 &&
+    sameSha256(live.jsBundle?.sha256, expected.jsBundle?.sha256) &&
     getUpdateFileType(live) === getUpdateFileType(expected)
   );
 }
@@ -465,11 +467,15 @@ async function verifySignature(
                         snapshot.latestVersion === expected.latestVersion &&
                         snapshot.jsBundleVersion === expected.jsBundleVersion &&
                         snapshot.status === EAppUpdateStatus.verifyASC &&
-                        snapshot.jsBundle?.sha256 ===
-                          expected.jsBundle?.sha256 &&
+                        sameSha256(
+                          snapshot.jsBundle?.sha256,
+                          expected.jsBundle?.sha256,
+                        ) &&
                         snapshot.updateStrategy === expected.updateStrategy &&
-                        snapshot.downloadedEvent?.diffSha256 ===
-                          params.diffSha256 &&
+                        sameSha256(
+                          snapshot.downloadedEvent?.diffSha256,
+                          params.diffSha256,
+                        ) &&
                         snapshot.downloadedEvent?.diffSignature ===
                           params.diffSignature),
                   },
@@ -1333,8 +1339,8 @@ const useDownloadPackageImpl = () => {
                 downloaded.diffDownloadUrl === observed.diffDownloadUrl &&
                 downloaded.signature === observed.signature &&
                 downloaded.diffSignature === observed.diffSignature &&
-                downloaded.sha256 === observed.sha256 &&
-                downloaded.diffSha256 === observed.diffSha256 &&
+                sameSha256(downloaded.sha256, observed.sha256) &&
+                sameSha256(downloaded.diffSha256, observed.diffSha256) &&
                 downloaded.sha512 === observed.sha512,
               unsafe: proof.unsafe,
             }),
@@ -1373,7 +1379,11 @@ const useDownloadPackageImpl = () => {
         log.softwareUpdateStarted(softwareUpdateParams);
         log.startCheckForUpdates(fileType, params.updateStrategy);
         try {
-          const canStart = await service.downloadPackage(params, attemptId);
+          const canStart = await service.downloadPackage(
+            params,
+            attemptId,
+            !!options?.automatic,
+          );
           if (!canStart) return Outcome.Superseded;
           const result = await downloadArtifact(params, allowDiff, attemptId);
           if (!result) {
@@ -1860,7 +1870,7 @@ const useDownloadPackageImpl = () => {
                 if (!step) return 'skipped' as const;
                 await runTransfer(
                   Machine.rules.ResumeAction({ entry: step }),
-                  { onForceUpdate },
+                  { onForceUpdate, automatic: true },
                   expected,
                 );
                 return 'executed' as const;
@@ -1911,21 +1921,6 @@ const useDownloadPackageImpl = () => {
       onConfirm?: () => void;
       onCancel?: () => void;
     }) => {
-      const respond = async (action: () => void) => {
-        const live = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        Machine.flow(
-          'IncompleteDialog',
-          {
-            same: updateIntent(live) === intent,
-            status: live.status,
-            locked: await backgroundApiProxy.serviceApp.isAppLocked(),
-          },
-          {
-            true: action,
-            false: () => undefined,
-          },
-        );
-      };
       Dialog.show({
         title: intl.formatMessage({
           id: ETranslations.update_update_incomplete_text,
@@ -1937,18 +1932,37 @@ const useDownloadPackageImpl = () => {
         onConfirmText: intl.formatMessage({
           id: ETranslations.update_update_now,
         }),
-        onConfirm: () =>
-          respond(() => {
-            void downloadPackage({ userInitiated: true, intent });
-            onConfirm?.();
-          }),
+        onConfirm: async () => {
+          const checks = await Promise.all([
+            backgroundApiProxy.serviceAppUpdate.getUpdateInfo(),
+            backgroundApiProxy.serviceApp.isAppLocked(),
+          ]).catch((error: unknown) => {
+            defaultLogger.app.appUpdate.log(
+              getUpdateError(error, 'download').code,
+            );
+          });
+          if (!checks) return;
+          const [live, locked] = checks;
+          Machine.flow(
+            'IncompleteDialog',
+            {
+              same: updateIntent(live) === intent,
+              status: live.status,
+              locked,
+            },
+            {
+              true: () => {
+                void downloadPackage({ userInitiated: true, intent });
+                onConfirm?.();
+              },
+              false: () => undefined,
+            },
+          );
+        },
         onCancelText: intl.formatMessage({
           id: ETranslations.global_later,
         }),
-        onCancel: () =>
-          respond(() => {
-            onCancel?.();
-          }),
+        onCancel: () => onCancel?.(),
       });
     },
     [downloadPackage, intl],
@@ -2054,6 +2068,7 @@ const useDownloadPackageImpl = () => {
                             Prompt: async () => {
                               prompt({
                                 ...initialUpdateInfo,
+                                downloadedEvent: undefined,
                                 readyAt: undefined,
                               });
                             },
@@ -2061,6 +2076,7 @@ const useDownloadPackageImpl = () => {
                               showUpdateError(error);
                               prompt({
                                 ...initialUpdateInfo,
+                                downloadedEvent: undefined,
                                 readyAt: undefined,
                               });
                             },

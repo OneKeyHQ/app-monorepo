@@ -158,7 +158,10 @@ function httpFact(status?: number) {
     case 505:
       return 'unsupported';
     default:
-      return status !== undefined && status >= 500 && status <= 599
+      return status !== undefined &&
+        Number.isInteger(status) &&
+        status >= 500 &&
+        status <= 599
         ? 'server'
         : 'ordinary';
   }

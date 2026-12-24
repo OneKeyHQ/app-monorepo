@@ -270,7 +270,8 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     [toUpdatePreviewPage],
   );
   const downloadPackage = useCallback(
-    (intent?: string) => downloadUpdatePackage({ onForceUpdate, intent }),
+    (intent?: string) =>
+      downloadUpdatePackage({ onForceUpdate, intent, automatic: true }),
     [downloadUpdatePackage, onForceUpdate],
   );
 
@@ -279,85 +280,102 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       scheduleUpdateUi(async () => {
         await whenAppUnlocked();
         const service = backgroundApiProxy.serviceAppUpdate;
-        const current = await service.getUpdateInfo();
-        const matches = (expected: IAppUpdateInfo, live: IAppUpdateInfo) =>
-          updateIntent(expected) === updateIntent(live) &&
-          expected.status === live.status &&
-          expected.storeUrl === live.storeUrl;
-        await runFromSnapshot(PolicyState.Offer, PolicyEvent.Refresh, {
-          onReadPrompt: async () =>
-            PolicyEvent[
-              Machine.rules.RevisionResult({
-                same: matches(params, current),
-                locked: await backgroundApiProxy.serviceApp.isAppLocked(),
-              })
-            ],
-          onShowOffer: async () => {
-            if (!mounted.current) return null;
-            const shell =
-              getUpdateFileType(current) === EUpdateFileType.appShell;
-            showUpdateDialogUI({
-              dialog,
-              intl,
-              themeVariant,
-              store: shell && !!current.storeUrl,
-              summary: current.summary ?? '',
-              lastUpdateDialogShownAt: current.lastUpdateDialogShownAt,
-              onConfirm: () => {
-                scheduleUpdateUi(async () => {
-                  const live = await service.getUpdateInfo();
-                  Machine.flow(
-                    'PromptOwner',
-                    {
-                      locked: await backgroundApiProxy.serviceApp.isAppLocked(),
-                      same: mounted.current && matches(current, live),
-                    },
-                    {
-                      false: () => undefined,
-                      true: () => {
-                        defaultLogger.app.component.confirmedInUpdateDialog();
-                        Machine.flow(
-                          'ConfirmDialog',
-                          {
-                            extension: !!platformEnv.isExtension,
-                            shell,
-                            store: !!live.storeUrl,
-                          },
-                          {
-                            Store: () => {
-                              if (live.storeUrl)
-                                void openUpdateStore(live.storeUrl);
-                            },
-                            CheckLive: () =>
-                              Machine.flow(
-                                'LivePage',
-                                { status: live.status },
-                                {
-                                  Verified: () => {
-                                    navigation.pushModal(
-                                      EModalRoutes.AppUpdateModal,
-                                      {
-                                        screen: EAppUpdateRoutes.DownloadVerify,
-                                        params: {
-                                          isForceUpdate: isForceUpdateStrategy(
-                                            live.updateStrategy,
-                                          ),
-                                        },
-                                      },
-                                    );
-                                  },
-                                  Preview: () =>
-                                    toUpdatePreviewPage(isFull, params),
-                                },
-                              ),
-                          },
-                        );
-                      },
-                    },
-                  );
-                }, 120);
+        const owner = {
+          intent: updateIntent(params),
+          status: params.status,
+          storeUrl: params.storeUrl,
+        };
+        const readPrompt = async () => {
+          const checks = await Promise.all([
+            service.getUpdateInfo(),
+            backgroundApiProxy.serviceApp.isAppLocked(),
+          ]).catch((error: unknown) => {
+            defaultLogger.app.appUpdate.log(
+              getUpdateError(error, 'download').code,
+            );
+          });
+          if (!checks) return undefined;
+          const [live, locked] = checks;
+          return {
+            live,
+            locked,
+            same:
+              mounted.current &&
+              updateIntent(live) === owner.intent &&
+              live.status === owner.status &&
+              live.storeUrl === owner.storeUrl,
+          };
+        };
+        const withPrompt = async (act: (live: IAppUpdateInfo) => void) => {
+          const snapshot = await readPrompt();
+          if (!snapshot) return;
+          const { same, locked, live } = snapshot;
+          Machine.flow(
+            'PromptOwner',
+            { same, locked },
+            {
+              true: () => act(live),
+              false: () => undefined,
+            },
+          );
+        };
+        const confirm = (live: IAppUpdateInfo) => {
+          defaultLogger.app.component.confirmedInUpdateDialog();
+          Machine.flow(
+            'ConfirmDialog',
+            {
+              extension: !!platformEnv.isExtension,
+              shell: getUpdateFileType(live) === EUpdateFileType.appShell,
+              store: !!live.storeUrl,
+            },
+            {
+              Store: () => {
+                if (live.storeUrl) void openUpdateStore(live.storeUrl);
               },
-            });
+              CheckLive: () =>
+                Machine.flow(
+                  'LivePage',
+                  { status: live.status },
+                  {
+                    Verified: () => {
+                      navigation.pushModal(EModalRoutes.AppUpdateModal, {
+                        screen: EAppUpdateRoutes.DownloadVerify,
+                        params: {
+                          isForceUpdate: isForceUpdateStrategy(
+                            live.updateStrategy,
+                          ),
+                        },
+                      });
+                    },
+                    Preview: () => toUpdatePreviewPage(isFull, live),
+                  },
+                ),
+            },
+          );
+        };
+        await runFromSnapshot(PolicyState.Offer, PolicyEvent.Refresh, {
+          onReadPrompt: async () => {
+            const snapshot = await readPrompt();
+            if (!snapshot) return PolicyEvent.Replaced;
+            const { same, locked } = snapshot;
+            return PolicyEvent[Machine.rules.RevisionResult({ same, locked })];
+          },
+          onShowOffer: async () => {
+            await withPrompt((current) =>
+              showUpdateDialogUI({
+                owner,
+                dialog,
+                intl,
+                themeVariant,
+                store:
+                  getUpdateFileType(current) === EUpdateFileType.appShell &&
+                  !!current.storeUrl,
+                summary: current.summary ?? '',
+                lastUpdateDialogShownAt: current.lastUpdateDialogShownAt,
+                onConfirm: () =>
+                  scheduleUpdateUi(() => withPrompt(confirm), 120),
+              }),
+            );
             return null;
           },
         });
@@ -817,7 +835,11 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 scheduleFetchUpdateInfo();
               },
               downloadPackage: () => {
-                void downloadUpdatePackage({ ...transfer, onForceUpdate });
+                void downloadUpdatePackage({
+                  ...transfer,
+                  onForceUpdate,
+                  automatic: true,
+                });
               },
               downloadASC: () => {
                 void downloadASC(transfer);

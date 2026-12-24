@@ -13,7 +13,7 @@ esac
 
 # Build the pinned CLI in isolation until a released dev dependency supports
 # single-target verification. Do not install or execute a workspace lifecycle.
-revision=beeeed4a1322b08b25f20a624e8e0358f63e79ff
+revision=05dfee27fde131d03ed570bee2160ebf8ed69ed9
 cli="${TLA_DECISIONS_CLI:-}"
 work=
 scratch=
@@ -68,6 +68,11 @@ if [[ "$command" = verify ]]; then
   yarn jest --runInBand --reporters=default --runTestsByPath \
     packages/kit/src/provider/Bootstrap.intercom.test.tsx \
     packages/kit/src/{provider/SplashProvider,routes/config/coldStartOnboardingState}.test.ts \
+    packages/kit-bg/src/services/__tests__/ServiceAppUpdate.otaTelemetry.test.ts \
+    packages/kit-bg/src/desktopApis/DesktopApiAppUpdate.test.ts \
+    apps/desktop/app/libs/{appQuitHandlers,rendererRecoveryHandlers}.test.ts \
+    packages/kit/src/components/AppUpdate/updateDialogs.test.tsx \
+    packages/shared/src/modules3rdParty/auto-update/error.test.ts \
     packages/shared/src/appUpdate/{policy,machineDispatch,stateMachineContract}.test.ts \
     packages/kit/src/components/AppUpdate/{transferMachine,updateMutex}.test.ts
   scratch="$(mktemp -d "$root/.update-bindings.XXXXXXXX")"

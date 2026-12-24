@@ -1244,6 +1244,32 @@
         true
       ]
     },
+    "AdmitTransfer": {
+      "axes": {
+        "eligible": [
+          false,
+          true
+        ],
+        "enabled": [
+          false,
+          true
+        ],
+        "matching": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      ]
+    },
     "AfterTask": {
       "axes": {
         "acknowledged": [
