@@ -1527,6 +1527,31 @@ describe('Market pair while the Home copy is refused as older', () => {
     expectMarketPair(marketToken);
   });
 
+  it.each(['done', 'provisional'])(
+    'imports a token again on the way back to it (first import %s)',
+    async (firstImport) => {
+      const request = deferred<ISwapNetwork[]>();
+      if (firstImport === 'provisional') {
+        mockFetchNetworks.mockReturnValue(request.promise);
+      }
+      // A wallet was connected for the first token and is gone for the next.
+      mockHome(homeAccount, ownRevision + 1);
+      const view = renderMarket();
+      await waitFor(() => expect(mockFetchNetworks).toHaveBeenCalledTimes(1));
+      await act(async () => {});
+      expect(selectedAccount).toEqual(homeAccount);
+      expectMarketPair(marketToken);
+      mockHome(noWallet);
+
+      await act(async () => view.rerender(nextParams));
+      expectMarketPair(nextToken);
+      await act(async () => request.resolve([freshNetwork, solNetwork]));
+      await act(async () => view.rerender(marketParams));
+
+      expectMarketPair(marketToken);
+    },
+  );
+
   it('sets the pair once and keeps a token picked afterwards', async () => {
     const view = await openMarket();
     mockSwapActions.current.syncNetworksSort.mockClear();

@@ -2414,6 +2414,10 @@ export function useSwapInit(
           void syncNetworksSort(marketToken.networkId);
         }
         if (isMarketPairWithoutHome) {
+          // The form has left the pair of any earlier import, done or provisional.
+          // Forget that one, or the way back to its token would skip the import.
+          consumedSwapInitParamsKeyRef.current = undefined;
+          deferredImportedTokensRef.current = undefined;
           marketPairWithoutHomeRef.current = {
             key: swapInitParamsConsumptionKey,
             hasRefreshedNetworks: hasRefreshedSwapNetworksRef.current,
