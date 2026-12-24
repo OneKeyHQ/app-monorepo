@@ -1,3 +1,5 @@
+import { pickBy } from 'lodash';
+
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { loggerConfig } from '@onekeyhq/shared/src/logger/loggerConfig';
 import type { IBleCommunicationTelemetry } from '@onekeyhq/shared/src/logger/scopes/hardware/scenes/connection';
@@ -135,6 +137,73 @@ function parseBleFileWriteLogPayload(
   }
 }
 
+// Calls about the device itself. The log keeps them as the SDK prints them.
+const SDK_DEVICE_CALL =
+  /^(check|detect|device|firmware|getDeviceState|getFeatures|getOnekeyFeatures|search)/;
+const sdkDeviceCallIds = new Set<unknown>();
+
+function parseSdkObject(part: string): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(part);
+    return value && typeof value === 'object'
+      ? (value as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// An object the SDK prints is a request, a reply or an error. The log says which
+// call it belongs to and how it ended, not what is in it.
+function describeSdkLogPart(part: unknown): unknown {
+  if (typeof part !== 'string') {
+    return part;
+  }
+  const value = parseSdkObject(part);
+  if (!value) {
+    const method = / method=(\S+)/.exec(part)?.[1] ?? '';
+    return SDK_DEVICE_CALL.test(method)
+      ? part
+      : part.replace(/ error=[\s\S]*$/, '');
+  }
+  const { id, type, request, success } = value;
+  const payload = (value.payload ?? {}) as { method?: unknown; code?: unknown };
+  const isCall = type === 'iframe-call';
+  const method = isCall ? payload.method : value.method;
+  const isDeviceCall = isCall && SDK_DEVICE_CALL.test(String(method));
+  const isDeviceReply =
+    sdkDeviceCallIds.delete(id) && type === 'RESPONSE_EVENT';
+  if (isDeviceCall && id) {
+    sdkDeviceCallIds.add(id);
+  }
+  if (isDeviceCall || isDeviceReply) {
+    return part;
+  }
+  return JSON.stringify(
+    pickBy(
+      {
+        id,
+        type,
+        method,
+        request,
+        success,
+        errorCode: success === false ? payload.code : value.errorCode,
+        size: value.payload === '[REDACTED]' ? undefined : part.length,
+      },
+      (field) =>
+        typeof field === 'string'
+          ? /^[\w-]{1,64}$/.test(field)
+          : typeof field === 'number' || typeof field === 'boolean',
+    ),
+  );
+}
+
+function buildSdkLogMessage(payload: readonly unknown[]): string {
+  return String(payload[0]).includes('@onekey/hd-core')
+    ? payload.map(describeSdkLogPart).join(' ')
+    : payload.join(' ');
+}
+
 function hardwareLog(name: string, ...args: any[]) {
   try {
     defaultLogger.hardware.sdkLog.serviceEvent(
@@ -164,6 +233,7 @@ function maskLogIdentifier(value?: string | null): string | undefined {
 }
 
 export default {
+  buildSdkLogMessage,
   hardwareLog,
   maskLogIdentifier,
   parseBleMtuReadyLogPayload,
