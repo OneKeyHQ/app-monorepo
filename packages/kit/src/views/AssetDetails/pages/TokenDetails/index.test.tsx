@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 import TokenDetailsModal from '.';
 
@@ -167,6 +167,28 @@ it('orders aggregate tabs by descending fiat as details arrive and keeps the sel
     'Scroll',
   ]);
   expect(mockFooterNetwork).toBe('Unichain');
+});
+
+it('opens a mounted member tab on the address created since the page opened', () => {
+  const { accountId } = mockTokens[0];
+  mockTokens[0].accountId = '';
+  try {
+    render(<TokenDetailsModal />);
+    const memberAccountId = () =>
+      (
+        mockPager.pages.find((page) => page.key === mockTokens[0].$key)
+          ?.children as ReactElement<{ accountId: string }>
+      ).props.accountId;
+    expect(memberAccountId()).toBe('');
+
+    const { networkId, address } = mockTokens[0];
+    act(() => {
+      mockContext.setTokenAccountMap({ [`${networkId}_${address}`]: 'new' });
+    });
+    expect(memberAccountId()).toBe('new');
+  } finally {
+    mockTokens[0].accountId = accountId;
+  }
 });
 
 it('counts balance refresh requests per account and network', () => {

@@ -189,7 +189,7 @@ function TokenDetailsView() {
 
   const { copyText } = useClipboard();
 
-  const { updateTokenMetadata, batchUpdateTokenDetails } =
+  const { updateTokenMetadata, batchUpdateTokenDetails, tokenAccountMap } =
     useTokenDetailsContext();
 
   const {
@@ -804,7 +804,13 @@ function TokenDetailsView() {
                 <TokenDetailsViews
                   inTabList
                   isTabView
-                  accountId={token.accountId ?? ''}
+                  // An address created since the page opened is only in the
+                  // page's own map.
+                  accountId={
+                    token.accountId ||
+                    tokenAccountMap[`${token.networkId}_${token.address}`] ||
+                    ''
+                  }
                   networkId={token.networkId ?? ''}
                   walletId={walletId}
                   tokenInfo={token}
@@ -934,6 +940,7 @@ function TokenDetailsView() {
     result?.networkAccounts,
     intl,
     aggregateTabs,
+    tokenAccountMap,
     jumpToMemberTab,
   ]);
 

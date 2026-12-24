@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
-import { render } from '@testing-library/react-native';
+import { act, render } from '@testing-library/react-native';
 
 import {
   TokenDetailsContext,
@@ -9,8 +9,8 @@ import {
 import TokenDetailsView from './TokenDetailsView';
 
 import type { IProps } from '.';
-import type { ITokenDetailsContextValue } from './TokenDetailsContext';
 
+const mockCreateDone: Record<string, (params: object) => void> = {};
 const mockPager = jest.fn<null, [unknown]>(() => null);
 const mockHistory = jest.fn<null, [unknown]>(() => null);
 jest.mock('./TokenDetailsPager', () => ({
@@ -28,11 +28,19 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
 }));
-jest.mock('@onekeyhq/components', () => ({ Empty: () => null }));
+jest.mock('@onekeyhq/components', () => ({
+  Empty: ({ button }: { button: unknown }) => button,
+}));
 jest.mock(
   '@onekeyhq/kit/src/components/AccountSelector/AccountSelectorCreateAddressButton',
   () => ({
-    AccountSelectorCreateAddressButton: () => null,
+    AccountSelectorCreateAddressButton: (button: {
+      account: { deriveType: string };
+      onCreateDone: (params: object) => void;
+    }) => {
+      mockCreateDone[button.account.deriveType] = button.onCreateDone;
+      return null;
+    },
   }),
 );
 jest.mock('react-intl', () => ({
@@ -100,30 +108,45 @@ it('uses ordinary history outside Starknet', () => {
   );
 });
 
-it('leaves the no-address page once the address is created elsewhere', () => {
-  // The context's own default is all the page needs besides the map.
-  const Page = ({ tokenAccountMap }: { tokenAccountMap: object }) => {
+it('keeps an address created in one address-type tab out of the others', async () => {
+  let tokenAccountMap: Record<string, string> = {};
+  const Tabs = () => {
     const context = useTokenDetailsContext();
+    const [map, setTokenAccountMap] = useState<Record<string, string>>({});
+    tokenAccountMap = map;
     const value = useMemo(
-      () => ({ ...context, tokenAccountMap }) as ITokenDetailsContextValue,
-      [context, tokenAccountMap],
+      () => ({ ...context, tokenAccountMap: map, setTokenAccountMap }),
+      [context, map],
     );
     return (
       <TokenDetailsContext.Provider value={value}>
-        <TokenDetailsView
-          {...props}
-          networkId="aptos--1"
-          walletId="hd-1"
-          accountId=""
-        />
+        {(['BIP84', 'BIP44'] as const).map((deriveType) => (
+          <TokenDetailsView
+            key={deriveType}
+            {...props}
+            networkId="ltc--0"
+            walletId="hd-1"
+            deriveType={deriveType}
+            accountId=""
+          />
+        ))}
       </TokenDetailsContext.Provider>
     );
   };
-  const { rerender } = render(<Page tokenAccountMap={{}} />);
+  render(<Tabs />);
   expect(mockHistory).not.toHaveBeenCalled();
 
-  rerender(<Page tokenAccountMap={{ 'aptos--1_0x1': 'hd-1--aptos' }} />);
+  await act(async () => {
+    mockCreateDone.BIP84({ accounts: [{ id: 'native-segwit' }] });
+  });
+  expect(tokenAccountMap).toEqual({ 'ltc--0_0x1': 'native-segwit' });
   expect(mockHistory).toHaveBeenCalledWith(
-    expect.objectContaining({ accountId: 'hd-1--aptos' }),
+    expect.objectContaining({
+      deriveType: 'BIP84',
+      accountId: 'native-segwit',
+    }),
+  );
+  expect(mockHistory).not.toHaveBeenCalledWith(
+    expect.objectContaining({ deriveType: 'BIP44' }),
   );
 });

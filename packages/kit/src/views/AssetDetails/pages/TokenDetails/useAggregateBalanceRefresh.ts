@@ -132,12 +132,11 @@ export function useAggregateBalanceRefresh({
             if (data || isStale) {
               readForSeq[tokenKey] = Math.max(seq, readForSeq[tokenKey] ?? 0);
             }
-          } catch (error) {
-            // Still outstanding: read again at the next interval.
+          } catch {
+            // Still outstanding: read again at the next interval. The error's
+            // own message can name the address, so it stays out of the log.
             defaultLogger.app.error.log(
-              `Aggregate token balance refresh failed (${member.networkId}): ${
-                error instanceof Error ? error.message : String(error)
-              }`,
+              `Aggregate token balance refresh failed (${member.networkId})`,
             );
           }
         }),

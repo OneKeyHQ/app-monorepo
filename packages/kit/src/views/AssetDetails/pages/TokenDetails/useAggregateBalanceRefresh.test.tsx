@@ -252,7 +252,7 @@ describe('useAggregateBalanceRefresh', () => {
       .mockResolvedValueOnce({ accountsWithChangedTxs: [arbitrumAccount] })
       .mockResolvedValue({ accountsWithChangedTxs: [] });
     mockReadTokenDetails
-      .mockRejectedValueOnce(new Error('network'))
+      .mockRejectedValueOnce(new Error('unknown address 0xwallet'))
       .mockResolvedValueOnce({});
     const { unmount } = renderHook(() =>
       useAggregateBalanceRefresh({
@@ -270,7 +270,7 @@ describe('useAggregateBalanceRefresh', () => {
     await settleHistoryRead();
     expect(mockReadTokenDetails).toHaveBeenCalledTimes(1);
     expect(mockLogError).toHaveBeenCalledWith(
-      expect.stringContaining('(evm--42161): network'),
+      'Aggregate token balance refresh failed (evm--42161)',
     );
     // The first read failed, the second came back empty.
     await nextInterval();
