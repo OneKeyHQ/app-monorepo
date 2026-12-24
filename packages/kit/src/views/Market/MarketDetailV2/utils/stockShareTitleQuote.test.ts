@@ -272,36 +272,62 @@ describe('resolveStockShareTitleQuote', () => {
     expect(resolveStockShareTitleQuote(args)?.isLatestPending).toBe(true);
   });
 
-  it('measures a pre-market trade from the quote after a small move the daily buckets missed', () => {
-    // Friday closed at 100 and Monday at 100.05, within the tolerance for one
-    // close. Tuesday's pre-market trade at 100.02 is still down, not up.
-    const quote = resolveStockShareTitleQuote({
-      isHalted: false,
-      dailyPoints: [
-        point('2026-12-17T21:00:00Z', 100.08),
-        point('2026-12-18T21:00:00Z', 100),
-      ],
-      stockDetail: {
+  it.each([
+    // Friday closed at 100 and Monday at 100.05, but the feed ends on Friday.
+    ['a small move the daily buckets missed', 100.08, 100],
+    // The feed is current, but settled Monday a little apart from the quote.
+    ['a close the two feeds settled apart', 100.02, 100],
+  ])(
+    'shows the previous close of a pre-market quote alone after %s',
+    (_name, closeBefore, newestClose) => {
+      // The two cases cannot be told apart, so neither borrows the daily
+      // bucket's date or move for a price that may not be its own.
+      const quote = resolveStockShareTitleQuote({
+        isHalted: false,
+        dailyPoints: [
+          point('2026-12-18T21:00:00Z', closeBefore),
+          point('2026-12-21T21:00:00Z', newestClose),
+        ],
+        stockDetail: {
+          price: '100.02',
+          previousClose: '100.05',
+          priceUpdatedAt: '2026-12-22T12:53:01.000Z',
+        },
+        currentSession: 'preMarket',
+        nowSeconds: seconds('2026-12-22T12:53:30Z'),
+        tradePoints: [],
+      });
+      expect(quote?.main.price).toBe('100.05');
+      expect(quote?.main.time).toBeUndefined();
+      expect(quote?.main.priceChangeValue).toBeUndefined();
+      expect(quote?.latest).toMatchObject({
         price: '100.02',
-        previousClose: '100.05',
-        priceUpdatedAt: '2026-12-22T12:53:01.000Z',
-      },
-      currentSession: 'preMarket',
-      nowSeconds: seconds('2026-12-22T12:53:30Z'),
-      tradePoints: [],
-    });
-    // The close stays dated Friday, so its own move is Friday's: down from
-    // Thursday, not Monday's price against Thursday's.
-    expect(quote?.main).toMatchObject({
-      price: '100.05',
-      time: seconds('2026-12-18T21:00:00Z'),
-      priceChangeValue: '-0.08',
-    });
-    expect(quote?.latest).toMatchObject({
-      price: '100.02',
-      priceChangeValue: '-0.03',
-    });
-  });
+        priceChangeValue: '-0.03',
+      });
+    },
+  );
+
+  it.each([
+    ["yesterday's post-market", '2026-12-21T23:30:00.000Z'],
+    ["yesterday's pre-market", '2026-12-21T12:53:01.000Z'],
+  ])(
+    'does not take a previous close from %s as the last close without the daily closes',
+    (_name, priceUpdatedAt) => {
+      // The day before closed at 100 and yesterday at 110. A quote left from
+      // yesterday still reports 100, which 105 would wrongly be up from.
+      const quote = resolveStockShareTitleQuote({
+        isHalted: false,
+        isDailyFailed: true,
+        stockDetail: { price: '105', previousClose: '100', priceUpdatedAt },
+        currentSession: 'preMarket',
+        nowSeconds: seconds('2026-12-22T12:53:30Z'),
+        tradePoints: [],
+      });
+      expect(quote?.main).toMatchObject({ price: '105', time: undefined });
+      expect(quote?.main.priceChangeValue).toBeUndefined();
+      expect(quote?.latest).toBeUndefined();
+    },
+  );
 
   describe('telling the close from a live quote', () => {
     const bell = seconds('2026-12-21T21:00:00Z');

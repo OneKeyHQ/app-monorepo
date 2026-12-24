@@ -760,16 +760,34 @@ describe('resolveStockSimpleChartMarketSession', () => {
 describe('resolveStockSimpleChartCloseReference', () => {
   const stockDetail = { previousClose: '141.22' };
   it.each([
-    ['a confirmed close', 'OVERNIGHT', 1, '141.44'],
-    ['no unconfirmed close overnight', 'OVERNIGHT', undefined, undefined],
-    ['the quote’s close in pre-market', 'PRE_MARKET', undefined, '141.22'],
-    ['the quote’s close in regular trading', 'REGULAR', 1, '141.22'],
-  ])('uses %s', (_name, marketSession, time, previousClose) => {
+    ['a confirmed close', 'OVERNIGHT', 1, false, '141.44'],
+    ['no unconfirmed close overnight', 'OVERNIGHT', undefined, true, undefined],
+    // Undated, but the title measures its pre-market trade from it.
+    [
+      'the title’s close in pre-market',
+      'PRE_MARKET',
+      undefined,
+      true,
+      '141.44',
+    ],
+    // A quote left from the day before still reports the close before that.
+    [
+      'no unconfirmed close in pre-market',
+      'PRE_MARKET',
+      undefined,
+      false,
+      undefined,
+    ],
+    ['the quote’s close in regular trading', 'REGULAR', 1, false, '141.22'],
+  ])('uses %s', (_name, marketSession, time, hasLatest, previousClose) => {
     expect(
       resolveStockSimpleChartCloseReference({
         marketSession,
         stockDetail,
-        titleQuote: { main: { price: '141.44', time } },
+        titleQuote: {
+          main: { price: '141.44', time },
+          latest: hasLatest ? { price: '140' } : undefined,
+        },
       })?.previousClose,
     ).toBe(previousClose);
   });
