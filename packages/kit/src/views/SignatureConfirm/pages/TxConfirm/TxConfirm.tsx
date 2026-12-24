@@ -1091,6 +1091,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   };
 
   usePreCheckTokenBalance({
+    accountId,
     networkId,
     transferPayload,
   });

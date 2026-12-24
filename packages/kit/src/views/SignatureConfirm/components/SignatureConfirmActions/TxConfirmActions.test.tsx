@@ -6,6 +6,7 @@ import { NavigationContext } from '@react-navigation/core';
 import { act, cleanup, render } from '@testing-library/react';
 
 import { Toast } from '@onekeyhq/components';
+import type { IEncodedTxBtc } from '@onekeyhq/core/src/chains/btc/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { createDepositTaskController } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/controller';
 import { runDirectDepositTask } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/directDepositTask';
@@ -208,6 +209,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       preActionsBeforeSending: jest.fn(async () => undefined),
       afterSendTxAction: jest.fn((params: unknown) => mockAfterSend(params)),
     },
+    serviceNetwork: { getNetwork: jest.fn(async () => ({ decimals: 8 })) },
     serviceSend: {
       releaseUnsignedTxs: jest.fn(async () => undefined),
       precheckUnsignedTxs: jest.fn(async () => undefined),
@@ -467,6 +469,59 @@ describe('TxConfirmActions Gas Account failure exit', () => {
       expect.objectContaining({ nativeMaxSendAmount: '0.95' }),
     );
     expect(mockBatchSend).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['signs a Max sweep that still pays the amount shown', '94000', true],
+    ['refuses a Max sweep that would pay another amount', '94500', false],
+  ])('%s', async (_, paidSats, isSent) => {
+    mockNativeAmountToUpdate = { isMaxSend: true, amountToUpdate: '0.00094' };
+    mockGetWallet.mockResolvedValue(undefined);
+    mockGetDevice.mockResolvedValue(undefined);
+    mockBatchSend.mockClear();
+    mockBatchSend.mockResolvedValue([
+      { signedTx: { txid: 'txid-1' }, decodedTx: { actions: [] } },
+    ]);
+    jest
+      .spyOn(backgroundApiProxy.serviceSend, 'updateUnSignedTxBeforeSending')
+      .mockResolvedValueOnce([
+        {
+          uuid: 'tx-uuid-1',
+          transfersInfo: [
+            { from: 'a', to: 'b', amount: '0.001', maxSendUtxoKeys: ['11:0'] },
+          ],
+          encodedTx: {
+            outputs: [{ address: 'b', value: paidSats }],
+          } as IEncodedTxBtc,
+        },
+      ]);
+    const onSafePreSendFail = jest.fn();
+    let error: string | undefined;
+    try {
+      render(
+        <TxConfirmActions
+          accountId="hd-1--0"
+          networkId="bch--0"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+          onSafePreSendFail={onSafePreSendFail}
+        />,
+      );
+      await act(async () => {
+        const confirm = Promise.resolve(getFooterActions().onConfirm?.());
+        error = await confirm.then(
+          () => undefined,
+          (e: Error) => e.message,
+        );
+      });
+    } finally {
+      mockNativeAmountToUpdate = {};
+    }
+    expect(error).toBe(
+      isSent ? undefined : ETranslations.privacy_error_review_expired__msg,
+    );
+    expect(mockBatchSend).toHaveBeenCalledTimes(isSent ? 1 : 0);
+    expect(onSafePreSendFail).toHaveBeenCalledTimes(isSent ? 0 : 1);
   });
 
   it('stops before broadcasting when the review guard aborts', async () => {

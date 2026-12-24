@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+
 import BigNumber from 'bignumber.js';
 
 import {
@@ -7,6 +9,7 @@ import {
   usePayWithTokenInfoAtom,
   useSendSelectedFeeInfoAtom,
   useSignatureConfirmActions,
+  useUnsignedTxsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
@@ -18,11 +21,14 @@ import {
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
+import { getMaxSweepAmount } from '../utils/maxSweep';
 
 function usePreCheckTokenBalance({
+  accountId,
   networkId,
   transferPayload,
 }: {
+  accountId: string;
   networkId: string;
   transferPayload?: ITransferPayload;
 }) {
@@ -30,6 +36,8 @@ function usePreCheckTokenBalance({
   const [sendSelectedFeeInfo] = useSendSelectedFeeInfoAtom();
   const [{ decodedTxs, isBuildingDecodedTxs }] = useDecodedTxsAtom();
   const [payWithTokenInfo] = usePayWithTokenInfoAtom();
+  const [unsignedTxs] = useUnsignedTxsAtom();
+  const checkIdRef = useRef(0);
   const [gasAccountUiState] = useGasAccountUiStateAtom();
   const {
     updateNativeTokenTransferAmount,
@@ -38,6 +46,8 @@ function usePreCheckTokenBalance({
     updateTokenTransferAmount,
   } = useSignatureConfirmActions().current;
   usePromiseResult(async () => {
+    checkIdRef.current += 1;
+    const checkId = checkIdRef.current;
     if (isBuildingDecodedTxs) {
       return;
     }
@@ -50,6 +60,30 @@ function usePreCheckTokenBalance({
         networkId,
       }),
     ]);
+
+    // Built with the selected fee, as it is again right before signing.
+    let maxSweepAmount: string | undefined;
+    if (
+      unsignedTxs.length === 1 &&
+      unsignedTxs[0].transfersInfo?.[0]?.maxSendUtxoKeys
+    ) {
+      try {
+        maxSweepAmount = getMaxSweepAmount({
+          unsignedTx: await backgroundApiProxy.serviceSend.updateUnsignedTx({
+            accountId,
+            networkId,
+            unsignedTx: unsignedTxs[0],
+            feeInfo: sendSelectedFeeInfo?.feeInfos?.[0]?.feeInfo,
+          }),
+          decimals: network.decimals,
+        });
+      } catch {
+        // The build before signing fails the same way and says why.
+      }
+      if (checkIdRef.current !== checkId) {
+        return;
+      }
+    }
 
     let nativeTokenTransferBN = new BigNumber(0);
     let payWithTokenTransferBN = new BigNumber(0);
@@ -113,7 +147,12 @@ function usePreCheckTokenBalance({
         ? new BigNumber(0)
         : new BigNumber(sendSelectedFeeInfo?.totalNative ?? 0);
 
-      if (
+      if (maxSweepAmount && isSendNativeTokenOnly) {
+        updateNativeTokenTransferAmountToUpdate({
+          isMaxSend: true,
+          amountToUpdate: maxSweepAmount,
+        });
+      } else if (
         transferPayload?.isMaxSend &&
         !transferPayload.isPrivateSend &&
         isSendNativeTokenOnly &&
@@ -177,6 +216,7 @@ function usePreCheckTokenBalance({
     updateNativeTokenTransferAmount(nativeTokenTransferBN.toFixed());
     updateTokenTransferAmount(payWithTokenTransferBN.toFixed());
   }, [
+    accountId,
     decodedTxs,
     gasAccountUiState.gasAccountQuote?.quoteId,
     gasAccountUiState.selectedPayer,
@@ -185,7 +225,9 @@ function usePreCheckTokenBalance({
     nativeTokenInfo.isLoading,
     networkId,
     payWithTokenInfo.address,
+    sendSelectedFeeInfo?.feeInfos,
     sendSelectedFeeInfo?.totalNative,
+    unsignedTxs,
     transferPayload?.amountToSend,
     transferPayload?.isMaxSend,
     transferPayload?.isPrivateSend,

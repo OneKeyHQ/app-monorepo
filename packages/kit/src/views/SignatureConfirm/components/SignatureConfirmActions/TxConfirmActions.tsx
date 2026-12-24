@@ -128,6 +128,7 @@ import {
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
+import { getMaxSweepAmount } from '../../utils/maxSweep';
 import {
   ConfirmFooterBox,
   useConfirmFooterOverProps,
@@ -942,6 +943,26 @@ function TxConfirmActions(props: IProps) {
         feeInfoEditable,
         tronResourceRentalInfo,
       });
+      if (newUnsignedTxs[0]?.transfersInfo?.[0]?.maxSendUtxoKeys) {
+        // Sign a "Max" sweep only for the amount on the page.
+        const { decimals } = await backgroundApiProxy.serviceNetwork.getNetwork(
+          { networkId },
+        );
+        const shownAmount = nativeTokenTransferAmountToUpdate.isMaxSend
+          ? nativeTokenTransferAmountToUpdate.amountToUpdate
+          : getMaxSweepAmount({ unsignedTx: unsignedTxs[0], decimals });
+        if (
+          getMaxSweepAmount({ unsignedTx: newUnsignedTxs[0], decimals }) !==
+          shownAmount
+        ) {
+          throw new OneKeyLocalError({
+            message: intl.formatMessage({
+              id: ETranslations.privacy_error_review_expired__msg,
+            }),
+            autoToast: true,
+          });
+        }
+      }
     } catch (e: any) {
       if (handleInfiniFailureExit(e)) return;
       logGasAccountSubmitFailed(e, 'prepare');
