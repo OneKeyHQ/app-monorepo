@@ -22,6 +22,8 @@ type IDecryptRequest<T> = {
   // The page that asks, and what it shows besides the account.
   modal: EDAppConnectionModal;
   params?: Record<string, unknown>;
+  // Only the passcode, for requests that give the site nothing decrypted.
+  unlockOnly?: boolean;
   // The account the site is connected with. Throws when there is none.
   getAccount: () => Promise<IDecryptAccount>;
   action: (account: IDecryptAccount) => Promise<T>;
@@ -120,13 +122,16 @@ export class DecryptApproval {
   }
 
   private async isAllowed<T>(
-    { request }: IDecryptRequest<T>,
+    { request, unlockOnly }: IDecryptRequest<T>,
     { accountId }: IDecryptAccount,
   ) {
-    return this.backgroundApi.simpleDb.dappConnection.isDecryptAllowed({
-      origin: request.origin ?? '',
-      accountId,
-    });
+    return (
+      unlockOnly ||
+      this.backgroundApi.simpleDb.dappConnection.isDecryptAllowed({
+        origin: request.origin ?? '',
+        accountId,
+      })
+    );
   }
 
   private async isUnlocked({ accountId }: IDecryptAccount) {

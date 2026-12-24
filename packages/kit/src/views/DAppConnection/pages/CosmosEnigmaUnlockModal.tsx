@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Page, SizableText, YStack } from '@onekeyhq/components';
+import { Checkbox, Page } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EDAppModalPageStatus } from '@onekeyhq/shared/types/dappConnection';
 
@@ -14,15 +14,18 @@ import {
   DAppRequestFooter,
   DAppRequestLayout,
 } from '../components/DAppRequestLayout';
+import { DAppUnlockContent } from '../components/DAppUnlockContent';
 import { useRiskDetection } from '../hooks/useRiskDetection';
 
 import DappOpenModalPage from './DappOpenModalPage';
 
 function CosmosEnigmaUnlockModal() {
-  const { $sourceInfo } = useDappQuery<{
+  const { $sourceInfo, unlockOnly } = useDappQuery<{
     walletId: string;
     accountId: string;
     networkId: string;
+    // Nothing to agree to: only the passcode is missing.
+    unlockOnly?: boolean;
   }>();
 
   const dappApprove = useDappApproveAction({
@@ -43,30 +46,39 @@ function CosmosEnigmaUnlockModal() {
   });
 
   const intl = useIntl();
+  // Ticked from the start, as a site asks for many messages.
+  const [dontAskAgain, setDontAskAgain] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
 
   const onSubmit = useCallback(
     async (close?: (extra?: { flag?: string }) => void) => {
       try {
         setIsLoading(true);
-        const { servicePassword } = backgroundApiProxy;
-
-        const { password } = await servicePassword.promptPasswordVerify();
+        await backgroundApiProxy.servicePassword.promptPasswordVerify();
 
         void dappApprove.resolve({
-          result: { password },
+          result: { dontAskAgain },
           close: () => {
             close?.({ flag: EDAppModalPageStatus.Confirmed });
           },
         });
       } catch (_e) {
-        dappApprove.reject();
+        // The request is answered, and pressing again would not change it.
+        dappApprove.reject({ close });
       } finally {
         setIsLoading(false);
       }
     },
-    [dappApprove],
+    [dappApprove, dontAskAgain],
   );
+
+  if (unlockOnly) {
+    return (
+      <DappOpenModalPage dappApprove={dappApprove}>
+        <DAppUnlockContent onUnlocked={onSubmit} />
+      </DappOpenModalPage>
+    );
+  }
 
   return (
     <DappOpenModalPage dappApprove={dappApprove}>
@@ -76,11 +88,11 @@ function CosmosEnigmaUnlockModal() {
           <DAppRequestLayout
             sourceInfo={$sourceInfo}
             title={intl.formatMessage({
-              id: ETranslations.dapp_connect_encrypted_request,
+              id: ETranslations.dapp_connect_decrypted_request,
             })}
             subtitle={intl.formatMessage(
               {
-                id: ETranslations.dapp_connect_allow_to_access_your_chain_encrypted_message,
+                id: ETranslations.dapp_connect_allow_to_access_your_chain_decrypted_message,
               },
               {
                 chain: 'Secret Network',
@@ -90,13 +102,14 @@ function CosmosEnigmaUnlockModal() {
             urlSecurityInfo={urlSecurityInfo}
           >
             <DAppAccountListStandAloneItem readonly />
-            <YStack gap="$2">
-              <SizableText size="$bodyLg" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.dapp_connect_cosmos_requires_wallet_unlock_secret_enigma_utils,
-                })}
-              </SizableText>
-            </YStack>
+            <Checkbox
+              testID="d-app-connection-checkbox"
+              label={intl.formatMessage({
+                id: ETranslations.dapp_connect_do_not_ask_again,
+              })}
+              value={dontAskAgain}
+              onChange={(checked) => setDontAskAgain(!!checked)}
+            />
           </DAppRequestLayout>
         </Page.Body>
         <Page.Footer>

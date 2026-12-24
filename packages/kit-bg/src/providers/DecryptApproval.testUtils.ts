@@ -40,7 +40,7 @@ export function track(request: Promise<string>): ITrackedRequest {
 
 // Sites with connections in the real storage entity, and an app whose pages
 // are answered by the test.
-export function setupSites(scope: 'nostr') {
+export function setupSites(scope: 'nostr' | 'cosmos') {
   let now = 1_700_000_000_000;
   jest.spyOn(Date, 'now').mockImplementation(() => now);
   jest.spyOn(console, 'log').mockImplementation(() => undefined);

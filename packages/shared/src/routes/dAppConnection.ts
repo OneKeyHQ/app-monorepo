@@ -76,6 +76,7 @@ export type IDAppConnectionModalParamList = {
     walletId: string;
     accountId: string;
     networkId: string;
+    unlockOnly?: boolean;
   };
   // Risk WhiteList
   [EDAppConnectionModal.RiskWhiteListModal]: {
