@@ -148,6 +148,7 @@ export class DappScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public dappRequestNotSupport(params: { request: IJsBridgeMessagePayload }) {
+    loggedRequestIds.add(params.request.id);
     return describeRequest(params.request);
   }
 

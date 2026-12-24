@@ -134,6 +134,30 @@ describe('log entries of a site request', () => {
     ]);
   });
 
+  it('names the error of a call that is not supported', async () => {
+    const error = web3Errors.rpc.methodNotSupported('ERROR-TEXT');
+    await expect(
+      send(request, async () => {
+        defaultLogger.discovery.dapp.dappRequestNotSupport({ request });
+        throw error;
+      }),
+    ).rejects.toBe(error);
+
+    expect(getEntries()).toEqual([
+      ['dappRequestNotSupport', described],
+      [
+        'dappRequestFinished',
+        {
+          ...described,
+          size,
+          durationMs: 0,
+          success: false,
+          error: 'Error:-32004',
+        },
+      ],
+    ]);
+  });
+
   it('finds a request that was logged as a copy', async () => {
     await send(request, async () => {
       defaultLogger.discovery.dapp.dappRequest({
