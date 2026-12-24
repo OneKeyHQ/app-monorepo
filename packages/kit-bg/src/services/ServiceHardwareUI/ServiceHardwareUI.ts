@@ -1702,10 +1702,7 @@ class ServiceHardwareUI extends ServiceBase {
       defaultLogger.account.accountCreatePerf.withHardwareProcessingRunFnDone();
 
       deviceResetToHome = false;
-      defaultLogger.hardware.sdkLog.consoleLog(
-        'withHardwareProcessing done: ',
-        result,
-      );
+      defaultLogger.hardware.sdkLog.consoleLog('withHardwareProcessing done');
     } catch (error) {
       stageBurstError = error;
       console.error('withHardwareProcessing ERROR: ', error);

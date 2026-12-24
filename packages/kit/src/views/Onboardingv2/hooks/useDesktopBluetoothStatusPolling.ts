@@ -55,20 +55,43 @@ export function useDesktopBluetoothStatusPolling(
   useEffect(() => {
     if (!active) return;
     let subscribed = true;
+    let eventSeq = 0;
+    const handleAvailabilityEvent = (
+      reason: EThirdPartyDevicePermissionDeniedReason | null,
+    ) => {
+      eventSeq += 1;
+      const seq = eventSeq;
+      if (reason !== null) {
+        onAvailabilityChanged(reason);
+        return;
+      }
+      void (async () => {
+        try {
+          await backgroundApiProxy.serviceSetting.setDesktopBluetoothAtom({
+            isRequestedPermission: true,
+          });
+        } catch {
+          // Do not block Bluetooth discovery recovery if atom persistence fails.
+        }
+        if (subscribed && seq === eventSeq) {
+          onAvailabilityChanged(null);
+        }
+      })();
+    };
     appEventBus.on(
       EAppEventBusNames.DesktopBluetoothAvailabilityChanged,
-      onAvailabilityChanged,
+      handleAvailabilityEvent,
     );
     void backgroundApiProxy.serviceSetting
       .getDesktopBluetoothAvailability()
       .then((reason) => {
-        if (subscribed) onAvailabilityChanged(reason);
+        if (subscribed && eventSeq === 0) onAvailabilityChanged(reason);
       });
     return () => {
       subscribed = false;
       appEventBus.off(
         EAppEventBusNames.DesktopBluetoothAvailabilityChanged,
-        onAvailabilityChanged,
+        handleAvailabilityEvent,
       );
     };
   }, [active, onAvailabilityChanged]);

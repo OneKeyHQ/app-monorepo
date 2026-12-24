@@ -530,6 +530,9 @@ export default function TrezorConnectionFlow() {
           value={tabValue}
           onChange={(v) => {
             const nextTab = v as EConnectDeviceChannel;
+            if (nextTab === tabValue) {
+              return;
+            }
             if (
               platformEnv.isSupportDesktopBle &&
               nextTab === EConnectDeviceChannel.bluetooth

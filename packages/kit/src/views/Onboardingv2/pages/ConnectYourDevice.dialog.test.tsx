@@ -45,6 +45,14 @@ const mockShowDialog = jest.fn<void, [unknown]>();
 const mockHandleScanError = jest.fn();
 const mockResetScanError = jest.fn();
 const mockRegisterFooter = jest.fn((_props: { showFooter: boolean }) => null);
+const mockGetDesktopBluetoothAvailability = jest.fn<
+  Promise<EThirdPartyDevicePermissionDeniedReason | null>,
+  []
+>(async () => null);
+const mockSetDesktopBluetoothAtom = jest.fn<
+  Promise<void>,
+  [{ isRequestedPermission: boolean }]
+>(async () => {});
 
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
 jest.mock('@react-navigation/core', () => ({ useIsFocused: () => true }));
@@ -71,7 +79,12 @@ jest.mock('@onekeyhq/shared/src/utils/deviceUtils', () => ({
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
-    serviceSetting: { getDesktopBluetoothAvailability: async () => null },
+    serviceSetting: {
+      getDesktopBluetoothAvailability: () =>
+        mockGetDesktopBluetoothAvailability(),
+      setDesktopBluetoothAtom: (value: { isRequestedPermission: boolean }) =>
+        mockSetDesktopBluetoothAtom(value),
+    },
     serviceHardware: { setForceTransportType: jest.fn(async () => {}) },
   },
 }));
@@ -353,3 +366,45 @@ test.each([
     });
   },
 );
+
+test('persists desktop Bluetooth permission before resuming discovery on event recovery', async () => {
+  mockPlatform.isNative = false;
+  mockPlatform.isDesktop = true;
+  mockPlatform.isSupportDesktopBle = true;
+  mockGetDesktopBluetoothAvailability.mockResolvedValueOnce(
+    EThirdPartyDevicePermissionDeniedReason.permissionDenied,
+  );
+  let resolvePersist!: () => void;
+  mockSetDesktopBluetoothAtom.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolvePersist = resolve;
+      }),
+  );
+
+  renderChannels();
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'global.bluetooth' })),
+  );
+  mockScanner.startDeviceScan.mockClear();
+
+  await act(async () => {
+    appEventBus.emit(
+      EAppEventBusNames.DesktopBluetoothAvailabilityChanged,
+      null,
+    );
+    await Promise.resolve();
+  });
+
+  expect(mockSetDesktopBluetoothAtom).toHaveBeenCalledWith({
+    isRequestedPermission: true,
+  });
+  expect(mockScanner.startDeviceScan).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolvePersist();
+    await Promise.resolve();
+  });
+
+  expect(mockScanner.startDeviceScan).toHaveBeenCalledTimes(1);
+});

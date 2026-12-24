@@ -15,12 +15,18 @@ import { Toast } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import enUS from '@onekeyhq/shared/src/locale/json/en_US.json';
 import zhCN from '@onekeyhq/shared/src/locale/json/zh_CN.json';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { DeviceScannerUtils } from '@onekeyhq/shared/src/utils/DeviceScannerUtils';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
 import TrezorConnectionFlow from './ConnectionFlowTrezor';
 
 const mockPromptWebUsbDeviceAccess = jest.fn<Promise<USBDevice>, [unknown]>();
+const mockGetDesktopBluetoothAvailability = jest.fn<
+  Promise<string | null>,
+  []
+>();
+const mockSetDesktopBluetoothAtom = jest.fn<Promise<void>, [unknown]>();
 let mockMessages = enUS;
 const mockIntl = {
   formatMessage: ({ id }: { id: string }) =>
@@ -62,6 +68,12 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   default: {
     serviceHardware: {
       searchDevices: jest.fn(),
+    },
+    serviceSetting: {
+      getDesktopBluetoothAvailability: () =>
+        mockGetDesktopBluetoothAvailability(),
+      setDesktopBluetoothAtom: (value: unknown) =>
+        mockSetDesktopBluetoothAtom(value),
     },
     serviceThirdPartyHardware: {},
   },
@@ -141,7 +153,31 @@ jest.mock('@onekeyhq/components', () => {
     Empty: Wrap,
     HeightTransition: Wrap,
     LottieView: () => null,
-    SegmentControl: () => null,
+    SegmentControl: ({
+      options,
+      onChange,
+      value,
+    }: {
+      options: { value: string; label: string }[];
+      onChange: (next: string) => void;
+      value: string;
+    }) =>
+      React.createElement(
+        'div',
+        null,
+        options.map((option) =>
+          React.createElement(
+            'button',
+            {
+              key: option.value,
+              type: 'button',
+              'aria-pressed': value === option.value,
+              onClick: () => onChange(option.value),
+            },
+            option.label,
+          ),
+        ),
+      ),
     SizableText: Wrap,
     Stack: Wrap,
     Toast: {
@@ -157,6 +193,16 @@ describe('TrezorConnectionFlow WebUSB vendor guard (OK-56440)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockPromptWebUsbDeviceAccess.mockReset();
+    mockGetDesktopBluetoothAvailability.mockResolvedValue(null);
+    mockSetDesktopBluetoothAtom.mockResolvedValue(undefined);
+    mockScanner.stopScanAndWait.mockResolvedValue(undefined);
+    Object.assign(platformEnv, {
+      isNative: false,
+      isDesktop: false,
+      isExtension: true,
+      isWeb: true,
+      isSupportDesktopBle: false,
+    });
     mockMessages = enUS;
   });
 
@@ -247,5 +293,47 @@ describe('TrezorConnectionFlow WebUSB vendor guard (OK-56440)', () => {
     expect(mockScanner.startDeviceScan).not.toHaveBeenCalled();
     expect(Toast.error).not.toHaveBeenCalled();
     expect(screen.getByTestId('trezor-start-connection')).toBeTruthy();
+  });
+
+  it('keeps scanning when re-pressing the active desktop Bluetooth tab', async () => {
+    Object.assign(platformEnv, {
+      isNative: false,
+      isDesktop: true,
+      isExtension: false,
+      isWeb: false,
+      isSupportDesktopBle: true,
+    });
+
+    render(<TrezorConnectionFlow />);
+
+    await waitFor(() => {
+      expect(mockScanner.startDeviceScan).toHaveBeenCalledTimes(1);
+    });
+
+    const bleTab = screen.getByRole('button', {
+      name: enUS[ETranslations.global_bluetooth],
+    });
+    fireEvent.click(bleTab);
+
+    await waitFor(() => {
+      expect(mockScanner.startDeviceScan).toHaveBeenCalledTimes(2);
+    });
+    expect(
+      screen.getByText(enUS[ETranslations.trezor_ble_binding_searching__desc]),
+    ).toBeTruthy();
+
+    mockScanner.stopScan.mockClear();
+    mockScanner.startDeviceScan.mockClear();
+
+    fireEvent.click(bleTab);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mockScanner.stopScan).not.toHaveBeenCalled();
+    expect(mockScanner.startDeviceScan).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(enUS[ETranslations.trezor_ble_binding_searching__desc]),
+    ).toBeTruthy();
   });
 });
