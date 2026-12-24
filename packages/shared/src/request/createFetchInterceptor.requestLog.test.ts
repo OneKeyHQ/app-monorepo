@@ -1,3 +1,5 @@
+import { INVOICE } from '@onekeyhq/shared/src/utils/lnUrlUtils.testFixtures';
+
 import { checkRequestIsOneKeyDomain } from './Interceptor';
 import requestHelper from './requestHelper';
 
@@ -299,6 +301,27 @@ describe('the request log of a request whose URL holds a query', () => {
       ]);
       expectTheQueryOnlyInTheRequest();
     });
+  });
+
+  // The interceptors pass the URL as given. The transport reads `\` as `/`, and so
+  // must the log scene.
+  it('holds no invoice when the decode route is given with a backslash', async () => {
+    stubFetch.mockImplementation(answerWith(200, { code: 0, data: {} }));
+    const origin = 'https://lightning.onekeytest.com';
+    const path = `/invoices\\decode/${INVOICE}?${QUERY}`;
+    const logged = `${origin}/invoices/decode`;
+
+    await fetch(`${origin}${path}`);
+    await axios.create({ baseURL: origin }).get(path);
+
+    expect(await requestLogLines()).toEqual([
+      `fetch:GET:${logged}`,
+      `fetch:GET:${logged}:200`,
+      `axios:get:${logged}`,
+      `fetch:GET:${logged}`,
+      `fetch:GET:${logged}:200`,
+      `axios:get:${logged}:200`,
+    ]);
   });
 
   // A custom RPC is not a OneKey service, and its address can hold a login.

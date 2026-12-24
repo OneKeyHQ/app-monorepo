@@ -66,39 +66,55 @@ describe('NetworkScene lines of a request', () => {
 
   // The fixed route is longer than what is left of a URL, and it needs the
   // whole path: the check runs before the URL is cut.
-  it('hold the fixed route of a request whose log is restricted', () => {
-    const route = '/wallet/v1/account/token/search';
-    expect(linesOf(`https://wallet.onekeycn.com${route}?a=1`)).toEqual([
-      `axios:get:${route}, requestId: req-123`,
-      `axios:get:${route}:200, requestId: req-123, responseCode: 0, errorMessage: `,
-      `axios:get:${route}:400, requestId: req-123, responseCode: 100, errorMessage: `,
-    ]);
-  });
-});
-
-describe('NetworkScene Lightning decode log redaction', () => {
   it.each([
-    [
-      'https://lightning.onekeycn.com/lightning/v1',
-      'https://lightning.onekeycn.com/lightning/v1/invoices',
-    ],
-    // Among the parts that stay.
-    [
-      'https://lightning.onekeycn.com',
-      'https://lightning.onekeycn.com/invoices/decode',
-    ],
-    ['https://user:pass@api.example/lightning/v1', 'https://api.example'],
+    '/wallet/v1/account/token/search?a=1',
+    '/wallet\\v1/./account/token/search',
   ])(
-    'emits only the target and the status for Lightning invoice decoding at %s',
-    (base, target) => {
-      const lines = linesOf(`${base}/invoices/decode/${INVOICE}?foo=bar`);
-
-      expect(lines).toEqual([
-        `axios:get:${target}`,
-        `axios:get:${target}:200`,
-        `axios:get:${target}:400`,
+    'hold the fixed route of a request whose log is restricted, given as %j',
+    (path) => {
+      const route = '/wallet/v1/account/token/search';
+      expect(linesOf(`https://wallet.onekeycn.com${path}`)).toEqual([
+        `axios:get:${route}, requestId: req-123`,
+        `axios:get:${route}:200, requestId: req-123, responseCode: 0, errorMessage: `,
+        `axios:get:${route}:400, requestId: req-123, responseCode: 100, errorMessage: `,
       ]);
-      expect(lines.join('\n')).not.toContain(INVOICE);
     },
   );
+});
+
+describe.each([
+  [
+    'https://lightning.onekeycn.com/lightning/v1',
+    'https://lightning.onekeycn.com/lightning/v1/invoices',
+  ],
+  // Among the parts that stay.
+  [
+    'https://lightning.onekeycn.com',
+    'https://lightning.onekeycn.com/invoices/decode',
+  ],
+  ['https://user:pass@api.example/lightning/v1', 'https://api.example'],
+])('NetworkScene Lightning decode log redaction at %s', (base, target) => {
+  it.each([
+    ['as the app writes it', '/invoices/decode/:invoice?foo=bar'],
+    ['with a part after the invoice', '/invoices/decode/:invoice/value'],
+    ['in mixed case', '/Invoices/DECODE/:invoice'],
+    // The URL parser reads `\` as `/`.
+    ['with a backslash between the words', '/invoices\\decode/:invoice'],
+    ['with backslashes alone', '\\invoices\\decode\\:invoice\\value'],
+    ['with encoded backslashes', '/invoices%5Cdecode%5c:invoice'],
+    ['with encoded slashes', '/invoices%2Fdecode%2f:invoice'],
+    ['with doubled slashes', '//invoices//decode//:invoice'],
+    ['with a line break', '/invoices/\ndecode/:invoice'],
+    ['with `.` parts', '/./invoices/./decode/./:invoice'],
+    ['with `..` parts', '/a/../invoices/a/../decode/a/../:invoice'],
+    // Text in the place of the invoice that leaves the route once it is parsed.
+    ['before `../`', '/invoices/decode/../../../../:invoice'],
+    ['before `..\\`', '/invoices/decode/..\\..\\..\\..\\:invoice'],
+  ])('emits only the target and the status for the route %s', (_, path) => {
+    expect(linesOf(`${base}${path.replace(':invoice', INVOICE)}`)).toEqual([
+      `axios:get:${target}`,
+      `axios:get:${target}:200`,
+      `axios:get:${target}:400`,
+    ]);
+  });
 });

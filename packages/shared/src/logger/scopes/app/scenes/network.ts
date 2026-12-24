@@ -37,24 +37,32 @@ const restrictedLine = ({
     responseCode,
   )}, errorMessage: `;
 
-const LIGHTNING_INVOICE_DECODE_PATH_RE = /\/invoices\/decode\/[^/]+/i;
+// The decode route and all that follows it: the invoice is text that a user can
+// type. A slash of the route can be doubled, a `\` or encoded.
+const LIGHTNING_INVOICE_DECODE_PATH_RE =
+  /[/\\]invoices(?:[/\\]|%2f|%5c)+decode(?:[/\\]|%2f|%5c).+/is;
+
+const cutInvoice = (path: string) =>
+  path.replace(LIGHTNING_INVOICE_DECODE_PATH_RE, '/invoices/decode');
 
 // Where a request went, as its lines say it. Callers pass the full URL: the cut
 // needs its host, and the two checks need its whole path. They do not look at
 // the query, which can name another route.
 const describeTarget = (url: string, label?: string) => {
-  const [path] = url.split(/[?#]/, 1);
+  const [given] = url.split(/[?#]/, 1);
+  // The invoice is cut before the URL parser and once more after it. The parser
+  // resolves a `..`, which can bring out a route (`/invoices/a/../decode/`) and,
+  // in the text of an invoice, would move the rest of that text up.
+  const parsed = uriUtils.safeParseURL(cutInvoice(given))?.href ?? given;
   return {
     // A line of a request that decodes an invoice holds no request ID.
-    isInvoiceDecode: LIGHTNING_INVOICE_DECODE_PATH_RE.test(path),
-    route: getRestrictedNetworkLogRoute(path),
+    isInvoiceDecode: [given, parsed].some((path) =>
+      LIGHTNING_INVOICE_DECODE_PATH_RE.test(path),
+    ),
+    route: getRestrictedNetworkLogRoute(parsed),
     // `label` is fixed words in place of a URL that a line must not name at
     // all. An invoice is dropped wherever it sits in the path.
-    target:
-      label ??
-      uriUtils.sanitizeUrlForRequestLog(
-        path.replace(LIGHTNING_INVOICE_DECODE_PATH_RE, '/invoices/decode'),
-      ),
+    target: label ?? uriUtils.sanitizeUrlForRequestLog(cutInvoice(parsed)),
   };
 };
 
