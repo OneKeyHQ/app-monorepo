@@ -7290,6 +7290,8 @@
   "universal_search_entry_placeholder__title": "トークン / 株式 / アドレス",
   "universal_search_look_up_by_address__action": "アドレスで検索",
   "universal_search_not_searched__desc": "秘密鍵の可能性があるため、検索していません。",
+  "universal_search_web_search_confirm__desc": "秘密鍵の可能性があります。秘密鍵を持つ人は誰でも、あなたの資産を盗むことができます。トランザクションハッシュなど、公開されている内容の場合のみ続けてください。",
+  "universal_search_web_search_confirm__title": "このテキストを Google に送信しますか？",
   "update.install_and_restart": "インストールして再起動",
   "update.new_update_downloaded": "新しいアップデートがダウンロードされました。今すぐインストールしてアプリを再起動しますか？",
   "update.all_other_apps_closed": "その他のOneKeyアプリとウェブアップグレードツールはすべて閉じられています。",
