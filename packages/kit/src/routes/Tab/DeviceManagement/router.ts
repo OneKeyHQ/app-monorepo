@@ -41,6 +41,17 @@ export const deviceManagementRouters: ITabSubNavigatorConfig<any, any>[] = [
     component: DeviceDetail,
     headerShown: !platformEnv.isNative,
   },
+  ...(platformEnv.isDev && platformEnv.isWeb
+    ? [
+        {
+          name: ETabDeviceManagementRoutes.DeviceThemeDemo,
+          component: DeviceDetail,
+          headerShown: true,
+          rewrite: '/pro2-theme-demo',
+          exact: true,
+        },
+      ]
+    : []),
   {
     name: ETabDeviceManagementRoutes.BuyOneKeyHardwareWallet,
     component: BuyOneKeyHardwareWallet,

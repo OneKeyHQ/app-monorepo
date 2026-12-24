@@ -1,3 +1,4 @@
+// cspell:words readback
 import {
   type CoreApi,
   type DeviceSettingsParams,
@@ -19,6 +20,16 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import {
+  type ICoreApiWithTheme,
+  type IDeviceGetThemeResponse,
+  type IDeviceResetThemeResponse,
+  type IDeviceUploadThemeParams,
+  type IDeviceUploadThemeResponse,
+  getDeviceActiveThemeGuid,
+  hasThemeGuidCapability,
+  hasThemeOverride,
+} from '@onekeyhq/shared/src/hardware/themeSdkTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import deviceHomeScreenUtils from '@onekeyhq/shared/src/utils/deviceHomeScreenUtils';
@@ -142,6 +153,36 @@ export type IHardwareHomeScreenData = {
 export type ISetDeviceHomeScreenParams = {
   dbDeviceId: string;
   screenItem: IHardwareHomeScreenData;
+};
+
+export type ISetDeviceThemeParams = {
+  dbDeviceId: string;
+  themeParams: IDeviceUploadThemeParams;
+};
+
+export type IResetDeviceThemeParams = {
+  dbDeviceId: string;
+};
+
+export type IReadBackDeviceThemeParams = {
+  dbDeviceId: string;
+  unlockOnLocked?: boolean;
+};
+
+export type IReadBackDeviceThemeResult = {
+  verified: boolean;
+  activeThemeGuid: string | null;
+  unlocked?: boolean;
+};
+
+export type IDeviceThemeMutationResult = {
+  applied: boolean;
+  readbackConfirmed: boolean;
+  activeThemeGuid: string | null;
+  path?: string;
+  size?: number;
+  entries?: string[];
+  message?: string;
 };
 export type IDeviceHomeScreenSizeInfo = {
   width: number;
@@ -882,6 +923,278 @@ export class DeviceSettingsManager extends ServiceHardwareManagerBase {
       );
     }
     return result;
+  }
+
+  private async _readLiveDeviceTheme({
+    device,
+    compatibleConnectId,
+    unlockOnLocked = false,
+  }: {
+    device: IDBDevice;
+    compatibleConnectId: string;
+    unlockOnLocked?: boolean;
+  }): Promise<IReadBackDeviceThemeResult> {
+    let hardwareSDK: ICoreApiWithTheme | undefined;
+    try {
+      hardwareSDK = (await this.getSDKInstance({
+        connectId: compatibleConnectId,
+      })) as ICoreApiWithTheme;
+    } catch {
+      hardwareSDK = undefined;
+    }
+
+    if (typeof hardwareSDK?.deviceGetTheme === 'function') {
+      const getTheme = hardwareSDK.deviceGetTheme;
+      try {
+        const themeRes = await convertDeviceResponse<IDeviceGetThemeResponse>(
+          () => getTheme(compatibleConnectId, { unlockOnLocked }),
+        );
+        try {
+          await this._waitForProtocolV2SettingsSync({
+            device,
+            compatibleConnectId,
+          });
+        } catch {
+          // Live theme response was already fetched directly below.
+        }
+        if (themeRes.active !== Boolean(themeRes.themeGuid)) {
+          return { verified: false, activeThemeGuid: null };
+        }
+        return {
+          verified: true,
+          activeThemeGuid: themeRes.themeGuid || null,
+          unlocked: themeRes.unlocked,
+        };
+      } catch {
+        return { verified: false, activeThemeGuid: null };
+      }
+    }
+
+    try {
+      const state = await this.serviceHardware.getDeviceState({
+        connectId: compatibleConnectId,
+        params: { scope: 'settings' },
+        hardwareCallContext:
+          EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG,
+        silentMode: true,
+      });
+      if (!state || !hasThemeGuidCapability({ deviceStateInfo: state })) {
+        return { verified: false, activeThemeGuid: null };
+      }
+      await localDb
+        .updateDeviceState({
+          changedKeys: ['settings'],
+          connectId: device.connectId,
+          revision: state.revision,
+          source: 'settings-read',
+          state,
+        })
+        .catch(() => undefined);
+      try {
+        await this._waitForProtocolV2SettingsSync({
+          device,
+          compatibleConnectId,
+        });
+      } catch {
+        // Snapshot state was already persisted directly above.
+      }
+      const rawGuid = getDeviceActiveThemeGuid({ deviceStateInfo: state });
+      return {
+        verified: true,
+        activeThemeGuid: rawGuid || null,
+      };
+    } catch {
+      return { verified: false, activeThemeGuid: null };
+    }
+  }
+
+  @backgroundMethod()
+  async setDeviceTheme({
+    dbDeviceId,
+    themeParams,
+  }: ISetDeviceThemeParams): Promise<IDeviceThemeMutationResult> {
+    const device = await localDb.getDevice(dbDeviceId);
+    if (!this._isProtocolV2Product(device)) {
+      throw new OneKeyLocalError(
+        'Custom homescreen themes are only supported on Protocol V2 devices.',
+      );
+    }
+    if (!hasThemeOverride(themeParams)) {
+      throw new OneKeyLocalError(
+        'Theme configuration must include at least one hero icon or portfolio style override.',
+      );
+    }
+
+    const response =
+      await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+        async () => {
+          const compatibleConnectId =
+            await this.serviceHardware.getCompatibleConnectId({
+              connectId: device.connectId,
+              featuresDeviceId: device.deviceId,
+              hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+            });
+          const hardwareSDK = (await this.getSDKInstance({
+            connectId: compatibleConnectId,
+          })) as ICoreApiWithTheme;
+          const uploadTheme = hardwareSDK.deviceUploadTheme;
+          if (typeof uploadTheme !== 'function') {
+            throw new OneKeyLocalError(
+              'Current hardware SDK does not support deviceUploadTheme.',
+            );
+          }
+          const uploadResponse =
+            await convertDeviceResponse<IDeviceUploadThemeResponse>(() =>
+              uploadTheme(compatibleConnectId, themeParams),
+            );
+          if (uploadResponse.themeGuid === themeParams.guid) {
+            try {
+              await this._waitForProtocolV2SettingsSync({
+                device,
+                compatibleConnectId,
+              });
+            } catch {
+              // Live themeGuid was already confirmed by deviceUploadTheme.
+            }
+            return {
+              applied: true,
+              readbackConfirmed: true,
+              activeThemeGuid: uploadResponse.themeGuid,
+              path: uploadResponse.path,
+              size: uploadResponse.size,
+              entries: uploadResponse.entries,
+              message: uploadResponse.message,
+            };
+          }
+
+          // Firmware applies theme changes live without rebooting; if SDK
+          // post-apply readback missed themeGuid, retry reading on the same device.
+          const fallbackReadback = await this._readLiveDeviceTheme({
+            device,
+            compatibleConnectId,
+          });
+          const activeThemeGuid = fallbackReadback.activeThemeGuid;
+          const readbackConfirmed =
+            fallbackReadback.verified && activeThemeGuid === themeParams.guid;
+          return {
+            applied: true,
+            readbackConfirmed,
+            activeThemeGuid,
+            path: uploadResponse.path,
+            size: uploadResponse.size,
+            entries: uploadResponse.entries,
+            message: uploadResponse.message,
+          };
+        },
+        {
+          deviceParams: {
+            dbDevice: device,
+          },
+          debugMethodName: 'deviceSettings.applyThemeToDevice',
+          skipPortfolioSync: true,
+        },
+      );
+    return response;
+  }
+
+  @backgroundMethod()
+  async resetDeviceTheme({
+    dbDeviceId,
+  }: IResetDeviceThemeParams): Promise<IDeviceThemeMutationResult> {
+    const device = await localDb.getDevice(dbDeviceId);
+    if (!this._isProtocolV2Product(device)) {
+      throw new OneKeyLocalError(
+        'Custom homescreen themes are only supported on Protocol V2 devices.',
+      );
+    }
+
+    const response =
+      await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+        async () => {
+          const compatibleConnectId =
+            await this.serviceHardware.getCompatibleConnectId({
+              connectId: device.connectId,
+              featuresDeviceId: device.deviceId,
+              hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+            });
+          const hardwareSDK = (await this.getSDKInstance({
+            connectId: compatibleConnectId,
+          })) as ICoreApiWithTheme;
+          const resetTheme = hardwareSDK.deviceResetTheme;
+          if (typeof resetTheme !== 'function') {
+            throw new OneKeyLocalError(
+              'Current hardware SDK does not support deviceResetTheme.',
+            );
+          }
+          const resetResponse =
+            await convertDeviceResponse<IDeviceResetThemeResponse>(() =>
+              resetTheme(compatibleConnectId, {}),
+            );
+          // A null SDK result can also mean the settings refresh failed.
+          const fallbackReadback = await this._readLiveDeviceTheme({
+            device,
+            compatibleConnectId,
+          });
+          const activeThemeGuid = fallbackReadback.activeThemeGuid;
+          const readbackConfirmed =
+            fallbackReadback.verified && activeThemeGuid === null;
+          return {
+            applied: true,
+            readbackConfirmed,
+            activeThemeGuid,
+            message: resetResponse.message,
+          };
+        },
+        {
+          deviceParams: {
+            dbDevice: device,
+          },
+          debugMethodName: 'deviceSettings.resetThemeToDefault',
+          skipPortfolioSync: true,
+        },
+      );
+    return response;
+  }
+
+  @backgroundMethod()
+  async readBackDeviceTheme({
+    dbDeviceId,
+    unlockOnLocked = false,
+  }: IReadBackDeviceThemeParams): Promise<IReadBackDeviceThemeResult> {
+    const device = await localDb.getDevice(dbDeviceId);
+    if (!this._isProtocolV2Product(device)) {
+      throw new OneKeyLocalError(
+        'Custom homescreen themes are only supported on Protocol V2 devices.',
+      );
+    }
+    const runReadBack = async () => {
+      const compatibleConnectId =
+        await this.serviceHardware.getCompatibleConnectId({
+          connectId: device.connectId,
+          featuresDeviceId: device.deviceId,
+          hardwareCallContext: unlockOnLocked
+            ? EHardwareCallContext.USER_INTERACTION
+            : EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG,
+        });
+      return this._readLiveDeviceTheme({
+        device,
+        compatibleConnectId,
+        unlockOnLocked,
+      });
+    };
+    if (unlockOnLocked) {
+      return this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+        runReadBack,
+        {
+          deviceParams: {
+            dbDevice: device,
+          },
+          debugMethodName: 'deviceSettings.readBackDeviceTheme',
+          skipPortfolioSync: true,
+        },
+      );
+    }
+    return runReadBack();
   }
 
   @backgroundMethod()

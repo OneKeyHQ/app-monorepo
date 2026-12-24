@@ -163,6 +163,29 @@ it('shows progress only for the file-transfer processing step', () => {
   expect(screen.queryByRole('progressbar')).toBeNull();
 });
 
+it('shows a processing label while awaiting reconnect without a progress bar', () => {
+  const { rerender } = render(
+    <DeviceStage step="processing" processingLabel="Reconnecting" />,
+  );
+  expect(screen.getByText('Reconnecting')).toBeTruthy();
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  rerender(<DeviceStage step="confirm" processingLabel="Reconnecting" />);
+  expect(screen.queryByText('Reconnecting')).toBeNull();
+});
+
+it('uses the transfer label only while showing progress', () => {
+  const { rerender } = render(
+    <DeviceStage
+      step="processing"
+      transferProgress={25}
+      transferLabel="Transferring data"
+    />,
+  );
+  expect(screen.getByText('Transferring data')).toBeTruthy();
+  rerender(<DeviceStage step="confirm" transferLabel="Transferring data" />);
+  expect(screen.queryByText('Transferring data')).toBeNull();
+});
+
 it('removes the completed transfer bar before the success capsule resizes', () => {
   mockKeepExitingCapsule = true;
   try {

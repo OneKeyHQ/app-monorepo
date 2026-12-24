@@ -20,6 +20,7 @@ export const DeviceManagementTestIDs = {
   // --- General Section ---
   languageSelect: 'device-mgmt-language-select',
   wallpaperItem: 'device-mgmt-wallpaper-item',
+  themeItem: 'device-mgmt-theme-item',
   brightnessItem: 'device-mgmt-brightness-item',
   autoLockSelect: 'device-mgmt-auto-lock-select',
   autoShutDownSelect: 'device-mgmt-auto-shutdown-select',

@@ -101,10 +101,12 @@ function StatusLine({
 
 // Which device this is, and its firmware and genuine status in one line.
 function DeviceBasicInfo({
+  editable = true,
   showFirmwareVersion = true,
   showDeviceVerification = true,
   showFirmwareUpdate = true,
 }: {
+  editable?: boolean;
   showFirmwareVersion?: boolean;
   showDeviceVerification?: boolean;
   showFirmwareUpdate?: boolean;
@@ -146,7 +148,7 @@ function DeviceBasicInfo({
             <XStack ml={-6} maxWidth="100%" minWidth={0}>
               <WalletRenameButton
                 wallet={wallet}
-                editable
+                editable={editable}
                 textSize={gtMd ? '$heading3xl' : '$heading2xl'}
               />
             </XStack>

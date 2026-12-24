@@ -215,6 +215,8 @@ export interface IDeviceStageProps {
   appName?: string;
   /** File-write progress reported by the SDK, 0–100. */
   transferProgress?: number;
+  transferLabel?: string;
+  processingLabel?: string;
   transferMetrics?: {
     transferredBytes?: number;
     totalBytes?: number;

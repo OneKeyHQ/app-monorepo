@@ -395,6 +395,7 @@ export interface IDeviceStageKeyEventLike {
   /** An IME composition in progress: Escape cancels the composition,
    * not the stage. */
   isComposing?: boolean;
+  repeat?: boolean;
   preventDefault(): void;
   stopImmediatePropagation(): void;
 }
@@ -419,9 +420,9 @@ export interface IDeviceStageKeyEventTargetLike {
  * navigator's keyup handler underneath would still receive the same press
  * and close what the stage covers. This owner sits in the capture phase on
  * the window and stops the press outright, keydown and keyup alike, while
- * the stage is on; only the keydown drives the close decision (`onEscape`
- * decides close-or-swallow, see resolveDeviceStageBackPress). Off stage it
- * touches nothing. Returns the detach.
+ * the press belongs to the stage. Only the first keydown drives the close
+ * decision (`onEscape` decides close-or-swallow, see resolveDeviceStageBackPress).
+ * Its release stays consumed if that decision hides the stage. Returns the detach.
  */
 export function attachDeviceStageEscapeOwner({
   target,
@@ -432,16 +433,34 @@ export function attachDeviceStageEscapeOwner({
   isStageOn: () => boolean;
   onEscape: () => void;
 }): () => void {
+  let ownsPress = false;
   const listener = (event: IDeviceStageKeyEventLike) => {
-    if (event.key !== 'Escape' || !isStageOn() || event.isComposing) {
-      return;
-    }
+    if (event.key !== 'Escape') return;
+    const isKeyDown = event.type === 'keydown';
+    // A fresh press can follow a release lost when the window lost focus.
+    if (isKeyDown && event.repeat === false) ownsPress = false;
+    if (!ownsPress && (event.isComposing || !isStageOn())) return;
+
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (event.type === 'keydown') {
+    if (!isKeyDown) {
+      ownsPress = false;
+    } else if (!ownsPress) {
+      ownsPress = true;
       onEscape();
     }
   };
+  if (typeof EventTarget !== 'undefined' && target instanceof EventTarget) {
+    // The app's window preload drops capture options from instance methods.
+    const nativeListener = (event: Event) => listener(event as KeyboardEvent);
+    const native = EventTarget.prototype;
+    native.addEventListener.call(target, 'keydown', nativeListener, true);
+    native.addEventListener.call(target, 'keyup', nativeListener, true);
+    return () => {
+      native.removeEventListener.call(target, 'keydown', nativeListener, true);
+      native.removeEventListener.call(target, 'keyup', nativeListener, true);
+    };
+  }
   target.addEventListener('keydown', listener, true);
   target.addEventListener('keyup', listener, true);
   return () => {

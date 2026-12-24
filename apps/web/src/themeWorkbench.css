@@ -1,0 +1,125 @@
+.theme-workbench {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(292px, 27vw, 460px);
+  background: white;
+  color: #212322;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.theme-app-pane,
+.theme-device-pane {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.theme-pane-header {
+  box-sizing: border-box;
+  height: 52px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-inline: 24px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  border-bottom: 1px solid #e2e4e3;
+}
+
+.theme-pane-header span {
+  color: #646865;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.theme-frame-area {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+}
+
+.theme-frame-area iframe {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  transform-origin: top left;
+}
+
+.theme-device-pane {
+  border-left: 1px solid #dedfdf;
+  background: #f3f4f3;
+}
+
+.theme-device-stage {
+  --device-width: min(74%, 292px, 42vh);
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  place-items: center;
+  overflow: auto;
+}
+
+.theme-mobile-switch {
+  display: none;
+}
+
+@media (max-width: 759px) {
+  .theme-workbench {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .theme-mobile-switch {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+    padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+    border-bottom: 1px solid #e2e4e3;
+    background: white;
+  }
+  .theme-mobile-switch button {
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 10px;
+    padding: 8px 16px;
+    color: #595d5a;
+    font:
+      500 14px/20px -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      sans-serif;
+  }
+  .theme-mobile-switch button[aria-pressed='true'] {
+    color: #181a18;
+    background: #edefec;
+  }
+  .theme-app-pane,
+  .theme-device-pane {
+    grid-area: 2 / 1;
+  }
+  .theme-app-pane .theme-pane-header {
+    display: none;
+  }
+  .theme-device-pane {
+    border: 0;
+  }
+  .theme-device-pane .theme-pane-header {
+    border: 0;
+  }
+  .theme-device-stage {
+    --device-width: min(71vw, 278px, 44dvh);
+  }
+  .theme-workbench[data-pane='app'] .theme-device-pane,
+  .theme-workbench[data-pane='device'] .theme-app-pane {
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
