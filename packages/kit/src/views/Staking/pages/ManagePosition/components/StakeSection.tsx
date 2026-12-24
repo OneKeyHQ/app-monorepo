@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -44,6 +45,7 @@ import {
   useIsEarnDesktopDesign,
 } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
+import { EarnServerOrderDepositContext } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFormRunning';
 import {
   reconcileEarnFundingContinuation,
   reserveEarnFundingContinuation,
@@ -155,6 +157,7 @@ import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
 
 import {
   canFundSparkVault,
+  getLastSignedTxid,
   resolveStakeInitialAllowanceTarget,
 } from './StakeSection.utils';
 
@@ -255,6 +258,7 @@ const StakeSectionContent = ({
   // Early return if no tokenInfo or protocolInfo
   // This happens when there's no account or no address
   const intl = useIntl();
+  const serverOrderDepositHost = useContext(EarnServerOrderDepositContext);
   const copy = useEarnDesktopHomeCopy();
   const navigation = useAppNavigation();
   const isExternalForm = isEarnOwnerGuardedAccount(accountId);
@@ -2054,10 +2058,34 @@ const StakeSectionContent = ({
       if (fundingGuard === false) return false;
 
       let submittedOutcome = receiptOutcome;
+      let serverOrderDialogShown = false;
+      let serverOrderHandledPortfolio = false;
+      const serverOrderReceipt = serverOrderDepositHost?.getReceipt?.();
       try {
         const started = await handleStake({
           isActionCurrent: isCurrentPaymentAction,
           amount,
+          ...(serverOrderDepositHost
+            ? {
+                serverOrderDialogOptions: {
+                  amount,
+                  symbol: token?.symbol || depositSymbol,
+                  outcome: submittedOutcome,
+                  target: serverOrderReceipt?.target,
+                  targetLogoURI: serverOrderReceipt?.targetLogoURI,
+                  portfolioLabel: serverOrderDepositHost.portfolioLabel,
+                  onPortfolio: () => {
+                    serverOrderHandledPortfolio = true;
+                    serverOrderDepositHost.onPortfolio(
+                      serverOrderReceipt?.provider ?? providerName,
+                    );
+                  },
+                  onShown: () => {
+                    serverOrderDialogShown = true;
+                  },
+                },
+              }
+            : undefined),
           approveType,
           permitSignature,
           unsignedMessage,
@@ -2169,13 +2197,26 @@ const StakeSectionContent = ({
               });
             }
           },
-          onSuccess: () => {
+          onSuccess: (data) => {
             if (!(isSendCurrent?.() ?? true)) return;
+            const txid = getLastSignedTxid(data);
             onSuccess?.({
               amount,
               receiptOutcome: submittedOutcome,
               symbol: token?.symbol,
               logoURI: token?.logoURI,
+              ...(accountId ? { accountId } : undefined),
+              ...(txid ? { txid } : undefined),
+              ...(taskAccountAddress
+                ? { expectedAccountAddress: taskAccountAddress }
+                : undefined),
+              ...(serverOrderDialogShown
+                ? {
+                    skipDepositDoneDialog: true,
+                    serverOrderNavigatedToPortfolio:
+                      serverOrderHandledPortfolio,
+                  }
+                : undefined),
             });
             defaultLogger.staking.page.staking({
               token,
@@ -2221,6 +2262,8 @@ const StakeSectionContent = ({
       trackSubmittedTransaction,
       prepareFundingContinuation,
       isEarnDesktopDesign,
+      depositSymbol,
+      serverOrderDepositHost,
     ],
   );
 
@@ -2619,12 +2662,18 @@ const StakeSectionContent = ({
                 tags,
               }
             : undefined,
-          onSuccess: async () => {
+          onSuccess: async (data) => {
+            const txid = getLastSignedTxid(data);
             onSuccess?.({
               amount,
               receiptOutcome,
               symbol: token?.symbol,
               logoURI: token?.logoURI,
+              ...(accountId ? { accountId } : undefined),
+              ...(txid ? { txid } : undefined),
+              ...(approvalAccountAddress
+                ? { expectedAccountAddress: approvalAccountAddress }
+                : undefined),
             });
           },
         });
@@ -2637,6 +2686,7 @@ const StakeSectionContent = ({
       }
     },
     [
+      accountId,
       borrowApiCtx,
       borrowProviderDisplayName,
       canPayWith,
@@ -2920,6 +2970,8 @@ const StakeSectionContent = ({
                 result.symbol === 'USDai'
                   ? depositTokenToBuy.logoURI || fallbackTokenImageUri
                   : payToken.token.logoURI,
+              ...(accountId ? { accountId } : undefined),
+              ...(result.txId ? { txid: result.txId } : undefined),
             });
           }}
         />

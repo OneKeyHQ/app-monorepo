@@ -344,7 +344,9 @@ it('shares the account network scope with cached desktop recommendations only', 
   mockAccountNetworks = ['evm--8453'];
   const { result, rerender } = renderHook(() => useEarnNetworkAssets({}));
   expect(result.current.catalogAccountNetworks).toEqual(new Set(['evm--8453']));
-  expect(result.current.offersBySymbol.size).toBe(0);
+  expect(result.current.offersBySymbol.get('u')?.map((o) => o.key)).toEqual([
+    'U5',
+  ]);
   mockAccountNetworks = [];
   rerender();
   expect(result.current.catalogAccountNetworks).toEqual(new Set());
@@ -445,4 +447,17 @@ it('includes paused holding networks only for this asset and supported account',
   ]);
   expect(menu[1]).toBe(tokens[1]);
   expect(tokens[0].networks).toEqual([]);
+
+  const withSolana = {
+    ...token,
+    networks: [{ id: 'sol--101', name: 'Solana', logoURI: '' }],
+  };
+  const supported = new Set(['evm--8453']);
+  // The paused Base recommendation replaces the unsupported network.
+  expect(
+    holdingMenuTokens([withSolana], [paused], supported)[0].networks,
+  ).toEqual(menu[0].networks);
+  expect(holdingMenuTokens([withSolana], [offer], supported)[0]).toBe(
+    withSolana,
+  );
 });

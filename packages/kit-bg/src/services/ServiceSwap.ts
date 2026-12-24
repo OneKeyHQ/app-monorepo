@@ -108,9 +108,13 @@ import { capRecentTokenPairsPreservingOrder } from '@onekeyhq/shared/src/utils/s
 import { buildSwapTokenSearchRequests } from '@onekeyhq/shared/src/utils/swapTokenSearchRequestUtils';
 import {
   getSwapTwapRetainedAllowance,
+  getSwapTwapSkippedParts,
   getSwapTwapTopUpAmount,
   getTwapExplorerUrl,
   isSwapTwapOrderEnded,
+  isSwapTwapOwnerAddress,
+  isTwapFundingWindows,
+  isTwapOrderDetail,
   isValidTokenDecimals,
   normalizeSwapTwapCowEventId,
   parseSwapTwapQuote,
@@ -371,7 +375,15 @@ function mergeTwapSettlement(
     ...fills,
     status: ended.status,
     active: ended.active,
-    parts: (Array.isArray(fills.parts) ? fills.parts : []).map((part) => {
+    // A terminal summary can't identify which individual windows settled.
+    // Leave them unavailable for retry instead of displaying stale pending rows.
+    fundingWindows: ended.fundingWindows,
+    hasPartActivity: ended.hasPartActivity,
+    skippedParts: ended.skippedParts,
+    parts: (settledParts.size && Array.isArray(fills.parts)
+      ? fills.parts
+      : []
+    ).map((part) => {
       if (
         part.status !== ESwapTwapPartStatus.PENDING &&
         part.status !== ESwapTwapPartStatus.OPEN
@@ -387,18 +399,28 @@ function mergeTwapSettlement(
   };
 }
 
-function shouldKeepTwapFills(
+function getStaleTwapReason(
   current?: ISwapTwapOrderState,
   incoming?: ISwapTwapOrderState,
 ) {
-  if (!current || !incoming || !hasValidTwapFillCount(current)) return false;
+  if (!current || !incoming || !hasValidTwapFillCount(current))
+    return undefined;
   if (current.filledParts !== incoming.filledParts) {
-    return current.filledParts > incoming.filledParts;
+    return current.filledParts > incoming.filledParts ? 'fills' : undefined;
   }
-  return (
-    isSwapTwapOrderEnded(current.status) &&
+  if (
+    current.status === ESwapTwapOrderStatus.OPEN &&
+    incoming.status === ESwapTwapOrderStatus.OPEN
+  ) {
+    // A slower list response must not reopen a window settled by a detail read.
+    return getSwapTwapSkippedParts(current) > getSwapTwapSkippedParts(incoming)
+      ? 'skips'
+      : undefined;
+  }
+  return isSwapTwapOrderEnded(current.status) &&
     !isSwapTwapOrderEnded(incoming.status)
-  );
+    ? 'settlement'
+    : undefined;
 }
 
 function matchesListedTwapTerms(
@@ -449,6 +471,7 @@ function readListedTwapBuyToken(item: ITwapListItem) {
 }
 
 type ITwapWalletScope = { networkId?: string; userAddress: string };
+type ITwapRefreshScope = ITwapWalletScope & { cowTwapHash?: string };
 type ITwapWrapAttempt = { uuid: string; networkId: string; accountId: string };
 
 // The shared Swap service also starts on non-trading pages.
@@ -1853,6 +1876,40 @@ export default class ServiceSwap extends ServiceBase {
           );
         params.withCheckInscription = withCheckInscription;
       }
+      if (fetchSignal?.aborted) {
+        throw new axios.CanceledError('Token detail canceled');
+      }
+      const fetchWalletTokens = (
+        walletAccountId: string,
+        expectedAccountAddress: string,
+      ) =>
+        this.backgroundApi.serviceToken.fetchTokensDetails({
+          accountId: walletAccountId,
+          networkId,
+          contractList: [contractAddress],
+          expectedAccountAddress,
+          withFrozenBalance: true,
+          withCheckInscription: params.withCheckInscription,
+        });
+      // Wallet's account-bound answer is what makes a SOL/TON or scaled token
+      // balance usable, so start it together with the Swap request rather than
+      // chaining it after `/swap/v1/token/detail` returns.
+      const walletTokensRequest =
+        !skipWalletEnrichment &&
+        requestAccountId &&
+        requestAccountAddress &&
+        contractAddress &&
+        protocol !== EProtocolOfExchange.PRIVATE_SEND &&
+        (requireFreshBalanceMultiplier ||
+          tokenRebaseUtils.supportsBalanceMultiplierLookup({
+            networkId,
+            contractAddress,
+          }) ||
+          tokenRebaseUtils.isScalingBalanceMultiplier(balanceMultiplier))
+          ? fetchWalletTokens(requestAccountId, requestAccountAddress)
+          : undefined;
+      // The Swap request can fail or abort first and leave this one unread.
+      walletTokensRequest?.catch(() => undefined);
       const { data } = await client.get<IFetchResponse<ISwapToken[]>>(
         '/swap/v1/token/detail',
         {
@@ -1929,15 +1986,8 @@ export default class ServiceSwap extends ServiceBase {
       ) {
         // Older Swap deployments may already scale balanceParsed. Use the
         // same account-bound Wallet response for the multiplier and raw balance.
-        const walletTokens =
-          await this.backgroundApi.serviceToken.fetchTokensDetails({
-            accountId: requestAccountId,
-            networkId,
-            contractList: [contractAddress],
-            expectedAccountAddress: requestAccountAddress,
-            withFrozenBalance: true,
-            withCheckInscription: params.withCheckInscription,
-          });
+        const walletTokens = await (walletTokensRequest ??
+          fetchWalletTokens(requestAccountId, requestAccountAddress));
         walletToken = walletTokens.find(matchesWalletToken);
         const balance = new BigNumber(walletToken?.balanceParsed ?? '');
         if (
@@ -7502,6 +7552,23 @@ export default class ServiceSwap extends ServiceBase {
           buyToken: toToken.contractAddress,
           receiver: item.receiver || item.userAddress,
           cowEventId,
+          skippedParts:
+            typeof item.skippedParts === 'number' &&
+            Number.isSafeInteger(item.skippedParts) &&
+            item.skippedParts >= 0 &&
+            item.skippedParts <= numberOfParts - (item.filledParts ?? 0)
+              ? item.skippedParts
+              : undefined,
+          hasPartActivity:
+            typeof item.hasPartActivity === 'boolean'
+              ? item.hasPartActivity
+              : undefined,
+          fundingWindows: isTwapFundingWindows(
+            item.fundingWindows,
+            numberOfParts,
+          )
+            ? item.fundingWindows.toSorted((a, b) => a.index - b.index)
+            : undefined,
           parts: item.parts ?? [],
         };
     if (!hasValidTwapFillCount(twapState)) {
@@ -7639,29 +7706,79 @@ export default class ServiceSwap extends ServiceBase {
     );
   }
 
-  private readonly twapListRequests = new Map<
+  private readonly twapOrderReads = new Map<
     string,
-    Promise<ISwapTwapLocalOrder[]>
+    ISharedAsyncRead<ISwapTwapLocalOrder[]>
   >();
 
   @backgroundMethod()
   async refreshTwapOrders(
-    params: ITwapWalletScope,
+    params: ITwapRefreshScope,
   ): Promise<ISwapTwapLocalOrder[]> {
-    // Detail and list share a wallet snapshot. Filtering here loses sibling allowances.
-    const key = `${params.networkId ?? '*'}:${params.userAddress.toLowerCase()}`;
-    const current = this.twapListRequests.get(key);
-    if (current) return current;
-    const task = this.refreshTwapWallet(params);
-    this.twapListRequests.set(key, task);
-    try {
-      return await task;
-    } catch (error) {
-      this.logTwapDiagnostic('twap-orders', error);
-      throw error;
-    } finally {
-      this.twapListRequests.delete(key);
+    if (!isSwapTwapOwnerAddress(params.userAddress)) {
+      throw new OneKeyLocalError({
+        message: 'Invalid TWAP order owner address',
+        autoToast: false,
+      });
     }
+    const { networkId, userAddress, cowTwapHash } = params;
+    let detailId: string | undefined;
+    if (cowTwapHash !== undefined) {
+      if (
+        !networkId ||
+        !VERIFIED_COW_TWAP_NETWORK_IDS.has(networkId) ||
+        !/^0x[0-9a-f]{64}$/i.test(cowTwapHash)
+      ) {
+        throw new OneKeyLocalError('Invalid TWAP detail request');
+      }
+      detailId = buildSwapTwapOrderId({
+        networkId,
+        userAddress,
+        singleOrderHash: cowTwapHash,
+      });
+    }
+    const key = detailId ?? `${networkId ?? '*'}:${userAddress.toLowerCase()}`;
+    return shareAsyncRead(this.twapOrderReads, key, async () => {
+      try {
+        return await this.refreshTwapWallet(params, detailId);
+      } catch (error) {
+        this.logTwapDiagnostic(
+          detailId ? 'twap-order-detail' : 'twap-orders',
+          error,
+        );
+        throw error;
+      }
+    });
+  }
+
+  private async fetchTwapDetail(scope: ITwapRefreshScope, detailId: string) {
+    const client = await this.getClient(EServiceEndpointEnum.Swap);
+    const { data } = await client.post<IFetchResponse<unknown>>(
+      '/swap/v1/twap-order-detail',
+      {
+        userAddress: scope.userAddress,
+        networkId: scope.networkId,
+        cowTwapHash: scope.cowTwapHash,
+        provider: SWAP_TWAP_PROVIDER,
+      },
+    );
+    if (data?.code !== 0 || !isTwapOrderDetail(data.data)) {
+      throw new OneKeyLocalError('Invalid TWAP order detail');
+    }
+    const order = this.localOrderFromRemoteTwap(
+      {
+        ...data.data,
+        parts: data.data.parts.toSorted((a, b) => a.index - b.index),
+      },
+      scope,
+    );
+    if (
+      order?.id !== detailId ||
+      order.numberOfParts !== data.data.numberOfParts
+    ) {
+      throw new OneKeyLocalError('Mismatched TWAP order detail');
+    }
+    return new Map([[detailId, order]]);
   }
 
   private async fetchTwapList(scope: ITwapWalletScope) {
@@ -7685,11 +7802,15 @@ export default class ServiceSwap extends ServiceBase {
     return remote;
   }
 
-  private async refreshTwapWallet(scope: ITwapWalletScope) {
+  private async refreshTwapWallet(scope: ITwapRefreshScope, detailId?: string) {
     const db = this.backgroundApi.simpleDb.swapTwapOrders;
     const [local, [list]] = await Promise.all([
       this.getTwapOrders({ ...scope, includeDrafts: true }),
-      Promise.allSettled([this.fetchTwapList(scope)]),
+      Promise.allSettled([
+        detailId
+          ? this.fetchTwapDetail(scope, detailId)
+          : this.fetchTwapList(scope),
+      ]),
     ]);
     // Receipt reporting must survive an unavailable index. Preserve the list
     // failure for consumers that require a complete snapshot (e.g. approvals).
@@ -7697,7 +7818,11 @@ export default class ServiceSwap extends ServiceBase {
       list.status === 'fulfilled'
         ? list.value
         : new Map<string, ISwapTwapLocalOrder>();
-    for (const previous of local) {
+    // Only reconcile the requested order. Keep siblings for the allowance snapshot.
+    const targets = detailId
+      ? local.filter((row) => row.id === detailId)
+      : local;
+    for (const previous of targets) {
       const listed = remote.get(previous.id);
       // An order ID is a hash of its terms, so its tokens never change. The list
       // may only correct them with terms that reproduce the ID.
@@ -7755,7 +7880,7 @@ export default class ServiceSwap extends ServiceBase {
           await db.patchOrder(previous.id, (latest) => {
             // Preserve confirmed fills across stale responses. An independent
             // cancellation acknowledgement can arrive with an older snapshot.
-            const stale = shouldKeepTwapFills(
+            const stale = getStaleTwapReason(
               latest.lastState,
               indexed?.lastState,
             );
@@ -7781,6 +7906,25 @@ export default class ServiceSwap extends ServiceBase {
                       latest.everActiveOnChain || indexed.everActiveOnChain,
                   }
                 : {};
+            const cached = latest.lastState;
+            const summary = patch.lastState;
+            if (
+              summary &&
+              !summary.parts.length &&
+              cached?.parts.length &&
+              cached.status === summary.status &&
+              cached.filledParts === summary.filledParts &&
+              cached.numberOfParts === summary.numberOfParts &&
+              cached.executedSellAmount === summary.executedSellAmount &&
+              cached.executedBuyAmount === summary.executedBuyAmount &&
+              (summary.skippedParts === undefined ||
+                summary.skippedParts === getSwapTwapSkippedParts(cached)) &&
+              (!summary.fundingWindows ||
+                !cached.fundingWindows ||
+                isEqual(summary.fundingWindows, cached.fundingWindows))
+            ) {
+              patch.lastState = { ...summary, parts: cached.parts };
+            }
             if (indexed && stale) {
               if (indexed.manualCancel) patch.manualCancel = true;
               if (!latest.swapOrderId && indexed.swapOrderId)
@@ -7807,10 +7951,12 @@ export default class ServiceSwap extends ServiceBase {
             ) {
               if (cancelState === ESwapTxHistoryStatus.SUCCESS)
                 patch.manualCancel = true;
+              // A lagging skip count protects the cached parts, but cannot
+              // invalidate a definitive failure for this cancellation hash.
               if (
                 cancelState === ESwapTxHistoryStatus.FAILED &&
                 indexed &&
-                !stale
+                (!stale || stale === 'skips')
               )
                 patch.cancelTxId = undefined;
             }
@@ -7828,7 +7974,10 @@ export default class ServiceSwap extends ServiceBase {
       }
     }
     if (list.status === 'rejected') throw list.reason;
-    const known = new Set(local.map((order) => order.id));
+    if (detailId && !remote.has(detailId)) {
+      throw new OneKeyLocalError('Unverified TWAP order detail');
+    }
+    const known = new Set(targets.map((order) => order.id));
     for (const order of remote.values()) {
       if (!known.has(order.id))
         await db.upsertOrder(order, { onlyIfMissing: true });

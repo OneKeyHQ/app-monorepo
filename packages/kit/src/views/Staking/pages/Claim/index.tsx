@@ -1,9 +1,13 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { Page } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnFormPageTouchContext,
+  useEarnFormPageTouch,
+} from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -122,8 +126,20 @@ const ClaimPage = () => {
     return resp;
   }, [accountId, networkId, provider, symbol, vault, identity]);
 
+  // The keypad covers the button (OK-70031): a touch anywhere off the amount
+  // or a drag of the page puts it away, as on Stake's page
+  const { pageTouchTarget, pageTouchProps } = useEarnFormPageTouch();
+  const scrollProps = useMemo(
+    () => ({
+      // The page's own default, kept beside the touch handlers
+      showsVerticalScrollIndicator: false,
+      ...pageTouchProps,
+    }),
+    [pageTouchProps],
+  );
+
   return (
-    <Page>
+    <Page scrollEnabled scrollProps={scrollProps}>
       <Page.Header
         title={intl.formatMessage(
           { id: ETranslations.earn_claim_token },
@@ -131,21 +147,23 @@ const ClaimPage = () => {
         )}
       />
       <Page.Body>
-        <UniversalClaim
-          accountId={accountId}
-          networkId={networkId}
-          price={price}
-          decimals={protocolInfo?.protocolInputDecimals ?? info?.decimals}
-          initialAmount={initialAmount}
-          balance={protocolInfo?.claimable ?? '0'}
-          tokenSymbol={symbol}
-          tokenImageUri={info?.logoURI}
-          providerLogo={protocolInfo?.providerDetail.logoURI}
-          providerName={provider}
-          providerLabel={providerLabel}
-          onConfirm={onConfirm}
-          estimateFeeResp={estimateFeeResp}
-        />
+        <EarnFormPageTouchContext.Provider value={pageTouchTarget}>
+          <UniversalClaim
+            accountId={accountId}
+            networkId={networkId}
+            price={price}
+            decimals={protocolInfo?.protocolInputDecimals ?? info?.decimals}
+            initialAmount={initialAmount}
+            balance={protocolInfo?.claimable ?? '0'}
+            tokenSymbol={symbol}
+            tokenImageUri={info?.logoURI}
+            providerLogo={protocolInfo?.providerDetail.logoURI}
+            providerName={provider}
+            providerLabel={providerLabel}
+            onConfirm={onConfirm}
+            estimateFeeResp={estimateFeeResp}
+          />
+        </EarnFormPageTouchContext.Provider>
       </Page.Body>
     </Page>
   );

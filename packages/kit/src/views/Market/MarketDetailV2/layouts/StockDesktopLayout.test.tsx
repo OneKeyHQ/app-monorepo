@@ -362,11 +362,14 @@ describe('StockChart', () => {
 
     fireEvent.click(view.getByTestId('stock-chart-range-All'));
 
-    expect(mockStockSimpleChart).toHaveBeenLastCalledWith({
-      priceMode: 'token',
-      range: 'All',
-      priceScaleFormat: 'full',
-    });
+    expect(mockStockSimpleChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        priceMode: 'token',
+        range: 'All',
+        priceScaleFormat: 'full',
+        onRangeFallback: expect.any(Function),
+      }),
+    );
   });
 
   it('offers 5Y instead of All for share prices and carries it across modes', () => {
@@ -407,11 +410,14 @@ describe('StockChart', () => {
 
     view.rerender(renderChart('token'));
     expect(view.queryByTestId('stock-chart-range-5Y')).toBeNull();
-    expect(mockStockSimpleChart).toHaveBeenLastCalledWith({
-      priceMode: 'token',
-      range: 'All',
-      priceScaleFormat: 'full',
-    });
+    expect(mockStockSimpleChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        priceMode: 'token',
+        range: 'All',
+        priceScaleFormat: 'full',
+        onRangeFallback: expect.any(Function),
+      }),
+    );
 
     view.rerender(renderChart('share'));
     expect(mockStockSimpleChart).toHaveBeenLastCalledWith({

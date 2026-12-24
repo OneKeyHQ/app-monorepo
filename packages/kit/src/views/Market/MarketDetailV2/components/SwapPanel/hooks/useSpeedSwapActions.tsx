@@ -510,7 +510,15 @@ export function useSpeedSwapActions(props: {
       }
     | undefined
   >(undefined);
-  const [balance, setBalance] = useState<BigNumber | undefined>();
+  // The paying token's balance and the multiplier the same response carried
+  // (Wallet's, for a SOL/TON token): the figure shown and Max read one unit.
+  const [balanceSnapshot, setBalanceSnapshot] = useState<{
+    token: Pick<ISwapTokenBase, 'networkId' | 'contractAddress'>;
+    accountId: string;
+    balance: BigNumber;
+    balanceMultiplier?: string;
+    refreshRevision: number;
+  }>();
   const balanceRequestIdRef = useRef(0);
   const priceRequestIdRef = useRef(0);
   const reviewExecutionSnapshotRef = useRef<
@@ -552,6 +560,7 @@ export function useSpeedSwapActions(props: {
 
   const [multiplierRefresh, setMultiplierRefresh] = useState<{
     scope: string;
+    revision: number;
     tokens: Pick<ISwapToken, 'networkId' | 'contractAddress'>[];
   }>();
   const marketNetworkId = marketToken.networkId;
@@ -659,8 +668,49 @@ export function useSpeedSwapActions(props: {
             item.detail.networkId === token.networkId)),
     ),
   );
+  const payingToken =
+    tradeType === ESwapDirection.BUY ? tradeToken : marketToken;
+  const payingTokenRefreshRevision =
+    multiplierRefresh?.scope === multiplierScope &&
+    multiplierRefresh.tokens.some((item) =>
+      equalTokenNoCaseSensitive({ token1: item, token2: payingToken }),
+    )
+      ? multiplierRefresh.revision
+      : 0;
+  const currentBalanceSnapshot =
+    balanceSnapshot &&
+    balanceSnapshot.refreshRevision === payingTokenRefreshRevision &&
+    equalTokenNoCaseSensitive({
+      token1: balanceSnapshot.token,
+      token2: payingToken,
+    })
+      ? balanceSnapshot
+      : undefined;
+  const payingMetadataDetailMultiplier = useMemo(() => {
+    const match = multiplierDetails.result?.find(
+      (item) =>
+        item?.detail &&
+        equalTokenNoCaseSensitive({
+          token1: item.token,
+          token2: payingToken,
+        }),
+    );
+    return match?.detail?.balanceMultiplier;
+  }, [multiplierDetails.result, payingToken]);
   const { fromToken, toToken, balanceToken } = useMemo(() => {
     const withMultiplier = (token: ISwapToken) => {
+      if (
+        currentBalanceSnapshot?.balanceMultiplier !== undefined &&
+        equalTokenNoCaseSensitive({
+          token1: currentBalanceSnapshot.token,
+          token2: token,
+        })
+      ) {
+        return {
+          ...token,
+          balanceMultiplier: currentBalanceSnapshot.balanceMultiplier,
+        };
+      }
       const match = multiplierDetails.result?.find(
         (item) =>
           item &&
@@ -684,7 +734,13 @@ export function useSpeedSwapActions(props: {
       toToken: trade,
       balanceToken: market,
     };
-  }, [tradeType, marketToken, tradeToken, multiplierDetails.result]);
+  }, [
+    tradeType,
+    marketToken,
+    tradeToken,
+    multiplierDetails.result,
+    currentBalanceSnapshot,
+  ]);
   const fromTokenRef = useRef(fromToken);
   const toTokenRef = useRef(toToken);
   fromTokenRef.current = fromToken;
@@ -803,6 +859,20 @@ export function useSpeedSwapActions(props: {
       : undefined;
   const fromAccountAddress = fromNetworkAccount?.addressDetail.address;
   const fromAccountId = fromNetworkAccount?.id;
+  // A balance whose unit is still unknown or out of sync with a newly
+  // discovered scaling multiplier is not shown, so Max never fills it.
+  const balance =
+    currentBalanceSnapshot?.accountId === netAccountRes.result?.id &&
+    !tokenRebaseUtils.needsBalanceMultiplierLookup(balanceToken) &&
+    (!tokenRebaseUtils.isScalingBalanceMultiplier(
+      balanceToken.balanceMultiplier,
+    ) ||
+      tokenRebaseUtils.equalBalanceMultipliers(
+        currentBalanceSnapshot?.balanceMultiplier,
+        balanceToken.balanceMultiplier,
+      ))
+      ? currentBalanceSnapshot?.balance
+      : undefined;
   const maxAmountCurrent =
     !maxAmountSnapshot ||
     isSwapMaxAmountCurrent({
@@ -820,17 +890,17 @@ export function useSpeedSwapActions(props: {
     !multiplierDetails.isLoading;
   const isMaxAmountStale =
     multiplierMetadataReady && !!fromNetworkAccount && !maxAmountCurrent;
+  // Quotes wait for both tokens' multipliers; Max does not. It fills the
+  // balance on screen, read in the unit that balance arrived with.
   const createMaxAmountSnapshot = useCallback(
     (rawAmount: string) =>
-      multiplierMetadataReady
-        ? buildSwapMaxAmountSnapshot({
-            rawAmount,
-            token: fromToken,
-            accountId: fromAccountId,
-            accountAddress: fromAccountAddress,
-          })
-        : undefined,
-    [fromToken, multiplierMetadataReady, fromAccountId, fromAccountAddress],
+      buildSwapMaxAmountSnapshot({
+        rawAmount,
+        token: fromToken,
+        accountId: fromAccountId,
+        accountAddress: fromAccountAddress,
+      }),
+    [fromToken, fromAccountId, fromAccountAddress],
   );
   let receivingNetworkAccount = receivingAccountRes.result;
   if (toToken.networkId === fromToken.networkId) {
@@ -1092,6 +1162,7 @@ export function useSpeedSwapActions(props: {
           previous?.scope === multiplierScope ? previous.tokens : [];
         return {
           scope: multiplierScope,
+          revision: (previous?.revision ?? 0) + 1,
           tokens: tokensToVerify.length ? tokensToVerify : previousTokens,
         };
       });
@@ -3822,6 +3893,17 @@ export function useSpeedSwapActions(props: {
     [netAccountRes.result?.addressDetail.address],
   );
 
+  // The paying token's own multiplier (or a scaling multiplier first
+  // discovered on a non-SOL/TON token), not a SOL/TON response echo: a landed
+  // SOL/TON check or balance must not restart (and blank) the balance request,
+  // whereas an EVM token newly found to carry a scaling multiplier or forced
+  // into a multiplier mismatch refresh re-fetches Wallet's raw balance.
+  const balanceRequestMultiplier =
+    payingToken.balanceMultiplier ??
+    (!tokenRebaseUtils.supportsBalanceMultiplierLookup(payingToken) &&
+    tokenRebaseUtils.isScalingBalanceMultiplier(payingMetadataDetailMultiplier)
+      ? payingMetadataDetailMultiplier
+      : undefined);
   const syncTokensBalance = useCallback(
     async ({
       orderFromToken,
@@ -3858,13 +3940,13 @@ export function useSpeedSwapActions(props: {
       ) {
         balanceRequestIdRef.current += 1;
         setFetchBalanceLoading(false);
-        setBalance(undefined);
+        setBalanceSnapshot(undefined);
         return;
       }
 
       const currentRequestId = balanceRequestIdRef.current + 1;
       balanceRequestIdRef.current = currentRequestId;
-      setBalance(undefined);
+      setBalanceSnapshot(undefined);
       setFetchBalanceLoading(true);
 
       try {
@@ -3875,8 +3957,11 @@ export function useSpeedSwapActions(props: {
             accountId,
             accountAddress,
             currency: 'usd',
-            ...(balanceToken.balanceMultiplier
-              ? { balanceMultiplier: balanceToken.balanceMultiplier }
+            ...(balanceRequestMultiplier
+              ? { balanceMultiplier: balanceRequestMultiplier }
+              : {}),
+            ...(payingTokenRefreshRevision > 0
+              ? { requireFreshBalanceMultiplier: true }
               : {}),
           });
         if (currentRequestId !== balanceRequestIdRef.current) {
@@ -3884,39 +3969,32 @@ export function useSpeedSwapActions(props: {
         }
 
         const detail = tokenDetail?.[0];
-        const balanceMultiplier =
-          tokenRebaseUtils.pickBalanceMultiplier(detail);
-        if (
-          balanceMultiplier !== undefined &&
-          !tokenRebaseUtils.equalBalanceMultipliers(
-            balanceMultiplier,
-            balanceToken.balanceMultiplier,
-          ) &&
-          equalTokenNoCaseSensitive({
-            token1: detail,
-            token2: currentBalanceToken,
-          })
-        ) {
-          setMultiplierDetails((previous) => ({
-            ...previous,
-            result: previous.result?.map((item) =>
-              item?.detail &&
-              equalTokenNoCaseSensitive({
-                token1: item.token,
-                token2: currentBalanceToken,
-              })
-                ? { ...item, detail: { ...item.detail, balanceMultiplier } }
-                : item,
-            ),
-          }));
-        }
-        setBalance(parseMarketTokenBalance(detail?.balanceParsed));
+        const loadedBalance = parseMarketTokenBalance(detail?.balanceParsed);
+        setBalanceSnapshot(
+          loadedBalance
+            ? {
+                token: {
+                  networkId: balanceToken.networkId,
+                  contractAddress: balanceToken.contractAddress ?? '',
+                },
+                accountId,
+                balance: loadedBalance,
+                balanceMultiplier: equalTokenNoCaseSensitive({
+                  token1: detail,
+                  token2: currentBalanceToken,
+                })
+                  ? tokenRebaseUtils.pickBalanceMultiplier(detail)
+                  : undefined,
+                refreshRevision: payingTokenRefreshRevision,
+              }
+            : undefined,
+        );
       } catch (_e) {
         if (currentRequestId !== balanceRequestIdRef.current) {
           return;
         }
 
-        setBalance(undefined);
+        setBalanceSnapshot(undefined);
       } finally {
         if (currentRequestId === balanceRequestIdRef.current) {
           setFetchBalanceLoading(false);
@@ -3926,7 +4004,8 @@ export function useSpeedSwapActions(props: {
     [
       balanceToken?.networkId,
       balanceToken?.contractAddress,
-      balanceToken.balanceMultiplier,
+      balanceRequestMultiplier,
+      payingTokenRefreshRevision,
       netAccountRes.result?.addressDetail.address,
       netAccountRes.result?.id,
       netAccountRes.result?.addressDetail.networkId,
