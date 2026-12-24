@@ -582,13 +582,17 @@ export function StockChart({
     stockEnteredAt,
     stockChartSelectionRef,
   } = useStockDetail();
+  const { isNative, networkId, tokenAddress } = useTokenDetail();
+  const tokenScopeKey = `${networkId}|${tokenAddress}|${String(isNative)}`;
   const chartAnalytics = useMarketDetailChartAnalytics();
   const {
     range,
     session,
+    hasExplicitSelection,
     capsuleSession,
     selectedRange,
     selectRange,
+    selectAutoFallbackRange,
     selectSession,
     showsSessions,
     chartRanges,
@@ -601,6 +605,7 @@ export function StockChart({
     stockQuoteFetchedAt,
     stockEnteredAt,
     stockChartSelectionRef,
+    tokenScopeKey,
   );
   const isSimpleMode = mode === 'simple';
   const proToolbar = useMemo(
@@ -730,6 +735,12 @@ export function StockChart({
             tradingHours={tradingHours}
             priceMode={priceMode}
             priceScaleFormat="full"
+            {...(priceMode === 'token'
+              ? {
+                  allowAutoFallback: !hasExplicitSelection,
+                  onRangeFallback: selectAutoFallbackRange,
+                }
+              : undefined)}
           />
         ) : (
           <>

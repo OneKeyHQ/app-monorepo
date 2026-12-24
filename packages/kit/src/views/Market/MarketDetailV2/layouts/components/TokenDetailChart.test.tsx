@@ -79,6 +79,14 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   ],
 }));
 
+jest.mock('../../hooks/useTokenDetail', () => ({
+  useTokenDetail: () => ({
+    isNative: false,
+    networkId: 'evm--1',
+    tokenAddress: '0xtoken',
+  }),
+}));
+
 jest.mock('../../components/StockSimpleChart', () => ({
   StockSimpleChart: (props: {
     marketAssetId?: string;

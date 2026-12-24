@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { buildBorrowMarketKey } from '@onekeyhq/shared/src/utils/borrowMarketKey';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
@@ -107,6 +108,8 @@ jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
     aYear: 'a year',
     loadFailed: 'Unable to load',
     loanNoAccount: (network: string) => `No account on ${network}`,
+    loanDataUnavailable: 'Data unavailable',
+    loanNotLent: () => 'Not available',
   }),
 }));
 jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({
@@ -183,13 +186,23 @@ beforeEach(() => {
   mockThemeVariant = 'light';
 });
 
-// A market that can't take the loan says why: on hover in the window's
-// design, on a line of the card on the phone's (G5.19)
-it('says why a market cannot take the loan on hover in the window design (G5.19)', () => {
+it('shows the account reason without hovering and omits the unusable limit', () => {
   renderCard({ kind: 'account' });
+  expect(screen.queryByTestId('loan-card-tooltip')).toBeNull();
+  expect(screen.getByTestId('earn-loan-route-block-aave').textContent).toBe(
+    'No account on Ethereum',
+  );
+  expect(screen.queryByText(ETranslations.defi_max_ltv)).toBeNull();
+  expect(screen.getByText(ETranslations.defi_supply_apy)).toBeTruthy();
+  expect(screen.getByText(ETranslations.defi_borrow_apy)).toBeTruthy();
+});
+
+it('keeps other desktop market reasons on hover (G5.19)', () => {
+  renderCard({ kind: 'dataUnavailable' });
   expect(
     screen.getByTestId('loan-card-tooltip').getAttribute('data-content'),
-  ).toBe('No account on Ethereum');
+  ).toBe('Data unavailable');
+  expect(screen.getByText(ETranslations.defi_max_ltv)).toBeTruthy();
   expect(screen.queryByTestId('earn-loan-route-block-aave')).toBeNull();
 });
 
@@ -261,10 +274,19 @@ describe('the picked card', () => {
       const view = renderPicked({ isSettled: false });
       expect(lookOf('aave')).toEqual(UNLIT);
       view.unmount();
-      renderPicked({ block: { kind: 'account' } });
+      renderPicked({ block: { kind: 'borrowable' } });
       expect(lookOf('aave')).toEqual(UNLIT);
     },
   );
+
+  it('keeps the chosen market selected while it needs a different account', () => {
+    renderPicked({ block: { kind: 'account' } });
+    expect(lookOf('aave')).toEqual({
+      bg: '$bgActive',
+      border: '$borderActive',
+    });
+    expect(lookOf('spark')).toEqual(UNLIT);
+  });
 });
 
 const failedMarket = {

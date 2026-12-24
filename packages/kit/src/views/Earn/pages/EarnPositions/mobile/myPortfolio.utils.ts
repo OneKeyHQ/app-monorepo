@@ -54,7 +54,7 @@ import type { IPortfolioClaimSourceCandidate } from '../../../utils/portfolioCla
  * txs and opens its page through the provider that reads it (Pendle).
  */
 
-/** Header "Rewards": the ledger's claimable + pending, plus the positions' claimable and pending rewards. */
+/** Claimable rewards from the ledger, protocol positions and lending markets. */
 export function sumRewardsHeaderFiat({
   ledgerRewardsFiatValue,
   positionRewardsValue,
@@ -519,6 +519,36 @@ export function markFailedLendingCards(
       ),
     };
   });
+}
+
+// Only reorder the asset cards. Keep the existing order within each group
+// (including pending deposits) and leave the overview and rewards untouched.
+export function prioritizeAtRiskPositions(
+  cards: IEarnProtocolView[],
+  { showFailedHealth = false } = {},
+) {
+  const hasLoanRisk = (position: IEarnPositionView) => {
+    if (position.isLoadFailed && !showFailedHealth) return false;
+    const status = position.meta?.detail?.status;
+    return (
+      Boolean(status?.tag) &&
+      (status?.badge === 'warning' || status?.badge === 'critical')
+    );
+  };
+  const atRisk: IEarnProtocolView[] = [];
+  const others: IEarnProtocolView[] = [];
+  for (const card of cards) {
+    const risky = card.positions.filter(hasLoanRisk);
+    if (risky.length) {
+      atRisk.push({
+        ...card,
+        positions: [...risky, ...card.positions.filter((p) => !hasLoanRisk(p))],
+      });
+    } else {
+      others.push(card);
+    }
+  }
+  return atRisk.length ? [...atRisk, ...others] : cards;
 }
 
 /**

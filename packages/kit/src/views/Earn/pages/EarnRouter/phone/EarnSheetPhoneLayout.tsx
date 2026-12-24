@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
-import { YStack, useIsKeyboardShown } from '@onekeyhq/components';
+import { YStack } from '@onekeyhq/components';
+import { useIsKeyboardOrKeypadShown } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 
 import { EarnPhoneContentWidthContext } from './earnSheetPageContext';
 
@@ -27,8 +28,8 @@ export function EarnPhoneContent({ children }: { children: ReactNode }) {
  * The Earn panel in the phone design (P410): the form (Pay with, the offer's
  * card under the amount, the result and its Details), then the offer's
  * strip, which gives way to the keyboard (P491). The fee row, the ways and
- * the button stay in the page's footer, pinned to the bottom and lifted over
- * the keyboard
+ * the button stay in the page's footer, pinned to the bottom, where the
+ * keyboard covers them
  */
 export function EarnSheetPhoneLayout({
   form,
@@ -37,7 +38,7 @@ export function EarnSheetPhoneLayout({
   form: ReactNode;
   strip?: ReactNode;
 }) {
-  const isKeyboardShown = useIsKeyboardShown();
+  const isKeyboardShown = useIsKeyboardOrKeypadShown();
   return (
     <EarnPhoneContent>
       {form}

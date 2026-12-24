@@ -16,7 +16,9 @@ import type {
   ISwapCowTwapQuoteCtx,
   ISwapTwapAllowanceResult,
   ISwapTwapApprovedInfo,
+  ISwapTwapFundingWindow,
   ISwapTwapLocalOrder,
+  ISwapTwapOrderPart,
   ISwapTwapOrderState,
   ISwapTwapQuoteResult,
 } from '../../types/swap/twapTypes';
@@ -26,6 +28,10 @@ const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const WEEK = 7 * DAY;
+
+export function isSwapTwapOwnerAddress(address: unknown): address is string {
+  return typeof address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(address);
+}
 
 export const SWAP_TWAP_INTERVAL_PRESETS_SECONDS = [
   15 * MINUTE,
@@ -342,6 +348,7 @@ export function shouldListSwapTwapOrder(order: ISwapTwapLocalOrder) {
   if (!state.endTime || nowSec < state.endTime) {
     return true;
   }
+  if (state.hasPartActivity !== undefined) return state.hasPartActivity;
   return state.parts.some(
     (part) =>
       Boolean(part.orderUid) ||
@@ -351,7 +358,19 @@ export function shouldListSwapTwapOrder(order: ISwapTwapLocalOrder) {
   );
 }
 
-function countSkippedParts(state: ISwapTwapOrderState) {
+export function getSwapTwapFundingWindows(state: ISwapTwapOrderState) {
+  return (
+    state.fundingWindows ??
+    state.parts.filter(
+      (part) =>
+        part.status === ESwapTwapPartStatus.PENDING ||
+        part.status === ESwapTwapPartStatus.OPEN,
+    )
+  );
+}
+
+export function getSwapTwapSkippedParts(state: ISwapTwapOrderState) {
+  if (state.skippedParts !== undefined) return state.skippedParts;
   return state.parts.reduce(
     (count, part) =>
       part.status === ESwapTwapPartStatus.SKIPPED ? count + 1 : count,
@@ -361,7 +380,7 @@ function countSkippedParts(state: ISwapTwapOrderState) {
 
 export function getSwapTwapProgressPercent(
   state: ISwapTwapOrderState,
-  skippedParts = countSkippedParts(state),
+  skippedParts = getSwapTwapSkippedParts(state),
 ) {
   const { status, filledParts, numberOfParts } = state;
   // Skipped windows advance a live schedule, but only fills count at the end.
@@ -373,23 +392,23 @@ export function getSwapTwapProgressPercent(
 }
 
 export function getSwapTwapOrderProgress(state: ISwapTwapOrderState) {
-  const skippedParts = countSkippedParts(state);
-  // Flat list results only carry aggregate counts, not individual part statuses.
+  const skippedParts = getSwapTwapSkippedParts(state);
+  // Older lists may have neither windows nor individual part statuses.
+  const windows = state.fundingWindows;
   const aggregateOnly =
-    !state.parts.length && state.status === ESwapTwapOrderStatus.OPEN;
+    !windows &&
+    !state.parts.length &&
+    state.status === ESwapTwapOrderStatus.OPEN;
   const remainingParts = aggregateOnly
-    ? Math.max(0, state.numberOfParts - state.filledParts)
-    : state.parts.filter(
-        (part) =>
-          part.status === ESwapTwapPartStatus.PENDING ||
-          part.status === ESwapTwapPartStatus.OPEN,
-      ).length;
-  const currentPart =
-    state.parts.find((part) => part.status === ESwapTwapPartStatus.OPEN) ??
-    state.parts.find((part) => part.status === ESwapTwapPartStatus.PENDING);
-  const nextPendingPart = state.parts.find(
-    (part) => part.status === ESwapTwapPartStatus.PENDING,
-  );
+    ? Math.max(0, state.numberOfParts - state.filledParts - skippedParts)
+    : getSwapTwapFundingWindows(state).length;
+  const nextPendingPart = windows
+    ? windows[0]
+    : state.parts.find((part) => part.status === ESwapTwapPartStatus.PENDING);
+  const currentPart = windows
+    ? windows[0]
+    : (state.parts.find((part) => part.status === ESwapTwapPartStatus.OPEN) ??
+      nextPendingPart);
   const unsoldSellAmount = BigNumber.max(
     new BigNumber(state.totalSellAmount).minus(state.executedSellAmount),
     0,
@@ -400,7 +419,7 @@ export function getSwapTwapOrderProgress(state: ISwapTwapOrderState) {
     currentPartIndex:
       currentPart?.index ??
       (aggregateOnly
-        ? Math.min(state.filledParts + 1, state.numberOfParts)
+        ? Math.min(state.filledParts + skippedParts + 1, state.numberOfParts)
         : state.numberOfParts),
     nextPartTime: nextPendingPart?.validFrom,
     unsoldSellAmount,
@@ -531,6 +550,88 @@ export function getSwapTwapTradeAgainPrefill(order: ISwapTwapLocalOrder) {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+export function isTwapOrderAtomAmount(value: unknown): value is string {
+  return typeof value === 'string' && /^\d+$/.test(value);
+}
+
+function isTwapFundingWindow(value: unknown): value is ISwapTwapFundingWindow {
+  return (
+    isRecord(value) &&
+    typeof value.index === 'number' &&
+    Number.isSafeInteger(value.index) &&
+    value.index > 0 &&
+    typeof value.validFrom === 'number' &&
+    Number.isSafeInteger(value.validFrom) &&
+    value.validFrom > 0 &&
+    typeof value.validTo === 'number' &&
+    Number.isSafeInteger(value.validTo) &&
+    value.validTo > value.validFrom &&
+    isTwapOrderAtomAmount(value.sellAmount) &&
+    isTwapOrderAtomAmount(value.executedSellAmount)
+  );
+}
+
+export function isTwapFundingWindows(
+  value: unknown,
+  count: number,
+): value is ISwapTwapFundingWindow[] {
+  if (!Array.isArray(value) || value.length > count) return false;
+  const indices = new Set<number>();
+  for (const entry of value) {
+    if (
+      !isTwapFundingWindow(entry) ||
+      entry.index > count ||
+      indices.has(entry.index)
+    )
+      return false;
+    indices.add(entry.index);
+  }
+  return true;
+}
+
+// A detail must contain each index exactly once. Only the UI may synthesize "open".
+export function isTwapOrderDetail(value: unknown): value is {
+  userAddress: string;
+  cowTwapHash: string;
+  numberOfParts: number;
+  parts: ISwapTwapOrderPart[];
+} {
+  if (
+    !isRecord(value) ||
+    value.twapState ||
+    typeof value.userAddress !== 'string' ||
+    typeof value.cowTwapHash !== 'string' ||
+    !isTwapOrderAtomAmount(value.fromAmount) ||
+    !isTwapOrderAtomAmount(value.executedSellAmount) ||
+    new BigNumber(value.executedSellAmount).gt(value.fromAmount) ||
+    !isTwapOrderAtomAmount(value.executedBuyAmount) ||
+    !isTwapOrderAtomAmount(value.partSellAmount) ||
+    !Array.isArray(value.parts)
+  )
+    return false;
+  const { parts } = value;
+  if (
+    parts.length !== value.numberOfParts ||
+    !parts.length ||
+    parts.length > SWAP_TWAP_MAX_PARTS
+  )
+    return false;
+  return (
+    isTwapFundingWindows(parts, parts.length) &&
+    parts.every(
+      (part: unknown) =>
+        isRecord(part) &&
+        Object.values(ESwapTwapPartStatus).some(
+          (status) =>
+            status !== ESwapTwapPartStatus.OPEN && part.status === status,
+        ) &&
+        isTwapOrderAtomAmount(part.buyAmount) &&
+        isTwapOrderAtomAmount(part.executedBuyAmount) &&
+        typeof part.orderUid === 'string',
+    )
+  );
 }
 
 function readString(value: unknown) {

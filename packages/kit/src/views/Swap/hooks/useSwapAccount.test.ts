@@ -29,6 +29,8 @@ import {
   type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { useSwapTwapOrders } from '../twap/hooks/useSwapTwapOrders';
+
 import {
   SwapFormSourceAccountContext,
   SwapTwapFundingContext,
@@ -47,6 +49,10 @@ import type { IAccountSelectorActiveAccountInfo } from '../../../states/jotai/co
 const SOURCE_NETWORK = 'evm--42161';
 const TARGET_NETWORK = 'tron--0x2b6653dc';
 const mockGetDeriveType = jest.fn<Promise<IAccountDeriveTypes>, []>();
+const mockRefreshTwapOrders = jest.fn(
+  async (_scope: { userAddress: string }) => [],
+);
+const mockSetOrders = jest.fn();
 const mockSetSettings = jest.fn();
 const mockSetRecipientEnabled = (value: boolean) => {
   mockSetSettings((prev: { swapToAnotherAccountSwitchOn: boolean }) => ({
@@ -96,6 +102,12 @@ let mockSelectorNetwork: { networkId?: string } = {};
 let mockSwapTab: ESwapTabSwitchType = ESwapTabSwitchType.SWAP;
 let mockProToken: { networkId: string } | undefined;
 let mockAccounts: Record<number, IAccountSelectorActiveAccountInfo>;
+let mockOrderSelection: {
+  indexedAccountId?: string;
+  othersWalletAccountId?: string;
+  networkId?: string;
+  deriveType?: IAccountDeriveTypes;
+};
 
 function buildNetworkAccount(id: string, address: string): INetworkAccount {
   return { id, addressDetail: { address } } as INetworkAccount;
@@ -127,6 +139,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsAtom: () => [mockSettings, mockSetSettings],
 }));
 jest.mock('../../../states/jotai/contexts/accountSelector', () => ({
+  useAccountSelectorStorageInitDoneAtom: () => [true],
+  useIsAccountSelectorActiveAccountInitDone: () => true,
+  useSelectedAccount: () => ({ selectedAccount: mockOrderSelection }),
   useActiveAccount: ({ num }: { num: number }) => ({
     activeAccount: mockAccounts[num],
   }),
@@ -134,6 +149,11 @@ jest.mock('../../../states/jotai/contexts/accountSelector', () => ({
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceSwap: {
+      getTwapOrders: async () => [],
+      refreshTwapOrders: (scope: { userAddress: string }) =>
+        mockRefreshTwapOrders(scope),
+    },
     serviceNetwork: {
       getGlobalDeriveTypeOfNetwork: () => mockGetDeriveType(),
     },
@@ -149,6 +169,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('../../../states/jotai/contexts/swap', () => ({
+  useSwapTwapOrdersAtom: () => [[], mockSetOrders],
   useSwapSelectFromTokenAtom: () => [mockFromToken],
   useSwapSelectToTokenAtom: () => [
     mockHasToToken
@@ -179,7 +200,7 @@ jest.mock('@onekeyhq/kit/src/components/AddressInput/utils', () => ({
     mockQueryAddress(params),
 }));
 jest.mock('../../../hooks/useRouteIsFocused', () => ({
-  useRouteIsFocused: jest.fn(),
+  useRouteIsFocused: () => true,
 }));
 jest.mock('../../../hooks/useListenTabFocusState', () => ({
   __esModule: true,
@@ -1663,6 +1684,174 @@ describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)',
     mockRecipient = {};
     mockSelectorNetwork = {};
     mockGetDeriveType.mockReset().mockResolvedValue('default');
+  });
+
+  describe('TWAP order history', () => {
+    const xmr = `4${'a'.repeat(94)}`;
+    const evm = `0x${'a1'.repeat(20)}`;
+    beforeEach(() => {
+      mockOrderSelection = {};
+    });
+
+    function selectXmr(indexedAccountId: string) {
+      mockOrderSelection = { indexedAccountId, networkId: 'xmr--0' };
+      mockFromToken = { networkId: 'xmr--0', isNative: true };
+      mockAccounts[0] = buildIndexedActiveAccount({
+        accountId: 'monero',
+        address: xmr,
+        indexedAccountId,
+        networkId: mockFromToken.networkId,
+      });
+    }
+
+    function evmAccount(indexedAccountId?: string) {
+      const account = buildNetworkAccount('eth', evm);
+      account.addressDetail.networkId = 'evm--1';
+      account.impl = 'evm';
+      account.indexedAccountId = indexedAccountId;
+      return account;
+    }
+
+    it('reads the selected index on EVM without changing the ordinary XMR payer', async () => {
+      selectXmr('hd-wallet--0');
+      mockGetNetworkAccount.mockResolvedValue(evmAccount('hd-wallet--0'));
+      const { result } = renderHook(() => ({
+        payer: useSwapAddressInfo(ESwapDirectionType.FROM),
+        history: useSwapTwapOrders({ watchForNewOrders: false }),
+      }));
+      await act(async () => {});
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+      expect(mockGetNetworkAccount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          indexedAccountId: 'hd-wallet--0',
+          networkId: 'evm--1',
+        }),
+      );
+      expect(result.current.payer.address).toBe(xmr);
+      expect(result.current.payer.accountInfo?.account?.id).toBe('monero');
+    });
+
+    it('ignores a late EVM lookup after switching to an index without an EVM account', async () => {
+      selectXmr('hd-wallet--0');
+      const old = Promise.withResolvers<INetworkAccount>();
+      mockGetNetworkAccount
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValue(undefined);
+      const { result, rerender } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(result.current.loading).toBe(true);
+      selectXmr('hd-wallet--1');
+      rerender();
+      await act(async () => old.resolve(evmAccount('hd-wallet--0')));
+      expect(result.current.loading).toBe(false);
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+    });
+
+    it('does not read the previous wallet while the active account catches up', async () => {
+      selectXmr('hd-wallet--0');
+      mockOrderSelection.indexedAccountId = 'hd-wallet--1';
+      mockGetNetworkAccount.mockResolvedValue(evmAccount('hd-wallet--0'));
+      const { result } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      expect(result.current.loading).toBe(true);
+    });
+
+    it('waits for the selected EVM derivation on the same index', async () => {
+      const account = evmAccount('hd-wallet--0');
+      mockOrderSelection = {
+        indexedAccountId: account.indexedAccountId,
+        networkId: 'evm--1',
+        deriveType: 'ledgerLegacy',
+      };
+      mockAccounts[0] = {
+        ...buildIndexedActiveAccount({
+          accountId: account.id,
+          networkId: 'evm--1',
+        }),
+        account,
+      };
+      const { result, rerender } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      expect(result.current.loading).toBe(true);
+      const updatedAddress = `0x${'b2'.repeat(20)}`;
+      mockAccounts[0] = {
+        ...mockAccounts[0],
+        deriveType: 'ledgerLegacy',
+        account: {
+          ...account,
+          id: 'ledger',
+          addressDetail: { ...account.addressDetail, address: updatedAddress },
+        },
+      };
+      rerender();
+      await act(async () => {});
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: updatedAddress }],
+      ]);
+    });
+
+    it('only uses the selected standalone EVM account once ready', async () => {
+      mockFromToken = { networkId: 'xmr--0', isNative: true };
+      const account = evmAccount();
+      mockOrderSelection = { othersWalletAccountId: account.id };
+      account.addressDetail.networkId = SOURCE_NETWORK;
+      mockAccounts[0] = { ...buildActiveAccount(account.id, false), account };
+      const { result, rerender } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(result.current.loading).toBe(true);
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      mockAccounts[0] = { ...mockAccounts[0], ready: true };
+      rerender();
+      await act(async () => {});
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+      mockAccounts[0] = {
+        ...buildActiveAccount('monero', true, 'xmr--0'),
+        account: { ...buildNetworkAccount('monero', xmr), impl: 'xmr' },
+      };
+      mockOrderSelection = { othersWalletAccountId: 'monero' };
+      rerender();
+      await act(async () => {});
+      expect(result.current.loading).toBe(false);
+      expect(mockRefreshTwapOrders).toHaveBeenCalledTimes(1);
+      expect(mockGetNetworkAccount).not.toHaveBeenCalled();
+    });
+
+    it('uses the selected watch account even when XMR has no compatible network account', async () => {
+      mockFromToken = { networkId: 'xmr--0', isNative: true };
+      const account = evmAccount();
+      mockOrderSelection = { othersWalletAccountId: account.id };
+      account.networks = [SOURCE_NETWORK];
+      account.addressDetail.networkId = SOURCE_NETWORK;
+      mockAccounts[0] = {
+        ...buildActiveAccount(account.id, true, 'xmr--0'),
+        account: undefined,
+        dbAccount: account,
+        isOthersWallet: true,
+        isNetworkNotMatched: true,
+      };
+      mockGetNetworkAccount.mockResolvedValue(account);
+      const { result } = renderHook(() => ({
+        payer: useSwapAddressInfo(ESwapDirectionType.FROM),
+        history: useSwapTwapOrders({ watchForNewOrders: false }),
+      }));
+      await act(async () => {});
+      expect(result.current.payer.address).toBeUndefined();
+      expect(mockGetNetworkAccount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: account.id,
+          networkId: SOURCE_NETWORK,
+        }),
+      );
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+    });
   });
 
   it('keeps the known direct network address ready when another Swap surface switches activeAccount across networks for the same indexedAccount', async () => {

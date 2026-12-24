@@ -477,6 +477,26 @@ describe('TWAP order details', () => {
     jest.useRealTimers();
   });
 
+  it('keeps querying the opened order owner when the remote row disappears', async () => {
+    mockAddress = `4${'a'.repeat(94)}`;
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockResolvedValue([]);
+    const refresh = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockResolvedValue([]);
+    render(<TwapOrderDetailModal />);
+    await act(async () => {});
+    await poll();
+    // A failed create is removed by the service. Do not synthesize an open order.
+    expect(screen.queryByText(ETranslations.swap_twap_parts__title)).toBeNull();
+    expect(screen.getByTestId('swap-twap-detail-retry-btn')).toBeTruthy();
+    expect(refresh.mock.calls).toEqual([
+      [{ userAddress: mockOrder.userAddress }],
+      [{ userAddress: mockOrder.userAddress }],
+    ]);
+  });
+
   async function openCancel() {
     mockAllowance.mockResolvedValue({
       approveAmounted: '2.5',
@@ -1338,6 +1358,103 @@ describe('TWAP order details', () => {
     expect(screen.getByText('+2,499')).toBeTruthy();
   });
 
+  it('keeps a completed summary through a detail failure and retries only that order', async () => {
+    const state = confirmedSchedule(mockOrder);
+    const cowTwapHash = `0x${'c'.repeat(64)}`;
+    const completed = {
+      ...state,
+      status: ESwapTwapOrderStatus.FILLED,
+      filledParts: state.numberOfParts,
+      parts: state.parts.map((part) => ({
+        ...part,
+        status: ESwapTwapPartStatus.FILLED,
+      })),
+    };
+    mockInitialOrder = {
+      ...mockOrder,
+      cowTwapHash,
+      lastState: { ...completed, parts: [] },
+    };
+    mockSnapshot = mockInitialOrder;
+    const refresh = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce([{ ...mockInitialOrder, lastState: completed }]);
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(
+      screen.getByText(ETranslations.swap_twap_parts_filled__desc),
+    ).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('swap-twap-detail-retry-btn'));
+    });
+    expect(
+      screen.getAllByText(ETranslations.Limit_order_status_filled),
+    ).toHaveLength(7);
+    await poll();
+    const params = {
+      userAddress: mockOrder.userAddress,
+      networkId: mockOrder.networkId,
+      cowTwapHash,
+    };
+    expect(refresh.mock.calls).toEqual([[params], [params]]);
+    expect(screen.queryByTestId('swap-twap-detail-retry-btn')).toBeNull();
+  });
+
+  it('recovers a failed cancellation from the list when detail is offline', async () => {
+    const active = {
+      ...mockOrder,
+      cowTwapHash: `0x${'e'.repeat(64)}`,
+      lastState: confirmedSchedule(mockOrder),
+    };
+    mockInitialOrder = { ...active, cancelTxId: '0xcancel' };
+    mockSnapshot = mockInitialOrder;
+    const refresh = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce([active]);
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(refresh).toHaveBeenLastCalledWith({
+      userAddress: active.userAddress,
+      networkId: active.networkId,
+    });
+    expect(screen.getByTestId('swap-twap-detail-retry-btn')).toBeTruthy();
+    expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
+    expect(mockAllowance).toHaveBeenCalledTimes(1);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('discovers the hash for a legacy row and loads its details in the same visit', async () => {
+    const state = confirmedSchedule(mockOrder);
+    const cowTwapHash = `0x${'d'.repeat(64)}`;
+    const indexed = {
+      ...mockOrder,
+      cowTwapHash,
+      lastState: { ...state, parts: [] },
+    };
+    const refresh = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockResolvedValueOnce([indexed])
+      .mockResolvedValueOnce([{ ...indexed, lastState: state }]);
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(refresh.mock.calls).toEqual([
+      [{ userAddress: mockOrder.userAddress }],
+      [
+        {
+          userAddress: mockOrder.userAddress,
+          networkId: mockOrder.networkId,
+          cowTwapHash,
+        },
+      ],
+    ]);
+    expect(screen.queryByTestId('swap-twap-detail-retry-btn')).toBeNull();
+  });
+
   it('shows a filled badge beside the order count and on each filled part', async () => {
     const state = confirmedSchedule(mockOrder);
     mockSnapshot = {
@@ -1978,6 +2095,22 @@ describe('TWAP order details', () => {
     ).toBeTruthy();
     expect(screen.getByRole('progressbar').getAttribute('value')).toBe('0');
     expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
+  });
+
+  it('does not prepare or sign a top-up if sibling reservations cannot be refreshed', async () => {
+    await openUnapproved();
+    const refresh = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockRejectedValueOnce(new Error('wallet offline'));
+    await act(async () => {
+      fireEvent.click(screen.getByText('global.approve'));
+    });
+    expect(refresh).toHaveBeenNthCalledWith(1, {
+      networkId: mockOrder.networkId,
+      userAddress: mockOrder.userAddress,
+    });
+    expect(mockPrepareApproval).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
   });
 
   it('approves the total it shows when another open order shares the allowance', async () => {
