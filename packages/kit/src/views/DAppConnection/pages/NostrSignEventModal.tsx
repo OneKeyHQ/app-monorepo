@@ -19,7 +19,10 @@ import { EDAppModalPageStatus } from '@onekeyhq/shared/types/dappConnection';
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useDappApproveAction from '../../../hooks/useDappApproveAction';
 import useDappQuery from '../../../hooks/useDappQuery';
-import { DAppAccountListStandAloneItem } from '../components/DAppAccountList';
+import {
+  DAppAccountListStandAloneItem,
+  DAppAccountListStandAloneItemReadonly,
+} from '../components/DAppAccountList';
 import {
   DAppRequestFooter,
   DAppRequestLayout,
@@ -356,10 +359,14 @@ function NostrSignEventModal() {
     return null;
   }, [intl, savedPlaintext, isDMEvent]);
 
-  if (unlockOnly) {
+  // A warning about the site has to be accepted on the page, as for a question.
+  if (unlockOnly && !showContinueOperate) {
     return (
       <DappOpenModalPage dappApprove={dappApprove}>
-        <DAppUnlockContent onUnlocked={onSubmit} />
+        <DAppUnlockContent
+          isSiteChecked={continueOperate}
+          onUnlocked={onSubmit}
+        />
       </DappOpenModalPage>
     );
   }
@@ -375,7 +382,15 @@ function NostrSignEventModal() {
             origin={$sourceInfo?.origin ?? ''}
             urlSecurityInfo={urlSecurityInfo}
           >
-            <DAppAccountListStandAloneItem readonly />
+            {isDecrypt ? (
+              // The account of the request, which the answer is kept for.
+              <DAppAccountListStandAloneItemReadonly
+                accountId={accountId}
+                networkId={networkId}
+              />
+            ) : (
+              <DAppAccountListStandAloneItem readonly />
+            )}
             {/* Content Start */}
             <YStack gap="$2">
               <SizableText>{eventKindText}</SizableText>
@@ -388,7 +403,8 @@ function NostrSignEventModal() {
               {renderEncryptSignEventPlaintext()}
               {renderEventDetails()}
             </YStack>
-            {signType === ENostrSignType.signEvent || isDecrypt ? (
+            {signType === ENostrSignType.signEvent ||
+            (isDecrypt && !unlockOnly) ? (
               <Checkbox
                 testID="d-app-connection-checkbox"
                 label={intl.formatMessage({

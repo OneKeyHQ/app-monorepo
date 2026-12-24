@@ -13,6 +13,13 @@ const mockPromptPassword = jest.fn();
 const mockWhenAppUnlocked = jest.fn();
 let mockQuery: Record<string, unknown> = {};
 
+// What the check of the site has found so far.
+const checkedSite = { continueOperate: true, showContinueOperate: false };
+const uncheckedSite = { continueOperate: false, showContinueOperate: false };
+const siteWithWarning = { continueOperate: false, showContinueOperate: true };
+const acceptedWarning = { continueOperate: true, showContinueOperate: true };
+let mockSite = checkedSite;
+
 jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }, values?: { chain: string }) =>
@@ -84,11 +91,17 @@ jest.mock('../../../utils/passwordUtils', () => ({
 }));
 
 jest.mock('../hooks/useRiskDetection', () => ({
-  useRiskDetection: () => ({ continueOperate: true }),
+  useRiskDetection: () => mockSite,
 }));
 
 jest.mock('../components/DAppAccountList', () => ({
-  DAppAccountListStandAloneItem: () => null,
+  DAppAccountListStandAloneItemReadonly: ({
+    accountId,
+    networkId,
+  }: {
+    accountId: string;
+    networkId: string;
+  }) => <p>{`${networkId} ${accountId}`}</p>,
 }));
 
 jest.mock('../components/DAppRequestLayout', () => ({
@@ -110,12 +123,18 @@ jest.mock('../components/DAppRequestLayout', () => ({
   DAppRequestFooter: ({
     onConfirm,
     onCancel,
+    confirmButtonProps,
   }: {
     onConfirm: (close: (extra?: { flag?: string }) => void) => void;
     onCancel: () => void;
+    confirmButtonProps: { disabled: boolean };
   }) => (
     <>
-      <button type="button" onClick={() => onConfirm(mockClosePage)}>
+      <button
+        type="button"
+        disabled={confirmButtonProps.disabled}
+        onClick={() => onConfirm(mockClosePage)}
+      >
         yes
       </button>
       <button type="button" onClick={onCancel}>
@@ -136,11 +155,13 @@ async function open(params: Record<string, unknown> = {}) {
     walletId: 'hd-1',
     accountId: "hd-1--m/44'/118'/0'/0/0",
     networkId: 'cosmos--secret-4',
+    isDecrypt: true,
     ...params,
   };
-  await act(async () => {
-    render(<CosmosEnigmaUnlockModal />);
-  });
+  const page = render(<CosmosEnigmaUnlockModal />);
+  // The page may go on by itself.
+  await act(async () => undefined);
+  return page;
 }
 
 async function press(name: 'yes' | 'no') {
@@ -150,11 +171,13 @@ async function press(name: 'yes' | 'no') {
 }
 
 const box = () => screen.getByRole<HTMLInputElement>('checkbox');
+const accountOfTheRequest = "cosmos--secret-4 hd-1--m/44'/118'/0'/0/0";
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockPromptPassword.mockResolvedValue({ password: 'entered' });
   mockWhenAppUnlocked.mockResolvedValue(undefined);
+  mockSite = checkedSite;
 });
 
 test('the question offers not to ask again, with the box ticked', async () => {
@@ -166,6 +189,7 @@ test('the question offers not to ask again, with the box ticked', async () => {
       'dapp_connect.allow_to_access_your_chain_decrypted_message Secret Network',
     ),
   ).toBeTruthy();
+  expect(screen.getByText(accountOfTheRequest)).toBeTruthy();
   expect(box().checked).toBe(true);
   expect(box().getAttribute('aria-label')).toBe(
     'dapp_connect.do_not_ask_again',
@@ -228,3 +252,47 @@ test('the unlock without a question goes on by itself', async () => {
   expect(mockResolve).toHaveBeenCalledTimes(1);
   expect(mockClosePage).toHaveBeenCalledWith({ flag: 'Confirmed' });
 });
+
+test('the unlock without a question waits until the site is checked', async () => {
+  mockSite = uncheckedSite;
+  const page = await open({ unlockOnly: true });
+
+  expect(screen.getByTestId('spinner')).toBeTruthy();
+  expect(mockResolve).not.toHaveBeenCalled();
+
+  mockSite = checkedSite;
+  await act(async () => page.rerender(<CosmosEnigmaUnlockModal />));
+
+  expect(mockResolve).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  [true, 'decrypted'],
+  [false, 'encrypted'],
+])(
+  'the unlock without a question shows a warning about the site, decrypting: %s',
+  async (isDecrypt, kind) => {
+    mockSite = siteWithWarning;
+    const page = await open({ unlockOnly: true, isDecrypt });
+
+    expect(screen.queryByTestId('spinner')).toBeNull();
+    expect(screen.getByText(`dapp_connect.${kind}_request`)).toBeTruthy();
+    expect(
+      screen.getByText(
+        `dapp_connect.allow_to_access_your_chain_${kind}_message Secret Network`,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(accountOfTheRequest)).toBeTruthy();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    await press('yes');
+    expect(mockResolve).not.toHaveBeenCalled();
+
+    mockSite = acceptedWarning;
+    await act(async () => page.rerender(<CosmosEnigmaUnlockModal />));
+    expect(mockResolve).not.toHaveBeenCalled();
+
+    await press('yes');
+    expect(mockResolve).toHaveBeenCalledTimes(1);
+    expect(mockClosePage).toHaveBeenCalledWith({ flag: 'Confirmed' });
+  },
+);

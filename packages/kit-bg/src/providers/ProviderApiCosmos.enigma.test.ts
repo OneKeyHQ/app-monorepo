@@ -170,6 +170,7 @@ describe('Secret Network for a connected site, app unlocked', () => {
         walletId: first.walletId,
         accountId: first.accountId,
         networkId: first.networkId,
+        isDecrypt: true,
         unlockOnly: false,
       },
     });
@@ -193,7 +194,10 @@ describe('Secret Network for a connected site, app unlocked', () => {
     await settle();
     expect(key).toEqual({});
     expect(pages).toHaveLength(1);
-    expect(pages[0].params.unlockOnly).toBe(false);
+    expect(pages[0].params).toMatchObject({
+      isDecrypt: true,
+      unlockOnly: false,
+    });
     await yes(pages[0], false);
     expect(key).toEqual(someKey);
 
@@ -323,7 +327,10 @@ describe('Secret Network for a connected site, app locked', () => {
     expect(key).toEqual({});
     expect(encrypted).toEqual({});
     expect(pages).toHaveLength(1);
-    expect(pages[0].params.unlockOnly).toBe(true);
+    expect(pages[0].params).toMatchObject({
+      isDecrypt: false,
+      unlockOnly: true,
+    });
 
     await unlock(pages[0]);
     expect(key).toEqual(publicKeyOf(0));
@@ -349,7 +356,10 @@ describe('Secret Network for a connected site, app locked', () => {
     const next = decrypt(swap, balance);
     await settle();
     expect(next).toEqual({});
-    expect(pages[1].params.unlockOnly).toBe(true);
+    expect(pages[1].params).toMatchObject({
+      isDecrypt: true,
+      unlockOnly: true,
+    });
     await unlock(pages[1]);
     expect(next).toEqual(text({ balance: 1 }));
     expect(pages).toHaveLength(2);

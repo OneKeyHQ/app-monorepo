@@ -9,7 +9,7 @@ import { EDAppModalPageStatus } from '@onekeyhq/shared/types/dappConnection';
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useDappApproveAction from '../../../hooks/useDappApproveAction';
 import useDappQuery from '../../../hooks/useDappQuery';
-import { DAppAccountListStandAloneItem } from '../components/DAppAccountList';
+import { DAppAccountListStandAloneItemReadonly } from '../components/DAppAccountList';
 import {
   DAppRequestFooter,
   DAppRequestLayout,
@@ -20,13 +20,16 @@ import { useRiskDetection } from '../hooks/useRiskDetection';
 import DappOpenModalPage from './DappOpenModalPage';
 
 function CosmosEnigmaUnlockModal() {
-  const { $sourceInfo, unlockOnly } = useDappQuery<{
-    walletId: string;
-    accountId: string;
-    networkId: string;
-    // Nothing to agree to: only the passcode is missing.
-    unlockOnly?: boolean;
-  }>();
+  const { $sourceInfo, accountId, networkId, isDecrypt, unlockOnly } =
+    useDappQuery<{
+      walletId: string;
+      accountId: string;
+      networkId: string;
+      // False for the public key and encrypting.
+      isDecrypt?: boolean;
+      // Nothing to agree to: only the passcode is missing.
+      unlockOnly?: boolean;
+    }>();
 
   const dappApprove = useDappApproveAction({
     id: $sourceInfo?.id ?? '',
@@ -72,10 +75,14 @@ function CosmosEnigmaUnlockModal() {
     [dappApprove, dontAskAgain],
   );
 
-  if (unlockOnly) {
+  // A warning about the site has to be accepted on the page, as for a question.
+  if (unlockOnly && !showContinueOperate) {
     return (
       <DappOpenModalPage dappApprove={dappApprove}>
-        <DAppUnlockContent onUnlocked={onSubmit} />
+        <DAppUnlockContent
+          isSiteChecked={continueOperate}
+          onUnlocked={onSubmit}
+        />
       </DappOpenModalPage>
     );
   }
@@ -88,11 +95,15 @@ function CosmosEnigmaUnlockModal() {
           <DAppRequestLayout
             sourceInfo={$sourceInfo}
             title={intl.formatMessage({
-              id: ETranslations.dapp_connect_decrypted_request,
+              id: isDecrypt
+                ? ETranslations.dapp_connect_decrypted_request
+                : ETranslations.dapp_connect_encrypted_request,
             })}
             subtitle={intl.formatMessage(
               {
-                id: ETranslations.dapp_connect_allow_to_access_your_chain_decrypted_message,
+                id: isDecrypt
+                  ? ETranslations.dapp_connect_allow_to_access_your_chain_decrypted_message
+                  : ETranslations.dapp_connect_allow_to_access_your_chain_encrypted_message,
               },
               {
                 chain: 'Secret Network',
@@ -101,15 +112,20 @@ function CosmosEnigmaUnlockModal() {
             origin={$sourceInfo?.origin ?? ''}
             urlSecurityInfo={urlSecurityInfo}
           >
-            <DAppAccountListStandAloneItem readonly />
-            <Checkbox
-              testID="d-app-connection-checkbox"
-              label={intl.formatMessage({
-                id: ETranslations.dapp_connect_do_not_ask_again,
-              })}
-              value={dontAskAgain}
-              onChange={(checked) => setDontAskAgain(!!checked)}
+            <DAppAccountListStandAloneItemReadonly
+              accountId={accountId}
+              networkId={networkId}
             />
+            {unlockOnly ? null : (
+              <Checkbox
+                testID="d-app-connection-checkbox"
+                label={intl.formatMessage({
+                  id: ETranslations.dapp_connect_do_not_ask_again,
+                })}
+                value={dontAskAgain}
+                onChange={(checked) => setDontAskAgain(!!checked)}
+              />
+            )}
           </DAppRequestLayout>
         </Page.Body>
         <Page.Footer>

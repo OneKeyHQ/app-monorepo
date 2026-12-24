@@ -796,6 +796,7 @@ class ProviderApiCosmos extends ProviderApiBase {
     return this.enigmaApproval.run({
       request,
       modal: EDAppConnectionModal.CosmosEnigmaUnlockModal,
+      params: { isDecrypt: !unlockOnly },
       unlockOnly,
       getAccount: async () => {
         const { account, accountInfo } = await this._getAccount(

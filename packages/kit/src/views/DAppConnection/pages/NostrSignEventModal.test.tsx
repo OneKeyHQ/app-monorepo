@@ -22,6 +22,13 @@ const mockNostr = {
 };
 let mockQuery: Record<string, unknown> = {};
 
+// What the check of the site has found so far.
+const checkedSite = { continueOperate: true, showContinueOperate: false };
+const uncheckedSite = { continueOperate: false, showContinueOperate: false };
+const siteWithWarning = { continueOperate: false, showContinueOperate: true };
+const acceptedWarning = { continueOperate: true, showContinueOperate: true };
+let mockSite = checkedSite;
+
 jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }) => id,
@@ -107,11 +114,18 @@ jest.mock('../../../utils/passwordUtils', () => ({
 }));
 
 jest.mock('../hooks/useRiskDetection', () => ({
-  useRiskDetection: () => ({ continueOperate: true }),
+  useRiskDetection: () => mockSite,
 }));
 
 jest.mock('../components/DAppAccountList', () => ({
-  DAppAccountListStandAloneItem: () => null,
+  DAppAccountListStandAloneItem: () => <p>account of the connection</p>,
+  DAppAccountListStandAloneItemReadonly: ({
+    accountId,
+    networkId,
+  }: {
+    accountId: string;
+    networkId: string;
+  }) => <p>{`${networkId} ${accountId}`}</p>,
 }));
 
 jest.mock('../components/DAppRequestLayout', () => ({
@@ -133,12 +147,18 @@ jest.mock('../components/DAppRequestLayout', () => ({
   DAppRequestFooter: ({
     onConfirm,
     onCancel,
+    confirmButtonProps,
   }: {
     onConfirm: (close: IClose) => void;
     onCancel: () => void;
+    confirmButtonProps: { disabled: boolean };
   }) => (
     <>
-      <button type="button" onClick={() => onConfirm(mockClosePage)}>
+      <button
+        type="button"
+        disabled={confirmButtonProps.disabled}
+        onClick={() => onConfirm(mockClosePage)}
+      >
         yes
       </button>
       <button type="button" onClick={onCancel}>
@@ -185,6 +205,7 @@ beforeEach(() => {
   mockGetCachedPassword.mockReturnValue('cached');
   mockPromptPassword.mockResolvedValue({ password: 'entered' });
   mockWhenAppUnlocked.mockResolvedValue(undefined);
+  mockSite = checkedSite;
 });
 
 afterEach(() => jest.useRealTimers());
@@ -204,6 +225,14 @@ describe('question before messages are decrypted', () => {
 
     expect(mockResolve.mock.calls).toEqual([[{ dontAskAgain: true }]]);
     expect(mockClosePage).toHaveBeenCalledWith({ flag: 'Confirmed' });
+  });
+
+  test('names the account of the request', async () => {
+    await open(message);
+    expect(
+      screen.getByText(`${account.networkId} ${account.accountId}`),
+    ).toBeTruthy();
+    expect(screen.queryByText('account of the connection')).toBeNull();
   });
 
   test('passes on an unticked box', async () => {
@@ -305,6 +334,41 @@ describe('unlock without a question', () => {
     expect(mockClosePage).toHaveBeenCalledTimes(1);
   });
 
+  test('waits until the site is checked', async () => {
+    mockSite = uncheckedSite;
+    const page = await open({ ...message, unlockOnly: true });
+
+    expect(screen.getByTestId('spinner')).toBeTruthy();
+    expect(mockResolve).not.toHaveBeenCalled();
+
+    mockSite = checkedSite;
+    page.rerender(<NostrSignEventModal />);
+    await act(async () => jest.advanceTimersByTimeAsync(300));
+
+    expect(mockResolve).toHaveBeenCalledTimes(1);
+  });
+
+  test('shows the page when there is a warning about the site', async () => {
+    mockSite = siteWithWarning;
+    const page = await open({ ...message, unlockOnly: true });
+
+    expect(screen.queryByTestId('spinner')).toBeNull();
+    expect(screen.getByText('dapp_connect.decrypted_request')).toBeTruthy();
+    expect(screen.getByText('secret')).toBeTruthy();
+    expect(box()).toBeNull();
+    await press('yes');
+    expect(mockResolve).not.toHaveBeenCalled();
+
+    mockSite = acceptedWarning;
+    page.rerender(<NostrSignEventModal />);
+    await act(async () => jest.advanceTimersByTimeAsync(300));
+    expect(mockResolve).not.toHaveBeenCalled();
+
+    await press('yes');
+    expect(mockResolve).toHaveBeenCalledTimes(1);
+    expect(mockClosePage).toHaveBeenCalledWith({ flag: 'Confirmed' });
+  });
+
   test('stops with the page', async () => {
     let unlock: () => void = () => undefined;
     mockWhenAppUnlocked.mockReturnValue(
@@ -359,6 +423,18 @@ describe('the other requests of the page', () => {
     expect(box()).toBeNull();
     await press('yes');
     expect(mockResolve).toHaveBeenLastCalledWith('signed hash');
+  });
+
+  test('name the account of the connection', async () => {
+    for (const request of [
+      { event: { kind: 1, content: 'hi' } },
+      { pubkey: message.pubkey, plaintext: 'hi' },
+      { sigHash: 'ab'.repeat(32) },
+    ]) {
+      const page = await open(request);
+      expect(screen.getByText('account of the connection')).toBeTruthy();
+      page.unmount();
+    }
   });
 
   test('stay open when the passcode is not entered', async () => {
