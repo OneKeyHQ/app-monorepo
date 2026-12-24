@@ -111,7 +111,7 @@ jobs:
           echo "run_icon_check=$(match '^(development/onekey-icons/|development/generated/onekey-icons/|packages/components/svg/|packages/components/src/primitives/Icon/|packages/components/package\.json$|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
           echo "run_dev_script_tests=$(match '^(development/|apps/cli/|apps/mobile/scripts/|apps/mobile/build-bundle-base\.js$|\.github/|package\.json$|yarn\.lock$)')" >> "$GITHUB_OUTPUT"
           echo "run_cli_build=$(match '^(apps/cli/|packages/shared/|packages/core/|package\.json$|yarn\.lock$|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
-          echo "run_app_update_formal=$(match '^(packages/shared/src/appUpdate/|packages/shared/src/modules3rdParty/auto-update/|packages/kit-bg/src/services/ServiceAppUpdate\.ts$|packages/kit-bg/src/services/servicePendingInstallTask\.ts$|packages/kit-bg/src/desktopApis/DesktopApiAppUpdate\.ts$|packages/kit-bg/src/desktopApis/DesktopApiBundleUpdate\.ts$|packages/kit/src/components/AppUpdate/|apps/desktop/app/libs/appQuitHandlers\.ts$)')" >> "$GITHUB_OUTPUT"
+          echo "run_app_update_formal=$(match '^(packages/shared/src/appUpdate/|packages/kit/src/provider/(Bootstrap|SplashProvider)\.|packages/kit/src/routes/config/coldStartOnboardingState\.|packages/kit-bg/src/services/appUpdate(Storage|Foreground)\.|packages/kit-bg/src/states/jotai/atoms/appUpdate\.|packages/shared/src/storage/syncStorageKeys\.|packages/shared/src/modules3rdParty/auto-update/|packages/kit-bg/src/services/ServiceAppUpdate\.ts$|packages/kit-bg/src/services/servicePendingInstallTask\.ts$|packages/kit-bg/src/desktopApis/DesktopApiAppUpdate\.ts$|packages/kit-bg/src/desktopApis/DesktopApiBundleUpdate\.ts$|packages/kit/src/components/AppUpdate/|apps/desktop/app/libs/appQuitHandlers\.ts$)')" >> "$GITHUB_OUTPUT"
 
       # development/lint/ts.js writes the tsgo incremental build info into the
       # Yarn cache folder; restore the latest copy so tsc only rechecks changes.
@@ -190,7 +190,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: UpdatePolicy-review
-          path: ${{ runner.temp }}/update-policy/UpdatePolicy.html
+          path: |
+            ${{ runner.temp }}/update-policy/UpdatePolicy.html
+            ${{ runner.temp }}/update-policy/StartupPolicy.html
           if-no-files-found: error
 
       # A depth-2 checkout has only the two parents of the synthetic merge.

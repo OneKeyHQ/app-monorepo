@@ -3,8 +3,6 @@ import { globalNetInfo } from '@onekeyhq/components/src/hooks/useNetInfo';
 import {
   Machine,
   Event as Result,
-  runCommandResult,
-  subcommand,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { eventName } from '@onekeyhq/shared/src/appUpdate/policy';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -18,6 +16,8 @@ import {
   shouldRefreshUpdateUrl,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+
+import { runCommandResult, subcommand } from './commandClient';
 
 const DOWNLOAD_RETRY_BASE_DELAY_MS = Machine.rules.Timing({ kind: 'Base' });
 const DOWNLOAD_RETRY_MAX_DELAY_MS = Machine.rules.Timing({ kind: 'Max' });

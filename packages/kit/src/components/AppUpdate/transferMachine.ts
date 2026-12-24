@@ -1,7 +1,6 @@
 import {
   Machine,
   Event as PolicyEvent,
-  runCommand,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import type { CommandActions } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
@@ -9,6 +8,8 @@ import {
   getUpdateError,
   isRetryableUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
+
+import { runCommand } from './commandClient';
 
 // Use the shared transport retry rules and classify every wire error code.
 export function failureOutcome(

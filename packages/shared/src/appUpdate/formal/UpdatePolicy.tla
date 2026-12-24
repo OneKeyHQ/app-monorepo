@@ -1,7 +1,7 @@
 ---------------------------- MODULE UpdatePolicy ----------------------------
 EXTENDS TLC, Naturals, Sequences
 Start == "Assess"
-InitialStates == {Start,"Recovery","Store","ForcedStore","Ready","AwaitUnlock","Confirm","OptIn","Offer","Forced","Pending"}
+InitialStates == {Start,"Launch","Recovery","Store","ForcedStore","Ready","AwaitUnlock","Confirm","OptIn","Offer","Forced","Pending"}
 Wait(s) == <<s,"None">>
 Stop == Wait("Stopped")
 Select == <<"Artifact","ReadArtifact">>
@@ -162,6 +162,9 @@ RetryRules ==
 \* AutoOff only suppresses download. Use the pinned mode after preparation.
 \* A fresh seamless download yields. Startup may find it already activated.
 Installation == {
+  Input("Launch", [Startup |-> <<"Launching","ReconcileLaunch">>]),
+  Row("Launching", {"ReconcileLaunch","InspectLaunch"}, [
+    HandedOff |-> Wait("Confirm"), Deferred |-> Stop]),
   Row("Ready", {"ReadReadyMode"}, [
     Manual |-> <<"Ready","ShowReady">>, Force |-> <<"Ready","ShowForcedReady">>, ManualDesktop |-> Queue,
     Silent |-> Queue, Seamless |-> Queue, Rollback |-> <<"Cold","QueueRollback">>,
@@ -269,7 +272,7 @@ Reads == {"ReadPending","ReadPrompt","ReadReentry","RequestLink","RenewLink","Wa
 Views == {"CommitCompletion","DismissOffer","NotifyRestartFailure","RequestTransfer","ShowStore","ShowForcedStore","ShowOffer","ShowForced",
           "ShowReady","ShowForcedReady","ShowChangelog","NotifyDesktop"}
 NoResult == Views \cup {"Acknowledge","LogBackoff","RetryInterrupted","RejectMismatch","ExpireTask","Quarantine","Retire","ClearBuiltin"}
-Checks == [ApplyPending |-> "InspectActivation", DownloadFull |-> "InspectFull", DownloadDiff |-> "InspectDownload",
+Checks == [ReconcileLaunch |-> "InspectLaunch", ApplyPending |-> "InspectActivation", DownloadFull |-> "InspectFull", DownloadDiff |-> "InspectDownload",
            RunRequest |-> "InspectRequest", QueueTarget |-> "InspectQueue",
            QueueBuiltin |-> "InspectBuiltin", QueueRollback |-> "InspectRollback",
            RestoreBuiltin |-> "InspectActivation", RestartOnly |-> "InspectActivation",
@@ -344,7 +347,9 @@ DeliveryWaits == {"Ready","Pending","Cold","Gate","Deferred","RetryTask","Restar
 LossIgnored == {"RetryDownload","Paused","Incomplete"}
 CommandBoundaries ==
   \* The caller must start an independent transaction. No redispatch here.
-  SeparateCommand(Reviewed \ {Start,"Recovery"}, "Check", Start, "Check")
+  RejectCommands({"Launch"}, {"Accept","AutoEnabled","Cancel","Check","DispatchReady","InstallNow","PackageLost",
+                   "Refresh","Renew","RestartError","RetryDue","Transfer","Transport","Unlocked","Withdraw"})
+  \cup SeparateCommand(Reviewed \ {Start,"Recovery"}, "Check", Start, "Check")
   \cup UNION {SeparateCommand(Reviewed \ {Start}, e, Start, e) : e \in {"Transfer","Transport","Renew"}}
   \cup SeparateCommand(TransferRetries, "Accept", Start, "Transfer")
   \cup SeparateCommand(Reviewed \ (LossIgnored \cup {"Recovery"}), "PackageLost", "Recovery", "PackageLost")
@@ -378,7 +383,7 @@ ReleasePath(f) ==
       IN IF effect = "RequestTransfer" THEN "ReadArtifact" ELSE effect
 MachineRules == [
   ForegroundHost |-> [f \in [web:BOOLEAN] |-> ~f.web],
-  LaunchEvents |-> [f \in [ready:BOOLEAN] |-> IF f.ready THEN "Wait" ELSE "Launch"],
+  DesktopHost |-> [f \in [desktop:BOOLEAN,store:BOOLEAN] |-> f.desktop /\ ~f.store],
   DesktopCheck |-> [f \in [done:BOOLEAN,shell:BOOLEAN] |-> IF f.done \/ f.shell THEN "Skip" ELSE "ReadBuild"],
   DesktopRecovery |-> [f \in [known:BOOLEAN,advanced:BOOLEAN] |-> IF f.known /\ ~f.advanced THEN "Manual" ELSE "Skip"],
   QueueCommit |-> [f \in [result:{"Stored","Rejected","Skipped"},rollback:BOOLEAN] |->
@@ -423,7 +428,13 @@ MachineRules == [
     IF f.manual /\ ((f.ready /\ ~f.valid) \/ f.expired) THEN "Expired" ELSE "Queue"],
   QueueResource |-> [f \in [ready:BOOLEAN,matches:BOOLEAN,shell:BOOLEAN] |->
     IF ~f.ready THEN "Wait" ELSE IF ~f.matches THEN "Missing" ELSE IF f.shell THEN "Shell" ELSE "Bundle"],
-  AfterTask |-> [f \in [started:BOOLEAN,cancelled:BOOLEAN,terminal:BOOLEAN] |-> f.started /\ ~f.cancelled /\ ~f.terminal],
+  AfterTask |-> [f \in [started:BOOLEAN,cancelled:BOOLEAN,terminal:BOOLEAN,acknowledged:BOOLEAN] |->
+    f.started /\ ~f.cancelled /\ ~f.terminal /\ ~f.acknowledged],
+  LaunchHost |-> [f \in [host:BOOLEAN] |-> IF f.host THEN "Start" ELSE "Skip"],
+  LaunchResult |-> [f \in [restarting:BOOLEAN] |-> IF f.restarting THEN "HandedOff" ELSE "Deferred"],
+  CorruptCleanup |-> [f \in [bundle:BOOLEAN,desktop:BOOLEAN,android:BOOLEAN,integrity:BOOLEAN] |->
+    IF f.bundle THEN "Bundle" ELSE IF f.desktop /\ f.integrity THEN "Quarantine"
+    ELSE IF f.desktop \/ f.android THEN "Package" ELSE "Skip"],
   TaskFinished |-> [f \in [restarting:BOOLEAN] |-> ~f.restarting],
   HandoffResult |-> [f \in [result:{"Busy","HandedOff","NotStarted","Cancelled"}] |->
     IF f.result = "Busy" THEN "Busy" ELSE IF f.result = "HandedOff" THEN "Confirm" ELSE "Defer"],
@@ -905,6 +916,7 @@ ValidDecision(s,e,r) ==
   /\ (e \in {"Rejected","ActionFailed","Exhausted","Superseded"} => r[1] = "Stopped" \/ r = <<"Freezing","Freeze">> \/ r = Fail \/ r = Wait(s))
   /\ (s \in {"Forced","ForcedStore"} /\ e = "Cancel" => r = Wait(s))
   /\ (s = "Cold" /\ e = "InstallNow" => r = Wait(s))
+  /\ (s = "Launch" /\ e = "Startup" => r = <<"Launching","ReconcileLaunch">> /\ Resume(r[2]) = "InspectLaunch")
   /\ (s = "Pending" /\ e = "Startup" => r = <<"Pending","ReadPending">>)
   /\ (s \in {"Deferred","RetryTask","Gate"} /\ e = "InstallNow" => r = Gate)
   /\ (s = "Restart" /\ e = "InstallNow" => r = <<"Confirm","RestartOnly">>)
@@ -994,6 +1006,10 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @state OptIn 等待同意下载
 \* @state Package 检查待安装包
 \* @state Paused 下载已暂停
+\* @state Launch 后台启动
+\* @state Launching 核对持久化任务与实际版本
+\* @action ReconcileLaunch 处理启动任务
+\* @action InspectLaunch 中断后重读任务，检查原生回执
 \* @state Pending 等待安装
 \* @state Preference 读取自动下载设置
 \* @state Prepare 准备安装文件

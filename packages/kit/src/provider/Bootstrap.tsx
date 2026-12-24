@@ -31,12 +31,8 @@ import {
 import { useOnboardingConnectWalletLoadingAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/onboarding';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { usePrimePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
-import {
-  EAppUpdateStatus,
-  EUpdateFileType,
-  getUpdateFileType,
-} from '@onekeyhq/shared/src/appUpdate';
-import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import { Machine as StartupPolicy } from '@onekeyhq/shared/src/appUpdate/formal/generated/StartupPolicySync';
+import { EAppUpdateStatus } from '@onekeyhq/shared/src/appUpdate/type';
 import {
   PERPS_CONFIG_FETCH_MAX_RETRIES,
   PERPS_CONFIG_FETCH_RETRY_INTERVAL_MS,
@@ -93,7 +89,6 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../components/AccountSelector/AccountSelectorProvider';
-import { AppUpdateForeground } from '../components/AppUpdate';
 import { useDesktopUpdateMenu } from '../components/AppUpdate/useDesktopUpdateMenu';
 import useAppNavigation from '../hooks/useAppNavigation';
 import { useHandleAppStateActive } from '../hooks/useHandleAppStateActive';
@@ -605,6 +600,11 @@ function IntercomSessionSync() {
   return null;
 }
 
+const AppUpdateForeground = lazy(async () => ({
+  default: (await import('../components/AppUpdate/AppUpdateForeground'))
+    .AppUpdateForeground,
+}));
+
 export const useLaunchEvents = (): void => {
   const intl = useIntl();
   const [isLocked] = useAppIsLockedAtom();
@@ -617,7 +617,7 @@ export const useLaunchEvents = (): void => {
       void backgroundApiProxy.serviceAppUpdate
         .getUpdateStatus()
         .then((updateStatus: EAppUpdateStatus) => {
-          Machine.flow(
+          StartupPolicy.flow(
             'LaunchEvents',
             { ready: updateStatus === EAppUpdateStatus.ready },
             {
@@ -647,57 +647,6 @@ export const useLaunchEvents = (): void => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLocked]);
 };
-
-const getBuilderNumber = (builderNumber?: string) => {
-  return builderNumber ? Number(builderNumber.split('-')[0]) : -1;
-};
-export const useCheckUpdateOnDesktop =
-  platformEnv.isDesktop && !platformEnv.isDesktopStore
-    ? () => {
-        useEffect(() => {
-          setTimeout(async () => {
-            const updateInfo =
-              await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-            const fileType = getUpdateFileType(updateInfo);
-            await Machine.flow(
-              'DesktopCheck',
-              {
-                done: updateInfo.status === EAppUpdateStatus.done,
-                shell: fileType === EUpdateFileType.appShell,
-              },
-              {
-                Skip: () => undefined,
-                ReadBuild: async () => {
-                  const previousBuildNumber =
-                    await globalThis.desktopApiProxy.appUpdate.getPreviousUpdateBuildNumber();
-                  defaultLogger.app.appUpdate.isInstallFailed(
-                    previousBuildNumber,
-                    platformEnv.buildNumber || '',
-                  );
-                  await Machine.flow(
-                    'DesktopRecovery',
-                    {
-                      known: !!previousBuildNumber,
-                      advanced: !(
-                        getBuilderNumber(previousBuildNumber) >=
-                        getBuilderNumber(platformEnv.buildNumber)
-                      ),
-                    },
-                    {
-                      Skip: () => undefined,
-                      Manual: () =>
-                        backgroundApiProxy.serviceAppUpdate.resetToManualInstall(
-                          updateInfo,
-                        ),
-                    },
-                  );
-                },
-              },
-            );
-          }, 0);
-        }, []);
-      }
-    : noop;
 
 export const useRemindDevelopmentBuildExtension =
   platformEnv.isExtensionDevelopmentBuild
@@ -1032,7 +981,6 @@ export function Bootstrap() {
   useDesktopEvents();
   useIPadMainMenu();
   useLaunchEvents();
-  useCheckUpdateOnDesktop();
   useEffect(() => {
     const isolate = () => resetUtils.startResetting();
     appEventBus.on(EAppEventBusNames.AppResetIsolating, isolate);
@@ -1047,7 +995,9 @@ export function Bootstrap() {
           dispatch + AppState 'active' resume listener). Replaces the
           per-mount useEffect that previously lived in
           UpdateReminder/hooks.tsx#useAppUpdateInfo. */}
-      <AppUpdateForeground />
+      <Suspense fallback={null}>
+        <AppUpdateForeground />
+      </Suspense>
       <PrivacyChainForeground />
       <IntercomSessionSync />
       {LazyExtensionMarketTokenDetailHashNavigation ? (

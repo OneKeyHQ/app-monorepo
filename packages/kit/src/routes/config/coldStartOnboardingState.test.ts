@@ -35,7 +35,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/appUpdate', () => ({
     { updateStrategy: mockForceUpdate ? 'force' : 'manual', status: 'notify' },
   ],
 }));
-jest.mock('@onekeyhq/shared/src/appUpdate', () => ({
+jest.mock('@onekeyhq/shared/src/appUpdate/type', () => ({
   EUpdateStrategy: { force: 'force' },
   EAppUpdateStatus: { done: 'done' },
 }));

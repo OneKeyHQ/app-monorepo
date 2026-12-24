@@ -26,9 +26,12 @@ import {
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
+  type CommandMessage,
   Machine,
   Event as PolicyEvent,
   State as PolicyState,
+  createCommandHost,
+  createOwner,
   runFromSnapshot,
   runSnapshotResult,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
@@ -88,13 +91,18 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EBatchTxSignStatus } from '@onekeyhq/shared/types/batchTxSign';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
-import {
-  appUpdatePersistAtom,
-  batchTxSignAtom,
-  settingsPersistAtom,
-} from '../states/jotai/atoms';
+import { batchTxSignAtom, settingsPersistAtom } from '../states/jotai/atoms';
 import { devSettingsPersistAtom } from '../states/jotai/atoms/devSettings';
 
+import {
+  checkDesktopRecovery,
+  reconcileForeground,
+} from './appUpdateForeground';
+import {
+  completionStore,
+  launchStorage,
+  updateStore,
+} from './appUpdateStorage';
 import ServiceBase from './ServiceBase';
 import {
   APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX,
@@ -433,7 +441,7 @@ class ServiceAppUpdate extends ServiceBase {
       let bundleVersion = params.bundleVersion;
 
       if (!category || !targetVersion) {
-        const info = params.appInfo ?? (await appUpdatePersistAtom.get());
+        const info = params.appInfo ?? (await updateStore.get());
         targetVersion = targetVersion ?? info.latestVersion;
         if (!targetVersion) return;
         const bundleVersionNum = normalizeOptionalNumber(info.jsBundleVersion);
@@ -630,7 +638,7 @@ class ServiceAppUpdate extends ServiceBase {
       },
     };
     let scheduled = false;
-    await appUpdatePersistAtom.set((prev) => {
+    await updateStore.set((prev) => {
       if (!replacePendingTask(existingTask, rollback)) return prev;
       scheduled = true;
       clearTimeout(downloadTimeoutId);
@@ -680,7 +688,7 @@ class ServiceAppUpdate extends ServiceBase {
     requestSeq: number;
     traceId: string;
     stage: 'fetch' | 'ready_to_install';
-    appInfo?: Awaited<ReturnType<typeof appUpdatePersistAtom.get>>;
+    appInfo?: Awaited<ReturnType<typeof updateStore.get>>;
   }) {
     return this.pendingInstallTaskService.syncPendingInstallTaskWithReleaseInfo(
       args,
@@ -767,7 +775,7 @@ class ServiceAppUpdate extends ServiceBase {
   private startFailedRecoveryTimer() {
     clearTimeout(failedRecoveryTimerId);
     failedRecoveryTimerId = setTimeout(
-      async () => this.recoverFailedTransfer(await appUpdatePersistAtom.get()),
+      async () => this.recoverFailedTransfer(await updateStore.get()),
       timerUtils.getTimeDurationMs({
         hour: Machine.rules.Limits({ kind: 'WakeHours' }),
       }),
@@ -821,7 +829,7 @@ class ServiceAppUpdate extends ServiceBase {
           });
         },
         onReadReceipt: async () =>
-          matchesRecoverySnapshot(await appUpdatePersistAtom.get(), info)
+          matchesRecoverySnapshot(await updateStore.get(), info)
             ? retryEvidence(
                 info,
                 getUpdateFileType(info) === EUpdateFileType.jsBundle,
@@ -831,7 +839,7 @@ class ServiceAppUpdate extends ServiceBase {
           if (!key) return PolicyEvent.Superseded;
           const now = Date.now();
           let frozen = false;
-          await appUpdatePersistAtom.set((p) => {
+          await updateStore.set((p) => {
             if (!matchesRecoverySnapshot(p, info)) return p;
             frozen = true;
             return {
@@ -892,10 +900,7 @@ class ServiceAppUpdate extends ServiceBase {
         'ClaimTarget',
         {
           eligible: await this.canDownloadCurrentTarget(),
-          matching: matchesRecoverySnapshot(
-            await appUpdatePersistAtom.get(),
-            info,
-          ),
+          matching: matchesRecoverySnapshot(await updateStore.get(), info),
         },
         {
           false: () => undefined,
@@ -912,7 +917,7 @@ class ServiceAppUpdate extends ServiceBase {
               },
               Publish: async () => {
                 let published = false;
-                await appUpdatePersistAtom.set((p) => {
+                await updateStore.set((p) => {
                   if (!matchesRecoverySnapshot(p, info)) return p;
                   published = true;
                   return {
@@ -938,7 +943,91 @@ class ServiceAppUpdate extends ServiceBase {
     });
   }
 
+  private readonly commandHost = createCommandHost();
+
   @backgroundMethod()
+  async runUpdateStep(message: CommandMessage) {
+    return this.commandHost(message);
+  }
+
+  private readonly launchId = generateUUID();
+
+  private readonly launch = createOwner(
+    PolicyState.Launch,
+    PolicyEvent.Startup,
+    launchStorage(this.launchId),
+    (context) => {
+      // Re-enter through the task inspector. A running or applied task must
+      // be reconciled against the native target before any new handoff.
+      const reconcile = async (step: number) => {
+        const restarting = await this.processPendingInstallTask();
+        context.stage(step, { restarting });
+        return PolicyEvent[Machine.rules.LaunchResult({ restarting })];
+      };
+      return { onReconcileLaunch: reconcile, onInspectLaunch: reconcile };
+    },
+  );
+
+  // This is called by a mounted foreground effect only. It must never gate
+  // local entry selection or the native splash.
+  @backgroundMethod()
+  async reconcileForeground() {
+    const launch = await Machine.flow(
+      'LaunchHost',
+      { host: !!(platformEnv.isNative || platformEnv.isDesktop) },
+      {
+        Start: () => this.dispatch({ type: 'Startup' }),
+        Skip: () => ({ restarting: false }),
+      },
+    );
+    return Machine.flow('LaunchResult', launch, {
+      HandedOff: () => undefined,
+      Deferred: async () => {
+        await Machine.flow(
+          'DesktopHost',
+          {
+            desktop: !!platformEnv.isDesktop,
+            store: !!platformEnv.isDesktopStore,
+          },
+          {
+            false: () => undefined,
+            true: () =>
+              checkDesktopRecovery(this).catch((error: unknown) => {
+                defaultLogger.app.appUpdate.log(
+                  `Desktop update probe unavailable: ${getUpdateError(error, 'install').code}`,
+                );
+              }),
+          },
+        );
+        return reconcileForeground(this);
+      },
+    });
+  }
+
+  @backgroundMethod()
+  async wasCompletionShown(legacy: boolean) {
+    return completionStore.read(legacy);
+  }
+
+  @backgroundMethod()
+  async recordCompletion(intent: string) {
+    return completionStore.record(intent);
+  }
+
+  @backgroundMethod()
+  async devResetCompletion() {
+    await this.assertDevModeEnabled();
+    await completionStore.reset();
+    await this.resetToInComplete();
+  }
+
+  @backgroundMethod()
+  async dispatch(command: { type: 'Startup' }) {
+    if (command.type !== 'Startup')
+      throw new OneKeyLocalError('Invalid update command');
+    return (await this.launch.start(this.launchId, { restarting: false })).data;
+  }
+
   async processPendingInstallTask() {
     return (
       (await this.pendingInstallTaskService.processPendingInstallTask()) ===
@@ -971,7 +1060,7 @@ class ServiceAppUpdate extends ServiceBase {
     latestVersion: string,
     downloadUrl: string,
   ) {
-    await appUpdatePersistAtom.set((prev) =>
+    await updateStore.set((prev) =>
       Machine.flow(
         'RecordSource',
         {
@@ -993,7 +1082,7 @@ class ServiceAppUpdate extends ServiceBase {
     latestVersion: string,
     downloadUrl: string,
   ) {
-    await appUpdatePersistAtom.set((prev) =>
+    await updateStore.set((prev) =>
       prev.latestVersion === latestVersion &&
       prev.downloadUrl === downloadUrl &&
       prev.installSource === attemptedSource
@@ -1009,7 +1098,7 @@ class ServiceAppUpdate extends ServiceBase {
     allowJsBundle?: boolean;
   }): Promise<IAppUpdateInfo & { transferSuperseded?: true }> {
     await this.cleanupUpdateControlState();
-    let snapshot = await appUpdatePersistAtom.get();
+    let snapshot = await updateStore.get();
     const stale = () =>
       options?.expected &&
       !matchesExpectedUpdateSnapshot(snapshot, options.expected);
@@ -1132,10 +1221,7 @@ class ServiceAppUpdate extends ServiceBase {
                   (await this.invalidateMissing(
                     snapshot,
                     availability.status,
-                  )) ??
-                  (options?.expected
-                    ? superseded()
-                    : appUpdatePersistAtom.get()),
+                  )) ?? (options?.expected ? superseded() : updateStore.get()),
               },
             );
           },
@@ -1161,7 +1247,7 @@ class ServiceAppUpdate extends ServiceBase {
             const result = await this.verifyDesktopAppShellBeforeDownload({
               latestVersion: snapshot.latestVersion,
             });
-            snapshot = await appUpdatePersistAtom.get();
+            snapshot = await updateStore.get();
             return Machine.flow(
               'RecheckResult',
               { allowed: result.allowed, current: !stale() },
@@ -1192,12 +1278,15 @@ class ServiceAppUpdate extends ServiceBase {
     return this.invalidateMissing(expected, 'diff', true);
   }
 
-  private async clearPendingForTarget(snapshot: IAppUpdateInfo) {
+  private async clearPendingForTarget(
+    snapshot: IAppUpdateInfo,
+    revokeRunning = false,
+  ) {
     const task = await getPendingInstallTask();
     if (
       !task ||
       task.targetAppVersion !== snapshot.latestVersion ||
-      task.status === EPendingInstallTaskStatus.running ||
+      (!revokeRunning && task.status === EPendingInstallTaskStatus.running) ||
       task.status === EPendingInstallTaskStatus.appliedWaitingVerify
     )
       return;
@@ -1206,7 +1295,7 @@ class ServiceAppUpdate extends ServiceBase {
         ? task.type === EPendingInstallTaskType.jsBundleSwitch &&
           task.targetBundleVersion === snapshot.jsBundleVersion
         : task.type === EPendingInstallTaskType.appInstall;
-    if (matches) replacePendingTask(task);
+    if (matches) replacePendingTask(task, undefined, revokeRunning);
   }
 
   // Under the target mutex. Cleanup may yield while a new revision is published.
@@ -1241,7 +1330,7 @@ class ServiceAppUpdate extends ServiceBase {
     const failure = state === PolicyState.Stopped ? error : undefined;
 
     let published: IAppUpdateInfo | undefined;
-    await appUpdatePersistAtom.set((current) => {
+    await updateStore.set((current) => {
       if (
         !matchesExpectedUpdateSnapshot(current, snapshot) ||
         (key && (current.fullFlowRetryByTarget?.[key]?.count ?? 0) !== count)
@@ -1279,7 +1368,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   private async finishPackageLoss(snapshot: IAppUpdateInfo) {
     const stillCurrent = async () =>
-      matchesExpectedUpdateSnapshot(await appUpdatePersistAtom.get(), snapshot);
+      matchesExpectedUpdateSnapshot(await updateStore.get(), snapshot);
     if (!(await stillCurrent())) return;
     await this.clearPendingForTarget(snapshot);
     const wake = (decision: string) =>
@@ -1310,8 +1399,9 @@ class ServiceAppUpdate extends ServiceBase {
     diff = false,
   ) {
     return this.appShellTargetMutex.runExclusive(async () => {
-      const current = await appUpdatePersistAtom.get();
+      const current = await updateStore.get();
       if (!matchesExpectedUpdateSnapshot(current, snapshot)) return undefined;
+      await this.clearPendingForTarget(current, true);
       // A failed diff cleanup must leave the receipt available for recovery.
       if (diff) await BundleUpdate.clearDownload();
       const published = await this.publishPackageLoss(current);
@@ -1339,7 +1429,7 @@ class ServiceAppUpdate extends ServiceBase {
       error?.step === 'install' ? 'install' : 'verifyPackage';
     const safeError = normalizeUpdateErrorDTO(error, fallbackStep);
     return this.appShellTargetMutex.runExclusive(async () => {
-      const snapshot = await appUpdatePersistAtom.get();
+      const snapshot = await updateStore.get();
       return Machine.flow(
         'DiscardCorrupt',
         {
@@ -1362,25 +1452,41 @@ class ServiceAppUpdate extends ServiceBase {
             const isJsBundle = fileType === EUpdateFileType.jsBundle;
             let postCleanupSnapshot = snapshot;
 
-            if (isJsBundle) {
-              await BundleUpdate.clearDownload?.().catch(() => undefined);
-            } else if (platformEnv.isDesktop) {
-              if (safeError.code === EUpdateErrorCode.integrityFailed) {
-                postCleanupSnapshot = await this.quarantineInvalidAppShell(
-                  safeError,
-                  snapshot,
-                );
-              } else {
-                await AppUpdate.clearPackage?.().catch(() => undefined);
-              }
-              if (snapshot.downloadedEvent?.downloadUrl) {
-                await AppUpdate.prepareQuitInstall?.(undefined, {
-                  latestVersion: snapshot.latestVersion,
-                  downloadUrl: snapshot.downloadedEvent.downloadUrl,
-                }).catch(() => undefined);
-              }
-            } else if (platformEnv.isNativeAndroid) {
-              await AppUpdate.clearPackage?.().catch(() => undefined);
+            await this.clearPendingForTarget(snapshot, true);
+            const cleanupFailed = (e: unknown) =>
+              defaultLogger.app.appUpdate.log(
+                `Update cleanup failed: ${getUpdateError(e, 'cleanup').code}`,
+              );
+            await Machine.flow(
+              'CorruptCleanup',
+              {
+                bundle: isJsBundle,
+                desktop: !!platformEnv.isDesktop,
+                android: !!platformEnv.isNativeAndroid,
+                integrity: safeError.code === EUpdateErrorCode.integrityFailed,
+              },
+              {
+                Bundle: () =>
+                  BundleUpdate.clearDownload?.().catch(cleanupFailed),
+                Quarantine: async () => {
+                  postCleanupSnapshot = await this.quarantineInvalidAppShell(
+                    safeError,
+                    snapshot,
+                  );
+                },
+                Package: () => AppUpdate.clearPackage?.().catch(cleanupFailed),
+                Skip: () => undefined,
+              },
+            );
+            if (
+              !isJsBundle &&
+              platformEnv.isDesktop &&
+              snapshot.downloadedEvent?.downloadUrl
+            ) {
+              await AppUpdate.prepareQuitInstall?.(undefined, {
+                latestVersion: snapshot.latestVersion,
+                downloadUrl: snapshot.downloadedEvent.downloadUrl,
+              }).catch(cleanupFailed);
             }
 
             const published = await this.publishPackageLoss(
@@ -1388,7 +1494,7 @@ class ServiceAppUpdate extends ServiceBase {
               safeError,
             );
             if (published) await this.finishPackageLoss(published);
-            return appUpdatePersistAtom.get();
+            return updateStore.get();
           },
         },
       );
@@ -1402,7 +1508,7 @@ class ServiceAppUpdate extends ServiceBase {
     refreshRelease?: boolean;
   }) {
     const before = await this.appShellTargetMutex.runExclusive(async () => {
-      const snapshot = await appUpdatePersistAtom.get();
+      const snapshot = await updateStore.get();
       if (
         options?.expected &&
         !matchesRecoverySnapshot(snapshot, options.expected)
@@ -1457,7 +1563,7 @@ class ServiceAppUpdate extends ServiceBase {
       await this.clearPendingForTarget(snapshot).catch(() => undefined);
 
       let prepared = false;
-      await appUpdatePersistAtom.set((prev) => {
+      await updateStore.set((prev) => {
         if (!matchesExpectedUpdateSnapshot(prev, snapshot)) return prev;
         prepared = true;
         const nextIgnored = { ...prev.ignoredTargets };
@@ -1513,7 +1619,7 @@ class ServiceAppUpdate extends ServiceBase {
       },
     );
 
-    return appUpdatePersistAtom.get();
+    return updateStore.get();
   }
 
   private cachedDesktopRuntimeArch?: EDesktopUpdateArch;
@@ -1783,7 +1889,7 @@ class ServiceAppUpdate extends ServiceBase {
   // preview's zero-side-effect guarantee. The preview endpoint is a pure read.
   //
   // Writes NOTHING client-side either — no this.cachedUpdateInfo, no
-  // this.updateAt, no appUpdatePersistAtom.
+  // this.updateAt, no updateStore.
   //
   // Runtime scope: bg-JS. The returned plain object crosses the
   // backgroundApiProxy boundary back to main-JS (JSON-safe).
@@ -1849,7 +1955,7 @@ class ServiceAppUpdate extends ServiceBase {
       // Preserve cached content on malformed responses; an absent payload is a
       // valid empty result (e.g. platform filtering removed every card).
       if (data.featuredChangelog && !featuredChangelog) return;
-      await appUpdatePersistAtom.set((prev) =>
+      await updateStore.set((prev) =>
         prev.latestVersion === installedVersion && !prev.jsBundleVersion
           ? { ...prev, featuredChangelog }
           : prev,
@@ -1883,7 +1989,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   async getUpdateStatus() {
-    const appInfo = await appUpdatePersistAtom.get();
+    const appInfo = await updateStore.get();
     return appInfo.status;
   }
 
@@ -1898,7 +2004,7 @@ class ServiceAppUpdate extends ServiceBase {
   }): Promise<IRecoveryStep | null> {
     return this.appShellTargetMutex.runExclusive(async () => {
       const now = Date.now();
-      const info = await appUpdatePersistAtom.get();
+      const info = await updateStore.get();
       if (request?.expected && !matchesRecoverySnapshot(info, request.expected))
         return null;
       const offer = this.recoveryOffer;
@@ -1945,7 +2051,7 @@ class ServiceAppUpdate extends ServiceBase {
                 {
                   eligible: !(await this.recoveryBlocked(info)),
                   matching: matchesRecoverySnapshot(
-                    await appUpdatePersistAtom.get(),
+                    await updateStore.get(),
                     info,
                   ),
                 },
@@ -1974,7 +2080,7 @@ class ServiceAppUpdate extends ServiceBase {
   // failed → notify path is startFailedRecoveryTimer (with retry limit).
   @backgroundMethod()
   async refreshUpdateStatus(intent?: string) {
-    const appInfo = await appUpdatePersistAtom.get();
+    const appInfo = await updateStore.get();
     if (intent !== undefined && updateIntent(appInfo) !== intent) return;
     return Machine.flow(
       'RecoveryStatus',
@@ -1989,7 +2095,7 @@ class ServiceAppUpdate extends ServiceBase {
           );
           // Snapshot before the reset below clears jsBundleVersion
           let committed = false;
-          await appUpdatePersistAtom.set((prev) =>
+          await updateStore.set((prev) =>
             Machine.flow(
               'GuardRevision',
               {
@@ -2032,7 +2138,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   async isNeedSyncAppUpdateInfo(forceUpdate = false) {
-    const { updateAt } = await appUpdatePersistAtom.get();
+    const { updateAt } = await updateStore.get();
     clearTimeout(syncTimerId);
 
     const timeout =
@@ -2096,12 +2202,11 @@ class ServiceAppUpdate extends ServiceBase {
   }): Promise<boolean> {
     let committed = false;
     await this.appShellTargetMutex.runExclusive(async () => {
-      await appUpdatePersistAtom.set((prev) => {
+      await updateStore.set((prev) => {
         const commit = (downloadedEvent: IAppUpdateInfo['downloadedEvent']) => {
           if (
             expectedTarget &&
-            ((expectedTarget.attemptId !== undefined &&
-              expectedTarget.attemptId !== prev.currentUpdateAttemptId) ||
+            (expectedTarget.attemptId !== prev.currentUpdateAttemptId ||
               prev.latestVersion !== expectedTarget.latestVersion ||
               prev.jsBundleVersion !== expectedTarget.jsBundleVersion)
           ) {
@@ -2137,7 +2242,7 @@ class ServiceAppUpdate extends ServiceBase {
     attemptId?: string,
   ): Promise<boolean> {
     return this.appShellTargetMutex.runExclusive(async () => {
-      const current = await appUpdatePersistAtom.get();
+      const current = await updateStore.get();
       const { status } = current;
       if (
         revalidatedTarget &&
@@ -2167,7 +2272,7 @@ class ServiceAppUpdate extends ServiceBase {
                 false: () => false,
                 true: async () => {
                   let started = false;
-                  await appUpdatePersistAtom.set((prev) => {
+                  await updateStore.set((prev) => {
                     if (!matchesExpectedUpdateSnapshot(prev, current))
                       return prev;
                     started = true;
@@ -2196,7 +2301,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async canDownloadCurrentTarget(): Promise<boolean> {
-    const info = await appUpdatePersistAtom.get();
+    const info = await updateStore.get();
     return Machine.flow(
       'Desktop',
       {
@@ -2249,18 +2354,17 @@ class ServiceAppUpdate extends ServiceBase {
     const record = async (
       prepare: (snapshot: IAppUpdateInfo) => Promise<IAppUpdateInfo>,
     ) => {
-      const snapshot = await appUpdatePersistAtom.get();
+      const snapshot = await updateStore.get();
       if (
         snapshot.status !== EAppUpdateStatus[stage] ||
-        (attemptId !== undefined &&
-          attemptId !== snapshot.currentUpdateAttemptId)
+        attemptId !== snapshot.currentUpdateAttemptId
       )
         return false;
       const failed = await prepare(snapshot);
       const publish = async (downloading: boolean) => {
         let committed = false;
         await this.appShellTargetMutex.runExclusive(async () => {
-          await appUpdatePersistAtom.set((prev) => {
+          await updateStore.set((prev) => {
             if (!matchesFailedPackageSnapshot(prev, failed)) return prev;
             committed = true;
             clearTimeout(downloadTimeoutId);
@@ -2527,7 +2631,7 @@ class ServiceAppUpdate extends ServiceBase {
     attemptId?: string,
   ) {
     return this.appShellTargetMutex.runExclusive(async () => {
-      const live = await appUpdatePersistAtom.get();
+      const live = await updateStore.get();
       if (
         live.status !== EAppUpdateStatus.downloadPackage ||
         live.currentUpdateAttemptId !== attemptId ||
@@ -2538,7 +2642,7 @@ class ServiceAppUpdate extends ServiceBase {
             String(live.jsBundleVersion))
       )
         return false;
-      await appUpdatePersistAtom.set((prev) => ({
+      await updateStore.set((prev) => ({
         ...prev,
         downloadedEvent,
       }));
@@ -2557,7 +2661,7 @@ class ServiceAppUpdate extends ServiceBase {
     downloadUrl?: string;
   }) {
     return this.appShellTargetMutex.runExclusive(async () => {
-      const current = await appUpdatePersistAtom.get();
+      const current = await updateStore.get();
       return Machine.flow(
         'ReplaceDiff',
         {
@@ -2589,13 +2693,13 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async getDownloadEvent() {
-    const appInfo = await appUpdatePersistAtom.get();
+    const appInfo = await updateStore.get();
     return appInfo.downloadedEvent;
   }
 
   @backgroundMethod()
   public async getUpdateInfo() {
-    const appInfo = await appUpdatePersistAtom.get();
+    const appInfo = await updateStore.get();
     return appInfo;
   }
 
@@ -2617,7 +2721,7 @@ class ServiceAppUpdate extends ServiceBase {
     | { allowed: false; forceUpdateVersion?: string }
   > {
     if (!platformEnv.isDesktop) return { allowed: true };
-    const current = await appUpdatePersistAtom.get();
+    const current = await updateStore.get();
     if (
       !options?.latestVersion ||
       current.latestVersion !== options.latestVersion ||
@@ -2657,13 +2761,13 @@ class ServiceAppUpdate extends ServiceBase {
       },
       {
         Keep: async () => {
-          const info = await appUpdatePersistAtom.get();
+          const info = await updateStore.get();
           return matchesTarget(info)
             ? { allowed: true, updateInfo: info }
             : { allowed: false };
         },
         Withdraw: async () => {
-          await appUpdatePersistAtom.set((prev) =>
+          await updateStore.set((prev) =>
             matchesTarget(prev) ? clearDesktopAppShellTarget(prev) : prev,
           );
           return { allowed: false };
@@ -2696,7 +2800,7 @@ class ServiceAppUpdate extends ServiceBase {
         Update: async () => {
           if (!latest) return { allowed: false };
           let updateInfo: IAppUpdateInfo | undefined;
-          await appUpdatePersistAtom.set((prev) => {
+          await updateStore.set((prev) => {
             if (!matchesTarget(prev)) return prev;
             updateInfo = {
               ...prev,
@@ -2737,7 +2841,7 @@ class ServiceAppUpdate extends ServiceBase {
     jsBundleDiffSha256?: string;
     jsBundleDiffSignature?: string;
   }> {
-    const before = await appUpdatePersistAtom.get();
+    const before = await updateStore.get();
     const beforeUrl = before.downloadUrl;
     const beforeBundleUrl = before.jsBundle?.downloadUrl;
     const beforeBundleDiffUrl = before.jsBundle?.diffDownloadUrl;
@@ -2792,7 +2896,7 @@ class ServiceAppUpdate extends ServiceBase {
         },
       );
     }
-    const after = await appUpdatePersistAtom.get();
+    const after = await updateStore.get();
     const sameTarget =
       after.currentUpdateAttemptId === before.currentUpdateAttemptId &&
       after.latestVersion === before.latestVersion &&
@@ -2902,7 +3006,7 @@ class ServiceAppUpdate extends ServiceBase {
       bundleVersion: jsBundleVersion,
       signature: 'dev-simulated-signature',
     };
-    await appUpdatePersistAtom.set((prev) => ({
+    await updateStore.set((prev) => ({
       ...prev,
       updateAt: Date.now(),
       updateStrategy,
@@ -2931,7 +3035,7 @@ class ServiceAppUpdate extends ServiceBase {
       downloadedEvent:
         status === EAppUpdateStatus.ready ? downloadedEvent : undefined,
     }));
-    return appUpdatePersistAtom.get();
+    return updateStore.get();
   }
 
   private async beginVerification(
@@ -2940,7 +3044,7 @@ class ServiceAppUpdate extends ServiceBase {
     attemptId?: string,
   ) {
     return this.appShellTargetMutex.runExclusive(async () => {
-      const appInfo = await appUpdatePersistAtom.get();
+      const appInfo = await updateStore.get();
       const { status } = appInfo;
       const next = EAppUpdateStatus[step];
       // A cold resume has no proof of the preceding action succeeding.
@@ -2959,7 +3063,7 @@ class ServiceAppUpdate extends ServiceBase {
           true: async () => {
             if (step === 'downloadASC') clearTimeout(failedRecoveryTimerId);
             this.armStageWatchdog(step, attemptId);
-            await appUpdatePersistAtom.set((prev) => ({
+            await updateStore.set((prev) => ({
               ...prev,
               errorText: undefined,
               updateError: undefined,
@@ -3013,11 +3117,10 @@ class ServiceAppUpdate extends ServiceBase {
           if (installError.code === EUpdateErrorCode.cancelled) return false;
           return this.appShellTargetMutex.runExclusive(async () => {
             let committed = false;
-            await appUpdatePersistAtom.set((prev) => {
+            await updateStore.set((prev) => {
               if (
                 prev.status !== EAppUpdateStatus.verifyPackage ||
-                (attemptId !== undefined &&
-                  attemptId !== prev.currentUpdateAttemptId)
+                attemptId !== prev.currentUpdateAttemptId
               )
                 return prev;
               committed = true;
@@ -3042,7 +3145,7 @@ class ServiceAppUpdate extends ServiceBase {
   ) {
     const safeError = normalizeUpdateErrorDTO(error, 'install');
     if (safeError.code !== EUpdateErrorCode.installLocation) return;
-    await appUpdatePersistAtom.set((prev) =>
+    await updateStore.set((prev) =>
       (!expected || matchesExpectedUpdateSnapshot(prev, expected)) &&
       (prev.status === EAppUpdateStatus.verifyPackage ||
         prev.status === EAppUpdateStatus.ready)
@@ -3071,22 +3174,19 @@ class ServiceAppUpdate extends ServiceBase {
         false: () => snapshot,
         true: async () => {
           let quarantined = false;
-          await appUpdatePersistAtom.set((prev) => {
+          await updateStore.set((prev) => {
             if (!matchesFailedPackageSnapshot(prev, snapshot)) return prev;
             quarantined = true;
             return { ...prev, blockedDownloadUrl: snapshot.downloadUrl };
           });
           if (
             !quarantined ||
-            !matchesFailedPackageSnapshot(
-              await appUpdatePersistAtom.get(),
-              snapshot,
-            )
+            !matchesFailedPackageSnapshot(await updateStore.get(), snapshot)
           )
             return snapshot;
           try {
             await AppUpdate.clearPackage();
-            await appUpdatePersistAtom.set((prev) =>
+            await updateStore.set((prev) =>
               matchesFailedPackageSnapshot(prev, snapshot)
                 ? { ...prev, downloadedEvent: undefined }
                 : prev,
@@ -3106,12 +3206,14 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   public async readyToInstall(attemptId?: string, expected?: IAppUpdateInfo) {
     return this.appShellTargetMutex.runExclusive(async () => {
-      const appInfo = await appUpdatePersistAtom.get();
+      const appInfo = await updateStore.get();
       if (expected && !matchesExpectedUpdateSnapshot(appInfo, expected))
         return 'Superseded' as const;
       // A desktop re-prepare of an already ready package has no transfer.
       if (
-        attemptId !== undefined &&
+        !(
+          attemptId === undefined && appInfo.status === EAppUpdateStatus.ready
+        ) &&
         attemptId !== appInfo.currentUpdateAttemptId
       )
         return 'Superseded' as const;
@@ -3142,7 +3244,7 @@ class ServiceAppUpdate extends ServiceBase {
                 'readyToInstall: downloaded release identity does not match target',
               );
               let resetToNotify = false;
-              await appUpdatePersistAtom.set((prev) => {
+              await updateStore.set((prev) => {
                 if (!matchesExpectedUpdateSnapshot(prev, latest)) return prev;
                 resetToNotify = true;
                 return {
@@ -3220,7 +3322,7 @@ class ServiceAppUpdate extends ServiceBase {
                   {
                     Reject: () => undefined,
                     Publish: () =>
-                      appUpdatePersistAtom.set((prev) => {
+                      updateStore.set((prev) => {
                         if (
                           publication.written &&
                           !pendingTaskMatches(publication.written)
@@ -3336,7 +3438,7 @@ class ServiceAppUpdate extends ServiceBase {
                     },
                     {
                       false: async () => {
-                        await appUpdatePersistAtom.set((prev) =>
+                        await updateStore.set((prev) =>
                           matchesExpectedUpdateSnapshot(prev, latest)
                             ? {
                                 ...prev,
@@ -3387,7 +3489,7 @@ class ServiceAppUpdate extends ServiceBase {
     // `undefined`) for that field because the jotai persist layer drops
     // `undefined` keys during JSON serialization, which would leave the
     // previous timestamp on disk and silently re-suppress the dialog.
-    await appUpdatePersistAtom.set({
+    await updateStore.set({
       latestVersion: platformEnv.version,
       jsBundleVersion: platformEnv.bundleVersion,
       updateStrategy: EUpdateStrategy.manual,
@@ -3422,10 +3524,7 @@ class ServiceAppUpdate extends ServiceBase {
     await this.appShellTargetMutex.runExclusive(async () => {
       if (
         expected &&
-        !matchesExpectedUpdateSnapshot(
-          await appUpdatePersistAtom.get(),
-          expected,
-        )
+        !matchesExpectedUpdateSnapshot(await updateStore.get(), expected)
       )
         return;
       await this.resetUnlocked();
@@ -3434,7 +3533,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async resetToManualInstall(expected?: IAppUpdateInfo) {
-    await appUpdatePersistAtom.set((prev) =>
+    await updateStore.set((prev) =>
       expected && !matchesExpectedUpdateSnapshot(prev, expected)
         ? prev
         : {
@@ -3448,7 +3547,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async resetToInComplete(intent?: string, expected?: IAppUpdateInfo) {
-    await appUpdatePersistAtom.set((prev) =>
+    await updateStore.set((prev) =>
       (expected && !matchesExpectedUpdateSnapshot(prev, expected)) ||
       (intent !== undefined && updateIntent(prev) !== intent)
         ? prev
@@ -3463,7 +3562,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async updateLastDialogShownAt() {
-    await appUpdatePersistAtom.set((prev) => ({
+    await updateStore.set((prev) => ({
       ...prev,
       lastUpdateDialogShownAt: Date.now(),
     }));
@@ -3478,7 +3577,7 @@ class ServiceAppUpdate extends ServiceBase {
     // number that round-trips through persist, and showUpdateDialogUI's
     // truthy gate (`if (lastUpdateDialogShownAt && now - ... < INTERVAL)`)
     // still treats it as "never shown".
-    await appUpdatePersistAtom.set((prev) => ({
+    await updateStore.set((prev) => ({
       ...prev,
       lastUpdateDialogShownAt: 0,
     }));
@@ -3568,7 +3667,7 @@ class ServiceAppUpdate extends ServiceBase {
     bundleVersion: string,
     next: IResponseAppUpdateInfo['jsBundle'],
   ) {
-    const info = await appUpdatePersistAtom.get();
+    const info = await updateStore.get();
     const reason = info.ignoredTargets?.[key]?.reason;
     const exhausted =
       reason === 'DOWNLOAD_RETRY_EXHAUSTED' || info.downloadRetryExhausted;
@@ -3597,7 +3696,7 @@ class ServiceAppUpdate extends ServiceBase {
             return false;
           }
           let current = false;
-          await appUpdatePersistAtom.set((prev) => {
+          await updateStore.set((prev) => {
             if (
               !matchesExpectedUpdateSnapshot(prev, info) ||
               prev.ignoredTargets?.[key]?.reason !== reason ||
@@ -3663,14 +3762,14 @@ class ServiceAppUpdate extends ServiceBase {
         defaultLogger.app.appUpdate.log(
           'fetchAppUpdateInfo: skipped — ignoreServerBundleUpdate is enabled',
         );
-        return await appUpdatePersistAtom.get();
+        return await updateStore.get();
       }
     } catch {
       // ignore — proceed with normal flow
     }
 
     const wait = async () => {
-      const latest = await appUpdatePersistAtom.get();
+      const latest = await updateStore.get();
       defaultLogger.app.appUpdate.appUpdateFetchResult({
         traceId,
         requestSeq,
@@ -3702,7 +3801,7 @@ class ServiceAppUpdate extends ServiceBase {
         (await this.isNeedSyncAppUpdateInfo(forceUpdate || isManualCheck));
       const skip = async () => {
         defaultLogger.app.appUpdate.isNeedSyncAppUpdateInfo(false);
-        const latest = await appUpdatePersistAtom.get();
+        const latest = await updateStore.get();
         defaultLogger.app.appUpdate.appUpdateFetchResult({
           traceId,
           requestSeq,
@@ -3728,7 +3827,7 @@ class ServiceAppUpdate extends ServiceBase {
         );
         const missing = async () => {
           if (pendingTask?.status === EPendingInstallTaskStatus.pending) {
-            const latest = await appUpdatePersistAtom.get();
+            const latest = await updateStore.get();
             defaultLogger.app.appUpdate.appUpdateFetchResult({
               traceId,
               requestSeq,
@@ -3755,7 +3854,7 @@ class ServiceAppUpdate extends ServiceBase {
             'warn',
           );
 
-          const latest = await appUpdatePersistAtom.get();
+          const latest = await updateStore.get();
           defaultLogger.app.appUpdate.appUpdateFetchResult({
             traceId,
             requestSeq,
@@ -3821,7 +3920,7 @@ class ServiceAppUpdate extends ServiceBase {
               return PolicyEvent[Machine.rules.QueueResult({ stored })];
             },
           });
-          return appUpdatePersistAtom.get();
+          return updateStore.get();
         };
         const review = async () => {
           let isPendingTaskSameTarget = false;
@@ -3836,7 +3935,7 @@ class ServiceAppUpdate extends ServiceBase {
               pendingTask.type === EPendingInstallTaskType.appInstall
                 ? { sha256: releaseInfo.sha256, sha512: releaseInfo.sha512 }
                 : releaseInfo.jsBundle,
-              (await appUpdatePersistAtom.get()).downloadedEvent,
+              (await updateStore.get()).downloadedEvent,
             );
           }
           const ownsRelease = (prev: IAppUpdateInfo) =>
@@ -4197,7 +4296,7 @@ class ServiceAppUpdate extends ServiceBase {
               };
               for (;;) {
                 supersededQuitTarget = undefined;
-                await appUpdatePersistAtom.set(publishReleaseInfo);
+                await updateStore.set(publishReleaseInfo);
                 if (!supersededQuitTarget) break;
                 if (!pendingTaskMatches(pendingTask)) return;
                 await AppUpdate.prepareQuitInstall?.(
@@ -4245,7 +4344,7 @@ class ServiceAppUpdate extends ServiceBase {
                         // by now — skip to avoid duplicate concurrent downloads.
                         setTimeout(() => {
                           void (async () => {
-                            const current = await appUpdatePersistAtom.get();
+                            const current = await updateStore.get();
                             if (
                               !matchesExpectedUpdateSnapshot(current, expected)
                             )
@@ -4278,7 +4377,7 @@ class ServiceAppUpdate extends ServiceBase {
                 },
               },
             );
-            return appUpdatePersistAtom.get();
+            return updateStore.get();
           };
           return Machine.flow(
             'RetainTask',
@@ -4299,7 +4398,7 @@ class ServiceAppUpdate extends ServiceBase {
             {
               Review: publish,
               Retain: async () => {
-                await appUpdatePersistAtom.set((prev) =>
+                await updateStore.set((prev) =>
                   ownsRelease(prev) &&
                   releaseInfo.updateStrategy !== undefined &&
                   prev.updateStrategy !== releaseInfo.updateStrategy
@@ -4320,7 +4419,7 @@ class ServiceAppUpdate extends ServiceBase {
                     onRetire: async () => {
                       await this.appShellTargetMutex.runExclusive(async () => {
                         if (!pendingTask) return wait();
-                        const snapshot = await appUpdatePersistAtom.get();
+                        const snapshot = await updateStore.get();
                         if (!ownsRelease(snapshot)) return wait();
                         if (
                           pendingTask.type ===
@@ -4334,7 +4433,7 @@ class ServiceAppUpdate extends ServiceBase {
                             downloadUrl: snapshot.downloadedEvent.downloadUrl,
                           });
                         }
-                        await appUpdatePersistAtom.set((prev) => {
+                        await updateStore.set((prev) => {
                           if (
                             updateIntent(prev) !== updateIntent(snapshot) ||
                             prev.latestVersion !==
@@ -4390,7 +4489,7 @@ class ServiceAppUpdate extends ServiceBase {
             'ReleaseOwner',
             { current: generation === this.releaseGeneration },
             {
-              Discard: () => appUpdatePersistAtom.get(),
+              Discard: () => updateStore.get(),
               Commit: () => commit(releaseInfo),
             },
           ),
@@ -4682,8 +4781,7 @@ class ServiceAppUpdate extends ServiceBase {
     }
 
     const now = Date.now();
-    const previous =
-      (await appUpdatePersistAtom.get()).lastPruneStaleArtifactsAt ?? 0;
+    const previous = (await updateStore.get()).lastPruneStaleArtifactsAt ?? 0;
     await Machine.flow(
       'SweepDue',
       {
@@ -4693,7 +4791,7 @@ class ServiceAppUpdate extends ServiceBase {
       {
         false: () => undefined,
         true: async () => {
-          await appUpdatePersistAtom.set((prev) => ({
+          await updateStore.set((prev) => ({
             ...prev,
             lastPruneStaleArtifactsAt: now,
           }));
@@ -4702,7 +4800,7 @@ class ServiceAppUpdate extends ServiceBase {
               const phase = await getPendingInstallTask()
                 .then((task) => task?.status ?? ('absent' as const))
                 .catch(() => 'unknown' as const);
-              const { status } = await appUpdatePersistAtom.get();
+              const { status } = await updateStore.get();
               await Machine.flow(
                 'Sweep',
                 {

@@ -13,6 +13,7 @@ import {
   EPendingInstallTaskType,
   EUpdateFileType,
   EUpdateStrategy,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { EDesktopUpdateArch } from '@onekeyhq/shared/src/appUpdate/type';
@@ -89,13 +90,25 @@ const appStorageMock = {
     // backing Map; every other key keeps the legacy single-slot behavior used
     // by the pending-install-task tests.
     getObject: jest.fn((key: string) => {
-      if ([DOWNLOAD_ATTEMPT_BUDGET_KEY, FAILED_OTA_BUNDLE_KEY].includes(key)) {
+      if (
+        [
+          DOWNLOAD_ATTEMPT_BUDGET_KEY,
+          FAILED_OTA_BUNDLE_KEY,
+          'onekey_update_launch',
+        ].includes(key)
+      ) {
         return syncStorageBackingMap.get(key);
       }
       return pendingInstallTaskValue;
     }),
     setObject: jest.fn((key: string, value: any) => {
-      if ([DOWNLOAD_ATTEMPT_BUDGET_KEY, FAILED_OTA_BUNDLE_KEY].includes(key)) {
+      if (
+        [
+          DOWNLOAD_ATTEMPT_BUDGET_KEY,
+          FAILED_OTA_BUNDLE_KEY,
+          'onekey_update_launch',
+        ].includes(key)
+      ) {
         syncStorageBackingMap.set(key, value);
         return value;
       }
@@ -103,7 +116,13 @@ const appStorageMock = {
       return pendingInstallTaskValue;
     }),
     delete: jest.fn((key: string) => {
-      if ([DOWNLOAD_ATTEMPT_BUDGET_KEY, FAILED_OTA_BUNDLE_KEY].includes(key)) {
+      if (
+        [
+          DOWNLOAD_ATTEMPT_BUDGET_KEY,
+          FAILED_OTA_BUNDLE_KEY,
+          'onekey_update_launch',
+        ].includes(key)
+      ) {
         syncStorageBackingMap.delete(key);
         return;
       }
@@ -211,6 +230,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
     app: {
       appUpdate: {
         pendingTaskLockState: jest.fn(),
+        pendingTaskValidation: jest.fn(),
         isNeedSyncAppUpdateInfo: jest.fn(),
         fetchConfig: jest.fn(),
         endInstallPackage: jest.fn(),
@@ -334,6 +354,148 @@ describe('ServiceAppUpdate state transitions', () => {
   afterEach(() => {
     jest.useRealTimers();
   });
+
+  test('completion storage only acknowledges the installed release that is still current', async () => {
+    resetAtom({ latestVersion: '1.0.0', status: EAppUpdateStatus.ready });
+    const intent = updateIntent(await service.getUpdateInfo());
+    const {
+      syncStorage,
+    } = require('@onekeyhq/shared/src/storage/instance/syncStorageInstance');
+    const store = jest
+      .spyOn(syncStorage, 'setObject')
+      .mockImplementation(() => undefined);
+    try {
+      await service.recordCompletion('stale');
+      expect(store).not.toHaveBeenCalled();
+      await service.recordCompletion(intent);
+      expect(store).toHaveBeenCalledWith(
+        'onekey_whats_new_shown',
+        expect.objectContaining({ appVersion: '1.0.0' }),
+      );
+    } finally {
+      store.mockRestore();
+    }
+  });
+
+  test('a failed desktop build probe does not block foreground reconciliation', async () => {
+    const { isDesktop } = platformEnv;
+    const old = globalThis.desktopApiProxy;
+    const read = jest.fn().mockRejectedValue(new Error('offline'));
+    Object.assign(platformEnv, { isDesktop: true });
+    Object.assign(globalThis, {
+      desktopApiProxy: { appUpdate: { getPreviousUpdateBuildNumber: read } },
+    });
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '2',
+      status: EAppUpdateStatus.notify,
+    });
+    const snapshot = await service.getUpdateInfo();
+    const reconcile = jest
+      .spyOn(service, 'reconcileAppShellPackage')
+      .mockResolvedValue(snapshot);
+    const process = jest
+      .spyOn(service, 'processPendingInstallTask')
+      .mockResolvedValue(false);
+    try {
+      await expect(service.reconcileForeground()).resolves.toEqual(snapshot);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(reconcile).toHaveBeenCalledTimes(1);
+      expect(process).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.assign(platformEnv, { isDesktop });
+      Object.assign(globalThis, { desktopApiProxy: old });
+    }
+  });
+
+  test('startup is admitted once per BG launch and persists an independent receipt', async () => {
+    const process = jest
+      .spyOn(service, 'processPendingInstallTask')
+      .mockResolvedValueOnce(true);
+    const command = { type: 'Startup' } as const;
+    await Promise.all([service.dispatch(command), service.dispatch(command)]);
+    await expect(service.dispatch(command)).resolves.toEqual({
+      restarting: true,
+    });
+    expect(process).toHaveBeenCalledTimes(1);
+    expect(syncStorageBackingMap.get('onekey_update_launch')).toMatchObject({
+      status: 'completed',
+      data: { restarting: true },
+      checkpoint: { state: 'Confirm', pending: false },
+    });
+    expect(pendingInstallTaskValue).toBeUndefined();
+  });
+
+  test('a new BG ignores a damaged receipt and a previous process handoff awaiting commit', async () => {
+    const command = { type: 'Startup' } as const;
+    syncStorageBackingMap.set('onekey_update_launch', {});
+    jest
+      .spyOn(service, 'processPendingInstallTask')
+      .mockResolvedValueOnce(true);
+    await service.dispatch(command);
+    const prior = syncStorageBackingMap.get('onekey_update_launch');
+    syncStorageBackingMap.set('onekey_update_launch', {
+      ...prior,
+      status: 'active',
+      checkpoint: {
+        ...prior.checkpoint,
+        step: 1,
+        state: 'Launching',
+        event: 'HandedOff',
+        pending: false,
+      },
+    });
+    const next = createService();
+    const inspect = jest
+      .spyOn(next, 'processPendingInstallTask')
+      .mockResolvedValue(false);
+    await expect(next.dispatch(command)).resolves.toEqual({
+      restarting: false,
+    });
+    expect(inspect).toHaveBeenCalledTimes(1);
+  });
+
+  test('an OTA retires the previous launch receipt and rechecks the task', async () => {
+    syncStorageBackingMap.set('onekey_update_launch', {
+      policy: 'old',
+      status: 'active',
+    });
+    await expect(service.dispatch({ type: 'Startup' })).resolves.toEqual({
+      restarting: false,
+    });
+    expect(syncStorageBackingMap.get('onekey_update_launch').status).toBe(
+      'completed',
+    );
+  });
+
+  test.each([false, true])(
+    'a fresh BG inspects an interrupted launch and joins duplicates (%s)',
+    async (restarting) => {
+      const command = { type: 'Startup' } as const;
+      jest
+        .spyOn(service, 'processPendingInstallTask')
+        .mockRejectedValueOnce(new Error('interrupted'));
+      await expect(service.dispatch(command)).rejects.toThrow('interrupted');
+      expect(
+        syncStorageBackingMap.get('onekey_update_launch').checkpoint.pending,
+      ).toBe(true);
+      const restarted = createService();
+      const inspect = jest
+        .spyOn(restarted, 'processPendingInstallTask')
+        .mockResolvedValue(restarting);
+      await Promise.all([
+        restarted.dispatch(command),
+        restarted.dispatch(command),
+      ]);
+      await expect(restarted.dispatch(command)).resolves.toEqual({
+        restarting,
+      });
+      expect(inspect).toHaveBeenCalledTimes(1);
+      expect(
+        syncStorageBackingMap.get('onekey_update_launch').checkpoint.pending,
+      ).toBe(false);
+    },
+  );
 
   test('an update queued during bundle cleanup prevents the subsequent APK wipe', async () => {
     const {

@@ -356,3 +356,18 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
     expect(op).not.toHaveBeenCalled();
   });
 });
+
+jest.mock('../../background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceAppUpdate: {
+      runUpdateStep: jest
+        .requireActual<
+          typeof import('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions')
+        >(
+          '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions',
+        )
+        .createCommandHost(),
+    },
+  },
+}));

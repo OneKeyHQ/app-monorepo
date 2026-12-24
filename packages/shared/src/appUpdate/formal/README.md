@@ -1,9 +1,30 @@
 # App update policy
 
-[UpdatePolicy.tla](UpdatePolicy.tla) owns the business decisions. Edit the
-rules there and regenerate the JSON and TypeScript together. The separate
-[UpdateModule](UpdateModule.tla) model checks concurrent workers and durable
-state. It is not a second source of business decisions.
+[StartupPolicy.tla](StartupPolicy.tla) owns synchronous local presentation.
+The main runtime reads hydrated facts and uses only StartupPolicySync for
+entry selection. A pending, failed or absent BG call cannot block the native
+entry. Launch events run after mount. Desktop retains the opt-in splash
+experiment and its independent timeout.
+
+[UpdatePolicy.tla](UpdatePolicy.tla) owns the update workflow. The BG service
+owns the launch receipt, task reconciliation and persisted business state.
+Its launch owner joins concurrent startup requests. When a process restarts,
+only an interrupted first action can be resumed. Old completed results and
+incompatible receipts trigger a new inspection of the real task. Never delete
+the native task to repair a receipt.
+
+Transient foreground commands send a session ID, policy fingerprint and
+typed event over the bridge. BG advances the Machine. UI executes the
+requested handler and returns an outcome with the same step and method.
+Payloads, exceptions and closures stay on their originating side. These
+sessions are in memory. Reconcile interrupted work from stored evidence.
+Web and Desktop keep window.open in the click stack in their shared runtime.
+A single BG writer serializes atom updates. The synchronous install slot uses
+compare-and-set against the entire task. This does not make writes to separate
+storage keys atomic or provide a cross-process lock.
+
+Edit the policy sources and regenerate artifacts together. The separate
+[UpdateModule](UpdateModule.tla) checks concurrent workers and durable state.
 
 ## Dispatch boundary
 
@@ -79,7 +100,7 @@ conflicting classifications and invalid entry points fail verification.
 
 ## Generate and review
 
-Run from the App root with Node, Java 17, Git and the normal immutable Yarn
+Run from the App root with Node, Java 17, Kotlin, Swift, Git and the normal immutable Yarn
 install. The first command downloads and checks the pinned TLC jar, runs the
 existing concurrency checks, verifies the committed policy artifacts and
 writes the offline review. CI uploads the same file as `UpdatePolicy-review`.
@@ -91,11 +112,11 @@ bash "$formal/policy.sh" generate
 bash "$formal/policy.sh" verify
 ```
 
-The report is `node_modules/.cache/update-policy/UpdatePolicy.html`.
+The reports are `StartupPolicy.html` and `UpdatePolicy.html` in `node_modules/.cache/update-policy/`.
 Set `UPDATE_POLICY_REPORT` to change that directory. For a comparison set
 `UPDATE_POLICY_BASELINE` to an older file also named UpdatePolicy.tla.
 Use `policy.sh inspect` to preview changes before generation. Only verify
-compares artifacts, runs the runtime model and replays compiled TypeScript.
+compares artifacts, runs the runtime model and replays the same transition traces in TypeScript, Swift and Kotlin. Finite rules, the owner and the RPC bridge run in TypeScript only.
 The shell wrapper builds the CLI from a pinned public app-modules commit
 until a released dev dependency supports target selection. For offline work,
 set `TLA_DECISIONS_CLI` to a prebuilt lib/cli.js and `TLA2TOOLS_JAR` to
@@ -119,12 +140,12 @@ Labels at the end of the TLA+ file are display-only comments.
 [policy.ts](../policy.ts) translates persisted wire values and evidence into
 pure generated decisions. The background service owns the persisted update
 snapshot and pending install task. Foreground and background can inhabit
-different JS heaps. Neither caches a second mutable machine. Keep the existing
+different JS heaps. UI retains callbacks while BG owns command sessions. Keep the existing
 mutex, budgets, cancellation and native admission checks around each effect.
 
 [useDownloadPackage](../../../../kit/src/components/AppUpdate/useDownloadPackage.tsx)
-sends a single `Transfer` command to a new generated Machine inside the foreground
-download mutex. It runs through publication, pause, recovery or failure. The
+holds the foreground download mutex and sends a single `Transfer` command
+to a new BG Machine through the generated command bridge. It runs through publication, pause, recovery or failure. The
 background status and receipt remain the checkpoint for the next launch.
 The generated command binding requires all reachable transfer handlers
 and captures them before any I/O. Publishing Ready ends this transaction.
@@ -207,7 +228,7 @@ Only the App TypeScript target uses these rules.
 
 ## Host-only work and limits
 
-- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/9419e569f4b655632766096b7847036ce7f7e5bc/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
+- The [SDK fallback model](https://github.com/OneKeyHQ/app-modules/blob/341a9870b2d43e519ba44c937fa3f32735f3af53/native-modules/react-native-bundle-update/formal/BundleFallback.tla)
   checks decisions inside an opaque SDK call. Transport failures can use a
   session marker. Reconstruction fallback requires a durable descriptor.
   JS cannot observe every intermediate step or issue a second fallback.

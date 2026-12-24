@@ -16,14 +16,12 @@ import {
   isFirstLaunchAfterUpdated,
   isNeedUpdate,
   isWhatsNewShown,
-  markWhatsNewShown,
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
   Machine,
   Event as PolicyEvent,
   State as PolicyState,
-  runFromSnapshot,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   type IRecoveryStep,
@@ -53,6 +51,7 @@ import {
   tryShowFeaturedDialog,
 } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
+import { runFromSnapshot } from './commandClient';
 import { buildSoftwareUpdateParams } from './updateAnalytics';
 // OK-55397: showSilentUpdateDialogUI no longer used — silent updates are
 // applied via a pending install task on restart instead of a "ready" dialog.
@@ -579,60 +578,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     // following cold launch instead of the one right after the install.
     void (async () => {
       const service = backgroundApiProxy.serviceAppUpdate;
-      const snapshot = await service.reconcileAppShellPackage();
-      if (cancelled) return;
-      const info = await Machine.flow(
-        'ResumeDesktop',
-        {
-          desktop: !!platformEnv.isDesktop,
-          mac: !!platformEnv.isDesktopMac,
-          ready: snapshot.status === EAppUpdateStatus.ready,
-          shell: getUpdateFileType(snapshot) === EUpdateFileType.appShell,
-          forced: snapshot.updateStrategy === EUpdateStrategy.force,
-          store: !!snapshot.storeUrl,
-          installed: !!isFirstLaunchAfterUpdated(snapshot),
-        },
-        {
-          false: () => snapshot,
-          true: async () => {
-            try {
-              const result = await service.readyToInstall(undefined, snapshot);
-              return Machine.flow(
-                'Prepared',
-                { result },
-                {
-                  Publish: () => service.getUpdateInfo(),
-                  Stop: () => undefined,
-                },
-              );
-            } catch (readyError: unknown) {
-              const classified = getUpdateError(readyError, 'install');
-              defaultLogger.app.appUpdate.endInstallPackage(
-                false,
-                createUpdateError(classified),
-              );
-              return Machine.flow(
-                'ReadyError',
-                { code: classified.code },
-                {
-                  Reconcile: () =>
-                    service.reconcileAppShellPackage({
-                      forceMissing: true,
-                      allowJsBundle: false,
-                      expected: snapshot,
-                    }),
-                  Invalidate: async () =>
-                    (await service.invalidateCorruptedReadyPackage?.(
-                      classified,
-                      snapshot,
-                    )) ?? service.getUpdateInfo(),
-                  Ignore: () => undefined,
-                },
-              );
-            }
-          },
-        },
-      );
+      const info = await service.reconcileForeground();
       if (cancelled || !info) return;
 
       const complete = async () => {
@@ -679,7 +625,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               status: 'success',
             });
             present();
-            await markWhatsNewShown(Boolean(live.jsBundleVersion));
+            await service.recordCompletion(intent);
             if (cancelled) return;
             awaitingUpdateCheck = true;
             setTimeout(async () => {
@@ -708,7 +654,8 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                     forced: info.updateStrategy === EUpdateStrategy.force,
                     store: !!info.storeUrl,
                   }),
-                  alreadySeen: isWhatsNewShown(),
+                  alreadySeen:
+                    await service.wasCompletionShown(isWhatsNewShown()),
                 })
               ],
             onCommitCompletion: async () => {
@@ -919,9 +866,18 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           Foreground: foreground,
         },
       );
-    })().finally(() => {
-      if (!awaitingUpdateCheck) releaseStartup();
-    });
+    })()
+      .catch((error: unknown) => {
+        defaultLogger.app.appUpdate.log(getUpdateError(error, 'install').code);
+        if (cancelled) return;
+        didRunFirstLaunchDispatch = false;
+        // Keep release checks and prompts available. A missing receipt
+        // must never authorize another installation.
+        scheduleFetchUpdateInfo(true);
+      })
+      .finally(() => {
+        if (!awaitingUpdateCheck) releaseStartup();
+      });
 
     // Cold-start idle sweep of stale download artifacts (old-appVersion OTA
     // bundles + Android APK cache when no update is pending). Deferred to

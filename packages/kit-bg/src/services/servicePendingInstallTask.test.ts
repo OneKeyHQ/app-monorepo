@@ -42,7 +42,7 @@ const appStorageMock = {
   syncStorage: {
     getObject: jest.fn(() => pendingTaskValue),
     setObject: jest.fn((_key: string, task: any) => {
-      pendingTaskValue = task;
+      pendingTaskValue = JSON.parse(JSON.stringify(task));
       return pendingTaskValue;
     }),
     delete: jest.fn(() => {
@@ -1473,8 +1473,8 @@ describe('servicePendingInstallTask', () => {
     expect(pendingTaskValue).toMatchObject({
       status: 'pending',
       retryCount: 0,
-      runningStartedAt: undefined,
     });
+    expect(pendingTaskValue.runningStartedAt).toBeUndefined();
     expect(appEventBus.emit).toHaveBeenCalledWith(
       EAppEventBusNames.PendingInstallTaskProcessFinished,
       undefined,
@@ -2071,19 +2071,25 @@ describe('servicePendingInstallTask', () => {
     expect(autoUpdate.AppUpdate.installPackage).not.toHaveBeenCalled();
   });
 
-  test('aligned app install clears without waiting for its grace period', async () => {
-    const service = createService();
-    const platformEnvMock = require('@onekeyhq/shared/src/platformEnv').default;
-    platformEnvMock.version = '2.0.0';
-    pendingTaskValue = makeAppShellInstallTask({
-      status: 'applied_waiting_verify',
-      runningStartedAt: Date.now(),
-    });
+  test.each(['applied_waiting_verify', 'running'] as const)(
+    'aligned app install preserves completion evidence (%s)',
+    async (status) => {
+      const refresh = jest.fn(async () => undefined);
+      const service = createService(refresh);
+      const platformEnvMock =
+        require('@onekeyhq/shared/src/platformEnv').default;
+      platformEnvMock.version = '2.0.0';
+      pendingTaskValue = makeAppShellInstallTask({
+        status,
+        runningStartedAt: Date.now(),
+      });
 
-    await service.processPendingInstallTask();
+      await service.processPendingInstallTask();
 
-    expect(pendingTaskValue).toBeUndefined();
-  });
+      expect(pendingTaskValue).toBeUndefined();
+      expect(refresh).not.toHaveBeenCalled();
+    },
+  );
 
   test('unconfirmed old app install cannot overwrite a replacement task', async () => {
     const service = createService();

@@ -25,7 +25,6 @@ import {
   Machine,
   Event as Outcome,
   State as PolicyState,
-  runFromSnapshot,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   type IRecoveryStep,
@@ -61,6 +60,7 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../hooks/useAppNavigation';
 
+import { runFromSnapshot } from './commandClient';
 import { failureOutcome, runTransferMachine } from './transferMachine';
 import {
   asOptionalString,

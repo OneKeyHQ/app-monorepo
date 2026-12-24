@@ -71,7 +71,13 @@ jest.mock('../../background/instance/backgroundApiProxy', () => {
   (globalThis as any).__mockUpdateLastDialogShownAt = updateLastDialogShownAt;
   return {
     __esModule: true,
-    default: { serviceAppUpdate: { updateLastDialogShownAt } },
+    default: {
+      serviceAppUpdate: {
+        updateLastDialogShownAt,
+        runUpdateStep:
+          require('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions').createCommandHost(),
+      },
+    },
   };
 });
 

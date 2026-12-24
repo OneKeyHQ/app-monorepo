@@ -13,7 +13,6 @@ import {
   Machine,
   Event as PolicyEvent,
   State as PolicyState,
-  runFromSnapshot,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -22,6 +21,8 @@ import { openStoreUrl } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
+
+import { runFromSnapshot, runStoreCommand } from './commandClient';
 
 import type { IntlShape } from 'react-intl';
 
@@ -141,7 +142,7 @@ export const showSilentUpdateDialogUI = throttle(
 );
 
 export const openUpdateStore = async (url: string, forced = false) =>
-  runFromSnapshot(
+  runStoreCommand(
     forced ? PolicyState.ForcedStore : PolicyState.Store,
     PolicyEvent.Accept,
     {

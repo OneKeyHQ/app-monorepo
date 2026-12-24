@@ -22,6 +22,17 @@
 
 jest.mock('../../background/instance/backgroundApiProxy', () => {
   const svc = {
+    wasCompletionShown: async (legacy: boolean) => legacy,
+    recordCompletion: async () =>
+      require('@onekeyhq/shared/src/appUpdate').markWhatsNewShown(
+        !!(await svc.getUpdateInfo())?.jsBundleVersion,
+      ),
+    runUpdateStep:
+      require('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions').createCommandHost(),
+    reconcileForeground: (): Promise<any> =>
+      require('@onekeyhq/kit-bg/src/services/appUpdateForeground').reconcileForeground(
+        svc,
+      ),
     getUpdateInfo: jest.fn(),
     isAppLocked: jest.fn(async () => false),
     reconcileAppShellPackage: jest.fn(),
@@ -649,7 +660,7 @@ describe('runDownloadWithRetry', () => {
   const flush = async () => {
     for (let i = 0; i < 8; i += 1) {
       await Promise.resolve();
-      jest.runOnlyPendingTimers();
+      await jest.runOnlyPendingTimersAsync();
     }
   };
 
@@ -1465,10 +1476,15 @@ describe('useDownloadPackage', () => {
       // Hold the native call open so the second invocation can pile up
       // behind the first while it's still in-flight.
       let releaseDownload: (v: any) => void = () => {};
+      let entered!: () => void;
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
       appUpd.downloadPackage.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             releaseDownload = resolve;
+            entered();
           }),
       );
 
@@ -1483,14 +1499,7 @@ describe('useDownloadPackage', () => {
         const p2 = result.current.downloadPackage().then(() => {
           secondSettled = true;
         });
-        // Drain enough microtasks for downloadPackage's several awaits
-        // (getFileTypeFromUpdateInfo / getUpdateInfo / getDownloadEvent /
-        // getRequestHeaders) to pass and the native call to be entered.
-        // The number is generous; the assertion below is what matters.
-        for (let i = 0; i < 20; i += 1) {
-          // eslint-disable-next-line no-await-in-loop
-          await Promise.resolve();
-        }
+        await started;
         // Native should have been entered exactly once because the mutex
         // returned the in-flight Promise to caller 2.
         expect(appUpd.downloadPackage).toHaveBeenCalledTimes(1);

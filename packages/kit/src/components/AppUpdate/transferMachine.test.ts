@@ -132,3 +132,18 @@ test('a full-only verification cannot trigger incremental recovery', async () =>
   a.onVerifyFullSignature = jest.fn().mockResolvedValue(Outcome.DiffMissing);
   await expect(runTransferMachine(a)).rejects.toThrow('InvalidInput');
 });
+
+jest.mock('../../background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceAppUpdate: {
+      runUpdateStep: jest
+        .requireActual<
+          typeof import('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions')
+        >(
+          '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions',
+        )
+        .createCommandHost(),
+    },
+  },
+}));

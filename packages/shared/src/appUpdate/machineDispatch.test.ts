@@ -171,9 +171,13 @@ test('update entry points dispatch through Machine', () => {
     'shared/src/appUpdate/policy.ts',
     'shared/src/modules3rdParty/auto-update/index.native.ts',
     'shared/src/modules3rdParty/auto-update/index.desktop.ts',
-    ...['ServiceAppUpdate', 'ServiceSetting', 'servicePendingInstallTask'].map(
-      (name) => `kit-bg/src/services/${name}.ts`,
-    ),
+    ...[
+      'ServiceAppUpdate',
+      'ServiceSetting',
+      'servicePendingInstallTask',
+      'appUpdateStorage',
+      'appUpdateForeground',
+    ].map((name) => `kit-bg/src/services/${name}.ts`),
     ...[
       'AppUpdateForeground.tsx',
       'useDownloadPackage.tsx',

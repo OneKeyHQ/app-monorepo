@@ -6,6 +6,7 @@
     "Confirm",
     "Forced",
     "ForcedStore",
+    "Launch",
     "Offer",
     "OptIn",
     "Pending",
@@ -40,6 +41,8 @@
     "FullOnly",
     "Gate",
     "Incomplete",
+    "Launch",
+    "Launching",
     "Lost",
     "ManualGate",
     "Missing",
@@ -224,6 +227,7 @@
     "InspectBuiltin",
     "InspectDownload",
     "InspectFull",
+    "InspectLaunch",
     "InspectQueue",
     "InspectRequest",
     "InspectRollback",
@@ -257,6 +261,7 @@
     "ReadRollback",
     "ReadStartup",
     "ReadTransfer",
+    "ReconcileLaunch",
     "ReconcileMissing",
     "RecordFailure",
     "RejectMismatch",
@@ -307,6 +312,7 @@
     "InspectBuiltin": "None",
     "InspectDownload": "None",
     "InspectFull": "None",
+    "InspectLaunch": "None",
     "InspectQueue": "None",
     "InspectRequest": "None",
     "InspectRollback": "None",
@@ -340,6 +346,7 @@
     "ReadRollback": "ReadRollback",
     "ReadStartup": "ReadStartup",
     "ReadTransfer": "ReadTransfer",
+    "ReconcileLaunch": "InspectLaunch",
     "ReconcileMissing": "ReconcileMissing",
     "RecordFailure": "RecordFailure",
     "RejectMismatch": "RejectMismatch",
@@ -524,6 +531,10 @@
       "Rejected",
       "Superseded",
       "Transient"
+    ],
+    "InspectLaunch": [
+      "Deferred",
+      "HandedOff"
     ],
     "InspectQueue": [
       "Rejected",
@@ -716,6 +727,10 @@
       "RetrySignature",
       "Superseded",
       "Transient"
+    ],
+    "ReconcileLaunch": [
+      "Deferred",
+      "HandedOff"
     ],
     "ReconcileMissing": [
       "ActionFailed",
@@ -1208,6 +1223,10 @@
     },
     "AfterTask": {
       "axes": {
+        "acknowledged": [
+          false,
+          true
+        ],
         "cancelled": [
           false,
           true
@@ -1225,6 +1244,14 @@
         false,
         false,
         true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
         false,
         false,
         false,
@@ -3296,6 +3323,44 @@
         false
       ]
     },
+    "CorruptCleanup": {
+      "axes": {
+        "android": [
+          false,
+          true
+        ],
+        "bundle": [
+          false,
+          true
+        ],
+        "desktop": [
+          false,
+          true
+        ],
+        "integrity": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Skip",
+        "Skip",
+        "Package",
+        "Quarantine",
+        "Bundle",
+        "Bundle",
+        "Bundle",
+        "Bundle",
+        "Package",
+        "Package",
+        "Package",
+        "Quarantine",
+        "Bundle",
+        "Bundle",
+        "Bundle",
+        "Bundle"
+      ]
+    },
     "CorruptRetry": {
       "axes": {
         "auto": [
@@ -3426,6 +3491,24 @@
         "Skip",
         "Skip",
         "Skip"
+      ]
+    },
+    "DesktopHost": {
+      "axes": {
+        "desktop": [
+          false,
+          true
+        ],
+        "store": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        false,
+        false,
+        true,
+        false
       ]
     },
     "DesktopNotice": {
@@ -6006,16 +6089,28 @@
         true
       ]
     },
-    "LaunchEvents": {
+    "LaunchHost": {
       "axes": {
-        "ready": [
+        "host": [
           false,
           true
         ]
       },
       "results": [
-        "Launch",
-        "Wait"
+        "Skip",
+        "Start"
+      ]
+    },
+    "LaunchResult": {
+      "axes": {
+        "restarting": [
+          false,
+          true
+        ]
+      },
+      "results": [
+        "Deferred",
+        "HandedOff"
       ]
     },
     "LaunchRoute": {
@@ -14354,6 +14449,22 @@
       "Withdrawn": {
         "nextState": "Stopped",
         "effect": "Retire"
+      }
+    },
+    "Launch": {
+      "Startup": {
+        "nextState": "Launching",
+        "effect": "ReconcileLaunch"
+      }
+    },
+    "Launching": {
+      "Deferred": {
+        "nextState": "Stopped",
+        "effect": "None"
+      },
+      "HandedOff": {
+        "nextState": "Confirm",
+        "effect": "None"
       }
     },
     "Lost": {

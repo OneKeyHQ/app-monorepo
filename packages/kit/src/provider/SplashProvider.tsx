@@ -2,6 +2,7 @@
 import { type PropsWithChildren, useEffect, useRef, useState } from 'react';
 
 import { Splash } from '@onekeyhq/components';
+import { Machine as StartupPolicy } from '@onekeyhq/shared/src/appUpdate/formal/generated/StartupPolicySync';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -180,7 +181,7 @@ const useCanDismissSplashForOtherPlatforms =
 async function processPendingInstallTask() {
   try {
     logSplashProvider('processPendingInstallTask start');
-    await backgroundApiProxy.servicePendingInstallTask.processPendingInstallTask();
+    await backgroundApiProxy.serviceAppUpdate.dispatch({ type: 'Startup' });
     logSplashProvider('processPendingInstallTask resolved');
   } catch (error) {
     logSplashProvider(
@@ -253,33 +254,27 @@ export const useCanDismissSplash =
             `hasCachedStates=${hasCachedStates}, hasPendingTask=${hasPendingTask}`,
           );
 
-          if (hasCachedStates) {
-            // SSR hydration path: cached balance renders instantly,
-            // HomePageReady fires on first render frame.
-            if ((globalThis as any).__onekeyBalanceDisplayed) {
-              logSplashProvider(
-                'HomePageReady already fired before listener attached, dismiss immediately',
-              );
-              dismiss();
-            } else {
-              appEventBus.on(
-                EAppEventBusNames.HomePageReady,
-                handleHomePageReady,
-              );
-            }
-          } else if (hasPendingTask) {
-            // OTA install pending: must wait for background to apply it.
-            appEventBus.on(
-              EAppEventBusNames.PendingInstallTaskProcessFinished,
-              handlePendingInstallTaskFinished,
-            );
-          } else {
-            // No cache, no pending task: dismiss immediately.
-            logSplashProvider(
-              'no cache and no pending task, dismiss immediately',
-            );
-            dismiss();
-          }
+          StartupPolicy.flow(
+            'Splash',
+            {
+              cached: !!hasCachedStates,
+              displayed: Boolean((globalThis as any).__onekeyBalanceDisplayed),
+              pending: hasPendingTask,
+            },
+            {
+              Dismiss: dismiss,
+              WaitHome: () =>
+                appEventBus.on(
+                  EAppEventBusNames.HomePageReady,
+                  handleHomePageReady,
+                ),
+              WaitTask: () =>
+                appEventBus.on(
+                  EAppEventBusNames.PendingInstallTaskProcessFinished,
+                  handlePendingInstallTaskFinished,
+                ),
+            },
+          );
 
           void processPendingInstallTask();
 

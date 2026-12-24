@@ -5,10 +5,10 @@
 
 jest.mock('../background/instance/backgroundApiProxy', () => {
   const svc = {
-    processPendingInstallTask: jest.fn(),
+    dispatch: jest.fn(),
   };
   (globalThis as any).__mockSvc = svc;
-  return { __esModule: true, default: { servicePendingInstallTask: svc } };
+  return { __esModule: true, default: { serviceAppUpdate: svc } };
 });
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => {
@@ -136,7 +136,7 @@ function freshSplash() {
     mod = require('./SplashProvider');
   });
   svc = g.__mockSvc;
-  svc.processPendingInstallTask.mockResolvedValue(undefined);
+  svc.dispatch.mockResolvedValue(undefined);
   return mod;
 }
 
@@ -165,7 +165,8 @@ describe('useCanDismissSplash', () => {
 
     await flushMicrotasks();
 
-    expect(svc.processPendingInstallTask).toHaveBeenCalledTimes(1);
+    expect(svc.dispatch).toHaveBeenCalledWith({ type: 'Startup' });
+    expect(svc.dispatch).toHaveBeenCalledTimes(1);
     expect(result.current).toBe(false);
 
     act(() => {
@@ -189,12 +190,13 @@ describe('useCanDismissSplash', () => {
     rerender();
     await flushMicrotasks();
 
-    expect(svc.processPendingInstallTask).toHaveBeenCalledTimes(1);
+    expect(svc.dispatch).toHaveBeenCalledWith({ type: 'Startup' });
+    expect(svc.dispatch).toHaveBeenCalledTimes(1);
   });
 
   test('errors during pending task processing allow hiding splash', async () => {
     const { useCanDismissSplash } = freshSplash();
-    svc.processPendingInstallTask.mockRejectedValue(new Error('bg failed'));
+    svc.dispatch.mockRejectedValue(new Error('bg failed'));
     const { result } = renderHook(() => useCanDismissSplash());
 
     await flushMicrotasks();
@@ -206,7 +208,7 @@ describe('useCanDismissSplash', () => {
     jest.useFakeTimers();
     const { useCanDismissSplash } = freshSplash();
     g.__mockHasPendingInstallTask.mockReturnValue(true);
-    svc.processPendingInstallTask.mockReturnValue(new Promise(() => {}));
+    svc.dispatch.mockReturnValue(new Promise(() => {}));
     const { result } = renderHook(() => useCanDismissSplash());
 
     await act(async () => {
@@ -266,7 +268,7 @@ describe('useCanDismissSplash', () => {
     await flushMicrotasks();
 
     expect(result.current).toBe(true);
-    expect(svc.processPendingInstallTask).not.toHaveBeenCalled();
+    expect(svc.dispatch).not.toHaveBeenCalled();
   });
 
   test('isNative: true, isDesktop: false still starts pending task processing', async () => {
@@ -280,7 +282,8 @@ describe('useCanDismissSplash', () => {
 
     await flushMicrotasks();
 
-    expect(svc.processPendingInstallTask).toHaveBeenCalledTimes(1);
+    expect(svc.dispatch).toHaveBeenCalledWith({ type: 'Startup' });
+    expect(svc.dispatch).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -539,6 +542,25 @@ describe('useCanDismissSplash — balance cache snapshot detection', () => {
 });
 
 describe('Native startup splash', () => {
+  test.each(['forced-update', 'locked', 'wallet', 'travel-mode'])(
+    'local %s entry releases splash even if BG never replies',
+    (entry) => {
+      const { SplashProvider } = freshSplash();
+      g.__mockPlatformEnv.isNative = true;
+      g.__mockColdStart.state = { phase: 'ready', entry };
+      svc.dispatch.mockReturnValue(new Promise(() => {}));
+      render(
+        React.createElement(
+          SplashProvider,
+          {},
+          React.createElement('div', { 'data-testid': 'local-entry' }),
+        ),
+      );
+      expect(screen.getByTestId('local-entry')).toBeTruthy();
+      expect(g.__lastCanDismissSplash).toBe(true);
+      expect(svc.dispatch).toHaveBeenCalledTimes(1);
+    },
+  );
   test('holds splash while resolving or laying out onboarding and releases on ready', () => {
     const { SplashProvider } = freshSplash();
     g.__mockPlatformEnv.isNative = true;
