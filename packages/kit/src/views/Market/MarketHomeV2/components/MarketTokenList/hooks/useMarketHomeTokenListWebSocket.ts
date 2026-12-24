@@ -887,7 +887,7 @@ export function useMobileMarketTokenListLiveQuotes({
   tokens: IMarketToken[];
   enabled: boolean;
 }) {
-  const tokensWithRecentQuotes = useApplyRecentMarketTokenQuotes(tokens);
+  const recentQuoteTokens = useApplyRecentMarketTokenQuotes(tokens);
   const [visibleRange, setVisibleRange] = useState<
     IMobileMarketWsVisibleRange | undefined
   >(undefined);
@@ -935,29 +935,43 @@ export function useMobileMarketTokenListLiveQuotes({
   const subscriptionRange = useMemo(
     () =>
       getMobileMarketWsSubscriptionRange({
-        tokenCount: tokensWithRecentQuotes.length,
+        tokenCount: tokens.length,
         visibleRange,
       }),
-    [tokensWithRecentQuotes.length, visibleRange],
+    [tokens.length, visibleRange],
   );
 
   const subscriptionTokens = useMemo(
-    () =>
-      tokensWithRecentQuotes.slice(
-        subscriptionRange.start,
-        subscriptionRange.end,
-      ),
-    [subscriptionRange.end, subscriptionRange.start, tokensWithRecentQuotes],
+    () => tokens.slice(subscriptionRange.start, subscriptionRange.end),
+    [subscriptionRange.end, subscriptionRange.start, tokens],
   );
 
-  const liveTokens = useMarketHomeTokenListWebSocket({
-    tokens: tokensWithRecentQuotes,
+  // Track WebSocket overrides against raw REST tokens so temporary detail
+  // overlay expiry cannot invalidate a newer live WebSocket tick.
+  const wsLiveTokens = useMarketHomeTokenListWebSocket({
+    tokens,
     subscriptionTokens,
     enabled: Boolean(enabled && subscriptionTokens.length > 0),
   });
 
+  const mergedTokens = useMemo(() => {
+    if (wsLiveTokens === tokens) {
+      return recentQuoteTokens;
+    }
+    if (recentQuoteTokens === tokens) {
+      return wsLiveTokens;
+    }
+    return tokens.map((rawToken, index) => {
+      const wsToken = wsLiveTokens[index];
+      if (wsToken && wsToken !== rawToken) {
+        return wsToken;
+      }
+      return recentQuoteTokens[index] ?? rawToken;
+    });
+  }, [recentQuoteTokens, tokens, wsLiveTokens]);
+
   return {
-    data: liveTokens,
+    data: mergedTokens,
     onVisibleRangeChanged,
   };
 }

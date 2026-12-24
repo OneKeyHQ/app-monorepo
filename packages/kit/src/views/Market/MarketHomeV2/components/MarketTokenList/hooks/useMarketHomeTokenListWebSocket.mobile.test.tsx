@@ -5,6 +5,11 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { IMarketWsDataUpdatePayload } from '@onekeyhq/shared/types/marketV2';
 
 import {
+  RECENT_MARKET_TOKEN_QUOTE_TTL_MS,
+  clearRecentMarketTokenQuotes,
+  recordRecentMarketTokenQuote,
+} from './marketRecentTokenQuotes';
+import {
   MARKET_HOME_WS_CLEAR_DATA_COUNT_TICK_INTERVAL,
   MOBILE_MARKET_HOME_WS_INITIAL_ROWS,
   useMarketHomeTokenListWebSocket,
@@ -112,6 +117,9 @@ describe('useMobileMarketTokenListLiveQuotes & mobile WS lifecycle (OK-62112)', 
   });
 
   afterEach(() => {
+    act(() => {
+      clearRecentMarketTokenQuotes();
+    });
     jest.useRealTimers();
   });
 
@@ -220,6 +228,44 @@ describe('useMobileMarketTokenListLiveQuotes & mobile WS lifecycle (OK-62112)', 
       emitWsPrice('0x0000', 11);
     });
     await waitFor(() => expect(mockClearDataCount).toHaveBeenCalledTimes(1));
+
+    unmount();
+  });
+
+  it('keeps newer WebSocket prices when an earlier detail quote overlay expires', async () => {
+    jest.useFakeTimers();
+    const tokens = buildTokens(1); // REST price = 10
+
+    const { result, unmount } = renderHook(() =>
+      useMobileMarketTokenListLiveQuotes({
+        tokens,
+        enabled: true,
+      }),
+    );
+
+    await waitFor(() => expect(mockSubscribeOHLCV).toHaveBeenCalledTimes(1));
+
+    // Detail quote sets price = 11 while REST remains 10.
+    act(() => {
+      recordRecentMarketTokenQuote({
+        networkId: 'evm--1',
+        address: '0x0000',
+        price: 11,
+      });
+    });
+    expect(result.current.data[0].price).toBe(11);
+
+    // WebSocket ticks newer price = 12.
+    act(() => {
+      emitWsPrice('0x0000', 12);
+    });
+    expect(result.current.data[0].price).toBe(12);
+
+    // Detail quote expires after 60s: WS price 12 must remain instead of falling back to REST 10.
+    act(() => {
+      jest.advanceTimersByTime(RECENT_MARKET_TOKEN_QUOTE_TTL_MS + 10);
+    });
+    expect(result.current.data[0].price).toBe(12);
 
     unmount();
   });

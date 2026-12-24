@@ -1729,4 +1729,113 @@ describe('useMarketTokenList initial data', () => {
     expect(latestResult?.data[0]?.symbol).toBe('P1-RESET');
     expect(latestResult?.currentPage).toBe(1);
   });
+
+  it('drops displaced page-1 rows during paginated refresh and clears hasReachedEnd when total grows (OK-62112)', async () => {
+    mutablePlatformEnv.isWeb = false;
+    mutablePlatformEnv.isNative = true;
+    let firstPageList = [
+      { address: 'a1', name: 'A1', symbol: 'A1', decimals: 18 },
+      { address: 'a2', name: 'A2', symbol: 'A2', decimals: 18 },
+    ];
+    let total = 4;
+    let page3List: IMarketTokenListResponse['list'] = [];
+    const requestedPages: number[] = [];
+    mockFetchMarketTokenList.mockImplementation(async ({ page }) => {
+      requestedPages.push(page ?? 1);
+      if (page === 1) {
+        return { list: firstPageList, total };
+      }
+      if (page === 2) {
+        return {
+          list: [
+            { address: 'b1', name: 'B1', symbol: 'B1', decimals: 18 },
+            { address: 'b2', name: 'B2', symbol: 'B2', decimals: 18 },
+          ],
+          total,
+        };
+      }
+      return { list: page3List, total };
+    });
+
+    let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+    const Probe = ({ isTabActive }: { isTabActive: boolean }) => {
+      latestResult = useMarketTokenList({
+        networkId: 'evm--1',
+        pollingInterval: 0,
+        pageSize: 2,
+        type: 'trending',
+        isTabActive,
+      });
+      return null;
+    };
+
+    const view = render(<Probe isTabActive />);
+    await waitFor(() =>
+      expect(latestResult?.isProvisionalFirstPageResult).toBe(false),
+    );
+
+    // Load page 2 -> 4 rows loaded.
+    await act(async () => {
+      await latestResult?.loadMore();
+    });
+    expect(latestResult?.data.map((item) => item.id)).toEqual([
+      'a1',
+      'a2',
+      'b1',
+      'b2',
+    ]);
+    expect(latestResult?.currentPage).toBe(2);
+
+    // Total grows to 6, but page 3 is momentarily empty -> sets hasReachedEnd.
+    total = 6;
+    view.rerender(<Probe isTabActive={false} />);
+    view.rerender(<Probe isTabActive />);
+    await waitFor(() => expect(latestResult?.totalCount).toBe(6));
+    await act(async () => {
+      await latestResult?.loadMore();
+    });
+    expect(latestResult?.canLoadMore).toBe(false);
+
+    // Next refresh introduces a new page-1 token (displacing a2) and reports total=8.
+    // Displaced a2 must NOT be kept in tailRows (row count stays 4, not 5),
+    // and hasReachedEnd must clear so page 3 is requested (not skipped to page 4).
+    firstPageList = [
+      { address: 'new1', name: 'NEW1', symbol: 'NEW1', decimals: 18 },
+      { address: 'a1', name: 'A1', symbol: 'A1', decimals: 18 },
+    ];
+    total = 8;
+    page3List = [
+      { address: 'c1', name: 'C1', symbol: 'C1', decimals: 18 },
+      { address: 'c2', name: 'C2', symbol: 'C2', decimals: 18 },
+    ];
+    requestedPages.length = 0;
+
+    view.rerender(<Probe isTabActive={false} />);
+    view.rerender(<Probe isTabActive />);
+
+    await waitFor(() =>
+      expect(latestResult?.data.map((item) => item.id)).toEqual([
+        'new1',
+        'a1',
+        'b1',
+        'b2',
+      ]),
+    );
+    expect(latestResult?.currentPage).toBe(2);
+    expect(latestResult?.canLoadMore).toBe(true);
+
+    await act(async () => {
+      await latestResult?.loadMore();
+    });
+    expect(requestedPages).toContain(3);
+    expect(requestedPages).not.toContain(4);
+    expect(latestResult?.data.map((item) => item.id)).toEqual([
+      'new1',
+      'a1',
+      'b1',
+      'b2',
+      'c1',
+      'c2',
+    ]);
+  });
 });
