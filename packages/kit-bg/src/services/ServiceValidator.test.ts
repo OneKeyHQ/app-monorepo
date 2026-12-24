@@ -1,5 +1,9 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import {
+  INVOICE,
+  TESTNET_INVOICE,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils.testFixtures';
 import type { IAddressValidation } from '@onekeyhq/shared/types/address';
 
 import ServiceValidator from './ServiceValidator';
@@ -366,8 +370,11 @@ describe('order of the local and the server address check', () => {
     ).resolves.toEqual(['unknown', 0]);
   });
 
-  // The local Lightning check asks the decoder server. A decoder that does not
-  // answer must not hold up a "no" of the address server, so that one is first.
+  const lightningNetworkIds = ['lightning--0', 'tlightning--0'];
+
+  // The local check of an invoice asks the decoder server. A decoder that does
+  // not answer must not hold up a "no" of the address server, so that one is
+  // first.
   it.each<[IAnswer, IAnswer, string, number]>([
     ['accepts', 'accepts', 'valid', 1],
     ['accepts', 'rejects', 'invalid', 0],
@@ -379,24 +386,43 @@ describe('order of the local and the server address check', () => {
     ['fails', 'rejects', 'invalid', 0],
     ['fails', 'fails', 'unknown', 1],
   ])(
-    'Lightning, local check %s, server %s: %s, local checks: %i',
+    'Lightning invoice, local check %s, server %s: %s, local checks: %i',
     async (local, server, status, localChecks) => {
-      for (const networkId of ['lightning--0', 'tlightning--0']) {
-        await expect(
-          runAddressCheck([local], server, { networkId }),
-        ).resolves.toEqual({ status, requests: 1, localChecks });
+      for (const networkId of lightningNetworkIds) {
+        for (const address of [INVOICE, `lightning:${TESTNET_INVOICE}`]) {
+          await expect(
+            runAddressCheck([local], server, { networkId, address }),
+          ).resolves.toEqual({ status, requests: 1, localChecks });
+        }
       }
     },
   );
 
-  it('Lightning, text that the batch check answers locally: local check first', async () => {
-    await expect(
-      checkAddress(['fails'], 'accepts', {
-        networkId: 'lightning--0',
-        address: TEST_HEX_KEY,
-      }),
-    ).resolves.toEqual(['unknown', 0]);
-  });
+  // The local check decides about any other text. It throws for most of what it
+  // refuses, so a check that fails is final here, unlike on other networks.
+  it.each<[IAnswer, IAnswer, string, number]>([
+    ['accepts', 'accepts', 'valid', 1],
+    ['accepts', 'rejects', 'invalid', 1],
+    ['accepts', 'fails', 'valid', 1],
+    ['rejects', 'accepts', 'invalid', 0],
+    ['rejects', 'rejects', 'invalid', 0],
+    ['rejects', 'fails', 'invalid', 0],
+    ['fails', 'accepts', 'unknown', 0],
+    ['fails', 'rejects', 'unknown', 0],
+    ['fails', 'fails', 'unknown', 0],
+  ])(
+    'Lightning text that is not an invoice, local check %s, server %s: %s, requests: %i',
+    async (local, server, status, requests) => {
+      const brokenInvoice = INVOICE.slice(0, -1);
+      for (const networkId of lightningNetworkIds) {
+        for (const address of ['hello', brokenInvoice, TEST_HEX_KEY]) {
+          await expect(
+            runAddressCheck([local], server, { networkId, address }),
+          ).resolves.toEqual({ status, requests, localChecks: 1 });
+        }
+      }
+    },
+  );
 
   it('decides locally on a custom network', async () => {
     const options = { isCustomNetwork: true };
@@ -412,6 +438,7 @@ describe('order of the local and the server address check', () => {
     ['a privacy chain address', { networkId: 'zec--0' }],
     ['ordinary text', { networkId: 'evm--1' }],
     ['32-byte hex', { networkId: 'evm--1', address: TEST_HEX_KEY }],
+    ['Lightning text that is not an invoice', { networkId: 'lightning--0' }],
   ])(
     'reports a failed check of %s with the network and the errors only',
     async (_, options) => {

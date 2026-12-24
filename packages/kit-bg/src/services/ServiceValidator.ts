@@ -5,6 +5,10 @@ import {
 import { InvalidAddress, NotImplemented } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  getLightningInvoiceNetwork,
+  normalizeLightningInput,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import { noopObject } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
@@ -37,19 +41,19 @@ class ServiceValidator extends ServiceBase {
   }): Promise<IAddressValidateBaseStatus> {
     // Both server and local validation are required. If server-level validation fails due to a network issue, we will fall back to local validation."
     // The local one runs first: the server is asked only about text it accepts.
-    // On Lightning the server comes first, because the local check asks the
-    // decoder server. Only text that the batch check answers locally keeps the
-    // local check first.
+    // For a Lightning invoice the server comes first, because the local check
+    // asks the decoder server about it.
     const { networkId, address } = params;
     if (!networkId) {
       return 'invalid';
     }
     // A privacy chain's local SDK owns recipient support; server indexing support must not veto it.
     const isLocalWallet = await isLocalWalletNetwork({ networkId });
+    const isLightning = networkUtils.isLightningNetworkByNetworkId(networkId);
     let localValidation: IAddressValidation | undefined;
     if (
-      !networkUtils.isLightningNetworkByNetworkId(networkId) ||
-      isWalletSecretSearchInput(address)
+      !isLightning ||
+      !getLightningInvoiceNetwork(normalizeLightningInput(address))
     ) {
       try {
         localValidation = await this.localValidateAddress(params);
@@ -59,8 +63,13 @@ class ServiceValidator extends ServiceBase {
       } catch (localError) {
         // The check itself failed, so it says nothing about the address. The
         // server is still asked below, except about text that the batch check
-        // answers locally too.
-        if (isLocalWallet || isWalletSecretSearchInput(address)) {
+        // answers locally too, and on Lightning, where the check also throws
+        // for text it refuses.
+        if (
+          isLocalWallet ||
+          isLightning ||
+          isWalletSecretSearchInput(address)
+        ) {
           defaultLogger.addressInput.validation.failWithUnknownError({
             networkId,
             serverError: '',
