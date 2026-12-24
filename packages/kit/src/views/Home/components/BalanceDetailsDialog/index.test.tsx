@@ -15,6 +15,7 @@ import zh from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 const mockFetchDetails = jest.fn<Promise<unknown>, []>();
 const mockReadBalance = jest.fn<Promise<unknown>, []>();
 const mockReadState = jest.fn<Promise<unknown>, []>();
+let mockFocused = true;
 const mockShow = jest.fn<void, [{ renderContent: ReactNode }]>();
 
 jest.mock('@onekeyhq/components', () => {
@@ -44,7 +45,8 @@ jest.mock('@onekeyhq/kit/src/hooks/useHelpLink', () => ({
   useHelpLink: () => '',
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
-  useRouteIsFocusedWhenEnabled: () => true,
+  useRouteIsFocusedWhenEnabled: ({ enabled }: { enabled: boolean }) =>
+    !enabled || mockFocused,
 }));
 jest.mock('@onekeyhq/shared/src/utils/swrCacheUtils', () => ({}));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({}));
@@ -126,6 +128,7 @@ const balance = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockFocused = true;
   mockFetchDetails.mockResolvedValue(overview);
   mockReadBalance.mockResolvedValue(balance);
   mockReadState.mockResolvedValue({ enabled: true, paused: false });
@@ -200,6 +203,28 @@ describe('ZEC balance details', () => {
     );
     expect(screen.queryByText('0 ZEC')).toBeNull();
   });
+
+  it.each(['0.03684283', '0'])(
+    'shows only the known public amount %s when the first private scan has no overview',
+    async (amount) => {
+      mockFetchDetails.mockRejectedValue(
+        new Error('zcash: balance unavailable'),
+      );
+      mockReadBalance.mockResolvedValue({
+        pools: [{ ...publicPool, totalParsed: amount }, { key: 'ironwood' }],
+      });
+      openDialog();
+      await screen.findAllByText('—');
+      expect(screen.getByText('Public').parentElement?.textContent).toBe(
+        `Public${amount} ZEC`,
+      );
+      expect(screen.getByText('Private').parentElement?.textContent).toBe(
+        'Private—',
+      );
+      expect(screen.getAllByText(`${amount} ZEC`)).toHaveLength(1);
+      expect(screen.queryByText('Not yet spendable')).toBeNull();
+    },
+  );
 
   it('does not expose a private value while privacy is off', async () => {
     mockReadState.mockResolvedValue({ enabled: false, paused: false });
@@ -338,6 +363,97 @@ describe('ZEC balance details', () => {
     landed();
     expect(mockReadBalance).toHaveBeenCalledTimes(2);
     expect(mockFetchDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears the old amounts immediately on deletion, even in an unfocused dialog', async () => {
+    const { rerender, unmount } = openDialog();
+    await screen.findByText('0.1 ZEC');
+    const changed = (
+      networkId = 'zec--0',
+      accountIds = ['account-2', 'account-1'],
+      change?: 'syncState',
+    ) => {
+      appEventBus.emit(EAppEventBusNames.LocalWalletAccountsChanged, {
+        networkId,
+        accountIds,
+        change,
+      });
+    };
+    act(() => {
+      changed('xmr--0');
+      changed('zec--0', ['account-2']);
+      changed('zec--0', ['account-1'], 'syncState');
+    });
+    expect(screen.getByText('0.1 ZEC')).toBeTruthy();
+    expect(mockReadBalance).toHaveBeenCalledTimes(1);
+    expect(mockFetchDetails).toHaveBeenCalledTimes(1);
+
+    const setFocus = (focused: boolean) => {
+      mockFocused = focused;
+      rerender(
+        <RawIntlProvider value={createIntl({ locale: 'en-US', messages: en })}>
+          <div role="dialog">{mockShow.mock.calls[0][0].renderContent}</div>
+        </RawIntlProvider>,
+      );
+    };
+    setFocus(false);
+    const freshBalance = Promise.withResolvers<unknown>();
+    mockReadBalance.mockReturnValue(freshBalance.promise);
+    mockReadState.mockResolvedValue({ enabled: false, paused: false });
+    mockFetchDetails.mockResolvedValue({
+      ...overview,
+      totalBalanceParsed: publicPool.totalParsed,
+      balanceParsed: publicPool.totalParsed,
+    });
+    act(() => changed());
+    expect(screen.queryByText('0.1 ZEC')).toBeNull();
+    expect(screen.queryByText('0.13684283 ZEC')).toBeNull();
+    expect(mockReadBalance).toHaveBeenCalledTimes(1);
+    expect(mockFetchDetails).toHaveBeenCalledTimes(1);
+    setFocus(true);
+    expect(screen.queryByText('0.1 ZEC')).toBeNull();
+    await act(async () => {
+      freshBalance.resolve({ pools: [publicPool, { key: 'ironwood' }] });
+    });
+    expect(screen.getByText('Privacy off')).toBeTruthy();
+    expect(screen.getAllByText('0.03684283 ZEC')).toHaveLength(3);
+    unmount();
+    changed();
+    expect(mockReadBalance).toHaveBeenCalledTimes(2);
+    expect(mockFetchDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a late private snapshot from before the scan data was deleted', async () => {
+    const staleBalance = Promise.withResolvers<unknown>();
+    const staleOverview = Promise.withResolvers<unknown>();
+    mockReadBalance.mockReturnValueOnce(staleBalance.promise);
+    mockFetchDetails.mockReturnValueOnce(staleOverview.promise);
+    mockReadState.mockResolvedValueOnce({ enabled: true, paused: false });
+    mockReadState.mockResolvedValue({ enabled: false, paused: false });
+    mockReadBalance.mockResolvedValue({ pools: [publicPool] });
+    mockFetchDetails.mockResolvedValue({
+      ...overview,
+      totalBalanceParsed: publicPool.totalParsed,
+      balanceParsed: publicPool.totalParsed,
+    });
+    await act(async () => {
+      openDialog();
+    });
+    expect(mockFetchDetails).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      appEventBus.emit(EAppEventBusNames.LocalWalletAccountsChanged, {
+        networkId: 'zec--0',
+        accountIds: ['account-1'],
+      });
+    });
+    expect(screen.getByText('Privacy off')).toBeTruthy();
+    await act(async () => {
+      staleBalance.resolve(balance);
+      staleOverview.resolve(overview);
+    });
+    expect(screen.queryByText('0.1 ZEC')).toBeNull();
+    expect(screen.queryByText('0.13684283 ZEC')).toBeNull();
+    expect(screen.getByText('Privacy off')).toBeTruthy();
   });
 
   it('keeps the public row when the account state cannot be read', async () => {

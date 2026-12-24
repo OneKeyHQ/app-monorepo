@@ -1,4 +1,4 @@
-import { type ComponentProps, useCallback, useEffect } from 'react';
+import { type ComponentProps, useCallback, useEffect, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { isUndefined } from 'lodash';
@@ -32,7 +32,10 @@ import type {
 } from '@onekeyhq/kit-bg/src/vaults/localWallet/types';
 import type { IAccountDeriveInfoItems } from '@onekeyhq/kit-bg/src/vaults/types';
 import { IMPL_ZCASH } from '@onekeyhq/shared/src/engine/engineConsts';
-import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import {
+  type IAppEventBusPayload,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -94,15 +97,17 @@ function getZcashPoolAmounts({
     };
   }
 
-  if (
-    !hasTotal ||
-    (balance?.totalParsed && !overviewTotal.eq(balance.totalParsed))
-  ) {
+  const pub = new BigNumber(publicAmount ?? '');
+  const hasPublic = pub.isFinite() && pub.gte(0);
+  // The first private scan can leave the overview unavailable. The
+  // transparent pool is still independently readable, but isn't the total.
+  if (!hasTotal) {
+    return { public: hasPublic ? publicAmount : undefined };
+  }
+  if (balance?.totalParsed && !overviewTotal.eq(balance.totalParsed)) {
     return {};
   }
-  const pub = new BigNumber(publicAmount ?? '');
   const priv = new BigNumber(privateAmount ?? '');
-  const hasPublic = pub.isFinite() && pub.gte(0);
   // A partial scan can already have funds, but cannot confirm a zero.
   const hasPrivate =
     priv.isFinite() &&
@@ -201,8 +206,11 @@ function BalanceDetailsContent({
     zcashPools,
   } = result ?? {};
 
+  // Invalidate both reads immediately, even if the dialog is blurred and
+  // usePromiseResult must wait for focus before it can fetch again.
+  const [balanceRevision, setBalanceRevision] = useState(0);
   const {
-    result: localWallet,
+    result: walletResult,
     isLoading: isLoadingPools,
     run: refreshLocalWallet,
   } = usePromiseResult(
@@ -216,23 +224,21 @@ function BalanceDetailsContent({
           ? service.getLocalWalletAccountState(params).catch(() => undefined)
           : undefined,
       ]);
-      return { balance, state };
+      return { balance, state, revision: balanceRevision };
     },
-    [isLocalWallet, accountId, networkId, zcashPools],
+    [isLocalWallet, accountId, networkId, zcashPools, balanceRevision],
     {
       watchLoading: isZcash,
       undefinedResultIfError: isZcash,
       undefinedResultIfReRun: isZcash,
     },
   );
+  const localWallet =
+    walletResult?.revision === balanceRevision ? walletResult : undefined;
   const localWalletFrozen = localWallet?.balance?.frozen;
 
   const {
-    result: { overview, network, account } = {
-      overview: undefined,
-      network: undefined,
-      account: undefined,
-    },
+    result: details,
     isLoading,
     run: refreshDetails,
   } = usePromiseResult(
@@ -329,7 +335,7 @@ function BalanceDetailsContent({
         r = {
           balanceParsed: '-',
           totalBalanceParsed: '-',
-          frozenBalanceParsed: '-',
+          frozenBalanceParsed: isZcash ? undefined : '-',
         } as IFetchAccountDetailsResp;
       }
       if (isZcash) {
@@ -345,6 +351,7 @@ function BalanceDetailsContent({
         overview: r,
         account: a,
         network: n,
+        revision: balanceRevision,
       };
     },
     // The policy state is an intentional invalidation signal; bg computes the final value.
@@ -353,6 +360,7 @@ function BalanceDetailsContent({
       accountId,
       networkId,
       inscriptionEnabled,
+      balanceRevision,
       isZcash,
       effectiveMergeDeriveAssetsEnabled,
       showDeriveItems,
@@ -364,21 +372,43 @@ function BalanceDetailsContent({
       watchLoading: true,
     },
   );
+  const { overview, network, account } =
+    details?.revision === balanceRevision ? details : {};
 
   useEffect(() => {
     if (!zcashPools?.length || !accountId) return;
-    const onLanded = (payload: { networkId: string; accountId: string }) => {
-      if (payload.networkId !== networkId || payload.accountId !== accountId) {
-        return;
+    const onLanded = (
+      payload: IAppEventBusPayload[EAppEventBusNames.LocalWalletBalanceLanded],
+    ) => {
+      if (payload.networkId === networkId && payload.accountId === accountId) {
+        setBalanceRevision((revision) => revision + 1);
       }
-      void refreshLocalWallet();
-      void refreshDetails();
+    };
+    const onAccountsChanged = (
+      payload: IAppEventBusPayload[EAppEventBusNames.LocalWalletAccountsChanged],
+    ) => {
+      // A pause or resume retains the same scan data.
+      if (
+        payload.change !== 'syncState' &&
+        payload.networkId === networkId &&
+        payload.accountIds.includes(accountId)
+      ) {
+        setBalanceRevision((revision) => revision + 1);
+      }
     };
     appEventBus.on(EAppEventBusNames.LocalWalletBalanceLanded, onLanded);
+    appEventBus.on(
+      EAppEventBusNames.LocalWalletAccountsChanged,
+      onAccountsChanged,
+    );
     return () => {
       appEventBus.off(EAppEventBusNames.LocalWalletBalanceLanded, onLanded);
+      appEventBus.off(
+        EAppEventBusNames.LocalWalletAccountsChanged,
+        onAccountsChanged,
+      );
     };
-  }, [accountId, networkId, zcashPools, refreshLocalWallet, refreshDetails]);
+  }, [accountId, networkId, zcashPools]);
 
   const whatIsFrozenBalanceUrl = useHelpLink({
     path: 'articles/11461179',
