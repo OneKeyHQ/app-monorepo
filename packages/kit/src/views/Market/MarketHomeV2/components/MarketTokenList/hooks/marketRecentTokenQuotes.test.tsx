@@ -236,4 +236,39 @@ describe('marketRecentTokenQuotes (OK-62112)', () => {
     expect(result.current[0].price).toBe(1);
     expect(result.current[1].price).toBe(134);
   });
+
+  it('automatically expires applied quote overlays after TTL elapses even with unchanged token references', () => {
+    jest.useFakeTimers();
+    try {
+      const stableTokens = [buildToken({ price: 0.7866 })];
+      const { result, unmount } = renderHook(() =>
+        useApplyRecentMarketTokenQuotes(stableTokens),
+      );
+
+      expect(result.current[0].price).toBe(0.7866);
+
+      act(() => {
+        recordRecentMarketTokenQuote({
+          networkId: 'evm--1',
+          address: '0xabc',
+          price: 0.8164,
+        });
+      });
+      expect(result.current[0].price).toBe(0.8164);
+
+      act(() => {
+        jest.advanceTimersByTime(RECENT_MARKET_TOKEN_QUOTE_TTL_MS - 1);
+      });
+      expect(result.current[0].price).toBe(0.8164);
+
+      act(() => {
+        jest.advanceTimersByTime(2);
+      });
+      expect(result.current[0].price).toBe(0.7866);
+
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { normalizeMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketTokenIdentity';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -10,7 +11,6 @@ import {
   onVisibilityStateChange,
 } from '@onekeyhq/shared/src/utils/appVisibility';
 import { isMarketWsPriceData } from '@onekeyhq/shared/src/utils/marketWsUtils';
-import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { IMarketWsDataUpdatePayload } from '@onekeyhq/shared/types/marketV2';
 
 import { calculateMarketTokenLivePriceChange } from '../utils/tokenListHelpers';
@@ -70,10 +70,56 @@ export const MARKET_HOME_WS_CLEAR_DATA_COUNT_TICK_INTERVAL = 20;
 const DEFAULT_MARKET_HOME_WS_CHART_TYPE = '1m';
 const DEFAULT_MARKET_HOME_WS_CURRENCY = 'usd';
 
+export type IMarketHomeSubscriptionRange = {
+  start: number;
+  end: number;
+};
+
 export type IMobileMarketWsVisibleRange = {
   firstIndex: number;
   lastIndex: number;
 };
+
+export function getLimitedMarketHomeSubscriptionRange({
+  tokenCount,
+  visibleStartIndex,
+  visibleEndIndex,
+  maxSubscriptions = MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+  overscanRows = 0,
+}: {
+  tokenCount: number;
+  visibleStartIndex: number;
+  visibleEndIndex: number;
+  maxSubscriptions?: number;
+  overscanRows?: number;
+}): IMarketHomeSubscriptionRange {
+  if (tokenCount <= 0) {
+    return { start: 0, end: 0 };
+  }
+
+  const normalizedVisibleStart = Math.min(
+    Math.max(0, visibleStartIndex),
+    tokenCount - 1,
+  );
+  const normalizedVisibleEnd = Math.min(
+    Math.max(normalizedVisibleStart + 1, visibleEndIndex),
+    tokenCount,
+  );
+  const visibleCount = normalizedVisibleEnd - normalizedVisibleStart;
+  const maxCount = Math.min(maxSubscriptions, tokenCount);
+
+  let start = Math.max(0, normalizedVisibleStart - overscanRows);
+  let end = Math.min(tokenCount, normalizedVisibleEnd + overscanRows);
+
+  if (end - start > maxCount) {
+    const beforeCount = Math.max(0, Math.floor((maxCount - visibleCount) / 2));
+    start = Math.max(0, normalizedVisibleStart - beforeCount);
+    end = Math.min(tokenCount, start + maxCount);
+    start = Math.max(0, end - maxCount);
+  }
+
+  return { start, end };
+}
 
 export function getMobileMarketWsSubscriptionRange({
   tokenCount,
@@ -81,7 +127,7 @@ export function getMobileMarketWsSubscriptionRange({
 }: {
   tokenCount: number;
   visibleRange?: IMobileMarketWsVisibleRange;
-}): { start: number; end: number } {
+}): IMarketHomeSubscriptionRange {
   if (tokenCount <= 0) {
     return { start: 0, end: 0 };
   }
@@ -103,30 +149,13 @@ export function getMobileMarketWsSubscriptionRange({
     };
   }
 
-  const visibleStart = Math.min(
-    Math.max(0, Math.trunc(visibleRange.firstIndex)),
-    tokenCount - 1,
-  );
-  const visibleEnd = Math.min(
-    Math.max(visibleStart + 1, Math.trunc(visibleRange.lastIndex) + 1),
+  return getLimitedMarketHomeSubscriptionRange({
     tokenCount,
-  );
-  const visibleCount = visibleEnd - visibleStart;
-
-  let start = Math.max(0, visibleStart - MOBILE_MARKET_HOME_WS_OVERSCAN_ROWS);
-  let end = Math.min(
-    tokenCount,
-    visibleEnd + MOBILE_MARKET_HOME_WS_OVERSCAN_ROWS,
-  );
-
-  if (end - start > maxCount) {
-    const beforeCount = Math.max(0, Math.floor((maxCount - visibleCount) / 2));
-    start = Math.max(0, visibleStart - beforeCount);
-    end = Math.min(tokenCount, start + maxCount);
-    start = Math.max(0, end - maxCount);
-  }
-
-  return { start, end };
+    visibleStartIndex: Math.trunc(visibleRange.firstIndex),
+    visibleEndIndex: Math.trunc(visibleRange.lastIndex) + 1,
+    maxSubscriptions: MOBILE_MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+    overscanRows: MOBILE_MARKET_HOME_WS_OVERSCAN_ROWS,
+  });
 }
 
 const getBackgroundApiProxy = async () => {
@@ -134,18 +163,6 @@ const getBackgroundApiProxy = async () => {
     await import('@onekeyhq/kit/src/background/instance/backgroundApiProxy');
   return backgroundApiProxy;
 };
-
-function normalizeAddress({
-  networkId,
-  address,
-}: Pick<IMarketToken, 'networkId' | 'address'>) {
-  return (
-    normalizeTokenContractAddress({
-      networkId,
-      contractAddress: address.trim(),
-    }) ?? ''
-  );
-}
 
 function getTokenLiveOverrideKey(
   {
@@ -155,10 +172,10 @@ function getTokenLiveOverrideKey(
   }: Pick<IMarketToken, 'networkId' | 'address' | 'quoteAddress'>,
   matchAddress: 'row' | 'quote' = 'row',
 ) {
-  return `${networkId}:${normalizeAddress({
+  return `${networkId}:${normalizeMarketTokenAddress(
+    matchAddress === 'quote' ? (quoteAddress ?? address) : address,
     networkId,
-    address: matchAddress === 'quote' ? (quoteAddress ?? address) : address,
-  })}`;
+  )}`;
 }
 
 function getTokenSubscriptionKey({
@@ -167,10 +184,10 @@ function getTokenSubscriptionKey({
   chartType,
   currency,
 }: Omit<IMarketHomeTokenSubscription, 'key'>) {
-  return `${networkId}:${normalizeAddress({
-    networkId,
+  return `${networkId}:${normalizeMarketTokenAddress(
     address,
-  })}:${chartType}:${currency}`;
+    networkId,
+  )}:${chartType}:${currency}`;
 }
 
 function getLiveOverrideBasePrice(override: IMarketTokenListLiveOverride) {
@@ -267,14 +284,10 @@ export function findMatchingSubscription({
     }
 
     return (
-      normalizeAddress({
-        networkId: subscription.networkId,
-        address: subscription.address,
-      }) ===
-      normalizeAddress({
-        networkId: subscription.networkId,
-        address: tokenAddress,
-      })
+      normalizeMarketTokenAddress(
+        subscription.address,
+        subscription.networkId,
+      ) === normalizeMarketTokenAddress(tokenAddress, subscription.networkId)
     );
   });
 

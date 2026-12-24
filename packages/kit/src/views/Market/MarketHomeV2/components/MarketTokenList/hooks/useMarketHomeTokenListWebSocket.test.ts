@@ -1,9 +1,11 @@
 import {
+  MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
   MOBILE_MARKET_HOME_WS_INITIAL_ROWS,
   MOBILE_MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
   applyMarketTokenListLiveOverrides,
   buildMarketHomeTokenSubscriptions,
   findMatchingSubscription,
+  getLimitedMarketHomeSubscriptionRange,
   getMobileMarketWsSubscriptionRange,
 } from './useMarketHomeTokenListWebSocket';
 
@@ -266,6 +268,31 @@ describe('market home token list websocket helpers', () => {
     });
     expect(capped.end - capped.start).toBe(
       MOBILE_MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+    );
+  });
+
+  test('shares capped subscription window calculation across desktop and mobile bounds', () => {
+    expect(
+      getLimitedMarketHomeSubscriptionRange({
+        tokenCount: 120,
+        visibleStartIndex: 10,
+        visibleEndIndex: 30,
+        maxSubscriptions: MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+        overscanRows: 5,
+      }),
+    ).toEqual({
+      start: 5,
+      end: 35,
+    });
+    const desktopCapped = getLimitedMarketHomeSubscriptionRange({
+      tokenCount: 120,
+      visibleStartIndex: 10,
+      visibleEndIndex: 110,
+      maxSubscriptions: MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
+      overscanRows: 5,
+    });
+    expect(desktopCapped.end - desktopCapped.start).toBe(
+      MARKET_HOME_WS_MAX_SUBSCRIPTIONS,
     );
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
-import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
+import { normalizeMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketTokenIdentity';
 
 import { calculateMarketTokenLivePriceChange } from '../utils/tokenListHelpers';
 
@@ -19,21 +19,7 @@ const RECENT_MARKET_TOKEN_QUOTE_MAX_ENTRIES = 30;
 const recentQuotesByKey = new Map<string, IRecentMarketTokenQuote>();
 const listeners = new Set<() => void>();
 let snapshotVersion = 0;
-
-function normalizeRecentQuoteAddress({
-  networkId,
-  address,
-}: {
-  networkId: string;
-  address: string;
-}) {
-  return (
-    normalizeTokenContractAddress({
-      networkId,
-      contractAddress: address.trim(),
-    }) ?? ''
-  );
-}
+let expirationTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function getRecentMarketTokenQuoteKey({
   networkId,
@@ -42,7 +28,14 @@ export function getRecentMarketTokenQuoteKey({
   networkId: string;
   address: string;
 }) {
-  return `${networkId}:${normalizeRecentQuoteAddress({ networkId, address })}`;
+  return `${networkId}:${normalizeMarketTokenAddress(address, networkId)}`;
+}
+
+function clearExpirationTimer() {
+  if (expirationTimer !== undefined) {
+    clearTimeout(expirationTimer);
+    expirationTimer = undefined;
+  }
 }
 
 function pruneExpiredRecentQuotes(now: number) {
@@ -59,6 +52,34 @@ function pruneExpiredRecentQuotes(now: number) {
 function notifyRecentQuoteListeners() {
   snapshotVersion += 1;
   listeners.forEach((listener) => listener());
+}
+
+function scheduleNextExpiration(now = Date.now()) {
+  clearExpirationTimer();
+  if (listeners.size === 0 || recentQuotesByKey.size === 0) {
+    return;
+  }
+
+  let earliestExpiresAt = Number.POSITIVE_INFINITY;
+  for (const entry of recentQuotesByKey.values()) {
+    const expiresAt = entry.updatedAt + RECENT_MARKET_TOKEN_QUOTE_TTL_MS;
+    if (expiresAt < earliestExpiresAt) {
+      earliestExpiresAt = expiresAt;
+    }
+  }
+  if (!Number.isFinite(earliestExpiresAt)) {
+    return;
+  }
+
+  const delayMs = Math.max(0, earliestExpiresAt - now + 1);
+  expirationTimer = setTimeout(() => {
+    expirationTimer = undefined;
+    const currentNow = Date.now();
+    if (pruneExpiredRecentQuotes(currentNow)) {
+      notifyRecentQuoteListeners();
+    }
+    scheduleNextExpiration(currentNow);
+  }, delayMs);
 }
 
 export function recordRecentMarketTokenQuote(
@@ -105,9 +126,11 @@ export function recordRecentMarketTokenQuote(
   if (!previous || previous.price !== nextEntry.price) {
     notifyRecentQuoteListeners();
   }
+  scheduleNextExpiration(now);
 }
 
 export function clearRecentMarketTokenQuotes() {
+  clearExpirationTimer();
   if (recentQuotesByKey.size === 0) {
     return;
   }
@@ -117,8 +140,12 @@ export function clearRecentMarketTokenQuotes() {
 
 function subscribeRecentQuotes(listener: () => void) {
   listeners.add(listener);
+  scheduleNextExpiration();
   return () => {
     listeners.delete(listener);
+    if (listeners.size === 0) {
+      clearExpirationTimer();
+    }
   };
 }
 
