@@ -38,7 +38,11 @@ import { TradingIntegerInput } from './TradingIntegerInput';
 import { TradingKeypadContext, createTradingKeypad } from './tradingKeypad';
 
 import type { IntlShape } from 'react-intl';
-import type { GestureResponderEvent, ScrollViewInstance } from 'react-native';
+import type {
+  GestureResponderEvent,
+  ScrollViewInstance,
+  ViewProps,
+} from 'react-native';
 
 const mockSetTradingPreferences = jest.fn();
 let mockWindowHeight = 800;
@@ -1134,7 +1138,26 @@ describe('Perps professional order keypad', () => {
     const view = render(form());
     const panel = () => view.queryByTestId('perp-trading-keypad-panel');
     const pressKey = () =>
-      fireEvent(view.getByTestId('perp-trading-keypad'), 'keyPress', '1');
+      fireEvent(
+        view.getByTestId('perp-trading-keypad', {
+          includeHiddenElements: true,
+        }),
+        'keyPress',
+        '1',
+      );
+    // Of a touch, VoiceOver and TalkBack
+    const expectKeysInReach = (inReach: boolean) => {
+      const { props } = panel()?.children[0] as { props: ViewProps };
+      expect([
+        props.pointerEvents,
+        props.accessibilityElementsHidden,
+        props.importantForAccessibility,
+      ]).toEqual(
+        inReach
+          ? ['auto', false, 'auto']
+          : ['none', true, 'no-hide-descendants'],
+      );
+    };
     const raise = () => {
       fireEvent(view.getByTestId('price'), 'focus', {
         currentTarget: { blur: jest.fn(), measureInWindow: jest.fn() },
@@ -1144,8 +1167,10 @@ describe('Perps professional order keypad', () => {
       });
     };
     raise();
+    expectKeysInReach(true);
 
     fireEvent.press(view.getByTestId('perp-trading-keypad-done'));
+    expectKeysInReach(false);
     act(() => jest.advanceTimersByTime(50));
     expect(withTiming).toHaveBeenLastCalledWith(
       0,
@@ -1157,6 +1182,7 @@ describe('Perps professional order keypad', () => {
 
     // Back in the field before it is gone: it comes up again, and stays
     raise();
+    expectKeysInReach(true);
     act(() => jest.advanceTimersByTime(1000));
     pressKey();
     expect(onChange).toHaveBeenCalledTimes(1);
@@ -1164,6 +1190,7 @@ describe('Perps professional order keypad', () => {
     // Another page over this one puts it down too
     mockRouteFocused = false;
     view.rerender(form());
+    expectKeysInReach(false);
     act(() => jest.advanceTimersByTime(300));
     expect(keypad.getField()).toBeUndefined();
     expect(panel()).toBeNull();

@@ -151,7 +151,7 @@ function PageKeypadOverlay({
           style={StyleSheet.absoluteFill}
         >
           {/* This one stays put and takes the taps; the keys slide inside it,
-              and type nothing on their way down */}
+              out of reach of touches and screen readers on their way down */}
           <View
             testID="perp-trading-keypad-panel"
             collapsable={false}
@@ -160,7 +160,15 @@ function PageKeypadOverlay({
               setPanelHeight(event.nativeEvent.layout.height)
             }
           >
-            <Animated.View collapsable={false} style={panelStyle}>
+            <Animated.View
+              pointerEvents={visible ? 'auto' : 'none'}
+              accessibilityElementsHidden={!visible}
+              importantForAccessibility={
+                visible ? 'auto' : 'no-hide-descendants'
+              }
+              collapsable={false}
+              style={panelStyle}
+            >
               <KeypadGestureRoot>
                 <YStack
                   bg="$bgApp"
