@@ -9,7 +9,6 @@ const path = require('node:path');
 
 const {
   TEST_FILE_RE,
-  isClientRuntimeFile,
   isRawConsoleRestrictedFile,
 } = require('./arch-brief-rules');
 
