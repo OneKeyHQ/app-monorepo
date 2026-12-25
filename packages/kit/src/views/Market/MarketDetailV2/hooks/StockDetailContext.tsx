@@ -758,6 +758,7 @@ export function StockDetailProvider({
     stockId: normalizedStockId,
     stockDetail: currentStockDetail,
     isStockDetailError,
+    isMarketStatusFresh: isStockDetailReady,
   });
 
   const stockQuoteFetchedAt = isStockDetailReady
