@@ -34,15 +34,16 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import {
-  EAppUpdateStatus,
   EUpdateFileType,
   getUpdateFileType,
   isAllowedFeaturedHref,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type {
   IFeaturedChangelog,
   IFeaturedItem,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -51,6 +52,7 @@ import { parseNotificationPayload } from '@onekeyhq/shared/src/utils/notificatio
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import { openUpdateStore } from '../../../components/AppUpdate/updateDialogs';
 import { isForceUpdateStrategy } from '../../../components/AppUpdate/updateStrategy';
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
@@ -140,7 +142,7 @@ function useFeaturedCta({
   const navigation = useAppNavigation();
   const preview = useContext(FeaturedChangelogPreviewContext);
   const [appUpdateInfo] = useAppUpdatePersistAtom();
-  const { downloadPackage, downloadASC } = useDownloadPackage();
+  const { requestTransfer } = useDownloadPackage();
 
   // In preview mode the CTA is inert (see onCtaPress), so the real update
   // fields are intentionally absent — only `latestVersion` (the target) feeds
@@ -162,8 +164,18 @@ function useFeaturedCta({
       }),
     [latestVersion, jsBundleVersion],
   );
+  const previewAction = Machine.rules.PreviewAction({
+    shell: updateFileType === EUpdateFileType.appShell,
+    store: !!storeUrl?.startsWith('https://'),
+    source: !!(downloadUrl || jsBundle?.downloadUrl),
+  });
   const shouldOpenStore =
-    isPreInstall && updateFileType === EUpdateFileType.appShell && !!storeUrl;
+    isPreInstall &&
+    Machine.act(previewAction, {
+      Store: () => true,
+      Ignore: () => false,
+      Transfer: () => false,
+    });
 
   let ctaText =
     activeFeature?.ctaText ??
@@ -209,51 +221,37 @@ function useFeaturedCta({
     const closeIfUnlocked = isLocked ? () => undefined : closeDialog;
 
     if (isPreInstall) {
-      if (shouldOpenStore && storeUrl) {
-        // Server-driven store URL must reach the store app via the system
-        // browser; in-app browsers never trigger universal links.
-        openUrlExternal(storeUrl, { useSystemBrowser: true });
-        await closeIfUnlocked();
-        return;
-      }
-      if (downloadUrl || jsBundle?.downloadUrl) {
-        if (status === EAppUpdateStatus.notify) {
-          void downloadPackage();
-        } else if (status === EAppUpdateStatus.downloadASCFailed) {
-          void downloadASC?.();
-        } else if (
-          status &&
-          [
-            EAppUpdateStatus.done,
-            EAppUpdateStatus.failed,
-            EAppUpdateStatus.updateIncomplete,
-            EAppUpdateStatus.downloadPackageFailed,
-            EAppUpdateStatus.verifyASCFailed,
-            EAppUpdateStatus.verifyPackageFailed,
-          ].includes(status)
-        ) {
-          void downloadPackage({ userInitiated: true });
-        }
-        const release = acquireDeferredGuideBlocker();
-        try {
-          await closeDialog();
-        } catch (error) {
-          release();
-          throw error;
-        }
-        setTimeout(() => {
-          try {
-            navigation.pushModal(EModalRoutes.AppUpdateModal, {
-              screen: EAppUpdateRoutes.DownloadVerify,
-              params: { isForceUpdate: isLocked },
-            });
-          } finally {
-            release();
+      await Machine.act(previewAction, {
+        Store: async () => {
+          if (storeUrl?.startsWith('https://')) {
+            await openUpdateStore(storeUrl, isLocked);
           }
-        }, 300);
-        return;
-      }
-      await closeIfUnlocked();
+          await closeIfUnlocked();
+        },
+        Ignore: async () => {
+          await closeIfUnlocked();
+        },
+        Transfer: async () => {
+          void requestTransfer(status, updateIntent(appUpdateInfo));
+          const release = acquireDeferredGuideBlocker();
+          try {
+            await closeDialog();
+          } catch (error) {
+            release();
+            throw error;
+          }
+          setTimeout(() => {
+            try {
+              navigation.pushModal(EModalRoutes.AppUpdateModal, {
+                screen: EAppUpdateRoutes.DownloadVerify,
+                params: { isForceUpdate: isLocked },
+              });
+            } finally {
+              release();
+            }
+          }, 300);
+        },
+      });
       return;
     }
 
@@ -263,13 +261,11 @@ function useFeaturedCta({
     preview,
     isPreInstall,
     isLocked,
-    shouldOpenStore,
+    previewAction,
     storeUrl,
-    downloadUrl,
-    jsBundle?.downloadUrl,
     status,
-    downloadASC,
-    downloadPackage,
+    appUpdateInfo,
+    requestTransfer,
     navigation,
     closeDialog,
     activeFeature,

@@ -332,6 +332,7 @@
     "@formatjs/icu-messageformat-parser": "2.7.8",
     "@lavamoat/aa": "5.0.1",
     "@lavamoat/git-safe-dependencies": "1.0.1",
+    "@onekeyfe/tla-decision-codegen": "6.9.0-30",
     "@open-wc/webpack-import-meta-loader": "^0.4.7",
     "@pmmmwh/react-refresh-webpack-plugin": "^0.5.11",
     "@react-native-community/cli": "^18.0.1",

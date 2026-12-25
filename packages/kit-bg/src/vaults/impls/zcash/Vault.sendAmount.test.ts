@@ -12,13 +12,24 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { ETranslations } from '@onekeyhq/shared/src/locale/enum/translations';
 import { loadLocaleMessages } from '@onekeyhq/shared/src/locale/localeLoaders';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { setLocalWalletRemoteConfigs } from '../../localWallet/remoteConfig';
 
 import Vault from './Vault';
 
 const originalIntl = appLocale.intl;
-afterEach(() => setLocalWalletRemoteConfigs({}));
+// The fee policy read races the display wait; a real wait leaves its timer running after the suite.
+let displayWait: jest.SpyInstance;
+beforeEach(() => {
+  displayWait = jest
+    .spyOn(timerUtils, 'wait')
+    .mockReturnValue(new Promise(() => undefined));
+});
+afterEach(() => {
+  displayWait.mockRestore();
+  setLocalWalletRemoteConfigs({});
+});
 beforeAll(async () => {
   appLocale.setLocale('en-US', await loadLocaleMessages('en-US'));
 });
@@ -147,6 +158,108 @@ describe('Zcash send amount intent', () => {
     expect(pools?.find((item) => item.key === 'transparent')).toMatchObject({
       isDefault: true,
     });
+  });
+
+  // The recipient picks the source the send page starts on; one that cannot pay anything gives way to one that can.
+  async function defaultSendPools(vault: Vault, toAddress: string) {
+    const pools = await vault.listLocalWalletSendPools({
+      accountId: 'test-account',
+      toAddress,
+    });
+    return pools?.filter((item) => item.isDefault).map((item) => item.key);
+  }
+
+  it('starts a unified recipient from transparent funds when the private pool is empty', async () => {
+    const { vault } = createVault(balance('0', '50000000'));
+    expect(await defaultSendPools(vault, 'u1-recipient')).toEqual([
+      'transparent',
+    ]);
+  });
+
+  it('starts a transparent recipient from private funds when the transparent pool is empty', async () => {
+    const { vault } = createVault(balance('50000000', '0'));
+    expect(await defaultSendPools(vault, 't1-recipient')).toEqual(['ironwood']);
+  });
+
+  it.each([
+    ['both pools hold funds', '50000000', '50000000'],
+    ['neither pool holds funds', '0', '0'],
+  ])(
+    'keeps the source the recipient picks when %s',
+    async (_, ironwood, transparent) => {
+      const { vault } = createVault(balance(ironwood, transparent));
+      expect(await defaultSendPools(vault, 'u1-recipient')).toEqual([
+        'ironwood',
+      ]);
+      expect(await defaultSendPools(vault, 't1-recipient')).toEqual([
+        'transparent',
+      ]);
+    },
+  );
+
+  // The smallest fee here is 10000 zat: a balance at or under it sends nothing.
+  it.each([
+    ['at the smallest fee', '10000', 'transparent'],
+    ['just over the smallest fee', '10001', 'ironwood'],
+  ])(
+    'counts a private balance %s by whether it can pay anything',
+    async (_, ironwood, expected) => {
+      const { vault } = createVault(balance(ironwood, '50000000'));
+      expect(await defaultSendPools(vault, 'u1-recipient')).toEqual([expected]);
+    },
+  );
+
+  it('does not move to a pool that cannot pay the fee either', async () => {
+    const { vault } = createVault(balance('0', '10000'));
+    expect(await defaultSendPools(vault, 'u1-recipient')).toEqual(['ironwood']);
+  });
+
+  it('starts from transparent funds while the private scan has found nothing yet', async () => {
+    const { vault } = createVault({
+      ...balance('0', '50000000'),
+      isComplete: false,
+    });
+    Object.assign(vault.backgroundApi, {
+      servicePrivacyChain: { getLocalWalletSyncProgress: async () => ({}) },
+    });
+    expect(await defaultSendPools(vault, 'u1-recipient')).toEqual([
+      'transparent',
+    ]);
+  });
+
+  it('keeps the source the recipient picks while the other balance is unknown', async () => {
+    const { vault } = createVault(balance('0', '0'));
+    const logError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    Object.assign(vault, {
+      zcashGetIndexerTransparentBalance: async () => {
+        throw new OneKeyLocalError('indexer offline');
+      },
+    });
+    expect(await defaultSendPools(vault, 'u1-recipient')).toEqual(['ironwood']);
+    logError.mockRestore();
+  });
+
+  it('counts only a zero balance as empty when the fee policy does not answer', async () => {
+    const withoutFeePolicy = (ironwood: string) => {
+      const { vault } = createVault(balance(ironwood, '50000000'));
+      return Object.assign(vault, {
+        // Its own network id: the fee policy read remembers its last answer per network.
+        networkId: 'zec--no-fee-policy',
+        zcashGetApi: async () => ({
+          getTransactionPolicy: async () => {
+            throw new OneKeyLocalError('runtime offline');
+          },
+        }),
+      });
+    };
+    expect(
+      await defaultSendPools(withoutFeePolicy('0'), 'u1-recipient'),
+    ).toEqual(['transparent']);
+    expect(
+      await defaultSendPools(withoutFeePolicy('1'), 'u1-recipient'),
+    ).toEqual(['ironwood']);
   });
 
   function request(amount: string, isMaxSend = false, to = 'u1-recipient') {

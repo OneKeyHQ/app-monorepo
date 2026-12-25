@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useThrottledCallback } from 'use-debounce';
 
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -138,22 +139,28 @@ const verifyPackage: IVerifyPackage = async (params) => {
   }
 };
 
-const checkPackageAvailability: ICheckPackageAvailability = async ({
-  latestVersion,
-  downloadedEvent,
-}) => {
+const checkPackageAvailability = (
+  { latestVersion, downloadedEvent }: IAppUpdateInfo,
+  checkInstallLocation = false,
+): ReturnType<ICheckPackageAvailability> => {
   if (!latestVersion || downloadedEvent?.latestVersion !== latestVersion) {
-    return { status: EAppUpdatePackageAvailabilityStatus.notPrepared };
+    return Promise.resolve({
+      status: EAppUpdatePackageAvailabilityStatus.notPrepared,
+    });
   }
   return runUpdateOperation('install', () =>
     globalThis.desktopApiProxy.appUpdate.getDownloadedFileAvailability({
       latestVersion,
       downloadUrl: downloadedEvent?.downloadUrl,
+      ...(checkInstallLocation ? { checkInstallLocation: true } : {}),
     }),
   );
 };
 
-const installPackage: IInstallPackage = async (params) => {
+const assertInstallable = async (
+  params: IAppUpdateInfo,
+  checkInstallLocation = false,
+) => {
   const { downloadedEvent } = params;
   if (
     !params.latestVersion ||
@@ -165,7 +172,10 @@ const installPackage: IInstallPackage = async (params) => {
       step: 'install',
     });
   }
-  const availability = await checkPackageAvailability(params);
+  const availability = await checkPackageAvailability(
+    params,
+    checkInstallLocation,
+  );
   if (availability.status === EAppUpdatePackageAvailabilityStatus.missing) {
     throw createUpdateError({
       code: EUpdateErrorCode.packageMissing,
@@ -184,6 +194,17 @@ const installPackage: IInstallPackage = async (params) => {
       step: 'install',
     });
   }
+  return downloadedEvent;
+};
+
+// Older main processes stage irrevocably in prepareMacInstall. Their read-only
+// availability endpoint safely ignores the optional location check.
+const preflightMacInstall = async (params: IAppUpdateInfo) => {
+  await assertInstallable(params, true);
+};
+
+const installPackage: IInstallPackage = async (params) => {
+  const downloadedEvent = await assertInstallable(params);
   return withUpdateError('install', async () => {
     const [installStarted] = await Promise.all([
       globalThis.desktopApiProxy.appUpdate.installPackage({
@@ -199,22 +220,6 @@ const installPackage: IInstallPackage = async (params) => {
     ]);
     return installStarted;
   });
-};
-
-const prepareMacInstall = async (params: IAppUpdateInfo): Promise<void> => {
-  if (!params.downloadedEvent?.downloadUrl || !params.latestVersion) {
-    throw createUpdateError({
-      code: EUpdateErrorCode.packageMissing,
-      step: 'install',
-    });
-  }
-  await runUpdateOperation('install', () =>
-    globalThis.desktopApiProxy.appUpdate.prepareMacInstall({
-      ...params.downloadedEvent,
-      latestVersion: params.latestVersion,
-      buildNumber: String(platformEnv.buildNumber || 1),
-    }),
-  );
 };
 
 const prepareQuitInstall: NonNullable<
@@ -330,7 +335,7 @@ export const AppUpdate: IAppUpdate = {
   downloadASC,
   checkPackageAvailability,
   installPackage,
-  prepareMacInstall,
+  preflightMacInstall,
   prepareQuitInstall,
   manualInstallPackage,
   clearPackage,
@@ -366,12 +371,7 @@ export const BundleUpdate: IBundleUpdate = {
     ),
   installBundle: (params) => {
     const target = `${params?.latestVersion ?? ''}:${params?.bundleVersion ?? ''}`;
-    if (bundleInstallPromise && bundleInstallTarget !== target) {
-      return Promise.reject(
-        new OneKeyLocalError('BUNDLE_INSTALL_TARGET_CONFLICT'),
-      );
-    }
-    if (!bundleInstallPromise) {
+    const install = () => {
       bundleInstallTarget = target;
       // Keep the successful operation until restart; share failures with all callers.
       bundleInstallPromise = (async () => {
@@ -383,8 +383,29 @@ export const BundleUpdate: IBundleUpdate = {
         bundleInstallTarget = undefined;
         throw error;
       });
-    }
-    return bundleInstallPromise;
+      return bundleInstallPromise;
+    };
+    const pending = bundleInstallPromise;
+    const join = () =>
+      pending ?? Promise.reject(new OneKeyLocalError('BUNDLE_INSTALL_MISSING'));
+    return Machine.flow(
+      'InstallRequest',
+      {
+        pending: !!pending,
+        same: bundleInstallTarget === target,
+        failed: false,
+      },
+      {
+        Conflict: () =>
+          Promise.reject(
+            new OneKeyLocalError('BUNDLE_INSTALL_TARGET_CONFLICT'),
+          ),
+        Join: join,
+        RestartOnly: join,
+        Replace: install,
+        Install: install,
+      },
+    );
   },
   getFallbackBundles: () =>
     globalThis.desktopApiProxy.bundleUpdate.getFallbackUpdateBundleData(),

@@ -10,7 +10,9 @@ import {
   createUpdateError,
   decodeUpdateErrorWire,
   getUpdateError,
+  isRetryableUpdateError,
   runUpdateOperation,
+  shouldRefreshUpdateUrl,
 } from './error';
 
 const wire = (payload: unknown) =>
@@ -225,4 +227,44 @@ test('does not propagate a raw operation failure across the shared boundary', as
   });
   expect((rejected as Error).message).not.toContain('/Users/private');
   expect((rejected as Error).message).not.toContain('secret');
+});
+
+describe('update transport classification', () => {
+  test.each([
+    [undefined, false, false],
+    [99, false, false],
+    [500.5, false, false],
+    [600, false, false],
+    [200, false, false],
+    [400, false, false],
+    [404, false, false],
+    [401, false, true],
+    [403, false, true],
+    [408, true, false],
+    [416, true, false],
+    [429, true, false],
+    [500, true, false],
+    [501, false, false],
+    [502, true, false],
+    [503, true, false],
+    [505, false, false],
+    [599, true, false],
+  ] as const)('HTTP %s', (httpStatus, retry, renew) => {
+    const error = {
+      code: EUpdateErrorCode.httpError,
+      step: 'download' as const,
+      httpStatus,
+    };
+    expect(isRetryableUpdateError(error)).toBe(retry);
+    expect(shouldRefreshUpdateUrl(error)).toBe(renew);
+  });
+
+  test.each([EUpdateErrorCode.networkError, EUpdateErrorCode.timeout])(
+    '%s never renews the URL',
+    (code) => {
+      const error = { code, step: 'download' as const, httpStatus: 403 };
+      expect(isRetryableUpdateError(error)).toBe(true);
+      expect(shouldRefreshUpdateUrl(error)).toBe(false);
+    },
+  );
 });
