@@ -224,7 +224,8 @@ Completion == {
     Manual |-> <<"Completion","ShowChangelog">>, Force |-> <<"Completion","ShowChangelog">>,
     DesktopPackage |-> <<"Completion","NotifyDesktop">>,
     AlreadySeen |-> CommitCompletion, Rollback |-> CommitCompletion,
-    Silent |-> CommitCompletion, Seamless |-> CommitCompletion]),
+    Silent |-> CommitCompletion, Seamless |-> CommitCompletion,
+    ActionFailed |-> Stop]),
   Row("Completion", {"ShowChangelog","NotifyDesktop"}, [
     NoticePrepared |-> CommitCompletion, ActionFailed |-> Stop]),
   Row("Committing", {"CommitCompletion"}, [
@@ -317,7 +318,7 @@ ReceiptChoice(f) ==
          [] f.status = "verifyASCFailed" -> "RetrySignature"
          [] OTHER -> IF f.retryable THEN "RetryArchive" ELSE "InvalidReceipt"
 RecoveryChoice(f) ==
-  IF f.status \notin Failures \/ (~f.timer /\ f.status \notin Broken) \/ ~f.retryable THEN "Rejected"
+  IF f.status \notin Failures \/ (~f.timer /\ (f.status \notin Broken \/ f.exhausted)) \/ ~f.retryable THEN "Rejected"
   ELSE IF f.timer /\ f.exhausted THEN "Exhausted"
   ELSE "ReadControl"
 \* Keep control reads lazy. An exhausted timer must freeze even when the target is blocked.
@@ -411,7 +412,7 @@ MachineRules == [
   QueueProbe |-> [f \in [same:BOOLEAN,valid:BOOLEAN] |-> IF f.same /\ f.valid THEN "Stored" ELSE "Rejected"],
   ForegroundHost |-> [f \in [web:BOOLEAN] |-> ~f.web],
   DesktopHost |-> [f \in [desktop:BOOLEAN,store:BOOLEAN] |-> f.desktop /\ ~f.store],
-  DesktopCheck |-> [f \in [done:BOOLEAN,shell:BOOLEAN] |-> IF f.done \/ f.shell THEN "Skip" ELSE "ReadBuild"],
+  DesktopCheck |-> [f \in [ready:BOOLEAN,shell:BOOLEAN] |-> IF f.ready /\ f.shell THEN "ReadBuild" ELSE "Skip"],
   DesktopRecovery |-> [f \in [known:BOOLEAN,advanced:BOOLEAN] |-> IF f.known /\ ~f.advanced THEN "Manual" ELSE "Skip"],
   QueueCommit |-> [f \in [result:{"Stored","Rejected","Skipped"},rollback:BOOLEAN] |->
     IF f.result = "Skipped" THEN "Publish"
@@ -461,8 +462,8 @@ MachineRules == [
     IF ~f.ready THEN "Wait" ELSE IF ~f.matches THEN "Missing" ELSE IF f.shell THEN "Shell" ELSE "Bundle"],
   AfterTask |-> [f \in [started:BOOLEAN,cancelled:BOOLEAN,terminal:BOOLEAN,acknowledged:BOOLEAN] |->
     f.started /\ ~f.cancelled /\ ~f.terminal /\ ~f.acknowledged],
-  ForegroundOwner |-> [f \in [installed:BOOLEAN,ready:BOOLEAN,owned:BOOLEAN,retired:BOOLEAN,control:{"Allow","Freeze","Ignore"}] |->
-    IF f.ready /\ ~f.installed /\ (f.control # "Allow" \/ f.retired \/ f.owned) THEN "Wait" ELSE "Inspect"],
+  ForegroundOwner |-> [f \in [installed:BOOLEAN,ready:BOOLEAN,owned:BOOLEAN,retired:BOOLEAN,manualExpired:BOOLEAN,control:{"Allow","Freeze","Ignore"}] |->
+    IF f.ready /\ ~f.installed /\ (f.control # "Allow" \/ (f.retired /\ ~f.manualExpired) \/ f.owned) THEN "Wait" ELSE "Inspect"],
   NoticeClaim |-> [f \in [same:BOOLEAN,installed:BOOLEAN,seen:BOOLEAN,busy:BOOLEAN] |->
     IF ~f.same \/ ~f.installed THEN "Superseded" ELSE IF f.seen THEN "AlreadySeen"
     ELSE IF f.busy THEN "Deferred" ELSE "Claimed"],
@@ -515,8 +516,8 @@ MachineRules == [
   OfferMode |-> [f \in [mode:WireModes] |-> IF f.mode = "Unknown" THEN "Manual" ELSE f.mode],
   PreferenceResult |-> [f \in [enabled:BOOLEAN] |-> IF f.enabled THEN "Enabled" ELSE "AutoOff"],
   ChannelResult |-> [f \in [store:BOOLEAN,force:BOOLEAN] |-> IF ~f.store THEN "Direct" ELSE IF f.force THEN "ForcedStore" ELSE "Store"],
-  StartOffer |-> [f \in [shell:BOOLEAN,ready:BOOLEAN,prompted:BOOLEAN,update:BOOLEAN,rollback:BOOLEAN,notify:BOOLEAN] |->
-    IF f.prompted \/ f.ready THEN "NoChange" ELSE IF f.update THEN IF f.shell THEN "ShellNewer" ELSE "BundleNewer"
+  StartOffer |-> [f \in [shell:BOOLEAN,ready:BOOLEAN,prompted:BOOLEAN,update:BOOLEAN,rollback:BOOLEAN,notify:BOOLEAN,auto:BOOLEAN] |->
+    IF f.prompted \/ f.ready THEN "NoChange" ELSE IF f.update /\ (~f.auto \/ f.notify) THEN IF f.shell THEN "ShellNewer" ELSE "BundleNewer"
     ELSE IF f.rollback /\ f.notify THEN "BundleOlder" ELSE "NoChange"],
   Release |-> [f \in ReleaseFacts |-> ReleasePath(f)],
   DownloadRelease |-> [f \in ReleaseFacts |-> ReleasePath(f) = "ReadArtifact"],
@@ -862,7 +863,7 @@ MachineRules == [
   Refetch |-> [f \in [preserve:BOOLEAN,enabled:BOOLEAN,source:BOOLEAN,code:Codes] |->
     ~f.preserve /\ f.enabled /\ (~f.source \/ f.code \in {"INTEGRITY_FAILED","SECURITY_REJECTED","HTTP_ERROR"})],
   Desktop |-> [f \in [desktopShell:BOOLEAN,store:BOOLEAN,version:BOOLEAN,compatible:BOOLEAN,blocked:BOOLEAN] |->
-    IF ~f.desktopShell THEN "Allow" ELSE IF f.store \/ ~f.version \/ ~f.compatible \/ f.blocked THEN "Reject" ELSE "Control"],
+    IF f.store \/ (f.desktopShell /\ (~f.version \/ ~f.compatible \/ f.blocked)) THEN "Reject" ELSE "Control"],
   Prepare |-> [f \in [desktop:BOOLEAN,mac:BOOLEAN,bundle:BOOLEAN,forced:BOOLEAN,store:BOOLEAN] |->
     IF f.bundle \/ f.forced \/ f.store THEN "Skip" ELSE IF f.mac THEN "Mac" ELSE IF f.desktop THEN "Quit" ELSE "Skip"],
   Quarantine |-> [f \in [desktopShell:BOOLEAN,code:Codes] |-> f.desktopShell /\ f.code = "INTEGRITY_FAILED"],
@@ -897,7 +898,7 @@ PolicyChecks ==
   /\ (\A f \in DOMAIN MachineRules.ForegroundOwner :
         f.owned /\ f.ready /\ ~f.installed => MachineRules.ForegroundOwner[f] = "Wait")
   /\ (\A f \in DOMAIN MachineRules.ForegroundOwner :
-        f.ready /\ ~f.installed /\ (f.retired \/ f.control # "Allow") => MachineRules.ForegroundOwner[f] = "Wait")
+        f.ready /\ ~f.installed /\ ((f.retired /\ ~f.manualExpired) \/ f.control # "Allow") => MachineRules.ForegroundOwner[f] = "Wait")
   /\ (\A f \in DOMAIN MachineRules.InstallerSlot :
         MachineRules.InstallerSlot[f] = "Acquire" => ~f.bg /\ ~f.ui /\ ~f.busy)
   /\ (\A f \in DOMAIN MachineRules.ActivationResult :
@@ -974,6 +975,14 @@ PolicyChecks ==
         (f.running \/ f.applied) => MachineRules.RefreshOwner[f] = "InspectActivation" /\ Decide("Confirm","Refresh")[2] = "InspectActivation")
   /\ (\A f \in DOMAIN MachineRules.CompletionGate :
         f.locked => MachineRules.CompletionGate[f] # "Finalize")
+  /\ (\A f \in DOMAIN MachineRules.StartOffer :
+        (f.auto \/ ~f.update) /\ ~f.notify => MachineRules.StartOffer[f] = "NoChange")
+  /\ (\A f \in DOMAIN MachineRules.Desktop :
+        MachineRules.Desktop[f] \in {"Reject","Control"} /\ (f.store => MachineRules.Desktop[f] = "Reject"))
+  /\ (\A f \in DOMAIN MachineRules.DesktopCheck :
+        (MachineRules.DesktopCheck[f] = "ReadBuild") <=> (f.ready /\ f.shell))
+  /\ (\A f \in DOMAIN MachineRules.Recovery :
+        ~f.timer /\ f.exhausted => MachineRules.Recovery[f] = "Rejected")
 
 Terminal(s) == s \in {"Completed","Stopped","TransportDone"}
 ValidDecision(s,e,r) ==

@@ -15,6 +15,7 @@ import {
   getUpdateFileType,
   isFirstLaunchAfterUpdated,
   isNeedUpdate,
+  isStoreUpdateChannel,
   isWhatsNewShown,
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
@@ -474,12 +475,13 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               shell,
               rollback: !!release?.isRollback,
               notify: response?.status === EAppUpdateStatus.notify,
+              auto: isAutoUpdateStrategy(strategy),
             })
           ],
         onReadChannel: async () =>
           PolicyEvent[
             Machine.rules.ChannelResult({
-              store: !!response?.storeUrl || !!platformEnv.isDesktopStore,
+              store: isStoreUpdateChannel(response),
               force: strategy === EUpdateStrategy.force,
             })
           ],
@@ -769,21 +771,29 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           command: PolicyEvent.Startup | PolicyEvent.Unlocked,
         ) =>
           runFromSnapshot(PolicyState.AwaitUnlock, command, {
-            onFinalize: async () =>
-              PolicyEvent[
-                Machine.rules.FinalResult({
-                  mode: wireMode(info.updateStrategy),
-                  rollback: !!info.isRollbackTarget,
-                  desktopPackage: Machine.rules.DesktopNotice({
-                    desktop: !!platformEnv.isDesktop,
-                    shell: fileType === EUpdateFileType.appShell,
-                    forced: info.updateStrategy === EUpdateStrategy.force,
-                    store: !!info.storeUrl,
-                  }),
-                  alreadySeen:
-                    await service.wasCompletionShown(isWhatsNewShown()),
-                })
-              ],
+            onFinalize: async () => {
+              try {
+                return PolicyEvent[
+                  Machine.rules.FinalResult({
+                    mode: wireMode(info.updateStrategy),
+                    rollback: !!info.isRollbackTarget,
+                    desktopPackage: Machine.rules.DesktopNotice({
+                      desktop: !!platformEnv.isDesktop,
+                      shell: fileType === EUpdateFileType.appShell,
+                      forced: info.updateStrategy === EUpdateStrategy.force,
+                      store: isStoreUpdateChannel(info),
+                    }),
+                    alreadySeen:
+                      await service.wasCompletionShown(isWhatsNewShown()),
+                  })
+                ];
+              } catch (error) {
+                defaultLogger.app.appUpdate.log(
+                  getUpdateError(error, 'install').code,
+                );
+                return PolicyEvent.ActionFailed;
+              }
+            },
             onCommitCompletion: commit,
             onNotifyDesktop: () =>
               prepare(async () => {
@@ -867,7 +877,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 !!info.updateError && isRetryableUpdateError(info.updateError),
             },
             {
-              Idle: () => {},
+              Idle: () => {
+                scheduleFetchUpdateInfo(true, false);
+              },
               Fetch: () => {
                 scheduleFetchUpdateInfo();
               },
@@ -1069,6 +1081,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       intent?: string;
       step?: IRecoveryStep;
       recoveryId?: string;
+      promptForce?: boolean;
     }) => {
       void (async () => {
         // A recovery event can cross heaps before the failed transfer releases its slot.
@@ -1089,6 +1102,37 @@ export function useAppUpdateForegroundEffects(enabled = true) {
             Check: async () => {
               const info =
                 await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+              if (payload.promptForce) {
+                const { shouldUpdate } = isNeedUpdate({
+                  latestVersion: info.latestVersion,
+                  jsBundleVersion: info.jsBundleVersion,
+                  status: info.status,
+                });
+                Machine.flow(
+                  'SyncPrompt',
+                  {
+                    prompted: false,
+                    status: info.status,
+                    forced: isForceUpdateStrategy(info.updateStrategy),
+                    auto: isAutoUpdateStrategy(
+                      info.updateStrategy ?? EUpdateStrategy.manual,
+                    ),
+                    update:
+                      !!shouldUpdate && payload.intent === updateIntent(info),
+                    host: !!(platformEnv.isNative || platformEnv.isDesktop),
+                  },
+                  {
+                    Force: () => {
+                      if (!disposed && info.latestVersion) {
+                        onForceUpdate(info.latestVersion);
+                      }
+                    },
+                    Offer: () => undefined,
+                    Ignore: () => undefined,
+                  },
+                );
+                return;
+              }
               const start = () => {
                 if (!disposed) return downloadPackage(payload.intent);
                 return undefined;
@@ -1097,9 +1141,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 'AutoStart',
                 {
                   same: payload.intent === updateIntent(info),
-                  store:
-                    !!info.storeUrl &&
-                    getUpdateFileType(info) === EUpdateFileType.appShell,
+                  store: isStoreUpdateChannel(info),
                   rollback: !!info.isRollbackTarget,
                   notify: info.status === EAppUpdateStatus.notify,
                   desktopShell:

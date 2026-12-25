@@ -770,6 +770,7 @@ export interface IAppEventBusPayload {
     // (e.g. jsBundle verifyASCFailed recovery retains downloadedEvent/fallback).
     step?: IRecoveryStep;
     recoveryId?: string;
+    promptForce?: boolean;
   };
   [EAppEventBusNames.OpenAppUpdateDetails]: undefined;
   [EAppEventBusNames.AppUpdateCompleted]: { version: string };

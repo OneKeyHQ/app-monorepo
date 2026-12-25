@@ -35,8 +35,7 @@ A single BG writer serializes atom updates. The synchronous install slot uses
 compare-and-set against the entire task. This does not make writes to separate
 storage keys atomic or provide a cross-process lock.
 
-Edit the policy sources and regenerate artifacts together. The separate
-[UpdateModule](UpdateModule.tla) checks concurrent workers and durable state.
+Edit the policy sources and regenerate artifacts together.
 
 The queue owner journals a pending write before changing the installation
 task. On BG startup or the next enqueue it compares the actual task identity,
@@ -141,9 +140,9 @@ conflicting classifications and invalid entry points fail verification.
 ## Generate and review
 
 Run from the App root with Node, Java 17, Kotlin, Swift, Git and the normal immutable Yarn
-install. The first command downloads and checks the pinned TLC jar, runs the
-existing concurrency checks, verifies the committed TypeScript and writes
-the offline reviews. CI uploads both reports as `UpdatePolicy-review`.
+install. The first command downloads and checks the pinned TLC jar, verifies
+the committed TypeScript and writes the offline reviews. CI uploads both
+reports as `UpdatePolicy-review`.
 
 ```sh
 formal=packages/shared/src/appUpdate/formal

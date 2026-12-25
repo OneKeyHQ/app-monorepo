@@ -93,6 +93,15 @@ export function updateIntent(_info: IAppUpdateInfo): string {
   return '';
 }
 
+export function isStoreUpdateChannel(
+  _info?: Pick<
+    IAppUpdateInfo,
+    'storeUrl' | 'latestVersion' | 'jsBundleVersion'
+  >,
+): boolean {
+  return false;
+}
+
 export function reentryFacts(
   _info: IAppUpdateInfo,
   command: 'Accept' | 'AutoEnabled',

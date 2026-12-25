@@ -59,8 +59,11 @@ export function launchStorage(launchId: string): OperationStorage<ILaunchData> {
     if (receipt.id === launchId || receipt.joined === launchId) return receipt;
     // Only a compatible in-flight first step can be inspected. An old
     // HandedOff result says nothing about this process's actual native target.
+    // Strip any stale `joined` claim left by a dead prior process so a third
+    // cold start never deadlocks in createOwner with MachineFailure.Busy.
     const checkpoint = receipt.checkpoint;
-    return receipt.status === 'active' &&
+    if (
+      receipt.status === 'active' &&
       typeof receipt.id === 'string' &&
       !!receipt.id &&
       receipt.seed === 'Launch' &&
@@ -71,8 +74,14 @@ export function launchStorage(launchId: string): OperationStorage<ILaunchData> {
       checkpoint.event === 'Startup' &&
       checkpoint.step === 1 &&
       checkpoint.pending === true
-      ? receipt
-      : null;
+    ) {
+      if (receipt.joined !== undefined && receipt.joined !== receipt.id) {
+        const { joined: _staleJoined, ...recoverable } = receipt;
+        return recoverable;
+      }
+      return receipt;
+    }
+    return null;
   }
   return {
     load: async () => readLaunch(),

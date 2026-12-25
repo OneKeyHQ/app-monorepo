@@ -222,6 +222,17 @@ export function updateIntent(info: IAppUpdateInfo) {
     ],
   ]);
 }
+export function isStoreUpdateChannel(
+  info?: Pick<IAppUpdateInfo, 'storeUrl' | 'latestVersion' | 'jsBundleVersion'>,
+): boolean {
+  if (info && getUpdateFileType(info) !== EUpdateFileType.appShell) {
+    return false;
+  }
+  return Boolean(
+    info?.storeUrl?.startsWith('https://') || platformEnv.isDesktopStore,
+  );
+}
+
 export function reentryFacts(
   info: IAppUpdateInfo,
   command: 'Accept' | 'AutoEnabled',
@@ -234,7 +245,7 @@ export function reentryFacts(
     desktop: !!platformEnv.isDesktop,
     auto: isAutoUpdateStrategy(info.updateStrategy),
     shell: getUpdateFileType(info) === EUpdateFileType.appShell,
-    store: !!info.storeUrl,
+    store: isStoreUpdateChannel(info),
     enabled: !manual,
   };
 }

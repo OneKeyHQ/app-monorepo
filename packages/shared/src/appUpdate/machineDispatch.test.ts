@@ -101,7 +101,8 @@ function hostBranches(source: string, wrappers = new Set(projections)) {
         }
         if (
           !callee.isMemberExpression() ||
-          !callee.get('object').matchesPattern('Machine.rules')
+          (!callee.get('object').matchesPattern('Machine.rules') &&
+            !callee.get('object').matchesPattern('StartupPolicy.rules'))
         )
           return;
         // Numeric limits are data used to collect clock and counter facts.
@@ -166,9 +167,12 @@ test('follows imported rules through wrappers and async aliases', () => {
 test('update entry points dispatch through Machine', () => {
   const files = [
     'kit/src/provider/Bootstrap.tsx',
+    'kit/src/provider/SplashProvider.tsx',
+    'kit/src/routes/config/coldStartOnboardingState.ts',
     'kit/src/views/AppUpdate/pages/ManualInstall.tsx',
     'shared/src/appUpdate/index.ts',
     'shared/src/appUpdate/policy.ts',
+    'shared/src/modules3rdParty/auto-update/error.ts',
     'shared/src/modules3rdParty/auto-update/index.native.ts',
     'shared/src/modules3rdParty/auto-update/index.desktop.ts',
     ...[

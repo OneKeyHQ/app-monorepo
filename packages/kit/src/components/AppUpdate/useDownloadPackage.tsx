@@ -495,25 +495,26 @@ async function verifySignature(
               },
             },
           )
-        : AppUpdate.verifyASC(params),
+        : (() => {
+            activeVerifyCall = AppUpdate.verifyASC(params);
+            return activeVerifyCall;
+          })(),
       timerUtils.wait(MIN_EXECUTION_DURATION),
     ]),
     'verifyASC',
-    fileType === EUpdateFileType.jsBundle
-      ? {
-          onTimeout: () => {
-            // Abort further retries without calling clearDownload() so
-            // resumable partial bytes and diff fallback metadata stay
-            // intact, and retain mutex ownership until any in-flight
-            // verifyBundleASC bridge call settles so resumes cannot collide.
-            stageAbortController.abort();
-            if (activeVerifyCall) {
-              retainDownloadMutexUntil(activeVerifyCall);
-            }
-          },
-          awaitOperationOnTimeout: true,
+    {
+      onTimeout: () => {
+        // Abort further retries without calling clearDownload() so
+        // resumable partial bytes and diff fallback metadata stay
+        // intact, and retain mutex ownership until any in-flight
+        // native/desktop verifyASC bridge call settles so resumes cannot collide.
+        stageAbortController.abort();
+        if (activeVerifyCall) {
+          retainDownloadMutexUntil(activeVerifyCall);
         }
-      : undefined,
+      },
+      awaitOperationOnTimeout: true,
+    },
   );
 }
 
@@ -1012,10 +1013,9 @@ const useDownloadPackageImpl = () => {
                 {
                   Cancel: () => undefined,
                   Location: async () => {
-                    await backgroundApiProxy.serviceAppUpdate.installLocationFailed(
-                      error,
-                      data,
-                    );
+                    await backgroundApiProxy.serviceAppUpdate
+                      .installLocationFailed(error, data)
+                      .catch(() => undefined);
                     await report();
                   },
                   Report: report,
@@ -1048,33 +1048,38 @@ const useDownloadPackageImpl = () => {
                   ),
               },
             );
-          await runFromSnapshot(PolicyState.Ready, Outcome.InstallNow, {
-            onCheckManualGate: async () => {
-              try {
-                return await Machine.flow(
-                  'Intent',
-                  {
-                    same:
-                      options?.intent === undefined ||
-                      options.intent === updateIntent(data),
-                    current: !!data,
-                    manual: true,
-                  },
-                  {
-                    Discard: () => Outcome.Rejected as const,
-                    Accept: checkGate,
-                    AutoEnabled: checkGate,
-                  },
-                );
-              } catch (error) {
-                defaultLogger.app.appUpdate.log(
-                  getUpdateError(error, 'install').code,
-                );
-                return Outcome.Rejected;
-              }
+          await runFromSnapshot(
+            PolicyState.Ready,
+            Outcome.InstallNow,
+            {
+              onCheckManualGate: async () => {
+                try {
+                  return await Machine.flow(
+                    'Intent',
+                    {
+                      same:
+                        options?.intent === undefined ||
+                        options.intent === updateIntent(data),
+                      current: !!data,
+                      manual: true,
+                    },
+                    {
+                      Discard: () => Outcome.Rejected as const,
+                      Accept: checkGate,
+                      AutoEnabled: checkGate,
+                    },
+                  );
+                } catch (error) {
+                  defaultLogger.app.appUpdate.log(
+                    getUpdateError(error, 'install').code,
+                  );
+                  return Outcome.Rejected;
+                }
+              },
+              onRevalidateAndApply: install,
             },
-            onRevalidateAndApply: install,
-          });
+            () => Outcome.Rejected,
+          );
         } finally {
           if (
             recordedInstallSource &&
@@ -1083,12 +1088,14 @@ const useDownloadPackageImpl = () => {
             installSourceSnapshot?.latestVersion &&
             installSourceSnapshot.downloadUrl
           ) {
-            await backgroundApiProxy.serviceAppUpdate.restoreInstallSource(
-              options.installSource,
-              installSourceSnapshot.installSource,
-              installSourceSnapshot.latestVersion,
-              installSourceSnapshot.downloadUrl,
-            );
+            await backgroundApiProxy.serviceAppUpdate
+              .restoreInstallSource(
+                options.installSource,
+                installSourceSnapshot.installSource,
+                installSourceSnapshot.latestVersion,
+                installSourceSnapshot.downloadUrl,
+              )
+              .catch(() => undefined);
           }
         }
       });
@@ -1227,6 +1234,12 @@ const useDownloadPackageImpl = () => {
                       timerUtils.wait(MIN_EXECUTION_DURATION),
                     ]),
                     step,
+                    {
+                      onTimeout: () => {
+                        retainDownloadMutexUntil(operation);
+                      },
+                      awaitOperationOnTimeout: true,
+                    },
                   );
                   if (fetch) log.endDownloadASC(true);
                   else onPrepare(true);
@@ -1630,70 +1643,82 @@ const useDownloadPackageImpl = () => {
             }
           },
           async onCancelAttempt() {
-            const target = stageInfo ?? params;
-            const committed = await service.cancelInFlightUpdate({
-              attemptId,
-              latestVersion: target.latestVersion,
-              jsBundleVersion: target.jsBundleVersion,
-            });
-            return Outcome[
-              Machine.rules.CancelResult({ committed: !!committed })
-            ];
+            try {
+              const target = stageInfo ?? params;
+              const committed = await service.cancelInFlightUpdate({
+                attemptId,
+                latestVersion: target.latestVersion,
+                jsBundleVersion: target.jsBundleVersion,
+              });
+              return Outcome[
+                Machine.rules.CancelResult({ committed: !!committed })
+              ];
+            } catch (e) {
+              const error = getUpdateError(e, 'download');
+              defaultLogger.app.appUpdate.log(error.code);
+              return failureOutcome(error);
+            }
           },
           async onRecordFailure() {
-            if (!failure) return Outcome.ActionFailed;
-            const { step, error, terminal } = failure;
-            if (step === 'download' || receipt) {
-              log.softwareUpdateResult({
-                ...buildSoftwareUpdateParams(
-                  fileType,
-                  stageInfo ?? params,
-                  attemptId ?? getUpdateAttemptId(),
-                ),
-                status: 'failed',
-                failedStep: error.step === 'install' ? 'install' : step,
-                errorCode: error.code,
-                httpStatus: error.httpStatus,
+            try {
+              if (!failure) return Outcome.ActionFailed;
+              const { step, error, terminal } = failure;
+              if (step === 'download' || receipt) {
+                log.softwareUpdateResult({
+                  ...buildSoftwareUpdateParams(
+                    fileType,
+                    stageInfo ?? params,
+                    attemptId ?? getUpdateAttemptId(),
+                  ),
+                  status: 'failed',
+                  failedStep: error.step === 'install' ? 'install' : step,
+                  errorCode: error.code,
+                  httpStatus: error.httpStatus,
+                });
+              }
+              if (step === 'download') {
+                if (
+                  !(await service.downloadPackageFailed(error, {
+                    attemptId,
+                    terminal,
+                  }))
+                )
+                  return Outcome.Rejected;
+                if (terminal !== undefined)
+                  Machine.flow(
+                    'ShowError',
+                    {
+                      silent: params.updateStrategy === EUpdateStrategy.silent,
+                      seamless:
+                        params.updateStrategy === EUpdateStrategy.seamless,
+                    },
+                    {
+                      true: () => showUpdateError(error),
+                      false: () => undefined,
+                    },
+                  );
+                return Outcome.Recorded;
+              }
+              if (!stageInfo) return Outcome.ActionFailed;
+              if (receipt) {
+                const reason = createUpdateError(error);
+                if (step === 'downloadASC') log.endDownloadASC(false, reason);
+                else if (step === 'verifyASC') log.endVerifyASC(false, reason);
+                else if (error.step !== 'install')
+                  log.endVerifyPackage(false, reason);
+              }
+              const recorded = await Machine.act(step, {
+                downloadASC: () => service.downloadASCFailed(error, attemptId),
+                verifyASC: () => service.verifyASCFailed(error, attemptId),
+                verifyPackage: () =>
+                  service.verifyPackageFailed(error, attemptId),
               });
+              return recorded ? Outcome.Recorded : Outcome.Rejected;
+            } catch (e) {
+              const error = getUpdateError(e, 'download');
+              defaultLogger.app.appUpdate.log(error.code);
+              return failureOutcome(error);
             }
-            if (step === 'download') {
-              if (
-                !(await service.downloadPackageFailed(error, {
-                  attemptId,
-                  terminal,
-                }))
-              )
-                return Outcome.Rejected;
-              if (terminal !== undefined)
-                Machine.flow(
-                  'ShowError',
-                  {
-                    silent: params.updateStrategy === EUpdateStrategy.silent,
-                    seamless:
-                      params.updateStrategy === EUpdateStrategy.seamless,
-                  },
-                  {
-                    true: () => showUpdateError(error),
-                    false: () => undefined,
-                  },
-                );
-              return Outcome.Recorded;
-            }
-            if (!stageInfo) return Outcome.ActionFailed;
-            if (receipt) {
-              const reason = createUpdateError(error);
-              if (step === 'downloadASC') log.endDownloadASC(false, reason);
-              else if (step === 'verifyASC') log.endVerifyASC(false, reason);
-              else if (error.step !== 'install')
-                log.endVerifyPackage(false, reason);
-            }
-            const recorded = await Machine.act(step, {
-              downloadASC: () => service.downloadASCFailed(error, attemptId),
-              verifyASC: () => service.verifyASCFailed(error, attemptId),
-              verifyPackage: () =>
-                service.verifyPackageFailed(error, attemptId),
-            });
-            return recorded ? Outcome.Recorded : Outcome.Rejected;
           },
           async onPrepareTarget() {
             try {
@@ -1898,7 +1923,7 @@ const useDownloadPackageImpl = () => {
         'Manual',
         { status },
         {
-          Start: () => downloadPackage({ intent }),
+          Start: () => downloadPackage({ userInitiated: true, intent }),
           Retry: () => downloadPackage({ userInitiated: true, intent }),
           Ignore: () => undefined,
         },

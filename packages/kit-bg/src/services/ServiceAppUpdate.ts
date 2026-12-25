@@ -21,6 +21,7 @@ import {
   getUpdateFileType,
   isAutoUpdateStrategy,
   isFirstLaunchAfterUpdated,
+  isStoreUpdateChannel,
   normalizeFeaturedChangelog,
   resolveUpdateDecision,
   updateIntent,
@@ -111,6 +112,7 @@ import {
 import ServiceBase from './ServiceBase';
 import {
   APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX,
+  FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX,
   MAX_FULL_FLOW_RETRY,
   PLACEHOLDER_SIGNATURE,
   getPendingInstallTask,
@@ -682,10 +684,14 @@ class ServiceAppUpdate extends ServiceBase {
     defaultLogger.app.appUpdate.log(
       `fetchAppUpdateInfo: ${reason} — scheduling rollback to builtin for next cold start`,
     );
-    const [nativeAppVersion, nativeBuildNumber] = await Promise.all([
+    const [verRes, buildRes] = await Promise.allSettled([
       BundleUpdate.getNativeAppVersion(),
       BundleUpdate.getNativeBuildNumber(),
     ]);
+    const nativeAppVersion =
+      verRes.status === 'fulfilled' ? verRes.value : undefined;
+    const nativeBuildNumber =
+      buildRes.status === 'fulfilled' ? buildRes.value : undefined;
     const now = Date.now();
     const rollback: IPendingInstallTask = {
       taskId: `jsbundle:${appVersion}:builtin`,
@@ -891,18 +897,54 @@ class ServiceAppUpdate extends ServiceBase {
       this.recoveryOffer = undefined;
   }
 
+  private getFailedRecoveryCount(
+    info: IAppUpdateInfo,
+    key: string | null,
+  ): number {
+    if (!key) return 0;
+    const persisted =
+      info.fullFlowRetryByTarget?.[
+        `${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${key}`
+      ];
+    const validPersisted =
+      persisted &&
+      Number.isFinite(persisted.updatedAt) &&
+      Date.now() - persisted.updatedAt <= 7 * 24 * 60 * 60 * 1000
+        ? persisted.count
+        : 0;
+    return Math.max(failedRecoveryRetryCount.get(key) ?? 0, validPersisted);
+  }
+
+  private getAttemptBudgetTargetKey(info: IAppUpdateInfo): string {
+    return `${info.latestVersion ?? ''}:${
+      getUpdateFileType(info) === EUpdateFileType.jsBundle
+        ? (info.jsBundleVersion ?? EUpdateFileType.jsBundle)
+        : EUpdateFileType.appShell
+    }`;
+  }
+
   private async recoveryStep(
     info: IAppUpdateInfo,
     timer: boolean,
   ): Promise<IRecoveryStep | null> {
     const key = this.computeUpdateTargetKey(info);
+    const budgetExhausted = !timer
+      ? (
+          await this.getDownloadAttemptBudget({
+            targetKey: this.getAttemptBudgetTargetKey(info),
+          })
+        ).givenUp
+      : false;
+    const recoveryCountExhausted =
+      !!key &&
+      this.getFailedRecoveryCount(info, key) >= MAX_FAILED_RECOVERY_RETRY;
     const facts = {
       status: info.status,
       timer,
       retryable: !!info.updateError && isRetryableUpdateError(info.updateError),
-      exhausted:
-        !!key &&
-        (failedRecoveryRetryCount.get(key) ?? 0) >= MAX_FAILED_RECOVERY_RETRY,
+      exhausted: timer
+        ? recoveryCountExhausted
+        : budgetExhausted || recoveryCountExhausted,
     };
     // A download has no signed receipt to inspect. The whole-flow budget
     // still owns the persisted freeze, shared with signature/package retries.
@@ -1053,13 +1095,26 @@ class ServiceAppUpdate extends ServiceBase {
 
   private async chargeRecovery(info: IAppUpdateInfo) {
     const key = this.computeUpdateTargetKey(info);
-    if (key)
-      failedRecoveryRetryCount.set(
-        key,
-        (failedRecoveryRetryCount.get(key) ?? 0) + 1,
-      );
+    if (key) {
+      const nextCount = this.getFailedRecoveryCount(info, key) + 1;
+      failedRecoveryRetryCount.set(key, nextCount);
+      const storageKey = `${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${key}`;
+      await updateStore.set((prev) => {
+        if (this.computeUpdateTargetKey(prev) !== key) return prev;
+        const currentCount =
+          prev.fullFlowRetryByTarget?.[storageKey]?.count ?? 0;
+        const count = Math.max(nextCount, currentCount + 1);
+        return {
+          ...prev,
+          fullFlowRetryByTarget: {
+            ...prev.fullFlowRetryByTarget,
+            [storageKey]: { count, updatedAt: Date.now() },
+          },
+        };
+      });
+    }
     await this.resetDownloadAttemptBudget({
-      targetKey: `${info.latestVersion ?? ''}:${getUpdateFileType(info) === EUpdateFileType.jsBundle ? (info.jsBundleVersion ?? EUpdateFileType.jsBundle) : EUpdateFileType.appShell}`,
+      targetKey: this.getAttemptBudgetTargetKey(info),
     });
   }
 
@@ -1156,7 +1211,13 @@ class ServiceAppUpdate extends ServiceBase {
       'LaunchHost',
       { host: !!(platformEnv.isNative || platformEnv.isDesktop) },
       {
-        Start: () => this.dispatch({ type: 'Startup' }),
+        Start: () =>
+          this.dispatch({ type: 'Startup' }).catch((error: unknown) => {
+            defaultLogger.app.appUpdate.log(
+              `Launch startup reconcile failed: ${getUpdateError(error, 'install').code}`,
+            );
+            return { restarting: false };
+          }),
         Skip: () => ({ restarting: false }),
       },
     );
@@ -1192,10 +1253,8 @@ class ServiceAppUpdate extends ServiceBase {
                 task?.status === EPendingInstallTaskStatus.running ||
                 task?.status ===
                   EPendingInstallTaskStatus.appliedWaitingVerify),
-            retired:
-              !expiredManualWindow &&
-              matches(this.startupTask) &&
-              !matches(task),
+            retired: matches(this.startupTask) && !matches(task),
+            manualExpired: expiredManualWindow,
             control: Machine.rules.Control({
               forced: info.updateStrategy === EUpdateStrategy.force,
               ignored: !!ignored && ignored.expiresAt > now,
@@ -1913,6 +1972,9 @@ class ServiceAppUpdate extends ServiceBase {
           delete nextFullFlow[key];
           delete nextFullFlow[
             `${APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX}${key}`
+          ];
+          delete nextFullFlow[
+            `${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${key}`
           ];
         }
         const nextStatus =
@@ -2636,7 +2698,9 @@ class ServiceAppUpdate extends ServiceBase {
                       getUpdateFileType(current) === EUpdateFileType.appShell,
                     desktop: !!platformEnv.isDesktop,
                     auto:
-                      automatic && isAutoUpdateStrategy(current.updateStrategy),
+                      automatic &&
+                      status !== EAppUpdateStatus.downloadPackage &&
+                      isAutoUpdateStrategy(current.updateStrategy),
                   },
                   {
                     false: () => true,
@@ -2650,7 +2714,20 @@ class ServiceAppUpdate extends ServiceBase {
                   matchesExpectedUpdateSnapshot(current, revalidatedTarget),
               },
               {
-                false: () => false,
+                false: async () => {
+                  if (status === EAppUpdateStatus.downloadPackage) {
+                    await updateStore.set((prev) =>
+                      matchesExpectedUpdateSnapshot(prev, current)
+                        ? {
+                            ...prev,
+                            status: EAppUpdateStatus.notify,
+                            currentUpdateAttemptId: undefined,
+                          }
+                        : prev,
+                    );
+                  }
+                  return false;
+                },
                 true: async () => {
                   let started = false;
                   await updateStore.set((prev) => {
@@ -2689,7 +2766,7 @@ class ServiceAppUpdate extends ServiceBase {
         desktopShell:
           !!platformEnv.isDesktop &&
           getUpdateFileType(info) === EUpdateFileType.appShell,
-        store: !!info.storeUrl,
+        store: isStoreUpdateChannel(info),
         version: !!info.latestVersion,
         compatible:
           !platformEnv.isDesktop ||
@@ -2699,15 +2776,16 @@ class ServiceAppUpdate extends ServiceBase {
           info.blockedDownloadUrl === info.downloadUrl,
       },
       {
-        Allow: () => true,
         Reject: () => false,
         Control: async () => {
-          if (!info.latestVersion) return false;
           await this.cleanupUpdateControlState();
-          const targetKey = getTargetKey({
-            targetAppVersion: info.latestVersion,
-            targetBundleVersion: String(platformEnv.bundleVersion || ''),
-          });
+          const targetKey = this.computeUpdateTargetKey(info);
+          if (!targetKey) {
+            return (
+              info.updateStrategy === EUpdateStrategy.force ||
+              (info.freezeUntil ?? 0) <= Date.now()
+            );
+          }
           return !(await this.shouldSkipTargetByControl(
             targetKey,
             generateUUID(),
@@ -2744,12 +2822,43 @@ class ServiceAppUpdate extends ServiceBase {
       const failed = await prepare(snapshot);
       const publish = async (downloading: boolean) => {
         let committed = false;
+        let shouldArmTimer = isRetryableUpdateError(safeError);
         await this.appShellTargetMutex.runExclusive(async () => {
           await updateStore.set((prev) => {
             if (!matchesFailedPackageSnapshot(prev, failed)) return prev;
             committed = true;
             clearTimeout(downloadTimeoutId);
             clearTimeout(failedRecoveryTimerId);
+            const targetKey = this.computeUpdateTargetKey(prev);
+            let nextFullFlow = prev.fullFlowRetryByTarget;
+            let nextFreezeUntil = prev.freezeUntil;
+            let nextIgnored = prev.ignoredTargets;
+            if (downloading && terminal && targetKey) {
+              const storageKey = `${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${targetKey}`;
+              const nextCount =
+                this.getFailedRecoveryCount(prev, targetKey) + 1;
+              failedRecoveryRetryCount.set(targetKey, nextCount);
+              const now = Date.now();
+              nextFullFlow = {
+                ...prev.fullFlowRetryByTarget,
+                [storageKey]: { count: nextCount, updatedAt: now },
+              };
+              if (
+                nextCount >= MAX_FAILED_RECOVERY_RETRY &&
+                !this.bootFailed(prev, targetKey)
+              ) {
+                shouldArmTimer = false;
+                nextFreezeUntil = now + FAILED_RECOVERY_FREEZE_MS;
+                nextIgnored = {
+                  ...prev.ignoredTargets,
+                  [targetKey]: {
+                    reason: 'DOWNLOAD_RETRY_EXHAUSTED',
+                    createdAt: now,
+                    expiresAt: now + FAILED_RECOVERY_IGNORE_TTL_MS,
+                  },
+                };
+              }
+            }
             return {
               ...prev,
               status: EAppUpdateStatus[Machine.rules.WriteFailure({ stage })],
@@ -2757,6 +2866,9 @@ class ServiceAppUpdate extends ServiceBase {
                 getUpdateErrorI18nKey(safeError) ??
                 ETranslations.global_update_failed,
               updateError: safeError,
+              fullFlowRetryByTarget: nextFullFlow,
+              freezeUntil: nextFreezeUntil,
+              ignoredTargets: nextIgnored,
               ...(downloading && { downloadRetryExhausted: terminal }),
             };
           });
@@ -2773,7 +2885,7 @@ class ServiceAppUpdate extends ServiceBase {
         });
         Machine.flow(
           'FailureTimer',
-          { retryable: isRetryableUpdateError(safeError) },
+          { retryable: shouldArmTimer },
           { Arm: () => this.startFailedRecoveryTimer(), Stop: () => undefined },
         );
         return true;
@@ -3644,17 +3756,29 @@ class ServiceAppUpdate extends ServiceBase {
   ) {
     const safeError = normalizeUpdateErrorDTO(error, 'install');
     if (safeError.code !== EUpdateErrorCode.installLocation) return;
-    await updateStore.set((prev) =>
-      (!expected || matchesExpectedUpdateSnapshot(prev, expected)) &&
-      (prev.status === EAppUpdateStatus.verifyPackage ||
-        prev.status === EAppUpdateStatus.ready)
-        ? {
-            ...prev,
-            status: EAppUpdateStatus.failed,
-            updateError: safeError,
-          }
-        : prev,
-    );
+    await this.appShellTargetMutex.runExclusive(async () => {
+      await updateStore.set((prev) =>
+        (!expected || matchesExpectedUpdateSnapshot(prev, expected)) &&
+        (prev.status === EAppUpdateStatus.verifyPackage ||
+          prev.status === EAppUpdateStatus.ready)
+          ? Machine.flow(
+              'MayCommit',
+              { previous: prev.status, next: EAppUpdateStatus.failed },
+              {
+                false: () => prev,
+                true: () => ({
+                  ...prev,
+                  status: EAppUpdateStatus.failed,
+                  errorText:
+                    getUpdateErrorI18nKey(safeError) ??
+                    ETranslations.global_update_failed,
+                  updateError: safeError,
+                }),
+              },
+            )
+          : prev,
+      );
+    });
   }
 
   private async quarantineInvalidAppShell(
@@ -4064,31 +4188,52 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async resetToManualInstall(expected?: IAppUpdateInfo) {
-    await updateStore.set((prev) =>
-      expected && !matchesExpectedUpdateSnapshot(prev, expected)
-        ? prev
-        : {
-            ...prev,
-            errorText: undefined,
-            updateError: undefined,
-            status: EAppUpdateStatus.manualInstall,
-          },
-    );
+    await this.appShellTargetMutex.runExclusive(async () => {
+      await updateStore.set((prev) =>
+        expected && !matchesExpectedUpdateSnapshot(prev, expected)
+          ? prev
+          : Machine.flow(
+              'MayCommit',
+              { previous: prev.status, next: EAppUpdateStatus.manualInstall },
+              {
+                false: () => prev,
+                true: () => ({
+                  ...prev,
+                  errorText: undefined,
+                  updateError: undefined,
+                  status: EAppUpdateStatus.manualInstall,
+                }),
+              },
+            ),
+      );
+    });
   }
 
   @backgroundMethod()
   public async resetToInComplete(intent?: string, expected?: IAppUpdateInfo) {
-    await updateStore.set((prev) =>
-      (expected && !matchesExpectedUpdateSnapshot(prev, expected)) ||
-      (intent !== undefined && updateIntent(prev) !== intent)
-        ? prev
-        : {
-            ...prev,
-            errorText: undefined,
-            updateError: undefined,
-            status: EAppUpdateStatus.updateIncomplete,
-          },
-    );
+    await this.appShellTargetMutex.runExclusive(async () => {
+      await updateStore.set((prev) =>
+        (expected && !matchesExpectedUpdateSnapshot(prev, expected)) ||
+        (intent !== undefined && updateIntent(prev) !== intent)
+          ? prev
+          : Machine.flow(
+              'MayCommit',
+              {
+                previous: prev.status,
+                next: EAppUpdateStatus.updateIncomplete,
+              },
+              {
+                false: () => prev,
+                true: () => ({
+                  ...prev,
+                  errorText: undefined,
+                  updateError: undefined,
+                  status: EAppUpdateStatus.updateIncomplete,
+                }),
+              },
+            ),
+      );
+    });
   }
 
   @backgroundMethod()
@@ -4253,10 +4398,17 @@ class ServiceAppUpdate extends ServiceBase {
             if (!exhausted) return prev;
             const ignoredTargets = { ...prev.ignoredTargets };
             delete ignoredTargets[key];
+            const nextFullFlow = { ...prev.fullFlowRetryByTarget };
+            delete nextFullFlow[
+              `${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${key}`
+            ];
             return {
               ...prev,
               downloadRetryExhausted: undefined,
               freezeUntil: undefined,
+              fullFlowRetryByTarget: Object.keys(nextFullFlow).length
+                ? nextFullFlow
+                : undefined,
               ignoredTargets: Object.keys(ignoredTargets).length
                 ? ignoredTargets
                 : undefined,
@@ -4877,6 +5029,24 @@ class ServiceAppUpdate extends ServiceBase {
               (await settingsPersistAtom.get()).enableAutoDownloadAppUpdate !==
                 false;
             const expected = published;
+            if (
+              !forceUpdate &&
+              !revalidation &&
+              expected?.status === EAppUpdateStatus.notify &&
+              expected.updateStrategy === EUpdateStrategy.force
+            ) {
+              setTimeout(() => {
+                void (async () => {
+                  const current = await updateStore.get();
+                  if (!matchesExpectedUpdateSnapshot(current, expected)) return;
+                  appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
+                    decision: decision.decision,
+                    intent: updateIntent(current),
+                    promptForce: true,
+                  });
+                })();
+              }, 0);
+            }
             await Machine.flow(
               'AutoPublish',
               {
@@ -4884,7 +5054,9 @@ class ServiceAppUpdate extends ServiceBase {
                 download: shouldDownloadRelease({
                   decision: decision.decision,
                   strategy: releaseInfo.updateStrategy,
-                  store: !!releaseInfo.storeUrl || !!platformEnv.isDesktopStore,
+                  store:
+                    !!releaseInfo.storeUrl?.startsWith('https://') ||
+                    !!platformEnv.isDesktopStore,
                   autoEnabled: autoDownloadEnabled,
                 }),
               },
@@ -4994,7 +5166,11 @@ class ServiceAppUpdate extends ServiceBase {
                           await AppUpdate.prepareQuitInstall?.(undefined, {
                             latestVersion: snapshot.latestVersion,
                             downloadUrl: snapshot.downloadedEvent.downloadUrl,
-                          });
+                          }).catch((e: unknown) =>
+                            defaultLogger.app.appUpdate.log(
+                              `Withdraw prepareQuitInstall cleanup failed: ${getUpdateError(e, 'cleanup').code}`,
+                            ),
+                          );
                         }
                         await updateStore.set((prev) => {
                           if (

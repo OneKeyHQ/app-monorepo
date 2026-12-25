@@ -4,6 +4,7 @@ import {
   EUpdateStrategy,
   getUpdateFileType,
   isFirstLaunchAfterUpdated,
+  isStoreUpdateChannel,
 } from '@onekeyhq/shared/src/appUpdate';
 import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -33,7 +34,7 @@ export async function reconcileForeground(
       ready: snapshot.status === EAppUpdateStatus.ready,
       shell: getUpdateFileType(snapshot) === EUpdateFileType.appShell,
       forced: snapshot.updateStrategy === EUpdateStrategy.force,
-      store: !!snapshot.storeUrl,
+      store: isStoreUpdateChannel(snapshot),
       installed: !!isFirstLaunchAfterUpdated(snapshot),
     },
     {
@@ -91,7 +92,7 @@ export async function checkDesktopRecovery(
   await Machine.flow(
     'DesktopCheck',
     {
-      done: updateInfo.status === EAppUpdateStatus.done,
+      ready: updateInfo.status === EAppUpdateStatus.ready,
       shell: fileType === EUpdateFileType.appShell,
     },
     {

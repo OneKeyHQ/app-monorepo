@@ -810,33 +810,48 @@ describe('ServiceAppUpdate state transitions', () => {
     expect(await service.getUpdateInfo()).toEqual(original);
   });
 
-  test('a failed desktop build probe does not block foreground reconciliation', async () => {
-    const { isDesktop } = platformEnv;
+  test('a failed desktop build probe does not block foreground reconciliation and skips non-ready or jsBundle targets', async () => {
+    const { isDesktop, isDesktopMac } = platformEnv;
     const old = globalThis.desktopApiProxy;
     const read = jest.fn().mockRejectedValue(new Error('offline'));
-    Object.assign(platformEnv, { isDesktop: true });
+    Object.assign(platformEnv, { isDesktop: true, isDesktopMac: true });
     Object.assign(globalThis, {
       desktopApiProxy: { appUpdate: { getPreviousUpdateBuildNumber: read } },
     });
+    // JS bundle notify target must NOT read previous desktop appShell build number.
     resetAtom({
       latestVersion: '1.0.0',
       jsBundleVersion: '2',
       status: EAppUpdateStatus.notify,
     });
-    const snapshot = await service.getUpdateInfo();
+    const bundleSnapshot = await service.getUpdateInfo();
     const reconcile = jest
       .spyOn(service, 'reconcileAppShellPackage')
-      .mockResolvedValue(snapshot);
+      .mockResolvedValueOnce(bundleSnapshot);
     const process = jest
       .spyOn(service, 'processPendingInstallTask')
       .mockResolvedValue(false);
     try {
-      await expect(service.reconcileForeground()).resolves.toEqual(snapshot);
+      await expect(service.reconcileForeground()).resolves.toEqual(
+        bundleSnapshot,
+      );
+      expect(read).not.toHaveBeenCalled();
+
+      // Ready desktop appShell target reads previous build number and tolerates probe failure.
+      resetAtom({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.ready,
+      });
+      const shellSnapshot = await service.getUpdateInfo();
+      reconcile.mockResolvedValueOnce(shellSnapshot);
+      await expect(service.reconcileForeground()).resolves.toEqual(
+        shellSnapshot,
+      );
       expect(read).toHaveBeenCalledTimes(1);
-      expect(reconcile).toHaveBeenCalledTimes(1);
+      expect(reconcile).toHaveBeenCalledTimes(2);
       expect(process).toHaveBeenCalledTimes(1);
     } finally {
-      Object.assign(platformEnv, { isDesktop });
+      Object.assign(platformEnv, { isDesktop, isDesktopMac });
       Object.assign(globalThis, { desktopApiProxy: old });
     }
   });
@@ -9492,6 +9507,97 @@ describe('update self-healing and startup self-check', () => {
     } finally {
       emitSpy.mockRestore();
       jest.useRealTimers();
+    }
+  });
+
+  test('crash-restart convergence: 4 consecutive interrupted launches never deadlock with MachineFailure.Busy and jsBundle download exhaustion freezes across restarts', async () => {
+    const {
+      operationPolicy,
+    } = require('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions');
+    const oldNative = platformEnv.isNative;
+    Object.assign(platformEnv, { isNative: true });
+    try {
+      // Simulate Process 1 killed mid-step during Launch.Startup AND Process 2 joining Process 1
+      // and ALSO getting killed mid-step (leaving joined='dead-process-2' in MMKV).
+      syncStorageBackingMap.set(
+        'onekey_update_launch',
+        JSON.stringify({
+          policy: operationPolicy,
+          id: 'dead-process-1',
+          joined: 'dead-process-2',
+          seed: 'Launch',
+          command: 'Startup',
+          status: 'active',
+          data: { restarting: false },
+          checkpoint: {
+            policy: operationPolicy,
+            state: 'Launch',
+            event: 'Startup',
+            step: 1,
+            pending: true,
+          },
+        }),
+      );
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '42',
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/bundle-42.zip',
+          fileSize: 1024,
+          sha256: 'a'.repeat(64),
+          signature: 'sig-42',
+        },
+        status: EAppUpdateStatus.notify,
+        updateStrategy: EUpdateStrategy.seamless,
+      });
+
+      // Process 3: even if processPendingInstallTask throws unexpectedly, reconcileForeground recovers without Busy.
+      const proc3 = createService();
+      jest
+        .spyOn(proc3, 'processPendingInstallTask')
+        .mockRejectedValueOnce(new Error('bridge error'));
+      await expect(proc3.reconcileForeground()).resolves.toMatchObject({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '42',
+      });
+
+      // Simulate 3 consecutive cold-start processes each exhausting its 8-attempt download budget on jsBundle.
+      const attemptKey = '1.0.0:42';
+      for (let cycle = 1; cycle <= 3; cycle += 1) {
+        const proc = createService();
+        // eslint-disable-next-line no-await-in-loop
+        expect(await proc.canDownloadCurrentTarget()).toBe(true);
+        // eslint-disable-next-line no-await-in-loop
+        await expect(
+          proc.downloadPackage(undefined, `attempt-${cycle}`, true),
+        ).resolves.toBe(true);
+        for (let i = 0; i < 8; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await proc.recordDownloadAttempt({ targetKey: attemptKey });
+        }
+        // eslint-disable-next-line no-await-in-loop
+        await proc.downloadPackageFailed(
+          { code: EUpdateErrorCode.networkError, step: 'download' },
+          { attemptId: `attempt-${cycle}`, terminal: true },
+        );
+        // Within the same session after 8-attempt exhaustion, AppState='active' resume is suppressed.
+        // eslint-disable-next-line no-await-in-loop
+        await expect(proc.shouldResumeStalledDownload()).resolves.toBeNull();
+      }
+
+      // Process 4 after 3 macro recovery cycles: target is deterministically frozen & ignored across restarts!
+      const proc4 = createService();
+      expect(atomValue.ignoredTargets?.['1.0.0:42']?.reason).toBe(
+        'DOWNLOAD_RETRY_EXHAUSTED',
+      );
+      expect((atomValue.freezeUntil ?? 0) > Date.now()).toBe(true);
+      await expect(proc4.canDownloadCurrentTarget()).resolves.toBe(false);
+      await expect(proc4.shouldResumeStalledDownload()).resolves.toBeNull();
+      await expect(
+        proc4.downloadPackage(undefined, 'attempt-4', true),
+      ).resolves.toBe(false);
+    } finally {
+      Object.assign(platformEnv, { isNative: oldNative });
     }
   });
 

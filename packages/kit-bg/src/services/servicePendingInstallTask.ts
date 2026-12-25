@@ -87,6 +87,7 @@ export const MAX_FULL_FLOW_RETRY = Machine.rules.Timing({
   kind: 'FullRetries',
 });
 export const APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX = 'recovery:';
+export const FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX = 'transfer:';
 const MAX_RETRY_DELAY_MS = Machine.rules.TaskTiming({ key: 'MaxDelay' });
 const RETRY_BASE_DELAY_MS = Machine.rules.TaskTiming({ key: 'BaseDelay' });
 const RETRY_JITTER_MS = Machine.rules.TaskTiming({ key: 'Jitter' });
@@ -458,6 +459,9 @@ class ServicePendingInstallTask {
       delete nextFullFlowRetryByTarget[
         `${APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX}${targetKey}`
       ];
+      delete nextFullFlowRetryByTarget[
+        `${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${targetKey}`
+      ];
       return {
         ...prev,
         ignoredTargets: nextIgnoredTargets,
@@ -734,10 +738,8 @@ class ServicePendingInstallTask {
       return undefined;
     }
 
-    const [nativeAppVersion, nativeBuildNumber] = await Promise.all([
-      BundleUpdate.getNativeAppVersion(),
-      BundleUpdate.getNativeBuildNumber(),
-    ]);
+    const [nativeAppVersion, nativeBuildNumber] =
+      await this.readNativeBuildIdentity();
     const now = Date.now();
     return {
       taskId: `jsbundle:${appVersion}:${bundleVersion}`,
@@ -773,10 +775,8 @@ class ServicePendingInstallTask {
     if (!downloadUrl || !isMatchingDownloadedRelease(appInfo, false)) {
       return undefined;
     }
-    const [nativeAppVersion, nativeBuildNumber] = await Promise.all([
-      BundleUpdate.getNativeAppVersion(),
-      BundleUpdate.getNativeBuildNumber(),
-    ]);
+    const [nativeAppVersion, nativeBuildNumber] =
+      await this.readNativeBuildIdentity();
     const now = Date.now();
     const createdAt =
       platformEnv.isDesktop &&
@@ -1234,7 +1234,7 @@ class ServicePendingInstallTask {
             traceId,
             requestSeq,
             true,
-            false,
+            releaseInfo.updateStrategy === EUpdateStrategy.force,
             commit,
             async () => undefined,
           );
@@ -1429,7 +1429,7 @@ class ServicePendingInstallTask {
             requestSeq,
           ),
         Drop: async () => {
-          await this.dropCorruptArtifact(currentTask);
+          await this.dropCorruptArtifact(currentTask, error);
           return this.handleTerminal(
             currentTask,
             error,
@@ -1656,23 +1656,66 @@ class ServicePendingInstallTask {
       },
     );
   }
-  private async dropCorruptArtifact(task: IPendingInstallTask) {
+  private async readNativeBuildIdentity(): Promise<
+    [string | undefined, string | undefined]
+  > {
+    const [verRes, buildRes] = await Promise.allSettled([
+      BundleUpdate.getNativeAppVersion(),
+      BundleUpdate.getNativeBuildNumber(),
+    ]);
+    return [
+      verRes.status === 'fulfilled' ? verRes.value : undefined,
+      buildRes.status === 'fulfilled' ? buildRes.value : undefined,
+    ];
+  }
+
+  private async dropCorruptArtifact(
+    task: IPendingInstallTask,
+    error: IUpdateErrorDTO,
+  ) {
     const persisted = await updateStore.get();
-    if (persisted.status === EAppUpdateStatus.ready) {
-      if (
-        task.type === EPendingInstallTaskType.jsBundleSwitch &&
-        persisted.latestVersion === task.targetAppVersion &&
-        persisted.jsBundleVersion === task.targetBundleVersion
-      ) {
-        await BundleUpdate.clearDownload?.().catch(() => undefined);
-      } else if (
-        task.type === EPendingInstallTaskType.appInstall &&
-        persisted.latestVersion === task.targetAppVersion &&
-        getUpdateFileType(persisted) === EUpdateFileType.appShell
-      ) {
-        await AppUpdate.clearPackage?.().catch(() => undefined);
-      }
+    if (
+      persisted.status !== EAppUpdateStatus.ready ||
+      persisted.latestVersion !== task.targetAppVersion
+    ) {
+      return;
     }
+    const isJsBundle = task.type === EPendingInstallTaskType.jsBundleSwitch;
+    if (isJsBundle && persisted.jsBundleVersion !== task.targetBundleVersion) {
+      return;
+    }
+    if (
+      !isJsBundle &&
+      getUpdateFileType(persisted) !== EUpdateFileType.appShell
+    ) {
+      return;
+    }
+    await Machine.flow(
+      'CorruptCleanup',
+      {
+        bundle: isJsBundle,
+        desktop: !!platformEnv.isDesktop,
+        android: !!platformEnv.isNativeAndroid,
+        integrity: error.code === EUpdateErrorCode.integrityFailed,
+      },
+      {
+        Bundle: () => BundleUpdate.clearDownload?.().catch(() => undefined),
+        Quarantine: async () => {
+          const blockedUrl = persisted.downloadUrl;
+          if (blockedUrl) {
+            await updateStore.set((prev) =>
+              prev.latestVersion === persisted.latestVersion &&
+              prev.downloadUrl === blockedUrl
+                ? { ...prev, blockedDownloadUrl: blockedUrl }
+                : prev,
+            );
+          }
+          await AppUpdate.clearPackage?.().catch(() => undefined);
+        },
+        Package: () => AppUpdate.clearPackage?.().catch(() => undefined),
+        Skip: () => undefined,
+      },
+    );
   }
 
   private async handleTerminal(
@@ -3004,10 +3047,8 @@ class ServicePendingInstallTask {
         const pending = async () => {
           const currentAppVersion = platformEnv.version || '';
           const currentBundleVersion = String(platformEnv.bundleVersion || '');
-          const [nativeAppVersion, nativeBuildNumber] = await Promise.all([
-            BundleUpdate.getNativeAppVersion(),
-            BundleUpdate.getNativeBuildNumber(),
-          ]);
+          const [nativeAppVersion, nativeBuildNumber] =
+            await this.readNativeBuildIdentity();
           const targetMatch = this.isTaskTargetAligned(task);
           const scheduledAppVersionMatch =
             task.scheduledEnvAppVersion === currentAppVersion;

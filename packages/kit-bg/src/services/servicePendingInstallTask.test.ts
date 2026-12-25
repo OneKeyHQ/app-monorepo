@@ -90,6 +90,7 @@ jest.mock('@onekeyhq/shared/src/modules3rdParty/auto-update', () => ({
     checkPackageAvailability: jest.fn(async () => ({
       status: 'notApplicable',
     })),
+    clearPackage: jest.fn(async () => undefined),
     installPackage: jest.fn(async () => true),
   },
   BundleUpdate: {
@@ -2901,5 +2902,97 @@ describe('servicePendingInstallTask', () => {
     expect(autoUpdate.BundleUpdate.clearDownload).not.toHaveBeenCalled();
     expect(appUpdateState.jsBundleVersion).toBe('3');
     expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
+  });
+
+  test('emergency force jsBundleRollback queues Cold pending task even during an active freezeUntil window', async () => {
+    const env = require('@onekeyhq/shared/src/platformEnv').default;
+    const oldBundle = env.bundleVersion;
+    Object.assign(env, { bundleVersion: '5' });
+    try {
+      const service = createService();
+      const sha = 'a'.repeat(64);
+      setState({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '3',
+        status: EAppUpdateStatus.verifyPackage,
+        updateStrategy: EUpdateStrategy.force,
+        isRollbackTarget: true,
+        freezeUntil: Date.now() + 3_600_000,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/bundle-3.zip',
+          fileSize: 100,
+          sha256: sha,
+          signature: 'valid-sig',
+        },
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '3',
+          downloadUrl: 'https://cdn.onekey.so/bundle-3.zip',
+          sha256: sha,
+          signature: 'valid-sig',
+        },
+      });
+      const pub = await service.syncPendingInstallTaskWithReleaseInfo({
+        releaseInfo: {
+          version: '1.0.0',
+          jsBundleVersion: '3',
+          updateStrategy: EUpdateStrategy.force,
+          jsBundle: appUpdateState.jsBundle,
+        },
+        requestSeq: await service.nextRequestSeq(),
+        traceId: 'force-rollback-under-freeze',
+        stage: 'ready_to_install',
+        appInfo: appUpdateState,
+      });
+      expect(pub.result).toBe('Stored');
+      expect(pendingTaskValue).toMatchObject({
+        type: 'jsbundle-switch',
+        targetAppVersion: '1.0.0',
+        targetBundleVersion: '3',
+        status: 'pending',
+      });
+    } finally {
+      Object.assign(env, { bundleVersion: oldBundle });
+    }
+  });
+
+  test('desktop appInstall startup integrity failure quarantines blockedDownloadUrl via CorruptCleanup', async () => {
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const badUrl = 'https://cdn.onekey.so/corrupt-2.0.0.exe';
+    setState({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.ready,
+      updateStrategy: EUpdateStrategy.silent,
+      downloadUrl: badUrl,
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: badUrl,
+      },
+    });
+    pendingTaskValue = makeAppShellInstallTask({
+      payload: {
+        ...makeAppShellInstallTask().payload,
+        downloadUrl: badUrl,
+      },
+    });
+    AppUpdate.checkPackageAvailability.mockResolvedValueOnce({
+      status: 'available',
+    });
+    AppUpdate.installPackage.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'install',
+      }),
+    );
+
+    const service = createService();
+    await service.processPendingInstallTask();
+
+    expect(pendingTaskValue).toBeUndefined();
+    expect(AppUpdate.clearPackage).toHaveBeenCalledTimes(1);
+    expect(appUpdateState.blockedDownloadUrl).toBe(badUrl);
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.verifyPackageFailed);
   });
 });
