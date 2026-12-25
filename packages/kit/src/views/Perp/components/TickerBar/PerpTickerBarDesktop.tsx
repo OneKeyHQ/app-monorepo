@@ -62,6 +62,7 @@ import { usePerpLatestTrade } from '../../hooks/usePerpLatestTrade';
 import { usePerpMarketForeground } from '../../hooks/usePerpMarketForeground';
 import { useShowPortfolio } from '../../hooks/useShowPortfolio';
 import { useSpotMetaMaps } from '../../hooks/useSpotMetaMaps';
+import { useIsPerpTabInFront } from '../../PerpTabLayout/perpTabLayoutState';
 import { getFundingRateTextColor } from '../../utils/styleUtils';
 import { PerpTokenSelector } from '../TokenSelector/PerpTokenSelector';
 import { FavoriteButton } from '../TokenSelector/PerpTokenSelectorRow';
@@ -732,7 +733,8 @@ function TickerBarSpotContract() {
 }
 
 function TickerBarFundingRateCountdown() {
-  const countdown = useFundingCountdown();
+  const isTabInFront = useIsPerpTabInFront();
+  const countdown = useFundingCountdown(undefined, { enabled: isTabInFront });
   return (
     <DebugRenderTracker
       name="TickerBarFundingRateCountdown"
@@ -1008,7 +1010,8 @@ function TickerBarFundingRate() {
   const weeklyFundingRate = (fundingRate * 100 * 24 * 7).toFixed(4);
   const monthlyFundingRate = (fundingRate * 100 * 24 * 30).toFixed(4);
   const annualizedFundingRate = (fundingRate * 100 * 24 * 365).toFixed(4);
-  const countdown = useFundingCountdown();
+  const isTabInFront = useIsPerpTabInFront();
+  const countdown = useFundingCountdown(undefined, { enabled: isTabInFront });
   const isLoading = useTickerBarIsLoading();
 
   return (

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 
 // Count down to the provided funding settlement, or the next full UTC hour.
 export function useFundingCountdown(
@@ -8,7 +8,8 @@ export function useFundingCountdown(
 ) {
   const [countdown, setCountdown] = useState('00:00');
 
-  useEffect(() => {
+  // A layout effect: the render that resumes the countdown never paints its old value.
+  useLayoutEffect(() => {
     if (!enabled) {
       return undefined;
     }

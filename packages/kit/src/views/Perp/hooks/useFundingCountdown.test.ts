@@ -1,4 +1,9 @@
-import { act, renderHook } from '@testing-library/react-native';
+/** @jest-environment jsdom */
+import { createElement } from 'react';
+
+import { act, renderHook } from '@testing-library/react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 
 import { useFundingCountdown } from './useFundingCountdown';
 
@@ -28,5 +33,23 @@ describe('useFundingCountdown', () => {
 
     rerender({ enabled: true });
     expect(result.current).toBe('00:07');
+  });
+
+  it('catches up before the resumed countdown is painted', () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const Countdown = ({ enabled }: { enabled: boolean }) =>
+      useFundingCountdown(undefined, { enabled });
+    act(() => root.render(createElement(Countdown, { enabled: true })));
+    act(() => root.render(createElement(Countdown, { enabled: false })));
+    jest.advanceTimersByTime(3000);
+
+    // Outside act, only what React commits before the paint has run.
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    flushSync(() => root.render(createElement(Countdown, { enabled: true })));
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    expect(container.textContent).toBe('00:07');
+    act(() => root.unmount());
   });
 });

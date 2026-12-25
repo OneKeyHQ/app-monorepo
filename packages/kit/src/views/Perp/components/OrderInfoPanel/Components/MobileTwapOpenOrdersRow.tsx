@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -30,6 +30,7 @@ import {
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { ITwapHistoryRecord } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
+import { useIsPerpTabInFront } from '../../../PerpTabLayout/perpTabLayoutState';
 import { PerpTestIDs } from '../../../testIDs';
 import { getOrderAssetDisplayName, getTwapSideInfo } from '../utils';
 
@@ -108,17 +109,20 @@ const MobileTwapOpenOrdersRow = memo(
         coin: state.coin,
       });
     }, [actions, state.coin]);
+    const isTabInFront = useIsPerpTabInFront();
     const [now, setNow] = useState(Date.now());
     const [spotDisplayMap] = useSpotPairDisplayMapAtom();
     const [spotPairDisplayNameMap] = useSpotPairDisplayNameMapAtom();
 
-    useEffect(() => {
-      if (status === 'waitingForTrigger') {
+    // A layout effect: the render that resumes the clock never paints its old value.
+    useLayoutEffect(() => {
+      if (status === 'waitingForTrigger' || !isTabInFront) {
         return undefined;
       }
+      setNow(Date.now());
       const timer = setInterval(() => setNow(Date.now()), 1000);
       return () => clearInterval(timer);
-    }, [status]);
+    }, [isTabInFront, status]);
 
     const assetSymbol = useMemo(
       () =>

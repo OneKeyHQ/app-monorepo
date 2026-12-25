@@ -10,6 +10,8 @@ import {
 
 import { XStack } from '@onekeyhq/components';
 
+import { useIsPerpTabInFront } from '../../PerpTabLayout/perpTabLayoutState';
+
 import { FooterTickerItem } from './FooterTickerItem.web';
 import {
   getFooterTickerItemKey,
@@ -46,6 +48,7 @@ function FooterTickerMarquee({
   const needsScrollRef = useRef(false);
   const [displayItems, setDisplayItems] = useState(items);
   const [needsScroll, setNeedsScroll] = useState(false);
+  const isTabInFront = useIsPerpTabInFront();
 
   latestItemsRef.current = items;
 
@@ -151,7 +154,7 @@ function FooterTickerMarquee({
 
   useLayoutEffect(() => {
     const track = trackRef.current;
-    if (!track) return;
+    if (!track || !isTabInFront) return;
 
     const mediaQuery = globalThis.matchMedia?.(
       '(prefers-reduced-motion: reduce)',
@@ -203,7 +206,7 @@ function FooterTickerMarquee({
       mediaQuery?.removeEventListener?.('change', syncReducedMotion);
       lastFrameTimeRef.current = null;
     };
-  }, [commitDisplayItems, syncLoopMetrics]);
+  }, [commitDisplayItems, isTabInFront, syncLoopMetrics]);
 
   const handleMouseEnter = useCallback(() => {
     pausedRef.current = true;
