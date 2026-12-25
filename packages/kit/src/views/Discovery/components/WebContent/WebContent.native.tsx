@@ -288,6 +288,12 @@ function WebContent({
               setWebTabData({
                 id,
                 refReady: true,
+                // A new web view has no page to go back to. The saved value is
+                // from the last one, and with it a back does nothing until the
+                // page has loaded.
+                ...(platformEnv.isNativeAndroid
+                  ? { canGoBack: false, canGoForward: false }
+                  : undefined),
               });
             }
             if (id !== homeTab.id) {
