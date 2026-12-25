@@ -28133,6 +28133,7 @@
     "packages/kit/src/views/Setting/pages/Tab/exportLogs/logUploadUtils.ts": 4472,
     "packages/kit/src/views/Setting/pages/Tab/exportLogs/showDiagnosticLogsContentsDialog.tsx": 16087,
     "packages/kit/src/views/Setting/pages/Tab/exportLogs/showExportLogsDialog.tsx": 21441,
+    "packages/kit/src/views/Setting/pages/Tab/exportLogs/uploadLogsWithRetry.ts": 2936,
     "packages/kit/src/views/Setting/pages/Tab/exportLogs/utils.ts": 11643,
     "packages/kit/src/views/Setting/pages/Tab/index.tsx": 15061,
     "packages/kit/src/views/Setting/pages/Tab/navigateToSettingsTab.ts": 14834,
