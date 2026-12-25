@@ -53,6 +53,12 @@ not scan all retained history to select the recent suffix. Empty ID windows
 jump to the next older key. The read transaction temporarily queues writes;
 it does not lock the separate wallet database.
 
+Logs are stored as written and redacted while the ZIP is built, with the same
+patterns as the desktop and native file loggers. Both the normal export and the
+post-reset diagnostics pass through this step. Transaction hashes in known fields
+(`txid`, `txHash`, ...) are kept. A message over the length limit is redacted
+before it is truncated, so half a secret is never stored.
+
 After releasing the read queue, the background builds a standard ZIP containing
 OneKeyLogs.txt using streaming fflate ZipDeflate at level 1. Each 64 KiB Blob read
 await yields between compression inputs, allowing new writes to proceed. There

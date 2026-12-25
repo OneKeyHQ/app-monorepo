@@ -57,6 +57,50 @@ function createInMemoryLogDatabase(): IBrowserLogDatabase & {
   return db;
 }
 
+async function exportText(service: ServiceLogger) {
+  const started = await service.beginLogExport({ scope: 'recent' });
+  const chunks: Buffer[] = [];
+  let offset = 0;
+  while (offset < started.sizeBytes) {
+    const page = await service.readLogExportPage({ id: started.id, offset });
+    chunks.push(Buffer.from(page.data, 'base64'));
+    offset = page.nextOffset;
+  }
+  await service.closeLogExport({ id: started.id });
+  const files = unzipSync(new Uint8Array(Buffer.concat(chunks)));
+  return Buffer.from(files['OneKeyLogs.txt']).toString('utf8');
+}
+
+describe('ServiceLogger export redaction', () => {
+  const secret = `0x${'5e'.repeat(32)}`;
+  const line = `restore key ${secret} for 0x${'c'.repeat(40)}`;
+  const redacted = `restore key [REDACTED] for 0x${'c'.repeat(40)}`;
+
+  it('redacts a normal export', async () => {
+    const service = new ServiceLogger({ backgroundApi: {} });
+    (service as unknown as { persistentLogs: BrowserLogStore }).persistentLogs =
+      new BrowserLogStore(createInMemoryLogDatabase());
+    await service.addMsg(`${line}\r\n`);
+
+    const content = await exportText(service);
+    expect(content).toContain(redacted);
+    expect(content).not.toContain(secret);
+  });
+
+  it('redacts the diagnostics exported after a failed reset', async () => {
+    const service = new ServiceLogger({ backgroundApi: {} });
+    (service as unknown as { persistentLogs: BrowserLogStore }).persistentLogs =
+      new BrowserLogStore(createInMemoryLogDatabase());
+    await service.stopPersistenceForReset(true);
+    await service.addMsg(`${line}\r\n`);
+    service.markResetFailed();
+
+    const content = await exportText(service);
+    expect(content).toContain(redacted);
+    expect(content).not.toContain(secret);
+  });
+});
+
 describe('ServiceLogger reset diagnostic export', () => {
   afterEach(() => {
     jest.restoreAllMocks();

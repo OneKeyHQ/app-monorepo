@@ -3,6 +3,8 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import appGlobals from '../../appGlobals';
 import platformEnv from '../../platformEnv';
 
+import { redactSensitiveLogText } from './redactSensitiveLogText';
+
 import type { IUtilsType } from './types';
 
 // Web/ext only: JS-side dedup + truncation before IPC to ServiceLogger.
@@ -35,9 +37,13 @@ const consoleFunc = (msg: string) => {
   prevMsg = dedupKey;
   repeatCount = 0;
 
-  // Truncate before IPC serialization to limit bridge payload size
+  // Truncate before IPC serialization to limit bridge payload size. Redact
+  // first: export cannot recognize a secret that was cut in half here.
+  const safe = msg.length > MSG_LIMIT ? redactSensitiveLogText(msg) : msg;
   const truncated =
-    msg.length > MSG_LIMIT ? `${msg.slice(0, MSG_LIMIT)}...(truncated)` : msg;
+    safe.length > MSG_LIMIT
+      ? `${safe.slice(0, MSG_LIMIT)}...(truncated)`
+      : safe;
   // eslint-disable-next-line
   appGlobals?.$backgroundApiProxy?.serviceLogger.addMsg(`${truncated}\r\n`);
 };
