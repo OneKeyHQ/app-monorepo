@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { CommonActions, useNavigation } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
@@ -19,6 +20,7 @@ import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import type { IUsePromiseResultReturnWithInitValue } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { RedemptionTestIDs } from '@onekeyhq/kit/src/views/Redemption/testIDs';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -29,6 +31,7 @@ import type {
   IRedemptionRecordItem,
 } from '@onekeyhq/shared/src/referralCode/type';
 import { EModalReferFriendsRoutes } from '@onekeyhq/shared/src/routes';
+import type { IModalReferFriendsParamList } from '@onekeyhq/shared/src/routes';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import { PrizeImage } from '../prize/components/PrizeCard';
@@ -197,6 +200,70 @@ function BtcRewardRecordRow({
   );
 }
 
+/** The records of one source; `null` marks a failed load, not an empty list. */
+interface IRecordSourceResult<T> {
+  items: T[] | null;
+}
+
+async function loadRecordSource<T>(
+  load: () => Promise<T[] | null>,
+): Promise<IRecordSourceResult<T>> {
+  try {
+    return { items: await load() };
+  } catch {
+    return { items: null };
+  }
+}
+
+/**
+ * Keeps the last loaded records on screen while a source fails. They are only
+ * taken from results the hook accepted, so a slow, older request it discards
+ * cannot overwrite them.
+ */
+function useRecordSource<T>({
+  result,
+  isLoading,
+  run,
+}: IUsePromiseResultReturnWithInitValue<IRecordSourceResult<T>>) {
+  const [lastItems, setLastItems] = useState<T[]>([]);
+  useEffect(() => {
+    if (result.items) setLastItems(result.items);
+  }, [result.items]);
+  return {
+    items: result.items ?? lastItems,
+    isFailed: result.items === null,
+    // The loading flag starts undefined, so wait for it to settle to false.
+    isSettled: isLoading === false,
+    reload: run,
+  };
+}
+
+/**
+ * A detail page shows the claim it was opened with. When the list below it
+ * finishes a refresh, hand that page the refreshed claim too.
+ */
+function useSyncOpenedPrizeClaim(claims: IPrizeClaimRecord[]) {
+  const navigation = useNavigation();
+  useEffect(() => {
+    const detail = navigation
+      .getState()
+      ?.routes.find(
+        ({ name }) => name === EModalReferFriendsRoutes.PrizeClaimDetail,
+      );
+    if (!detail) return;
+    const opened =
+      detail.params as IModalReferFriendsParamList[EModalReferFriendsRoutes.PrizeClaimDetail];
+    const record = claims.find(
+      ({ claimId }) => claimId === opened.record.claimId,
+    );
+    if (!record) return;
+    navigation.dispatch({
+      ...CommonActions.setParams({ record }),
+      source: detail.key,
+    });
+  }, [claims, navigation]);
+}
+
 function RedemptionHistoryContent() {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -207,89 +274,81 @@ function RedemptionHistoryContent() {
 
   const { isLoggedIn } = useOneKeyAuth();
 
-  const { result: legacyResult, isLoading: isLegacyLoading } = usePromiseResult(
-    async () => {
-      if (!isLoggedIn) return undefined;
-      defaultLogger.referral.redemption.loadHistory();
-      return backgroundApiProxy.serviceReferralCode.getRedemptionRecords();
-    },
-    [isLoggedIn],
-    { watchLoading: true },
+  const legacy = useRecordSource<IRedemptionRecordItem>(
+    usePromiseResult(
+      () =>
+        loadRecordSource(async () => {
+          if (!isLoggedIn) return [];
+          defaultLogger.referral.redemption.loadHistory();
+          const result =
+            await backgroundApiProxy.serviceReferralCode.getRedemptionRecords();
+          return result?.items ?? [];
+        }),
+      [isLoggedIn],
+      { watchLoading: true, initResult: { items: [] } },
+    ),
   );
 
-  const { result: btcItems, isLoading: isBtcLoading } = usePromiseResult(
-    async () => {
-      const result =
-        await backgroundApiProxy.serviceReferralCode.btcRewardHistory({
-          pageSize: 100,
-        });
-      if (!result.success) return [] as IBtcRewardHistoryItem[];
-      return result.data.data;
-    },
-    [],
-    { watchLoading: true, initResult: [] as IBtcRewardHistoryItem[] },
+  const btc = useRecordSource<IBtcRewardHistoryItem>(
+    usePromiseResult(
+      () =>
+        loadRecordSource(async () => {
+          const result =
+            await backgroundApiProxy.serviceReferralCode.btcRewardHistory({
+              pageSize: 100,
+            });
+          return result.success ? result.data.data : null;
+        }),
+      [],
+      { watchLoading: true, initResult: { items: [] } },
+    ),
   );
 
   // Prize claims are tied to this device (no login), localized by the server.
-  // A failed load resolves to `items: null`; the list keeps showing the last
-  // loaded claims, taken only from results the hook accepted (a slow, older
-  // request it discards cannot overwrite them).
-  const {
-    result: prizeResult,
-    isLoading: isPrizeLoading,
-    run: reloadPrizeClaims,
-  } = usePromiseResult(
-    async (): Promise<{ items: IPrizeClaimRecord[] | null }> => {
-      try {
-        const result =
-          await backgroundApiProxy.serviceReferralCode.getPrizeClaims();
-        if (result.success) return { items: result.data };
-      } catch {
-        // Shown as a failed load below.
-      }
-      return { items: null };
-    },
-    [],
-    {
-      watchLoading: true,
-      initResult: { items: [] },
-      // Shipping and review happen later; coming back from a detail page
-      // shows the current status.
-      revalidateOnFocus: true,
-    },
+  const prize = useRecordSource<IPrizeClaimRecord>(
+    usePromiseResult(
+      () =>
+        loadRecordSource(async () => {
+          const result =
+            await backgroundApiProxy.serviceReferralCode.getPrizeClaims();
+          return result.success ? result.data : null;
+        }),
+      [],
+      {
+        watchLoading: true,
+        initResult: { items: [] },
+        // Shipping and review happen later; coming back from a detail page
+        // shows the current status.
+        revalidateOnFocus: true,
+      },
+    ),
   );
 
-  const [lastPrizeItems, setLastPrizeItems] = useState<IPrizeClaimRecord[]>([]);
-  useEffect(() => {
-    if (prizeResult?.items) setLastPrizeItems(prizeResult.items);
-  }, [prizeResult?.items]);
-  const isPrizeFailed = prizeResult ? prizeResult.items === null : false;
-  const prizeItems = prizeResult?.items ?? lastPrizeItems;
+  useSyncOpenedPrizeClaim(prize.items);
 
   const unifiedRecords = useMemo<IUnifiedRecord[]>(() => {
-    const legacyRecords = legacyResult?.items ?? [];
-    const legacy = legacyRecords.map<IUnifiedRecord>((item) => ({
+    const legacyRecords = legacy.items.map<IUnifiedRecord>((item) => ({
       kind: 'legacy',
       id: item._id,
       sortDate: new Date(item.redeemedAt),
       data: item,
     }));
-    const btc = (btcItems ?? []).map<IUnifiedRecord>((record) => ({
+    const btcRecords = btc.items.map<IUnifiedRecord>((record) => ({
       kind: 'btc',
       id: record.code,
       sortDate: new Date(record.submittedAt),
       data: record,
     }));
-    const prize = prizeItems.map<IUnifiedRecord>((record) => ({
+    const prizeRecords = prize.items.map<IUnifiedRecord>((record) => ({
       kind: 'prize',
       id: record.claimId,
       sortDate: new Date(record.submittedAt),
       data: record,
     }));
-    return [...legacy, ...btc, ...prize].toSorted(
+    return [...legacyRecords, ...btcRecords, ...prizeRecords].toSorted(
       (a, b) => b.sortDate.getTime() - a.sortDate.getTime(),
     );
-  }, [legacyResult, btcItems, prizeItems]);
+  }, [legacy.items, btc.items, prize.items]);
 
   const handlePrizePress = useCallback(
     (record: IPrizeClaimRecord) => {
@@ -322,15 +381,24 @@ function RedemptionHistoryContent() {
     [handleRecoverPress, recoverTitle],
   );
 
-  const handleRetryPrize = useCallback(() => {
-    void reloadPrizeClaims();
-  }, [reloadPrizeClaims]);
+  const failedSources = [legacy, btc, prize].filter(
+    (source) => source.isFailed,
+  );
+  const handleRetry = () => {
+    failedSources.forEach((source) => void source.reload());
+  };
+  let failedMessageId = ETranslations.subsidy_records_partial__msg;
+  if (failedSources.length === 1 && prize.isFailed) {
+    failedMessageId = ETranslations.redemption_prize_history_load_failed__msg;
+  } else if (
+    btc.isFailed &&
+    prize.isFailed &&
+    (!isLoggedIn || legacy.isFailed)
+  ) {
+    failedMessageId = ETranslations.referral_perks_load_failed__msg;
+  }
 
-  // Loading flags start undefined, so wait for each to settle to false.
-  const isInitialSettled =
-    isBtcLoading === false &&
-    isPrizeLoading === false &&
-    (!isLoggedIn || isLegacyLoading === false);
+  const isInitialSettled = legacy.isSettled && btc.isSettled && prize.isSettled;
   // Only the first load shows the spinner; refreshes keep the list on screen.
   const [hasLoaded, setHasLoaded] = useState(false);
   useEffect(() => {
@@ -346,19 +414,17 @@ function RedemptionHistoryContent() {
       );
     }
 
-    // A failed prize request must not read as "nothing here".
-    if (unifiedRecords.length === 0 && isPrizeFailed) {
+    // A failed request must not read as "nothing here".
+    if (unifiedRecords.length === 0 && failedSources.length) {
       return (
         <YStack flex={1} justifyContent="center" alignItems="center" py="$10">
           <Empty
             icon="CloudOffOutline"
-            title={intl.formatMessage({
-              id: ETranslations.redemption_prize_history_load_failed__msg,
-            })}
+            title={intl.formatMessage({ id: failedMessageId })}
             buttonProps={{
               testID: RedemptionTestIDs.prizeHistoryRetryBtn,
               children: intl.formatMessage({ id: ETranslations.global_retry }),
-              onPress: handleRetryPrize,
+              onPress: handleRetry,
             }}
           />
         </YStack>
@@ -388,17 +454,15 @@ function RedemptionHistoryContent() {
 
     return (
       <YStack py="$2">
-        {isPrizeFailed ? (
+        {failedSources.length ? (
           <Notice
             mx="$5"
             mb="$2"
             type="warning"
-            title={intl.formatMessage({
-              id: ETranslations.redemption_prize_history_load_failed__msg,
-            })}
+            title={intl.formatMessage({ id: failedMessageId })}
             action={{
               primary: intl.formatMessage({ id: ETranslations.global_retry }),
-              onPrimaryPress: handleRetryPrize,
+              onPrimaryPress: handleRetry,
               primaryTestID: RedemptionTestIDs.prizeHistoryRetryBtn,
             }}
           />

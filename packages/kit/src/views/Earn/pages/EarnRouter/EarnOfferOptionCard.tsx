@@ -18,6 +18,7 @@ import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { ProtocolImage } from '../../../Staking/components/ProtocolDisplayShared';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import { LIST_FOLD_MS } from '../../utils/earnListMotion';
@@ -36,6 +37,9 @@ import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDes
 
 // The Loans router draws its route marks with the same mark
 export { OfferMark };
+
+// The account note sits on the active surface in both Earn windows.
+export const ACCOUNT_WARNING_LIGHT = '#5E4200D6';
 
 export const EARN_OFFER_OPTION_HEIGHT = 74;
 // The card's padding over and under its row
@@ -92,11 +96,12 @@ export function EarnOfferOptionCard({
   offer,
   networkLogoURI,
   isSelected = false,
+  accountWarning,
   onSelect,
   onHoverIn,
   disabled = false,
   token,
-  payRoute,
+  payRoute: fundingRoute,
   networkName,
   facts,
   onOpen,
@@ -106,6 +111,7 @@ export function EarnOfferOptionCard({
   offer: IEarnDesktopHoldOffer;
   networkLogoURI?: string;
   isSelected?: boolean;
+  accountWarning?: string;
   // A choice; without it the card only names the offer
   onSelect?: (offer: IEarnDesktopHoldOffer) => void;
   // The pointer over it, to read its form ahead
@@ -152,7 +158,10 @@ export function EarnOfferOptionCard({
   if (token) {
     title = token.symbol;
     caption = getOfferTarget(offer);
+  } else if (accountWarning && offer.kind === 'lending' && !caption) {
+    title = getBorrowMarketLabel({ name });
   }
+  const payRoute = accountWarning ? undefined : fundingRoute;
   const withWait = marksTapTarget || undefined;
   const hasTags = Boolean(
     networkName || payRoute || hasOfferMarks(offer, withWait),
@@ -226,7 +235,7 @@ export function EarnOfferOptionCard({
     );
   }
   let selectedBg: '$bg' | '$bgActive' | '$bgSubdued' = '$bgSubdued';
-  if (isSelected) selectedBg = isLight ? '$bg' : '$bgActive';
+  if (isSelected) selectedBg = isLight && !accountWarning ? '$bg' : '$bgActive';
   let role: 'radio' | 'button' | undefined;
   if (isChoice) role = 'radio';
   else if (isOpener) role = 'button';
@@ -239,9 +248,7 @@ export function EarnOfferOptionCard({
       px="$4"
       // The border's own width comes off the padding: every card one height
       py={CARD_PY - 1}
-      // The picked card is the lit one. A darker gray read as switched off in
-      // the light theme (QA 12-10), so there it is white inside its line; the
-      // dark theme lifts it a step, as its layers do
+      // Usable offers stay white in the light theme (QA 12-10).
       bg={selectedBg}
       borderWidth={1}
       borderColor={isSelected ? '$borderActive' : '$transparent'}
@@ -319,9 +326,16 @@ export function EarnOfferOptionCard({
         </YStack>
         {/* The same 2 px between its lines as the name's side */}
         <YStack ai="flex-end" gap="$0.5" flexShrink={0}>
-          {aprElement}
+          {accountWarning ? (
+            <Stack opacity={0.5}>{aprElement}</Stack>
+          ) : (
+            aprElement
+          )}
           {tvlText ? (
-            <SizableText size="$bodySm" color="$textSubdued">
+            <SizableText
+              size="$bodySm"
+              color={accountWarning ? '$textDisabled' : '$textSubdued'}
+            >
               {`TVL ${tvlText}`}
             </SizableText>
           ) : null}
@@ -343,6 +357,16 @@ export function EarnOfferOptionCard({
           />
         ) : null}
       </XStack>
+      {accountWarning ? (
+        <SizableText
+          size="$bodySm"
+          color={isLight ? ACCOUNT_WARNING_LIGHT : '$textCaution'}
+          pl="$12"
+          pt="$2"
+        >
+          {accountWarning}
+        </SizableText>
+      ) : null}
       {facts ? (
         <HeightTransition
           hide={!isSelected}

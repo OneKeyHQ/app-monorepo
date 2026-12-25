@@ -1,6 +1,8 @@
 import { Icon, SizableText, Skeleton, XStack } from '@onekeyhq/components';
 import type { IIconProps } from '@onekeyhq/components';
 
+import { simplePerpsEditableRowStyle } from './simpleStyles';
+
 export function SimpleValue({
   label,
   value,
@@ -31,6 +33,7 @@ export function SimpleValue({
       testID={testID}
       onPress={onPress}
       disabled={disabled}
+      {...(onPress && actionIcon && !disabled && simplePerpsEditableRowStyle)}
       accessibilityRole={onPress ? 'button' : undefined}
       accessibilityState={onPress ? { disabled } : undefined}
       gap="$3"

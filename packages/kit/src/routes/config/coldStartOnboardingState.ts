@@ -13,10 +13,11 @@ import * as Linking from 'expo-linking';
 
 import { useAppUpdatePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/appUpdate';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
+import { Machine as StartupPolicy } from '@onekeyhq/shared/src/appUpdate/formal/generated/StartupPolicySync';
 import {
   EAppUpdateStatus,
   EUpdateStrategy,
-} from '@onekeyhq/shared/src/appUpdate';
+} from '@onekeyhq/shared/src/appUpdate/type';
 import launchOptionsManager from '@onekeyhq/shared/src/modules/LaunchOptionsManager';
 import { ELaunchOptionsLaunchType } from '@onekeyhq/shared/src/modules/LaunchOptionsManager/type';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -139,19 +140,24 @@ function hasLaunchIntent(
 export function useNativeColdStart(hasLaunchNotification: boolean) {
   const [isLocked] = useAppIsLockedAtom();
   const [update] = useAppUpdatePersistAtom();
-  let override: IColdStartOverride | undefined;
-  if (isLocked) {
-    override = 'locked';
-  } else if (
-    travelModeManager.getRuntimeEnvironmentSync().profile.kind === 'travel-mode'
-  ) {
-    override = 'travel-mode';
-  } else if (
-    update.updateStrategy === EUpdateStrategy.force &&
-    update.status !== EAppUpdateStatus.done
-  ) {
-    override = 'forced-update';
-  }
+  const override: IColdStartOverride | undefined = StartupPolicy.flow(
+    'Entry',
+    {
+      locked: !!isLocked,
+      travel:
+        !isLocked &&
+        travelModeManager.getRuntimeEnvironmentSync().profile.kind ===
+          'travel-mode',
+      force: update.updateStrategy === EUpdateStrategy.force,
+      done: update.status === EAppUpdateStatus.done,
+    },
+    {
+      Lock: () => 'locked' as const,
+      Travel: () => 'travel-mode' as const,
+      ForceUpdate: () => 'forced-update' as const,
+      Continue: () => undefined,
+    },
+  );
 
   const [state, dispatch] = useReducer(
     reduceColdStart,

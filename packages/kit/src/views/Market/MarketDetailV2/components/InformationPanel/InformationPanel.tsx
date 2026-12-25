@@ -182,6 +182,8 @@ export function InformationPanel({
   const {
     tokenDetail,
     networkId,
+    tokenAddress: routeTokenAddress,
+    isNative,
     isPreviewTokenDetail,
     isStockToken,
     isLoading,
@@ -191,11 +193,15 @@ export function InformationPanel({
   // Read before the early returns below; only the mobile header shows it.
   const rangePriceChange = useMarketSimpleChartRangePriceChange('token');
   const priceChangeLabelId = useMarketPriceChangeLabelId('token');
-  const tokenAddress = tokenDetail?.address;
+  // The route names a contract before its detail lands, so the security
+  // request starts with the page instead of after the detail response.
+  const tokenAddress =
+    tokenDetail?.address ?? (isNative ? '' : routeTokenAddress);
 
   const { securityData } = useTokenSecurity({
     tokenAddress: pendingMarketAsset ? '' : (tokenAddress ?? ''),
     networkId: pendingMarketAsset ? '' : (networkId ?? ''),
+    isDetailReady: Boolean(tokenDetail),
   });
 
   if (

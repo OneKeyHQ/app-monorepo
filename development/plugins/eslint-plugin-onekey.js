@@ -786,7 +786,7 @@ const noDirectAppUpdateAtomWrite = {
           context.report({
             node: callee,
             message:
-              'Write appUpdatePersistAtom through ServiceAppUpdate or servicePendingInstallTask.',
+              'Write appUpdatePersistAtom through the BG appUpdateStorage adapter.',
           });
         }
       },

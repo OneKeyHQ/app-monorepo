@@ -51,7 +51,10 @@ import { getEarnAssetClassLabel } from '../EarnAssetSelect/earnAssetClassLabel';
 import { EarnAssetLogos } from '../EarnAssetSelect/EarnAssetLogos';
 import { sortAssetSelectTokens } from '../EarnAssetSelect/earnAssetSelect.utils';
 import { warmSwapNetworkParents } from '../EarnAssetSelect/earnAssetSelectNetworkParents';
-import { OfferMark } from '../EarnRouter/EarnOfferOptionCard';
+import {
+  ACCOUNT_WARNING_LIGHT,
+  OfferMark,
+} from '../EarnRouter/EarnOfferOptionCard';
 
 import { useLoanToneColors } from './loanToneColors';
 
@@ -119,7 +122,8 @@ export function getLoanBlockText({
   route,
   currency,
   earnCopy,
-  collateralOffText,
+  intl,
+  canCreateAddress,
 }: {
   block: ILoanRouteBlock;
   route: ILoanRoute;
@@ -132,16 +136,20 @@ export function getLoanBlockText({
     | 'loanMaxLtv'
     | 'loanDataUnavailable'
   >;
-  // The way to turn the collateral's switch on names the reason
-  collateralOffText: string;
+  intl: ReturnType<typeof useIntl>;
+  canCreateAddress: boolean;
 }) {
   switch (block.kind) {
     case 'account':
-      return earnCopy.loanNoAccount(route.market.network.name);
+      return canCreateAddress
+        ? intl.formatMessage({ id: ETranslations.wallet_no_address_desc })
+        : earnCopy.loanNoAccount(route.market.network.name);
     case 'borrowable':
       return earnCopy.loanNotLent(route.borrow.symbol, block.eModeLabel);
     case 'collateralOff':
-      return collateralOffText;
+      return intl.formatMessage({
+        id: ETranslations.defi_enable_as_collateral__title,
+      });
     case 'dataUnavailable':
       return earnCopy.loanDataUnavailable;
     case 'liquidity':
@@ -446,21 +454,22 @@ function RouteCheck({
   );
 }
 
-// A figure the table had a column for, its name over it; every card has the
-// same three, so they line up from card to card
+// A figure the table had a column for, its name over it.
 function RouteFigure({
   label,
   value,
   color,
   isLoading,
+  compact,
 }: {
   label: string;
   value: string;
   color?: IColorTokens;
   isLoading?: boolean;
+  compact?: boolean;
 }) {
   return (
-    <YStack flex={1} minWidth={0}>
+    <YStack flex={1} minWidth={0} maxWidth={compact ? 97 : undefined}>
       <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
         {label}
       </SizableText>
@@ -484,11 +493,13 @@ function RouteFigure({
 // amount past its liquidity) opens
 function RouteReasonLine({
   text,
+  color,
   isReserved,
   indent,
   testID,
 }: {
   text?: string;
+  color?: string;
   isReserved: boolean;
   // Under the market's name
   indent: number | '$12';
@@ -524,7 +535,7 @@ function RouteReasonLine({
         >
           <SizableText
             size="$bodySm"
-            style={{ color: noteColor }}
+            style={{ color: color ?? noteColor }}
             pl={indent}
             testID={testID}
             transition={reduceMotion ? undefined : 'quick'}
@@ -760,9 +771,11 @@ function ReserveLink({
  */
 export function LoanMarketLinks({
   route,
+  needsAccount,
   onOpenReserve,
 }: {
   route: ILoanRoute;
+  needsAccount?: boolean;
   onOpenReserve: (route: ILoanRoute, side: ILoanReserveSide) => void;
 }) {
   return (
@@ -796,7 +809,7 @@ export function LoanMarketLinks({
       >
         {route.marketLabel}
       </SizableText>
-      <XStack ai="center" gap="$4" flexShrink={0}>
+      <XStack ai="center" gap={needsAccount ? '$6' : '$4'} flexShrink={0}>
         <ReserveLink
           testID={`earn-loan-route-reserve-supply-${route.key}`}
           token={route.collateral}
@@ -842,6 +855,7 @@ function RouteRow({
   const { route, metrics } = item;
   const { block } = metrics;
   const isBlocked = item.isBlocked ?? Boolean(block);
+  const needsAccount = block?.kind === 'account';
   const select = () => onSelect(route.key);
   // The picked card opens on the market's pages for its two tokens
   const isOpen = isSelected && isSettled;
@@ -860,20 +874,17 @@ function RouteRow({
           ...buildKeyboardPressProps(select, 2),
         };
   const textColor = isBlocked ? '$textDisabled' : undefined;
-  // Unlit where the market doesn't lend the token and the plan needs it to
-  const isLit =
-    isSelected && isSettled && !(isBlocked && isLendingClosed(block));
-  // The lit card as the Earn window's: a darker gray read as switched off in
-  // the light theme (QA 12-10), so there it is white inside its line; the
-  // dark theme lifts it a step, as its layers do
+  // A change of account can unlock this very market. Keep the check on it.
+  const isLit = isOpen && !(isBlocked && block?.kind === 'borrowable');
+  // As in the deposit window, only usable picks are white on light.
   let cardColor: IColorTokens = '$bgSubdued';
-  if (isLit) cardColor = isLight ? '$bg' : '$bgActive';
+  if (isLit) cardColor = isLight && !needsAccount ? '$bg' : '$bgActive';
+  const compactFigures = needsAccount && isDesktopDesign;
   // A kind of token on a side: the pair's logos lead, the figures and the
   // reason line start under the market's name past them
   const isPair = Boolean(item.pairLabel);
   const indent = isPair ? PAIR_FIGURES_INDENT : FIGURES_INDENT;
-  // The position's Net APY there after the plan; where none holds (it would
-  // owe more than it holds), what the plan makes or costs a year
+  // Show the plan's own Net APY, or its annual amount without positive net value.
   const yearly = metrics.netApy === undefined ? metrics.annualNet : undefined;
   // Why the market can't take the loan. An exceeded limit is said by the
   // limit itself, in red: nothing repeats it (11-12)
@@ -884,15 +895,14 @@ function RouteRow({
           route,
           currency,
           earnCopy,
-          collateralOffText: intl.formatMessage({
-            id: ETranslations.defi_enable_as_collateral__title,
-          }),
+          intl,
+          canCreateAddress: Boolean(item.facts?.createAddress),
         })
       : undefined;
   // 42 px as the canvas's card top, its lines centred in it; marks that
   // wrap on a narrow card may grow it
   const topRow = (
-    <XStack ai="center" gap="$3" minHeight={42}>
+    <XStack ai="center" gap="$3" minHeight={compactFigures ? '$9' : 42}>
       <LoanMarketCell
         route={route}
         pairLabel={item.pairLabel}
@@ -923,7 +933,7 @@ function RouteRow({
       </YStack>
       <RouteCheck
         isSelected={isSelected}
-        isBlocked={isBlocked}
+        isBlocked={isBlocked && !(needsAccount && isSelected)}
         isWaiting={!isSettled}
       />
     </XStack>
@@ -935,7 +945,7 @@ function RouteRow({
       gap="$3"
       px="$4"
       // The border's own width comes off the padding
-      py={13}
+      py={compactFigures ? 15 : 13}
       // Nothing to pick where the market doesn't lend the token at all, and
       // nothing picked while the figures load
       bg={cardColor}
@@ -954,9 +964,8 @@ function RouteRow({
       enterStyle={reduceMotion ? undefined : FADE_IN}
       {...pressProps}
     >
-      {/* D says why as the card is hovered, the card keeping one shape; P
-          on a line of the card (G5.19) */}
-      {isDesktopDesign && blockText ? (
+      {/* Account actions need an explanation even without hover. */}
+      {isDesktopDesign && !needsAccount && blockText ? (
         <Tooltip
           placement="top"
           renderContent={blockText}
@@ -966,36 +975,41 @@ function RouteRow({
       ) : (
         topRow
       )}
-      <XStack pl={indent} pr="$9" gap="$3">
+      <XStack pl={indent} pr="$9" gap={compactFigures ? 0 : '$3'}>
         <RouteFigure
           label={intl.formatMessage({ id: ETranslations.defi_supply_apy })}
           value={formatLoanPercent(route.collateral.supplyApy)}
           color={textColor}
+          compact={compactFigures}
         />
         <RouteFigure
           label={intl.formatMessage({ id: ETranslations.defi_borrow_apy })}
           value={formatLoanPercent(route.borrow.borrowApy)}
           color={textColor}
+          compact={compactFigures}
         />
         {/* The limit the form and the reasons go by */}
-        <RouteFigure
-          label={intl.formatMessage({ id: ETranslations.defi_max_ltv })}
-          value={
-            metrics.maxLtv !== undefined && !isLendingClosed(block)
-              ? formatLoanLtv(metrics.maxLtv)
-              : '–'
-          }
-          // The plan asks for more than the market lends against this
-          // collateral: its limit is the figure that says so, in red. The
-          // check stays where it is; nothing picks another market (11-12)
-          color={block?.kind === 'maxLtv' ? '$textCritical' : textColor}
-          // The market's own figures on their way
-          isLoading={!item.facts}
-        />
+        {needsAccount ? null : (
+          <RouteFigure
+            label={intl.formatMessage({ id: ETranslations.defi_max_ltv })}
+            value={
+              metrics.maxLtv !== undefined && !isLendingClosed(block)
+                ? formatLoanLtv(metrics.maxLtv)
+                : '–'
+            }
+            // The plan asks for more than the market lends against this
+            // collateral: its limit is the figure that says so, in red. The
+            // check stays where it is; nothing picks another market (11-12)
+            color={block?.kind === 'maxLtv' ? '$textCritical' : textColor}
+            // The market's own figures on their way
+            isLoading={!item.facts}
+          />
+        )}
       </XStack>
-      {isDesktopDesign ? null : (
+      {isDesktopDesign && !needsAccount ? null : (
         <RouteReasonLine
           text={blockText}
+          color={needsAccount && isLight ? ACCOUNT_WARNING_LIGHT : undefined}
           isReserved={!isSettled}
           indent={indent}
           testID={`earn-loan-route-block-${route.key}`}

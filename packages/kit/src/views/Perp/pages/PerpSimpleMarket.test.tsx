@@ -15,6 +15,11 @@ import { atom, createStore } from 'jotai';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import {
+  EModalRoutes,
+  ERootRoutes,
+  ETabRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
@@ -119,9 +124,12 @@ const dispatchClose = jest.fn();
 let closeContent: ReactNode;
 let dismissClose: (() => void) | undefined;
 let modalPage = true;
+let tabInFront = ETabRoutes.Perp;
+const switchTabAsync = jest.fn();
 const navigation = {
   setOptions: jest.fn(),
   push: jest.fn(),
+  pushModal: jest.fn(),
   popStack: jest.fn(),
   popToTop: jest.fn(),
 };
@@ -137,6 +145,7 @@ const pressHandlers = new WeakMap<HTMLElement, () => void>();
 const Box = ({
   children,
   color,
+  bg,
   testID,
   onPress,
   disabled,
@@ -144,9 +153,11 @@ const Box = ({
   pressStyle,
   justifyContent,
   display,
+  accessibilityLabel,
   accessibilityElementsHidden,
 }: PropsWithChildren<{
   color?: string;
+  bg?: string;
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
@@ -154,6 +165,7 @@ const Box = ({
   pressStyle?: { opacity?: number };
   justifyContent?: string;
   display?: string;
+  accessibilityLabel?: string;
   accessibilityElementsHidden?: boolean;
 }>) =>
   onPress ? (
@@ -174,7 +186,9 @@ const Box = ({
   ) : (
     <div
       data-testid={testID}
+      aria-label={accessibilityLabel}
       data-color={color}
+      data-bg={bg}
       hidden={display === 'none' || accessibilityElementsHidden}
     >
       {children}
@@ -222,8 +236,26 @@ const mocks = {
     },
   },
   '@onekeyhq/components': {
+    HeaderIconButton: Box,
     useTabSceneWindow: () => ({ width: 390, height: 844 }),
     useIsModalPage: () => modalPage,
+    switchTabAsync,
+    rootNavigationRef: {
+      current: {
+        getRootState: () => ({
+          routes: [
+            {
+              name: ERootRoutes.Main,
+              state: { routes: [{ name: tabInFront }] },
+            },
+            {
+              name: ERootRoutes.Modal,
+              state: { routes: [{ state: { routes: [route] } }] },
+            },
+          ],
+        }),
+      },
+    },
     useSafeAreaInsets: () => ({ bottom: 20 }),
     useScrollContentTabBarOffset: () => 70,
     NavCloseButton: ({ onPress }: { onPress: () => void }) => (
@@ -273,13 +305,16 @@ const mocks = {
       Header: ({
         headerTitle,
         headerLeft,
+        headerRight,
       }: {
         headerTitle?: () => ReactNode;
         headerLeft?: () => ReactNode;
+        headerRight?: () => ReactNode;
       }) => (
         <>
           {headerLeft?.()}
           {headerTitle?.()}
+          <header>{headerRight?.()}</header>
         </>
       ),
       Body: Box,
@@ -469,7 +504,20 @@ const mocks = {
   },
   '../hooks/useCoinOrderBookTop': { useCoinOrderBookTop: () => ({}) },
   '../components/PerpKeyboardAwareDialogContent': {
-    PerpKeyboardAwareDialogContent: Mirror,
+    PerpKeyboardAwareDialogContent: ({
+      children,
+      keypadAction,
+    }: {
+      children: ReactNode | ((pinned: boolean) => ReactNode);
+      keypadAction?: ReactNode;
+    }) => (
+      <div
+        data-testid="dialog-body"
+        data-has-keypad-action={Boolean(keypadAction)}
+      >
+        {typeof children === 'function' ? children(false) : children}
+      </div>
+    ),
   },
   '../components/PerpsSlider': { PerpsSlider: Empty },
   '../components/TradingGuardWrapper': { TradingGuardWrapper: Mirror },
@@ -514,9 +562,6 @@ const mocks = {
     PerpOrderBook: ({ summaryMode }: { summaryMode?: string }) => (
       <div data-testid="book-summary">{summaryMode}</div>
     ),
-  },
-  '../components/Simple/SimpleTradeHistory': {
-    SimpleTradeHistory: Empty,
   },
   '../components/TokenSelector/PerpTokenSelectorRow': {
     FavoriteButton: Empty,
@@ -758,6 +803,27 @@ it('centers the visible token group only on iPad without reserving hidden quote 
   ).toBeUndefined();
 });
 
+it('opens trade history for the displayed market from the header even before the instrument switches', () => {
+  const view = render(<PerpSimpleMarket />);
+  try {
+    for (const coin of ['BTC', 'xyz:TSLA']) {
+      route.params = { coin };
+      view.rerender(<PerpSimpleMarket />);
+      const header = within(view.getByRole('banner'));
+      fireEvent.click(header.getByTestId('perps-simple-history'));
+      expect(navigation.pushModal).toHaveBeenLastCalledWith(
+        EModalRoutes.PerpModal,
+        {
+          screen: EModalPerpRoutes.PerpTradersHistoryList,
+          params: { initialTab: 'Trades', coin, sourceSimpleMarketCoin: coin },
+        },
+      );
+    }
+  } finally {
+    route.params = { coin: 'BTC' };
+  }
+});
+
 it('shows mark price and funding and opens all seven live metrics without moving the chart', () => {
   const close = jest.fn();
   pageDialog.show.mockClear().mockReturnValueOnce({ close });
@@ -908,21 +974,34 @@ it('shows the position in both the card and footer with assets hidden on home', 
   }
 });
 
-it.each([false, true])(
-  'exits Easy market on a Pro switch (modal=%s)',
-  async (modal) => {
+it.each([
+  ['a page of the Perps tab', false, ETabRoutes.Perp, 'popToTop'],
+  ['a modal over the Perps tab', true, ETabRoutes.Perp, 'popStack'],
+  ['a modal over another tab', true, ETabRoutes.Home, 'switchTabAsync'],
+] as const)(
+  'goes on in the Perps tab after a Pro switch in %s',
+  async (_page, modal, tab, exit) => {
     modalPage = modal;
+    tabInFront = tab;
     const view = render(<PerpSimpleMarket />);
     try {
       marketSettings.mobileTradingMode = 'pro';
       await act(async () => {
         view.rerender(<PerpSimpleMarket />);
       });
-      expect(navigation.popStack).toHaveBeenCalledTimes(modal ? 1 : 0);
-      expect(navigation.popToTop).toHaveBeenCalledTimes(modal ? 0 : 1);
+      expect(navigation.popStack.mock.calls).toHaveLength(
+        exit === 'popStack' ? 1 : 0,
+      );
+      expect(navigation.popToTop.mock.calls).toHaveLength(
+        exit === 'popToTop' ? 1 : 0,
+      );
+      expect(switchTabAsync.mock.calls.map(([to]: ETabRoutes[]) => to)).toEqual(
+        exit === 'switchTabAsync' ? [ETabRoutes.Perp] : [],
+      );
     } finally {
       marketSettings.mobileTradingMode = 'simple';
       modalPage = true;
+      tabInFront = ETabRoutes.Perp;
       view.unmount();
       jest.clearAllMocks();
     }
@@ -1151,7 +1230,11 @@ it('shows only position TP/SL on the card and only ordinary limits in open order
     const margin = card.getByTestId('perps-simple-position-margin');
     const tpPrice = card.getByText(ETranslations.perp_trade_tp_price);
     expect(margin.nextElementSibling?.contains(tpPrice)).toBe(true);
-    fireEvent.click(tpPrice);
+    const editIcon = (kind: 'tp' | 'sl') =>
+      within(card.getByTestId(`perps-simple-edit-${kind}`)).getByTestId(
+        'icon-PencilOutline',
+      );
+    fireEvent.click(editIcon('tp'));
     expect(editPositionTpsl).toHaveBeenCalledWith(
       expect.objectContaining({
         position: position.position,
@@ -1159,7 +1242,7 @@ it('shows only position TP/SL on the card and only ordinary limits in open order
       }),
     );
     expect(card.queryByTestId(/perps-simple-cancel-tpsl-/)).toBeNull();
-    fireEvent.click(card.getByText(ETranslations.perp_trade_sl_price));
+    fireEvent.click(editIcon('sl'));
     expect(editPositionTpsl).toHaveBeenCalledTimes(2);
     expect(cancelMarketOrder).not.toHaveBeenCalled();
     marketOrders = [tp];
@@ -1168,10 +1251,16 @@ it('shows only position TP/SL on the card and only ordinary limits in open order
     const addStop = card.getByTestId('perps-simple-add-sl');
     expect(addStop.textContent).toContain(ETranslations.perp_trade_sl_price);
     expect(addStop.textContent).toContain(ETranslations.global_add);
+    expect(within(addStop).queryByTestId('icon-PencilOutline')).toBeNull();
+    expect(editIcon('tp')).toBeTruthy();
     expect(card.getByText('+3.17')).toBeTruthy();
-    for (const row of [card.getByText('+3.17').closest('button'), addStop]) {
-      expect(row?.getAttribute('data-hover-opacity')).toBe('0.8');
-      expect(row?.getAttribute('data-press-opacity')).toBe('0.6');
+    for (const row of [
+      margin,
+      card.getByTestId('perps-simple-edit-tp'),
+      addStop,
+    ]) {
+      expect(row.getAttribute('data-hover-opacity')).toBe('0.8');
+      expect(row.getAttribute('data-press-opacity')).toBe('0.6');
     }
     expect(card.queryByTestId(/perps-simple-cancel-tpsl-/)).toBeNull();
     fireEvent.click(addStop);
@@ -1236,6 +1325,12 @@ it('shows a fixed-size limit stop only on its matching position', () => {
     const addProfit = view.getByTestId('perps-simple-add-tp');
     expect(addProfit.textContent).toContain(ETranslations.perp_trade_tp_price);
     expect(addProfit.textContent).toContain(ETranslations.global_add);
+    expect(within(addProfit).queryByTestId('icon-PencilOutline')).toBeNull();
+    expect(
+      within(view.getByTestId('perps-simple-edit-sl')).getByTestId(
+        'icon-PencilOutline',
+      ),
+    ).toBeTruthy();
     positionOwner = 'account-b';
     positions = [{ ...item }];
     view.rerender(<PerpSimpleMarket />);
@@ -1270,7 +1365,7 @@ it.each([
   ['B', '1', ETranslations.perp_long, ETranslations.perp_order_close_short],
   ['A', '-1', ETranslations.perp_short, ETranslations.perp_order_close_long],
 ] as const)(
-  'uses the compact %s direction on positions and orders while keeping close labels',
+  'shows the %s badge on both market positions and keeps order direction labels',
   (side, szi, direction, closeLabel) => {
     positions = [
       { ...positionItem, position: { ...positionItem.position, szi } },
@@ -1285,7 +1380,20 @@ it.each([
         'perps-simple-position-card',
         'perps-simple-position-status',
       ]) {
-        expect(within(view.getByTestId(id)).getByText(direction)).toBeTruthy();
+        const position = within(view.getByTestId(id));
+        const badge = position.getByText(
+          side === 'B'
+            ? ETranslations.perp_position_b
+            : ETranslations.perp_position_s,
+        );
+        expect(badge.parentElement?.dataset.bg).toBe(
+          side === 'B' ? '$bgAccent' : '$bgCriticalStrong',
+        );
+        expect(badge.getAttribute('aria-label')).toBe(direction);
+        expect(badge.dataset.color).toBe(
+          side === 'B' ? '$textInverse' : '$textOnColor',
+        );
+        expect(position.queryByText(direction)).toBeNull();
       }
       fireEvent.click(view.getByTestId('perps-simple-market-orders-tab'));
       const orders = view.getAllByTestId('perps-simple-order-BTC');
@@ -1505,6 +1613,9 @@ it.each(['Easy', 'Pro'] as const)(
       }
       pressClose(view);
       const dialog = render(<>{closeContent}</>);
+      expect(dialog.getByTestId('dialog-body').dataset.hasKeypadAction).toBe(
+        String(mode === 'Pro'),
+      );
       const confirm = () =>
         pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
       getMarketOrderReferencePrice.mockClear();

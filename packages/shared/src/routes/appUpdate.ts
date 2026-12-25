@@ -13,7 +13,7 @@ export type IAppUpdatePagesParamList = {
     autoClose?: boolean;
   };
   [EAppUpdateRoutes.DownloadVerify]: undefined;
-  [EAppUpdateRoutes.WhatsNew]: undefined;
+  [EAppUpdateRoutes.WhatsNew]: { bundle: boolean } | undefined;
   [EAppUpdateRoutes.ManualInstall]: undefined;
   [EAppUpdateRoutes.FeaturedChangelogPreview]: {
     version?: string;

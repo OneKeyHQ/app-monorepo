@@ -222,6 +222,14 @@ describe('swapTwapUtils', () => {
       }),
     ).toMatchObject({ remainingParts: 0 });
     expect(getSwapTwapProgressPercent(state)).toBe(50);
+    // 22 fills plus one skipped part out of 40 is exactly 57.5%.
+    expect(
+      getSwapTwapProgressPercent({
+        ...state,
+        numberOfParts: 40,
+        filledParts: 22,
+      }),
+    ).toBe(58);
     expect(
       getSwapTwapProgressPercent({
         ...state,
@@ -766,6 +774,27 @@ describe('swapTwapUtils', () => {
       }) as ISwapTwapLocalOrder;
     const order = makeOrder(ESwapTwapOrderStatus.OPEN);
     expect(shouldListSwapTwapOrder(order)).toBe(false);
+    const state = order.lastState;
+    if (!state) throw new OneKeyLocalError('Missing order state');
+    expect(
+      shouldListSwapTwapOrder({
+        ...order,
+        lastState: { ...state, hasPartActivity: true, parts: [] },
+      }),
+    ).toBe(true);
+    expect(
+      shouldListSwapTwapOrder({
+        ...order,
+        lastState: {
+          ...state,
+          hasPartActivity: false,
+          parts: state.parts.map((part) => ({
+            ...part,
+            status: ESwapTwapPartStatus.PENDING,
+          })),
+        },
+      }),
+    ).toBe(false);
     expect(
       shouldListSwapTwapOrder(makeOrder(ESwapTwapOrderStatus.CANCELLED)),
     ).toBe(true);

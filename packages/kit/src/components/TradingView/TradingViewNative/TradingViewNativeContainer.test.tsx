@@ -258,6 +258,7 @@ jest.mock('@onekeyhq/components', () => ({
   getFontSize: (size: '$bodyXs' | '$bodySm' | '$bodyMd') =>
     ({ $bodyXs: 11, $bodySm: 12, $bodyMd: 14 })[size],
   useMedia: () => ({ gtMd: mockGtMd }),
+  Icon: ({ name }: { name: string }) => <span data-icon={name} />,
   IconButton: ({
     onPress,
     testID,
@@ -2038,6 +2039,61 @@ describe('TradingViewNativeContainer', () => {
     handlePriceUpdate.mockClear();
     rerender(renderChart());
     expect(handlePriceUpdate).not.toHaveBeenCalled();
+  });
+
+  it('reports the frame its chart drew candles in, and whether they are kept ones', () => {
+    const handleChartShown = jest.fn();
+    const renderChart = (onChartShown?: typeof handleChartShown) => (
+      <TradingViewNativeContainer
+        source={{
+          kind: 'market',
+          networkId: 'evm--1',
+          tokenAddress: '0xabc',
+          symbol: 'TOKEN',
+          realtime: 'disabled',
+        }}
+        onChartShown={onChartShown}
+      />
+    );
+    const getChartProps = () =>
+      mockTradingViewNativeChart.mock.lastCall?.[0] as Pick<
+        ITradingViewNativeChartProps,
+        'onChartDrawn'
+      >;
+    // The loading state covers what the chart draws.
+    mockDataState = { status: 'loading' };
+    mockPoints = [];
+    const { rerender, unmount } = render(renderChart(handleChartShown));
+    expect(getChartProps().onChartDrawn).toBeUndefined();
+
+    mockDataState = { status: 'live' };
+    mockPoints = [{ c: 100, h: 101, l: 99, o: 100, t: 1, v: 10 }];
+    rerender(renderChart(handleChartShown));
+    const { onChartDrawn } = getChartProps();
+    expect(handleChartShown).not.toHaveBeenCalled();
+    onChartDrawn?.(1234);
+    expect(handleChartShown.mock.calls).toEqual([
+      [{ isKeptData: false, shownAt: 1234 }],
+    ]);
+    // The next candles are not a new chart: another handler would report again.
+    mockPoints = [{ ...mockPoints[0], c: 101 }];
+    rerender(renderChart(handleChartShown));
+    expect(getChartProps().onChartDrawn).toBe(onChartDrawn);
+    unmount();
+
+    mockIsShowingRecentChartData = true;
+    const kept = render(renderChart(handleChartShown));
+    const { onChartDrawn: onKeptChartDrawn } = getChartProps();
+    // The refresh can arrive before the report of the kept candles' frame.
+    mockIsShowingRecentChartData = false;
+    kept.rerender(renderChart(handleChartShown));
+    onKeptChartDrawn?.(1400);
+    expect(handleChartShown).toHaveBeenLastCalledWith({
+      isKeptData: true,
+      shownAt: 1400,
+    });
+    kept.rerender(renderChart());
+    expect(getChartProps().onChartDrawn).toBeUndefined();
   });
 
   it('reports the close of kept Perps candles as it did', () => {
@@ -4585,5 +4641,26 @@ describe('TradingViewNativeContainer', () => {
         showChartCloseControl: false,
       }),
     );
+  });
+
+  it('renders the empty interval hint instead of loading or error when status is empty', () => {
+    mockDataState = { status: 'empty' };
+    mockPoints = [];
+    const view = render(
+      <TradingViewNativeContainer
+        testID="native-kline"
+        source={{
+          kind: 'market',
+          networkId: 'sol--101',
+          tokenAddress: '5dvXTZ-EMBER',
+          symbol: 'EMBER',
+          realtime: 'disabled',
+        }}
+      />,
+    );
+
+    expect(view.getByTestId('native-kline-empty')).toBeTruthy();
+    expect(view.queryByTestId('native-kline-loading')).toBeNull();
+    expect(view.queryByTestId('native-kline-error')).toBeNull();
   });
 });

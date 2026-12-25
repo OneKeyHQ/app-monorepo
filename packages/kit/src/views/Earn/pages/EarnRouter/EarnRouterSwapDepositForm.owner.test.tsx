@@ -32,6 +32,15 @@ type IConfirmSwap = typeof import('./earnRouterSwap').confirmEarnSwap;
 type IWaitForSwap = typeof import('./earnRouterSwap').waitForEarnSwap;
 let mockRetainedFunding: IRetainedFunding;
 const mockReleaseReservation = jest.fn(async () => undefined);
+const mockMarkFunded = jest.fn(async (deposit: string) => {
+  if (mockRetainedFunding && mockRetainedFunding.status === 'submitted') {
+    mockRetainedFunding = {
+      status: 'funded',
+      txId: mockRetainedFunding.txId,
+      receivedAmount: deposit,
+    };
+  }
+});
 const mockReserveFunding = jest.fn((..._args: unknown[]) => ({
   release: mockReleaseReservation,
   abandon: jest.fn(),
@@ -39,6 +48,7 @@ const mockReserveFunding = jest.fn((..._args: unknown[]) => ({
   markSubmitted: jest.fn(async (txId: string) => {
     mockRetainedFunding = { status: 'submitted', txId };
   }),
+  markFunded: mockMarkFunded,
 }));
 const mockRefreshFunding = jest.fn<Promise<IRetainedFunding>, [string]>();
 const mockReadSwapCredit = jest.fn<
@@ -65,7 +75,18 @@ const mockWaitForSwap = jest.fn<
   ReturnType<IWaitForSwap>,
   Parameters<IWaitForSwap>
 >();
-const mockShowDialog = jest.fn<void, [{ onConfirm: () => Promise<void> }]>();
+type IDialogShowMockArg = {
+  onConfirm?: () => Promise<void>;
+  onClose?: () => void;
+  renderContent?: {
+    props?: {
+      adapter?: {
+        sendSwapTx: (opts?: Record<string, unknown>) => Promise<void>;
+      };
+    };
+  };
+};
+const mockShowDialog = jest.fn<unknown, [IDialogShowMockArg]>();
 const mockRecoverSwapFunding = jest.fn<Promise<unknown>, [string]>();
 // This runtime has the confirmation of the swap's claim open
 let mockOwnConfirmationOpen = false;
@@ -81,6 +102,9 @@ let mockIsDesktopDesign = true;
 // The phone panel's phase (EARN_PHONE_ROLLOUT.earnSheet) and its keyboard
 let mockEarnSheetOn = true;
 let mockKeyboardShown = false;
+let mockActionInline = false;
+// What the form answered to the last amount typed
+let mockAmountAnswer: boolean | void;
 const mockNavigateToConfirm = jest.fn<Promise<void>, [unknown]>();
 const mockPersistHistory = jest.fn<Promise<void>, [unknown]>();
 let mockWaysPhase: 'idle' | 'funding' | 'added' = 'idle';
@@ -148,8 +172,7 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('@onekeyhq/components', () => ({
   Dialog: {
-    show: (params: { onConfirm: () => Promise<void> }) =>
-      mockShowDialog(params),
+    show: (params: IDialogShowMockArg) => mockShowDialog(params),
   },
   Notice: ({
     testID,
@@ -171,11 +194,16 @@ jest.mock('@onekeyhq/components', () => ({
   ),
   HeightTransition: ({
     hide,
+    skipInitialAnimation = false,
     children,
   }: {
     hide?: boolean;
+    skipInitialAnimation?: boolean;
     children?: ReactNode;
-  }) => (hide ? null : <div>{children}</div>),
+  }) =>
+    hide ? null : (
+      <div data-skips-initial={skipInitialAnimation}>{children}</div>
+    ),
   Button: ({
     testID,
     disabled,
@@ -202,6 +230,7 @@ jest.mock('@onekeyhq/components', () => ({
   XStack: Box,
   YStack: Box,
   Toast: { error: jest.fn() },
+  rootNavigationRef: { current: null },
   useDeepCompareEffect: useEffect,
   useIsKeyboardShown: () => mockKeyboardShown,
 }));
@@ -278,11 +307,13 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
   EarnFormActionPlacementContext: createContext<
     'footer' | 'inline' | 'fixed' | number
   >('footer'),
-  useIsEarnActionInline: () => false,
+  useIsEarnActionInline: () => mockActionInline,
   EarnFormFooter: ({
     confirmButtonProps,
     confirmText,
     extraContent,
+    keypad,
+    keypadRaised,
     secondaryAction,
   }: {
     confirmButtonProps: {
@@ -292,6 +323,8 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
     };
     confirmText: string;
     extraContent?: ReactNode;
+    keypad?: ReactNode;
+    keypadRaised?: boolean;
     secondaryAction?: { label: string; onPress: () => void };
   }) => (
     <div>
@@ -313,6 +346,7 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
       >
         {confirmText}
       </button>
+      {keypadRaised ? keypad : null}
     </div>
   ),
 }));
@@ -367,13 +401,17 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
   StakingAmountInput: ({
     value,
     onChange,
+    onKeypadFocusChange,
+    inAppKeypad,
     balanceProps,
     enableMaxAmount,
     tokenSelectorTriggerProps,
     onSelectPercentageStage,
   }: {
     value: string;
-    onChange: (value: string) => void;
+    onChange: (value: string) => boolean | void;
+    onKeypadFocusChange?: (focused: boolean) => void;
+    inAppKeypad?: boolean;
     balanceProps: { onPress?: () => void };
     enableMaxAmount?: boolean;
     tokenSelectorTriggerProps: { disabled?: boolean; onPress?: () => void };
@@ -382,8 +420,13 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
     <div>
       <input
         data-testid="amount"
+        data-in-app-keypad={inAppKeypad}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          mockAmountAnswer = onChange(e.target.value);
+        }}
+        onFocus={() => onKeypadFocusChange?.(true)}
+        onBlur={() => onKeypadFocusChange?.(false)}
       />
       <button
         type="button"
@@ -443,7 +486,13 @@ jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => ({
     </div>
   ),
   EarnFormSummary: Box,
-  EarnFormSummaryPart: Box,
+  EarnFormSummaryPart: ({
+    part,
+    children,
+  }: {
+    part: string;
+    children?: ReactNode;
+  }) => <div data-testid={`summary-part-${part}`}>{children}</div>,
   buildOutcomeValueFromText: () => undefined,
   buildRewardNoteRows: () => [],
   buildRewardsOutcome: () => ({}),
@@ -506,13 +555,68 @@ jest.mock('./earnRouterSwap', () => ({
     mockConfirmSwap(...args),
   waitForEarnSwap: (...args: Parameters<IWaitForSwap>) =>
     mockWaitForSwap(...args),
+  waitForEarnSwapBalance: (params: unknown) => mockReadBalance(params),
 }));
 jest.mock('./earnRouterSwapHistory', () => ({
   createEarnSwapRecovery: jest.fn(),
   persistEarnSwapHistory: (params: unknown) => mockPersistHistory(params),
 }));
-jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: () => null,
+// The in-app keypad's own suites cover its keys: here, what it types into
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountRejectShake: ({ children }: { children?: ReactNode }) => children,
+}));
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad/EarnAmountKeypad', () => ({
+  EarnAmountKeypad: ({
+    balance,
+    maxDecimals,
+    tokenSymbol,
+    onSelectStage,
+  }: {
+    balance: string;
+    maxDecimals?: number;
+    tokenSymbol?: string;
+    onSelectStage: (stage: number) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="in-app-keypad"
+      onClick={() => onSelectStage(25)}
+    >
+      {`${balance} ${tokenSymbol ?? ''}, ${maxDecimals ?? ''} decimals`}
+    </button>
+  ),
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Swap/pages/components/SwapReviewDialog',
+  () => ({
+    SwapReviewDialog: () => null,
+  }),
+);
+const mockDirectSwapSend = jest.fn();
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketDirectSendTx',
+  () => ({
+    buildMarketGasInfoFeeInfo: jest.fn(() => ({})),
+    estimateMarketApproveGasInfos: jest.fn(async () => ({
+      gasInfos: [],
+      gasFeeFiatValue: '0.1',
+    })),
+    estimateMarketDirectGasInfos: jest.fn(async () => ({
+      gasInfos: [],
+      gasFeeFiatValue: '0.1',
+      preparedUnsignedTx: { encodedTx: { to: '0xrouter' } },
+    })),
+    prepareMarketDirectUnsignedTx: jest.fn(async () => ({
+      encodedTx: { to: '0xrouter' },
+    })),
+    sendMarketDirectUnsignedTxs: (...args: unknown[]) =>
+      mockDirectSwapSend(...args) as unknown,
+  }),
+);
+jest.mock('@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils', () => ({
+  checkSwapLatestBalanceSufficient: jest.fn(async () => ({
+    isSufficient: true,
+  })),
 }));
 jest.mock('../../earnPhoneRollout', () => ({
   useIsEarnPhoneSheet: () => !mockIsDesktopDesign && mockEarnSheetOn,
@@ -598,6 +702,8 @@ beforeEach(() => {
   mockUseEarnWays.mockClear();
   mockEarnSheetOn = true;
   mockKeyboardShown = false;
+  mockActionInline = false;
+  mockAmountAnswer = undefined;
   mockWaysPhase = 'idle';
   mockWaysLanded = undefined;
   mockUseFeeShortfall.mockClear();
@@ -995,22 +1101,62 @@ describe.each([
     it.each([false, true])(
       'sends the whole payment across after the provider check (confirmation retry: %s)',
       async (retry) => {
-        mockQuote.mockResolvedValue({
+        const quoteResult = {
+          protocol: 'swap',
+          info: { provider: 'onekey', providerName: 'OneKey' },
+          fromTokenInfo: {
+            networkId: 'evm--56',
+            contractAddress: '0xpay',
+            symbol: 'USDT',
+            decimals: 18,
+            isNative: false,
+          },
+          toTokenInfo: {
+            networkId: 'evm--1',
+            contractAddress: '0xdeposit',
+            symbol: 'USDC',
+            decimals: 6,
+            isNative: false,
+          },
+          fromAmount: '1',
           toAmount: '0.99',
           minToAmount: '0.98',
-        } as IFetchQuoteResult);
+        } as unknown as IFetchQuoteResult;
+        mockQuote.mockResolvedValue(quoteResult);
         mockConfirmSwap.mockImplementation(
           jest.requireActual<typeof import('./earnRouterSwap')>(
             './earnRouterSwap',
           ).confirmEarnSwap,
         );
-        const swapInfo = { orderId: 'order-1' };
+        const swapInfo = {
+          orderId: 'order-1',
+          sender: {
+            amount: '1',
+            token: quoteResult.fromTokenInfo,
+            accountInfo: { accountId: 'payer', networkId: 'evm--56' },
+          },
+          receiver: {
+            amount: '0.99',
+            token: quoteResult.toTokenInfo,
+            accountInfo: { accountId: 'hd-1--0', networkId: 'evm--1' },
+          },
+          accountAddress: '0xowner',
+          receivingAddress: '0xowner',
+          swapBuildResData: { result: quoteResult },
+        };
         mockPrepareSwap.mockReset().mockResolvedValue({
+          buildRes: { result: quoteResult },
           payer: {
             accountId: 'payer',
             networkId: 'evm--56',
             address: '0xowner',
           },
+          receiver: {
+            accountId: 'hd-1--0',
+            networkId: 'evm--1',
+            address: '0xowner',
+          },
+          validUntil: Date.now() + 60_000,
           execution: { encodedTx: { to: '0xrouter' }, swapInfo },
           approvesInfo: [],
         } as unknown as Awaited<ReturnType<IPrepareSwap>>);
@@ -1031,16 +1177,58 @@ describe.each([
           source: payToken,
           fromAmount: '1',
         };
-        mockNavigateToConfirm.mockImplementation(async (params) => {
-          const { onConfirmationFail, onFail, onSuccess } = params as {
-            onConfirmationFail?: (error: Error) => void;
-            onFail: (error: Error) => void;
-            onSuccess: (data: unknown[]) => void;
-          };
-          if (retry)
-            (onConfirmationFail ?? onFail)(new Error('Retry on confirm'));
-          onSuccess([{ signedTx: { txid: '0xbridge', swapInfo } }]);
-        });
+        mockDirectSwapSend.mockReset();
+        if (retry) {
+          mockDirectSwapSend.mockImplementationOnce(
+            async (sendParams: {
+              validateFinalUnsignedTx?: (tx: { uuid: string }) => Promise<void>;
+              onBeforeSignAndSend?: () => Promise<void>;
+            }) => {
+              await sendParams.validateFinalUnsignedTx?.({
+                uuid: 'bridge-try-1',
+              });
+              await sendParams.onBeforeSignAndSend?.();
+              throw Object.assign(new Error('User rejected'), {
+                code: 803,
+                key: 'global.cancel',
+              });
+            },
+          );
+        }
+        mockDirectSwapSend.mockImplementationOnce(
+          async (sendParams: {
+            validateFinalUnsignedTx?: (tx: { uuid: string }) => Promise<void>;
+            onBeforeSignAndSend?: () => Promise<void>;
+          }) => {
+            await sendParams.validateFinalUnsignedTx?.({
+              uuid: 'bridge-try-2',
+            });
+            await sendParams.onBeforeSignAndSend?.();
+            return [{ signedTx: { txid: '0xbridge', swapInfo } }];
+          },
+        );
+        mockShowDialog.mockImplementationOnce(
+          (dialogParams: {
+            onClose?: () => void;
+            renderContent?: {
+              props?: {
+                adapter?: {
+                  sendSwapTx: (opts?: Record<string, unknown>) => Promise<void>;
+                };
+              };
+            };
+          }) => {
+            const adapter = dialogParams.renderContent?.props?.adapter;
+            void (async () => {
+              if (retry) {
+                await adapter?.sendSwapTx({});
+              }
+              await adapter?.sendSwapTx({});
+              dialogParams.onClose?.();
+            })();
+            return { close: async () => dialogParams.onClose?.() };
+          },
+        );
         const onBroadcast = jest.fn();
         let sent: boolean | undefined;
         await act(async () => {
@@ -1055,11 +1243,15 @@ describe.each([
             toAccount: expect.objectContaining({ networkId: 'evm--1' }),
           }),
         );
-        expect(mockNavigateToConfirm).toHaveBeenCalledWith(
+        expect(mockShowDialog).toHaveBeenCalledTimes(1);
+        expect(mockNavigateToConfirm).not.toHaveBeenCalled();
+        expect(mockDirectSwapSend).toHaveBeenCalledWith(
           expect.objectContaining({
-            isInternalSwap: true,
-            encodedTx: { to: '0xrouter' },
-            swapInfo,
+            buildUnsignedParams: expect.objectContaining({
+              isInternalSwap: true,
+              encodedTx: { to: '0xrouter' },
+              swapInfo,
+            }),
           }),
         );
         expect(onBroadcast).toHaveBeenCalledTimes(1);
@@ -1105,9 +1297,58 @@ describe.each([
     });
 
     it('sends nothing where the provider turns the amount down, or the wallet is closed on it', async () => {
-      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      const quoteResult = {
+        protocol: 'swap',
+        info: { provider: 'onekey', providerName: 'OneKey' },
+        fromTokenInfo: {
+          networkId: 'evm--56',
+          contractAddress: '0xpay',
+          symbol: 'USDT',
+          decimals: 18,
+          isNative: false,
+        },
+        toTokenInfo: {
+          networkId: 'evm--1',
+          contractAddress: '0xdeposit',
+          symbol: 'USDC',
+          decimals: 6,
+          isNative: false,
+        },
+        fromAmount: '1',
+        toAmount: '0.99',
+      } as unknown as IFetchQuoteResult;
+      mockQuote.mockResolvedValue(quoteResult);
       mockPrepareSwap.mockReset().mockResolvedValue({
-        execution: { encodedTx: { to: '0xrouter' }, swapInfo: {} },
+        buildRes: { result: quoteResult },
+        payer: {
+          accountId: 'payer',
+          networkId: 'evm--56',
+          address: '0xowner',
+        },
+        receiver: {
+          accountId: 'hd-1--0',
+          networkId: 'evm--1',
+          address: '0xowner',
+        },
+        validUntil: Date.now() + 60_000,
+        execution: {
+          encodedTx: { to: '0xrouter' },
+          swapInfo: {
+            sender: {
+              amount: '1',
+              token: quoteResult.fromTokenInfo,
+              accountInfo: { accountId: 'payer', networkId: 'evm--56' },
+            },
+            receiver: {
+              amount: '0.99',
+              token: quoteResult.toTokenInfo,
+              accountInfo: { accountId: 'hd-1--0', networkId: 'evm--1' },
+            },
+            accountAddress: '0xowner',
+            receivingAddress: '0xowner',
+            swapBuildResData: { result: quoteResult },
+          },
+        },
         approvesInfo: [],
       } as unknown as Awaited<ReturnType<IPrepareSwap>>);
       const beforeTransfer = jest.fn().mockResolvedValue(false);
@@ -1142,9 +1383,12 @@ describe.each([
         ).confirmEarnSwap,
       );
       beforeTransfer.mockResolvedValue(true);
-      mockNavigateToConfirm.mockImplementation(async (params) => {
-        (params as { onCancel: () => void }).onCancel();
-      });
+      mockShowDialog.mockImplementationOnce(
+        (dialogParams: { onClose?: () => void }) => {
+          void Promise.resolve().then(() => dialogParams.onClose?.());
+          return { close: async () => dialogParams.onClose?.() };
+        },
+      );
       await act(async () => {
         sent = await ways?.sendTransfer?.(way, { onBroadcast });
       });
@@ -1494,6 +1738,63 @@ describe.each([
         expect.objectContaining({ txId: '0xswap' }),
       );
       expect(onSwapped).not.toHaveBeenCalled();
+    });
+
+    it('waits for SwapReviewDialog Done before firing onSwapped when a fast-chain swap lands early', async () => {
+      const dialogDone =
+        Promise.withResolvers<NonNullable<Awaited<ReturnType<IConfirmSwap>>>>();
+      mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
+      mockPrepareSwap.mockResolvedValue({
+        execution: { swapInfo: {} },
+      } as Awaited<ReturnType<IPrepareSwap>>);
+      mockConfirmSwap.mockImplementation(async ({ onAccepted }) => {
+        const sent = {
+          signedTx: { txid: '0xfast' },
+          decodedTx: {},
+        } as unknown as NonNullable<Awaited<ReturnType<IConfirmSwap>>>;
+        await onAccepted('0xfast', sent);
+        return dialogDone.promise;
+      });
+      mockWaitForSwap.mockResolvedValue({ receivedAmount: '5' });
+      mockReadBalance.mockResolvedValue('5');
+      mockMarkFunded.mockImplementation(async (deposit: string) => {
+        mockRetainedFunding = {
+          status: 'funded',
+          txId: '0xfast',
+          receivedAmount: deposit,
+        };
+      });
+      const onSwapped = jest.fn();
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={{ ...summary, provider: 'spark' }}
+          onSwapped={onSwapped}
+        />,
+      );
+      await act(async () => {});
+      await act(async () => jest.advanceTimersByTimeAsync(500));
+      await act(async () => jest.advanceTimersByTimeAsync(350));
+      await act(async () => fireEvent.click(action()));
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+
+      expect(mockMarkFunded).toHaveBeenCalledWith('5');
+      expect(onSwapped).not.toHaveBeenCalled();
+
+      await act(async () => {
+        dialogDone.resolve({
+          signedTx: { txid: '0xfast' },
+          decodedTx: {},
+        } as unknown as NonNullable<Awaited<ReturnType<IConfirmSwap>>>);
+        await dialogDone.promise;
+      });
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+      expect(onSwapped).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: '5',
+          fundingTxId: '0xfast',
+        }),
+      );
     });
 
     it('keeps the active CTA and estimate while funding is tracked, and only refreshes the expired preview on press', async () => {
@@ -2035,6 +2336,109 @@ it('requests separate summaries for quotes with the same displayed deposit', asy
     '0.12345678',
     '0.12345679',
   ]);
+});
+
+// The height transition lays its content out by it: changed on a later draw, it
+// left the line cut off or without any height
+it('decides once whether the deposit line grows in under the box', async () => {
+  mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
+  const skipsInitial = () =>
+    screen
+      .getByTestId('earn-router-swap-deposit-amount')
+      .closest<HTMLElement>('[data-skips-initial]')?.dataset.skipsInitial;
+  const picked = render(
+    <EarnRouterSwapDepositForm {...props} revealsDepositLine />,
+  );
+  expect(skipsInitial()).toBe('false');
+  picked.rerender(
+    <EarnRouterSwapDepositForm {...props} revealsDepositLine={false} />,
+  );
+  await act(async () => jest.advanceTimersByTimeAsync(500));
+  expect(skipsInitial()).toBe('false');
+  picked.unmount();
+
+  render(<EarnRouterSwapDepositForm {...props} revealsDepositLine={false} />);
+  expect(skipsInitial()).toBe('true');
+  await act(async () => jest.advanceTimersByTimeAsync(500));
+});
+
+// Pay with changed the token and, with it, the keypad: this form kept the
+// system keyboard, which hid its button from the start (OK-70031)
+describe('the keypad under the amount', () => {
+  const initialNative = platformEnv.isNative;
+  const keypad = () => screen.queryByTestId('in-app-keypad');
+  const amount = () => screen.getByTestId<HTMLInputElement>('amount');
+  const renderForm = async (isNative: boolean) => {
+    platformEnv.isNative = isNative;
+    mockIsDesktopDesign = !isNative;
+    mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
+    const view = render(<EarnRouterSwapDepositForm {...props} />);
+    await act(async () => jest.advanceTimersByTimeAsync(500));
+    return view;
+  };
+  afterEach(() => {
+    platformEnv.isNative = initialNative;
+    mockIsDesktopDesign = true;
+  });
+
+  it("is the in-app one on native, up from a tap on the amount until it's locked", async () => {
+    const { rerender } = await renderForm(true);
+    expect(amount().dataset.inAppKeypad).toBe('true');
+    expect(keypad()).toBeNull();
+
+    fireEvent.focus(amount());
+    expect(keypad()?.textContent).toBe('10 PAY, 18 decimals');
+    fireEvent.click(screen.getByTestId('in-app-keypad'));
+    expect(amount().value).toBe('2.5');
+
+    rerender(<EarnRouterSwapDepositForm {...props} isDisabled />);
+    expect(keypad()).toBeNull();
+    rerender(<EarnRouterSwapDepositForm {...props} />);
+    expect(keypad()).not.toBeNull();
+    fireEvent.blur(amount());
+    expect(keypad()).toBeNull();
+  });
+
+  // Unanswered, the keypad moves its caret past a digit the amount never got
+  it('hears of an amount the form refuses', async () => {
+    await renderForm(true);
+    fireEvent.change(amount(), { target: { value: '1.5' } });
+    expect(mockAmountAnswer).toBe(true);
+    fireEvent.change(amount(), { target: { value: `0.${'1'.repeat(19)}` } });
+    expect(mockAmountAnswer).toBe(false);
+    expect(amount().value).toBe('1.5');
+  });
+
+  // P491: Android reports no keyboard for it
+  it("folds the phone panel's Details away while it's up", async () => {
+    const { EarnFormCompactContext } = jest.requireMock<
+      typeof import('../../../Staking/components/UniversalStake/EarnFormSummary')
+    >('../../../Staking/components/UniversalStake/EarnFormSummary');
+    const { rerender } = await renderForm(true);
+    rerender(
+      <EarnFormCompactContext.Provider value>
+        <EarnRouterSwapDepositForm {...props} />
+      </EarnFormCompactContext.Provider>,
+    );
+    await act(async () => jest.advanceTimersByTimeAsync(500));
+    expect(screen.getByTestId('summary-part-details')).toBeTruthy();
+    fireEvent.focus(amount());
+    expect(screen.getByTestId('summary-part-result')).toBeTruthy();
+    expect(screen.queryByTestId('summary-part-details')).toBeNull();
+    fireEvent.blur(amount());
+    expect(screen.getByTestId('summary-part-details')).toBeTruthy();
+  });
+
+  it.each([
+    { place: 'off native', isNative: false, isInline: false },
+    { place: 'where the button stands inline', isNative: true, isInline: true },
+  ])('is the system keyboard $place', async ({ isNative, isInline }) => {
+    mockActionInline = isInline;
+    await renderForm(isNative);
+    expect(amount().dataset.inAppKeypad).toBeUndefined();
+    fireEvent.focus(amount());
+    expect(keypad()).toBeNull();
+  });
 });
 
 describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {

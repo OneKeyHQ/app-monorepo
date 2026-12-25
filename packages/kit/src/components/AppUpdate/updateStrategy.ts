@@ -16,18 +16,19 @@ import {
   EUpdateStrategy,
   isAutoUpdateStrategy,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 // Canonical `isAutoUpdateStrategy` now lives in `shared` so kit-bg services
 // can reuse it; re-export here so existing UI callers keep their import path.
 export { isAutoUpdateStrategy };
 
-/** Returns true when the strategy means "no user-visible toast on failure". */
+/** The policy controls error visibility. */
 export const isShowToastError = (updateStrategy: EUpdateStrategy) => {
-  return (
-    updateStrategy !== EUpdateStrategy.silent &&
-    updateStrategy !== EUpdateStrategy.seamless
-  );
+  return Machine.rules.ShowError({
+    silent: updateStrategy === EUpdateStrategy.silent,
+    seamless: updateStrategy === EUpdateStrategy.seamless,
+  });
 };
 
 /**
@@ -43,16 +44,11 @@ export const isShowAppUpdateUIWhenUpdating = ({
   updateStrategy: EUpdateStrategy;
   updateStatus: EAppUpdateStatus;
 }) => {
-  if (updateStrategy === EUpdateStrategy.seamless) {
-    return false;
-  }
-  if (
-    updateStrategy === EUpdateStrategy.manual ||
-    updateStrategy === EUpdateStrategy.force
-  ) {
-    return true;
-  }
-  return updateStatus === EAppUpdateStatus.ready;
+  return Machine.rules.Visible({
+    silent: updateStrategy === EUpdateStrategy.silent,
+    seamless: updateStrategy === EUpdateStrategy.seamless,
+    ready: updateStatus === EAppUpdateStatus.ready,
+  });
 };
 
 export const isForceUpdateStrategy = (updateStrategy: EUpdateStrategy) => {
@@ -72,10 +68,17 @@ export const getUpdateReminderActionLabelId = ({
   fileType: EUpdateFileType;
   updateStatus: EAppUpdateStatus;
 }): ETranslations =>
-  fileType === EUpdateFileType.jsBundle &&
-  updateStatus === EAppUpdateStatus.ready
-    ? ETranslations.update_update_now
-    : ETranslations.global_view;
+  Machine.flow(
+    'Reminder',
+    {
+      bundle: fileType === EUpdateFileType.jsBundle,
+      ready: updateStatus === EAppUpdateStatus.ready,
+    },
+    {
+      true: () => ETranslations.update_update_now,
+      false: () => ETranslations.global_view,
+    },
+  );
 
 /**
  * Desktop surfaces a dedicated "Update" button in the header for hot updates,
@@ -90,4 +93,8 @@ export const isToolboxUpdateIndicatorRedundant = ({
 }: {
   isDesktop: boolean;
   fileType: EUpdateFileType;
-}): boolean => isDesktop && fileType === EUpdateFileType.jsBundle;
+}): boolean =>
+  Machine.rules.HideIndicator({
+    desktop: !!isDesktop,
+    bundle: fileType === EUpdateFileType.jsBundle,
+  });

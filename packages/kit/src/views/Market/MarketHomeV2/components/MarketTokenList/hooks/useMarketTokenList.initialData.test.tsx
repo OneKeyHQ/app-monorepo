@@ -1482,4 +1482,360 @@ describe('useMarketTokenList initial data', () => {
     ]);
     expect(latestResult?.isLoadingMore).toBe(false);
   });
+
+  it('keeps isLoading true on the transition render when sort or query changes without cache (OK-61779)', async () => {
+    const snapshots: Array<{
+      sortBy?: string;
+      sortType?: 'asc' | 'desc';
+      count: number;
+      isLoading: boolean;
+    }> = [];
+    const sortedDeferred = createDeferred<IMarketTokenListResponse>();
+    mockFetchMarketTokenList.mockImplementation(async ({ sortBy }) => {
+      if (sortBy === 'liquidity') {
+        return sortedDeferred.promise;
+      }
+      return createResponse('initial', 'Initial', 'INIT');
+    });
+
+    let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+    function Probe() {
+      const result = useMarketTokenList({
+        networkId: 'evm--1',
+        pollingInterval: 0,
+        pageSize: 20,
+        type: 'trending',
+      });
+      latestResult = result;
+      snapshots.push({
+        sortBy: result.sortBy,
+        sortType: result.sortType,
+        count: result.data.length,
+        isLoading: result.isLoading,
+      });
+      return null;
+    }
+
+    render(<Probe />);
+    await waitFor(() =>
+      expect(latestResult?.data.map((item) => item.id)).toEqual(['initial']),
+    );
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+
+    snapshots.length = 0;
+    act(() => {
+      latestResult?.setSortBy('liquidity');
+      latestResult?.setSortType('asc');
+    });
+
+    // No render during the sort transition may expose empty data with isLoading=false.
+    expect(snapshots.some((snap) => snap.count === 0 && !snap.isLoading)).toBe(
+      false,
+    );
+    expect(latestResult?.isLoading).toBe(true);
+
+    await act(async () => {
+      sortedDeferred.resolve({ list: [], total: 0 });
+      await sortedDeferred.promise;
+    });
+
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+    expect(latestResult?.data).toEqual([]);
+  });
+
+  it('clears pending loading state when a newly sorted query fails (OK-61779)', async () => {
+    const failedDeferred = createDeferred<IMarketTokenListResponse>();
+    mockFetchMarketTokenList.mockImplementation(async ({ sortBy }) => {
+      if (sortBy === 'mc') {
+        return failedDeferred.promise;
+      }
+      return createResponse('initial', 'Initial', 'INIT');
+    });
+
+    let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+    function Probe() {
+      latestResult = useMarketTokenList({
+        networkId: 'evm--1',
+        pollingInterval: 0,
+        pageSize: 20,
+        type: 'trending',
+      });
+      return null;
+    }
+
+    render(<Probe />);
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+
+    act(() => {
+      latestResult?.setSortBy('mc');
+      latestResult?.setSortType('desc');
+    });
+    expect(latestResult?.isLoading).toBe(true);
+
+    await act(async () => {
+      failedDeferred.reject(new Error('network error'));
+      await failedDeferred.promise.catch(() => undefined);
+    });
+
+    await waitFor(() => expect(latestResult?.isLoading).toBe(false));
+    expect(latestResult?.isError).toBe(true);
+    expect(latestResult?.data).toEqual([]);
+  });
+
+  it('bypasses service cache on same-query revalidation after cooldown and pauses inactive tabs (OK-62112)', async () => {
+    let now = 5_000_000;
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      mutablePlatformEnv.isWeb = false;
+      mutablePlatformEnv.isNative = true;
+      mockFetchMarketTokenList.mockResolvedValue(
+        createResponse('tok1', 'Token 1', 'TK1'),
+      );
+
+      let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+      const Probe = ({
+        category,
+        isTabActive = true,
+      }: {
+        category: string;
+        isTabActive?: boolean;
+      }) => {
+        latestResult = useMarketTokenList({
+          networkId: 'evm--1',
+          pollingInterval: 0,
+          pageSize: 20,
+          type: category,
+          isTabActive,
+        });
+        return null;
+      };
+
+      const view = render(<Probe category="trending" />);
+      await waitFor(() =>
+        expect(latestResult?.isProvisionalFirstPageResult).toBe(false),
+      );
+      expect(mockFetchMarketTokenList).toHaveBeenCalled();
+      for (const [, options] of mockFetchMarketTokenList.mock.calls) {
+        expect(options).toBeUndefined();
+      }
+
+      // Same-query revalidation after >= 3s bypasses ServiceMarketV2 memoizee cache.
+      mockFetchMarketTokenList.mockClear();
+      now += 3500;
+      await act(async () => {
+        latestResult?.refresh();
+        await Promise.resolve();
+      });
+      await waitFor(() =>
+        expect(mockFetchMarketTokenList).toHaveBeenCalledTimes(1),
+      );
+      expect(mockFetchMarketTokenList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: 'trending' }),
+        { forceRemote: true },
+      );
+
+      // An inactive sibling tab pauses focus-gated refreshes until active again.
+      mockFetchMarketTokenList.mockClear();
+      now += 4000;
+      view.rerender(<Probe category="trending" isTabActive={false} />);
+      await act(async () => {
+        latestResult?.refresh();
+        await Promise.resolve();
+      });
+      expect(mockFetchMarketTokenList).not.toHaveBeenCalled();
+
+      // Switching to a different active query does NOT pass forceRemote on its initial load.
+      mockFetchMarketTokenList.mockClear();
+      now += 4000;
+      view.rerender(<Probe category="meme" isTabActive />);
+      await waitFor(() =>
+        expect(latestResult?.isProvisionalFirstPageResult).toBe(false),
+      );
+      expect(mockFetchMarketTokenList).toHaveBeenCalled();
+      expect(mockFetchMarketTokenList.mock.calls[0]?.[0]).toEqual(
+        expect.objectContaining({ type: 'meme' }),
+      );
+      expect(mockFetchMarketTokenList.mock.calls[0]?.[1]).toBeUndefined();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('preserves already-loaded paginated rows across tab switches while explicit refetch resets to page 1 (OK-62112)', async () => {
+    mutablePlatformEnv.isWeb = false;
+    mutablePlatformEnv.isNative = true;
+    let firstPageSymbol = 'P1';
+    mockFetchMarketTokenList.mockImplementation(async ({ page }) =>
+      page === 1
+        ? {
+            ...createResponse('page1', 'Page 1', firstPageSymbol),
+            total: 4,
+          }
+        : {
+            ...createResponse('page2', 'Page 2', 'P2'),
+            total: 4,
+          },
+    );
+
+    let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+    const Probe = ({ isTabActive }: { isTabActive: boolean }) => {
+      latestResult = useMarketTokenList({
+        networkId: 'evm--1',
+        pollingInterval: 0,
+        pageSize: 1,
+        type: 'trending',
+        isTabActive,
+      });
+      return null;
+    };
+
+    const view = render(<Probe isTabActive />);
+    await waitFor(() =>
+      expect(latestResult?.isProvisionalFirstPageResult).toBe(false),
+    );
+
+    await act(async () => {
+      await latestResult?.loadMore();
+    });
+    await waitFor(() =>
+      expect(latestResult?.data.map((item) => item.id)).toEqual([
+        'page1',
+        'page2',
+      ]),
+    );
+    expect(latestResult?.currentPage).toBe(2);
+
+    // Switch away to another pager tab, then return: focus revalidation refreshes
+    // page 1 while keeping already-loaded page 2 intact.
+    firstPageSymbol = 'P1-NEW';
+    view.rerender(<Probe isTabActive={false} />);
+    view.rerender(<Probe isTabActive />);
+
+    await waitFor(() => expect(latestResult?.data[0]?.symbol).toBe('P1-NEW'));
+    expect(latestResult?.data.map((item) => item.id)).toEqual([
+      'page1',
+      'page2',
+    ]);
+    expect(latestResult?.currentPage).toBe(2);
+
+    // Explicit refetch still resets to page 1.
+    firstPageSymbol = 'P1-RESET';
+    await act(async () => {
+      await latestResult?.refetch();
+    });
+    await waitFor(() =>
+      expect(latestResult?.data.map((item) => item.id)).toEqual(['page1']),
+    );
+    expect(latestResult?.data[0]?.symbol).toBe('P1-RESET');
+    expect(latestResult?.currentPage).toBe(1);
+  });
+
+  it('drops displaced page-1 rows during paginated refresh and clears hasReachedEnd when total grows (OK-62112)', async () => {
+    mutablePlatformEnv.isWeb = false;
+    mutablePlatformEnv.isNative = true;
+    let firstPageList = [
+      { address: 'a1', name: 'A1', symbol: 'A1', decimals: 18 },
+      { address: 'a2', name: 'A2', symbol: 'A2', decimals: 18 },
+    ];
+    let total = 4;
+    let page3List: IMarketTokenListResponse['list'] = [];
+    const requestedPages: number[] = [];
+    mockFetchMarketTokenList.mockImplementation(async ({ page }) => {
+      requestedPages.push(page ?? 1);
+      if (page === 1) {
+        return { list: firstPageList, total };
+      }
+      if (page === 2) {
+        return {
+          list: [
+            { address: 'b1', name: 'B1', symbol: 'B1', decimals: 18 },
+            { address: 'b2', name: 'B2', symbol: 'B2', decimals: 18 },
+          ],
+          total,
+        };
+      }
+      return { list: page3List, total };
+    });
+
+    let latestResult: ReturnType<typeof useMarketTokenList> | undefined;
+    const Probe = ({ isTabActive }: { isTabActive: boolean }) => {
+      latestResult = useMarketTokenList({
+        networkId: 'evm--1',
+        pollingInterval: 0,
+        pageSize: 2,
+        type: 'trending',
+        isTabActive,
+      });
+      return null;
+    };
+
+    const view = render(<Probe isTabActive />);
+    await waitFor(() =>
+      expect(latestResult?.isProvisionalFirstPageResult).toBe(false),
+    );
+
+    // Load page 2 -> 4 rows loaded.
+    await act(async () => {
+      await latestResult?.loadMore();
+    });
+    expect(latestResult?.data.map((item) => item.id)).toEqual([
+      'a1',
+      'a2',
+      'b1',
+      'b2',
+    ]);
+    expect(latestResult?.currentPage).toBe(2);
+
+    // Total grows to 6, but page 3 is momentarily empty -> sets hasReachedEnd.
+    total = 6;
+    view.rerender(<Probe isTabActive={false} />);
+    view.rerender(<Probe isTabActive />);
+    await waitFor(() => expect(latestResult?.totalCount).toBe(6));
+    await act(async () => {
+      await latestResult?.loadMore();
+    });
+    expect(latestResult?.canLoadMore).toBe(false);
+
+    // Next refresh introduces a new page-1 token (displacing a2) and reports total=8.
+    // Displaced a2 must NOT be kept in tailRows (row count stays 4, not 5),
+    // and hasReachedEnd must clear so page 3 is requested (not skipped to page 4).
+    firstPageList = [
+      { address: 'new1', name: 'NEW1', symbol: 'NEW1', decimals: 18 },
+      { address: 'a1', name: 'A1', symbol: 'A1', decimals: 18 },
+    ];
+    total = 8;
+    page3List = [
+      { address: 'c1', name: 'C1', symbol: 'C1', decimals: 18 },
+      { address: 'c2', name: 'C2', symbol: 'C2', decimals: 18 },
+    ];
+    requestedPages.length = 0;
+
+    view.rerender(<Probe isTabActive={false} />);
+    view.rerender(<Probe isTabActive />);
+
+    await waitFor(() =>
+      expect(latestResult?.data.map((item) => item.id)).toEqual([
+        'new1',
+        'a1',
+        'b1',
+        'b2',
+      ]),
+    );
+    expect(latestResult?.currentPage).toBe(2);
+    expect(latestResult?.canLoadMore).toBe(true);
+
+    await act(async () => {
+      await latestResult?.loadMore();
+    });
+    expect(requestedPages).toContain(3);
+    expect(requestedPages).not.toContain(4);
+    expect(latestResult?.data.map((item) => item.id)).toEqual([
+      'new1',
+      'a1',
+      'b1',
+      'b2',
+      'c1',
+      'c2',
+    ]);
+  });
 });

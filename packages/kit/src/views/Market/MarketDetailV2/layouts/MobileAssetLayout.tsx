@@ -89,6 +89,7 @@ import {
 } from '../components/MarketDetailFooterFrame';
 import { resolveMarketDetailHeaderIdentity } from '../components/MarketDetailHeader/marketDetailHeaderIdentity';
 import { LazyMobileMarketTradingView } from '../components/MarketTradingView/LazyMarketTradingView';
+import { useTokenSecurity } from '../components/TokenSecurityAlert/hooks';
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
 import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
@@ -131,6 +132,8 @@ import {
 import type { IMarketDetailResponsiveLayoutProps } from './MarketDetailResponsiveLayout.types';
 import type { SwapPanel } from '../components/SwapPanel/SwapPanel';
 import type { SwapPanelWrap } from '../components/SwapPanel/SwapPanelWrap';
+import type { IStockChartSelectionRef } from '../hooks/StockDetailContext';
+import type { IMarketDetailShownChart } from '../utils/marketDetailChartOpenTiming';
 
 type ISwapPanelProps = ComponentProps<typeof SwapPanel>;
 type ISwapPanelWrapProps = ComponentProps<typeof SwapPanelWrap>;
@@ -145,6 +148,17 @@ function ModuleLoadingFallback({ minHeight }: { minHeight?: number }) {
       <Spinner size="large" />
     </Stack>
   );
+}
+
+// Draws nothing. The price header owns the security request and is not
+// mounted while the page waits behind its first spinner, so this asks for the
+// report meanwhile and the header starts from the result.
+function TokenSecurityRequest(props: {
+  tokenAddress: string;
+  networkId: string;
+}) {
+  useTokenSecurity(props);
+  return null;
 }
 
 // Large Button: 12pt vertical padding x2, 24pt line, 1pt border x2.
@@ -413,6 +427,7 @@ export interface IMobileLayoutProps {
   isChartFullscreen: boolean;
   isTradingViewNative: boolean;
   onChartFullscreenChange: (isFullscreen: boolean) => void;
+  onChartShown?: (chart: IMarketDetailShownChart) => void;
   onChartSwitch: () => void;
   isNative?: boolean;
   networkId?: string;
@@ -435,6 +450,7 @@ export function MobileLayout({
   isChartFullscreen,
   isTradingViewNative: preferredIsTradingViewNative,
   onChartFullscreenChange,
+  onChartShown,
   onChartSwitch,
   isNative: routeIsNative = false,
   networkId: routeNetworkId = '',
@@ -497,6 +513,8 @@ export function MobileLayout({
     mode: chartDisplayMode,
     isChartFullscreen,
   });
+  const tokenChartSelectionRef =
+    useRef<IStockChartSelectionRef['current']>(undefined);
   const networkId = pendingMarketAsset
     ? ''
     : selectedTokenVariant?.networkId || storeNetworkId || routeNetworkId;
@@ -532,6 +550,14 @@ export function MobileLayout({
       !isSimpleChart &&
       priceMode === 'token',
   });
+  // Not set while the page sets none: the chart then reports once it does.
+  const handleChartShown = useMemo(
+    () =>
+      onChartShown &&
+      ((chart: { isKeptData: boolean; shownAt: number }) =>
+        onChartShown({ ...chart, chart: isSimpleChart ? 'line' : 'candles' })),
+    [isSimpleChart, onChartShown],
+  );
   const marketTradingViewParams = useMarketTradingViewParams({
     tokenAddress,
     networkId,
@@ -1136,7 +1162,12 @@ export function MobileLayout({
             </YStack>
           ) : null}
           {isPriceSourceReady && isSimpleChart ? (
-            <MobileSimpleChart marketAssetId={marketTokenId} />
+            <MobileSimpleChart
+              chartSelectionRef={tokenChartSelectionRef}
+              marketAssetId={marketTokenId}
+              onChartShown={handleChartShown}
+              tokenScopeKey={`${networkId}|${tokenAddress}|${String(isNative)}`}
+            />
           ) : null}
           {!isPriceSourceReady || isSimpleChart ? null : (
             <Stack h={tradingViewChartHeight} overflow="hidden">
@@ -1156,6 +1187,7 @@ export function MobileLayout({
                           : accountMarksContext
                       }
                       onPriceUpdate={handleNativeChartPriceUpdate}
+                      onChartShown={handleChartShown}
                       enablePreviousClose={isStockDetailChart}
                       previousClose={stockPreviousClose}
                       enableNativeChartSettings
@@ -1318,6 +1350,8 @@ export function MobileLayout({
     intl,
     isTokenDetailRequestPending,
     isChartFullscreen,
+    isNative,
+    handleChartShown,
     isPriceSourceReady,
     isSimpleChart,
     isStockDetailChart,
@@ -1338,6 +1372,7 @@ export function MobileLayout({
     stockPreviousClose,
     stableChartHeaderLogoUrls,
     priceMode,
+    tokenAddress,
     tradingViewNativeSource,
     tradingViewChartHeight,
     tradingViewHeight,
@@ -1467,6 +1502,12 @@ export function MobileLayout({
         testID="market-detail-initial-loading"
       >
         <Spinner size="large" />
+        {isLayoutPending || routeIsNative ? null : (
+          <TokenSecurityRequest
+            tokenAddress={routeTokenAddress}
+            networkId={routeNetworkId}
+          />
+        )}
       </Stack>
     );
   }

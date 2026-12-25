@@ -663,7 +663,7 @@ const SetTpslForm = memo(
       </TradingGuardWrapper>
     );
 
-    return (
+    const renderForm = (actionPinned: boolean) => (
       <YStack flex={inPage ? undefined : 1}>
         <YStack
           flex={inPage ? undefined : 1}
@@ -776,13 +776,17 @@ const SetTpslForm = memo(
                       (formData.percentage > 0 ? calculatedAmount : '')
                     }
                     onChange={handleAmountChange}
-                    keypadShortcuts={getSizeKeypadShortcuts({
-                      intl,
-                      maxAmount: positionSize,
-                      decimals: szDecimals,
-                      onAmountChange: handleAmountChange,
-                      onPercent: handlePercentageChange,
-                    })}
+                    keypadShortcuts={
+                      tradingUiMode === 'simple'
+                        ? getSizeKeypadShortcuts({
+                            intl,
+                            maxAmount: positionSize,
+                            decimals: szDecimals,
+                            onAmountChange: handleAmountChange,
+                            onPercent: handlePercentageChange,
+                          })
+                        : undefined
+                    }
                     suffix={displayName}
                     validator={(value: string) => {
                       const processedValue = value.replace(/。/g, '.');
@@ -794,6 +798,7 @@ const SetTpslForm = memo(
 
                 <YStack flex={1} width="100%">
                   <PerpsSlider
+                    alignToInput={!inPage && tradingUiMode !== 'simple'}
                     value={formData.percentage}
                     onChange={handlePercentageChange}
                     max={100}
@@ -815,9 +820,18 @@ const SetTpslForm = memo(
             </YStack>
           </Page.Footer>
         ) : (
-          confirmButton
+          !actionPinned && confirmButton
         )}
       </YStack>
+    );
+
+    if (inPage) return renderForm(false);
+    return (
+      <PerpKeyboardAwareDialogContent
+        keypadAction={tradingUiMode === 'simple' ? undefined : confirmButton}
+      >
+        {renderForm}
+      </PerpKeyboardAwareDialogContent>
     );
   },
 );
@@ -890,20 +904,18 @@ export function showSetTpslDialog({
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
-          <PerpKeyboardAwareDialogContent>
-            <SetTpslForm
-              expectedAccountAddress={expectedAccountAddress}
-              tradingUiMode={tradingUiMode}
-              coin={coin}
-              szDecimals={szDecimals}
-              assetId={assetId}
-              presetTriggerPrice={presetTriggerPrice}
-              presetTpsl={presetTpsl}
-              onClose={() => {
-                void dialogInstance.close();
-              }}
-            />
-          </PerpKeyboardAwareDialogContent>
+          <SetTpslForm
+            expectedAccountAddress={expectedAccountAddress}
+            tradingUiMode={tradingUiMode}
+            coin={coin}
+            szDecimals={szDecimals}
+            assetId={assetId}
+            presetTriggerPrice={presetTriggerPrice}
+            presetTpsl={presetTpsl}
+            onClose={() => {
+              void dialogInstance.close();
+            }}
+          />
         </PerpsProviderMirror>
       </PerpsAccountSelectorProviderMirror>
     ),

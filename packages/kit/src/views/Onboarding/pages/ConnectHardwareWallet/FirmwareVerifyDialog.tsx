@@ -19,7 +19,10 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { MultipleClickStack } from '@onekeyhq/kit/src/components/MultipleClickStack';
-import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
+import {
+  opensSupportInPanel,
+  showIntercom,
+} from '@onekeyhq/kit/src/views/Intercom/client';
 import type { IDBDevice } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
@@ -524,7 +527,7 @@ export function EnumBasicDialogContentContainer({
   const intl = useIntl();
   const dialogInstance = useDialogInstance();
   const handleContactSupport = useCallback(async () => {
-    await dialogInstance.close();
+    if (!opensSupportInPanel()) await dialogInstance.close();
     await showIntercom();
   }, [dialogInstance]);
   const [devSkipUnlocked, setDevSkipUnlocked] = useState(false);
@@ -950,7 +953,7 @@ export function FirmwareAuthenticationDialogContent({
       },
       unofficial: {
         onPress: async () => {
-          await dialogInstance.close();
+          if (!opensSupportInPanel()) await dialogInstance.close();
           await showIntercom();
         },
       },

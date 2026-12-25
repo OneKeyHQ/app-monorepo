@@ -2,11 +2,19 @@
 import { useState } from 'react';
 import type { PropsWithChildren } from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import mockMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ESwapTwapFormError,
   getSwapTwapProtectionTier,
@@ -20,6 +28,7 @@ import {
   resolveCompactRateFontSize,
 } from '../../components/LimitRateInput';
 import { useTwapProtectionInput } from '../hooks/useTwapProtectionInput';
+import { createTwapVisit } from '../utils/twapAnalytics';
 
 import {
   TwapActionSection,
@@ -334,6 +343,7 @@ function ControlledTwapSchedule({
   const [parts, setParts] = useState(initialParts);
   return (
     <TwapScheduleControls
+      visitId="visit"
       intervalSeconds={3600}
       onIntervalChange={jest.fn()}
       numberOfParts={parts}
@@ -346,6 +356,35 @@ function ControlledTwapSchedule({
 }
 
 describe('TwapScheduleControls parts input', () => {
+  it.each(['30', ''])(
+    'reports the effective parts on blur with draft "%s"',
+    (draft) => {
+      const track = jest.spyOn(
+        defaultLogger.swap.swapTwap,
+        'swapTwapInteraction',
+      );
+      render(
+        <ControlledTwapSchedule
+          initialParts={2}
+          onPartsChangeSpy={jest.fn()}
+        />,
+      );
+      const input = screen.getByTestId('swap-twap-parts-input');
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: '3' } });
+      fireEvent.change(input, { target: { value: draft } });
+      expect(track).not.toHaveBeenCalled();
+      fireEvent.blur(input);
+      expect(track).toHaveBeenCalledTimes(1);
+      expect(track).toHaveBeenCalledWith({
+        visitId: 'visit',
+        action: 'partsChange',
+        numberOfParts: draft ? 30 : 3,
+      });
+      track.mockRestore();
+    },
+  );
+
   it('commits 3 parts once on change and preserves 3 on blur without reverting to 2', () => {
     const onPartsChange = jest.fn();
     render(
@@ -1323,6 +1362,84 @@ describe('TwapPriceProtectionCard', () => {
     expect(onOpenRateChart).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('swap_twap_price_protection__desc')).toBeNull();
   });
+
+  it('hides native Android inputs beneath the display and loading overlays with a non-zero 0-alpha color and restores text color while focused (OK-70180)', () => {
+    const toAndroidColorInt = (rawColor: string | null) => {
+      if (rawColor === 'transparent' || rawColor === 'rgba(0, 0, 0, 0)') {
+        return 0;
+      }
+      const match =
+        /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)$/.exec(
+          rawColor ?? '',
+        );
+      if (!match) return null;
+      const [, r, g, b, a] = match;
+      return (
+        ((Math.round(Number(a) * 255) & 0xff) << 24) |
+        ((Number(r) & 0xff) << 16) |
+        ((Number(g) & 0xff) << 8) |
+        (Number(b) & 0xff)
+      );
+    };
+
+    const prevIsNative = platformEnv.isNative;
+    const prevIsAndroid = platformEnv.isNativeAndroid;
+    const prevIsIOS = platformEnv.isNativeIOS;
+    try {
+      platformEnv.isNative = true;
+      platformEnv.isNativeAndroid = true;
+      platformEnv.isNativeIOS = false;
+      const view = render(<ControlledProtection />);
+
+      // Idle blurred state on Android: both rate and percent inputs carry a
+      // non-zero Android int32 color (distinct from UndefinedColor === 0) with 0 alpha,
+      // and suppress placeholder '--' while the overlay owns display (preventing a
+      // 1-frame '--' flash during BaseInput's initial empty-value Android mount).
+      for (const field of [rate(), percent()]) {
+        const colorAttr = field.getAttribute('data-color');
+        const androidInt = toAndroidColorInt(colorAttr);
+        expect(androidInt).not.toBeNull();
+        expect(androidInt).not.toBe(0);
+        expect(((androidInt ?? 0) >>> 24) & 0xff).toBe(0);
+        expect(field.placeholder).toBe('');
+      }
+
+      // Focusing restores normal editable text color; blurring hides it again.
+      fireEvent.focus(rate());
+      expect(rate().getAttribute('data-color')).toBeNull();
+      change(rate(), '1444.5375');
+      // While rate is focused and typing, percent is busy (loading) and stays hidden on Android.
+      expect(screen.getByTestId('swap-twap-percent-loading')).toBeTruthy();
+      expect(toAndroidColorInt(percent().getAttribute('data-color'))).not.toBe(
+        0,
+      );
+
+      fireEvent.blur(rate());
+      expect(toAndroidColorInt(rate().getAttribute('data-color'))).not.toBe(0);
+      expect(rate().placeholder).toBe('');
+
+      // iOS keeps 'transparent' when blurred and null when focused.
+      platformEnv.isNativeAndroid = false;
+      platformEnv.isNativeIOS = true;
+      fireEvent.focus(rate());
+      expect(rate().getAttribute('data-color')).toBeNull();
+      fireEvent.blur(rate());
+      expect(rate().getAttribute('data-color')).toBe('transparent');
+
+      // Blurred empty state (awaiting quote with no rate yet) keeps '--' placeholder
+      // visible without applying the hidden text color.
+      platformEnv.isNativeAndroid = true;
+      platformEnv.isNativeIOS = false;
+      view.rerender(<ControlledProtection fromAmount="2" />);
+      expect(percent().value).toBe('');
+      expect(percent().placeholder).toBe('--');
+      expect(percent().getAttribute('data-color')).toBeNull();
+    } finally {
+      platformEnv.isNative = prevIsNative;
+      platformEnv.isNativeAndroid = prevIsAndroid;
+      platformEnv.isNativeIOS = prevIsIOS;
+    }
+  });
 });
 
 describe('TwapRateProviderRow', () => {
@@ -1383,6 +1500,209 @@ describe('TwapActionSection', () => {
     isNative: true,
   } as ISwapToken;
   const recipient = { showAddress: '0xd8da...a96045', isExtAccount: true };
+
+  it('waits for both tokens before counting an unsupported pair', () => {
+    jest.useFakeTimers();
+    const track = jest.spyOn(defaultLogger.swap.swapTwap, 'swapTwapForm');
+    try {
+      const visit = createTwapVisit();
+      visit.enter('tab', 'compact', false);
+      const props = {
+        visit,
+        fromToken: usdc,
+        fromAmount: '10',
+        quoteLoading: false,
+        formError: ESwapTwapFormError.NONE,
+        onReviewPress: jest.fn(),
+      };
+      const view = render(<TwapActionSection {...props} toToken={undefined} />);
+      act(() => {
+        jest.advanceTimersByTime(600);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual(['start']);
+      view.rerender(
+        <TwapActionSection
+          {...props}
+          toToken={{ ...eth, networkId: 'evm--10' }}
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual([
+        'start',
+        'unsupportedPair',
+      ]);
+    } finally {
+      track.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('counts stable blockers and actionable quotes once per visit across remounts', () => {
+    jest.useFakeTimers();
+    const track = jest.spyOn(defaultLogger.swap.swapTwap, 'swapTwapForm');
+    try {
+      const visit = createTwapVisit();
+      visit.enter('route', 'tablet', false);
+      const props = {
+        visit,
+        fromToken: usdc,
+        toToken: eth,
+        fromAmount: '10',
+        quoteLoading: false,
+        onReviewPress: jest.fn(),
+        formError: ESwapTwapFormError.NONE,
+        quote: {
+          provider: 'TwapCow',
+          fromTokenInfo: usdc,
+          toTokenInfo: eth,
+          toAmount: '1',
+          raw: {},
+          quoteResultCtx: {
+            cowTwap: {
+              numberOfParts: 2,
+              timeBetweenParts: 3600,
+              partSellAmount: '5000000',
+              totalSellAmount: '10000000',
+              minPartLimit: '1',
+              appDataHash: '',
+              fullAppData: '',
+            },
+          },
+        },
+      };
+      const view = render(
+        <TwapActionSection
+          {...props}
+          quote={undefined}
+          quoteLoading
+          awaitingQuote
+          formError={ESwapTwapFormError.PROTECTION_NOT_CONFIRMED}
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(550);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual(['start']);
+      view.rerender(
+        <TwapActionSection
+          {...props}
+          formError={ESwapTwapFormError.PROTECTION_INVALID}
+        />,
+      );
+      view.rerender(
+        <TwapActionSection
+          {...props}
+          formError={ESwapTwapFormError.INSUFFICIENT_BALANCE}
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(550);
+      });
+      view.rerender(<TwapActionSection {...props} />);
+      view.unmount();
+      render(<TwapActionSection {...props} />);
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual([
+        'start',
+        'insufficient_balance',
+        'ready',
+      ]);
+    } finally {
+      track.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('waits for a fresh quote before counting a visit as ready', () => {
+    jest.useFakeTimers();
+    const track = jest.spyOn(defaultLogger.swap.swapTwap, 'swapTwapForm');
+    const validQuote = {
+      provider: 'TwapCow',
+      fromTokenInfo: usdc,
+      toTokenInfo: eth,
+      toAmount: '1',
+      raw: {},
+      quoteResultCtx: {
+        cowTwap: {
+          numberOfParts: 2,
+          timeBetweenParts: 3600,
+          partSellAmount: '5000000',
+          totalSellAmount: '10000000',
+          minPartLimit: '1',
+          appDataHash: '',
+          fullAppData: '',
+        },
+      },
+    };
+    try {
+      const failedRefreshVisit = createTwapVisit();
+      failedRefreshVisit.enter('default', 'compact', true);
+      const baseProps = {
+        fromToken: usdc,
+        toToken: eth,
+        fromAmount: '10',
+        quote: validQuote,
+        quoteLoading: false,
+        onReviewPress: jest.fn(),
+        formError: ESwapTwapFormError.NONE,
+      };
+      const firstView = render(
+        <TwapActionSection
+          {...baseProps}
+          visit={failedRefreshVisit}
+          quoteExpired
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(550);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual(['start']);
+      firstView.rerender(
+        <TwapActionSection
+          {...baseProps}
+          visit={failedRefreshVisit}
+          quote={undefined}
+          quoteExpired={false}
+          quoteError="Network error"
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(550);
+      });
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual([
+        'start',
+        'quoteError',
+      ]);
+      firstView.unmount();
+
+      track.mockClear();
+      const refreshedVisit = createTwapVisit();
+      refreshedVisit.enter('default', 'compact', true);
+      const secondView = render(
+        <TwapActionSection
+          {...baseProps}
+          visit={refreshedVisit}
+          quoteExpired
+        />,
+      );
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual(['start']);
+      secondView.rerender(
+        <TwapActionSection
+          {...baseProps}
+          visit={refreshedVisit}
+          quoteExpired={false}
+        />,
+      );
+      expect(track.mock.calls.map(([item]) => item.state)).toEqual([
+        'start',
+        'ready',
+      ]);
+    } finally {
+      track.mockRestore();
+      jest.useRealTimers();
+    }
+  });
 
   it('keeps the minimum-size warning when the amount also exceeds the balance', () => {
     const message = '最低金额要求 1.000194 USDC';

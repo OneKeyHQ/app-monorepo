@@ -6,7 +6,10 @@ import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
-import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
+import {
+  getBorrowBalanceRawAmount,
+  hasPositiveBorrowBalance,
+} from '../../../Borrow/components/borrowBalance.utils';
 import { filterHomeLendingSupplies } from '../../pages/EarnPositions/mobile/earnLendingPositions';
 import {
   buildProtocolShares,
@@ -504,6 +507,23 @@ export function useEarnHomeModel({
     hasCurrentDesktopOwner &&
     positionsSettled &&
     (desktopCatalog || earnings24h === undefined);
+  // Failed vaults are already excluded from the wide home's subtotal.
+  // Check that every priced debt was deducted and no loan is missing a price.
+  const canShowPartialNetWorth =
+    desktopCatalog &&
+    hasPrincipalError &&
+    hasPricedPrincipal &&
+    accountMarkets.hasPositionSnapshot &&
+    !accountMarkets.hasError &&
+    !positionMarkets.some((entry) =>
+      entry.reserves?.borrowed?.assets?.some(({ borrowedAmount }) => {
+        const value = new BigNumber(borrowedAmount.fiatValue ?? 0);
+        if (value.isFinite() && value.gt(0)) {
+          return !currentLoans.includes(entry);
+        }
+        return value.lt(0) || getBorrowBalanceRawAmount(borrowedAmount) !== '0';
+      }),
+    );
 
   return {
     refreshGeneration,
@@ -549,6 +569,7 @@ export function useEarnHomeModel({
     hasPrincipalError,
     hasUnavailableTotal,
     hasPricedPrincipal,
+    canShowPartialNetWorth,
     hasCurrentDesktopOwner,
     isValueUpdating,
     isEmptyPortfolio,

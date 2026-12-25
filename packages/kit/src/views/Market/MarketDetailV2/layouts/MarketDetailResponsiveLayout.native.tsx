@@ -14,6 +14,7 @@ export function MarketDetailResponsiveLayout({
   isChartFullscreen,
   isTradingViewNative,
   onChartFullscreenChange,
+  onChartShown,
   onChartSwitch,
   isNative,
   networkId,
@@ -36,6 +37,7 @@ export function MarketDetailResponsiveLayout({
       isChartFullscreen={isChartFullscreen}
       isTradingViewNative={isTradingViewNative}
       onChartFullscreenChange={onChartFullscreenChange}
+      onChartShown={onChartShown}
       onChartSwitch={onChartSwitch}
       isNative={isNative}
       networkId={networkId}

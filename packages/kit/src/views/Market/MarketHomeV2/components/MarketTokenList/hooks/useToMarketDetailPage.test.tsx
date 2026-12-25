@@ -93,8 +93,15 @@ jest.mock(
   }),
 );
 
+const mockOpenMarketDetailChart = jest.fn();
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useOpenMarketDetailChart',
+  () => ({ useOpenMarketDetailChart: () => mockOpenMarketDetailChart }),
+);
+
 jest.mock('@onekeyhq/components', () => ({
   getIsInPageTwoColumn: () => false,
+  isNativeTablet: () => false,
   Toast: { error: jest.fn() },
   s: (value: number) => value,
   rootNavigationRef: {
@@ -235,6 +242,102 @@ describe('useToDetailPage', () => {
     });
     expect(Toast.error).toHaveBeenCalledTimes(1);
     expect(globalThis.close).not.toHaveBeenCalled();
+  });
+
+  it('asks for the chart of an ordinary token before its page opens', async () => {
+    platformEnv.isExtensionUiPopup = false;
+    platformEnv.isNative = true;
+    const { result } = renderHook(() =>
+      useToDetailPage({
+        from: EEnterWay.MarketList,
+        marketTokenCategory: 'trending',
+      }),
+    );
+    await act(async () => {
+      const opening = result.current({
+        networkId: 'evm--1',
+        tokenAddress: '0xtoken',
+        symbol: 'TOKEN',
+      });
+      // In the task of the tap: the page can mount before the next one.
+      expect(mockOpenMarketDetailChart.mock.calls).toEqual([
+        [
+          {
+            isNative: false,
+            isPageReused: false,
+            marketTokenCategory: 'trending',
+            networkId: 'evm--1',
+            openedAt: Date.now(),
+            symbol: 'TOKEN',
+            tokenAddress: '0xtoken',
+          },
+        ],
+      ]);
+      await opening;
+    });
+    expect(mockNavigationPush).toHaveBeenCalledTimes(1);
+    expect(mockOpenMarketDetailChart.mock.invocationCallOrder[0]).toBeLessThan(
+      mockNavigationPush.mock.invocationCallOrder[0],
+    );
+  });
+
+  it.each([
+    [true, 'the token selector', { replaceCurrentDetail: true }, 'detail'],
+    [true, 'a search', { switchToMarketTabFirst: true }, 'detail'],
+    [false, 'a search', { switchToMarketTabFirst: true }, 'list'],
+    [false, 'a list', {}, 'detail'],
+  ])(
+    'tells the chart whether the open page is reused: %s for %s (%j) on the %s',
+    async (isPageReused, _name, options, current) => {
+      platformEnv.isExtensionUiPopup = false;
+      platformEnv.isNative = true;
+      mockGetRootState.mockReturnValue({
+        index: 0,
+        routes: [
+          {
+            name: 'main',
+            state: {
+              key: 'market-stack',
+              routes: [
+                { name: 'TabMarket' },
+                ...(current === 'detail' ? [{ name: 'MarketDetailV2' }] : []),
+              ],
+            },
+          },
+        ],
+      });
+      const { result } = renderHook(() => useToDetailPage(options));
+      const tappedAt = Date.now() - 80;
+      await act(async () => {
+        await result.current(
+          { networkId: 'evm--1', tokenAddress: '0xtoken', symbol: 'TOKEN' },
+          { tappedAt },
+        );
+      });
+      expect(mockOpenMarketDetailChart).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isPageReused,
+          openedAt: tappedAt,
+        }),
+      );
+    },
+  );
+
+  it.each([
+    ['an asset', { assetId: 'bitcoin', symbol: 'BTC' }],
+    ['a resolved asset', { marketTokenId: 'bitcoin', symbol: 'BTC' }],
+    ['a stock', { stockId: 'AAPL', symbol: 'AAPL' }],
+  ])('does not ask for a token chart for %s', async (_name, item) => {
+    platformEnv.isExtensionUiPopup = false;
+    platformEnv.isNative = true;
+    const { result } = renderHook(() =>
+      useToDetailPage({ from: EEnterWay.MarketList }),
+    );
+    await act(async () => {
+      await result.current({ networkId: 'btc--0', tokenAddress: '', ...item });
+    });
+    expect(mockNavigationPush).toHaveBeenCalledTimes(1);
+    expect(mockOpenMarketDetailChart).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(

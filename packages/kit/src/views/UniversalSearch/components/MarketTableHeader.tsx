@@ -1,6 +1,7 @@
 import { useIntl } from 'react-intl';
 
 import { SizableText, XStack, useMedia } from '@onekeyhq/components';
+import { TOKEN_SELECTOR_TRADE_COLUMN_WIDTH } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/constants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
@@ -21,11 +22,14 @@ export function MarketTableHeader({
   changeTitle = '24h',
   tableLayout,
   showRank = true,
+  showTradeButton,
 }: {
   metric?: IMarketSearchMetric;
   changeTitle?: IMarketSearchPriceChangeTitle;
   tableLayout?: boolean;
   showRank?: boolean;
+  // Leaves room over the button ending each row.
+  showTradeButton?: boolean;
 }) {
   const intl = useIntl();
   const { gtMd } = useMedia();
@@ -81,6 +85,9 @@ export function MarketTableHeader({
                 .toUpperCase()}
             </SizableText>
           </XStack>
+        ) : null}
+        {showTradeButton ? (
+          <XStack w={TOKEN_SELECTOR_TRADE_COLUMN_WIDTH} />
         ) : null}
       </XStack>
     </XStack>

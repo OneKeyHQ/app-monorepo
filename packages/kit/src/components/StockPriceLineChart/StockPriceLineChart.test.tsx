@@ -23,6 +23,7 @@ type IMockChartProps = {
   priceFormatter: (value: number) => string;
   priceFormatBase: number;
   priceScaleMinimumWidth?: number;
+  priceScaleMargins: { top: number; bottom: number };
   onPlotWidthChange?: (width: number) => void;
   referenceLine?: { price: number };
   priceZone?: { price: number };
@@ -286,11 +287,13 @@ it('widens the web hover card for long reciprocal rates and passes valueFormatte
       ]}
       height={240}
       testID="simple-chart"
+      axisValueFormatter={() => '0.00071…'}
       valueFormatter={(value) => value.toFixed(11)}
       hoverLabelLargePrice
     />,
   );
   measure(480);
+  expect(mockChartProps.priceFormatter(0.000_712_427_92)).toBe('0.00071…');
   act(() =>
     mockChartProps.onHover({
       time: 100,
@@ -315,10 +318,12 @@ it('widens the web hover card for long reciprocal rates and passes valueFormatte
           [200, 0.000_642_097_96],
         ]}
         height={240}
+        axisValueFormatter={() => '0.00071…'}
         valueFormatter={(value) => value.toFixed(11)}
         hoverLabelLargePrice
       />,
     );
+    expect(mockChartProps.priceFormatter(0.000_712_427_92)).toBe('0.00071…');
     expect(mockChartProps.nativeScrubOptions?.labels?.[100]?.price).toBe(
       '0.00071242792',
     );
@@ -472,4 +477,21 @@ describe('buildStockPriceLineChartTimeExtension', () => {
       }),
     ).toHaveLength(1500);
   });
+});
+
+it('caps the height of the line only where the chart is taller', () => {
+  const lineHeight = (height: number, maxLineHeight?: number) => {
+    render(
+      <StockPriceLineChart
+        data={data}
+        height={height}
+        maxLineHeight={maxLineHeight}
+      />,
+    );
+    const { top, bottom } = mockChartProps.priceScaleMargins;
+    return height * (1 - top - bottom);
+  };
+  expect(lineHeight(500)).toBeCloseTo(390);
+  expect(lineHeight(500, 250)).toBeCloseTo(250);
+  expect(lineHeight(300, 250)).toBeCloseTo(234);
 });

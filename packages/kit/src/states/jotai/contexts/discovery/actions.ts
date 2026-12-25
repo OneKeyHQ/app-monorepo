@@ -26,6 +26,10 @@ import {
   webviewRefs,
 } from '@onekeyhq/kit/src/views/Discovery/utils/explorerUtils';
 import {
+  getWebPageOriginTab,
+  showOpenedWebPage,
+} from '@onekeyhq/kit/src/views/Discovery/utils/webPageTrip';
+import {
   devSettingsPersistAtom,
   settingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -82,6 +86,9 @@ type IOpenWebSiteParams = {
   webSite?: IMatchDAppItemType['webSite'];
   dApp?: IMatchDAppItemType['dApp'];
   isLinkOpen?: IMatchDAppItemType['isLinkOpen'];
+  // Closing the page on a phone goes back to the tab it was opened from. Off
+  // for a notification, which opens it over whatever tab is shown.
+  shouldReturnToOrigin?: boolean;
 };
 
 function loggerForEmptyData(tabs: IWebTab[], fnName: string) {
@@ -1359,6 +1366,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         webSite,
         dApp,
         isLinkOpen,
+        shouldReturnToOrigin = true,
       }: IOpenWebSiteParams,
       awaitOpen: boolean,
     ) => {
@@ -1430,6 +1438,34 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         return opened;
       };
 
+      const selectBrowserInDiscovery = () => {
+        appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
+          tab: ETranslations.global_browser,
+          openUrl: true,
+          shouldConsumePendingUrl: false,
+        });
+      };
+
+      const originTab = shouldReturnToOrigin
+        ? getWebPageOriginTab()
+        : undefined;
+      if (originTab) {
+        // Staying on the tab only dismisses the overlay, on its own for the
+        // reason given below. Discover is shown once the page is open in it,
+        // so that its home does not flash first.
+        await switchTabAsync(originTab);
+        clearPendingDiscoveryUrl();
+        void backgroundApiProxy.serviceSetting.setSelectedBrowserTab(
+          ETranslations.global_browser,
+        );
+        const opened = await openDApp();
+        if (opened) {
+          await showOpenedWebPage(get(activeTabIdAtom()) ?? '');
+          selectBrowserInDiscovery();
+        }
+        return opened;
+      }
+
       if (needsSwitchTab) {
         const targetTab = platformEnv.isDesktop
           ? ETabRoutes.MultiTabBrowser
@@ -1461,11 +1497,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
       // Also pop inner pages and select the browser sub-tab when already there.
       if (platformEnv.isNative) {
         clearPendingDiscoveryUrl();
-        appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
-          tab: ETranslations.global_browser,
-          openUrl: true,
-          shouldConsumePendingUrl: false,
-        });
+        selectBrowserInDiscovery();
       }
       return openDApp();
     },

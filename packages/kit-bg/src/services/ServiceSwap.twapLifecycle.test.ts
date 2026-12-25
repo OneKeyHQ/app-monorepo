@@ -7,6 +7,7 @@ import {
   OneKeyLocalError,
   OneKeyServerApiError,
 } from '@onekeyhq/shared/src/errors';
+import { createSwapReviewSigningFailure } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -360,6 +361,136 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
 
 describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
   const scope = { userAddress: USER_ADDRESS };
+
+  const detailScope = {
+    ...scope,
+    networkId: 'evm--1',
+    cowTwapHash: SINGLE_ORDER_HASH,
+  };
+
+  function partsWithSkippedWindow(summary: ReturnType<typeof flatOrder>) {
+    return buildServerState().parts.map((part, index) => ({
+      ...part,
+      status: index ? ESwapTwapPartStatus.PENDING : ESwapTwapPartStatus.SKIPPED,
+      sellAmount: summary.partSellAmount,
+      validFrom: summary.t0 + index * summary.timeBetweenParts,
+      validTo: summary.t0 + (index + 1) * summary.timeBetweenParts - 1,
+    }));
+  }
+
+  it('fetches just the selected TWAP and retains its parts and sibling allowance on list refresh', async () => {
+    const { service, post } = createService();
+    const summary = {
+      ...flatOrder(),
+      skippedParts: 1,
+      hasPartActivity: true,
+      fundingWindows: [
+        {
+          index: 2,
+          validFrom: 4600,
+          validTo: 8199,
+          sellAmount: '6000000',
+          executedSellAmount: '0',
+        },
+      ],
+    };
+    const sibling = flatOrder(`0x${'f1'.repeat(32)}`);
+    const parts = partsWithSkippedWindow(summary);
+    const list = { data: { code: 0, data: [summary, sibling] } };
+    post
+      .mockResolvedValueOnce(list)
+      .mockResolvedValueOnce({
+        data: {
+          code: 0,
+          data: {
+            ...summary,
+            orderId: 'server-id',
+            parts: parts.toReversed(),
+          },
+        },
+      })
+      .mockResolvedValueOnce(list);
+    const orders = await service.refreshTwapOrders(scope);
+    const selected = (row: ISwapTwapLocalOrder) =>
+      row.cowTwapHash === SINGLE_ORDER_HASH;
+    expect(orders.find(selected)?.lastState).toMatchObject({
+      skippedParts: 1,
+      hasPartActivity: true,
+      fundingWindows: summary.fundingWindows,
+      parts: [],
+    });
+    const [detail, duplicate] = await Promise.all([
+      service.refreshTwapOrders(detailScope),
+      service.refreshTwapOrders(detailScope),
+    ]);
+    expect(post).toHaveBeenNthCalledWith(2, '/swap/v1/twap-order-detail', {
+      ...detailScope,
+      provider: SWAP_TWAP_PROVIDER,
+    });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(duplicate).toEqual(detail);
+    expect(detail).toHaveLength(2);
+    const refreshed = await service.refreshTwapOrders(scope);
+    expect(refreshed.find(selected)).toMatchObject({
+      swapOrderId: 'server-id',
+      lastState: { parts },
+    });
+    expect(
+      refreshed.find((row) => row.cowTwapHash === sibling.cowTwapHash)
+        ?.lastState?.parts,
+    ).toEqual([]);
+    // The detail can describe skipped windows solely through its parts.
+    const detailOnly = {
+      ...flatOrder(),
+      parts: parts.map((part) => ({ ...part, orderUid: '' })),
+    };
+    post.mockResolvedValueOnce({ data: { code: 0, data: detailOnly } });
+    const updated = await service.refreshTwapOrders(detailScope);
+    expect(updated.find(selected)?.lastState?.parts).toEqual(detailOnly.parts);
+    post.mockResolvedValueOnce(list);
+    const sameProgress = await service.refreshTwapOrders(scope);
+    expect(sameProgress.find(selected)?.lastState?.parts).toEqual(
+      detailOnly.parts,
+    );
+    // Older summaries must not reopen a skipped window or discard newer details.
+    post.mockResolvedValueOnce({
+      data: { code: 0, data: [{ ...summary, skippedParts: 0 }] },
+    });
+    const stale = await service.refreshTwapOrders(scope);
+    expect(stale.find(selected)?.lastState?.parts).toEqual(detailOnly.parts);
+  });
+
+  it('rejects missing, partial or mismatched detail without replacing a cached fill', async () => {
+    const { service, post } = createService();
+    const parts = buildServerState().parts;
+    const row = { ...flatOrder(), parts };
+    post.mockResolvedValueOnce({ data: { code: 0, data: row } });
+    const cached = await service.refreshTwapOrders(detailScope);
+    for (const data of [
+      null,
+      { ...row, parts: [] },
+      { ...row, parts: [parts[0]] },
+      { ...row, parts: [parts[0], parts[0]] },
+      { ...row, executedSellAmount: 'bad' },
+      { ...row, executedSellAmount: '12000001' },
+      { ...row, cowTwapHash: `0x${'fe'.repeat(32)}` },
+      { ...row, userAddress: `0x${'ee'.repeat(20)}` },
+      { ...row, networkId: 'evm--42161' },
+    ]) {
+      post.mockResolvedValueOnce({ data: { code: 0, data } });
+      await expect(service.refreshTwapOrders(detailScope)).rejects.toThrow();
+      expect(await service.getTwapOrders(scope)).toEqual(cached);
+    }
+  });
+
+  it('rejects non-EVM TWAP owners before sending a request', async () => {
+    const { service, post } = createService();
+    post.mockResolvedValue({ data: { code: 0, data: [] } });
+    await expect(
+      service.refreshTwapOrders({ userAddress: `4${'a'.repeat(94)}` }),
+    ).rejects.toThrow();
+    expect(post).not.toHaveBeenCalled();
+  });
   const previousBackgroundScope = globalThis.$onekeyIsInBackground;
 
   beforeAll(() => {
@@ -945,6 +1076,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ).toThrow();
     expect(() => readTwapRevokeEpoch(null, identity)).toThrow();
     expect(identity).toEqual({
+      isPartUid: expect.any(Function),
       hash: order.cowTwapHash,
       owner,
       salt: TWAP_SALT,
@@ -1252,6 +1384,367 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(recovered?.everActiveOnChain).toBe(true);
     expect(recovered?.lastState?.status).toBe(ESwapTwapOrderStatus.OPEN);
+  });
+
+  it('serializes cancellation across windows while signing and after dispatch', async () => {
+    const order = buildOrder();
+    const { service, ordersById } = createService([order]);
+    const signed = Promise.withResolvers<{ txid: string }>();
+    const sendOnce = jest.fn(() => signed.promise);
+    const submit = () =>
+      service.withTwapCancellation(order.id, order.networkId, 'test', sendOnce);
+    const inFlight = submit();
+    await expect(submit()).rejects.toThrow();
+    signed.resolve({ txid: CANCEL_TX_ID });
+    await inFlight;
+    await expect(submit()).rejects.toThrow();
+    expect(sendOnce).toHaveBeenCalledTimes(1);
+    expect(ordersById.get(order.id)?.cancelTxId).toBe(CANCEL_TX_ID);
+  });
+
+  it('permits a retry after rejection but keeps a hash when dispatch is uncertain', async () => {
+    const order = buildOrder();
+    const { service, ordersById, getAccountAddressForApi } = createService([
+      order,
+    ]);
+    const sendOnce = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('signer rejected'))
+      .mockImplementationOnce(
+        async (record: (hash: string) => Promise<void>) => {
+          await record(CANCEL_TX_ID);
+          throw new OneKeyLocalError('lost response');
+        },
+      );
+    const submit = () =>
+      service.withTwapCancellation(order.id, order.networkId, 'test', sendOnce);
+    getAccountAddressForApi.mockResolvedValueOnce(AddressZero);
+    await expect(submit()).rejects.toThrow();
+    await expect(submit()).rejects.toThrow('signer rejected');
+    expect(ordersById.get(order.id)?.cancelTxId).toBeUndefined();
+    await expect(submit()).rejects.toThrow('lost response');
+    expect(ordersById.get(order.id)?.cancelTxId).toBe(CANCEL_TX_ID);
+    await expect(submit()).rejects.toThrow();
+    expect(sendOnce).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears only a proven local rejection before dispatch and reports the next attempt without a list refresh', async () => {
+    const order = buildOrder({
+      swapOrderId: '8765',
+      cowTwapHash: SINGLE_ORDER_HASH,
+    });
+    const { service, ordersById, post } = createService([order]);
+    await expect(
+      service.withTwapCancellation(
+        order.id,
+        order.networkId,
+        'test',
+        async (record) => {
+          await record(CANCEL_TX_ID);
+          throw createSwapReviewSigningFailure(new Error('headers failed'));
+        },
+      ),
+    ).rejects.toThrow();
+    expect(ordersById.get(order.id)?.cancelTxId).toBeUndefined();
+    expect(post).not.toHaveBeenCalled();
+    post.mockResolvedValueOnce({
+      data: { code: 0, data: { state: 'success' } },
+    });
+    await service.withTwapCancellation(
+      order.id,
+      order.networkId,
+      'test',
+      async (record) => {
+        await record(CANCEL_TX_ID);
+        return { txid: CANCEL_TX_ID };
+      },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(post).toHaveBeenCalledWith(
+      '/swap/v1/cancel-twap-order-state-tx',
+      expect.objectContaining({ txId: CANCEL_TX_ID, orderId: '8765' }),
+    );
+    expect(ordersById.get(order.id)?.manualCancel).toBe(true);
+  });
+
+  it('reports the cancellation even when the order index is down and keeps the list error', async () => {
+    const order = buildOrder({
+      cancelTxId: CANCEL_TX_ID,
+      swapOrderId: '8765',
+      cowTwapHash: SINGLE_ORDER_HASH,
+    });
+    const { service, post, ordersById } = createService([order]);
+    post
+      .mockRejectedValueOnce(new Error('index offline'))
+      .mockResolvedValueOnce({ data: { code: 0, data: { state: 'success' } } });
+    await expect(service.refreshTwapOrders(scope)).rejects.toThrow(
+      'index offline',
+    );
+    expect(ordersById.get(order.id)?.manualCancel).toBe(true);
+  });
+
+  it('ignores an old acknowledgement after a newer hash replaces it', async () => {
+    const order = buildOrder({ cancelTxId: CANCEL_TX_ID, swapOrderId: '8765' });
+    const { service, post } = createService([order]);
+    const nextId = `0x${'55'.repeat(32)}`;
+    post
+      .mockResolvedValueOnce({ data: { data: [flatOrder()] } })
+      .mockImplementationOnce(async () => {
+        await service.markTwapOrderCancelSent({
+          orderId: order.id,
+          cancelTxId: nextId,
+        });
+        return { data: { code: 0, data: { state: 'success' } } };
+      });
+    expect(await service.refreshTwapOrders(scope)).toMatchObject([
+      { cancelTxId: nextId, manualCancel: false },
+    ]);
+  });
+
+  it('records an acknowledged cancellation separately from the indexed fills and opens provider links', async () => {
+    const order = {
+      ...buildOrder({ cancelTxId: CANCEL_TX_ID }),
+      swapOrderId: '8765',
+    };
+    const { service, post } = createService([order]);
+    const twapSupportUrl = 'https://explorer.cow.fi/twap/12345678901234567890';
+    const parts = buildServerState().parts.map((part) => ({
+      ...part,
+      orderSupportUrl: `https://explorer.cow.fi/orders/${part.orderUid}`,
+    }));
+    const row = { ...flatOrder(), twapSupportUrl, parts, manualCancel: false };
+    post.mockImplementation(async (url) => ({
+      data: {
+        code: 0,
+        data: url.endsWith('/twap-orders')
+          ? [row]
+          : { state: ESwapTxHistoryStatus.SUCCESS },
+      },
+    }));
+    const [updated] = await service.refreshTwapOrders(scope);
+    expect(post).toHaveBeenCalledWith('/swap/v1/cancel-twap-order-state-tx', {
+      networkId: order.networkId,
+      userAddress: order.userAddress,
+      provider: SWAP_TWAP_PROVIDER,
+      txId: CANCEL_TX_ID,
+      orderId: '8765',
+      cowTwapHash: SINGLE_ORDER_HASH,
+    });
+    expect(updated).toMatchObject({
+      manualCancel: true,
+      swapOrderId: '8765',
+      twapSupportUrl,
+      lastState: { status: ESwapTwapOrderStatus.OPEN, parts },
+    });
+    expect(await service.refreshTwapOrders(scope)).toMatchObject([
+      { manualCancel: true },
+    ]);
+    expect(
+      post.mock.calls.filter(([url]) => url.endsWith('state-tx')),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    [ESwapTxHistoryStatus.FAILED, 'Tx-State invalid orderId', CANCEL_TX_ID],
+    [ESwapTxHistoryStatus.PENDING, undefined, CANCEL_TX_ID],
+    [ESwapTxHistoryStatus.FAILED, undefined, undefined],
+  ] as const)(
+    'handles a cancellation response of %s (%s) without inventing an order result',
+    async (state, stateDetail, expected) => {
+      const order = buildOrder({
+        cancelTxId: CANCEL_TX_ID,
+        swapOrderId: '8765',
+      });
+      const { service, post } = createService([order]);
+      post
+        .mockResolvedValueOnce({ data: { code: 0, data: [flatOrder()] } })
+        .mockResolvedValueOnce({
+          data: { code: 0, data: { state, stateDetail } },
+        });
+      const [updated] = await service.refreshTwapOrders(scope);
+      expect(updated.cancelTxId).toBe(expected);
+      expect(updated.lastState?.status).toBe(ESwapTwapOrderStatus.OPEN);
+      expect(updated.manualCancel).toBe(false);
+    },
+  );
+
+  it.each([undefined, 0])(
+    'unlocks a failed cancellation without losing skipped parts when the list reports %s skips',
+    async (skippedParts) => {
+      const { service, post } = createService();
+      const summary = flatOrder();
+      const parts = partsWithSkippedWindow(summary);
+      post.mockResolvedValueOnce({
+        data: { code: 0, data: { ...summary, orderId: '8765', parts } },
+      });
+      const [order] = await service.refreshTwapOrders(detailScope);
+      await service.markTwapOrderCancelSent({
+        orderId: order.id,
+        cancelTxId: CANCEL_TX_ID,
+      });
+
+      post
+        .mockResolvedValueOnce({
+          data: { code: 0, data: [{ ...summary, skippedParts }] },
+        })
+        .mockResolvedValueOnce({
+          data: { code: 0, data: { state: ESwapTxHistoryStatus.FAILED } },
+        });
+      const [updated] = await service.refreshTwapOrders(scope);
+      expect(updated.cancelTxId).toBeUndefined();
+      expect(updated.manualCancel).toBe(false);
+      expect(updated.lastState).toMatchObject({
+        status: ESwapTwapOrderStatus.OPEN,
+        parts,
+      });
+    },
+  );
+
+  it.each([ESwapTwapOrderStatus.OPEN, ESwapTwapOrderStatus.CANCELLED])(
+    'retains fills and merges independent cancellation on a lagging %s row',
+    async (status) => {
+      const state = buildServerState({
+        status: ESwapTwapOrderStatus.OPEN,
+        filledParts: 1,
+        executedSellAmount: '1500000',
+        executedBuyAmount: '123456789',
+      });
+      state.parts[0] = {
+        ...state.parts[0],
+        status: ESwapTwapPartStatus.FILLED,
+        executedSellAmount: '1500000',
+        executedBuyAmount: '123456789',
+      };
+      const order = buildOrder({ lastState: state });
+      const { service, post } = createService([order]);
+      const row = {
+        ...buildRemoteOrder(order, buildServerState({ status })),
+        manualCancel: true,
+      };
+      post.mockResolvedValueOnce({ data: { data: [row] } });
+      const [updated] = await service.refreshTwapOrders(scope);
+      expect(updated.manualCancel).toBe(true);
+      expect(updated.lastState).toMatchObject({
+        status,
+        filledParts: 1,
+        executedBuyAmount: '123456789',
+      });
+      expect(updated.lastState?.parts[0]).toEqual(state.parts[0]);
+      await expect(
+        service.withTwapCancellation(
+          order.id,
+          order.networkId,
+          'test',
+          jest.fn(),
+        ),
+      ).rejects.toThrow();
+    },
+  );
+
+  it.each([
+    [false, '1.5', '4.5'],
+    [true, '0', '3'],
+  ] as const)(
+    'reserves the unsold allowance until cancellation is confirmed (%s)',
+    async (manualCancel, retainedAmount, requiredAmount) => {
+      const order = buildOrder({
+        cancelTxId: CANCEL_TX_ID,
+        manualCancel,
+        lastState: buildServerState({
+          status: ESwapTwapOrderStatus.OPEN,
+          filledParts: 1,
+          executedSellAmount: '1500000',
+        }),
+      });
+      const { service } = createService([order]);
+      expect(
+        await service.computeTwapRequiredAllowance({
+          ...scope,
+          networkId: order.networkId,
+          tokenAddress: USDC,
+          tokenDecimals: 6,
+          additionalSellAmount: '3',
+        }),
+      ).toMatchObject({ retainedAmount, requiredAmount });
+    },
+  );
+
+  it('rejects impossible fill counts and recovers a corrupt cached count', async () => {
+    const cached = buildOrder({
+      lastState: buildServerState({
+        status: ESwapTwapOrderStatus.OPEN,
+        filledParts: 3,
+      }),
+    });
+    const { service, post } = createService([cached]);
+    const good = { ...flatOrder(), filledParts: 1 };
+    post.mockResolvedValueOnce({ data: { data: [good] } });
+    const [updated] = await service.refreshTwapOrders(scope);
+    expect(updated.lastState?.filledParts).toBe(1);
+    for (const filledParts of [-1, 1.5, 3, '2']) {
+      post.mockResolvedValueOnce({
+        data: { data: [{ ...good, filledParts }] },
+      });
+      expect(await service.refreshTwapOrders(scope)).toEqual([updated]);
+    }
+  });
+
+  it('does not restore pending parts from an open snapshot with no new fills', async () => {
+    const cached = buildOrder({ lastState: buildServerState() });
+    const { service, post } = createService([cached]);
+    post.mockResolvedValueOnce({ data: { data: [flatOrder()] } });
+    const [updated] = await service.refreshTwapOrders(scope);
+    expect(updated.lastState).toEqual(cached.lastState);
+  });
+
+  it.each([true, false])(
+    'merges each part by index when cancellation arrives first=%s',
+    async (cancelFirst) => {
+      const ended = buildServerState();
+      const [first, second] = ended.parts;
+      const filled = {
+        ...first,
+        status: ESwapTwapPartStatus.FILLED,
+        executedSellAmount: first.sellAmount,
+        executedBuyAmount: first.buyAmount,
+      };
+      const running = buildServerState({
+        status: ESwapTwapOrderStatus.OPEN,
+        active: true,
+        filledParts: 1,
+        executedSellAmount: filled.executedSellAmount,
+        executedBuyAmount: filled.executedBuyAmount,
+        parts: [filled, { ...second, status: ESwapTwapPartStatus.PENDING }],
+      });
+      // The terminal response may sort the same parts differently.
+      ended.parts = [second, first];
+      const cached = buildOrder({ lastState: cancelFirst ? ended : running });
+      const { service, post } = createService([cached]);
+      const row = buildRemoteOrder(cached, cancelFirst ? running : ended);
+      post.mockResolvedValueOnce({ data: { data: [row] } });
+      const [updated] = await service.refreshTwapOrders(scope);
+      expect(updated.lastState).toMatchObject({
+        status: ESwapTwapOrderStatus.CANCELLED,
+        active: false,
+        filledParts: 1,
+        executedSellAmount: filled.executedSellAmount,
+        parts: [filled, second],
+      });
+    },
+  );
+
+  it('restores cancellation from the server independently of a local broadcast', async () => {
+    const { service, post } = createService();
+    post.mockResolvedValueOnce({
+      data: { data: [{ ...flatOrder(), manualCancel: true, orderId: '99' }] },
+    });
+    expect(await service.refreshTwapOrders(scope)).toMatchObject([
+      {
+        manualCancel: true,
+        swapOrderId: '99',
+        lastState: { status: ESwapTwapOrderStatus.OPEN },
+      },
+    ]);
   });
 
   it('returns cancelled status from the list for every order', async () => {
@@ -1692,7 +2185,146 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(refreshed.toToken).toMatchObject({ contractAddress: WETH });
   });
 
-  it('needs the native flag for a missing buy address without contract data', async () => {
+  const listedEth = {
+    networkId: 'evm--1',
+    contractAddress: '',
+    symbol: 'ETH',
+    decimals: 18,
+    name: 'Ethereum',
+  };
+
+  it('refreshes a broadcast USDC to ETH order with the first fill from the flat list', async () => {
+    const cached = verifiedOrder(
+      { buyToken: EVM_NATIVE_TOKEN_ADDRESS, partSellAmount: '2000000' },
+      {
+        toToken: { ...listedEth, isNative: true },
+        fromTokenAmount: '4',
+        createTxStatus: ESwapTxHistoryStatus.SUCCESS,
+        lastState: undefined,
+      },
+    );
+    const { service, post, ordersById } = createService([cached]);
+    const parts = buildServerState().parts.map((part, index) => ({
+      ...part,
+      sellAmount: '2000000',
+      status: index ? ESwapTwapPartStatus.PENDING : ESwapTwapPartStatus.FILLED,
+      executedSellAmount: index ? '0' : '2000000',
+      executedBuyAmount: index ? '0' : '1000000000000000',
+    }));
+    const row = {
+      ...flatOrder(cached.cowTwapHash),
+      toToken: listedEth,
+      fromAmount: '4000000',
+      partSellAmount: '2000000',
+      filledParts: 1,
+      executedSellAmount: '2000000',
+      executedBuyAmount: '1000000000000000',
+      parts,
+    };
+    post.mockResolvedValue({ data: { data: [row] } });
+    const [updated] = await service.refreshTwapOrders(scope);
+    expect(updated).toMatchObject({
+      id: cached.id,
+      twapStaticInput: cached.twapStaticInput,
+      toToken: { ...listedEth, isNative: true },
+      lastState: {
+        filledParts: 1,
+        numberOfParts: 2,
+        executedSellAmount: '2000000',
+        executedBuyAmount: '1000000000000000',
+        endTime: row.endTime,
+        parts,
+      },
+    });
+    expect(ordersById.get(cached.id)).toEqual(updated);
+    expect(await service.refreshTwapOrders(scope)).toMatchObject([
+      { id: cached.id, lastState: { filledParts: 1 } },
+    ]);
+  });
+
+  it('rejects a flat native buy whose size contradicts the verified schedule', async () => {
+    const cached = verifiedOrder(
+      { buyToken: EVM_NATIVE_TOKEN_ADDRESS },
+      { toToken: { ...listedEth, isNative: true } },
+    );
+    const { service, post } = createService([cached]);
+    post.mockResolvedValueOnce({
+      data: {
+        data: [{ ...flatOrder(cached.cowTwapHash), toToken: listedEth }],
+      },
+    });
+    expect(await service.refreshTwapOrders(scope)).toEqual([cached]);
+  });
+
+  it.each(['evm--1', 'evm--42161', 'evm--8453'])(
+    'imports a completed flat native buy without a local order on %s',
+    async (networkId) => {
+      const { service, post } = createService();
+      const row = flatOrder();
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...row,
+              networkId,
+              fromToken: { ...row.fromToken, networkId },
+              toToken: { ...listedEth, networkId },
+              filledParts: 2,
+              status: ESwapTwapOrderStatus.FILLED,
+              active: false,
+            },
+          ],
+        },
+      });
+      expect(await service.refreshTwapOrders(scope)).toMatchObject([
+        {
+          toToken: { networkId, contractAddress: '', isNative: true },
+          lastState: { status: ESwapTwapOrderStatus.FILLED, filledParts: 2 },
+        },
+      ]);
+    },
+  );
+
+  it('does not mistake missing or contradictory token data for a flat native buy', async () => {
+    const { service, post } = createService();
+    const row = flatOrder();
+    const invalid = [
+      { contractAddress: undefined },
+      { contractAddress: null },
+      { isNative: false },
+      { isNative: 'false' },
+      { symbol: 'WETH' },
+      { decimals: 6 },
+      { networkId: 'evm--8453' },
+    ];
+    post.mockResolvedValueOnce({
+      data: {
+        data: [
+          ...invalid.map((fields) => ({
+            ...row,
+            toToken: { ...listedEth, ...fields },
+          })),
+          { ...row, toToken: listedEth, buyToken: WETH },
+          { ...row, fromToken: listedEth },
+        ],
+      },
+    });
+    expect(await service.refreshTwapOrders(scope)).toEqual([]);
+  });
+
+  it('never replaces verified WETH terms with a flat native buy', async () => {
+    const cached = verifiedOrder();
+    const { service, post, ordersById } = createService([cached]);
+    post.mockResolvedValueOnce({
+      data: {
+        data: [{ ...flatOrder(cached.cowTwapHash), toToken: listedEth }],
+      },
+    });
+    expect(await service.refreshTwapOrders(scope)).toEqual([cached]);
+    expect(ordersById.get(cached.id)).toEqual(cached);
+  });
+
+  it('requires an explicit native flag when the empty buy address has a non-ETH symbol', async () => {
     const { service, post } = createService();
     const row = flatOrder();
     const other = flatOrder(`0x${'77'.repeat(32)}`);
@@ -2509,6 +3141,43 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       },
     };
   }
+
+  it('stores the service order ID without replacing the local key and checks the new create terms', async () => {
+    const { service, post, ordersById } = createService();
+    const params = buildRegistrationParams();
+    const {
+      data: {
+        data: { tx, ctx },
+      },
+    } = buildCreateResponse(params);
+    const cowTwapHash = computeComposableCowOrderHash(ctx);
+    const body = {
+      tx,
+      orderId: '98765',
+      ctx: {
+        cowTwapHash,
+        cowTwapSalt: ctx.twapSalt,
+        cowTwapStaticInput: ctx.twapStaticInput,
+      },
+    };
+    post.mockResolvedValueOnce({
+      data: {
+        code: 0,
+        data: { ...body, ctx: { ...body.ctx, cowTwapHash: HashZero } },
+      },
+    });
+    await expect(service.prepareTwapCreateRegistration(params)).rejects.toThrow(
+      'order hash mismatch',
+    );
+    expect(ordersById.size).toBe(0);
+    post.mockResolvedValueOnce({ data: { code: 0, data: body } });
+    const { order } = await service.prepareTwapCreateRegistration(params);
+    expect(order.id).not.toBe(body.orderId);
+    expect(ordersById.get(order.id)).toMatchObject({
+      swapOrderId: body.orderId,
+      cowTwapHash,
+    });
+  });
 
   it('rejects a failed TWAP review build and accepts a successful retry without creating a draft', async () => {
     const { service, client, post, ordersById } = createService();

@@ -538,6 +538,7 @@ const SwapHistoryListModal = ({
         token1: prefill.fromToken,
         token2: prefill.toToken,
       });
+      onTradeAgain?.twapEntry?.mark('tradeAgain');
       void swapTypeSwitchAction(
         ESwapTabSwitchType.TWAP,
         prefill.fromToken.networkId,
@@ -554,6 +555,7 @@ const SwapHistoryListModal = ({
     },
     [
       isTwapTradeAgainAllowed,
+      onTradeAgain,
       selectFromToken,
       selectToToken,
       setSwapUserInputAmount,
@@ -567,11 +569,13 @@ const SwapHistoryListModal = ({
   // Same stack as the history list, as for Limit, so Trade again can close
   // both and land on the prefilled form.
   const handleOpenTwapOrderDetail = useCallback(
-    (order: ISwapTwapLocalOrder) => {
+    (order: ISwapTwapLocalOrder, onViewHistory: () => void) => {
       navigation.push(EModalSwapRoutes.TwapOrderDetail, {
+        onViewHistory,
         orderId: order.id,
         orderItem: order,
         initialFunding: getTwapOrderFunding(order),
+        analyticsSource: 'historyDialog',
         storeName,
         onTradeAgain: handleTwapTradeAgain,
         canTradeAgain: isTwapTradeAgainAllowed(order),

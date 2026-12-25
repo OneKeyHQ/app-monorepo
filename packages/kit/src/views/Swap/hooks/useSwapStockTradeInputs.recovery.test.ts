@@ -159,6 +159,7 @@ const stockChannel: IUseSwapStockChannelReturn = {
   payTokenStatus: ESwapStockChannelAsyncStatus.Ready,
   channelStage: ESwapStockChannelStage.Ready,
   readyForQuote: true,
+  stockAmountMetadataPending: false,
   tradeSide: ESwapStockTradeSide.Buy,
   stockNetworkId: stockNetwork,
   stockMarketStatus: undefined,

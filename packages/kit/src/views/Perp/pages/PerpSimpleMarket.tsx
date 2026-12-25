@@ -34,6 +34,7 @@ import {
   useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
+import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import { useInPageBackHandler } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageBackHandler';
 import { useInPageTabBarSpace } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageTabBarSpace';
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
@@ -55,6 +56,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
@@ -73,7 +75,6 @@ import { SimpleMarketPortfolio } from '../components/Simple/SimpleMarketPortfoli
 import { SimpleOrderBook } from '../components/Simple/SimpleOrderBook';
 import { SimpleSideLabel } from '../components/Simple/SimpleSideLabel';
 import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
-import { SimpleTradeHistory } from '../components/Simple/SimpleTradeHistory';
 import { SimpleValue } from '../components/Simple/SimpleValue';
 import { FavoriteButton } from '../components/TokenSelector/PerpTokenSelectorRow';
 import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
@@ -82,7 +83,10 @@ import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
-import { PerpSimplePairContext } from '../PerpTabLayout/perpTabLayoutState';
+import {
+  PerpSimplePairContext,
+  exitPerpPairModal,
+} from '../PerpTabLayout/perpTabLayoutState';
 import { getSimpleChartDisplayPerformance } from '../utils/simpleChart';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 import { getFundingRateTextColor } from '../utils/styleUtils';
@@ -98,7 +102,6 @@ import type {
 const MemoSimpleMarketChart = memo(SimpleMarketChart);
 const MemoSimpleMarketPortfolio = memo(SimpleMarketPortfolio);
 const MemoSimpleOrderBook = memo(SimpleOrderBook);
-const MemoSimpleTradeHistory = memo(SimpleTradeHistory);
 
 // Keep scroll and quote updates local to their subscribers.
 function createMarketStore<T>(initialValue: T) {
@@ -170,16 +173,16 @@ function SimpleMarketPositionStatus({
 
   return (
     <XStack testID="perps-simple-position-status" alignItems="center" gap="$2">
-      <SizableText
-        size="$bodyMd"
-        color="$textSubdued"
-        numberOfLines={1}
-        flexShrink={0}
-      >
-        {intl.formatMessage({ id: ETranslations.label_position })}
-      </SizableText>
-      <XStack alignItems="center" gap="$1" flexShrink={1} minWidth={0}>
-        <SimpleSideLabel positionSize={position.szi} />
+      <XStack alignItems="center" gap="$1.5" flexShrink={1} minWidth={0}>
+        <SizableText
+          size="$bodyMd"
+          color="$textSubdued"
+          numberOfLines={1}
+          flexShrink={0}
+        >
+          {intl.formatMessage({ id: ETranslations.label_position })}
+        </SizableText>
+        <SimpleSideLabel positionSize={position.szi} badge />
         <SizableText
           size="$bodyMdMedium"
           fontVariant={['tabular-nums']}
@@ -851,7 +854,8 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
     instrument.mode === 'perp' &&
     instrument.coin === route.params.coin &&
     isTradeInstrumentLoaded(instrument);
-  const headerWidth = Math.max(100, Math.min(264, width - 152));
+  // Reserve another header button beside the favorite star.
+  const headerWidth = Math.max(100, Math.min(264, width - 152 - 44));
   const openTokenSelector = useCallback(() => {
     if (submitting) return;
     navigation.push(EModalPerpRoutes.MobileTokenSelector);
@@ -876,10 +880,36 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
       visibility,
     ],
   );
-  const renderHeaderRight = useCallback(
-    () => <FavoriteButton coin={route.params.coin} iconSize="$6" />,
-    [route.params.coin],
-  );
+  const renderHeaderRight = useCallback(() => {
+    const { coin } = route.params;
+    const historyTitle = intl.formatMessage(
+      { id: ETranslations.perp_simple_coin_trade_history__title },
+      { coin: parseDexCoin(coin).displayName },
+    );
+    return (
+      <XStack alignItems="center" gap="$5">
+        <HeaderIconButton
+          testID="perps-simple-history"
+          icon="ClockTimeHistoryOutline"
+          size="small"
+          iconSize="$6"
+          title={historyTitle}
+          accessibilityLabel={historyTitle}
+          onPress={() =>
+            navigation.pushModal(EModalRoutes.PerpModal, {
+              screen: EModalPerpRoutes.PerpTradersHistoryList,
+              params: {
+                initialTab: 'Trades',
+                coin,
+                sourceSimpleMarketCoin: coin,
+              },
+            })
+          }
+        />
+        <FavoriteButton coin={coin} iconSize="$6" />
+      </XStack>
+    );
+  }, [intl, navigation, route.params]);
   const renderHeaderLeft = useCallback(
     () =>
       isBesideList ? (
@@ -889,7 +919,11 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
       ),
     [closePair, isBesideList],
   );
-  const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
+  const { popStack, popToTop } = navigation;
+  const exitSimpleMode = useCallback(
+    () => (isModal ? exitPerpPairModal(popStack) : popToTop()),
+    [isModal, popStack, popToTop],
+  );
   useEffect(() => {
     if (!focused || isSimpleMode) return;
     if (!simpleAvailable) {
@@ -961,10 +995,6 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
           />
           <SimpleMarketInfo
             key={`info-${route.params.coin}`}
-            coin={route.params.coin}
-          />
-          <MemoSimpleTradeHistory
-            key={`history-${route.params.coin}`}
             coin={route.params.coin}
           />
         </ScrollView>
