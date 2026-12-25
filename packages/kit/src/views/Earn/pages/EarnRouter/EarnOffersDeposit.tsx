@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -22,6 +23,8 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger';
+import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
@@ -35,12 +38,17 @@ import {
   EModalStakingRoutes,
   ETabEarnRoutes,
 } from '@onekeyhq/shared/src/routes';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
 
-import { EarnAmountBoxCarryContext } from '../../../Staking/components/StakingAmountInput';
+import { EarnFormFooter } from '../../../Staking/components/EarnFormFooter';
+import {
+  EarnAmountBoxCarryContext,
+  StakingAmountInput,
+} from '../../../Staking/components/StakingAmountInput';
 import { ProtocolSwitchRow } from '../../../Staking/components/UniversalStake';
 import {
   EarnFormCompactContext,
@@ -83,6 +91,7 @@ import {
 } from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
+import { takesEarnPayWith } from '../../protocols';
 import {
   earnPortfolioAccountScope,
   earnPortfolioDataScope,
@@ -99,6 +108,7 @@ import {
 } from './earnFirstFrameCache';
 import {
   EarnFormRunningContext,
+  EarnServerOrderDepositContext,
   useEarnFormRunningState,
 } from './earnFormRunning';
 import { EarnOfferFacts, warmEarnOfferFacts } from './EarnOfferFacts';
@@ -175,19 +185,26 @@ function legacyDepositRoute(key: string, networkId: string, symbol: string) {
 }
 
 // The protocol row over a form for a token's one offer on a network: the
-// protocol and its rate, as a position's modal names the protocol it is for
+// protocol and its rate, as a position's modal names the protocol it is for.
+// Without the rate, the protocol alone: a withdrawal's channel, where the
+// rate and TVL that pick a deposit tell nothing (OK-69219)
 export function EarnOfferRow({
   offer,
   networkLogoURI,
+  showRate = true,
 }: {
   offer: IEarnDesktopHoldOffer;
   networkLogoURI?: string;
+  showRate?: boolean;
 }) {
   const intl = useIntl();
+  const { aprElement, tvlText, ...names } = buildOfferRowProps(offer, { intl });
   return (
     <ProtocolSwitchRow
       testID="earn-offer-switch"
-      {...buildOfferRowProps(offer, { intl })}
+      {...names}
+      aprElement={showRate ? aprElement : null}
+      tvlText={showRate ? tvlText : undefined}
       networkLogoURI={networkLogoURI}
       isSwitchEnabled={false}
       showChevron={false}
@@ -211,6 +228,7 @@ function DesktopOfferFacts({
 function EarnOfferRoutes({
   offers,
   selectedKey,
+  accountWarning,
   networkLogoURI,
   tokenOf,
   payRouteOf,
@@ -224,6 +242,7 @@ function EarnOfferRoutes({
 }: {
   offers: IEarnDesktopHoldOffer[];
   selectedKey?: string;
+  accountWarning?: string;
   // The network's logo where an offer carries none of its own
   networkLogoURI?: string;
   // The offers span networks (All Networks): each card names its own
@@ -284,6 +303,9 @@ function EarnOfferRoutes({
             networkLogoURI={getOfferNetwork(offer).logoURI || networkLogoURI}
             networkName={showsNetwork ? getOfferNetwork(offer).name : undefined}
             token={tokenOf?.(offer)}
+            accountWarning={
+              offer.key === selectedKey ? accountWarning : undefined
+            }
             payRoute={payRouteOf?.(offer)}
             isSelected={offer.key === selectedKey}
             facts={renderFacts?.(offer, offer.key === selectedKey)}
@@ -547,6 +569,67 @@ export function useWarmOfferForm(args: {
   );
 }
 
+// Keep the offer picker mounted without opening a payment or transaction
+// form for a network this account cannot use.
+function SwitchDepositAccount({
+  symbol,
+  logoURI,
+  networkLogoURI,
+  onOpenAssetSelect,
+  offerSwitch,
+}: {
+  symbol: string;
+  logoURI?: string;
+  networkLogoURI?: string;
+  onOpenAssetSelect?: () => void;
+  offerSwitch: ReactNode;
+}) {
+  const intl = useIntl();
+  const copy = useEarnDesktopHomeCopy();
+  const currency = useCurrency();
+  const { showAccountSelector } = useAccountSelectorTrigger({
+    num: 0,
+    showConnectWalletModalInDappMode: true,
+    dimWindowUnder: true,
+  });
+  return (
+    <YStack px="$5" pt="$2.5" pb="$2" gap="$5">
+      <StakingAmountInput
+        title={intl.formatMessage({ id: ETranslations.earn_deposit })}
+        value=""
+        disabled
+        forceSubduedBackground
+        hideStages
+        onChange={noop}
+        onSelectPercentageStage={noop}
+        tokenSelectorTriggerProps={{
+          selectedTokenImageUri: logoURI,
+          selectedNetworkImageUri: networkLogoURI,
+          selectedTokenSymbol: symbol,
+          onPress: onOpenAssetSelect,
+          ...buildKeyboardPressProps(onOpenAssetSelect, 2),
+        }}
+        valueProps={{ value: '0', currency: currency.symbol }}
+        inputProps={{
+          placeholder: '0',
+          readonly: true,
+          tabIndex: -1,
+          'aria-disabled': true,
+        }}
+      />
+      {offerSwitch}
+      <EarnFormFooter
+        isInModalContext
+        confirmText={copy.switchAccount}
+        confirmButtonProps={{
+          testID: 'earn-offer-switch-account',
+          onPress: showAccountSelector,
+        }}
+      />
+    </YStack>
+  );
+}
+
 // The deposit side of the manage form for the chosen offer, with Pay with
 function OfferDepositForm({
   offer,
@@ -651,6 +734,7 @@ function EarnOffersDepositContent({
   assetPick,
   networkAssets,
   onAssetPickChange,
+  onOpenAssetSelect,
   pickPill,
   startPayKey,
   onLeaveForDetails,
@@ -700,6 +784,8 @@ function EarnOffersDepositContent({
   networkAssets?: IEarnNetworkAssets;
   // The line under one token's offers that compares its whole kind
   onAssetPickChange?: (pick: IEarnAssetPick) => void;
+  // With no payment account, the amount box can still pick another asset.
+  onOpenAssetSelect?: () => void;
   // The desktop design's Compare all: the home's list of the kind (D130),
   // in place of comparing it here
   onCompareClass?: (assetClass: IEarnAssetClass) => void;
@@ -873,7 +959,10 @@ function EarnOffersDepositContent({
     return frame?.filter(
       (offer) =>
         (!pickedAssetId || offer.catalogAsset?.assetId === pickedAssetId) &&
-        (!catalogAccountNetworks ||
+        // Only holding recommendations carry disable. Public offers must
+        // match the home row even before the wallet's networks have loaded.
+        (offer.catalogOffer?.disable === undefined ||
+          !catalogAccountNetworks ||
           catalogAccountNetworks.has(getOfferNetworkId(offer))),
     );
   }, [
@@ -1055,6 +1144,17 @@ function EarnOffersDepositContent({
   // token too), a swap where it's another token on the card's network
   const payRouteOf = useCallback(
     (offer: IEarnDesktopHoldOffer): 'swap' | 'bridge' | undefined => {
+      // A market's form (Pendle) pays with its own picker on its network:
+      // nothing comes before it, so no bridge or swap is said (OK-68935)
+      if (
+        !takesEarnPayWith(
+          offer.kind === 'protocol'
+            ? offer.item.provider.name
+            : offer.offer.market.provider,
+        )
+      ) {
+        return undefined;
+      }
       const place = payPlaceOf(offer);
       if (!place?.networkId) {
         return undefined;
@@ -1296,6 +1396,24 @@ function EarnOffersDepositContent({
     ? getOfferSymbol(selected, tokenSymbol)
     : tokenSymbol;
   const selectedLogo = logoOf(selectedSymbol) ?? logoURI;
+  const { dbAccount } = activeAccount;
+  // Only a matching single-account identity proves incompatibility.
+  // Indexed wallets can create a missing address in the normal form.
+  const accountWarning =
+    isEarnDesktopDesignPlatform() &&
+    !isRunning &&
+    selected &&
+    dbAccount &&
+    dbAccount.id === completionSelection.othersWalletAccountId &&
+    !accountUtils.isAccountCompatibleWithNetwork({
+      account: dbAccount,
+      networkId: getOfferNetworkId(selected),
+    })
+      ? intl.formatMessage(
+          { id: ETranslations.earn_loan_no_account__msg },
+          { network: getOfferNetwork(selected).name },
+        )
+      : undefined;
   // The amount box as the last protocol's form left it, drawn by the next
   // one's loading form: whole while Pay with stays on the token it shows,
   // else with its token and balance waiting (QA 054)
@@ -1374,6 +1492,32 @@ function EarnOffersDepositContent({
     ]),
   );
   const { isCurrent: isSelectionCurrent } = useEarnSelectorRevision();
+  const parentServerOrderDepositHost = useContext(
+    EarnServerOrderDepositContext,
+  );
+  const offersServerOrderDepositHost = useMemo(
+    () =>
+      parentServerOrderDepositHost
+        ? {
+            ...parentServerOrderDepositHost,
+            getReceipt: () => ({
+              target: selectedReceiptTarget,
+              targetLogoURI: selectedReceiptLogo,
+              provider: selectedReceiptProvider,
+            }),
+          }
+        : null,
+    [
+      parentServerOrderDepositHost,
+      selectedReceiptLogo,
+      selectedReceiptProvider,
+      selectedReceiptTarget,
+    ],
+  );
+  const selectedReceiptNetworkId =
+    (selected ? getOfferNetworkId(selected) : undefined) || networkId;
+  const selectedReceiptAccountId =
+    completionSelection.othersWalletAccountId || activeAccount.account?.id;
   const handleDeposited = useMemo(
     () =>
       onDeposited
@@ -1384,6 +1528,8 @@ function EarnOffersDepositContent({
               !deposited
             )
               return;
+            const resolvedAccountId =
+              info?.accountId || selectedReceiptAccountId;
             onDeposited(
               deposited,
               {
@@ -1398,6 +1544,22 @@ function EarnOffersDepositContent({
                 outcome: isEarnDesktopDesignPlatform()
                   ? info?.receiptOutcome
                   : outcomeCarry.current,
+                ...(info?.txid ? { txid: info.txid } : undefined),
+                ...(selectedReceiptNetworkId
+                  ? { networkId: selectedReceiptNetworkId }
+                  : undefined),
+                ...(resolvedAccountId
+                  ? { accountId: resolvedAccountId }
+                  : undefined),
+                ...(info?.expectedAccountAddress
+                  ? { expectedAccountAddress: info.expectedAccountAddress }
+                  : undefined),
+                ...(info?.skipDepositDoneDialog
+                  ? { skipDepositDoneDialog: true }
+                  : undefined),
+                ...(info?.serverOrderNavigatedToPortfolio
+                  ? { serverOrderNavigatedToPortfolio: true }
+                  : undefined),
               },
               () => completionScope.isCurrent() && isSelectionCurrent(),
             );
@@ -1408,7 +1570,9 @@ function EarnOffersDepositContent({
       isSelectionCurrent,
       onDeposited,
       outcomeCarry,
+      selectedReceiptAccountId,
       selectedReceiptLogo,
+      selectedReceiptNetworkId,
       selectedReceiptProvider,
       selectedReceiptTarget,
       selectedSymbol,
@@ -1836,6 +2000,7 @@ function EarnOffersDepositContent({
   // The full router lists its offers whatever their number
   const listsRoutes =
     allDisabled ||
+    Boolean(accountWarning) ||
     needsFirstChoice ||
     (missingOpenOffer && offers.length > 0) ||
     offers.length > 1 ||
@@ -1854,7 +2019,10 @@ function EarnOffersDepositContent({
   const routes = listsRoutes ? (
     <EarnOfferRoutes
       offers={offers}
-      selectedKey={selected?.key}
+      // A resize can change the catalog key before the new source settles.
+      // The matched route still identifies the same unsupported offer.
+      selectedKey={accountWarning && match ? match.key : selected?.key}
+      accountWarning={accountWarning}
       networkLogoURI={network?.logoURI}
       compactSpacing={isRoutesBeside}
       // Comparing a kind of token, each card names its own
@@ -1941,6 +2109,7 @@ function EarnOffersDepositContent({
       <EarnOfferOptionCard
         testID="earn-phone-offer-card"
         offer={selected}
+        accountWarning={accountWarning}
         networkLogoURI={getOfferNetwork(selected).logoURI || network?.logoURI}
         networkName={
           showsOfferNetwork ? getOfferNetwork(selected).name : undefined
@@ -1965,7 +2134,10 @@ function EarnOffersDepositContent({
   // Until an offer's form lifts its own controls, the window keeps an
   // inactive History clock in their place (the shell below lifts its own)
   const showsFormStandIn =
-    !hasNoOffers && (needsFirstChoice || (!selected && isRoutesBeside));
+    !hasNoOffers &&
+    (needsFirstChoice ||
+      (!selected && isRoutesBeside) ||
+      (desktopCatalog && Boolean(accountWarning)));
   useEffect(() => {
     if (!showsFormStandIn || !onHeaderRightChange) return undefined;
     onHeaderRightChange(LOADING_HEADER_CONTROLS);
@@ -2055,36 +2227,52 @@ function EarnOffersDepositContent({
       />,
     );
   }
-  const form = (
+  const form = accountWarning ? (
+    <SwitchDepositAccount
+      symbol={selectedSymbol}
+      logoURI={
+        (selected.kind === 'lending'
+          ? selected.offer.logoURI
+          : selected.catalogOffer?.token?.logoURI) || selectedLogo
+      }
+      networkLogoURI={getOfferNetwork(selected).logoURI}
+      onOpenAssetSelect={desktopCatalog ? onOpenAssetSelect : undefined}
+      offerSwitch={offerSwitch}
+    />
+  ) : (
     <EarnGuideFooterSlotContext.Provider value={guideWindow.footerSlot}>
       <EarnFormRunningContext.Provider value={beginRunning}>
         <EarnOutcomeCarryContext.Provider value={outcomeCarry}>
           <EarnAmountBoxCarryContext.Provider value={amountBoxCarry}>
-            <OfferDepositForm
-              // Another network's offer starts the form over on its network
-              key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
-                selected,
-                selectedSymbol,
-              )}`}
-              offer={selected}
-              catalogEnabled={desktopCatalog || isRunning}
-              symbol={selectedSymbol}
-              networkId={getOfferNetworkId(selected) || networkId}
-              logoURI={selectedLogo}
-              logoOf={logoOf}
-              initialAmount={startAmount}
-              payWith={payWith}
-              offerSwitch={offerSwitch}
-              onAmountChange={handleAmountChange}
-              onHeaderRightChange={onHeaderRightChange}
-              onDeposited={handleDeposited}
-              footerActionOverride={
-                unavailableAction ??
-                guideWindow.footerAction ??
-                footerActionOverride
-              }
-              utm={utm}
-            />
+            <EarnServerOrderDepositContext.Provider
+              value={offersServerOrderDepositHost}
+            >
+              <OfferDepositForm
+                // Another network's offer starts the form over on its network
+                key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
+                  selected,
+                  selectedSymbol,
+                )}`}
+                offer={selected}
+                catalogEnabled={desktopCatalog || isRunning}
+                symbol={selectedSymbol}
+                networkId={getOfferNetworkId(selected) || networkId}
+                logoURI={selectedLogo}
+                logoOf={logoOf}
+                initialAmount={startAmount}
+                payWith={payWith}
+                offerSwitch={offerSwitch}
+                onAmountChange={handleAmountChange}
+                onHeaderRightChange={onHeaderRightChange}
+                onDeposited={handleDeposited}
+                footerActionOverride={
+                  unavailableAction ??
+                  guideWindow.footerAction ??
+                  footerActionOverride
+                }
+                utm={utm}
+              />
+            </EarnServerOrderDepositContext.Provider>
           </EarnAmountBoxCarryContext.Provider>
         </EarnOutcomeCarryContext.Provider>
       </EarnFormRunningContext.Provider>

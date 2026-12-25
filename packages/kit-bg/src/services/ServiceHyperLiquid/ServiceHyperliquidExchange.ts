@@ -37,8 +37,10 @@ import type {
   IHyperLiquidOrderRequestPayload,
 } from '@onekeyhq/shared/src/logger/scopes/perp/scenes/hyperliquid';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import cacheUtils from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
   convertHyperLiquidResponse,
+  isPlainWalletError,
   markLeverageUpdateNotApplied,
 } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
 import { isUnifiedPortfolioMode } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
@@ -66,10 +68,13 @@ import {
   parseDexCoin,
   parseSignatureToRSV,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
+  DEFAULT_USDC_WITHDRAW_DESTINATION_ID,
   HYPEREVM_SYSTEM_ADDRESS,
   SPOT_ASSET_ID_OFFSET,
   USDC_WITHDRAW_GAS_RESERVE,
+  getUsdcWithdrawDestination,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type {
   IUsdcWithdrawDestinationId,
@@ -122,6 +127,7 @@ import {
   perpsActiveAccountAtom,
   perpsActiveAccountStatusAtom,
   perpsCommonConfigPersistAtom,
+  perpsCustomSettingsAtom,
 } from '../../states/jotai/atoms';
 import { jotaiDefaultStore } from '../../states/jotai/utils/jotaiDefaultStore';
 import ServiceBase from '../ServiceBase';
@@ -945,6 +951,21 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         error: serializeHyperLiquidError(error),
         ...buildHyperLiquidLogResult({ startedAt, error }),
       });
+      // Preserve the external signer's localized failure inside the SDK wrapper.
+      const walletError = error as
+        | { name?: string; cause?: unknown }
+        | undefined;
+      if (
+        selectedAccount.accountId &&
+        accountUtils.isExternalAccount({
+          accountId: selectedAccount.accountId,
+        }) &&
+        walletError?.name === 'AbstractWalletError' &&
+        (walletError.cause instanceof Error ||
+          isPlainWalletError(walletError.cause))
+      ) {
+        throw walletError.cause;
+      }
       const errStr = String(error);
       // Abstract Wallet Error
       if (errStr.includes('Failed to sign typed data')) {
@@ -1321,6 +1342,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   async dispose(): Promise<void> {
+    this._withdrawReserveCache.clear();
     this._account = null;
     this._userAddress = null;
     this._userAccountId = undefined;
@@ -2555,18 +2577,79 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async getUsdcWithdrawRoute(params?: {
-    forceRefresh?: boolean;
-  }): Promise<IUsdcWithdrawRoute> {
-    if (params?.forceRefresh) {
-      await this.backgroundApi.serviceHyperliquid.updatePerpsConfigByServerSilently(
-        { ignoreCache: true },
-      );
+  async preloadUsdcWithdrawal(params?: {
+    accountAddress?: string;
+  }): Promise<void> {
+    // The focus guard warms server policy. Public quotes can start before
+    // account selection resolves, independently of the account reserve.
+    if (await this._isLegacyUsdcWithdrawForced()) return;
+    const { lastUsdcWithdrawDestinationId } =
+      await perpsCustomSettingsAtom.get();
+    const destination =
+      getUsdcWithdrawDestination(lastUsdcWithdrawDestinationId) ??
+      requireUsdcWithdrawDestination(DEFAULT_USDC_WITHDRAW_DESTINATION_ID);
+    if (
+      destination.transferType === 'cctp' &&
+      destination.supportsLegacyBridge
+    ) {
+      const route = await getUsdcWithdrawRoute({ requireConfirmed: true });
+      if (route !== 'cctp') return;
     }
+    if (await this._isLegacyUsdcWithdrawForced()) return;
+    await Promise.all([
+      destination.transferType === 'cctp'
+        ? getUsdcWithdrawFee(destination.id, this._callHyperEvmRpc)
+        : undefined,
+      params?.accountAddress
+        ? this._preloadWithdrawReserve(params.accountAddress)
+        : undefined,
+    ]);
+  }
+
+  private async _preloadWithdrawReserve(accountAddress: string) {
+    const active = await perpsActiveAccountAtom.get();
+    if (
+      !active?.accountId ||
+      !active.accountAddress ||
+      active.accountAddress === PERPS_EMPTY_ADDRESS ||
+      active.accountAddress.toLowerCase() !== accountAddress.toLowerCase()
+    ) {
+      return;
+    }
+    await this._getWithdrawReserve(active.accountAddress, 'preview');
+  }
+
+  @backgroundMethod()
+  async getUsdcWithdrawRoute(params?: {
+    destinationId?: IUsdcWithdrawDestinationId;
+    forceRefresh?: boolean;
+  }): Promise<IUsdcWithdrawRoute | undefined> {
+    const forceRefresh = params?.forceRefresh ?? false;
+    const destination = requireUsdcWithdrawDestination(
+      params?.destinationId ?? DEFAULT_USDC_WITHDRAW_DESTINATION_ID,
+    );
+    // Only Arbitrum has two routes. The OneKey emergency switch still
+    // applies to every destination, including CCTP-only networks.
+    const needsHlRoute =
+      destination.transferType === 'cctp' && destination.supportsLegacyBridge;
+    const pendingRoute =
+      needsHlRoute &&
+      !forceRefresh &&
+      !(await this._isLegacyUsdcWithdrawForced())
+        ? getUsdcWithdrawRoute({ forceRefresh, requireConfirmed: true })
+        : undefined;
+    const config =
+      await this.backgroundApi.serviceHyperliquid.updatePerpsConfigByServerSilently(
+        { ignoreCache: forceRefresh },
+      );
+    if (!config) return undefined;
     if (await this._isLegacyUsdcWithdrawForced()) {
       return 'bridge';
     }
-    const route = await getUsdcWithdrawRoute(params);
+    if (destination.transferType === 'hyperEvm') return undefined;
+    if (!needsHlRoute) return 'cctp';
+    const route = await (pendingRoute ??
+      getUsdcWithdrawRoute({ forceRefresh, requireConfirmed: true }));
     // A normal lookup may still be in flight when the emergency switch arrives.
     return (await this._isLegacyUsdcWithdrawForced()) ? 'bridge' : route;
   }
@@ -2607,55 +2690,96 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           params,
         );
       const accountAddress = await wallet.getAddress();
-      try {
-        const result = await hyperLiquidApiClients.infoClient.preTransferCheck({
-          source: accountAddress,
-          user: HYPEREVM_SYSTEM_ADDRESS,
-        });
-        const fee = result?.fee;
-        if (
-          typeof fee !== 'string' ||
-          !/^\d+(\.\d+)?$/.test(fee) ||
-          !new BigNumber(fee).isFinite() ||
-          result.isSanctioned !== false
-        ) {
-          defaultLogger.perp.hyperliquid.preTransferCheckFailure({
-            reason:
-              result?.isSanctioned === true ? 'restricted' : 'invalidResponse',
-            fallbackApplied: false,
-          });
-          return undefined;
-        }
-        return {
-          accountAddress,
-          // The cent is a minimum buffer, not an extra charge on top of the fee.
-          reserve: BigNumber.maximum(fee, USDC_WITHDRAW_GAS_RESERVE).toFixed(),
-          isEstimate: false,
-        };
-      } catch (error) {
-        const httpStatus =
-          error instanceof HttpRequestError
-            ? error.response?.status
-            : undefined;
-        const fallbackApplied =
-          error instanceof HttpRequestError &&
-          // The SDK also wraps JSON parsing errors without a response.
-          !(error.cause instanceof SyntaxError) &&
-          (httpStatus === undefined || (httpStatus >= 500 && httpStatus < 600));
-        defaultLogger.perp.hyperliquid.preTransferCheckFailure({
-          reason: 'requestFailed',
-          httpStatus,
-          fallbackApplied,
-        });
-        if (fallbackApplied) {
-          // An unavailable fee estimate must not disable the withdrawal rail.
-          // Leave the activation fee plus a gas buffer in the source account.
-          return { accountAddress, reserve: '1.01', isEstimate: true };
-        }
-        return undefined;
-      }
+      return await this._getWithdrawReserve(accountAddress, 'preview');
     } catch (error) {
       console.error('[getUsdcWithdrawReserve] Failed to check reserve:', error);
+      return undefined;
+    }
+  }
+
+  private readonly _withdrawReserveCache = new cacheUtils.LRUCache<
+    string,
+    ReturnType<ServiceHyperliquidExchange['_checkWithdrawReserve']>
+  >({ max: 20, ttl: timerUtils.getTimeDurationMs({ minute: 5 }) });
+
+  private async _getWithdrawReserve(
+    accountAddress: string,
+    mode: 'preview' | 'submit',
+  ) {
+    const key = accountAddress.toLowerCase();
+    if (mode === 'preview') {
+      const cached = this._withdrawReserveCache.get(key);
+      if (cached) return cached;
+    }
+    // A submission always starts a fresh check, superseding any pending
+    // preview so the form can recover with the latest reserve on a fee change.
+    const request = this._checkWithdrawReserve(
+      accountAddress,
+      mode === 'preview',
+    );
+    this._withdrawReserveCache.set(key, request);
+    let result;
+    try {
+      result = await request;
+      return result;
+    } finally {
+      if (
+        (!result || result.isEstimate) &&
+        this._withdrawReserveCache.get(key) === request
+      ) {
+        this._withdrawReserveCache.delete(key);
+      }
+    }
+  }
+
+  private async _checkWithdrawReserve(
+    accountAddress: string,
+    allowEstimate: boolean,
+  ) {
+    try {
+      const result = await hyperLiquidApiClients.infoClient.preTransferCheck({
+        source: accountAddress,
+        user: HYPEREVM_SYSTEM_ADDRESS,
+      });
+      const fee = result?.fee;
+      if (
+        typeof fee !== 'string' ||
+        !/^\d+(\.\d+)?$/.test(fee) ||
+        !new BigNumber(fee).isFinite() ||
+        result.isSanctioned !== false
+      ) {
+        defaultLogger.perp.hyperliquid.preTransferCheckFailure({
+          reason:
+            result?.isSanctioned === true ? 'restricted' : 'invalidResponse',
+          fallbackApplied: false,
+        });
+        return undefined;
+      }
+      return {
+        accountAddress,
+        // The cent is a minimum buffer, not an extra charge on top of the fee.
+        reserve: BigNumber.maximum(fee, USDC_WITHDRAW_GAS_RESERVE).toFixed(),
+        isEstimate: false,
+      };
+    } catch (error) {
+      const httpStatus =
+        error instanceof HttpRequestError ? error.response?.status : undefined;
+      const fallbackApplied =
+        allowEstimate &&
+        error instanceof HttpRequestError &&
+        // The SDK also wraps JSON parsing errors without a response.
+        !(error.cause instanceof SyntaxError) &&
+        (httpStatus === undefined || (httpStatus >= 500 && httpStatus < 600));
+      defaultLogger.perp.hyperliquid.preTransferCheckFailure({
+        reason: 'requestFailed',
+        httpStatus,
+        fallbackApplied,
+      });
+      if (fallbackApplied) {
+        // Only the form may show a conservative estimate during an outage.
+        // Leave the activation fee plus a gas buffer in the source account.
+        return { accountAddress, reserve: '1.01', isEstimate: true };
+      }
       return undefined;
     }
   }
@@ -2675,79 +2799,125 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     return isUnifiedPortfolioMode(modeData?.mode) ? 'spot' : '';
   }
 
-  @backgroundMethod()
-  async withdraw(params: IWithdrawParams): Promise<void> {
-    await this.checkAccountCanTrade();
-    const config =
-      await this.backgroundApi.serviceHyperliquid.updatePerpsConfigByServerSilently(
-        { ignoreCache: true },
-      );
-    if (!config) {
-      throw new OneKeyLocalError(
-        'Unable to refresh withdrawal configuration. Please try again.',
-      );
-    }
-    const forceLegacyUsdcWithdraw = await this._isLegacyUsdcWithdrawForced();
-    const destinationConfig = requireUsdcWithdrawDestination(
-      params.destinationId,
-    );
-    if (forceLegacyUsdcWithdraw && params.destinationId !== 'arbitrum') {
-      throw new OneKeyLocalError(
-        'Withdrawal route changed. Review the updated fee and try again.',
-      );
-    }
+  private async _prepareWithdrawalAccount(
+    params: IWithdrawParams,
+    needsReserve: boolean,
+  ) {
+    const assertActive = () =>
+      this.assertCurrentAccount(params.userAccountId, params.userAddress);
+    assertActive();
     const wallet =
       await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
         userAccountId: params.userAccountId,
+        expectedUserAddress: params.userAddress,
+        assertBeforeSign: assertActive,
       });
-    const exchangeClient = this._createLoggedExchangeClient(
-      new ExchangeClient({
-        transport: new HttpTransport(),
-        wallet,
-        signatureChainId: destinationConfig.signatureChainId,
-      }),
+    const userAddress = await wallet.getAddress();
+    // An external account ID can stay the same while the signer changes.
+    if (
+      !params.userAddress ||
+      userAddress.toLowerCase() !== params.userAddress.toLowerCase()
+    ) {
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.active_trading_account_changed__msg,
+        }),
+      );
+    }
+    assertActive();
+    const liveReserve = needsReserve
+      ? await this._getWithdrawReserve(userAddress, 'submit')
+      : undefined;
+    return { wallet, userAddress, liveReserve, assertActive };
+  }
+
+  @backgroundMethod()
+  async withdraw(params: IWithdrawParams): Promise<void> {
+    await this.checkAccountCanTrade();
+    const destinationConfig = requireUsdcWithdrawDestination(
+      params.destinationId,
     );
+    const forceLegacyUsdcWithdraw = await this._isLegacyUsdcWithdrawForced();
+    const isExternal = destinationConfig.transferType === 'cctp';
+    const needsHlRoute =
+      isExternal &&
+      destinationConfig.supportsLegacyBridge &&
+      !forceLegacyUsdcWithdraw;
+    const expectsCctp =
+      isExternal && !forceLegacyUsdcWithdraw && params.expectedRoute === 'cctp';
+    const needsReserve =
+      !forceLegacyUsdcWithdraw &&
+      (destinationConfig.transferType === 'hyperEvm' || expectsCctp);
     const context = await this._buildLogContext();
     const startedAt = Date.now();
+    const {
+      userAccountId: _userAccountId,
+      userAddress: _userAddress,
+      ...safeWithdrawParams
+    } = params;
     // Declared outside the try so a failure before the action still logs them.
     let route: IUsdcWithdrawRoute | undefined;
     let sourceDex: '' | 'spot' | undefined;
     try {
-      let routeRequest: Promise<IUsdcWithdrawRoute | undefined> =
-        Promise.resolve(undefined);
-      if (destinationConfig.transferType === 'cctp') {
-        routeRequest = forceLegacyUsdcWithdraw
-          ? Promise.resolve('bridge')
-          : getLiveUsdcWithdrawRoute();
-      }
-      const [resolvedRoute, userAddress] = await Promise.all([
-        routeRequest,
-        wallet.getAddress(),
+      // The preview only selects which reads to start. Check policy and route
+      // first so a stale fee request cannot mask a change of withdrawal channel.
+      const [config, account, hlRoute, feeQuote] = await Promise.allSettled([
+        this.backgroundApi.serviceHyperliquid.updatePerpsConfigByServerSilently(
+          { ignoreCache: true },
+        ),
+        this._prepareWithdrawalAccount(params, needsReserve),
+        needsHlRoute ? getLiveUsdcWithdrawRoute() : undefined,
+        expectsCctp
+          ? getLiveUsdcWithdrawFee(params.destinationId, this._callHyperEvmRpc)
+          : undefined,
       ]);
-      route = resolvedRoute;
+      if (config.status === 'rejected' || !config.value) {
+        throw new OneKeyLocalError(
+          'Unable to refresh withdrawal configuration. Please try again.',
+        );
+      }
       if (
-        destinationConfig.transferType === 'cctp' &&
-        (!params.expectedRoute || route !== params.expectedRoute)
+        (await this._isLegacyUsdcWithdrawForced()) !==
+          forceLegacyUsdcWithdraw ||
+        (forceLegacyUsdcWithdraw && params.destinationId !== 'arbitrum')
       ) {
         throw new OneKeyLocalError(
           'Withdrawal route changed. Review the updated fee and try again.',
         );
       }
-      if (
-        destinationConfig.transferType === 'cctp' &&
-        route === 'bridge' &&
-        !destinationConfig.supportsLegacyBridge
-      ) {
-        throw new OneKeyLocalError(
-          `${destinationConfig.name} withdrawals require the CCTP route`,
-        );
+      if (account.status === 'rejected') throw account.reason;
+      const { wallet, userAddress, liveReserve, assertActive } = account.value;
+      assertActive();
+      if (hlRoute.status === 'rejected') throw hlRoute.reason;
+      if (isExternal) {
+        route = forceLegacyUsdcWithdraw ? 'bridge' : 'cctp';
+        if (needsHlRoute) route = hlRoute.value;
+        if (!route || params.expectedRoute !== route) {
+          throw new OneKeyLocalError(
+            'Withdrawal route changed. Review the updated fee and try again.',
+          );
+        }
       }
-      if (destinationConfig.transferType === 'cctp' && route === 'cctp') {
-        const liveFeeQuote = await getLiveUsdcWithdrawFee(
-          params.destinationId,
-          this._callHyperEvmRpc,
-        );
-        const cctpFee = liveFeeQuote.components.find(
+      if (feeQuote.status === 'rejected') throw feeQuote.reason;
+      const liveFeeQuote = feeQuote.value;
+      if (needsReserve) {
+        if (!liveReserve || liveReserve.isEstimate) {
+          throw new OneKeyLocalError(
+            appLocale.intl.formatMessage({
+              id: ETranslations.global_unknown_error_retry_message,
+            }),
+          );
+        }
+        // Never spend more of the source balance than the form reserved.
+        const expected = new BigNumber(params.expectedReserve ?? '');
+        if (!expected.isFinite() || expected.lt(liveReserve.reserve)) {
+          throw new OneKeyLocalError(
+            'Withdrawal fee changed. Review the updated fee and try again.',
+          );
+        }
+      }
+      if (route === 'cctp') {
+        const cctpFee = liveFeeQuote?.components.find(
           (component) => component.kind === 'cctpForwarding',
         );
         if (!cctpFee?.amount) {
@@ -2767,6 +2937,13 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           );
         }
       }
+      const exchangeClient = this._createLoggedExchangeClient(
+        new ExchangeClient({
+          transport: new HttpTransport(),
+          wallet,
+          signatureChainId: destinationConfig.signatureChainId,
+        }),
+      );
       await convertHyperLiquidResponse(async () => {
         if (destinationConfig.transferType === 'hyperEvm' || route === 'cctp') {
           sourceDex = await this._resolveWithdrawSourceDex(userAddress);
@@ -2780,6 +2957,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
             'Withdrawal route changed. Review the updated fee and try again.',
           );
         }
+        assertActive();
         if (destinationConfig.transferType === 'hyperEvm') {
           return exchangeClient.sendAsset({
             destination: HYPEREVM_SYSTEM_ADDRESS,
@@ -2811,7 +2989,10 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           destination: userAddress,
         });
       });
-      const { userAccountId: _userAccountId, ...safeWithdrawParams } = params;
+      // A first transfer can change the reserve required on the next one.
+      if (needsReserve) {
+        this._withdrawReserveCache.delete(userAddress.toLowerCase());
+      }
       defaultLogger.perp.hyperliquid.withdraw({
         ...context,
         tradingUiMode: params.tradingUiMode ?? 'pro',
@@ -2820,7 +3001,6 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         ...buildHyperLiquidLogResult({ startedAt }),
       });
     } catch (error) {
-      const { userAccountId: _userAccountId, ...safeWithdrawParams } = params;
       defaultLogger.perp.hyperliquid.withdraw({
         ...context,
         tradingUiMode: params.tradingUiMode ?? 'pro',

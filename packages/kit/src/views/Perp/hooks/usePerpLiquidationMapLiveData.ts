@@ -258,7 +258,7 @@ export function usePerpLiquidationMapLiveData({
       } catch (error) {
         if (isStopped) return;
         const errorReason = logFailure(error);
-        // A map already drawn stays through a passing failure.
+        // What a market has, or that it has none, stays through a passing one.
         const isPassing =
           errorReason === 'network' ||
           errorReason === 'timeout' ||
@@ -266,7 +266,7 @@ export function usePerpLiquidationMapLiveData({
         setState((current) =>
           isPassing &&
           current.endpoint === endpoint &&
-          current.data.status === 'ready' &&
+          ['ready', 'noMarket'].includes(current.data.status) &&
           current.data.coin === coin
             ? current
             : { endpoint, data: { status: 'error', errorReason, coin } },

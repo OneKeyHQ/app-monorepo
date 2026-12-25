@@ -38,6 +38,8 @@ function toSelectorSearchToken(
   return {
     // The row resolves the chain badge from `networkId` when this is empty.
     ...convertSearchTokenToMarketToken({ ...item.payload, networkLogoURI: '' }),
+    // NaN without a price, which the rows show as `--` rather than $0.00.
+    price: Number.parseFloat(item.payload.price ?? ''),
     tokenDetailPreview: buildMarketSearchTokenDetailPreview(item.payload),
   };
 }

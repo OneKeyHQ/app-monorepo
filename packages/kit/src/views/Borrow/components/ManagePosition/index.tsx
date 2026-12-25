@@ -10,14 +10,12 @@ import {
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { BackHandler } from 'react-native';
 
-import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
-import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useReportEarnFormRunning } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFormRunning';
-import { EarnFormPageTouchContext } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
+import { useIsEarnActionInline } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
 import StakingFormWrapper from '@onekeyhq/kit/src/views/Staking/components/StakingFormWrapper';
 import {
   EarnFormCompactContext,
@@ -48,11 +46,9 @@ import type {
   ITokenSelectorTriggerProps,
 } from './types';
 import type { IBorrowWorkflowHandoff } from '../../hooks/borrowConfirmationTask';
-import type { GestureResponderEvent } from 'react-native';
 
 export function ManagePosition(props: IManagePositionProps) {
   const intl = useIntl();
-  const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const isCompact = useContext(EarnFormCompactContext);
   const {
     accountId,
@@ -464,63 +460,26 @@ export function ManagePosition(props: IManagePositionProps) {
     tokenSelectorTriggerProps,
   ]);
 
-  // Bumped to shake the amount when the in-app keypad refuses a key
-  const amountInputEditor = useAmountEditor(amountValue);
-  const { blur: blurAmount } = amountInputEditor;
-  const [amountRejectTick, setAmountRejectTick] = useState(0);
-  const onAmountReject = useCallback(() => {
-    setAmountRejectTick((tick) => tick + 1);
-  }, []);
-
-  // The in-app keypad comes up only while the amount holds the focus, as
-  // Swap's does, so the rows under the amount (the health factor) stay in
-  // view until the amount is tapped (OK-69465)
-  const [keypadRaised, setKeypadRaised] = useState(false);
-  // A touch bubbles from where it lands up to the form, so the amount stamps
-  // its own touches before the form sees them; the keys sit in the page's
-  // footer, so theirs never reach the form
-  const amountTouchStampRef = useRef<number | undefined>(undefined);
-  const markAmountTouch = useCallback((event: GestureResponderEvent) => {
-    amountTouchStampRef.current = event.nativeEvent.timestamp;
-  }, []);
-  // While the keypad is up, a touch anywhere on the form but the amount puts
-  // it away
-  const handleFormTouchStart = useCallback(
-    (event: GestureResponderEvent) => {
-      const onAmount =
-        event.nativeEvent.timestamp === amountTouchStampRef.current;
-      amountTouchStampRef.current = undefined;
-      if (keypadRaised && !onAmount) blurAmount();
-    },
-    [blurAmount, keypadRaised],
-  );
-  // Where the page hands its form every touch on its body, the form takes
-  // them from there, the empty room under it included; elsewhere, the touches
-  // on the form itself. Only the form whose keys are up takes them: a page can
-  // hold more than one form (Supply and Withdraw side by side)
-  const pageTouchTarget = useContext(EarnFormPageTouchContext);
-  useEffect(() => {
-    if (!pageTouchTarget || !keypadRaised) return undefined;
-    pageTouchTarget.current = handleFormTouchStart;
-    return () => {
-      if (pageTouchTarget.current === handleFormTouchStart) {
-        pageTouchTarget.current = undefined;
-      }
-    };
-  }, [handleFormTouchStart, keypadRaised, pageTouchTarget]);
-  // Android back puts the keys away before it leaves the page, as it does
-  // the system keyboard
-  useEffect(() => {
-    if (!keypadRaised || !platformEnv.isNativeAndroid) return undefined;
-    const subscription = BackHandler.addEventListener(
-      'hardwareBackPress',
-      () => {
-        blurAmount();
-        return true;
-      },
-    );
-    return () => subscription.remove();
-  }, [blurAmount, keypadRaised]);
+  // As the Earn forms' (UniversalStake): on native the modal's form types its
+  // amount on the in-app keypad, not the system keyboard; a form whose button
+  // stands inline keeps the system keyboard. The keypad comes up only while
+  // the amount is being typed, so the rows under it (the health factor) and
+  // the button stay in view until it's tapped (OK-69465). 100% is Max, as the
+  // balance's tap
+  const isActionInline = useIsEarnActionInline(baseState.isInModalContext);
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad: platformEnv.isNative && !isActionInline,
+    testIDPrefix: 'borrow-amount',
+    value: amountValue,
+    onChange: onUserChangeAmountValue,
+    maxDecimals: decimals ?? 6,
+    balance,
+    onSelectStage: (stage) =>
+      stage === 100 ? onUserMax() : onUserSelectPercentageStage(stage),
+    tokenSymbol: effectiveTokenSelectorTriggerProps.selectedTokenSymbol,
+    disabled:
+      Boolean(isDisabled) || approval.isFormInteractionLocked || submitting,
+  });
 
   // Build complete state
   const state: IManagePositionState = useMemo(
@@ -533,9 +492,6 @@ export function ManagePosition(props: IManagePositionProps) {
       amountBoxBottom,
       amountBoxTestID,
       onRefreshBalance,
-      amountInputEditor,
-      amountRejectTick,
-      keypadRaised,
     }),
     [
       baseState,
@@ -546,9 +502,6 @@ export function ManagePosition(props: IManagePositionProps) {
       amountBoxBottom,
       amountBoxTestID,
       onRefreshBalance,
-      amountInputEditor,
-      amountRejectTick,
-      keypadRaised,
     ],
   );
 
@@ -564,9 +517,6 @@ export function ManagePosition(props: IManagePositionProps) {
       onTokenSelect,
       handleOpenTokenSelector: onUserOpenTokenSelector,
       onSubmit: submitBorrowAction,
-      onAmountReject,
-      onKeypadFocusChange: setKeypadRaised,
-      markAmountTouch,
     }),
     [
       setAmountValue,
@@ -578,8 +528,6 @@ export function ManagePosition(props: IManagePositionProps) {
       onTokenSelect,
       onUserOpenTokenSelector,
       submitBorrowAction,
-      onAmountReject,
-      markAmountTouch,
     ],
   );
 
@@ -590,23 +538,21 @@ export function ManagePosition(props: IManagePositionProps) {
       actions,
       actionResult,
       approval,
+      amountKeypad,
     }),
-    [state, actions, actionResult, approval],
+    [state, actions, actionResult, approval, amountKeypad],
   );
 
   const splitsSummary = isCompact && Boolean(state.isEarnForm);
 
   return (
     <ManagePositionContext.Provider value={contextValue}>
-      <StakingFormWrapper
-        onTouchStart={pageTouchTarget ? undefined : handleFormTouchStart}
-      >
+      <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
         {/* Desktop amount errors appear above the protocol; phone errors
             stay below it. */}
         <AmountInputSection
           title={props.inputTitle}
           afterInput={props.offerSwitch}
-          onAmountFocusChange={onAmountFocusChange}
         />
         {/* In a compact window the result stands over the button and the
             rows fold under it, so the button keeps its place */}
@@ -624,7 +570,6 @@ export function ManagePosition(props: IManagePositionProps) {
           isAutoSubmitCurrent={isAutoSubmitCurrent}
           ownerCapability={ownerCapability}
           onAutoSubmit={consumeAutoSubmit}
-          isAmountFocused={isAmountFocused}
         />
         {splitsSummary ? (
           <EarnFormSummaryPart part="details">

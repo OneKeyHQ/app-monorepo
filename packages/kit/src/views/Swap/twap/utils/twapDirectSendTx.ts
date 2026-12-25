@@ -7,14 +7,57 @@ import type {
   IWrappedInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyError } from '@onekeyhq/shared/src/errors';
+import { isSwapReviewSigningFailureBeforeBroadcast } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import { getBroadcastTxContext } from '@onekeyhq/shared/src/errors/utils/broadcastTxErrorUtils';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
-import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
+import type {
+  IFeeInfoUnit,
+  IFeesInfoUnit,
+  ISendSelectedFeeInfo,
+} from '@onekeyhq/shared/types/fee';
 import { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
 
 import { persistBroadcastedSendHistory } from '../../hooks/swapBroadcastSuccess';
 
 export type ITwapFeePresetIndex = 0 | 1 | 2;
+
+// Preview, initial submission and a same-payload retry must use the same
+// fee selection, including networks that return fewer than three presets.
+export function selectTwapFee(
+  {
+    common,
+    gas,
+    gasEIP1559,
+  }: Pick<IFeesInfoUnit, 'common' | 'gas' | 'gasEIP1559'>,
+  index: ITwapFeePresetIndex,
+): IFeeInfoUnit {
+  return {
+    common,
+    gas: gas?.[index] ?? gas?.[1] ?? gas?.[0],
+    gasEIP1559: gasEIP1559?.[index] ?? gasEIP1559?.[1] ?? gasEIP1559?.[0],
+  };
+}
+
+export function calculateTwapFee(
+  feeInfo: IFeeInfoUnit,
+  txSize?: number,
+): ISendSelectedFeeInfo {
+  const calc = calculateFeeForSend({
+    feeInfo,
+    nativeTokenPrice: feeInfo.common?.nativeTokenPrice ?? 0,
+    txSize,
+  });
+  return {
+    feeInfo,
+    total: calc.total,
+    totalNative: calc.totalNative,
+    totalFiat: calc.totalFiat,
+    totalNativeForDisplay: calc.totalNativeForDisplay,
+    totalFiatForDisplay: calc.totalFiatForDisplay,
+  };
+}
 
 export interface ISendTwapDirectTransactionParams {
   networkId: string;
@@ -25,11 +68,22 @@ export interface ISendTwapDirectTransactionParams {
   encodedTx?: IEncodedTx;
   approveInfo?: IApproveInfo;
   wrappedInfo?: IWrappedInfo;
+  twapCancelOrderId?: string;
+  wrapAttempt?: {
+    uuid: string;
+    onSubmission: (
+      result: ISendTwapDirectTransactionResult | undefined,
+    ) => void;
+  };
 }
 
 export interface ISendTwapDirectTransactionResult {
   txid: string;
   nonce?: number;
+  replay?: {
+    send: () => Promise<ISendTwapDirectTransactionResult>;
+    fee: ISendSelectedFeeInfo;
+  };
 }
 
 export function isTwapUserCancelledError(error: unknown): boolean {
@@ -77,6 +131,8 @@ export async function sendTwapDirectTransaction({
   encodedTx,
   approveInfo,
   wrappedInfo,
+  wrapAttempt,
+  twapCancelOrderId,
 }: ISendTwapDirectTransactionParams): Promise<ISendTwapDirectTransactionResult> {
   if (approveInfo || wrappedInfo) {
     await backgroundApiProxy.serviceSwap.assertTwapDirectTxAllowed?.({
@@ -87,7 +143,7 @@ export async function sendTwapDirectTransaction({
       wrapContract: wrappedInfo?.contract,
     });
   }
-  const unsignedTx =
+  const prepared =
     await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
       networkId,
       accountId,
@@ -97,6 +153,12 @@ export async function sendTwapDirectTransaction({
       prevNonce,
       isInternalSwap: true,
     });
+  // Keep the background broadcast record addressable even if the bridge
+  // disconnects before it can return the transaction hash.
+  const unsignedTx =
+    wrappedInfo && wrapAttempt
+      ? { ...prepared, uuid: wrapAttempt.uuid }
+      : prepared;
 
   const builtEstimateParams =
     await backgroundApiProxy.serviceGas.buildEstimateFeeParams({
@@ -113,14 +175,7 @@ export async function sendTwapDirectTransaction({
     scenario: 'swap',
   });
 
-  const feeInfoUnit: IFeeInfoUnit = {
-    common: feeResp.common,
-    gas: feeResp.gas?.[feePresetIndex] ?? feeResp.gas?.[1] ?? feeResp.gas?.[0],
-    gasEIP1559:
-      feeResp.gasEIP1559?.[feePresetIndex] ??
-      feeResp.gasEIP1559?.[1] ??
-      feeResp.gasEIP1559?.[0],
-  };
+  const feeInfoUnit = selectTwapFee(feeResp, feePresetIndex);
 
   const updatedUnsignedTx =
     await backgroundApiProxy.serviceSend.updateUnsignedTx({
@@ -130,20 +185,10 @@ export async function sendTwapDirectTransaction({
       feeInfo: feeInfoUnit,
     });
 
-  const calc = calculateFeeForSend({
-    feeInfo: feeInfoUnit,
-    nativeTokenPrice: feeResp.common?.nativeTokenPrice ?? 0,
-    txSize: updatedUnsignedTx.txSize ?? unsignedTx.txSize,
-  });
-
-  const stageFeeInfo = {
-    feeInfo: feeInfoUnit,
-    total: calc.total,
-    totalNative: calc.totalNative,
-    totalFiat: calc.totalFiat,
-    totalNativeForDisplay: calc.totalNativeForDisplay,
-    totalFiatForDisplay: calc.totalFiatForDisplay,
-  };
+  const stageFeeInfo = calculateTwapFee(
+    feeInfoUnit,
+    updatedUnsignedTx.txSize ?? unsignedTx.txSize,
+  );
 
   await backgroundApiProxy.serviceSend.precheckUnsignedTxs({
     networkId,
@@ -158,46 +203,90 @@ export async function sendTwapDirectTransaction({
     accountId,
     verifyTxTasks: ['feeInfo'],
     verifyTxFeeInfoParams: {
-      feeAmount: calc.totalNative,
+      feeAmount: stageFeeInfo.totalNative,
       feeTokenSymbol: feeResp.common?.nativeSymbol ?? '',
       doubleConfirm: true,
     },
     encodedTx: updatedUnsignedTx.encodedTx,
   });
 
-  const signedTx = await backgroundApiProxy.serviceSend.signAndSendTransaction({
-    networkId,
-    accountId,
-    unsignedTx: updatedUnsignedTx,
-    signOnly: false,
-    stageFeeInfo,
-  });
-
-  await persistBroadcastedSendHistory({
-    buildDecodedTx: () =>
-      backgroundApiProxy.serviceSend.buildDecodedTx({
+  // Keep the reviewed fee and transaction for a user-initiated replay.
+  // Only the background has the signed bytes, and it must match the hash.
+  const submit = async (
+    twapWrapReplayTxId?: string,
+  ): Promise<ISendTwapDirectTransactionResult> => {
+    const signedTx = await backgroundApiProxy.serviceSend
+      .signAndSendTransaction({
         networkId,
         accountId,
         unsignedTx: updatedUnsignedTx,
-        signedTx,
-        feeInfo: stageFeeInfo,
-        saveToLocalHistory: true,
-      }),
-    saveHistory: (decodedTx) =>
-      backgroundApiProxy.serviceHistory.saveSendConfirmHistoryTxs({
-        networkId,
-        accountId,
-        data: {
-          signedTx,
-          decodedTx,
-          approveInfo: updatedUnsignedTx.approveInfo,
-          feeInfo: feeInfoUnit,
-        },
-      }),
-  });
+        signOnly: false,
+        ...(twapCancelOrderId && { twapCancelOrderId }),
+        ...(wrapAttempt && {
+          isTwapWrap: true,
+          twapWrapReplayTxId,
+          preserveBroadcastTxIdOnError: true,
+        }),
+        stageFeeInfo,
+      })
+      .catch((error: unknown) => {
+        if (wrapAttempt) {
+          const context = getBroadcastTxContext(error, networkId);
+          const rejectedBeforeSend = accountUtils.isExternalAccount({
+            accountId,
+          })
+            ? isTwapUserCancelledError(error)
+            : isSwapReviewSigningFailureBeforeBroadcast(error);
+          if (
+            context &&
+            (!twapWrapReplayTxId || twapWrapReplayTxId === context.txId)
+          ) {
+            const { txId } = context;
+            wrapAttempt.onSubmission({
+              txid: txId,
+              ...(context.replayTwapWrap && {
+                replay: {
+                  send: () => submit(txId),
+                  fee: stageFeeInfo,
+                },
+              }),
+            });
+          } else if (!twapWrapReplayTxId && !rejectedBeforeSend) {
+            wrapAttempt.onSubmission(undefined);
+          }
+        }
+        throw error;
+      });
+    wrapAttempt?.onSubmission({ txid: signedTx.txid });
 
-  return {
-    txid: signedTx.txid,
-    nonce: updatedUnsignedTx.nonce,
+    await persistBroadcastedSendHistory({
+      buildDecodedTx: () =>
+        backgroundApiProxy.serviceSend.buildDecodedTx({
+          networkId,
+          accountId,
+          unsignedTx: updatedUnsignedTx,
+          signedTx,
+          feeInfo: stageFeeInfo,
+          saveToLocalHistory: true,
+        }),
+      saveHistory: (decodedTx) =>
+        backgroundApiProxy.serviceHistory.saveSendConfirmHistoryTxs({
+          networkId,
+          accountId,
+          data: {
+            signedTx,
+            decodedTx,
+            approveInfo: updatedUnsignedTx.approveInfo,
+            feeInfo: feeInfoUnit,
+          },
+        }),
+    });
+
+    return {
+      txid: signedTx.txid,
+      // A replay used the original payload. Its replacement's nonce was never spent.
+      nonce: signedTx.isReplayedPayload ? undefined : updatedUnsignedTx.nonce,
+    };
   };
+  return submit();
 }

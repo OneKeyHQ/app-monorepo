@@ -323,10 +323,15 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     { status: 'noMarket', coin: 'BTC', snapshot: SNAPSHOT },
     { ...READY, map: { ...MAP, groups: {} } },
   ])('says a read without a map has no data ($status)', (live) => {
-    mockSettings = { layout: 'rail', side: 'left', whatIf: true };
+    mockSettings = { whatIf: true };
     mockLive = { status: 'loading', coin: 'BTC' };
     const { result, rerender } = renderMap(BTC);
     expect(result.current.chartComponents).toEqual([]);
+    // The strip of a rail is there before the map, so the candles do not move.
+    mockSettings = { layout: 'rail', side: 'left', whatIf: true };
+    rerender(BTC);
+    const strip = { emptyNote: undefined, groups: [], layout: 'rail' };
+    expect(result.current.chartComponents).toMatchObject([{ props: strip }]);
 
     mockLive = live;
     rerender(BTC);
@@ -334,13 +339,13 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(findMap(result.current.chartComponents)?.props).toMatchObject({
       emptyNote: { color: '#777', text: 'No liquidation data available' },
       groups: [],
-      layout: 'rail',
+      layout: live.status === 'noMarket' ? undefined : 'rail',
       side: 'left',
     });
 
     // Another market waits for an answer of its own.
     rerender(ETH);
-    expect(result.current.chartComponents).toEqual([]);
+    expect(result.current.chartComponents).toMatchObject([{ props: strip }]);
     mockShowLiquidationMap = false;
     rerender(BTC);
     expect(result.current.chartComponents).toEqual([]);
@@ -537,17 +542,19 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     );
   });
 
-  it('starts the what-if label past a rail on the left', () => {
+  it('keeps the what-if label off a rail on the plot', () => {
     mockLive = READY;
-    const getInset = (settings: typeof mockSettings) => {
+    const getEndInset = (settings: typeof mockSettings) => {
       mockSettings = { ...settings, whatIf: true };
       const { result } = renderMap(BTC);
       reportPrice(result, 60_000);
-      return findWhatIfLine(result.current.chartComponents)?.props.label?.inset;
+      const label = findWhatIfLine(result.current.chartComponents)?.props.label;
+      return label?.withoutPriceAxis?.endInset;
     };
-    expect(getInset({ layout: 'rail', side: 'left' })).toBe(64);
-    expect(getInset({ layout: 'rail', side: 'right' })).toBeUndefined();
-    expect(getInset({ layout: 'dock', side: 'left' })).toBeUndefined();
+    expect(getEndInset({ layout: 'rail', side: 'left' })).toBe(0);
+    // Beside the price axis, and on the plot where the axis is hidden.
+    expect(getEndInset({ layout: 'rail', side: 'right' })).toBe(64);
+    expect(getEndInset({ layout: 'dock', side: 'left' })).toBe(0);
   });
 
   const whatIfTitle = (result: IRenderedMap) =>
@@ -572,6 +579,17 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(whatIfTitle(result)).toBe(
       '60,110 (0.0%) → $3K shorts liquidated · 3 positions',
     );
+    // OK-70082: what the label shrinks to in a chart too narrow for it.
+    expect(
+      findWhatIfLine(result.current.chartComponents)?.props.label,
+    ).toMatchObject({
+      withoutPriceAxis: { prefix: '60,110 → ' },
+      shorterTitles: [
+        '$3K shorts liquidated · 3 positions',
+        '$3K shorts liquidated',
+        '$3K',
+      ],
+    });
 
     // The price goes over the line, and back onto it.
     reportPrice(result, 60_115);

@@ -9,6 +9,7 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { useMarketAssetTokenDetailAction } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2/marketAssetDetail';
 import { useTokenDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useTokenDetail';
+import { recordRecentMarketTokenQuote } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/marketRecentTokenQuotes';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import { swrKeys } from '@onekeyhq/shared/src/utils/swrCacheUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -36,20 +37,38 @@ function toFiniteNumber(value?: string | number) {
 }
 
 // Keep live quote mirroring in a leaf so price ticks do not render the page.
-export function useSyncMarketCurrentTokenLiveData() {
+export function useSyncMarketCurrentTokenLiveData(enabled = true) {
   const { tokenDetail, networkId } = useTokenDetail();
 
   useEffect(() => {
+    if (!enabled) return;
     if (!tokenDetail || tokenDetail.address === undefined || !networkId) {
       setCurrentTokenLiveData(undefined);
       return;
+    }
+    const price = toFiniteNumber(tokenDetail.price);
+    const quoteUpdatedAt = Math.max(
+      toFiniteNumber(tokenDetail.chartPriceUpdatedAt) ?? 0,
+      toFiniteNumber(tokenDetail.widgetDetailQuote?.fetchedAt) ?? 0,
+      toFiniteNumber(tokenDetail.detailPriceInitializedAt) ?? 0,
+      toFiniteNumber(tokenDetail.lastUpdated) ?? 0,
+    );
+    if (price !== undefined && quoteUpdatedAt >= 1_000_000_000_000) {
+      recordRecentMarketTokenQuote(
+        {
+          networkId,
+          address: tokenDetail.address,
+          price,
+        },
+        quoteUpdatedAt,
+      );
     }
     const buy = toFiniteNumber(tokenDetail.buy24hCount);
     const sell = toFiniteNumber(tokenDetail.sell24hCount);
     setCurrentTokenLiveData({
       networkId,
       address: tokenDetail.address,
-      price: toFiniteNumber(tokenDetail.price),
+      price,
       change24h: toFiniteNumber(tokenDetail.priceChange24hPercent),
       marketCap: toFiniteNumber(tokenDetail.marketCap),
       liquidity: toFiniteNumber(tokenDetail.liquidity),
@@ -62,7 +81,7 @@ export function useSyncMarketCurrentTokenLiveData() {
           ? { buy: buy ?? 0, sell: sell ?? 0 }
           : undefined,
     });
-  }, [tokenDetail, networkId]);
+  }, [enabled, tokenDetail, networkId]);
 
   useEffect(
     () => () => {

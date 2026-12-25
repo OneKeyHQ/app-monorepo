@@ -427,9 +427,8 @@ export function useEarnNetworkAssets({
     return { bySymbol, byAsset };
   }, [networkId, wallet.networkGroups, desktop, rows]);
 
-  // Every network: the ones the wallet has an account on, as the home's
-  // rows count a token's best rate (an EVM-only wallet gets no Solana offer
-  // it can't deposit in), so the window's pick is the row's
+  // The desktop public catalog follows the home list, even on networks
+  // the wallet cannot use. Keep wallet scope for account recommendations.
   const { accountNetworkIds, isLoaded: isWalletLoaded } = wallet;
   return useMemo(() => {
     const accountScope =
@@ -438,7 +437,7 @@ export function useEarnNetworkAssets({
         : undefined;
     const isInScope = (id: string) =>
       (!networkId || id === networkId) &&
-      (!accountScope || accountScope.has(id));
+      (isEarnDesktopDesignPlatform() || !accountScope || accountScope.has(id));
     // A withdraw-only protocol (Lido, Babylon) takes no deposits, as the
     // Earn table's and the tiles' window offers leave it out
     const inScope = protocols.filter(

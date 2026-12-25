@@ -824,6 +824,17 @@ it('replaces a legacy route amount when the decoded detail arrives', () => {
   expect(assets.queryByText('-2')).toBeNull();
 });
 
+it('converts a local USD fee without a transfer currency to EUR', () => {
+  mockHistory = history('xmr--0', '2');
+  mockHistory.feeFiatCurrency = 'usd';
+  mockHistory.decodedTx.totalFeeInNative = '0.01';
+  mockHistory.decodedTx.totalFeeFiatValue = '5';
+  mockCurrency = 'eur';
+  const result = render(<HistoryDetails />);
+  expect(result.getByText('4')).toBeTruthy();
+  expect(result.queryByText('5')).toBeNull();
+});
+
 it('reopens a USD receipt in EUR with a separate cache entry and converted transfer and fee', () => {
   mockHistory = history('evm--1', '2');
   mockHistory.fiatCurrency = 'usd';

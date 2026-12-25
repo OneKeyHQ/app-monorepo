@@ -173,6 +173,11 @@ describe('usePerpLiquidationMapLiveData', () => {
 
     expect(result.current.status).toBe('noMarket');
     expect(result.current.map).toBeUndefined();
+    const error = new PerpLiquidationMapClientError('network', 'backend');
+    mockFetchData.mockRejectedValueOnce(error);
+    await advance(7 * 60_000 + 5000);
+    expect(mockFetchData).toHaveBeenCalledTimes(2);
+    expect(result.current.status).toBe('noMarket');
   });
 
   it('reads again once the next snapshot is due, with jitter when random > 0', async () => {

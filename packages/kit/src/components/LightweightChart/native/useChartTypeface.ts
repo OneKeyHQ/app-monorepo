@@ -6,45 +6,64 @@ import { Image } from 'react-native';
 
 import type { SkTypeface } from '@shopify/react-native-skia';
 
-const FONT_SOURCE =
-  require('@onekeyhq/components/src/hocs/Provider/fonts/brand/BrandSans-Regular.ttf') as number;
-const FONT_URI = Image.resolveAssetSource(FONT_SOURCE)?.uri;
+type IChartFont = {
+  source: number;
+  face?: SkTypeface | null;
+  request?: Promise<SkTypeface | null>;
+};
 
-// Keep the native face in the UI runtime so remounts do not swap fonts again.
-let chartTypeface: SkTypeface | null = null;
-let chartTypefaceRequest: Promise<SkTypeface | null> | undefined;
+// Keep one copy of each requested face in the UI runtime across chart remounts.
+const brand: IChartFont = {
+  source:
+    require('@onekeyhq/components/src/hocs/Provider/fonts/brand/BrandSans-Regular.ttf') as number,
+};
+const mono: IChartFont = {
+  source:
+    require('@onekeyhq/components/src/hocs/Provider/fonts/GeistMono-Regular.ttf') as number,
+};
 
-function loadChartTypeface() {
-  if (!chartTypefaceRequest && FONT_URI) {
-    const uri = FONT_URI;
-    // Treat synchronous decoder failures like rejected loads and keep the system font.
-    chartTypefaceRequest = (async () => Skia.Data.fromURI(uri))()
-      .then((data) => {
-        chartTypeface = Skia.Typeface.MakeFreeTypeFaceFromData(data);
-        if (!chartTypeface) chartTypefaceRequest = undefined;
-        return chartTypeface;
-      })
-      .catch(() => {
-        chartTypefaceRequest = undefined;
-        return null;
-      });
+async function loadChartTypeface(source: number) {
+  try {
+    const uri = Image.resolveAssetSource(source)?.uri;
+    if (!uri) return null;
+    const data = await Skia.Data.fromURI(uri);
+    return Skia.Typeface.MakeFreeTypeFaceFromData(data);
+  } catch {
+    // Keep the system font and allow another attempt on remount.
+    return null;
   }
-  return chartTypefaceRequest;
 }
 
-export function useChartTypeface() {
-  const [typeface, setTypeface] = useState(chartTypeface);
+export function useChartTypeface(monospace = false) {
+  const font = monospace ? mono : brand;
+  const [loaded, setLoaded] = useState<{
+    font: IChartFont;
+    face: SkTypeface | null;
+  }>(() => ({ font, face: font.face ?? null }));
   useEffect(() => {
-    let mounted = true;
-    if (chartTypeface) setTypeface(chartTypeface);
-    else {
-      void loadChartTypeface()?.then((face) => {
-        if (mounted) setTypeface(face);
-      });
+    if (font.face) {
+      setLoaded((prev) =>
+        prev.font === font && prev.face === font.face
+          ? prev
+          : { font, face: font.face ?? null },
+      );
+      return;
     }
+    setLoaded((prev) =>
+      prev.font === font && prev.face === null ? prev : { font, face: null },
+    );
+    let mounted = true;
+    font.request ??= loadChartTypeface(font.source).then((face) => {
+      font.face = face;
+      font.request = undefined;
+      return face;
+    });
+    void font.request.then((face) => {
+      if (mounted) setLoaded({ font, face });
+    });
     return () => {
       mounted = false;
     };
-  }, []);
-  return typeface;
+  }, [font]);
+  return loaded.font === font ? loaded.face : (font.face ?? null);
 }

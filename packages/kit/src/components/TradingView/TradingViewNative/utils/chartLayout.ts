@@ -715,22 +715,18 @@ export function getTradingViewNativeChartWidth(
 export function getTradingViewNativePriceExtremumHorizontalLayout({
   anchorX,
   canvasWidth,
-  clearFromX = 0,
   textWidth,
 }: {
   anchorX: number;
   canvasWidth: number;
-  /** Where the plot is in sight from, e.g. beside a rail over its start. */
-  clearFromX?: number;
   textWidth: number;
 }): ITradingViewNativePriceExtremumHorizontalLayout {
   'worklet';
 
   const shouldPlaceLabelOnLeft = anchorX > canvasWidth / 2;
-  // The label of a candle that is covered starts where the plot is in sight,
-  // a whole line after it, so it reads in full and leads to its candle.
+  // A candle can stand half before the start of the chart, its label does not.
   const lineEndX =
-    (shouldPlaceLabelOnLeft ? anchorX : Math.max(anchorX, clearFromX)) +
+    (shouldPlaceLabelOnLeft ? anchorX : Math.max(anchorX, 0)) +
     (shouldPlaceLabelOnLeft
       ? -TRADING_VIEW_NATIVE_PRICE_EXTREMA_LINE_LENGTH
       : TRADING_VIEW_NATIVE_PRICE_EXTREMA_LINE_LENGTH);

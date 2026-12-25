@@ -4,6 +4,7 @@ import type { ComponentProps } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IEarnPortfolioInvestment } from '@onekeyhq/shared/types/staking';
 
 import { useEarnHomeSelectionRequest } from '../../hooks/useEarnHomeSelectionRequest';
@@ -24,11 +25,17 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     display,
     onPress,
+    onHoverIn,
+    onFocus,
+    onPressIn,
     'aria-selected': selected,
   }: ComponentProps<'div'> & {
     testID?: string;
     display?: string;
     onPress?: () => void;
+    onHoverIn?: () => void;
+    onFocus?: () => void;
+    onPressIn?: () => void;
   }) =>
     role === 'tab' ? (
       <button
@@ -37,6 +44,9 @@ jest.mock('@onekeyhq/components', () => {
         data-testid={testID}
         aria-selected={selected}
         onClick={onPress}
+        onMouseEnter={onHoverIn}
+        onFocus={onFocus}
+        onMouseDown={onPressIn}
       >
         {children}
       </button>
@@ -93,11 +103,13 @@ jest.mock('./EarnAccountMarketsError', () => ({
   EarnAccountMarketsError: ({
     testID,
     onRetry,
+    title,
   }: {
     testID: string;
     onRetry: () => void;
+    title?: string;
   }) => (
-    <button type="button" data-testid={testID} onClick={onRetry}>
+    <button type="button" data-testid={testID} onClick={onRetry} title={title}>
       Retry
     </button>
   ),
@@ -145,11 +157,11 @@ jest.mock('./EarnDesktopYourLoans', () => ({
 jest.mock('./EarnPhoneHome', () => ({}));
 jest.mock('./EarnPhoneLoansPreview', () => ({}));
 
-function loan(fiatValue: string, accountDataUnavailable = false) {
+function loan(fiatValue: string, accountDataUnavailable = false, amount = '1') {
   return {
     market: { provider: 'aave', networkId: 'evm--56' },
     reserves: {
-      borrowed: { assets: [{ borrowedAmount: { amount: '1', fiatValue } }] },
+      borrowed: { assets: [{ borrowedAmount: { amount, fiatValue } }] },
     },
     accountDataUnavailable,
   };
@@ -328,7 +340,8 @@ describe('the line over the tabs for a read that failed', () => {
   });
 });
 
-it('keeps loaded positions but withholds incomplete totals until retry succeeds', () => {
+it('shows the available subtotal less debt after a timeout and restores the total on retry', () => {
+  mockMarkets.mockReturnValue(markets([loan('3')]));
   const good = position('native', '37');
   const stale = position('unitas', '70');
   const partial: typeof portfolioData = {
@@ -342,15 +355,18 @@ it('keeps loaded positions but withholds incomplete totals until retry succeeds'
   const view = render(<Home data={partial} value="37" income="0.12" />);
   const hero = screen.getByTestId('hero');
   expect(hero.dataset).toMatchObject({
-    value: '37',
-    priced: 'false',
+    value: '34',
+    priced: 'true',
+    loading: 'false',
     error: 'true',
     positions: 'true',
     empty: 'false',
     protocols: 'native',
   });
   expect(hero.dataset.income).toBeUndefined();
-  expect(screen.getByTestId('earn-home-data-retry')).toBeTruthy();
+  expect(screen.getByTestId('earn-home-data-retry').title).toBe(
+    ETranslations.subsidy_records_partial__msg,
+  );
   expect(publishHomeNetWorth).not.toHaveBeenCalled();
   fireEvent.click(screen.getByTestId('earn-home-data-retry'));
   expect(partial.retryFailedPositions).toHaveBeenCalledTimes(1);
@@ -366,13 +382,15 @@ it('keeps loaded positions but withholds incomplete totals until retry succeeds'
     />,
   );
   expect(hero.dataset).toMatchObject({
-    value: '107',
+    value: '104',
+    priced: 'true',
+    error: 'false',
     income: '0.24',
     protocols: 'unitas,native',
   });
   expect(screen.queryByTestId('earn-home-data-retry')).toBeNull();
   expect(publishHomeNetWorth).toHaveBeenCalledWith(
-    expect.objectContaining({ value: '107', earnings24h: '0.24' }),
+    expect.objectContaining({ value: '104', earnings24h: '0.24' }),
   );
 });
 
@@ -404,9 +422,58 @@ it('waits for the first read, then avoids an empty home when only a failed cache
     error: 'true',
     value: '0',
     unpriced: 'true',
+    priced: 'false',
   });
   expect(hero.dataset.income).toBeUndefined();
   expect(screen.getByTestId('earn-home-data-retry')).toBeTruthy();
+  expect(publishHomeNetWorth).not.toHaveBeenCalled();
+});
+
+it('keeps the normal net worth calculation and withholds a subtotal if debt is uncertain', () => {
+  const data: typeof portfolioData = {
+    ...portfolioData,
+    isSettled: true,
+    principalRead: 'complete',
+    investments: [position('native', '37')],
+  };
+  // The Loans list filters out markets whose reported token amount is zero.
+  const rounded = { ...markets([loan('3', false, '0')]), loans: [] };
+  mockMarkets.mockReturnValue(rounded);
+  const view = render(<Home data={data} value="37" />);
+  const hero = screen.getByTestId('hero');
+  expect(hero.dataset).toMatchObject({ value: '37', priced: 'true' });
+  expect(publishHomeNetWorth).toHaveBeenCalledWith(
+    expect.objectContaining({ value: '37' }),
+  );
+  jest.mocked(publishHomeNetWorth).mockClear();
+
+  for (const state of [
+    { ...markets(), hasPositionSnapshot: false, isLoaded: false },
+    markets([loan('0')]),
+    markets([loan('Infinity')]),
+    markets([loan('-3')]),
+    markets([loan('', false, '')]),
+    rounded,
+  ]) {
+    mockMarkets.mockReturnValue(state);
+    view.rerender(
+      <Home data={{ ...data, principalRead: 'failed' }} value="37" />,
+    );
+    expect(hero.dataset.priced).toBe('false');
+    if (state.hasPositionSnapshot) {
+      expect(screen.getByTestId('earn-home-data-retry').title).toBe('');
+    }
+  }
+  // Once a market is in Loans, its other assets are also deducted.
+  const mixed = loan('3');
+  mixed.reserves.borrowed.assets.push({
+    borrowedAmount: { amount: '0', fiatValue: '2' },
+  });
+  mockMarkets.mockReturnValue(markets([mixed]));
+  view.rerender(
+    <Home data={{ ...data, principalRead: 'failed' }} value="37" />,
+  );
+  expect(hero.dataset).toMatchObject({ value: '32', priced: 'true' });
   expect(publishHomeNetWorth).not.toHaveBeenCalled();
 });
 
@@ -453,11 +520,23 @@ it('shows available wide positions without publishing partial totals or inventin
     hasRetainedPrincipal: true,
     hasIncompletePrincipal: true,
   };
-  const view = render(<Home data={partial} value="37" income="0.12" />);
+  const view = render(
+    <Home
+      data={{ ...partial, isSettled: false, principalRead: 'pending' }}
+      value="37"
+    />,
+  );
   const hero = screen.getByTestId('hero');
   expect(hero.dataset).toMatchObject({
     value: '37',
-    priced: 'false',
+    priced: 'true',
+    loading: 'false',
+  });
+  expect(screen.queryByTestId('earn-home-data-retry')).toBeNull();
+  view.rerender(<Home data={partial} value="37" income="0.12" />);
+  expect(hero.dataset).toMatchObject({
+    value: '37',
+    priced: 'true',
     error: 'true',
     protocols: 'native',
     empty: 'false',
@@ -575,5 +654,15 @@ it('selects Earn for each new home request and preserves manual selection on rep
   expect(loans.getAttribute('aria-selected')).toBe('true');
   expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
     'flex',
+  );
+});
+
+it('keeps Loans unmounted during cold start and preloads it hidden when pointed at', () => {
+  render(<Home openAt={10} />);
+  expect(screen.queryByText('Loans panel')).toBeNull();
+
+  fireEvent.mouseEnter(screen.getByTestId('earn-desktop-tab-loans'));
+  expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
+    'none',
   );
 });

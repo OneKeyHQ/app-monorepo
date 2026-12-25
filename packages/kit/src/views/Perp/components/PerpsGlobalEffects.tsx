@@ -30,7 +30,10 @@ import {
   useTradingModeAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/perps';
 import { useSpotActiveAssetAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/spot';
-import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
+import {
+  PERPS_EMPTY_ADDRESS,
+  PERPS_NETWORK_ID,
+} from '@onekeyhq/shared/src/consts/perp';
 import { COINTYPE_ETH } from '@onekeyhq/shared/src/engine/engineConsts';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import {
@@ -101,8 +104,13 @@ import {
   useSubscriptionActiveAtom,
 } from '../../../states/jotai/contexts/hyperliquid/atoms';
 import { markPerpsL2BookReceived } from '../../../states/jotai/contexts/hyperliquid/utils/l2BookUtils';
+import { useIsPerpsAccountSelectionResolved } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { upsertPerpsActiveAssetCtxColdCacheEntry } from '../hooks/usePerpsActiveAssetCtxDisplay';
 import { usePrewarmPerpsTokenSelectorImages } from '../hooks/usePrewarmPerpsTokenSelectorImages';
+import {
+  getIsPerpPairOverOtherTab,
+  useIsPerpPairOverOtherTab,
+} from '../PerpTabLayout/perpTabLayoutState';
 import {
   isTradeInstrumentBackedBySubscriptionState,
   planTradeSubscriptions,
@@ -135,7 +143,16 @@ function nextRouteSubscriptionStateVersion() {
 }
 
 function resolvePerpRouteFocused(isFocus: boolean) {
-  return shouldTreatPerpAsFocusedOnMount || isFocus;
+  return (
+    shouldTreatPerpAsFocusedOnMount || isFocus || getIsPerpPairOverOtherTab()
+  );
+}
+
+function usePerpRouteFocused() {
+  const [isLocked] = useAppIsLockedAtom();
+  const isPairOverOtherTab = useIsPerpPairOverOtherTab();
+  const isRouteFocused = useRouteIsFocused();
+  return isRouteFocused || (isPairOverOtherTab && !isLocked);
 }
 
 function hasTradingUniverseCache(data: { universesByDex?: unknown[][] }) {
@@ -720,7 +737,7 @@ function useHyperliquidAccountSelect() {
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
   const actions = useHyperliquidActions();
   const [accountIsAutoCreating] = useAccountIsAutoCreatingAtom();
-  const isFocused = useRouteIsFocused();
+  const isFocused = usePerpRouteFocused();
   const [indexedAccountAddressCreationState] =
     useIndexedAccountAddressCreationStateAtom();
   const perpsAccountAddressRef = useRef(activePerpsAccount?.accountAddress);
@@ -1416,7 +1433,8 @@ function useHyperliquidLocaleChangeRecovery() {
     ETabRoutes.Perp,
     (isFocus: boolean, isHiddenByModal: boolean) => {
       isFocusedRef.current =
-        resolvePerpRouteFocused(isFocus) && !isHiddenByModal;
+        getIsPerpPairOverOtherTab() ||
+        (resolvePerpRouteFocused(isFocus) && !isHiddenByModal);
       if (isFocusedRef.current && pendingRecoveryRef.current) {
         pendingRecoveryRef.current = false;
         void recoverSubscriptions();
@@ -1598,8 +1616,8 @@ function AutoPauseSubscriptions() {
 function useHyperliquidNetworkReachabilityRecovery() {
   const { isInternetReachable } = useNetworkRestore();
   const actions = useHyperliquidActions();
-  const isRouteFocused = useRouteIsFocused();
-  const isFocused = resolvePerpRouteFocused(isRouteFocused);
+  const isRouteFocused = usePerpRouteFocused();
+  const isFocused = shouldTreatPerpAsFocusedOnMount || isRouteFocused;
   const isFocusedRef = useRef(isFocused);
   const wasOfflineRef = useRef(isInternetReachable === false);
   const recoveryPromiseRef = useRef<Promise<void> | null>(null);
@@ -1712,7 +1730,23 @@ function useHyperliquidInstrumentSwitchRequest() {
   }, [actions]);
 }
 
+function usePreloadUsdcWithdrawal() {
+  const isFocused = usePerpRouteFocused();
+  const [account] = usePerpsActiveAccountAtom();
+  const resolved = useIsPerpsAccountSelectionResolved();
+  const accountAddress =
+    resolved && account.accountId ? account.accountAddress : undefined;
+  useEffect(() => {
+    if (isFocused && accountAddress && accountAddress !== PERPS_EMPTY_ADDRESS) {
+      void backgroundApiProxy.serviceHyperliquidExchange
+        .preloadUsdcWithdrawal({ accountAddress })
+        .catch(noop);
+    }
+  }, [accountAddress, isFocused]);
+}
+
 function PerpsGlobalEffectsView() {
+  usePreloadUsdcWithdrawal();
   usePrewarmPerpsTokenSelectorImages();
   useHydrateFavoritesBarMarketCache();
   useHyperliquidEventBusListener();

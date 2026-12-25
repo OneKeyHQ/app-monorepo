@@ -13,15 +13,34 @@ import {
   ESwapStepType,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { EarnDepositDoneReceipt } from '../../Earn/pages/EarnRouter/EarnDepositDone';
+
+import type { IEarnOutcome } from './UniversalStake/EarnFormSummary';
+
 type IOrderScope = { accountId: string; networkId: string; orderId: string };
+
+export type IServerExecutedOrderDepositOptions = {
+  amount: string;
+  symbol: string;
+  target?: string;
+  targetLogoURI?: string;
+  outcome?: IEarnOutcome;
+  portfolioLabel: string;
+  onPortfolio: () => void;
+  onShown?: () => void;
+};
 
 function ServerExecutedOrderResult({
   scope,
+  depositOptions,
   onOrder,
+  onPortfolio,
   onDone,
 }: {
   scope: IOrderScope;
+  depositOptions?: IServerExecutedOrderDepositOptions;
   onOrder: (order: IEarnServerOrderDetail) => void;
+  onPortfolio?: () => void;
   onDone: () => void;
 }) {
   const intl = useIntl();
@@ -100,8 +119,20 @@ function ServerExecutedOrderResult({
       }
       showPendingHistoryHint={Boolean(order?.txId)}
       allowRetry={false}
+      actionsLayout={depositOptions ? 'column' : undefined}
+      confirmButtonTestID={depositOptions ? 'earn-deposit-done' : undefined}
+      secondaryAction={
+        depositOptions && onPortfolio
+          ? {
+              label: depositOptions.portfolioLabel,
+              onPress: onPortfolio,
+              testID: 'earn-deposit-done-portfolio',
+            }
+          : undefined
+      }
       onConfirm={onDone}
     >
+      {depositOptions ? <EarnDepositDoneReceipt info={depositOptions} /> : null}
       <Button
         testID="earn-server-order-id"
         size="small"
@@ -117,7 +148,9 @@ function ServerExecutedOrderResult({
 
 export function showServerExecutedOrderDialog(
   scope: IOrderScope,
+  depositOptions?: IServerExecutedOrderDepositOptions,
 ): Promise<IEarnServerOrderDetail | undefined> {
+  depositOptions?.onShown?.();
   return new Promise((resolve) => {
     let latestOrder: IEarnServerOrderDetail | undefined;
     const dialog = Dialog.show({
@@ -127,9 +160,18 @@ export function showServerExecutedOrderDialog(
       renderContent: (
         <ServerExecutedOrderResult
           scope={scope}
+          depositOptions={depositOptions}
           onOrder={(order) => {
             latestOrder = order;
           }}
+          onPortfolio={
+            depositOptions
+              ? () => {
+                  void dialog.close();
+                  depositOptions.onPortfolio();
+                }
+              : undefined
+          }
           onDone={() => {
             void dialog.close();
           }}

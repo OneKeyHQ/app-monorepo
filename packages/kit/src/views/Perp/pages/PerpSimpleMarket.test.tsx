@@ -15,6 +15,11 @@ import { atom, createStore } from 'jotai';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import {
+  EModalRoutes,
+  ERootRoutes,
+  ETabRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
@@ -60,7 +65,24 @@ const positionItem: IPerpsAssetPosition = {
 };
 let positions: IPerpsAssetPosition[] = [];
 let hideValue = true;
-let hasMarketOrders = false;
+const marketOrder = {
+  coin: 'BTC',
+  oid: 1,
+  side: 'A',
+  orderType: 'Limit',
+  isTrigger: false,
+  isPositionTpsl: false,
+  reduceOnly: false,
+  limitPx: '47994',
+  triggerPx: '47994',
+  triggerCondition: 'Price above 47994',
+  origSz: '0.005',
+  sz: '0.003',
+  timestamp: 1_700_000_000_000,
+};
+let marketOrders: (typeof marketOrder)[] = [];
+const cancelMarketOrder = jest.fn();
+const editPositionTpsl = jest.fn();
 let focused = true;
 const liveQuote = { midPrice: '120', isValid: true };
 let assetLoading = false;
@@ -102,9 +124,12 @@ const dispatchClose = jest.fn();
 let closeContent: ReactNode;
 let dismissClose: (() => void) | undefined;
 let modalPage = true;
+let tabInFront = ETabRoutes.Perp;
+const switchTabAsync = jest.fn();
 const navigation = {
   setOptions: jest.fn(),
   push: jest.fn(),
+  pushModal: jest.fn(),
   popStack: jest.fn(),
   popToTop: jest.fn(),
 };
@@ -120,19 +145,27 @@ const pressHandlers = new WeakMap<HTMLElement, () => void>();
 const Box = ({
   children,
   color,
+  bg,
   testID,
   onPress,
   disabled,
+  hoverStyle,
+  pressStyle,
   justifyContent,
   display,
+  accessibilityLabel,
   accessibilityElementsHidden,
 }: PropsWithChildren<{
   color?: string;
+  bg?: string;
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
+  hoverStyle?: { opacity?: number };
+  pressStyle?: { opacity?: number };
   justifyContent?: string;
   display?: string;
+  accessibilityLabel?: string;
   accessibilityElementsHidden?: boolean;
 }>) =>
   onPress ? (
@@ -141,6 +174,8 @@ const Box = ({
       disabled={disabled}
       data-testid={testID}
       data-justify={justifyContent}
+      data-hover-opacity={hoverStyle?.opacity}
+      data-press-opacity={pressStyle?.opacity}
       onClick={onPress}
       ref={(element) => {
         if (element && !disabled) pressHandlers.set(element, onPress);
@@ -151,7 +186,9 @@ const Box = ({
   ) : (
     <div
       data-testid={testID}
+      aria-label={accessibilityLabel}
       data-color={color}
+      data-bg={bg}
       hidden={display === 'none' || accessibilityElementsHidden}
     >
       {children}
@@ -181,6 +218,7 @@ const mocks = {
       formatNumber: String,
     }),
   },
+  '@react-navigation/core': { useIsFocused: () => focused },
   '@react-navigation/elements': { useHeaderHeight: () => 0 },
   '@react-navigation/native': {
     useRoute: () => route,
@@ -198,8 +236,26 @@ const mocks = {
     },
   },
   '@onekeyhq/components': {
+    HeaderIconButton: Box,
     useTabSceneWindow: () => ({ width: 390, height: 844 }),
     useIsModalPage: () => modalPage,
+    switchTabAsync,
+    rootNavigationRef: {
+      current: {
+        getRootState: () => ({
+          routes: [
+            {
+              name: ERootRoutes.Main,
+              state: { routes: [{ name: tabInFront }] },
+            },
+            {
+              name: ERootRoutes.Modal,
+              state: { routes: [{ state: { routes: [route] } }] },
+            },
+          ],
+        }),
+      },
+    },
     useSafeAreaInsets: () => ({ bottom: 20 }),
     useScrollContentTabBarOffset: () => 70,
     NavCloseButton: ({ onPress }: { onPress: () => void }) => (
@@ -249,13 +305,16 @@ const mocks = {
       Header: ({
         headerTitle,
         headerLeft,
+        headerRight,
       }: {
         headerTitle?: () => ReactNode;
         headerLeft?: () => ReactNode;
+        headerRight?: () => ReactNode;
       }) => (
         <>
           {headerLeft?.()}
           {headerTitle?.()}
+          <header>{headerRight?.()}</header>
         </>
       ),
       Body: Box,
@@ -290,6 +349,7 @@ const mocks = {
     Icon: ({ name }: { name: string }) => <span data-testid={`icon-${name}`} />,
     ScrollView: Box,
     SizableText: Box,
+    NumberSizeableText: Box,
     Skeleton: Empty,
     XStack: Box,
     YStack: Box,
@@ -328,6 +388,7 @@ const mocks = {
     useHyperliquidActions: () => ({
       current: {
         ordersClose: dispatchClose,
+        showSetPositionTpslUI: editPositionTpsl,
         getOrderSigner,
         cancelOrder,
         resetTradingForm: jest.fn(),
@@ -439,11 +500,24 @@ const mocks = {
   },
   '../hooks/useShowPositionShare': { useShowPositionShare: () => ({}) },
   '../hooks/usePerpsAccountScopedOpenOrdersByCoin': {
-    usePerpsAccountScopedOpenOrdersByCoin: () => [],
+    usePerpsAccountScopedOpenOrdersByCoin: () => marketOrders,
   },
   '../hooks/useCoinOrderBookTop': { useCoinOrderBookTop: () => ({}) },
   '../components/PerpKeyboardAwareDialogContent': {
-    PerpKeyboardAwareDialogContent: Mirror,
+    PerpKeyboardAwareDialogContent: ({
+      children,
+      keypadAction,
+    }: {
+      children: ReactNode | ((pinned: boolean) => ReactNode);
+      keypadAction?: ReactNode;
+    }) => (
+      <div
+        data-testid="dialog-body"
+        data-has-keypad-action={Boolean(keypadAction)}
+      >
+        {typeof children === 'function' ? children(false) : children}
+      </div>
+    ),
   },
   '../components/PerpsSlider': { PerpsSlider: Empty },
   '../components/TradingGuardWrapper': { TradingGuardWrapper: Mirror },
@@ -477,24 +551,17 @@ const mocks = {
       </span>
     ),
   },
-  '../hooks/usePerpsAccountScopedActiveTwapOrders': {
-    usePerpsAccountScopedActiveTwapOrders: () => ({
-      twapOrders: hasMarketOrders ? [{ state: { coin: 'BTC' } }] : [],
-    }),
-  },
-  '../components/Simple/SimpleTwapEntry': {
-    SimpleTwapEntry: () => <Box testID="active-twap-row" />,
-  },
   '../components/OrderInfoPanel/hooks/useOpenOrderActions': {
-    useOpenOrderActions: () => ({}),
+    useOpenOrderActions: () => ({
+      canMutateScopedOrders: true,
+      chasingOrderIds: new Set(),
+      handleCancelOrder: cancelMarketOrder,
+    }),
   },
   '../components/PerpOrderBook': {
     PerpOrderBook: ({ summaryMode }: { summaryMode?: string }) => (
       <div data-testid="book-summary">{summaryMode}</div>
     ),
-  },
-  '../components/Simple/SimpleTradeHistory': {
-    SimpleTradeHistory: Empty,
   },
   '../components/TokenSelector/PerpTokenSelectorRow': {
     FavoriteButton: Empty,
@@ -736,6 +803,27 @@ it('centers the visible token group only on iPad without reserving hidden quote 
   ).toBeUndefined();
 });
 
+it('opens trade history for the displayed market from the header even before the instrument switches', () => {
+  const view = render(<PerpSimpleMarket />);
+  try {
+    for (const coin of ['BTC', 'xyz:TSLA']) {
+      route.params = { coin };
+      view.rerender(<PerpSimpleMarket />);
+      const header = within(view.getByRole('banner'));
+      fireEvent.click(header.getByTestId('perps-simple-history'));
+      expect(navigation.pushModal).toHaveBeenLastCalledWith(
+        EModalRoutes.PerpModal,
+        {
+          screen: EModalPerpRoutes.PerpTradersHistoryList,
+          params: { initialTab: 'Trades', coin, sourceSimpleMarketCoin: coin },
+        },
+      );
+    }
+  } finally {
+    route.params = { coin: 'BTC' };
+  }
+});
+
 it('shows mark price and funding and opens all seven live metrics without moving the chart', () => {
   const close = jest.fn();
   pageDialog.show.mockClear().mockReturnValueOnce({ close });
@@ -886,21 +974,34 @@ it('shows the position in both the card and footer with assets hidden on home', 
   }
 });
 
-it.each([false, true])(
-  'exits Easy market on a Pro switch (modal=%s)',
-  async (modal) => {
+it.each([
+  ['a page of the Perps tab', false, ETabRoutes.Perp, 'popToTop'],
+  ['a modal over the Perps tab', true, ETabRoutes.Perp, 'popStack'],
+  ['a modal over another tab', true, ETabRoutes.Home, 'switchTabAsync'],
+] as const)(
+  'goes on in the Perps tab after a Pro switch in %s',
+  async (_page, modal, tab, exit) => {
     modalPage = modal;
+    tabInFront = tab;
     const view = render(<PerpSimpleMarket />);
     try {
       marketSettings.mobileTradingMode = 'pro';
       await act(async () => {
         view.rerender(<PerpSimpleMarket />);
       });
-      expect(navigation.popStack).toHaveBeenCalledTimes(modal ? 1 : 0);
-      expect(navigation.popToTop).toHaveBeenCalledTimes(modal ? 0 : 1);
+      expect(navigation.popStack.mock.calls).toHaveLength(
+        exit === 'popStack' ? 1 : 0,
+      );
+      expect(navigation.popToTop.mock.calls).toHaveLength(
+        exit === 'popToTop' ? 1 : 0,
+      );
+      expect(switchTabAsync.mock.calls.map(([to]: ETabRoutes[]) => to)).toEqual(
+        exit === 'switchTabAsync' ? [ETabRoutes.Perp] : [],
+      );
     } finally {
       marketSettings.mobileTradingMode = 'simple';
       modalPage = true;
+      tabInFront = ETabRoutes.Perp;
       view.unmount();
       jest.clearAllMocks();
     }
@@ -1084,15 +1185,236 @@ it('holds the displayed quote and both changes until the scrub ends', () => {
   }
 });
 
+it('shows only position TP/SL on the card and only ordinary limits in open orders', () => {
+  const tp = {
+    ...marketOrder,
+    isTrigger: true,
+    isPositionTpsl: true,
+    reduceOnly: true,
+    orderType: 'Trigger',
+    origSz: '0',
+    sz: '0',
+  };
+  const sl = {
+    ...tp,
+    oid: 2,
+    triggerCondition: 'Price below 47105',
+    triggerPx: '47105',
+  };
+  const position = {
+    ...positionItem,
+    position: {
+      ...positionItem.position,
+      leverage: { type: 'isolated' as const, value: 40, rawUsd: '6.40' },
+      szi: '0.00534',
+      entryPx: '47401',
+    },
+  };
+  positions = [position];
+  marketOrders = [
+    tp,
+    sl,
+    { ...marketOrder, oid: 3, isTrigger: true, orderType: 'Stop Market' },
+  ];
+  try {
+    const view = render(<PerpSimpleMarket />);
+    const tab = 'perps-simple-market-orders-tab';
+    expect(view.queryByTestId(tab)).toBeNull();
+    const card = within(view.getByTestId('perps-simple-position-card'));
+    expect(
+      card.getByText(ETranslations.perp_position_entry_price),
+    ).toBeTruthy();
+    expect(card.getByText('+3.17')).toBeTruthy();
+    expect(card.getByText('-1.58')).toBeTruthy();
+    expect(card.queryByText(ETranslations.perp_position_tp_sl)).toBeNull();
+    const margin = card.getByTestId('perps-simple-position-margin');
+    const tpPrice = card.getByText(ETranslations.perp_trade_tp_price);
+    expect(margin.nextElementSibling?.contains(tpPrice)).toBe(true);
+    const editIcon = (kind: 'tp' | 'sl') =>
+      within(card.getByTestId(`perps-simple-edit-${kind}`)).getByTestId(
+        'icon-PencilOutline',
+      );
+    fireEvent.click(editIcon('tp'));
+    expect(editPositionTpsl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        position: position.position,
+        expectedAccountAddress: accountAddress,
+      }),
+    );
+    expect(card.queryByTestId(/perps-simple-cancel-tpsl-/)).toBeNull();
+    fireEvent.click(editIcon('sl'));
+    expect(editPositionTpsl).toHaveBeenCalledTimes(2);
+    expect(cancelMarketOrder).not.toHaveBeenCalled();
+    marketOrders = [tp];
+    positions = [{ ...position }];
+    view.rerender(<PerpSimpleMarket />);
+    const addStop = card.getByTestId('perps-simple-add-sl');
+    expect(addStop.textContent).toContain(ETranslations.perp_trade_sl_price);
+    expect(addStop.textContent).toContain(ETranslations.global_add);
+    expect(within(addStop).queryByTestId('icon-PencilOutline')).toBeNull();
+    expect(editIcon('tp')).toBeTruthy();
+    expect(card.getByText('+3.17')).toBeTruthy();
+    for (const row of [
+      margin,
+      card.getByTestId('perps-simple-edit-tp'),
+      addStop,
+    ]) {
+      expect(row.getAttribute('data-hover-opacity')).toBe('0.8');
+      expect(row.getAttribute('data-press-opacity')).toBe('0.6');
+    }
+    expect(card.queryByTestId(/perps-simple-cancel-tpsl-/)).toBeNull();
+    fireEvent.click(addStop);
+    expect(editPositionTpsl).toHaveBeenCalledTimes(3);
+    const standalone = {
+      ...tp,
+      oid: 4,
+      isPositionTpsl: false,
+      orderType: 'Take Profit Market',
+      sz: '0.002',
+      origSz: '0.002',
+    };
+    marketOrders = [standalone, { ...tp, coin: 'xyz:BTC', oid: 5 }];
+    positions = [{ ...position }];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.queryByTestId(tab)).toBeNull();
+    expect(card.getByTestId('perps-simple-add-tp')).toBeTruthy();
+    expect(card.queryByText('+1.19')).toBeNull();
+
+    const limit = { ...marketOrder, oid: 6, reduceOnly: true };
+    marketOrders = [tp, sl, standalone, { ...tp, oid: 7 }, limit];
+    positions = [{ ...position }];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId(tab).textContent).toBe(
+      `${ETranslations.perp_open_orders_title}1`,
+    );
+    fireEvent.click(view.getByTestId(tab));
+    expect(view.getAllByTestId(/perps-simple-close-order-/)).toHaveLength(1);
+    fireEvent.click(view.getByTestId('perps-simple-close-order-6'));
+    expect(cancelMarketOrder).toHaveBeenCalledWith(limit);
+  } finally {
+    marketOrders = [];
+    positions = [];
+  }
+});
+
+it('shows a fixed-size limit stop only on its matching position', () => {
+  marketOrders = [
+    {
+      ...marketOrder,
+      isPositionTpsl: true,
+      isTrigger: true,
+      reduceOnly: true,
+      orderType: 'Stop Limit',
+      triggerPx: '49000',
+      limitPx: '48000',
+      sz: '0.002',
+    },
+  ];
+  const item = {
+    ...positionItem,
+    position: { ...positionItem.position, entryPx: '50000', szi: '0.003' },
+  };
+  positions = [item];
+  try {
+    const view = render(<PerpSimpleMarket />);
+    expect(view.getByText('-4.00')).toBeTruthy();
+    expect(view.getByText('0.002 BTC')).toBeTruthy();
+    expect(
+      view.getByText(`${ETranslations.perp_trade_limit_pirce} 48000`),
+    ).toBeTruthy();
+    const addProfit = view.getByTestId('perps-simple-add-tp');
+    expect(addProfit.textContent).toContain(ETranslations.perp_trade_tp_price);
+    expect(addProfit.textContent).toContain(ETranslations.global_add);
+    expect(within(addProfit).queryByTestId('icon-PencilOutline')).toBeNull();
+    expect(
+      within(view.getByTestId('perps-simple-edit-sl')).getByTestId(
+        'icon-PencilOutline',
+      ),
+    ).toBeTruthy();
+    positionOwner = 'account-b';
+    positions = [{ ...item }];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.queryByText('-4.00')).toBeNull();
+    expect(view.queryByText('0.002 BTC')).toBeNull();
+    expect(view.queryByTestId('perps-simple-market-orders-tab')).toBeNull();
+    positionOwner = accountAddress;
+    positions = [{ ...item }];
+    marketOrders = [];
+    view.rerender(<PerpSimpleMarket />);
+    const card = within(view.getByTestId('perps-simple-position-card'));
+    expect(card.queryByText(ETranslations.perp_position_tp_sl)).toBeNull();
+    const tp = card.getByTestId('perps-simple-add-tp');
+    const sl = card.getByTestId('perps-simple-add-sl');
+    expect(tp.nextElementSibling).toBe(sl);
+    expect(tp.textContent).toContain(ETranslations.perp_trade_tp_price);
+    expect(sl.textContent).toContain(ETranslations.perp_trade_sl_price);
+    expect(card.getAllByText(`+ ${ETranslations.global_add}`)).toHaveLength(2);
+    editPositionTpsl.mockClear();
+    fireEvent.click(tp);
+    fireEvent.click(sl);
+    expect(editPositionTpsl).toHaveBeenCalledTimes(2);
+    expect(view.queryByTestId('perps-simple-market-orders-tab')).toBeNull();
+  } finally {
+    marketOrders = [];
+    positions = [];
+    positionOwner = accountAddress;
+  }
+});
+
+it.each([
+  ['B', '1', ETranslations.perp_long, ETranslations.perp_order_close_short],
+  ['A', '-1', ETranslations.perp_short, ETranslations.perp_order_close_long],
+] as const)(
+  'shows the %s badge on both market positions and keeps order direction labels',
+  (side, szi, direction, closeLabel) => {
+    positions = [
+      { ...positionItem, position: { ...positionItem.position, szi } },
+    ];
+    marketOrders = [
+      { ...marketOrder, side },
+      { ...marketOrder, side, oid: 2, reduceOnly: true },
+    ];
+    try {
+      const view = render(<PerpSimpleMarket />);
+      for (const id of [
+        'perps-simple-position-card',
+        'perps-simple-position-status',
+      ]) {
+        const position = within(view.getByTestId(id));
+        const badge = position.getByText(
+          side === 'B'
+            ? ETranslations.perp_position_b
+            : ETranslations.perp_position_s,
+        );
+        expect(badge.parentElement?.dataset.bg).toBe(
+          side === 'B' ? '$bgAccent' : '$bgCriticalStrong',
+        );
+        expect(badge.getAttribute('aria-label')).toBe(direction);
+        expect(badge.dataset.color).toBe(
+          side === 'B' ? '$textInverse' : '$textOnColor',
+        );
+        expect(position.queryByText(direction)).toBeNull();
+      }
+      fireEvent.click(view.getByTestId('perps-simple-market-orders-tab'));
+      const orders = view.getAllByTestId('perps-simple-order-BTC');
+      expect(within(orders[0]).getByText(direction)).toBeTruthy();
+      expect(within(orders[1]).getByText(closeLabel)).toBeTruthy();
+    } finally {
+      positions = [];
+      marketOrders = [];
+    }
+  },
+);
+
 it('honors repeated entries for the same coin without resetting manual tabs on quotes', () => {
   try {
-    hasMarketOrders = true;
+    marketOrders = [marketOrder];
     positions = [positionItem];
     const view = render(<PerpSimpleMarket />);
     const chart = view.getByTestId('market-chart');
     const position = () =>
       view.queryByTestId('perps-simple-position-share-BTC');
-    const orders = () => view.queryByTestId('active-twap-row');
+    const orders = () => view.queryByTestId('perps-simple-close-order-1');
     const refresh = () => {
       positions = [{ ...positionItem }];
       view.rerender(<PerpSimpleMarket />);
@@ -1101,6 +1423,7 @@ it('honors repeated entries for the same coin without resetting manual tabs on q
     route.params = { coin: 'BTC', initialPortfolioTab: 'orders' };
     refresh();
     expect(orders()).toBeTruthy();
+    expect(view.getByText('0.003 / 0.005 BTC')).toBeTruthy();
     fireEvent.click(view.getByTestId('perps-simple-market-positions-tab'));
     refresh();
     expect(position()).toBeTruthy();
@@ -1114,29 +1437,29 @@ it('honors repeated entries for the same coin without resetting manual tabs on q
   } finally {
     route.params = { coin: 'BTC' };
     positions = [];
-    hasMarketOrders = false;
+    marketOrders = [];
   }
 });
 
 it('does not mount market orders instead of a position during a resume', () => {
   try {
-    hasMarketOrders = true;
+    marketOrders = [marketOrder];
     positions = [positionItem];
     const view = render(<PerpSimpleMarket />);
     expect(view.getByTestId('perps-simple-market-orders-tab')).toBeTruthy();
     positionOwner = undefined;
     positions = [];
     view.rerender(<PerpSimpleMarket />);
-    expect(view.queryByTestId('active-twap-row')).toBeNull();
+    expect(view.queryByTestId('perps-simple-close-order-1')).toBeNull();
     expect(
       view.getByTestId('perps-simple-market-positions-tab').textContent,
     ).toContain('--');
     expect(view.queryByTestId('perps-simple-position-share-BTC')).toBeNull();
     positionOwner = accountAddress;
     view.rerender(<PerpSimpleMarket />);
-    expect(view.getByTestId('active-twap-row')).toBeTruthy();
+    expect(view.getByTestId('perps-simple-close-order-1')).toBeTruthy();
   } finally {
-    hasMarketOrders = false;
+    marketOrders = [];
     positionOwner = accountAddress;
     positions = [];
   }
@@ -1290,6 +1613,9 @@ it.each(['Easy', 'Pro'] as const)(
       }
       pressClose(view);
       const dialog = render(<>{closeContent}</>);
+      expect(dialog.getByTestId('dialog-body').dataset.hasKeypadAction).toBe(
+        String(mode === 'Pro'),
+      );
       const confirm = () =>
         pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
       getMarketOrderReferencePrice.mockClear();

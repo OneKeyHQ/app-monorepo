@@ -4,6 +4,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 
+import { stripSensitiveHeaders } from '@onekeyfe/react-native-range-downloader/node';
 import { BrowserWindow, app, autoUpdater, dialog, shell } from 'electron';
 import logger from 'electron-log/main';
 import { readCleartextMessage, readKey } from 'openpgp';
@@ -45,11 +46,7 @@ import { withCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
 
 import { getDownloadedFileAvailability } from './appUpdatePackageAvailability';
 import { requestUpdateUrl } from './electronUpdateRequest';
-import {
-  classifyNodeError,
-  downloadNodeFile,
-  stripSensitiveHeaders,
-} from './nodeDownload';
+import { classifyNodeError, downloadNodeFile } from './nodeDownload';
 
 import type { IDesktopApi } from './base/types';
 
@@ -152,6 +149,18 @@ const MAX_ASC_BYTES = 2 * 1024 * 1024;
 const METADATA_STALL_MS = 30_000;
 const SHA256_HEX_RE = /^[a-fA-F0-9]{64}$/;
 const SHA512_BASE64_RE = /^[A-Za-z0-9+/]{86}==$/;
+
+function assertMacInstallLocation() {
+  const appBundle = fs.realpathSync(
+    path.resolve(path.dirname(process.execPath), '..', '..'),
+  );
+  if (path.dirname(appBundle) !== '/Applications') {
+    throw createUpdateError({
+      code: EUpdateErrorCode.installLocation,
+      step: 'install',
+    });
+  }
+}
 
 function requestAllowedUpdateUrl(
   inputUrl: string,
@@ -691,9 +700,10 @@ class DesktopApiAppUpdate {
   }
 
   async getDownloadedFileAvailability(
-    identity?: IVerifyUpdateParams,
+    identity?: IVerifyUpdateParams & { checkInstallLocation?: boolean },
   ): Promise<IAppUpdatePackageAvailability> {
     try {
+      if (isMac && identity?.checkInstallLocation) assertMacInstallLocation();
       return await this.getDownloadedFileAvailabilityInternal(identity);
     } catch (error) {
       throw wrapAppUpdateOperationError(error, 'install');
@@ -1401,18 +1411,8 @@ class DesktopApiAppUpdate {
       this.metadataGeneration += 1;
       this.metadataControllers.forEach((controller) => controller.abort());
       await Promise.allSettled(this.metadataRequests);
-      const appBundle = fs.realpathSync(
-        path.resolve(path.dirname(process.execPath), '..', '..'),
-      );
-      if (path.dirname(appBundle) !== '/Applications') {
-        throw createUpdateError({
-          code: EUpdateErrorCode.installLocation,
-          step: 'install',
-        });
-      }
-      const record = await this.getInstallRecord(params);
-      await this.stageMacUpdate(record);
-      store.setUpdateBuildNumber(params.buildNumber);
+      assertMacInstallLocation();
+      await this.getInstallRecord(params);
     } catch (error) {
       throw wrapAppUpdateOperationError(error, 'install');
     } finally {
@@ -1458,7 +1458,14 @@ class DesktopApiAppUpdate {
     this.quitInstallParams = undefined;
     this.preparingQuitInstall = params;
     try {
-      if (isStoreVersion || (!isWin && !isAppImage)) return;
+      if (isStoreVersion) return;
+      if (isMac) {
+        // Squirrel has no revoke operation. Keep only the committed intent
+        // until actual quit, where the package will be verified again.
+        if (!this.installInProgress) this.quitInstallParams = params;
+        return;
+      }
+      if (!isWin && !isAppImage) return;
       if (isWin) {
         if (getWindowsInstallScope() !== 'currentUser') return;
         try {
@@ -1501,6 +1508,13 @@ class DesktopApiAppUpdate {
     try {
       await this.abortActiveDownloadForInstall();
       const record = await this.getInstallRecord(params);
+      if (isMac) {
+        assertMacInstallLocation();
+        await this.stageMacUpdate(record);
+        store.setUpdateBuildNumber(params.buildNumber);
+        this.installHandoffStarted = true;
+        return true;
+      }
       if (isWin) {
         if (getWindowsInstallScope() !== 'currentUser') return false;
         fs.accessSync(path.dirname(process.execPath), fs.constants.W_OK);
@@ -1516,7 +1530,7 @@ class DesktopApiAppUpdate {
       logger.error('auto-updater', 'Prepared update on quit failed', error);
       return false;
     } finally {
-      this.installInProgress = false;
+      if (!this.installHandoffStarted) this.installInProgress = false;
     }
   }
 
@@ -1551,6 +1565,7 @@ class DesktopApiAppUpdate {
     const record = await this.getInstallRecord(params);
     if (isMac) {
       if (this.macInstallInProgress) return false;
+      assertMacInstallLocation();
       this.macInstallInProgress = true;
       let staged = false;
       let mainWindow: BrowserWindow | undefined;
@@ -1574,6 +1589,7 @@ class DesktopApiAppUpdate {
       try {
         await this.stageMacUpdate(record);
         staged = true;
+        this.quitInstallParams = undefined;
         mainWindow = this.getMainWindow();
         onMainWindowClosed = () => {
           mainWindowClosed = true;
@@ -1680,6 +1696,9 @@ class DesktopApiAppUpdate {
       }
       this.quitInstallParams = undefined;
       return this.installAppImage(record, params.buildNumber);
+    }
+    if (params.installSource === 'startup' || params.installSource === 'quit') {
+      return false;
     }
     await this.manualInstallPackageInternal(params);
     return true;

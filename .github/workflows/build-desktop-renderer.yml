@@ -324,12 +324,48 @@ jobs:
           cd apps/desktop
           node scripts/finalize-renderer-assets.js
 
+      - name: Checkout workflow OTA provenance helper
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: .ota-workflow-scripts
+          sparse-checkout: development/scripts
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: Export build metadata
         id: export-metadata
         run: |
+          set -euo pipefail
+          trap 'rm -rf .ota-workflow-scripts' EXIT
           echo "build_number=$BUILD_NUMBER" >> $GITHUB_OUTPUT
           echo "build_bundle_version=$BUILD_BUNDLE_VERSION" >> $GITHUB_OUTPUT
           echo "build_app_version=$BUILD_APP_VERSION" >> $GITHUB_OUTPUT
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const {
+            computeDesktopRendererPackageSha256,
+          } = require('./.ota-workflow-scripts/development/scripts/archive-ota-base-bundle');
+          const rendererPackageSha256 = computeDesktopRendererPackageSha256(
+            './apps/desktop/app/build',
+          );
+          const prov = {
+            schemaVersion: 1,
+            appVersion: process.env.BUILD_APP_VERSION || '',
+            buildNumber: process.env.BUILD_NUMBER || '',
+            buildBundleVersion: process.env.BUILD_BUNDLE_VERSION || '',
+            sourceCommit: process.env.WORKFLOW_GITHUB_SHA || process.env.GITHUB_SHA || '',
+            allowSkipGpg: process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION === 'true',
+            ref: process.env.GITHUB_REF || '',
+            refName: process.env.GITHUB_REF_NAME || '',
+            refProtected: process.env.GITHUB_REF_PROTECTED === 'true',
+            rendererPackageSha256,
+          };
+          fs.writeFileSync(
+            `${process.env.RUNNER_TEMP}/desktop-renderer-provenance.json`,
+            JSON.stringify(prov, null, 2) + '\n',
+          );
+          NODE
 
       - name: Upload Renderer Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -337,7 +373,14 @@ jobs:
           name: desktop-renderer-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/app/build/
-          retention-days: 1
+          retention-days: 30
+
+      - name: Upload Renderer Provenance Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-renderer-provenance-${{ env.WORKFLOW_GITHUB_SHA }}
+          path: ${{ runner.temp }}/desktop-renderer-provenance.json
+          retention-days: 30
 
       - name: Unmount dependency image
         if: always() && steps.dependencies.outcome != 'skipped'

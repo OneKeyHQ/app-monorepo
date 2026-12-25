@@ -3,6 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ReactNativeBundleUpdate } from '@onekeyfe/react-native-bundle-update';
 import { useThrottledCallback } from 'use-debounce';
 
+import {
+  Machine,
+  Event as PolicyEvent,
+  State as PolicyState,
+  runFromSnapshot,
+} from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
@@ -93,8 +99,62 @@ const toNativeNumber = (value: unknown): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-type IReactNativeBundleUpdateWithPrune = typeof ReactNativeBundleUpdate & {
+type IReactNativeBundleUpdateWithPrune = Omit<
+  typeof ReactNativeBundleUpdate,
+  'downloadBundle' | 'verifyBundle' | 'verifyBundleASC' | 'downloadBundleASC'
+> & {
   pruneStaleAppVersionBundles(): Promise<number>;
+  downloadBundle(params: {
+    downloadUrl: string;
+    latestVersion: string;
+    bundleVersion: string;
+    fileSize: number;
+    sha256: string;
+    diffDownloadUrl?: string;
+    diffFileSize?: number;
+    diffSha256?: string;
+    diffSignature?: string;
+  }): Promise<{
+    downloadUrl: string;
+    latestVersion: string;
+    bundleVersion: string;
+    sha256: string;
+    diffDownloadUrl?: string;
+    diffFileSize?: number;
+    diffSha256?: string;
+    diffSignature?: string;
+  }>;
+  verifyBundle(params: {
+    sha256: string;
+    latestVersion: string;
+    bundleVersion: string;
+    signature?: string;
+    diffSha256?: string;
+    diffSignature?: string;
+  }): Promise<void>;
+  verifyBundleASC(params: {
+    sha256: string;
+    latestVersion: string;
+    bundleVersion: string;
+    signature: string;
+    downloadUrl?: string;
+    fileSize?: number;
+    diffDownloadUrl?: string;
+    diffFileSize?: number;
+    diffSha256?: string;
+    diffSignature?: string;
+  }): Promise<void>;
+  downloadBundleASC(params: {
+    downloadUrl: string;
+    signature: string;
+    latestVersion: string;
+    bundleVersion: string;
+    sha256: string;
+    diffDownloadUrl?: string;
+    diffFileSize?: number;
+    diffSha256?: string;
+    diffSignature?: string;
+  }): Promise<void>;
 };
 
 const ReactNativeBundleUpdateWithPrune =
@@ -368,62 +428,113 @@ export function resetBundleInstallLockForTest() {
 export const BundleUpdate: IBundleUpdate = {
   downloadBundle: async (params) => {
     const result = await runUpdateOperation('download', () =>
-      ReactNativeBundleUpdate.downloadBundle({
+      ReactNativeBundleUpdateWithPrune.downloadBundle({
         downloadUrl: toNativeString(params.downloadUrl),
         latestVersion: toNativeString(params.latestVersion),
         bundleVersion: toNativeString(params.bundleVersion),
         fileSize: toNativeNumber(params.fileSize),
         sha256: toNativeString(params.sha256),
+        ...(params.diffDownloadUrl
+          ? { diffDownloadUrl: toNativeString(params.diffDownloadUrl) }
+          : null),
+        ...(typeof params.diffFileSize === 'number' &&
+        Number.isFinite(params.diffFileSize)
+          ? { diffFileSize: params.diffFileSize }
+          : null),
+        ...(params.diffSha256
+          ? { diffSha256: toNativeString(params.diffSha256) }
+          : null),
+        ...(params.diffSignature
+          ? { diffSignature: toNativeString(params.diffSignature) }
+          : null),
       }),
     );
     return {
       downloadUrl: result.downloadUrl,
       latestVersion: result.latestVersion,
       bundleVersion: result.bundleVersion,
+      fileSize: params.fileSize,
       sha256: result.sha256,
       signature: params.signature,
+      diffDownloadUrl: result.diffDownloadUrl,
+      diffFileSize: result.diffFileSize,
+      diffSha256: result.diffSha256,
+      diffSignature: result.diffSignature,
     };
   },
   verifyBundle: (params) =>
     runUpdateOperation('verifyPackage', () =>
-      ReactNativeBundleUpdate.verifyBundle({
+      ReactNativeBundleUpdateWithPrune.verifyBundle({
         sha256: toNativeString(params?.sha256),
         latestVersion: toNativeString(params?.latestVersion),
         bundleVersion: toNativeString(params?.bundleVersion),
+        ...(params?.signature
+          ? { signature: toNativeString(params.signature) }
+          : null),
+        ...(params?.diffSha256
+          ? { diffSha256: toNativeString(params.diffSha256) }
+          : null),
+        ...(params?.diffSignature
+          ? { diffSignature: toNativeString(params.diffSignature) }
+          : null),
       }),
     ),
   verifyBundleASC: (params) =>
     runUpdateOperation('verifyASC', () =>
-      ReactNativeBundleUpdate.verifyBundleASC({
+      ReactNativeBundleUpdateWithPrune.verifyBundleASC({
         sha256: toNativeString(params?.sha256),
         latestVersion: toNativeString(params?.latestVersion),
         bundleVersion: toNativeString(params?.bundleVersion),
         signature: toNativeString(params?.signature),
+        ...(params?.downloadUrl
+          ? { downloadUrl: toNativeString(params.downloadUrl) }
+          : null),
+        ...(typeof params?.fileSize === 'number' &&
+        Number.isFinite(params.fileSize)
+          ? { fileSize: params.fileSize }
+          : null),
+        ...(params?.diffDownloadUrl
+          ? { diffDownloadUrl: toNativeString(params.diffDownloadUrl) }
+          : null),
+        ...(typeof params?.diffFileSize === 'number' &&
+        Number.isFinite(params.diffFileSize)
+          ? { diffFileSize: params.diffFileSize }
+          : null),
+        ...(params?.diffSha256
+          ? { diffSha256: toNativeString(params.diffSha256) }
+          : null),
+        ...(params?.diffSignature
+          ? { diffSignature: toNativeString(params.diffSignature) }
+          : null),
       }),
     ),
   downloadBundleASC: (params) =>
     runUpdateOperation('downloadASC', () =>
-      ReactNativeBundleUpdate.downloadBundleASC({
+      ReactNativeBundleUpdateWithPrune.downloadBundleASC({
         downloadUrl: toNativeString(params?.downloadUrl),
         signature: toNativeString(params?.signature),
         latestVersion: toNativeString(params?.latestVersion),
         bundleVersion: toNativeString(params?.bundleVersion),
         sha256: toNativeString(params?.sha256),
+        ...(params?.diffDownloadUrl
+          ? { diffDownloadUrl: toNativeString(params.diffDownloadUrl) }
+          : null),
+        ...(typeof params?.diffFileSize === 'number' &&
+        Number.isFinite(params.diffFileSize)
+          ? { diffFileSize: params.diffFileSize }
+          : null),
+        ...(params?.diffSha256
+          ? { diffSha256: toNativeString(params.diffSha256) }
+          : null),
+        ...(params?.diffSignature
+          ? { diffSignature: toNativeString(params.diffSignature) }
+          : null),
       }),
     ),
   installBundle: (params) => {
     const target = `${params?.latestVersion ?? ''}:${params?.bundleVersion ?? ''}`;
-    if (bundleInstallPromise && bundleInstallTarget !== target) {
-      if (!bundleRestartFailed) {
-        return Promise.reject(
-          new OneKeyLocalError('BUNDLE_INSTALL_TARGET_CONFLICT'),
-        );
-      }
-      // Only replace an installed target after restart has failed.
-      bundleInstallPromise = undefined;
-    }
-    bundleRestartFailed = false;
-    if (!bundleInstallPromise) {
+    const install = () => {
+      bundleRestartFailed = false;
       bundleInstallTarget = target;
       bundleInstallSettled = false;
       bundleInstallPromise = (async () => {
@@ -441,29 +552,70 @@ export const BundleUpdate: IBundleUpdate = {
         bundleInstallSettled = false;
         throw error;
       });
-    }
-    return bundleInstallPromise.then(() => {
-      if (!bundleRestartPromise) {
-        // Same-target retries must not rewrite fallback history.
-        bundleRestartPromise = (async () => {
-          defaultLogger.app.appUpdate.restartRNApp();
-          await restartBundle('ota.installBundle');
-          // If restart resolved without terminating the JS runtime, allow retries.
-          bundleRestartPromise = undefined;
-        })().catch(() => {
-          bundleRestartPromise = undefined;
-          bundleRestartFailed = true;
-          defaultLogger.app.appUpdate.log(
-            'BundleUpdate.installBundle: restart failed',
-          );
-          appEventBus.emitToSelf({
-            type: EAppEventBusNames.BundleUpdateRestartFailed,
-            payload: undefined,
+      return restart(bundleInstallPromise);
+    };
+    function restart(pending: Promise<void>) {
+      bundleRestartFailed = false;
+      return pending.then(() => {
+        if (!bundleRestartPromise) {
+          // Same-target retries must not rewrite fallback history.
+          bundleRestartPromise = (async () => {
+            defaultLogger.app.appUpdate.restartRNApp();
+            await restartBundle('ota.installBundle');
+            // If restart resolved without terminating the JS runtime, allow retries.
+            bundleRestartPromise = undefined;
+          })().catch(async () => {
+            await runFromSnapshot(
+              PolicyState.Confirm,
+              PolicyEvent.RestartError,
+              {
+                onNotifyRestartFailure: async () => {
+                  if (
+                    bundleInstallTarget !== target ||
+                    pending !== bundleInstallPromise
+                  )
+                    return null;
+                  bundleRestartPromise = undefined;
+                  bundleRestartFailed = true;
+                  defaultLogger.app.appUpdate.log(
+                    'BundleUpdate.installBundle: restart failed',
+                  );
+                  appEventBus.emitToSelf({
+                    type: EAppEventBusNames.BundleUpdateRestartFailed,
+                    payload: undefined,
+                  });
+                  return null;
+                },
+              },
+            );
           });
-        });
-      }
-      // Do not await restart: it can terminate this runtime without resolving.
-    });
+        }
+        // Do not await restart: it can terminate this runtime without resolving.
+      });
+    }
+    const pending = bundleInstallPromise;
+    const join = () =>
+      pending
+        ? restart(pending)
+        : Promise.reject(new OneKeyLocalError('BUNDLE_INSTALL_MISSING'));
+    return Machine.flow(
+      'InstallRequest',
+      {
+        pending: !!bundleInstallPromise,
+        same: bundleInstallTarget === target,
+        failed: bundleRestartFailed,
+      },
+      {
+        Conflict: () =>
+          Promise.reject(
+            new OneKeyLocalError('BUNDLE_INSTALL_TARGET_CONFLICT'),
+          ),
+        Replace: install,
+        Install: install,
+        RestartOnly: join,
+        Join: join,
+      },
+    );
   },
   clearBundle: async () => {
     await runUpdateOperation('cleanup', () =>

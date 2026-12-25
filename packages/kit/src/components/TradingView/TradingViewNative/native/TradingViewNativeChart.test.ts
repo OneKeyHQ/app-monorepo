@@ -309,6 +309,54 @@ describe('TradingViewNativeChart interval lifecycle', () => {
     expect(inline.decayOffset.value).toBe(100);
   });
 
+  it('reports the frame after its canvas has candles, once', () => {
+    const onChartDrawn = jest.fn();
+    const runtimeRef: NonNullable<ITradingViewNativeChartProps['runtimeRef']> =
+      { current: null };
+    const getReaction = () => {
+      const reaction = jest
+        .mocked(useAnimatedReaction)
+        .mock.calls.findLast(([, , dependencies]) =>
+          dependencies?.includes(onChartDrawn),
+        );
+      assert.ok(reaction, 'Drawn reaction was not registered');
+      return reaction;
+    };
+    const chart = (points: ITradingViewNativeChartProps['points']) =>
+      createElement(TradingViewNativeChart, {
+        ...propsForInterval(60),
+        onChartDrawn,
+        points,
+        runtimeRef,
+      });
+    const frames: (() => void)[] = [];
+    const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (callback) =>
+      frames.push(() => callback(0));
+    jest.spyOn(Date, 'now').mockReturnValue(1234);
+    const { rerender, unmount } = render(chart([]));
+    flushUIQueue();
+    // No size yet, then a size without candles.
+    expect(getReaction()[0]()).toBe(false);
+    rerender(chart(propsForInterval(60).points));
+    flushUIQueue();
+    expect(runtimeRef.current?.runtime.value.points).toHaveLength(200);
+    expect(getReaction()[0]()).toBe(false);
+
+    const [, react] = getReaction();
+    react(false, null);
+    expect(frames).toHaveLength(0);
+    react(true, false);
+    expect(onChartDrawn).not.toHaveBeenCalled();
+    frames.forEach((run) => run());
+    expect(onChartDrawn.mock.calls).toEqual([[1234]]);
+    react(true, true);
+    expect(frames).toHaveLength(1);
+    unmount();
+    globalThis.requestAnimationFrame = originalRequestAnimationFrame;
+    jest.restoreAllMocks();
+  });
+
   it('reports when its crosshair shows and hides', () => {
     const onCrosshairVisibleChange = jest.fn();
     const { unmount } = render(

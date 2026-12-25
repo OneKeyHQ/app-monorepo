@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, renderHook } from '@testing-library/react';
 
+import { useAmountKeypadRaise } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -359,6 +360,19 @@ it('closes only the card with its X, and keeps it off the button under the keybo
   const { result } = renderWindow();
   expect(result.current.footerSlot?.card).toBeUndefined();
   expect(result.current.footerSlot?.ways).toBe(mockFeeWays);
+});
+
+// OK-70031: Android reports no keyboard for the form's in-app keypad
+it('keeps the card off the button under the in-app keypad too', () => {
+  const { result } = renderWindow();
+  const { result: keypad } = renderHook(() =>
+    useAmountKeypadRaise({ blurAmount: jest.fn(), isLocked: false }),
+  );
+  expect(result.current.footerSlot?.card).toBeDefined();
+  act(() => keypad.current.onKeypadFocusChange(true));
+  expect(result.current.footerSlot?.card).toBeUndefined();
+  act(() => keypad.current.onKeypadFocusChange(false));
+  expect(result.current.footerSlot?.card).toBeDefined();
 });
 
 it('closes the card for its step alone: the next step brings its own', () => {

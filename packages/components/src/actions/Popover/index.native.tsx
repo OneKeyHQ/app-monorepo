@@ -18,6 +18,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { GlassButtonCapsule } from '../../content/GlassButtonCapsule';
 import { Keyboard } from '../../content/Keyboard';
+import { SheetGrabber } from '../../content/SheetGrabber';
 import { NativeSheetPresentation } from '../../hocs/NativeSheetPresentation';
 import {
   ModalNavigatorContext,
@@ -227,6 +228,7 @@ function RawPopover({
   floatingPanelProps,
   sheetProps,
   sheetContentScrollable = true,
+  nativeSheetVariant = 'card',
   onOpenChange,
   openPopover,
   closePopover,
@@ -348,6 +350,7 @@ function RawPopover({
   const sheetScrollViewBottomMargin = isFitSheet
     ? nativeSheetDetentBottomSpacing
     : nativeSheetBottomSpacing;
+  const isEdgeSheet = nativeSheetVariant === 'edge';
   const resolvedSheetHeaderHeight = showHeader ? sheetHeaderHeight : 0;
   const sheetScrollViewMaxHeight =
     resolvedSheetHeaderHeight !== undefined
@@ -359,6 +362,22 @@ function RawPopover({
             (showHeader ? SHEET_HEADER_CONTENT_OVERLAP : 0),
         )
       : undefined;
+  // Android's BottomSheetBehavior leaves touches on a nested-scrolling view to
+  // that view, and a ScrollView whose content fits ignores drags. With no
+  // header to drag, such a sheet could not be pulled down at all; without the
+  // flag the sheet takes the drag itself. The last result is kept while new
+  // content is measured: the behavior only rereads the flag on layout, so a
+  // brief flip could stick.
+  const sheetContentFitsRef = useRef(false);
+  if (
+    sheetScrollContentHeight !== undefined &&
+    sheetScrollViewMaxHeight !== undefined
+  ) {
+    sheetContentFitsRef.current =
+      sheetScrollContentHeight <= sheetScrollViewMaxHeight;
+  }
+  const isSheetDraggedByContent =
+    isEdgeSheet && !showHeader && sheetContentFitsRef.current;
   const nativeFitSheetHeight =
     isFitSheet &&
     resolvedSheetHeaderHeight !== undefined &&
@@ -479,12 +498,16 @@ function RawPopover({
       disableDrag={sheetProps?.disableDrag}
       showHandle={false}
       cornerRadius={24}
-      backgroundColor="transparent"
+      // An edge sheet paints the whole sheet, including the system bottom
+      // inset; a card sheet stays transparent around its inset card.
+      backgroundColor={isEdgeSheet ? undefined : 'transparent'}
       maxHeight={nativeSheetDetentMaxHeight}
       onAnimationComplete={handleSheetAnimationComplete}
     >
       {/* The overlay caps the sheet width (OVERLAY_SHEET_MAX_WIDTH). */}
       <YStack height={percentSheetHeight}>
+        {/* The Dialog's grabber: follows the app theme, unlike the native one. */}
+        {isEdgeSheet ? <SheetGrabber /> : null}
         {/* header */}
         {showHeader ? (
           <XStack
@@ -492,10 +515,10 @@ function RawPopover({
             borderTopLeftRadius="$6"
             borderTopRightRadius="$6"
             backgroundColor="$bg"
-            mx="$5"
+            mx={isEdgeSheet ? 0 : '$5'}
             p="$5"
             justifyContent="space-between"
-            alignItems="flex-start"
+            alignItems={isEdgeSheet && !description ? 'center' : 'flex-start'}
             borderCurve="continuous"
             gap="$2"
           >
@@ -534,7 +557,7 @@ function RawPopover({
           contentContainerStyle={
             sheetContentScrollable ? undefined : FIXED_SHEET_CONTENT_STYLE
           }
-          nestedScrollEnabled
+          nestedScrollEnabled={!isSheetDraggedByContent}
           keyboardShouldPersistTaps="handled"
           flexShrink={1}
           minHeight={0}
@@ -545,7 +568,7 @@ function RawPopover({
           borderBottomRightRadius="$6"
           backgroundColor="$bg"
           showsVerticalScrollIndicator={false}
-          mx="$5"
+          mx={isEdgeSheet ? 0 : '$5'}
           mb={sheetScrollViewBottomMargin}
           maxHeight={sheetScrollViewMaxHeight}
           onContentSizeChange={handleSheetContentSizeChange}

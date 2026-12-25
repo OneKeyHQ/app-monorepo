@@ -202,7 +202,8 @@ export const verifySha256 = (filePath: string, sha256: string) => {
     stampSHA256Failure('EMPTY_PATH');
     return false;
   }
-  if (!sha256) {
+  const normalizedExpected = (sha256 ?? '').trim().toLowerCase();
+  if (!normalizedExpected) {
     stampSHA256Failure('EMPTY_EXPECTED_HASH');
     return false;
   }
@@ -218,8 +219,13 @@ export const verifySha256 = (filePath: string, sha256: string) => {
   if (!fileSha256) {
     return false;
   }
-  logger.info('bundle-download-verifySha256', sha256, fileSha256);
-  if (fileSha256 !== sha256) {
+  logger.info('bundle-download-verifySha256', normalizedExpected, fileSha256);
+  const actualBuf = Buffer.from(fileSha256, 'utf8');
+  const expectedBuf = Buffer.from(normalizedExpected, 'utf8');
+  if (
+    actualBuf.length !== expectedBuf.length ||
+    !crypto.timingSafeEqual(actualBuf, expectedBuf)
+  ) {
     stampSHA256Failure('MISMATCH');
     return false;
   }
@@ -349,9 +355,18 @@ export const readVerifiedFileSha512 = (
   sha512: string,
 ): Buffer | undefined => {
   try {
+    const normalizedExpected = (sha512 ?? '').trim().toLowerCase();
+    if (!normalizedExpected) {
+      return undefined;
+    }
     const file = readRegularFileBuffer(filePath);
     const hash = crypto.createHash('sha512').update(file).digest('hex');
-    return hash === sha512 ? file : undefined;
+    const actualBuf = Buffer.from(hash, 'utf8');
+    const expectedBuf = Buffer.from(normalizedExpected, 'utf8');
+    return actualBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(actualBuf, expectedBuf)
+      ? file
+      : undefined;
   } catch {
     return undefined;
   }

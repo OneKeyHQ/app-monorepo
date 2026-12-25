@@ -25,6 +25,8 @@ export type IWalletActionSource =
   | 'bulkSend'
   | 'approval';
 
+export type ITwapTopUpEntry = 'form' | 'orderDetail';
+
 export type IWalletActionBaseParams = {
   walletType: string;
   networkId: string;
@@ -186,12 +188,16 @@ export class WalletActionsScene extends BaseScene {
   @LogToServer()
   public buyOnLowBalance({
     source,
+    swapType,
+    entry,
     networkId,
     tokenSymbol,
     tokenAddress,
     walletType,
   }: {
     source: 'swap' | 'perp';
+    swapType?: 'twap';
+    entry?: ITwapTopUpEntry;
     networkId: string;
     tokenSymbol: string;
     tokenAddress: string;
@@ -199,6 +205,7 @@ export class WalletActionsScene extends BaseScene {
   }) {
     return {
       source,
+      ...(swapType ? { swapType, entry } : {}),
       networkId,
       tokenSymbol,
       tokenAddress,

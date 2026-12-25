@@ -96,10 +96,13 @@ const DEFERRED_PREFETCH_MAX_AGE_MS = 60_000;
 // request, or an open overlay put the decision in a toast).
 export async function openReferralAcceptInviteWithGuard({
   code,
+  isPerpsInvite,
   navigation,
   shouldContinue,
 }: {
   code: string | undefined;
+  // The link opened Perps: accepting also stores the code for Perps.
+  isPerpsInvite: boolean;
   navigation: IAppNavigation;
   shouldContinue: () => boolean;
 }): Promise<boolean> {
@@ -123,7 +126,11 @@ export async function openReferralAcceptInviteWithGuard({
     header?: typeof prefetched;
   }) => {
     resetLanding();
-    showAcceptInviteDialog({ referralCode: code, prefetched: header });
+    showAcceptInviteDialog({
+      referralCode: code,
+      isPerpsInvite,
+      prefetched: header,
+    });
   };
   const resetLandingWithLocalNavigation = () => {
     navigation.reset({

@@ -3,14 +3,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import {
+  useAccountSelectorStorageInitDoneAtom,
+  useIsAccountSelectorActiveAccountInitDone,
+  useSelectedAccount,
+} from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useSwapTwapOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import {
   getCurrentVisibilityState,
   onVisibilityStateChange,
 } from '@onekeyhq/shared/src/utils/appVisibility';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   getSwapTwapOrderRetainedAllowance,
+  isSwapTwapHistoryOrder,
   isSwapTwapOrderEnded,
   shouldListSwapTwapOrder,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -102,9 +109,39 @@ export function useSwapTwapOrders({
   watchForNewOrders?: boolean;
 } = {}) {
   const isFocused = useRouteIsFocused();
-  const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
-  const userAddress = fromAddressInfo.address;
-  const accountId = fromAddressInfo.accountInfo?.account?.id;
+  const orderAccount = useSwapAddressInfo(ESwapDirectionType.FROM, {
+    networkScope: enabled ? 'twapOrders' : 'trade',
+  });
+  // Both selection and active account can come from a previous session.
+  const [storageReady] = useAccountSelectorStorageInitDoneAtom();
+  const activeReady = useIsAccountSelectorActiveAccountInitDone(0);
+  const { selectedAccount } = useSelectedAccount({ num: 0 });
+  const account = orderAccount.accountInfo?.account;
+  const selectedId =
+    selectedAccount.indexedAccountId || selectedAccount.othersWalletAccountId;
+  const resolvedId = selectedAccount.indexedAccountId
+    ? account?.indexedAccountId
+    : account?.id;
+  // A non-EVM selection has its own unrelated derivation.
+  const selectedEvmDeriveType =
+    selectedAccount.indexedAccountId &&
+    networkUtils.isEvmNetwork({ networkId: selectedAccount.networkId })
+      ? selectedAccount.deriveType
+      : undefined;
+  const staleAccount =
+    account &&
+    (selectedId !== resolvedId ||
+      (selectedEvmDeriveType &&
+        selectedEvmDeriveType !== orderAccount.deriveType));
+  const ownerPending =
+    !storageReady ||
+    !activeReady ||
+    Boolean(
+      selectedId && (orderAccount.isAccountLookupPending || staleAccount),
+    );
+  const userAddress =
+    selectedId && account && !ownerPending ? orderAccount.address : undefined;
+  const accountId = account?.id;
 
   const [lastOrders, setOrders] = useSwapTwapOrdersAtom();
   // The store outlives the TWAP tab. Only this visit can validate its open rows.
@@ -138,8 +175,7 @@ export function useSwapTwapOrders({
       generation: number,
     ) => {
       const openItems = currentOrders.filter(
-        (order) =>
-          !isSwapTwapOrderEnded(order.lastState?.status) && !order.cancelTxId,
+        (order) => !isSwapTwapHistoryOrder(order) && !order.cancelTxId,
       );
       if (!openItems.length) {
         if (generation === requestIdRef.current) {
@@ -309,12 +345,18 @@ export function useSwapTwapOrders({
 
   const hasOpenOrders = useMemo(
     () =>
-      orders.some((order) => !isSwapTwapOrderEnded(order.lastState?.status)),
+      orders.some(
+        (order) =>
+          !isSwapTwapOrderEnded(order.lastState?.status) ||
+          Boolean(order.swapOrderId && order.cancelTxId && !order.manualCancel),
+      ),
     [orders],
   );
   // History-only snapshots already have a stable empty open tab.
   const loading = Boolean(
-    enabled && address && (!orders.length || hasOpenOrders) && needsInitialLoad,
+    enabled &&
+    (ownerPending ||
+      (address && (!orders.length || hasOpenOrders) && needsInitialLoad)),
   );
 
   let pollIntervalMs: number | undefined;
@@ -346,17 +388,12 @@ export function useSwapTwapOrders({
 
   const openOrders = useMemo(
     () =>
-      loading
-        ? []
-        : orders.filter(
-            (order) => !isSwapTwapOrderEnded(order.lastState?.status),
-          ),
+      loading ? [] : orders.filter((order) => !isSwapTwapHistoryOrder(order)),
     [orders, loading],
   );
 
   const historyOrders = useMemo(
-    () =>
-      orders.filter((order) => isSwapTwapOrderEnded(order.lastState?.status)),
+    () => orders.filter(isSwapTwapHistoryOrder),
     [orders],
   );
 
@@ -365,7 +402,7 @@ export function useSwapTwapOrders({
       if (
         order.userAddress.toLowerCase() !== address ||
         order.cancelTxId ||
-        isSwapTwapOrderEnded(order.lastState?.status)
+        isSwapTwapHistoryOrder(order)
       ) {
         return undefined;
       }

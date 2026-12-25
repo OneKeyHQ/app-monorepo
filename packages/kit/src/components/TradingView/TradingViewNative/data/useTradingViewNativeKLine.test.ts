@@ -1,6 +1,7 @@
 /**
  * @jest-environment jsdom
  */
+// cspell:ignore macd
 
 import {
   Suspense,
@@ -14,6 +15,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { getTradingViewNativeCandleX } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/chartViewport';
 import { fetchMarketStockKLineData } from '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketStockKLineData';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IMarketTokenKLineDataPoint,
   IMarketTokenKLineResponse,
@@ -21,6 +23,7 @@ import type {
 
 import { shouldReplaceTradingViewNativeChartPoints } from '../native/chartRuntimeData';
 import { calculateTradingViewNativeSimpleMovingAverage } from '../utils/chartIndicators/ma';
+import { calculateTradingViewNativeMacd } from '../utils/chartIndicators/macd';
 import {
   createTradingViewNativeChartRuntimeState,
   getTradingViewNativeChartRuntimeVisiblePointRange,
@@ -1059,6 +1062,36 @@ describe('TradingViewNative K-line data state machine', () => {
     });
     await waitFor(() => expect(again.result.current.points[0]?.c).toBe(110));
     expect(again.result.current.isShowingRecentChartData).toBe(false);
+  });
+
+  it('does not show a Move token the recent candles of one that differs in case', async () => {
+    const network = { networkId: 'sui--mainnet' };
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 100_000))
+      .mockReturnValueOnce(
+        createDeferred<IMarketTokenKLineResponse | null>().promise,
+      );
+    const first = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({
+          ...network,
+          tokenAddress: '0x42::pool::USD',
+        }),
+      }),
+    );
+    await waitFor(() => expect(first.result.current.points[0]?.c).toBe(100));
+    first.unmount();
+
+    const other = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({
+          ...network,
+          tokenAddress: '0x42::pool::Usd',
+        }),
+      }),
+    );
+    expect(other.result.current.points).toEqual([]);
+    expect(other.result.current.dataState.status).toBe('loading');
   });
 
   it('draws recent single-value candles as a line again when a Market chart opens again', async () => {
@@ -4813,13 +4846,13 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(result.current.viewportRequest).toBeNull();
   });
 
-  it('keeps previous candles until a non-empty interval response arrives', async () => {
+  it('keeps previous candles and rolls back when an interval switch fails', async () => {
     const initialRequest = createDeferred<IMarketTokenKLineResponse | null>();
     const intervalRequest = createDeferred<IMarketTokenKLineResponse | null>();
     mockFetchHistory
       .mockReturnValueOnce(initialRequest.promise)
       .mockReturnValueOnce(intervalRequest.promise)
-      .mockResolvedValue({ points: [], total: 0 });
+      .mockResolvedValue(null);
 
     const { result } = renderHook(() =>
       useTradingViewNativeKLine({ source: buildMarketSource() }),
@@ -4840,7 +4873,7 @@ describe('TradingViewNative K-line data state machine', () => {
 
     jest.useFakeTimers();
     await act(async () => {
-      intervalRequest.resolve({ points: [], total: 0 });
+      intervalRequest.resolve(null);
       await intervalRequest.promise;
       await Promise.resolve();
       await jest.advanceTimersByTimeAsync(4001);
@@ -4855,6 +4888,335 @@ describe('TradingViewNative K-line data state machine', () => {
       interval: '60',
       namespace: 'token',
     });
+  });
+
+  it('keeps the empty state when the user manually switches to an empty market interval', async () => {
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100))
+      .mockResolvedValueOnce({ points: [], total: 0 });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.points[0]?.c).toBe(100));
+
+    act(() => result.current.handleIntervalChange('1'));
+    await waitFor(() => expect(result.current.dataState.status).toBe('empty'));
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+    expect(result.current.points).toEqual([]);
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('auto-falls back rightward up to 1D on initial empty market interval without overwriting preference', async () => {
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockFetchHistory.mockImplementation(async ({ interval }) =>
+      interval.value === '15'
+        ? buildResponse(123, 1_000_000)
+        : { points: [], total: 0 },
+    );
+
+    const { result, rerender } = renderHook(
+      ({ tokenAddress }: { tokenAddress: string }) =>
+        useTradingViewNativeKLine({
+          source: buildMarketSource({ tokenAddress }),
+        }),
+      { initialProps: { tokenAddress: '0xquiet' } },
+    );
+
+    await waitFor(() =>
+      expect(result.current.intervalConfig.activeInterval).toBe('15'),
+    );
+    await waitFor(() => expect(result.current.points[0]?.c).toBe(123));
+    expect(
+      mockFetchHistory.mock.calls.map(([request]) => request.interval.value),
+    ).toEqual(['1', '5', '15']);
+    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalled();
+
+    // Opening another token restores the user's persisted 1m preference.
+    mockFetchHistory
+      .mockReset()
+      .mockResolvedValue(buildResponse(456, 2_000_000));
+    rerender({ tokenAddress: '0xactive' });
+    await waitFor(() =>
+      expect(result.current.intervalConfig.activeInterval).toBe('1'),
+    );
+    await waitFor(() => expect(result.current.points[0]?.c).toBe(456));
+  });
+
+  it('stops auto-fallback at 1D and shows empty state when no interval through 1D has data', async () => {
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockFetchHistory.mockResolvedValue({ points: [], total: 0 });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.dataState.status).toBe('empty'));
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+    expect(result.current.points).toEqual([]);
+    expect(
+      mockFetchHistory.mock.calls.map(([request]) => request.interval.value),
+    ).toEqual(['1', '5', '15', '30', '60', '240', '1D']);
+  });
+
+  it('steps leftward on initial load when a persisted coarse interval like 1W is empty', async () => {
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1W');
+    mockFetchHistory.mockImplementation(async ({ interval }) =>
+      interval.value === '240'
+        ? buildResponse(88, 1_000_000)
+        : { points: [], total: 0 },
+    );
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() =>
+      expect(result.current.intervalConfig.activeInterval).toBe('240'),
+    );
+    await waitFor(() => expect(result.current.points[0]?.c).toBe(88));
+    expect(
+      mockFetchHistory.mock.calls.map(([request]) => request.interval.value),
+    ).toEqual(['1W', '1D', '240']);
+    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalled();
+  });
+
+  it('keeps a manually selected empty market interval on app return without rolling back', async () => {
+    jest.useFakeTimers();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 1_000_000))
+      .mockResolvedValue({ points: [], total: 0 });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.points[0]?.c).toBe(100);
+
+    act(() => result.current.handleIntervalChange('1'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+    expect(result.current.dataState.status).toBe('empty');
+
+    mockSaveTradingViewNativeActiveInterval.mockClear();
+    updateVisibility(false);
+    updateVisibility(true);
+    await act(async () => {
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(4001);
+      await Promise.resolve();
+    });
+
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+    expect(result.current.dataState.status).toBe('empty');
+    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalled();
+  });
+
+  it('does not persist an automatic fallback interval when a later manual switch fails and rolls back', async () => {
+    jest.useFakeTimers();
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('5');
+    mockFetchHistory.mockImplementation(async ({ interval }) => {
+      if (interval.value === '15') {
+        return buildResponse(123, 1_000_000);
+      }
+      if (interval.value === '1') {
+        throw new OneKeyLocalError('network failed');
+      }
+      return { points: [], total: 0 };
+    });
+
+    const { result, rerender } = renderHook(
+      ({ tokenAddress }: { tokenAddress: string }) =>
+        useTradingViewNativeKLine({
+          source: buildMarketSource({ tokenAddress }),
+        }),
+      { initialProps: { tokenAddress: '0xquiet' } },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.intervalConfig.activeInterval).toBe('15');
+    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalled();
+
+    act(() => result.current.handleIntervalChange('1'));
+    mockSaveTradingViewNativeActiveInterval.mockClear();
+    await act(async () => {
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(4001);
+      await Promise.resolve();
+    });
+
+    expect(result.current.intervalConfig.activeInterval).toBe('15');
+    expect(mockSaveTradingViewNativeActiveInterval).toHaveBeenCalledWith({
+      interval: '5',
+      namespace: 'token',
+    });
+    expect(mockSaveTradingViewNativeActiveInterval).not.toHaveBeenCalledWith({
+      interval: '15',
+      namespace: 'token',
+    });
+
+    // Switching to another token still restores the stored preference rather than 15m.
+    mockFetchHistory
+      .mockReset()
+      .mockResolvedValue(buildResponse(456, 2_000_000));
+    rerender({ tokenAddress: '0xactive' });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.intervalConfig.activeInterval).toBe('5');
+  });
+
+  it('keeps loaded candles visible when a timer refresh returns an empty window', async () => {
+    jest.useFakeTimers();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 1_000_000))
+      .mockResolvedValue({ points: [], total: 0 });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.points.map((point) => point.c)).toEqual([100]);
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.points.map((point) => point.c)).toEqual([100]);
+    expect(result.current.dataState.status).not.toBe('empty');
+  });
+
+  it('surfaces error retry instead of empty state when fallback probes fail transiently', async () => {
+    jest.useFakeTimers();
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockFetchHistory.mockImplementation(async ({ interval }) => {
+      if (interval.value === '15') {
+        return null;
+      }
+      return { points: [], total: 0 };
+    });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.dataState.status).toBe('error');
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+
+    // A later empty timer poll must not overwrite the error/Retry state.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.dataState.status).toBe('error');
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+  });
+
+  it('preserves older-history recovery when initial auto-fallback lands on a sparse 5m page', async () => {
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('1');
+    mockHistoryBatchSize = 10;
+    mockHistoryRequestCandleCount = 100;
+    const latestTimestamp = 1_000_000;
+    const olderTimestamp = latestTimestamp - 3600;
+    const boundaryRequest =
+      createDeferred<ITradingViewNativeHistoryResponse | null>();
+
+    mockFetchHistory.mockImplementation(async ({ interval, timeTo }) => {
+      if (interval.value === '1') {
+        return { points: [], total: 0 };
+      }
+      if (interval.value === '5' && timeTo >= latestTimestamp) {
+        return buildResponse(120, latestTimestamp);
+      }
+      if (interval.value === '1W') {
+        return boundaryRequest.promise;
+      }
+      if (interval.value === '1D') {
+        return buildResponse(90, olderTimestamp);
+      }
+      if (interval.value === '5') {
+        return buildResponse(95, olderTimestamp);
+      }
+      return { points: [], total: 0 };
+    });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() =>
+      expect(result.current.intervalConfig.activeInterval).toBe('5'),
+    );
+    await waitFor(() =>
+      expect(
+        mockFetchHistory.mock.calls.some(
+          ([req]) => req.interval.value === '1W',
+        ),
+      ).toBe(true),
+    );
+    const weeklyCall = mockFetchHistory.mock.calls.find(
+      ([req]) => req.interval.value === '1W',
+    )?.[0];
+    expect(weeklyCall?.signal.aborted).toBe(false);
+
+    await act(async () => {
+      boundaryRequest.resolve(buildResponse(90, olderTimestamp));
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(result.current.points.map((point) => point.t)).toEqual([
+        olderTimestamp,
+        latestTimestamp,
+      ]),
+    );
+  });
+
+  it('keeps polling an empty WebSocket-backed market interval until trades resume', async () => {
+    jest.useFakeTimers();
+    mockFetchHistory.mockResolvedValue({ points: [], total: 0 });
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: buildMarketSource({ realtime: 'websocket' }),
+      }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.dataState.status).toBe('empty');
+
+    mockFetchHistory.mockResolvedValue(buildResponse(200, 1_000_000));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.points.map((point) => point.c)).toEqual([200]);
+    expect(result.current.dataState.status).toBe('live');
   });
 
   it('aborts selected-interval history when time navigation takes over', async () => {
@@ -6216,6 +6578,72 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(result.current.points.at(-1)?.c).toBe(250);
   });
 
+  it.each([
+    { loadsMore: true, olderCount: 32, visibleCount: 53 },
+    { loadsMore: false, olderCount: 33, visibleCount: 53 },
+    { loadsMore: true, olderCount: 32, visibleCount: 20 },
+    { loadsMore: false, olderCount: 33, visibleCount: 20 },
+  ])(
+    'loads older stock candles until MACD can start with the view: $olderCount before $visibleCount visible ones',
+    async ({ loadsMore, olderCount, visibleCount }) => {
+      const count = olderCount + visibleCount;
+      mockFetchHistory
+        .mockResolvedValueOnce(
+          buildSequentialResponse({ count, firstTimestamp: 1_000_000 }),
+        )
+        .mockResolvedValueOnce(buildResponse(1, 996_400));
+      const { result } = renderHook(() =>
+        useTradingViewNativeKLine({
+          source: { kind: 'stock', stockId: 'AAPL' },
+        }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(count));
+      const macd = calculateTradingViewNativeMacd(
+        result.current.points.map((point) => point.c),
+      );
+      expect(macd.signal[olderCount] === null).toBe(loadsMore);
+      expect(macd.histogram[olderCount] === null).toBe(loadsMore);
+
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: count,
+          startIndex: olderCount,
+        }),
+      );
+
+      await waitFor(() =>
+        expect(result.current.points).toHaveLength(count + Number(loadsMore)),
+      );
+      expect(mockFetchHistory).toHaveBeenCalledTimes(loadsMore ? 2 : 1);
+    },
+  );
+
+  it.each<[string, ITradingViewNativeSource]>([
+    ['token', buildMarketSource()],
+    ['Perps', buildPerpsSource('BTC')],
+    ['asset', { kind: 'asset', assetId: 'btc' }],
+  ])(
+    'loads no older %s candles while half a view of them is loaded',
+    async (_name, source) => {
+      mockFetchHistory.mockResolvedValueOnce(
+        buildSequentialResponse({ count: 81, firstTimestamp: 1_000_000 }),
+      );
+      const { result } = renderHook(() =>
+        useTradingViewNativeKLine({ source }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(81));
+
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: 81,
+          startIndex: 28,
+        }),
+      );
+
+      expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('retries a transient older-history failure automatically', async () => {
     jest.useFakeTimers();
     mockFetchHistory
@@ -6424,6 +6852,195 @@ describe('TradingViewNative K-line data state machine', () => {
       ),
     ).toBe(true);
   });
+
+  it('does not request a market closure again that an earlier stock page already covered', async () => {
+    // One page spans 100 hourly candles, as a stock page does.
+    mockHistoryRequestCandleCount = 100;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 100, timestamp: 1_000_000 },
+          { close: 101, timestamp: 1_003_600 },
+        ]),
+      )
+      // Inside the page's own window, with the closure after it.
+      .mockResolvedValueOnce(buildResponse(99, 900_000))
+      .mockResolvedValueOnce(buildResponse(98, 600_000));
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: { kind: 'stock', stockId: 'AAPL' },
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(2));
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 2,
+        startIndex: 0,
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(3));
+    expect(mockFetchHistory.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ timeFrom: 639_999, timeTo: 999_999 }),
+    );
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 3,
+        startIndex: 0,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(4));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(3);
+    expect(mockFetchHistory.mock.calls[2][0]).toEqual(
+      expect.objectContaining({ timeFrom: 539_999, timeTo: 899_999 }),
+    );
+  });
+
+  it('pages on past a weekend that the stock provider already scanned back over', async () => {
+    mockReadTradingViewNativeActiveInterval.mockReturnValue('5');
+    const monday = 1_000_000;
+    // 56 hours earlier, more than the 400 candles one gap scan asks for at 5m.
+    const friday = monday - 56 * 3600;
+    const thursday = friday - 24 * 3600;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 100, timestamp: monday },
+          { close: 101, timestamp: monday + 300 },
+        ]),
+      )
+      // Before the page's own window: the provider scanned back to find it.
+      .mockResolvedValueOnce(buildResponse(99, friday))
+      .mockResolvedValueOnce(buildResponse(98, thursday));
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({
+        source: { kind: 'stock', stockId: 'AAPL' },
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(2));
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 2,
+        startIndex: 0,
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(3));
+    expect(mockFetchHistory.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ timeFrom: monday - 301, timeTo: monday - 1 }),
+    );
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 3,
+        startIndex: 0,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(4));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(3);
+    expect(mockFetchHistory.mock.calls[2][0].timeTo).toBe(friday - 1);
+  });
+
+  it('fills the first view of a stock whose pages end in closed hours', async () => {
+    jest.useFakeTimers({ now: Date.UTC(2026, 11, 21, 16) });
+    const hour = 3600;
+    // Seven candles a day, Monday to Friday, from 14:00 UTC.
+    const hasCandle = (timestamp: number) => {
+      const date = new Date(timestamp * 1000);
+      const weekday = date.getUTCDay();
+      const time = date.getUTCHours();
+      return weekday > 0 && weekday < 6 && time >= 14 && time < 21;
+    };
+    const fetchStock = jest.mocked(fetchMarketStockKLineData);
+    fetchStock.mockReset();
+    fetchStock.mockImplementation(async ({ timeFrom, timeTo }) => {
+      const candles: { close: number; timestamp: number }[] = [];
+      for (
+        let timestamp = Math.ceil(timeFrom / hour) * hour;
+        timestamp <= timeTo;
+        timestamp += hour
+      ) {
+        if (hasCandle(timestamp)) {
+          candles.push({ close: 100, timestamp });
+        }
+      }
+      return { ...buildMultiPointResponse(candles), pointType: 'ohlc' };
+    });
+    mockCreateTradingViewNativeDataProvider.mockReturnValue(
+      createTradingViewNativeStockDataProvider({
+        kind: 'stock',
+        stockId: 'AAPL',
+      }),
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: { kind: 'stock', stockId: 'AAPL' } }),
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    // Like the chart: shows the newest 53 candles and reports its range again
+    // only when the number of candles has changed.
+    let reportedCount = 0;
+    while (result.current.points.length !== reportedCount) {
+      const endIndex = result.current.points.length;
+      await act(async () => {
+        result.current.handleVisiblePointRangeChange({
+          endIndex,
+          followsLive: true,
+          startIndex: Math.max(endIndex - 53, 0),
+        });
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      reportedCount = endIndex;
+    }
+
+    // Enough for the first DEA value at the first candle in view.
+    expect(reportedCount).toBeGreaterThanOrEqual(53 + 33);
+    // Every request reaches further back, so no closed hours are asked twice.
+    const requestEnds = fetchStock.mock.calls.map(([{ timeTo }]) => timeTo);
+    expect(requestEnds).toEqual(
+      [...new Set(requestEnds)].toSorted((first, second) => second - first),
+    );
+  });
+
+  it.each<[string, ITradingViewNativeSource]>([
+    ['token', buildMarketSource()],
+    ['Perps', buildPerpsSource('BTC')],
+    ['asset', { kind: 'asset', assetId: 'btc' }],
+  ])(
+    'still loads the candles that an older %s page left out before its end',
+    async (_name, source) => {
+      mockHistoryRequestCandleCount = 100;
+      mockFetchHistory
+        .mockResolvedValueOnce(
+          buildMultiPointResponse([
+            { close: 100, timestamp: 1_000_000 },
+            { close: 101, timestamp: 1_003_600 },
+          ]),
+        )
+        .mockResolvedValueOnce(buildResponse(98, 900_000))
+        .mockResolvedValueOnce(buildResponse(99, 950_000));
+      const { result } = renderHook(() =>
+        useTradingViewNativeKLine({ source }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(2));
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: 2,
+          startIndex: 0,
+        }),
+      );
+      await waitFor(() => expect(result.current.points).toHaveLength(3));
+      act(() =>
+        result.current.handleVisiblePointRangeChange({
+          endIndex: 3,
+          startIndex: 0,
+        }),
+      );
+
+      await waitFor(() => expect(result.current.points).toHaveLength(4));
+      expect(mockFetchHistory.mock.calls[2][0].timeTo).toBe(999_999);
+    },
+  );
 
   it('loads older history through the Hyperliquid provider path', async () => {
     mockHistoryBatchSize = 2;

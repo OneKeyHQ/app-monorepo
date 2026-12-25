@@ -67,6 +67,7 @@ import {
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapSelectedFromTokenBalanceAtom,
+  useSwapSelectedFromTokenMultiplierStatusAtom,
   useSwapSelectedTokenBalanceMetaAtom,
   useSwapSelectedTokenMultiplierStatusAtom,
   useSwapShouldRefreshQuoteAtom,
@@ -206,6 +207,10 @@ import { useSwapXmrPaymentCheck } from '../../hooks/useSwapXmrPaymentCheck';
 import { SwapTestIDs } from '../../testIDs';
 import SwapTwapContainer from '../../twap/SwapTwapContainer';
 import {
+  createTwapEntry,
+  createTwapVisit,
+} from '../../twap/utils/twapAnalytics';
+import {
   type ISwapReviewTokens,
   buildSwapReviewState,
   resolveSwapReviewTokenAmounts,
@@ -213,6 +218,7 @@ import {
 import { fetchSwapReviewQuote } from '../../utils/fetchSwapReviewQuote';
 import {
   buildSwapBalanceAccountIdentity,
+  isSwapBalanceScaleUnknown,
   resolveVerifiedSwapBalance,
 } from '../../utils/swapBalanceOwnerUtils';
 import { getSwapSafeInputBalanceAmount } from '../../utils/swapBalanceUtils';
@@ -466,6 +472,7 @@ const SwapMainLoad = ({
     undefined,
   );
   const {
+    captureTwapReviewInput,
     preSwapStepsStart,
     preSwapBeforeStepActions,
     rebuildSwapWithSlippage,
@@ -475,6 +482,7 @@ const SwapMainLoad = ({
     invalidateSwapReview,
     markCurrentGasAccountReviewSubmitted,
   } = useSwapBuildTx({
+    isFocused,
     reviewAnalyticsRef,
     onSwapBroadcast,
     // Order attribution must not change the quote's provider pool.
@@ -494,6 +502,17 @@ const SwapMainLoad = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [alerts] = useSwapAlertsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
+  // Match SwapPageContainer's visit boundary. Pushing a selector/detail
+  // above the trade or locking the app keeps the same visit.
+  const keepTwapVisit =
+    swapTypeSwitch === ESwapTabSwitchType.TWAP &&
+    (isFocused ||
+      isAppLocked ||
+      getRootRoutersLength() > initialRootRouterCountRef.current);
+  const twapVisit = useMemo(
+    () => (keepTwapVisit ? createTwapVisit() : undefined),
+    [keepTwapVisit],
+  );
   const hideOrderTypeSelect = !shouldShowSwapOrderTypeSelect({
     pageType,
     swapType: swapTypeSwitch,
@@ -524,6 +543,7 @@ const SwapMainLoad = ({
   const { checkBeforeAction: checkPrivacyRegion, status: privacyRegionStatus } =
     privacyRegion;
   const [multiplierStatus] = useSwapSelectedTokenMultiplierStatusAtom();
+  const [fromMultiplierStatus] = useSwapSelectedFromTokenMultiplierStatusAtom();
   useSwapLimitOrdersVisibilityRefresh({
     enabled: isFocused && swapTypeSwitch === ESwapTabSwitchType.LIMIT,
   });
@@ -903,27 +923,30 @@ const SwapMainLoad = ({
     swapFromAddressInfo.address,
   ]);
   const safeFromTokenBalanceAmount = useMemo(() => {
+    const verifiedBalance = resolveVerifiedSwapBalance({
+      balance: fromTokenBalance,
+      balanceMeta: swapTokenBalanceMeta.from,
+      token: fromSelectToken,
+      accountAddress: swapFromAddressInfo.address,
+      accountIdentity: buildSwapBalanceAccountIdentity(
+        swapFromAddressInfo.activeAccount,
+      ),
+      isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+      isSourceAccountUnresolved: isFormSourceAccountUnresolved,
+    });
     if (isFormSourceAccountUnresolved === undefined) {
       return getSwapSafeInputBalanceAmount({
-        balance: fromTokenBalance,
+        // The Swap balance atom keeps the previous token's figure until the
+        // new token's detail loads, so only a figure recorded for this token
+        // and account may fill Max or stages. Swap Pro reads its own balance.
+        balance: focusSwapPro ? fromTokenBalance : verifiedBalance,
         fallbackBalance: fallbackFromTokenBalance,
       });
     }
-    return getSwapSafeInputBalanceAmount({
-      balance: resolveVerifiedSwapBalance({
-        balance: fromTokenBalance,
-        balanceMeta: swapTokenBalanceMeta.from,
-        token: fromSelectToken,
-        accountAddress: swapFromAddressInfo.address,
-        accountIdentity: buildSwapBalanceAccountIdentity(
-          swapFromAddressInfo.activeAccount,
-        ),
-        isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
-        isSourceAccountUnresolved: isFormSourceAccountUnresolved,
-      }),
-    });
+    return getSwapSafeInputBalanceAmount({ balance: verifiedBalance });
   }, [
     fallbackFromTokenBalance,
+    focusSwapPro,
     fromSelectToken,
     fromTokenBalance,
     isFormSourceAccountUnresolved,
@@ -1214,8 +1237,16 @@ const SwapMainLoad = ({
       balance: verifiedXmrBalance,
     });
   const onBalanceMaxPress = useCallback(() => {
-    if (multiplierStatus !== 'ready' || !fromSelectToken) return;
+    if (!fromSelectToken) return;
     if (isXmrFromNetwork && !canUseXmrMax) return;
+    if (focusSwapPro || isXmrFromNetwork) {
+      if (multiplierStatus !== 'ready') return;
+    } else if (isSwapBalanceScaleUnknown(fromSelectToken, swapTypeSwitch)) {
+      // No balance number is on screen yet, so there is nothing to fill. Once
+      // one is, Max copies it; a check still running for either token only
+      // holds the quote back.
+      return;
+    }
 
     const balance = isXmrFromNetwork
       ? getSwapSafeInputBalanceAmount({ balance: verifiedXmrBalance })
@@ -1270,6 +1301,7 @@ const SwapMainLoad = ({
     applyMaxAmount,
     canUseXmrMax,
     currentXmrMax,
+    focusSwapPro,
     fromSelectToken,
     intl,
     isXmrFromNetwork,
@@ -1278,6 +1310,7 @@ const SwapMainLoad = ({
     retryXmrPaymentCheck,
     safeFromTokenBalanceAmount,
     shouldReserveFromTokenGas,
+    swapTypeSwitch,
     verifiedXmrBalance,
     xmrPaymentStatus,
   ]);
@@ -1288,9 +1321,17 @@ const SwapMainLoad = ({
         onBalanceMaxPress();
         return;
       }
-      // The token multiplier must be ready before a share of the balance can
-      // be shown in display units.
-      if (!safeFromTokenBalanceAmount || multiplierStatus !== 'ready') {
+      // Only the paying token's multiplier is needed to fill a share of its
+      // balance; a pending check on the receiving token only defers quoting.
+      if (!safeFromTokenBalanceAmount) {
+        return;
+      }
+      if (focusSwapPro || isXmrFromNetwork) {
+        if (multiplierStatus !== 'ready') return;
+      } else if (
+        fromMultiplierStatus !== 'ready' ||
+        isSwapBalanceScaleUnknown(fromSelectToken, swapTypeSwitch)
+      ) {
         return;
       }
       // A share of the balance is only as precise as the balance the user
@@ -1326,9 +1367,12 @@ const SwapMainLoad = ({
     [
       safeFromTokenBalanceAmount,
       fromSelectToken,
+      fromMultiplierStatus,
       multiplierStatus,
       focusSwapPro,
+      isXmrFromNetwork,
       swapProTradeType,
+      swapTypeSwitch,
       onBalanceMaxPress,
       setSwapProInputAmount,
       setSwapUserInputAmount,
@@ -2485,7 +2529,7 @@ const SwapMainLoad = ({
                 }
                 showSwapPro={platformEnv.isNative}
                 hideRightActions
-                enterFrom={swapInitParams?.swapSource}
+                enterFrom={analyticsSwapSource}
               />
             ) : undefined
           }
@@ -2523,6 +2567,15 @@ const SwapMainLoad = ({
     if (swapTypeSwitch === ESwapTabSwitchType.TWAP) {
       return (
         <SwapTwapContainer
+          visit={twapVisit}
+          visible={isFocused && !isAppLocked}
+          tradeAgain={swapInitParams?.tradeAgainFromHistory}
+          entryRequestId={
+            swapInitParams?.tradeAgainRequestId ??
+            swapInitParams?.swapTabNavigationId
+          }
+          swapSource={analyticsSwapSource}
+          captureReviewInput={captureTwapReviewInput}
           pageType={pageType}
           storeName={storeName}
           onSelectToken={onSelectToken}
@@ -2551,7 +2604,7 @@ const SwapMainLoad = ({
                 }
                 showSwapPro={platformEnv.isNative}
                 hideRightActions
-                enterFrom={swapInitParams?.swapSource}
+                enterFrom={analyticsSwapSource}
               />
             ) : undefined
           }
@@ -2608,7 +2661,7 @@ const SwapMainLoad = ({
                 }
                 showSwapPro={platformEnv.isNative}
                 hideRightActions
-                enterFrom={swapInitParams?.swapSource}
+                enterFrom={analyticsSwapSource}
               />
             ) : undefined
           }
@@ -2651,6 +2704,10 @@ const SwapMainLoad = ({
       />
     );
   }, [
+    captureTwapReviewInput,
+    twapVisit,
+    isFocused,
+    isAppLocked,
     showThirdPartyNotice,
     swapTypeSwitch,
     marketStockTrade,
@@ -2688,7 +2745,9 @@ const SwapMainLoad = ({
     isWrapped,
     hideOrderTypeSelect,
     swapInitParams?.swapTabSwitchType,
-    swapInitParams?.swapSource,
+    analyticsSwapSource,
+    swapInitParams?.swapTabNavigationId,
+    swapInitParams?.tradeAgainRequestId,
     swapInitParams?.tradeAgainFromHistory,
     gtLg,
     isMarketEmbeddedSwap,
@@ -2781,7 +2840,7 @@ const SwapMainLoad = ({
         hideRightActions={showDesktopProviderPanel}
         hideStockAndProTabs={marketNonStockTrade}
         swapBridgeOnly={swapBridgeOnly}
-        enterFrom={swapInitParams?.swapSource}
+        enterFrom={analyticsSwapSource}
         singleSwapBridgeTab={singleSwapBridgeHeader}
         singleSwapBridgeTitle={singleSwapBridgeTitle}
         marketPresetSettings={
@@ -3111,6 +3170,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   const tradeAgainHandler = useMemo(
     () => ({
       storeName: providedStoreName,
+      twapEntry: createTwapEntry(),
       isAllowed: isTradeAgainAllowed,
       refreshEligibility: (params: ISwapInitParams) =>
         refreshMarketStockTradeAgainEligibility(

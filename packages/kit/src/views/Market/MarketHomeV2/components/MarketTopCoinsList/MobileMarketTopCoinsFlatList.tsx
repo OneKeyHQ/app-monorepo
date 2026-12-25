@@ -23,6 +23,7 @@ import type { IMarketToken } from '../MarketTokenList/MarketTokenData';
 
 type IMobileMarketTopCoinsFlatListProps = {
   selectedCategoryId: string;
+  isTabActive?: boolean;
   shouldSuppressItemPress?: () => boolean;
 };
 
@@ -57,11 +58,13 @@ function toMobileMarketToken(item: IMarketAssetListItem): IMarketToken {
 
 function MobileMarketTopCoinsFlatListBase({
   selectedCategoryId,
+  isTabActive,
   shouldSuppressItemPress,
 }: IMobileMarketTopCoinsFlatListProps) {
   const intl = useIntl();
   const { data, handleItemPress, isLoading } = useMarketTopCoins({
     categoryId: selectedCategoryId,
+    isTabActive,
   });
   const tabBarHeight = useScrollContentTabBarOffset();
   const showSkeleton = isLoading && data.length === 0;

@@ -24,6 +24,7 @@ import {
   startIntercomBackgroundPolling,
 } from '@onekeyhq/kit/src/views/Intercom/client';
 import type { IAccountSelectorSelectedAccount } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityAccountSelector';
+import { appUpdatePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/appUpdate';
 import {
   getDevSettingsNetworkThrottleEnabled,
   useDevSettingsPersistAtom,
@@ -31,11 +32,9 @@ import {
 import { useOnboardingConnectWalletLoadingAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/onboarding';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { usePrimePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
-import {
-  EAppUpdateStatus,
-  EUpdateFileType,
-  getUpdateFileType,
-} from '@onekeyhq/shared/src/appUpdate';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import { Machine as StartupPolicy } from '@onekeyhq/shared/src/appUpdate/formal/generated/StartupPolicySync';
+import { EAppUpdateStatus } from '@onekeyhq/shared/src/appUpdate/type';
 import {
   PERPS_CONFIG_FETCH_MAX_RETRIES,
   PERPS_CONFIG_FETCH_RETRY_INTERVAL_MS,
@@ -92,7 +91,6 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../components/AccountSelector/AccountSelectorProvider';
-import { AppUpdateForeground } from '../components/AppUpdate';
 import { useDesktopUpdateMenu } from '../components/AppUpdate/useDesktopUpdateMenu';
 import useAppNavigation from '../hooks/useAppNavigation';
 import { useHandleAppStateActive } from '../hooks/useHandleAppStateActive';
@@ -604,6 +602,13 @@ function IntercomSessionSync() {
   return null;
 }
 
+const AppUpdateForeground = platformEnv.isWeb
+  ? () => null
+  : lazy(async () => ({
+      default: (await import('../components/AppUpdate/AppUpdateForeground'))
+        .AppUpdateForeground,
+    }));
+
 export const useLaunchEvents = (): void => {
   const intl = useIntl();
   const [isLocked] = useAppIsLockedAtom();
@@ -613,23 +618,28 @@ export const useLaunchEvents = (): void => {
       return undefined;
     }
     const runLaunchEvents = () => {
-      void backgroundApiProxy.serviceAppUpdate
-        .getUpdateStatus()
-        .then((updateStatus: EAppUpdateStatus) => {
-          if (updateStatus === EAppUpdateStatus.ready) {
-            return;
-          }
-          hasLaunchEventsExecutedRef.current = true;
-          setTimeout(async () => {
-            await backgroundApiProxy.serviceApp.updateLaunchTimes();
-            if (
-              platformEnv.isExtensionUiPopup ||
-              platformEnv.isExtensionUiSidePanel
-            ) {
-              await launchFloatingIconEvent(intl);
-            }
-          }, 250);
-        });
+      // Sample the main heap at dispatch time, including after the Web delay.
+      // Subscribing here would rerender Bootstrap on every download change.
+      const { status } = jotaiDefaultStore.get(appUpdatePersistAtom.atom());
+      StartupPolicy.flow(
+        'LaunchEvents',
+        { ready: status === EAppUpdateStatus.ready },
+        {
+          Wait: () => undefined,
+          Launch: () => {
+            hasLaunchEventsExecutedRef.current = true;
+            setTimeout(async () => {
+              await backgroundApiProxy.serviceApp.updateLaunchTimes();
+              if (
+                platformEnv.isExtensionUiPopup ||
+                platformEnv.isExtensionUiSidePanel
+              ) {
+                await launchFloatingIconEvent(intl);
+              }
+            }, 250);
+          },
+        },
+      );
     };
     if (platformEnv.isWeb) {
       const timer = setTimeout(runLaunchEvents, 6000);
@@ -640,41 +650,6 @@ export const useLaunchEvents = (): void => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLocked]);
 };
-
-const getBuilderNumber = (builderNumber?: string) => {
-  return builderNumber ? Number(builderNumber.split('-')[0]) : -1;
-};
-export const useCheckUpdateOnDesktop =
-  platformEnv.isDesktop && !platformEnv.isDesktopStore
-    ? () => {
-        useEffect(() => {
-          setTimeout(async () => {
-            const updateInfo =
-              await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-            const fileType = getUpdateFileType(updateInfo);
-            if (
-              updateInfo.status === EAppUpdateStatus.done ||
-              fileType === EUpdateFileType.appShell
-            ) {
-              return;
-            }
-            const previousBuildNumber =
-              await globalThis.desktopApiProxy.appUpdate.getPreviousUpdateBuildNumber();
-            defaultLogger.app.appUpdate.isInstallFailed(
-              previousBuildNumber,
-              platformEnv.buildNumber || '',
-            );
-            if (
-              previousBuildNumber &&
-              getBuilderNumber(previousBuildNumber) >=
-                getBuilderNumber(platformEnv.buildNumber)
-            ) {
-              void backgroundApiProxy.serviceAppUpdate.resetToManualInstall();
-            }
-          }, 0);
-        }, []);
-      }
-    : noop;
 
 export const useRemindDevelopmentBuildExtension =
   platformEnv.isExtensionDevelopmentBuild
@@ -1009,7 +984,6 @@ export function Bootstrap() {
   useDesktopEvents();
   useIPadMainMenu();
   useLaunchEvents();
-  useCheckUpdateOnDesktop();
   useEffect(() => {
     const isolate = () => resetUtils.startResetting();
     appEventBus.on(EAppEventBusNames.AppResetIsolating, isolate);
@@ -1024,7 +998,9 @@ export function Bootstrap() {
           dispatch + AppState 'active' resume listener). Replaces the
           per-mount useEffect that previously lived in
           UpdateReminder/hooks.tsx#useAppUpdateInfo. */}
-      <AppUpdateForeground />
+      <Suspense fallback={null}>
+        <AppUpdateForeground />
+      </Suspense>
       <PrivacyChainForeground />
       <IntercomSessionSync />
       {LazyExtensionMarketTokenDetailHashNavigation ? (

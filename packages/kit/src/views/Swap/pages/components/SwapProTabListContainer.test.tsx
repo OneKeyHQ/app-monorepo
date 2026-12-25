@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 
+import { createRef } from 'react';
 import type { PropsWithChildren } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -7,6 +8,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ITradingTabsProps } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import type {
   ISwapNetwork,
@@ -32,7 +34,9 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNative: true, isNativeIOS: true },
 }));
-jest.mock('@onekeyhq/shared/src/logger/logger', () => ({ defaultLogger: {} }));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: { swap: { swapTwap: { swapTwapOrderAction: jest.fn() } } },
+}));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTypeSwitchAtom: () => [mockTab],
   useSwapNetworksAtom: () => [mockNetworks],
@@ -119,6 +123,7 @@ const selectedTab = () =>
 
 describe('SwapProTabListContainer', () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     jest.useFakeTimers();
     mockTab = ESwapTabSwitchType.SWAP;
     mockNetworks = [];
@@ -186,6 +191,49 @@ describe('SwapProTabListContainer', () => {
       expect(screen.queryByText('positions: ETH')).toBeNull();
     },
   );
+
+  it('returns to the mobile TWAP history tab on Done', () => {
+    mockTab = ESwapTabSwitchType.TWAP;
+    const orderHistoryRef = createRef<() => void>();
+    render(
+      <SwapProTabListContainer
+        onTokenPress={jest.fn()}
+        supportNetworksList={[]}
+        supportNetworksReady
+        orderHistoryRef={orderHistoryRef}
+        customOpenOrdersContent={<span>open</span>}
+        customOrderHistoryContent={<span>history</span>}
+      />,
+    );
+    fireEvent.click(screen.getByText('SwapProOpenOrders'));
+    expect(selectedTab()).toBe('SwapProOpenOrders');
+    act(() => {
+      orderHistoryRef.current?.();
+    });
+    expect(selectedTab()).toBe('SwapOrderHistory');
+  });
+
+  it('reports only actual TWAP order tab changes', () => {
+    const log = jest.spyOn(defaultLogger.swap.swapTwap, 'swapTwapOrderAction');
+    mockTab = ESwapTabSwitchType.TWAP;
+    render(list(true));
+    act(() => jest.advanceTimersByTime(200));
+    for (const tab of [
+      'SwapProOpenOrders',
+      'SwapProOpenOrders',
+      'SwapOrderHistory',
+      'Positions',
+    ]) {
+      fireEvent.click(screen.getByText(tab));
+    }
+    expect(log.mock.calls.map(([event]) => event)).toEqual(
+      ['open', 'history', 'positions'].map((tab) => ({
+        action: 'switchTab',
+        source: 'native',
+        tab,
+      })),
+    );
+  });
 
   it('lists only positions TWAP can sell', () => {
     mockNetworks = [

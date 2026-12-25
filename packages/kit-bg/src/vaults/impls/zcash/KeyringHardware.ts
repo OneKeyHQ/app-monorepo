@@ -55,10 +55,12 @@ const buildZcashShieldedPath = (index: number) => `m/32'/133'/${index}'`;
 // Temporary: Pro 2 firmware has no Zcash coin yet; Bitcoin's xpub format is the same.
 const TRANSPARENT_XPUB_COIN = 'btc';
 
-// How firmware without the Zcash app answers a Zcash message: Pro 2, then Trezor-based firmware.
+// How firmware reports Zcash is unavailable on this device: Pro 2 without Zcash app,
+// Trezor-based firmware, or Pro 2 with a 16-byte SLIP-39 seed below ZIP-32's 32-byte minimum.
 const FIRMWARE_WITHOUT_ZCASH_MESSAGES = [
   'No handler for type',
   'Unknown message',
+  'seed is too short for Zcash',
 ];
 
 function isFirmwareWithoutZcashError(error: unknown): error is IOneKeyError {

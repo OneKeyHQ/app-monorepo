@@ -912,6 +912,8 @@ export interface IBroadcastTransactionParams {
   networkId: string;
   accountAddress: string;
   signedTx: ISignedTxPro;
+  // First dispatch only. A later preflight failure cannot rule out a prior send.
+  twapWrapDispatch?: 'initial' | 'relay';
   signature?: string;
   rawTxType?: 'json' | 'hex';
   tronResourceRentalInfo?: ITronResourceRentalInfo;
@@ -957,6 +959,8 @@ export type ISignTransactionPrefetchedCredentials = {
 
 export type ISignAndSendTransactionParams = ISignTransactionParams;
 export type ISignTransactionParams = ISignTransactionParamsBase & {
+  // Request-local to the background. Never included in the provider payload.
+  externalSendAttempt?: { dispatched: boolean };
   password: string;
   deviceParams: IDeviceSharedCallParams | undefined;
   // addressEncoding other derive address
@@ -1027,7 +1031,14 @@ export type IPreActionsBeforeSendingParams = Pick<
   | 'reviewQuoteValidUntil'
 >;
 
+// Background-only. Never pass callbacks or promises across the UI bridge.
+export interface IExternalSignGuard {
+  assertActive: () => void;
+  interrupted: Promise<never>;
+}
+
 export interface ISignMessageParams extends IPbkdf2KdfParams {
+  externalSignGuard?: IExternalSignGuard;
   messages: IUnsignedMessage[];
   password: string;
   deviceParams: IDeviceSharedCallParams | undefined;

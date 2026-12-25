@@ -33,10 +33,8 @@ import {
   Toast,
   XStack,
   YStack,
-  useIsKeyboardShown,
 } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
-import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import {
   ANIMATE_ONLY_HEIGHT,
   ANIMATE_ONLY_OPACITY,
@@ -44,12 +42,8 @@ import {
 } from '@onekeyhq/components/src/utils/animationConstants';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
-import {
-  AmountKeypad,
-  AmountKeypadPanel,
-  AmountKeypadShortcut,
-  AmountRejectShake,
-} from '@onekeyhq/kit/src/components/AmountKeypad';
+import { useIsKeyboardOrKeypadShown } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import {
   PercentageStageOnKeyboard,
   calcPercentBalance,
@@ -761,8 +755,8 @@ export function UniversalStake({
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const isEarnPhoneSheet = useIsEarnPhoneSheet();
   // The phone panel's Details give way to the keyboard, so the year's
-  // earnings stay in view over the lifted button (P491)
-  const isKeyboardShown = useIsKeyboardShown();
+  // earnings stay in view over it (P491)
+  const isKeyboardShown = useIsKeyboardOrKeypadShown();
   const hidesDetailsForKeyboard =
     isEarnPhoneSheet && isCompact && isKeyboardShown;
   const navigation = useAppNavigation();
@@ -2353,12 +2347,6 @@ export function UniversalStake({
     },
     [balance, decimals, onUserChangeAmountValue, onMax],
   );
-
-  // Bumped to shake the amount when the keypad refuses a key
-  const [amountRejectTick, setAmountRejectTick] = useState(0);
-  const handleAmountReject = useCallback(() => {
-    setAmountRejectTick((tick) => tick + 1);
-  }, []);
 
   const currentValue = useMemo<string | undefined>(() => {
     if (Number(amountValue) > 0 && Number(tokenInfo?.price) > 0) {
@@ -5391,11 +5379,6 @@ export function UniversalStake({
     guard: footerGuard,
     identity: actionIdentity,
   });
-  // The button doesn't act on a typed amount: a deposit underway (its
-  // status, retry or finish), or the page's or a guard's own action
-  const isAmountFreeAction = Boolean(
-    activeDepositTask || footerOverride || footerGuard?.action,
-  );
   // While the asset loads, the word the form shows idle
   let loadingConfirmText = wrapStakeLabel;
   if (!isWrapStake) {
@@ -5487,8 +5470,9 @@ export function UniversalStake({
   const ways = useEarnWays({
     need: canUseWays && !vaultRefusesAmount ? wayPick.need : undefined,
     purpose: wayPick.purpose,
-    // The modal's footer draws Receive beside Buy; the page's has one button
-    pairOutsideWays: Boolean(isInModalContext),
+    // Both footers draw Receive beside Buy, the window's and the details
+    // page's (OK-68939)
+    pairOutsideWays: true,
     refresh:
       wayPick.purpose === 'balance' ? onRefreshBalance : feeShortfall.refresh,
     isCurrent: () =>
@@ -5520,11 +5504,22 @@ export function UniversalStake({
     isFeeShort,
   );
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
-  // On native the modal's form types its amount on the in-app keypad
-  // (Send's keypad zone) instead of the system keyboard; a form whose
-  // button stands inline keeps the system keyboard
-  const editor = useAmountEditor(typedAmountValue ?? '');
+  // On native the modal's form types its amount on the in-app keypad instead
+  // of the system keyboard; a form whose button stands inline keeps the
+  // system keyboard. The keypad comes up over the steps and the button only
+  // while the amount is being typed (OK-70031). 100% is Max
   const isInAppKeypad = platformEnv.isNative && !isActionInline;
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad,
+    testIDPrefix: 'earn-amount',
+    value: typedAmountValue ?? '',
+    onChange: onUserChangeAmountValue,
+    maxDecimals: decimals ?? 6,
+    balance,
+    onSelectStage: onSelectPercentageStage,
+    tokenSymbol,
+    disabled: amountInputDisabled,
+  });
   const showsWaysRow = canUseWays && ways.visible;
   const confirmText = waysButton?.label ?? effectiveOnConfirmText;
   const confirmButtonProps: IButtonProps = waysButton
@@ -5610,28 +5605,21 @@ export function UniversalStake({
     onAutoSubmit,
   ]);
 
-  const footerContent = (
-    <YStack bg="$bgApp" gap="$5">
-      {isShowStakeProgress && !waysButton ? (
-        <Stack>{stakeProgress}</Stack>
-      ) : null}
-      {showsWaysRow ? <EarnWaysRow ways={ways} /> : null}
-      <Page.FooterActions
-        p={0}
-        onConfirmText={confirmText}
-        buttonContainerProps={{
-          $gtMd: {
-            ml: '0',
-          },
-          w: '100%',
-        }}
-        confirmButtonProps={{
-          ...confirmButtonProps,
-          w: '100%',
-        }}
-      />
-    </YStack>
-  );
+  // The second button: Receive beside Buy while nothing held covers the need
+  const footSecondaryAction = waysButton
+    ? getEarnWaysSecondaryAction(ways)
+    : undefined;
+  // Over the details page's button, with the page's own spacing: the steps
+  // and the ways 20 px apart, and 20 px over the button. Each part keeps its
+  // own space, as the row draws nothing while Buy and Receive are buttons
+  const showsPageProgress = isShowStakeProgress && !waysButton;
+  const pageFootRows =
+    showsPageProgress || showsWaysRow ? (
+      <YStack>
+        {showsPageProgress ? <Stack pb="$5">{stakeProgress}</Stack> : null}
+        {showsWaysRow ? <EarnWaysRow ways={ways} pb="$5" /> : null}
+      </YStack>
+    ) : undefined;
 
   const summaryContent = useMemo(() => {
     if (!hasSummarySection) return null;
@@ -6247,10 +6235,7 @@ export function UniversalStake({
         bottomContent={amountBoxBottom}
         boxTestID={amountBoxTestID}
         onRefreshBalance={onRefreshBalance}
-        keypad={
-          isInAppKeypad ? { editor, maxDecimals: decimals ?? 6 } : undefined
-        }
-        inAppKeypad={isInAppKeypad}
+        {...amountKeypad.inputProps}
       />
       {amountInputDisabled ? (
         <Stack position="absolute" w="100%" h="100%" zIndex={1} />
@@ -6258,52 +6243,11 @@ export function UniversalStake({
     </Stack>
   );
 
-  // Send's keypad zone under the form: the quick amounts (100% is Max)
-  // until there's an amount, then the button in their place. A button that
-  // doesn't act on an amount takes the slot from the start.
-  const keypadZone = isInAppKeypad
-    ? (action: ReactNode) => (
-        <AmountKeypadPanel
-          showAction={Number(typedAmountValue) > 0 || isAmountFreeAction}
-          action={action}
-          shortcuts={[25, 50, 100].map((stage) => (
-            <AmountKeypadShortcut
-              key={stage}
-              testID={`earn-amount-shortcut-${stage}`}
-              disabled={amountInputDisabled || !(Number(balance) > 0)}
-              onPress={() => onSelectPercentageStage(stage)}
-            >
-              {`${stage}%`}
-            </AmountKeypadShortcut>
-          ))}
-        >
-          <AmountKeypad
-            editor={editor}
-            testID="earn-amount-keypad"
-            value={typedAmountValue ?? ''}
-            onChange={onUserChangeAmountValue}
-            maxDecimals={decimals ?? 6}
-            onReject={handleAmountReject}
-            disabled={amountInputDisabled}
-            accessibilityAnnouncement={`${typedAmountValue || '0'} ${
-              tokenSymbol ?? ''
-            }`}
-          />
-        </AmountKeypadPanel>
-      )
-    : undefined;
-
   return (
-    <StakingFormWrapper>
+    <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
       <Stack position="relative">
         <YStack gap="$2">
-          {isInAppKeypad ? (
-            <AmountRejectShake trigger={amountRejectTick}>
-              {amountBox}
-            </AmountRejectShake>
-          ) : (
-            amountBox
-          )}
+          {amountKeypad.renderAmountBox(amountBox)}
           {showInlineCheckAmountError ||
           showInlineBalanceError ||
           showInlinePrecisionError ? (
@@ -6675,9 +6619,7 @@ export function UniversalStake({
       {isInModalContext ? (
         <EarnFormFooter
           isInModalContext
-          secondaryAction={
-            waysButton ? getEarnWaysSecondaryAction(ways) : undefined
-          }
+          secondaryAction={footSecondaryAction}
           extraContent={
             footFeeRow || showsWaysRow ? (
               <YStack>
@@ -6705,22 +6647,18 @@ export function UniversalStake({
           progress={isShowStakeProgress && !waysButton ? stakeProgress : null}
           confirmText={confirmText}
           confirmButtonProps={confirmButtonProps}
-          keypadZone={keypadZone}
-          keyboardStage={
-            isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
-              <PercentageStageOnKeyboard
-                isAmountFocused={isAmountFocused && !amountInputDisabled}
-                onSelectPercentageStage={
-                  amountInputDisabled ? undefined : onSelectPercentageStage
-                }
-                reserveSpaceUntilKeyboardShown={!amountInputDisabled}
-              />
-            )
-          }
+          keypad={amountKeypad.keypad}
+          keypadRaised={amountKeypad.keypadRaised}
         />
       ) : (
         <>
-          <YStack>{footerContent}</YStack>
+          <EarnFormFooter
+            isInModalContext={false}
+            secondaryAction={footSecondaryAction}
+            extraContent={pageFootRows}
+            confirmText={confirmText}
+            confirmButtonProps={confirmButtonProps}
+          />
           {platformEnv.isNative &&
           !platformEnv.isNativeIOSPhone &&
           showStandaloneKeyboardFooter ? (

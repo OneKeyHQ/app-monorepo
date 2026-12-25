@@ -134,22 +134,32 @@ interface IConfirmRow {
   text: string;
 }
 
-/** What the user is about to send, shown once more before submitting. */
-function ConfirmSummary({
-  config,
-  answers,
-}: {
-  config: IPrizeClaimConfig;
-  answers: IPrizeAnswers;
-}) {
-  const rows: IConfirmRow[] = config.fields
+function getConfirmRows(
+  config: IPrizeClaimConfig,
+  answers: IPrizeAnswers,
+): IConfirmRow[] {
+  return config.fields
     .map((field) => ({
       key: field.key,
       field,
       text: formatAnswer(field, answers[field.key], config.countries ?? []),
     }))
     .filter((row): row is IConfirmRow => Boolean(row.text));
-  if (!rows.length) return null;
+}
+
+/** The title asks about what the dialog shows: address, details or prize. */
+function getConfirmTitleId(config: IPrizeClaimConfig, rows: IConfirmRow[]) {
+  if (!rows.length) return ETranslations.redemption_btc_confirm_title;
+  const hasShippingAddress =
+    config.prize.kind === 'physical' &&
+    rows.some(({ field }) => field.type === 'address');
+  return hasShippingAddress
+    ? ETranslations.redemption_prize_confirm_ship__title
+    : ETranslations.redemption_prize_confirm_submit__title;
+}
+
+/** What the user is about to send, shown once more before submitting. */
+function ConfirmSummary({ rows }: { rows: IConfirmRow[] }) {
   // Label column on the left, values aligned on one edge, so each line can
   // be checked against what was typed.
   return (
@@ -189,20 +199,21 @@ function showConfirmDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const rows = getConfirmRows(config, answers);
   Dialog.show({
     onClose,
-    title:
-      config.prize.kind === 'physical'
-        ? intl.formatMessage({
-            id: ETranslations.redemption_prize_confirm_ship__title,
-          })
-        : intl.formatMessage({
-            id: ETranslations.redemption_prize_confirm_submit__title,
-          }),
+    title: intl.formatMessage({ id: getConfirmTitleId(config, rows) }),
     description: intl.formatMessage({
       id: ETranslations.redemption_prize_confirm_submit__desc,
     }),
-    renderContent: <ConfirmSummary config={config} answers={answers} />,
+    renderContent: rows.length ? (
+      <ConfirmSummary rows={rows} />
+    ) : (
+      // A prize may come without a name; the campaign title always exists.
+      <PrizeSummary
+        prize={{ ...config.prize, name: config.prize.name || config.title }}
+      />
+    ),
     onConfirmText: intl.formatMessage({
       id: ETranslations.redemption_prize_submit__action,
     }),
@@ -224,6 +235,7 @@ function PrizeClaimPage() {
   const isMounted = useIsMounted();
   // A retry of the same payload reuses its key, so the server stores it once.
   const idempotencyRef = useRef<{ payload: string; key: string } | null>(null);
+  const failureToastRef = useRef<ReturnType<typeof Toast.error>>(undefined);
 
   const form = useForm<IPrizeAnswers>({
     defaultValues: Object.fromEntries(
@@ -240,24 +252,33 @@ function PrizeClaimPage() {
     return idempotencyRef.current.key;
   }, []);
 
+  // The code's current state, or null when it could not be loaded. The call can
+  // also reject (e.g. a background call timeout); the server message of the
+  // failed submit must still be shown then.
+  const loadCampaign = useCallback(async () => {
+    try {
+      const result =
+        await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
+          code,
+        });
+      return result.success ? result.data.prizeCampaign : null;
+    } catch {
+      return null;
+    }
+  }, [code]);
+
   // Load the new form. Answers carry over only where the field did not
   // change (see carryOverAnswer). A claim already on this device opens its
-  // detail instead.
-  const reloadConfig = useCallback(async (): Promise<
-    'reloaded' | 'claimed' | 'failed'
-  > => {
-    const result =
-      await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
-        code,
-      });
-    const next = result.success ? result.data.prizeCampaign : null;
-    if (!next || !isMounted.current) return 'failed';
+  // detail instead; only then the result is true.
+  const reloadConfig = useCallback(async (): Promise<boolean> => {
+    const next = await loadCampaign();
+    if (!next || !isMounted.current) return false;
     const { myClaim, ...nextConfig } = next;
     if (myClaim) {
       navigation.replace(EModalReferFriendsRoutes.PrizeClaimDetail, {
         record: myClaim,
       });
-      return 'claimed';
+      return true;
     }
     const current = form.getValues();
     const previous = new Map(config.fields.map((f) => [f.key, f]));
@@ -281,24 +302,27 @@ function PrizeClaimPage() {
       ),
     );
     setConfig(nextConfig);
-    return 'reloaded';
-  }, [code, config, form, intl.locale, isMounted, navigation]);
+    return false;
+  }, [config, form, intl.locale, isMounted, loadCampaign, navigation]);
 
   // A code this device already claimed opens its detail instead of an error.
   const openExistingClaim = useCallback(async () => {
-    const result =
-      await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
-        code,
-      });
-    const myClaim = result.success
-      ? result.data.prizeCampaign?.myClaim
-      : undefined;
+    const myClaim = (await loadCampaign())?.myClaim;
     if (!myClaim || !isMounted.current) return false;
     navigation.replace(EModalReferFriendsRoutes.PrizeClaimDetail, {
       record: myClaim,
     });
     return true;
-  }, [code, isMounted, navigation]);
+  }, [isMounted, loadCampaign, navigation]);
+
+  const showFailure = useCallback((title: string) => {
+    failureToastRef.current = Toast.error({
+      title,
+      // Plain toasts with the same title share one card. With an onClose this
+      // one keeps its own, so closing it never takes another caller's away.
+      onClose: () => undefined,
+    });
+  }, []);
 
   const submit = useCallback(
     // Runs after the confirm dialog has closed: the page owns the request,
@@ -308,6 +332,9 @@ function PrizeClaimPage() {
       if (submittingRef.current) return;
       submittingRef.current = true;
       setIsSubmitting(true);
+      // The last attempt's failure no longer holds; left alone, it would still
+      // be on screen over the success page.
+      failureToastRef.current?.close();
       let done = false;
       try {
         const payload = {
@@ -336,31 +363,24 @@ function PrizeClaimPage() {
             return;
           }
           if (!isMounted.current) return;
-          if (errorCode === EPrizeRedemptionErrorCode.ConfigChanged) {
-            const reload = await reloadConfig();
-            if (!isMounted.current) return;
-            if (reload === 'claimed') {
-              done = true;
-              return;
-            }
-            if (reload === 'failed') {
-              Toast.error({
-                title: intl.formatMessage({
-                  id: ETranslations.redemption_prize_submit_failed__msg,
-                }),
-              });
-              return;
-            }
+          // Whether or not the new form loaded, the error below says that it
+          // changed; submitting the old one again retries the load.
+          if (
+            errorCode === EPrizeRedemptionErrorCode.ConfigChanged &&
+            (await reloadConfig())
+          ) {
+            done = true;
+            return;
           }
-          Toast.error({
-            title:
-              result.error.code === EBtcRewardErrorCode.Unknown ||
+          if (!isMounted.current) return;
+          showFailure(
+            result.error.code === EBtcRewardErrorCode.Unknown ||
               !result.error.message
-                ? intl.formatMessage({
-                    id: ETranslations.redemption_prize_submit_failed__msg,
-                  })
-                : result.error.message,
-          });
+              ? intl.formatMessage({
+                  id: ETranslations.redemption_prize_submit_failed__msg,
+                })
+              : result.error.message,
+          );
           return;
         }
         done = true;
@@ -371,11 +391,11 @@ function PrizeClaimPage() {
         });
       } catch {
         if (!isMounted.current) return;
-        Toast.error({
-          title: intl.formatMessage({
+        showFailure(
+          intl.formatMessage({
             id: ETranslations.redemption_prize_submit_failed__msg,
           }),
-        });
+        );
       } finally {
         // A finished claim stays locked so a late tap cannot send it again.
         submittingRef.current = done;
@@ -391,6 +411,7 @@ function PrizeClaimPage() {
       navigation,
       openExistingClaim,
       reloadConfig,
+      showFailure,
     ],
   );
 

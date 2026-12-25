@@ -11,9 +11,15 @@ import {
   permissionRequired,
   providerApiMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
+import { IMPL_CFX } from '@onekeyhq/shared/src/engine/engineConsts';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  typedDataToJson,
+  validateTypedSignMessageDataV3V4,
+} from '@onekeyhq/shared/src/utils/messageUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { toBigIntHex } from '@onekeyhq/shared/src/utils/numberUtils';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type {
@@ -88,6 +94,22 @@ class ProviderApiConflux extends ProviderApiBase {
       await this.getAccountsInfo(request)
     )[0];
     this.assertAccountAddress(account, address, normalizeSigningAddress);
+
+    // CIP-23 typed data names the chain it is valid on, and the confirm page
+    // names the connected one. A request for another chain is refused here,
+    // before any confirm UI is shown; the confirm page runs the same check
+    // again on approval.
+    if (unsignedMessage?.type === EMessageTypesEth.TYPED_DATA_V4) {
+      try {
+        await validateTypedSignMessageDataV3V4(
+          unsignedMessage,
+          networkId ? networkUtils.getNetworkChainId({ networkId }) : undefined,
+          IMPL_CFX,
+        );
+      } catch (e) {
+        throw web3Errors.rpc.invalidParams((e as Error | undefined)?.message);
+      }
+    }
 
     return this.backgroundApi.serviceDApp.openSignMessageModal({
       request,
@@ -257,7 +279,7 @@ class ProviderApiConflux extends ProviderApiBase {
       request,
       {
         type: EMessageTypesEth.TYPED_DATA_V4,
-        message: messages[1],
+        message: typedDataToJson(messages[1]),
         payload: messages,
       },
       messages[0],
