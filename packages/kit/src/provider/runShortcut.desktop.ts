@@ -21,6 +21,7 @@ import { EUniversalSearchPages } from '@onekeyhq/shared/src/routes/universalSear
 import { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
 
 import { confirmCloseDirtyFormIfNeeded } from '../routes/config/deeplink/referralLandingOverlayGuard';
+import { webviewRefs } from '../views/Discovery/utils/explorerUtils';
 import { isSupportPanelFocused } from '../views/Intercom/client/supportPanel';
 
 import type { NavigationState } from '@react-navigation/core';
@@ -56,6 +57,22 @@ const OPENED_BY: Partial<Record<string, EShortcutEvents>> = {
   [EChainSelectorPages.UnifiedNetworkSelector]: EShortcutEvents.NetworkSelector,
 };
 
+// Only the browser answers these, while it is the tab in front.
+const BROWSER_KEYS = new Set([
+  EShortcutEvents.NewTab,
+  EShortcutEvents.ReOpenLastClosedTab,
+  EShortcutEvents.ViewHistory,
+  EShortcutEvents.ViewBookmark,
+]);
+
+// Whether a browser tab shows a site. A new tab page has none, and the sites of
+// the other tabs are hidden.
+const isSiteShown = () =>
+  Object.values(webviewRefs).some(
+    ({ innerRef }) =>
+      !!(innerRef as unknown as Element | null)?.getClientRects().length,
+  );
+
 // By a dialog of any kind, the lock screen, the guide or a hardware wallet.
 const isPageCovered = () =>
   !!overlayStore.getBlockingTop() || shortcutBlocker.isHeld();
@@ -78,7 +95,7 @@ function getAnswers(event: EShortcutEvents, route: IRootRoute) {
       (routeKey ? routeKey === page?.key : route?.name === ERootRoutes.Main),
   );
   // A page can have several of these: one opens.
-  return KINDS[event] === 'selector' || event === EShortcutEvents.NewTab
+  return KINDS[event] === 'selector'
     ? answers.filter(({ eventName }) => eventName).slice(0, 1)
     : answers;
 }
@@ -96,9 +113,12 @@ export function runShortcut(event: EShortcutEvents) {
 
   const kind = KINDS[event];
   const tab = getActiveTab();
+  const isInBrowserTab = tab === ETabRoutes.MultiTabBrowser;
+  const hasSite = isInBrowserTab && isSiteShown();
   const isOnSite =
-    tab === ETabRoutes.MultiTabBrowser ||
-    (tab === ETabRoutes.WebviewPerpTrade && event === EShortcutEvents.Refresh);
+    event === EShortcutEvents.Refresh
+      ? hasSite || tab === ETabRoutes.WebviewPerpTrade
+      : isInBrowserTab;
   if (kind === 'site' && !isOnSite) {
     // In every state: they hide or quit the app, or reload it when it hangs.
     answer(main);
@@ -113,6 +133,10 @@ export function runShortcut(event: EShortcutEvents) {
   }
   const isOwnPage = OPENED_BY[findFocusedRoute(state)?.name ?? ''] === event;
   if (kind === 'page' || isOwnPage || !getAnswers(event, main).length) return;
+  // A window stays when nothing would follow. Cmd+T is for the start page.
+  const isInBrowser = isInBrowserTab || tab === ETabRoutes.Discovery;
+  if (BROWSER_KEYS.has(event) && !isInBrowser) return;
+  if (event === EShortcutEvents.NewTab && hasSite) return;
   void closeWindowsThen(() => {
     // The window was what Cmd+W closed: the tab behind it stays.
     if (event !== EShortcutEvents.CloseTab) answer(main);

@@ -13,6 +13,7 @@ import {
   StackRouter,
   TabRouter,
   createNavigatorFactory,
+  useIsFocused,
   useNavigation,
   useNavigationBuilder,
   usePreventRemove,
@@ -68,6 +69,8 @@ function mockDo(effect: string) {
   };
 }
 const mockForms: unknown[] = [];
+// The browser tab in front shows a site, or a new tab page.
+let mockIsSiteShown = true;
 const mockDialogs: IDialogShowProps[] = [];
 
 jest.mock('@react-navigation/native', () =>
@@ -153,10 +156,11 @@ jest.mock('../views/Discovery/utils/explorerUtils', () => ({
   webviewRefs: {
     'tab-1': {
       innerRef: {
+        getClientRects: () => (mockIsSiteShown ? [{}] : []),
         getURL: () => 'https://example.com',
         goBack: mockDo('site back'),
         goForward: mockDo('site forward'),
-        reload: mockDo('reload site'),
+        reload: () => mockIsSiteShown && mockDo('reload site')(),
       },
     },
   },
@@ -249,6 +253,16 @@ function TestStack(props: IBuilderProps) {
   );
 }
 
+// The column of the browser in the side bar.
+const BROWSER: string[] = [ETabRoutes.Discovery, ETabRoutes.MultiTabBrowser];
+function BrowserColumn() {
+  useDiscoveryShortcuts();
+  useShortcuts(undefined, (event) => {
+    if (event === EShortcutEvents.ReOpenLastClosedTab) mockDo('last tab')();
+  });
+  return null;
+}
+
 // A tab stays mounted once it was visited, as in the app.
 function TestTabs(props: IBuilderProps) {
   const { state, descriptors, NavigationContent } = useNavigationBuilder(
@@ -259,6 +273,9 @@ function TestTabs(props: IBuilderProps) {
   visited.current.add(state.routes[state.index].key);
   return (
     <NavigationContent>
+      {BROWSER.includes(state.routes[state.index].name) ? (
+        <BrowserColumn />
+      ) : null}
       {state.routes
         .filter(({ key }) => visited.current.has(key))
         .map(({ key }) => (
@@ -319,13 +336,13 @@ function ReferPage() {
   return <OtherSelector />;
 }
 
-// The start page of the browser, with its search field.
-function DiscoveryPage() {
-  const navigation = useAppNavigation();
+// The start page of the browser, also on a new tab. Its search field takes the
+// focus only while the page is in front. The others stay mounted.
+function StartPage() {
+  const isInFront = useRef(false);
+  isInFront.current = useIsFocused();
   useShortcuts(EShortcutEvents.NewTab, () => {
-    navigation.pushModal(EModalRoutes.DiscoveryModal, {
-      screen: EDiscoveryModalRoutes.SearchModal,
-    });
+    setTimeout(() => isInFront.current && mockDo('search field')(), 200);
   });
   return null;
 }
@@ -340,7 +357,7 @@ function BrowserPage() {
     EShortcutEvents.ChangeCurrentTabUrl,
     mockDo('address field'),
   );
-  return null;
+  return mockIsSiteShown ? null : <StartPage />;
 }
 
 function WebPerpsPage() {
@@ -379,7 +396,7 @@ const TAB_PAGES = {
   [ETabRoutes.Earn]: EmptyPage,
   [ETabRoutes.ReferFriends]: createStack({ Refer: ReferPage }),
   [ETabRoutes.DeviceManagement]: EmptyPage,
-  [ETabRoutes.Discovery]: DiscoveryPage,
+  [ETabRoutes.Discovery]: StartPage,
   [ETabRoutes.MultiTabBrowser]: createStack({
     [ETabDiscoveryRoutes.TabDiscovery]: BrowserPage,
   }),
@@ -387,7 +404,6 @@ const TAB_PAGES = {
 };
 function MainPage() {
   useGlobalShortcuts();
-  useDiscoveryShortcuts();
   return (
     <Tabs.Navigator>
       {Object.entries(TAB_PAGES).map(([name, component]) => (
@@ -520,15 +536,32 @@ const TAB_KEYS: [EShortcutEvents, ETabRoutes][] = [
   [EShortcutEvents.TabBrowser, ETabRoutes.MultiTabBrowser],
   [EShortcutEvents.TabMyOneKey, ETabRoutes.DeviceManagement],
 ];
-const WINDOW_KEYS: [EShortcutEvents, string][] = [
-  [EShortcutEvents.UniversalSearch, EUniversalSearchPages.UniversalSearch],
-  [EShortcutEvents.ViewHistory, EDiscoveryModalRoutes.HistoryListModal],
-  [EShortcutEvents.ViewBookmark, EDiscoveryModalRoutes.BookmarkListModal],
+const WINDOW_KEYS: [EShortcutEvents, string, ETabRoutes][] = [
+  [
+    EShortcutEvents.UniversalSearch,
+    EUniversalSearchPages.UniversalSearch,
+    ETabRoutes.Home,
+  ],
+  [
+    EShortcutEvents.ViewHistory,
+    EDiscoveryModalRoutes.HistoryListModal,
+    ETabRoutes.MultiTabBrowser,
+  ],
+  [
+    EShortcutEvents.ViewBookmark,
+    EDiscoveryModalRoutes.BookmarkListModal,
+    ETabRoutes.Discovery,
+  ],
   [
     EShortcutEvents.AccountSelector,
     EAccountManagerStacksRoutes.AccountSelectorStack,
+    ETabRoutes.Home,
   ],
-  [EShortcutEvents.NetworkSelector, EChainSelectorPages.UnifiedNetworkSelector],
+  [
+    EShortcutEvents.NetworkSelector,
+    EChainSelectorPages.UnifiedNetworkSelector,
+    ETabRoutes.Home,
+  ],
 ];
 // B. They only do something to the page in front.
 const SITE_KEYS: [EShortcutEvents, string][] = [
@@ -548,6 +581,7 @@ beforeEach(async () => {
   mockEffects = [];
   mockForms.length = 0;
   mockDialogs.length = 0;
+  mockIsSiteShown = true;
   isGuarded = false;
   leavePage = undefined;
   askedToLeave = 0;
@@ -617,9 +651,10 @@ describe('nothing is open', () => {
     expect(seen).toEqual([{ tab, windows: [] }]);
   });
 
-  it.each(WINDOW_KEYS)('%s opens its window', async (key, page) => {
+  it.each(WINDOW_KEYS)('%s opens its window', async (key, page, tab) => {
+    goTo(tab);
     await press(key);
-    expect(seen).toEqual([{ tab: ETabRoutes.Home, windows: [page] }]);
+    expect(seen).toEqual([{ tab, windows: [page] }]);
   });
 
   it.each([
@@ -632,16 +667,16 @@ describe('nothing is open', () => {
     expect(mockEffects).toEqual([effect]);
   });
 
-  it('opens the search of the browser from every tab once its page is there', async () => {
-    await press(EShortcutEvents.NewTab);
-    expect(getShown()).toEqual({ tab: ETabRoutes.Home, windows: [] });
+  it('Cmd+T reaches the start page in front, and no hidden one', async () => {
     goTo(ETabRoutes.Discovery);
+    await press(EShortcutEvents.NewTab);
     goTo(ETabRoutes.Home);
     await press(EShortcutEvents.NewTab);
-    expect(getShown()).toEqual({
-      tab: ETabRoutes.Home,
-      windows: [EDiscoveryModalRoutes.SearchModal],
-    });
+    expect(mockEffects).toEqual(['search field']);
+    mockIsSiteShown = false;
+    goTo(ETabRoutes.MultiTabBrowser);
+    await press(EShortcutEvents.NewTab);
+    expect(mockEffects).toEqual(['search field', 'search field']);
   });
 
   it('opens a new browser tab, and copies the address of the wallet', async () => {
@@ -681,11 +716,15 @@ describe.each([
     expect(seen).toHaveLength(key === EShortcutEvents.TabPerps ? 2 : 1);
   });
 
-  it.each(WINDOW_KEYS)('%s closes it and opens its own', async (key, page) => {
-    openWindow();
-    await press(key);
-    expect(seen).toEqual([{ tab: ETabRoutes.Home, windows: [page] }]);
-  });
+  it.each(WINDOW_KEYS)(
+    '%s closes it and opens its own',
+    async (key, page, tab) => {
+      goTo(tab);
+      openWindow();
+      await press(key);
+      expect(seen).toEqual([{ tab, windows: [page] }]);
+    },
+  );
 
   it('closes it for a new browser tab', async () => {
     openWindow();
@@ -714,9 +753,29 @@ describe.each([
     openWindow();
     await press(EShortcutEvents.AccountSelector);
     await press(EShortcutEvents.NetworkSelector);
-    await press(EShortcutEvents.NewTab);
     await press(EShortcutEvents.TabDeveloper);
     expect(getShown()).toEqual({ tab: ETabRoutes.Market, windows });
+  });
+
+  it('keeps it when nothing would follow', async () => {
+    // The start page of the browser stays mounted behind the wallet.
+    goTo(ETabRoutes.Discovery);
+    goTo(ETabRoutes.Home);
+    openWindow();
+    await press(EShortcutEvents.NewTab);
+    await press(EShortcutEvents.ReOpenLastClosedTab);
+    await press(EShortcutEvents.ViewHistory);
+    await press(EShortcutEvents.ViewBookmark);
+    expect(getShown()).toEqual({ tab: ETabRoutes.Home, windows });
+
+    // A site has no search field, and a new tab page no site.
+    goTo(ETabRoutes.MultiTabBrowser);
+    openWindow();
+    await press(EShortcutEvents.NewTab);
+    mockIsSiteShown = false;
+    await press(EShortcutEvents.Refresh);
+    expect(getShown()).toEqual({ tab: ETabRoutes.MultiTabBrowser, windows });
+    expect(mockEffects).toEqual([]);
   });
 
   it('is all that Cmd+W closes over a site, and Cmd+R reloads the site', async () => {
@@ -741,11 +800,23 @@ describe.each([
     expect(mockEffects).toEqual(['reload site', 'reload site']);
   });
 
-  it('closes for the search of the browser once its page is there', async () => {
-    goTo(ETabRoutes.Discovery);
-    openWindow();
-    await press(EShortcutEvents.NewTab);
-    expect(getShown().windows).toEqual([EDiscoveryModalRoutes.SearchModal]);
+  it('closes for the start page of the browser, and for the last closed tab', async () => {
+    mockIsSiteShown = false;
+    for (const tab of BROWSER) {
+      goTo(tab as ETabRoutes);
+      openWindow();
+      await press(EShortcutEvents.NewTab);
+      expect(getShown()).toEqual({ tab, windows: [] });
+      openWindow();
+      await press(EShortcutEvents.ReOpenLastClosedTab);
+      expect(getShown()).toEqual({ tab, windows: [] });
+    }
+    expect(mockEffects).toEqual([
+      'search field',
+      'last tab',
+      'search field',
+      'last tab',
+    ]);
   });
 
   it('closes for the settings', async () => {
@@ -901,17 +972,21 @@ describe('who answers', () => {
     expect(getShown().windows).toHaveLength(1);
   });
 
-  it.each(WINDOW_KEYS)('%s leaves its own window alone', async (key) => {
-    await press(key);
-    const { windows } = getShown();
-    const { key: routeKey } =
-      rootNavigationRef.current?.getRootState().routes.at(-1) ?? {};
-    await press(key);
-    expect(getShown().windows).toEqual(windows);
-    expect(rootNavigationRef.current?.getRootState().routes.at(-1)?.key).toBe(
-      routeKey,
-    );
-  });
+  it.each(WINDOW_KEYS)(
+    '%s leaves its own window alone',
+    async (key, _, tab) => {
+      goTo(tab);
+      await press(key);
+      const { windows } = getShown();
+      const { key: routeKey } =
+        rootNavigationRef.current?.getRootState().routes.at(-1) ?? {};
+      await press(key);
+      expect(getShown().windows).toEqual(windows);
+      expect(rootNavigationRef.current?.getRootState().routes.at(-1)?.key).toBe(
+        routeKey,
+      );
+    },
+  );
 
   it('a key opens its page anew from another page of the same window', async () => {
     await press(EShortcutEvents.AccountSelector);
@@ -1017,6 +1092,7 @@ it('follows keys that come right after each other', async () => {
   openModal();
   await press(EShortcutEvents.TabMarket, EShortcutEvents.TabSwap);
   expect(getShown()).toEqual({ tab: ETabRoutes.Swap, windows: [] });
+  goTo(ETabRoutes.MultiTabBrowser);
   await press(EShortcutEvents.UniversalSearch, EShortcutEvents.UniversalSearch);
   expect(getShown().windows).toEqual([EUniversalSearchPages.UniversalSearch]);
   await press(EShortcutEvents.ViewHistory, EShortcutEvents.TabEarn);
