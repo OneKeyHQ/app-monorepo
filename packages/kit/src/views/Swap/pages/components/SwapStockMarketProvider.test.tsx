@@ -42,6 +42,8 @@ let mockVariantsError = false;
 let mockCachedParentId: string | undefined;
 let mockProviderStockId: string | undefined;
 let mockIdentityFetcher: () => Promise<unknown>;
+let mockIdentityResult: unknown;
+let mockStockTokenStatus = 'ready';
 let mockSelection: ReturnType<typeof useSwapStockSelection>;
 let mockDisplayVariants: IMarketStockTokenVariant[] | undefined;
 let mockCachedPreview: IMarketStockPublicItem | undefined;
@@ -56,7 +58,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useLocaleVariant', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: (fetcher: typeof mockIdentityFetcher) => {
     mockIdentityFetcher = fetcher;
-    return { result: undefined, run: jest.fn() };
+    return { result: mockIdentityResult, run: jest.fn() };
   },
 }));
 jest.mock(
@@ -113,7 +115,7 @@ jest.mock('./SwapStockTradeProvider', () => ({
   useSwapStockTradeContext: () => ({
     currentStockToken: mockCurrentToken,
     selectStockSwapToken: mockCommitToken,
-    stockTokenStatus: 'ready',
+    stockTokenStatus: mockStockTokenStatus,
     tradeSide: mockTradeSide,
   }),
 }));
@@ -189,6 +191,8 @@ beforeEach(() => {
   mockVariantsPending = false;
   mockVariantsError = false;
   mockCachedParentId = undefined;
+  mockIdentityResult = undefined;
+  mockStockTokenStatus = 'ready';
   mockCachedPreview = undefined;
   mockFetchSelection.mockResolvedValue(targetToken);
   mockRiskCheck.mockReset().mockResolvedValue(false);
@@ -273,6 +277,53 @@ it.each([false, true])(
     expect(mockSelection?.stockSelectionPending).toBe(false);
   },
 );
+
+describe('stock identity of the current token', () => {
+  it.each(['resolved', 'unmatched or failed'] as const)(
+    'stays pending until the lookup for a token without a stock id is %s',
+    async (outcome) => {
+      const token: ISwapToken = { ...mockCurrentToken, stock: undefined };
+      mockCurrentToken = token;
+      if (outcome === 'resolved') {
+        mockFetchIdentity.mockResolvedValueOnce(targetStock);
+      } else {
+        mockFetchIdentity.mockRejectedValueOnce(new Error('No stock match'));
+      }
+      const view = render(<Subject />);
+      expect(mockSelection?.identityResolutionPending).toBe(true);
+      expect(mockSelection?.identityResolutionError).toBe(false);
+
+      mockIdentityResult = await mockIdentityFetcher();
+      view.rerender(<Subject />);
+      expect(mockSelection?.identityResolutionPending).toBe(false);
+      expect(mockSelection?.identityResolutionError).toBe(
+        outcome !== 'resolved',
+      );
+
+      // A result for the previous token says nothing about the next one.
+      mockCurrentToken = { ...token, contractAddress: '0xother' };
+      view.rerender(<Subject />);
+      expect(mockSelection?.identityResolutionPending).toBe(true);
+      expect(mockSelection?.identityResolutionError).toBe(false);
+    },
+  );
+
+  it('is never pending for a token that already names its stock', () => {
+    render(<Subject />);
+    expect(mockSelection?.identityResolutionPending).toBe(false);
+  });
+
+  it('is pending without a token only while the default one loads', () => {
+    mockCurrentToken = undefined as unknown as ISwapToken;
+    mockStockTokenStatus = 'initializing';
+    const view = render(<Subject />);
+    expect(mockSelection?.identityResolutionPending).toBe(true);
+
+    mockStockTokenStatus = 'empty';
+    view.rerender(<Subject />);
+    expect(mockSelection?.identityResolutionPending).toBe(false);
+  });
+});
 
 it('keeps the committed display until cold variant identity is ready, then switches before the trade token', async () => {
   mockDisplayVariants = undefined;

@@ -81,6 +81,7 @@ const openStockDetail: IMarketStockPublicDetail = {
 let mockStockDetailState = createStockDetailState();
 let mockStockSelectionPending = false;
 let mockIdentityResolutionError = false;
+let mockIdentityResolutionPending = false;
 const mockRetryIdentityResolution = jest.fn();
 let mockUseRealStockDetail = false;
 let mockChartMode: 'simple' | 'pro' = 'simple';
@@ -357,6 +358,7 @@ jest.mock('./SwapStockMarketProvider', () => ({
   useSwapStockSelection: () => ({
     stockSelectionPending: mockStockSelectionPending,
     identityResolutionError: mockIdentityResolutionError,
+    identityResolutionPending: mockIdentityResolutionPending,
     retryIdentityResolution: mockRetryIdentityResolution,
     loadingScopes: { tradeTarget: mockStockSelectionPending },
   }),
@@ -519,6 +521,8 @@ describe('Swap Stock chart and headline price ownership', () => {
   afterEach(() => {
     mockChartMode = 'simple';
     mockProSourceAvailable = false;
+    mockIdentityResolutionError = false;
+    mockIdentityResolutionPending = false;
   });
 
   it.each([
@@ -563,6 +567,44 @@ describe('Swap Stock chart and headline price ownership', () => {
     rerender(<SwapStockMarketPanel />);
     expect(mockSimpleChart.mock.calls.at(-1)?.[0].priceMode).toBe('token');
   });
+
+  it.each([
+    ['simple', false],
+    ['simple', true],
+    ['pro', false],
+    ['pro', true],
+  ] as const)(
+    'draws neither quote in %s mode while the stock identity resolves (failed: %s)',
+    (chartMode, failed) => {
+      mockChartMode = chartMode;
+      mockProSourceAvailable = true;
+      mockStockDetailState.stockId = undefined;
+      mockStockDetailState.stockDetail = undefined;
+      mockStockDetailState.isStockDetailReady = false;
+      mockIdentityResolutionPending = true;
+      const { rerender } = render(<SwapStockMarketPanel />);
+      expect(mockSimpleChart).not.toHaveBeenCalled();
+      expect(mockProChart).not.toHaveBeenCalled();
+      expect(screen.queryByText('343.17')).toBeNull();
+      expect(screen.queryByTestId('swap-stock-chart-range-1D')).toBeNull();
+
+      mockIdentityResolutionPending = false;
+      if (failed) {
+        mockIdentityResolutionError = true;
+      } else {
+        mockStockDetailState.stockId = 'AAPL';
+        mockStockDetailState.stockDetail = openStockDetail;
+        mockStockDetailState.isStockDetailReady = true;
+      }
+      rerender(<SwapStockMarketPanel />);
+      expect(screen.getByTestId('swap-stock-price').textContent).toContain(
+        failed ? '343.17' : '340.97',
+      );
+      expect(
+        chartMode === 'simple' ? mockSimpleChart : mockProChart,
+      ).toHaveBeenCalled();
+    },
+  );
 
   it('shows only the token price when the share quote failed', () => {
     mockStockDetailState.stockDetail = undefined;

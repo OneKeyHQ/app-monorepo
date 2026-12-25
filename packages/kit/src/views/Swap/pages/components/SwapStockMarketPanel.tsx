@@ -567,7 +567,7 @@ export function SwapStockMarketPanel({
       priceMode,
       handlePriceModeChange,
       sharePriceAvailable,
-      isPriceSourceReady,
+      isPriceSourceReady: isStockPriceSourceReady,
     },
   } = useStockDetail();
   const tokenTrading = useSelectedStockTokenTrading(priceMode === 'token');
@@ -597,6 +597,10 @@ export function SwapStockMarketPanel({
     tokenScopeKey,
   );
   const selection = useSwapStockSelection();
+  // No stock id reads as token-only, so a stock still being identified would
+  // show the token price first and then jump to the share price.
+  const isPriceSourceReady =
+    isStockPriceSourceReady && !selection?.identityResolutionPending;
   const marketData = useMemo(
     () =>
       tokenDetail && stockDetail
