@@ -110,6 +110,21 @@ const signatureConfirmPathConfig = [
   route({ name: EModalSignatureConfirmRoutes.WeblnSendPayment }),
 ];
 
+// Only the extension opens these screens by address, the other platforms open
+// them through the navigation.
+const dAppRequestModalPathConfig = platformEnv.isExtension
+  ? [
+      route({
+        name: EModalRoutes.DAppConnectionModal,
+        children: dAppConnectionPathConfig,
+      }),
+      route({
+        name: EModalRoutes.SignatureConfirmModal,
+        children: signatureConfirmPathConfig,
+      }),
+    ]
+  : [];
+
 const onboardingV2PagePathConfig = [
   route({
     name: EOnboardingPagesV2.GetStarted,
@@ -126,7 +141,10 @@ const onboardingV2PagePathConfig = [
 ];
 
 const modalRouteNames = Object.values(EModalRoutes).filter(
-  (name) => name !== EModalRoutes.TestModal,
+  (name) =>
+    name !== EModalRoutes.TestModal &&
+    name !== EModalRoutes.DAppConnectionModal &&
+    name !== EModalRoutes.SignatureConfirmModal,
 );
 
 const modalRouteOverrides: Partial<Record<EModalRoutes, IRoutePathConfig>> = {
@@ -161,20 +179,13 @@ const modalRouteOverrides: Partial<Record<EModalRoutes, IRoutePathConfig>> = {
     name: EModalRoutes.ReferFriendsModal,
     children: [route({ name: EModalReferFriendsRoutes.ReferAFriend })],
   }),
-  [EModalRoutes.DAppConnectionModal]: route({
-    name: EModalRoutes.DAppConnectionModal,
-    children: dAppConnectionPathConfig,
-  }),
-  [EModalRoutes.SignatureConfirmModal]: route({
-    name: EModalRoutes.SignatureConfirmModal,
-    children: signatureConfirmPathConfig,
-  }),
 };
 
 export const modalRouterPathConfig: IRoutePathConfig[] = [
   ...modalRouteNames.map(
     (name) => modalRouteOverrides[name] ?? route({ name }),
   ),
+  ...dAppRequestModalPathConfig,
   ...(platformEnv.isDev
     ? [
         route({
@@ -190,16 +201,9 @@ export const fullModalRouterPathConfig: IRoutePathConfig[] = [
     name: EModalRoutes.AppUpdateModal,
     children: appUpdatePathConfig,
   }),
-  route({
-    name: EModalRoutes.DAppConnectionModal,
-    children: dAppConnectionPathConfig,
-  }),
   route({ name: EModalRoutes.ReceiveModal }),
   route({ name: EModalRoutes.SendModal }),
-  route({
-    name: EModalRoutes.SignatureConfirmModal,
-    children: signatureConfirmPathConfig,
-  }),
+  ...dAppRequestModalPathConfig,
 ];
 
 export const fullScreenPushRouterPathConfig: IRoutePathConfig[] = [

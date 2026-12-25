@@ -243,21 +243,6 @@ export const buildAllowList = (
         showUrl: true,
         showParams: false,
       },
-    [pagePath`${ERootRoutes.Modal}${EModalRoutes.SignatureConfirmModal}${EModalSignatureConfirmRoutes.TxConfirmFromDApp}`]:
-      {
-        showUrl: true,
-        showParams: true,
-      },
-    [pagePath`${ERootRoutes.Modal}${EModalRoutes.SignatureConfirmModal}${EModalSignatureConfirmRoutes.BatchTxConfirmFromDApp}`]:
-      {
-        showUrl: true,
-        showParams: true,
-      },
-    [pagePath`${ERootRoutes.Modal}${EModalRoutes.SignatureConfirmModal}${EModalSignatureConfirmRoutes.MessageConfirmFromDApp}`]:
-      {
-        showUrl: true,
-        showParams: true,
-      },
     [pagePath`${ERootRoutes.Modal}${EModalRoutes.AppUpdateModal}${EAppUpdateRoutes.UpdatePreview}`]:
       {
         showUrl: true,
@@ -326,6 +311,19 @@ export const buildAllowList = (
       showUrl: true,
       showParams: true,
     };
+    // A request of a site opens these pages in a window of their own, by address.
+    [
+      EModalSignatureConfirmRoutes.TxConfirmFromDApp,
+      EModalSignatureConfirmRoutes.BatchTxConfirmFromDApp,
+      EModalSignatureConfirmRoutes.MessageConfirmFromDApp,
+    ].forEach((pageName) => {
+      rules[
+        pagePath`${ERootRoutes.Modal}${EModalRoutes.SignatureConfirmModal}${pageName}`
+      ] = {
+        showUrl: true,
+        showParams: true,
+      };
+    });
   }
 
   if (platformEnv.isWeb) {
