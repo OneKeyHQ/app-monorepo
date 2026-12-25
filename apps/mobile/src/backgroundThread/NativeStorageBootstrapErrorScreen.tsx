@@ -16,6 +16,7 @@ import {
 
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { ETranslations } from '@onekeyhq/shared/src/locale/enum/translations';
+import { canCompleteAppStorageRepair } from '@onekeyhq/shared/src/storage/nativeStorageTypes';
 import type {
   INativeAppStorageRepairSummary,
   INativeStorageMigrationRecoveryTarget,
@@ -320,10 +321,7 @@ export function NativeStorageBootstrapErrorScreen({
       </>
     );
   } else if (recoveryTarget === 'appStorage' && storageRepairSummary) {
-    const requiresForce =
-      storageRepairSummary.successfulCount === 0 ||
-      storageRepairSummary.failedCount > 0 ||
-      !storageRepairSummary.scanComplete;
+    const requiresForce = !canCompleteAppStorageRepair(storageRepairSummary);
     recoveryAction = (
       <>
         {requiresForce && testSessionId ? (
@@ -389,7 +387,11 @@ export function NativeStorageBootstrapErrorScreen({
       {recoveryTarget === 'appStorage' && storageRepairSummary ? (
         <>
           <Text style={styles.message}>
-            {`Successful: ${storageRepairSummary.successfulCount}. Failed: ${storageRepairSummary.failedCount}. Kept from MMKV: ${storageRepairSummary.preservedCount}. Restored from legacy storage: ${storageRepairSummary.recoveredCount}.`}
+            {isRepairCompleted &&
+            storageRepairSummary.successfulCount === 0 &&
+            canCompleteAppStorageRepair(storageRepairSummary)
+              ? 'No local records were found. Your address book and local history may be unavailable.'
+              : `Successful: ${storageRepairSummary.successfulCount}. Failed: ${storageRepairSummary.failedCount}. Kept from MMKV: ${storageRepairSummary.preservedCount}. Restored from legacy storage: ${storageRepairSummary.recoveredCount}.`}
           </Text>
           {!storageRepairSummary.scanComplete ? (
             <Text style={styles.message}>
