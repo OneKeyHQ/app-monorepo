@@ -247,8 +247,16 @@ export function convertThirdPartyDeviceError(
     case ThirdPartyHwErrorCode.ChainNotSupported:
       return new ThirdPartyErrors.ThirdPartyChainNotSupported(props);
 
-    case ThirdPartyHwErrorCode.OperationTimeout:
-      return new ThirdPartyErrors.ThirdPartyOperationTimeout(props);
+    case ThirdPartyHwErrorCode.OperationTimeout: {
+      const reason = payload.params?.reason;
+      let key: ETranslations | undefined;
+      if (reason === 'trezor-safe7-webusb-write-timeout-after-reconnect') {
+        key = ETranslations.troubleshooting_replug_usb_cable;
+      } else if (reason === 'trezor-safe7-webusb-no-response') {
+        key = ETranslations.troubleshooting_unlock_device;
+      }
+      return new ThirdPartyErrors.ThirdPartyOperationTimeout({ ...props, key });
+    }
 
     case ThirdPartyHwErrorCode.BlePairingTimeout:
       return new ThirdPartyErrors.ThirdPartyBlePairingTimeout(props);
