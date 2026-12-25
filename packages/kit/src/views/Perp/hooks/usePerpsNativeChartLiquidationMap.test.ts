@@ -640,6 +640,8 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       ['halfway up in one too low for it', 60_050, 60, [59_900, 60_100]],
       ['in the middle of prices above', 61_500, 400, [61_000, 62_000]],
       ['in the middle of prices below', 58_500, 400, [58_000, 59_000]],
+      ['halfway to zero on an axis below it', 30_000, 400, [-90_000, 60_099]],
+      ['1% above without a price in view', 60_600, 400, [-90_000, -10_000]],
     ] as const)('starts %s', (_, price, height, range) => {
       const { result } = renderMap(BTC);
       expect(startOf(result)).toBe(MARK * 1.01);

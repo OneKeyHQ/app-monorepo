@@ -346,12 +346,14 @@ export function usePerpsNativeChartLiquidationMap(
     const isUsualInView = usual >= minPrice && usual <= maxPrice;
     const latest = latestPriceRef.current;
     const price = latest?.coin === coin ? latest.price : markPrice;
-    const from = Math.min(maxPrice, Math.max(minPrice, price));
+    // The axis can go on below zero, where no price is.
+    const bottom = Math.max(0, minPrice);
+    const from = Math.min(maxPrice, Math.max(bottom, price));
     const pixel = (maxPrice - minPrice) / priceChartHeight;
-    const minRoom = Math.min(WHAT_IF_MIN_ROOM_PX * pixel, from - minPrice);
-    const to = maxPrice - from >= minRoom ? maxPrice : minPrice;
+    const minRoom = Math.min(WHAT_IF_MIN_ROOM_PX * pixel, from - bottom);
+    const start = (from + (maxPrice - from >= minRoom ? maxPrice : bottom)) / 2;
     setWhatIfStart(
-      isUsualInView ? undefined : { coin, price: (from + to) / 2 },
+      isUsualInView || start <= 0 ? undefined : { coin, price: start },
     );
   }, [coin, drawnInterval, isCurrentSource, isWhatIfShown]);
   let whatIfPrice: number | undefined;
