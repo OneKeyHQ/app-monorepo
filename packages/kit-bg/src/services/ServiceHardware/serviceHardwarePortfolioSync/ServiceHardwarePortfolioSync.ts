@@ -984,6 +984,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
     deviceConnectId,
     eventPayload,
     hardwareTransportType,
+    oneKeyOperationLease,
     syncMode,
     targetKey,
   }: {
@@ -991,6 +992,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
     deviceConnectId: string;
     eventPayload: IPortfolioSyncSettledPayload;
     hardwareTransportType?: EHardwareTransportType;
+    oneKeyOperationLease?: IOneKeyHardwareOperationLease;
     syncMode: IPortfolioSyncMode;
     targetKey: string;
   }): Promise<'verified' | 'unavailable' | 'mismatch' | 'locked'> {
@@ -1029,6 +1031,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
         desktopBleExecution,
         deviceConnectId,
         hardwareTransportType,
+        oneKeyOperationLease,
         syncMode,
       });
     }
@@ -1047,6 +1050,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
             }
           : {}),
         ...(hardwareTransportType ? { hardwareTransportType } : {}),
+        ...(oneKeyOperationLease ? { oneKeyOperationLease } : {}),
         ...(syncMode === 'silent' ? { persistTransportType: false } : {}),
         params: { scope: 'firmware' },
         silentMode: syncMode === 'silent',
@@ -1089,11 +1093,13 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
     desktopBleExecution,
     deviceConnectId,
     hardwareTransportType,
+    oneKeyOperationLease,
     syncMode,
   }: {
     desktopBleExecution?: IDesktopBleSyncExecution;
     deviceConnectId: string;
     hardwareTransportType?: EHardwareTransportType;
+    oneKeyOperationLease?: IOneKeyHardwareOperationLease;
     syncMode: IPortfolioSyncMode;
   }): Promise<'verified' | 'locked'> {
     try {
@@ -1109,6 +1115,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
             }
           : {}),
         ...(hardwareTransportType ? { hardwareTransportType } : {}),
+        ...(oneKeyOperationLease ? { oneKeyOperationLease } : {}),
         ...(syncMode === 'silent' ? { persistTransportType: false } : {}),
         params: { scope: 'runtime' },
         silentMode: syncMode === 'silent',
@@ -2626,8 +2633,10 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
         return;
       }
     }
-    const runUpload = async () => {
+    const runUpload = async (lease?: IOneKeyHardwareOperationLease) => {
+      const abortSignal = lease?.signal;
       const isExecutionCurrent = () =>
+        !abortSignal?.aborted &&
         this.isCurrentSyncGeneration(targetKey, generation) &&
         (!desktopBleExecution ||
           this.isDesktopBleSyncExecutionCurrent({
@@ -2790,15 +2799,12 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
           desktopBleExecution.generation,
         );
       }
-      const deviceIdentityStatus =
-        await this.getPreparedUploadDeviceIdentityStatus({
-          desktopBleExecution,
-          deviceConnectId: hardwareConnectId,
-          eventPayload,
-          hardwareTransportType,
-          syncMode,
-          targetKey,
+      const onAbort = () => {
+        void this.backgroundApi.serviceHardware.cancel({
+          connectId: hardwareConnectId,
+          oneKeyOperationLease: lease,
         });
+      };
       if (!isExecutionCurrent()) {
         this.releaseInFlightReservation({
           contentHash: artifacts.contentHash,
@@ -2807,58 +2813,85 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
         });
         return;
       }
-      if (deviceIdentityStatus !== 'verified') {
-        this.releaseInFlightReservation({
-          contentHash: artifacts.contentHash,
-          generation,
-          targetKey,
-        });
-        if (deviceIdentityStatus === 'unavailable') {
-          return this.handleDeviceIdentityUnavailable({
+      abortSignal?.addEventListener('abort', onAbort, { once: true });
+      let lastAttemptAt = 0;
+      let uploadResult: PromiseSettledResult<{ portfolioUpdated: boolean }>;
+      let attemptStateResult: PromiseSettledResult<unknown>;
+      try {
+        const deviceIdentityStatus =
+          await this.getPreparedUploadDeviceIdentityStatus({
+            desktopBleExecution,
+            deviceConnectId: hardwareConnectId,
             eventPayload,
+            hardwareTransportType,
+            oneKeyOperationLease: lease,
+            syncMode,
             targetKey,
           });
+        if (!isExecutionCurrent()) {
+          this.releaseInFlightReservation({
+            contentHash: artifacts.contentHash,
+            generation,
+            targetKey,
+          });
+          return;
         }
-        if (deviceIdentityStatus === 'locked') {
-          return this.handleDeviceLockedSkip({ eventPayload, targetKey });
+        if (deviceIdentityStatus !== 'verified') {
+          this.releaseInFlightReservation({
+            contentHash: artifacts.contentHash,
+            generation,
+            targetKey,
+          });
+          if (deviceIdentityStatus === 'unavailable') {
+            return this.handleDeviceIdentityUnavailable({
+              eventPayload,
+              targetKey,
+            });
+          }
+          if (deviceIdentityStatus === 'locked') {
+            return this.handleDeviceLockedSkip({ eventPayload, targetKey });
+          }
+          return this.handleDeviceIdentityMismatch({ eventPayload, targetKey });
         }
-        return this.handleDeviceIdentityMismatch({ eventPayload, targetKey });
-      }
 
-      const lastAttemptAt = Date.now();
-      // Start both operations in the same event loop turn so lastAttemptAt
-      // always corresponds to a hardware upload that has actually started.
-      this.logSyncLifecycle('upload-started', telemetry);
-      const hardwareUploadPromise =
-        this.backgroundApi.serviceHardware.uploadPortfolioPackage({
-          connectId: hardwareConnectId,
-          ...(desktopBleExecution
-            ? {
-                desktopBleReuseConnectedOnly: true,
-              }
-            : {}),
-          ...(hardwareTransportType ? { hardwareTransportType } : {}),
-          packageBase64: serverPackageBase64,
-          ...(syncMode === 'interactive'
-            ? { uiMode: 'progress' as const }
-            : {}),
-        });
-      const [uploadResult, attemptStateResult] = await Promise.allSettled([
-        hardwareUploadPromise
-          .then((upload) => {
-            telemetry.deviceApplied = upload.portfolioUpdated;
-            return upload;
-          })
-          .finally(() => {
-            telemetry.hardwareDurationMs = Math.max(
-              Date.now() - lastAttemptAt,
-              0,
-            );
+        lastAttemptAt = Date.now();
+        // Start both operations in the same event loop turn so lastAttemptAt
+        // always corresponds to a hardware upload that has actually started.
+        this.logSyncLifecycle('upload-started', telemetry);
+        const hardwareUploadPromise =
+          this.backgroundApi.serviceHardware.uploadPortfolioPackage({
+            connectId: hardwareConnectId,
+            ...(desktopBleExecution
+              ? {
+                  desktopBleReuseConnectedOnly: true,
+                }
+              : {}),
+            ...(hardwareTransportType ? { hardwareTransportType } : {}),
+            ...(lease ? { oneKeyOperationLease: lease } : {}),
+            packageBase64: serverPackageBase64,
+            ...(syncMode === 'interactive'
+              ? { uiMode: 'progress' as const }
+              : {}),
+          });
+        [uploadResult, attemptStateResult] = await Promise.allSettled([
+          hardwareUploadPromise
+            .then((upload) => {
+              telemetry.deviceApplied = upload.portfolioUpdated;
+              return upload;
+            })
+            .finally(() => {
+              telemetry.hardwareDurationMs = Math.max(
+                Date.now() - lastAttemptAt,
+                0,
+              );
+            }),
+          this.portfolioSyncDb.updateTargetState(targetKey, {
+            lastAttemptAt,
           }),
-        this.portfolioSyncDb.updateTargetState(targetKey, {
-          lastAttemptAt,
-        }),
-      ]);
+        ]);
+      } finally {
+        abortSignal?.removeEventListener('abort', onAbort);
+      }
       // Keep the global hardware lock until the device call settles, even if
       // persisting the attempt state fails first.
       if (uploadResult.status === 'rejected') {
@@ -3007,7 +3040,11 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
         })()
       : this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
           runUpload,
-          { deviceKey: targetKey, lease: oneKeyOperationLease },
+          {
+            deviceKey: targetKey,
+            lease: oneKeyOperationLease,
+            priority: syncMode === 'silent' ? 'background' : 'normal',
+          },
         );
     const fullUploadPromise = (async () => {
       const result = await uploadPromise;

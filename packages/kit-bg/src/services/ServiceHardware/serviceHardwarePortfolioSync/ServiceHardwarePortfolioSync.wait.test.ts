@@ -1865,14 +1865,19 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
 
     await serviceInternals.syncSettledPortfolio(buildHardwarePayload());
 
-    expect(getDeviceState).toHaveBeenCalledWith({
-      connectId: 'PRO2_CONNECT_ID',
-      hardwareCallContext: EHardwareCallContext.BACKGROUND_NON_INTERACTIVE,
-      hardwareTransportType: EHardwareTransportType.WEBUSB,
-      persistTransportType: false,
-      params: { scope: 'firmware' },
-      silentMode: true,
-    });
+    expect(getDeviceState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectId: 'PRO2_CONNECT_ID',
+        hardwareCallContext: EHardwareCallContext.BACKGROUND_NON_INTERACTIVE,
+        hardwareTransportType: EHardwareTransportType.WEBUSB,
+        oneKeyOperationLease: expect.objectContaining({
+          deviceKey: 'db-device-1',
+        }),
+        persistTransportType: false,
+        params: { scope: 'firmware' },
+        silentMode: true,
+      }),
+    );
     expect(updateTargetState).not.toHaveBeenCalled();
     expect(uploadPortfolioPackage).not.toHaveBeenCalled();
     expect((service as unknown as { lastResult: unknown }).lastResult).toEqual(
@@ -2280,6 +2285,9 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
     expect(uploadPortfolioPackage).toHaveBeenCalledWith({
       connectId: 'PRO2_CONNECT_ID',
       hardwareTransportType: EHardwareTransportType.BLE,
+      oneKeyOperationLease: expect.objectContaining({
+        deviceKey: 'db-device-1',
+      }),
       packageBase64: 'AQID',
       uiMode: 'progress',
     });
@@ -3255,6 +3263,9 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
       expect(uploadPortfolioPackage).toHaveBeenCalledWith({
         connectId: 'PRO2_CONNECT_ID',
         hardwareTransportType: EHardwareTransportType.WEBUSB,
+        oneKeyOperationLease: expect.objectContaining({
+          deviceKey: 'db-device-1',
+        }),
         packageBase64: 'AQID',
       });
     } finally {
@@ -3313,6 +3324,9 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
       expect(uploadPortfolioPackage).toHaveBeenCalledWith({
         connectId: 'PRO2_CONNECT_ID',
         hardwareTransportType: EHardwareTransportType.WEBUSB,
+        oneKeyOperationLease: expect.objectContaining({
+          deviceKey: 'db-device-1',
+        }),
         packageBase64: 'AQID',
       });
       expect(
@@ -4040,6 +4054,9 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
     expect(uploadPortfolioPackage).toHaveBeenCalledWith({
       connectId: 'PRO2_CONNECT_ID',
       hardwareTransportType: EHardwareTransportType.WEBUSB,
+      oneKeyOperationLease: expect.objectContaining({
+        deviceKey: 'db-device-1',
+      }),
       packageBase64: 'AQID',
     });
     expect(updateTargetState).toHaveBeenCalled();
@@ -4460,6 +4477,131 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
     ).toEqual({
       contentHash: 'same-hash',
       generation: 2,
+    });
+  });
+
+  test('acquires a background lease for silent USB sync and stops before upload when preempted', async () => {
+    const controller = new AbortController();
+    const lease: IOneKeyHardwareOperationLease = {
+      deviceKey: 'db-device-1',
+      owner: Symbol('bg-usb'),
+      priority: 'background',
+      signal: controller.signal,
+    };
+    const cancel = jest.fn().mockResolvedValue(undefined);
+    let resolveDeviceState!: () => void;
+    let markDeviceStateStarted!: () => void;
+    const deviceStateStarted = new Promise<void>((resolve) => {
+      markDeviceStateStarted = resolve;
+    });
+    const {
+      getDeviceState,
+      runExclusiveOneKeyOperation,
+      service,
+      serviceInternals,
+      uploadPortfolioPackage,
+    } = prepareHardwareSync({
+      busyResults: [false],
+      hardwareTransportType: EHardwareTransportType.WEBUSB,
+    });
+    (
+      service as unknown as {
+        backgroundApi: { serviceHardware: { cancel: jest.Mock } };
+      }
+    ).backgroundApi.serviceHardware.cancel = cancel;
+    runExclusiveOneKeyOperation.mockImplementationOnce(
+      async (operation: (arg: IOneKeyHardwareOperationLease) => unknown) =>
+        operation(lease),
+    );
+    getDeviceState.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          markDeviceStateStarted();
+          resolveDeviceState = () =>
+            resolve({
+              identity: { deviceId: 'PRO2_DEVICE_ID' },
+              status: { mode: EOneKeyDeviceMode.normal, unlocked: true },
+            });
+        }),
+    );
+
+    const task = serviceInternals.syncSettledPortfolio(buildHardwarePayload());
+    await deviceStateStarted;
+    expect(runExclusiveOneKeyOperation).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({
+        deviceKey: 'db-device-1',
+        priority: 'background',
+      }),
+    );
+    expect(getDeviceState).toHaveBeenCalledWith(
+      expect.objectContaining({ oneKeyOperationLease: lease }),
+    );
+
+    controller.abort();
+    resolveDeviceState();
+    await task;
+
+    expect(cancel).toHaveBeenCalledWith({
+      connectId: 'PRO2_CONNECT_ID',
+      oneKeyOperationLease: lease,
+    });
+    expect(uploadPortfolioPackage).not.toHaveBeenCalled();
+  });
+
+  test('cancels in-flight silent portfolio upload when its background lease aborts', async () => {
+    const controller = new AbortController();
+    const lease: IOneKeyHardwareOperationLease = {
+      deviceKey: 'db-device-1',
+      owner: Symbol('bg-upload'),
+      priority: 'background',
+      signal: controller.signal,
+    };
+    const cancel = jest.fn().mockResolvedValue(undefined);
+    let rejectUpload!: (error: Error) => void;
+    let markUploadStarted!: () => void;
+    const uploadStarted = new Promise<void>((resolve) => {
+      markUploadStarted = resolve;
+    });
+    const {
+      runExclusiveOneKeyOperation,
+      service,
+      serviceInternals,
+      uploadPortfolioPackage,
+    } = prepareHardwareSync({
+      busyResults: [false],
+      hardwareTransportType: EHardwareTransportType.WEBUSB,
+    });
+    (
+      service as unknown as {
+        backgroundApi: { serviceHardware: { cancel: jest.Mock } };
+      }
+    ).backgroundApi.serviceHardware.cancel = cancel;
+    runExclusiveOneKeyOperation.mockImplementationOnce(
+      async (operation: (arg: IOneKeyHardwareOperationLease) => unknown) =>
+        operation(lease),
+    );
+    uploadPortfolioPackage.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          markUploadStarted();
+          rejectUpload = reject;
+        }),
+    );
+
+    const task = serviceInternals.syncSettledPortfolio(buildHardwarePayload());
+    await uploadStarted;
+    expect(uploadPortfolioPackage).toHaveBeenCalledWith(
+      expect.objectContaining({ oneKeyOperationLease: lease }),
+    );
+
+    controller.abort();
+    rejectUpload(new Error('Cancelled'));
+    await task;
+
+    expect(cancel).toHaveBeenCalledWith({
+      connectId: 'PRO2_CONNECT_ID',
+      oneKeyOperationLease: lease,
     });
   });
 });

@@ -275,6 +275,8 @@ export type IDeviceGetStateOptions = Omit<
 > & {
   /** Reuse an existing desktop BLE link without scanning or reconnecting. */
   desktopBleReuseConnectedOnly?: boolean;
+  /** Optional active operation lease used for preemption checks. */
+  oneKeyOperationLease?: IOneKeyHardwareOperationLease;
   /** Avoid changing the user's preferred transport for background probes. */
   persistTransportType?: boolean;
   params?: GetDeviceStateParams & {
@@ -3504,12 +3506,14 @@ class ServiceHardware extends ServiceBase {
     const hardwareCallContext =
       options.hardwareCallContext ??
       EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG;
-    const lease = [
-      EHardwareCallContext.USER_INTERACTION,
-      EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG,
-    ].includes(hardwareCallContext)
-      ? this.backgroundApi.serviceHardwareUI?.hardwareProcessingManager?.getActiveOneKeyOperationLease()
-      : undefined;
+    const lease =
+      options.oneKeyOperationLease ??
+      ([
+        EHardwareCallContext.USER_INTERACTION,
+        EHardwareCallContext.USER_INTERACTION_NO_BLE_DIALOG,
+      ].includes(hardwareCallContext)
+        ? this.backgroundApi.serviceHardwareUI?.hardwareProcessingManager?.getActiveOneKeyOperationLease()
+        : undefined);
     if (lease?.signal?.aborted) throw new UserCancelFromOutside();
     const compatibleConnectId = options.connectId
       ? await this.getCompatibleConnectId({
@@ -4125,19 +4129,22 @@ class ServiceHardware extends ServiceBase {
     connectId,
     desktopBleReuseConnectedOnly,
     hardwareTransportType,
+    oneKeyOperationLease,
     packageBase64,
     uiMode = 'silent',
   }: {
     connectId: string;
     desktopBleReuseConnectedOnly?: boolean;
     hardwareTransportType?: EHardwareTransportType;
+    oneKeyOperationLease?: IOneKeyHardwareOperationLease;
     packageBase64: string;
     uiMode?: 'silent' | 'progress';
   }) {
     const lease =
-      uiMode === 'progress'
+      oneKeyOperationLease ??
+      (uiMode === 'progress'
         ? this.backgroundApi.serviceHardwareUI?.hardwareProcessingManager?.getActiveOneKeyOperationLease()
-        : undefined;
+        : undefined);
     if (lease?.signal?.aborted) throw new UserCancelFromOutside();
     if (
       desktopBleReuseConnectedOnly &&
