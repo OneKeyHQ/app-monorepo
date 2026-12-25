@@ -14,7 +14,7 @@ import {
 } from '@onekeyhq/components';
 import type { IIconProps, ISizableTextProps } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
-import { useKeylessWalletFeatureIsEnabled } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
+import { useKeylessWalletCreationIsEnabled } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { getDisplayEmailOrUnknown } from '@onekeyhq/kit/src/components/OneKeyAuth/oneKeyIdDisplayEmailUtils';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -140,7 +140,7 @@ function OneKeyIdSettingsPageView() {
   const navigation = useAppNavigation();
   const { isLoggedIn } = useOneKeyAuth();
   const isTabNavigator = useIsTabNavigator();
-  const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
+  const isKeylessWalletEnabled = useKeylessWalletCreationIsEnabled();
 
   const titleProps = useMemo(
     () => ({
@@ -176,7 +176,7 @@ function OneKeyIdSettingsPageView() {
       <Page.Body>
         <YStack px="$4" pt="$3" gap="$6">
           {/* User Profile Section */}
-          {isKeylessWalletEnabled ? <OneKeyIdUserProfile /> : null}
+          <OneKeyIdUserProfile />
 
           {/* Menu Items - only show when logged in */}
           {isLoggedIn ? (

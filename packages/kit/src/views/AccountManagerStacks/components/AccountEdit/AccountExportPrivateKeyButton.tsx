@@ -41,11 +41,10 @@ export function AccountExportPrivateKeyButton({
 }) {
   const navigation = useAppNavigation();
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
+  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
+    useBotWalletDeactivatedStatus({
       walletId: wallet?.id,
-    },
-  );
+    });
   const isExportBlocked = shouldHideBotWalletExport({
     isBotWallet,
     isBotWalletDeactivated,
@@ -61,7 +60,11 @@ export function AccountExportPrivateKeyButton({
       allowPressWhenDisabled={isExportBlocked}
       onPress={async () => {
         if (isExportBlocked) {
-          showBotWalletDisabledToast('export');
+          if (isKeylessSunsetWallet) {
+            showBotWalletDisabledToast('export', { isKeylessSunset: true });
+          } else {
+            showBotWalletDisabledToast('export');
+          }
           return;
         }
         if (

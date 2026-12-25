@@ -86,3 +86,14 @@ export type IEarnClientFeature =
   | 'withdrawWaysPreview';
 
 export type IEarnClientFeatures = Record<IEarnClientFeature, boolean>;
+
+export enum EKeylessSunsetPhase {
+  Active = 'active',
+  RecoveryOnly = 'recovery_only',
+  Retired = 'retired',
+}
+
+export type IKeylessSunsetConfig = {
+  phase: EKeylessSunsetPhase;
+  sunsetTimestamp?: number;
+};

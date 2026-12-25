@@ -43,6 +43,7 @@ import { useKeylessWebFlow } from '../../hooks/useWebDapp/useKeylessWebFlow';
 import { useOneKeyWalletDetection } from '../../hooks/useWebDapp/useOneKeyWalletDetection';
 import { useWalletConnection } from '../../hooks/useWebDapp/useWalletConnection';
 import { FormatHyperlinkText } from '../HyperlinkText';
+import { useKeylessWalletIsSunset } from '../KeylessWallet/useKeylessWallet';
 
 import { useFallbackWallets } from './hooks/useFallbackWallets';
 
@@ -664,6 +665,7 @@ function WalletConnectItem({ impl }: { impl?: string }) {
 }
 
 function ExternalWalletList({ impl }: { impl?: string }) {
+  const isKeylessSunset = useKeylessWalletIsSunset();
   // detect available wallets
   const { result: allWallets = { wallets: {} } } = usePromiseResult(
     () =>
@@ -728,7 +730,7 @@ function ExternalWalletList({ impl }: { impl?: string }) {
 
   return (
     <Stack px="$5" pt="$2" pb="$4">
-      <KeylessProviderButtons />
+      {isKeylessSunset ? null : <KeylessProviderButtons />}
       <XStack flexWrap="wrap" mx="$-1.5">
         <OneKeyWalletItem networkType={networkLabel} />
         {walletItems}

@@ -380,11 +380,10 @@ function TokenDetailsHeaderContent({
     isAllNetworks,
   });
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
+  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
+    useBotWalletDeactivatedStatus({
       walletId,
-    },
-  );
+    });
   const isBotWalletReceiveBlocked = shouldBlockBotWalletReceive({
     isBotWallet,
     isBotWalletDeactivated,
@@ -705,7 +704,11 @@ function TokenDetailsHeaderContent({
 
   const handleCopyAddressPress = useCallback(async () => {
     if (isBotWalletCopyBlocked) {
-      showBotWalletDisabledToast('copyAddress');
+      if (isKeylessSunsetWallet) {
+        showBotWalletDisabledToast('copyAddress', { isKeylessSunset: true });
+      } else {
+        showBotWalletDisabledToast('copyAddress');
+      }
       return;
     }
     if (
@@ -744,6 +747,7 @@ function TokenDetailsHeaderContent({
     tokenInfo,
     deriveInfo,
     isBotWalletCopyBlocked,
+    isKeylessSunsetWallet,
     copyText,
     isPrivatePool,
     shouldUsePoolBalance,
@@ -754,7 +758,11 @@ function TokenDetailsHeaderContent({
 
   const handleReceivePress = useCallback(async () => {
     if (isBotWalletReceiveBlocked) {
-      showBotWalletDisabledToast('receive');
+      if (isKeylessSunsetWallet) {
+        showBotWalletDisabledToast('receive', { isKeylessSunset: true });
+      } else {
+        showBotWalletDisabledToast('receive');
+      }
       return;
     }
     if (
@@ -788,6 +796,7 @@ function TokenDetailsHeaderContent({
     accountId,
     handleOnReceive,
     isBotWalletReceiveBlocked,
+    isKeylessSunsetWallet,
     isSoftwareWalletOnlyUser,
     network?.id,
     tokenInfo,

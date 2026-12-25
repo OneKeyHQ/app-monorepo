@@ -137,6 +137,7 @@ describe('ServiceBootstrap Travel Mode', () => {
     ) as ServiceBootstrap;
     const initIpTable = jest.fn(async () => undefined);
     const fetchInscriptionProtectionControl = jest.fn(async () => undefined);
+    const fetchKeylessSunsetConfig = jest.fn(async () => undefined);
     const fetchReviewControl = jest.fn(async () => undefined);
     service.backgroundApi = {
       serviceIpTable: {
@@ -144,6 +145,7 @@ describe('ServiceBootstrap Travel Mode', () => {
       },
       serviceSetting: {
         fetchInscriptionProtectionControl,
+        fetchKeylessSunsetConfig,
         fetchReviewControl,
       },
     } as unknown as ServiceBootstrap['backgroundApi'];
@@ -160,6 +162,7 @@ describe('ServiceBootstrap Travel Mode', () => {
     expect(mockInstallRequestBlackout).toHaveBeenCalledTimes(1);
     expect(initIpTable).not.toHaveBeenCalled();
     expect(fetchInscriptionProtectionControl).not.toHaveBeenCalled();
+    expect(fetchKeylessSunsetConfig).not.toHaveBeenCalled();
     expect(fetchReviewControl).not.toHaveBeenCalled();
     expect(mockStartServerTimeInterval).not.toHaveBeenCalled();
   });

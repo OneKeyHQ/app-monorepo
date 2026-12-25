@@ -3062,11 +3062,23 @@ const BaseDevSettingsSection = () => {
 
                       <SectionFieldItem
                         icon="WalletOutline"
-                        name="enableBotWalletFeature"
-                        title="启用 BotWallet 功能"
-                        subtitle="开启后，Keyless 钱包更多菜单显示 BotWallets 管理入口"
+                        name="keylessSunsetPhaseOverride"
+                        title="Keyless 下线阶段调试覆盖"
+                        subtitle="覆盖远端 KEYLESS_SUNSET_CONFIG 状态机，便于测试三态流转"
+                        searchKeywords="keyless sunset phase active recovery_only retired 下线 过渡期 调试"
                       >
-                        <Switch size={ESwitchSize.small} />
+                        <Select
+                          title="Keyless 下线阶段调试覆盖"
+                          items={[
+                            { label: '跟随远端 (remote)', value: 'remote' },
+                            { label: '保持现状 (active)', value: 'active' },
+                            {
+                              label: '180天过渡期 (recovery_only)',
+                              value: 'recovery_only',
+                            },
+                            { label: '完全下线 (retired)', value: 'retired' },
+                          ]}
+                        />
                       </SectionFieldItem>
 
                       <SectionPressItem

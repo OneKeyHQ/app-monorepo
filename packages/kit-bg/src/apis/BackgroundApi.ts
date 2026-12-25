@@ -25,6 +25,7 @@ import type ServiceHyperliquidReferral from '../services/ServiceHyperLiquid/Serv
 import type ServiceHyperliquidSubscription from '../services/ServiceHyperLiquid/ServiceHyperliquidSubscription';
 import type ServiceHyperliquidWallet from '../services/ServiceHyperLiquid/ServiceHyperliquidWallet';
 import type ServiceIdentityExit from '../services/ServiceIdentityExit/ServiceIdentityExit';
+import type ServiceKeylessMigration from '../services/ServiceKeylessMigration';
 import type ServiceLiveActivity from '../services/ServiceLiveActivity';
 import type ServicePendingInstallTask from '../services/servicePendingInstallTask';
 import type ServiceStaking from '../services/ServiceStaking';
@@ -1052,6 +1053,13 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     });
     Object.defineProperty(this, 'serviceKeylessWallet', { value });
     return value;
+  }
+
+  get serviceKeylessMigration(): ILazyServiceProxy<ServiceKeylessMigration> {
+    return this.buildLazyService(
+      'serviceKeylessMigration',
+      () => import('../services/ServiceKeylessMigration'),
+    );
   }
 
   get serviceIpTable() {

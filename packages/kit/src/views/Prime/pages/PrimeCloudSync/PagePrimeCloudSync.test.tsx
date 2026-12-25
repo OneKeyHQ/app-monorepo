@@ -132,6 +132,7 @@ jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
 jest.mock(
   '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet',
   () => ({
+    useKeylessWalletCreationIsEnabled: () => mockKeylessWalletEnabled,
     useKeylessWalletFeatureIsEnabled: () => mockKeylessWalletEnabled,
   }),
 );

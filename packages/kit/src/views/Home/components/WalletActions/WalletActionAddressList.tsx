@@ -24,11 +24,10 @@ export function WalletActionAddressList({ onClose }: { onClose: () => void }) {
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { account, network, wallet } = activeAccount;
   const [{ enableBTCFreshAddress }] = useSettingsPersistAtom();
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
+  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
+    useBotWalletDeactivatedStatus({
       walletId: wallet?.id,
-    },
-  );
+    });
 
   const enabled =
     Boolean(account?.id) &&
@@ -48,7 +47,11 @@ export function WalletActionAddressList({ onClose }: { onClose: () => void }) {
         isBotWalletDeactivated,
       })
     ) {
-      showBotWalletDisabledToast('receive');
+      if (isKeylessSunsetWallet) {
+        showBotWalletDisabledToast('receive', { isKeylessSunset: true });
+      } else {
+        showBotWalletDisabledToast('receive');
+      }
       return;
     }
     if (
@@ -84,6 +87,7 @@ export function WalletActionAddressList({ onClose }: { onClose: () => void }) {
     account?.id,
     isBotWallet,
     isBotWalletDeactivated,
+    isKeylessSunsetWallet,
     navigation,
     network?.id,
     onClose,

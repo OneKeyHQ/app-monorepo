@@ -25,7 +25,10 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
-import { useKeylessWalletFeatureIsEnabled } from '../../../components/KeylessWallet/useKeylessWallet';
+import {
+  useKeylessWalletCreationIsEnabled,
+  useKeylessWalletRecoveryIsEnabled,
+} from '../../../components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '../../../components/ListItem';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
@@ -83,12 +86,39 @@ function getLocalBackupRestoreCopy(locale?: string) {
   };
 }
 
+function getLegacyKeylessRestoreCopy(locale?: string) {
+  const isChinese = (locale || '').toLowerCase().startsWith('zh');
+  if (isChinese) {
+    return {
+      button: '恢复旧版 Keyless 钱包',
+      title: '恢复旧版 Keyless 钱包',
+      description:
+        'Keyless 钱包功能即将下线，仅支持恢复已创建的旧版 Keyless 钱包以便转移资产。请选择之前使用的登录方式：',
+      google: '使用 Google 账号恢复',
+      apple: '使用 Apple 账号恢复',
+    };
+  }
+  return {
+    button: 'Restore Legacy Keyless Wallet',
+    title: 'Restore Legacy Keyless Wallet',
+    description:
+      'Keyless wallet is being sunset. You can only restore an existing Keyless wallet to migrate your assets. Choose your original sign-in provider:',
+    google: 'Restore with Google',
+    apple: 'Restore with Apple',
+  };
+}
+
 function CreateOrImportWallet() {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const liteCard = useLiteCard();
-  const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
+  const isKeylessCreationEnabled = useKeylessWalletCreationIsEnabled();
+  const isKeylessRecoveryEnabled = useKeylessWalletRecoveryIsEnabled();
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
+
+  useEffect(() => {
+    void backgroundApiProxy.serviceSetting.fetchKeylessSunsetConfig?.();
+  }, []);
   const [isResetMode, setIsResetMode] = useState(false);
   const isImportPasswordPromptPending = useRef(false);
   const [canRestoreLocalBackup, setCanRestoreLocalBackup] = useState(false);
@@ -137,6 +167,10 @@ function CreateOrImportWallet() {
 
   const localBackupCopy = useMemo(
     () => getLocalBackupRestoreCopy(intl.locale),
+    [intl.locale],
+  );
+  const legacyKeylessRestoreCopy = useMemo(
+    () => getLegacyKeylessRestoreCopy(intl.locale),
     [intl.locale],
   );
 
@@ -280,6 +314,40 @@ function CreateOrImportWallet() {
     });
   }, [navigation, isSoftwareWalletOnlyUser]);
 
+  const handleRestoreLegacyKeylessWallet = useCallback(() => {
+    const dialog = Dialog.show({
+      title: legacyKeylessRestoreCopy.title,
+      description: legacyKeylessRestoreCopy.description,
+      showFooter: false,
+      renderContent: (
+        <YStack gap="$3" pt="$2">
+          <OnboardingIconButton
+            testID={OnboardingTestIDs.googleSignInButton}
+            variant="secondary"
+            icon="GoogleIllus"
+            onPress={() => {
+              void dialog.close();
+              void handleGoogleLogin();
+            }}
+          >
+            {legacyKeylessRestoreCopy.google}
+          </OnboardingIconButton>
+          <OnboardingIconButton
+            testID={OnboardingTestIDs.appleSignInButton}
+            variant="secondary"
+            icon="AppleBrand"
+            onPress={() => {
+              void dialog.close();
+              void handleAppleLogin();
+            }}
+          >
+            {legacyKeylessRestoreCopy.apple}
+          </OnboardingIconButton>
+        </YStack>
+      ),
+    });
+  }, [legacyKeylessRestoreCopy, handleGoogleLogin, handleAppleLogin]);
+
   const options: IImportOption[] = useMemo(() => {
     const isGoogleLoading =
       loadingProvider === EOAuthSocialLoginProvider.Google;
@@ -288,7 +356,7 @@ function CreateOrImportWallet() {
       enableKeylessWalletLoading || loadingProvider !== null;
 
     return [
-      isKeylessWalletEnabled
+      isKeylessCreationEnabled
         ? {
             key: 'google',
             icon: 'GoogleIllus',
@@ -301,7 +369,7 @@ function CreateOrImportWallet() {
             disabled: isKeylessLoginInProgress,
           }
         : null,
-      isKeylessWalletEnabled
+      isKeylessCreationEnabled
         ? {
             key: 'apple',
             icon: 'AppleBrand',
@@ -375,10 +443,21 @@ function CreateOrImportWallet() {
             onPress: handleRestoreLocalBackup,
           }
         : null,
+      !isKeylessCreationEnabled && isKeylessRecoveryEnabled
+        ? {
+            key: 'legacyKeylessRestore',
+            icon: 'CloudOutline',
+            title: legacyKeylessRestoreCopy.button,
+            onPress: handleRestoreLegacyKeylessWallet,
+            isLoading: isKeylessLoginInProgress,
+            disabled: isKeylessLoginInProgress,
+          }
+        : null,
     ].filter(Boolean) as IImportOption[];
   }, [
     intl,
-    isKeylessWalletEnabled,
+    isKeylessCreationEnabled,
+    isKeylessRecoveryEnabled,
     enableKeylessWalletLoading,
     loadingProvider,
     handleGoogleLogin,
@@ -395,6 +474,8 @@ function CreateOrImportWallet() {
     canRestoreLocalBackup,
     localBackupCopy.button,
     handleRestoreLocalBackup,
+    legacyKeylessRestoreCopy.button,
+    handleRestoreLegacyKeylessWallet,
   ]);
 
   const { gtMd } = useMedia();
@@ -475,12 +556,16 @@ function CreateOrImportWallet() {
             }}
           >
             {highestPriorityOptions.map(renderPrimaryButton)}
-            {gtMd ? <OnboardingOrDivider /> : null}
+            {gtMd && highestPriorityOptions.length > 0 ? (
+              <OnboardingOrDivider />
+            ) : null}
             {mediumPriorityOptions.map(renderPrimaryButton)}
-            <KeylessOnboardingDebugPanel
-              isResetMode={isResetMode}
-              onResetModeChange={setIsResetMode}
-            />
+            {isKeylessCreationEnabled ? (
+              <KeylessOnboardingDebugPanel
+                isResetMode={isResetMode}
+                onResetModeChange={setIsResetMode}
+              />
+            ) : null}
           </YStack>
         </YStack>
         <OnboardingSidebar gap="$2" $md={{ mt: '$12' }}>

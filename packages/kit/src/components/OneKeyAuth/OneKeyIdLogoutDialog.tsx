@@ -10,8 +10,14 @@ import type {
   IIdentityExitPlan,
   IIdentityExitReceipt,
 } from '@onekeyhq/shared/types/prime/identityExitTypes';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
-import { getOneKeyIdLogoutDialogContent } from './oneKeyIdLogoutDialogContent';
+import { useKeylessSunsetConfig } from '../KeylessWallet/useKeylessWallet';
+
+import {
+  getOneKeyIdLogoutDialogContent,
+  getRetiredKeylessRemovalCopy,
+} from './oneKeyIdLogoutDialogContent';
 
 export type IReadyIdentityExitPlan = Extract<
   IIdentityExitPlan,
@@ -71,6 +77,7 @@ function OneKeyIdLogoutDialogContent({
   plan,
   confirmText,
   confirmButtonTestID,
+  isKeylessRetired,
   beforeExecute,
   onExecutionStarted,
   onCancel,
@@ -79,6 +86,7 @@ function OneKeyIdLogoutDialogContent({
   plan: IReadyIdentityExitPlan;
   confirmText: string;
   confirmButtonTestID?: string;
+  isKeylessRetired?: boolean;
   beforeExecute?: () => void | Promise<void>;
   onExecutionStarted: () => void;
   onCancel: () => void;
@@ -106,9 +114,13 @@ function OneKeyIdLogoutDialogContent({
           value={acknowledged}
           disabled={isExecuting}
           onChange={handleChange}
-          label={intl.formatMessage({
-            id: ETranslations.log_out_wallet_checkbox_label,
-          })}
+          label={
+            isKeylessRetired
+              ? getRetiredKeylessRemovalCopy(intl.locale).checkboxLabel
+              : intl.formatMessage({
+                  id: ETranslations.log_out_wallet_checkbox_label,
+                })
+          }
         />
       ) : null}
       <Dialog.Footer
@@ -167,6 +179,8 @@ let isOneKeyIdLogoutDialogShowing = false;
 
 export function useShowOneKeyIdLogoutDialog() {
   const intl = useIntl();
+  const { phase } = useKeylessSunsetConfig();
+  const isKeylessRetired = phase === EKeylessSunsetPhase.Retired;
 
   return useCallback(
     async ({
@@ -178,7 +192,11 @@ export function useShowOneKeyIdLogoutDialog() {
         return { status: 'cancelled', reason: 'alreadyShowing' };
       }
       isOneKeyIdLogoutDialogShowing = true;
-      const content = getOneKeyIdLogoutDialogContent({ intl, plan });
+      const content = getOneKeyIdLogoutDialogContent({
+        intl,
+        plan,
+        isKeylessRetired,
+      });
 
       try {
         return await new Promise<IOneKeyIdLogoutDialogResult>((resolve) => {
@@ -243,6 +261,7 @@ export function useShowOneKeyIdLogoutDialog() {
                 plan={plan}
                 confirmText={content.confirmText}
                 confirmButtonTestID={confirmButtonTestID}
+                isKeylessRetired={isKeylessRetired}
                 beforeExecute={beforeExecute}
                 onExecutionStarted={() => {
                   executionStarted = true;
@@ -258,6 +277,6 @@ export function useShowOneKeyIdLogoutDialog() {
         isOneKeyIdLogoutDialogShowing = false;
       }
     },
-    [intl],
+    [intl, isKeylessRetired],
   );
 }

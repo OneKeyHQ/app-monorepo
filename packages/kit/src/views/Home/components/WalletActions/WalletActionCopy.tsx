@@ -49,11 +49,10 @@ export function WalletActionCopy({ onClose }: { onClose: () => void }) {
 
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
+  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
+    useBotWalletDeactivatedStatus({
       walletId: wallet?.id,
-    },
-  );
+    });
   const isCopyBlocked = shouldBlockBotWalletCopyAddress({
     isBotWallet,
     isBotWalletDeactivated,
@@ -61,7 +60,11 @@ export function WalletActionCopy({ onClose }: { onClose: () => void }) {
 
   const handleCopyAddress = useCallback(async () => {
     if (isCopyBlocked) {
-      showBotWalletDisabledToast('copyAddress');
+      if (isKeylessSunsetWallet) {
+        showBotWalletDisabledToast('copyAddress', { isKeylessSunset: true });
+      } else {
+        showBotWalletDisabledToast('copyAddress');
+      }
       return;
     }
     if (
@@ -165,6 +168,7 @@ export function WalletActionCopy({ onClose }: { onClose: () => void }) {
     account?.address,
     indexedAccount?.id,
     copyAddressWithDeriveType,
+    isKeylessSunsetWallet,
     deriveInfoItems,
     isCopyBlocked,
   ]);

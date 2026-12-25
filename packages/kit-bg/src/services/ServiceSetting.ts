@@ -64,13 +64,15 @@ import {
   type ILinkConfigSlot,
   asLinkConfigItems,
 } from '@onekeyhq/shared/types/linkConfig';
-import type {
-  IClearCacheOnAppState,
-  IEarnClientFeature,
-  IEarnClientFeatures,
-  IFetchWalletConfigResp,
-  ITermsConsentPrompt,
-  ITermsConsentSource,
+import {
+  EKeylessSunsetPhase,
+  type IClearCacheOnAppState,
+  type IEarnClientFeature,
+  type IEarnClientFeatures,
+  type IFetchWalletConfigResp,
+  type IKeylessSunsetConfig,
+  type ITermsConsentPrompt,
+  type ITermsConsentSource,
 } from '@onekeyhq/shared/types/setting';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 import type {
@@ -84,6 +86,7 @@ import {
   currencyPersistAtom,
   desktopBluetoothAtom,
 } from '../states/jotai/atoms';
+import { devSettingsPersistAtom } from '../states/jotai/atoms/devSettings';
 import { primePersistAtom } from '../states/jotai/atoms/prime';
 import {
   inscriptionProtectionControlPersistAtom,
@@ -115,7 +118,11 @@ export type IAccountDerivationConfigItem = {
 };
 
 const INSCRIPTION_PROTECTION_SETTING_KEY = 'BTC_INSCRIPTION_PROTECTION_ENABLED';
+const KEYLESS_SUNSET_CONFIG_SETTING_KEY = 'KEYLESS_SUNSET_CONFIG';
 const EARN_CLIENT_FEATURES_SETTING_KEY = 'EARN_CLIENT_FEATURES';
+const VALID_KEYLESS_SUNSET_PHASES = new Set<string>(
+  Object.values(EKeylessSunsetPhase),
+);
 const EARN_CLIENT_FEATURE_KEYS: IEarnClientFeature[] = [
   'portfolioEarnings',
   'sponsorEligibility',
@@ -129,6 +136,39 @@ function parseInscriptionProtectionServerEnabled(
   try {
     const parsed = JSON.parse(value) as { value?: unknown };
     return typeof parsed?.value === 'boolean' ? parsed.value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseKeylessSunsetConfig(
+  value: string,
+): IKeylessSunsetConfig | undefined {
+  try {
+    const parsed = JSON.parse(value) as {
+      phase?: unknown;
+      sunsetTimestamp?: unknown;
+    };
+    if (
+      typeof parsed?.phase !== 'string' ||
+      !VALID_KEYLESS_SUNSET_PHASES.has(parsed.phase)
+    ) {
+      return undefined;
+    }
+    const result: IKeylessSunsetConfig = {
+      phase: parsed.phase as EKeylessSunsetPhase,
+    };
+    if (parsed.sunsetTimestamp !== undefined) {
+      if (
+        typeof parsed.sunsetTimestamp !== 'number' ||
+        !Number.isFinite(parsed.sunsetTimestamp) ||
+        parsed.sunsetTimestamp <= 0
+      ) {
+        return undefined;
+      }
+      result.sunsetTimestamp = parsed.sunsetTimestamp;
+    }
+    return result;
   } catch {
     return undefined;
   }
@@ -703,6 +743,78 @@ class ServiceSetting extends ServiceBase {
         error instanceof Error ? error.message : 'Unknown error',
       );
     }
+  }
+
+  private _fetchKeylessSunsetConfig = memoizee(
+    async () => {
+      const value = await this.fetchUtilitySettingValue(
+        KEYLESS_SUNSET_CONFIG_SETTING_KEY,
+      );
+      const parsed =
+        value === undefined ? undefined : parseKeylessSunsetConfig(value);
+      if (parsed === undefined) {
+        throw new OneKeyLocalError('Invalid keyless sunset config response');
+      }
+      await settingsPersistAtom.set((prev) => ({
+        ...prev,
+        keylessSunsetConfig: parsed,
+      }));
+      if (parsed.phase !== EKeylessSunsetPhase.Active) {
+        void this.backgroundApi.serviceKeylessCloudSync
+          ?.disableSoftwareKeylessCloudSyncIfSunset?.()
+          .catch(() => undefined);
+      }
+      return parsed;
+    },
+    {
+      promise: true,
+      maxAge: timerUtils.getTimeDurationMs({ minute: 5 }),
+    },
+  );
+
+  @backgroundMethod()
+  public async fetchKeylessSunsetConfig({
+    forceRefresh,
+  }: {
+    forceRefresh?: boolean;
+  } = {}) {
+    if (forceRefresh) {
+      void this._fetchKeylessSunsetConfig.clear();
+    }
+    try {
+      await this._fetchKeylessSunsetConfig();
+    } catch (error) {
+      void this._fetchKeylessSunsetConfig.clear();
+      defaultLogger.setting.page.consoleError(
+        'fetchKeylessSunsetConfig error',
+        error instanceof Error ? error.message : 'Unknown error',
+      );
+    }
+  }
+
+  @backgroundMethod()
+  public async getEffectiveKeylessSunsetConfig(): Promise<IKeylessSunsetConfig> {
+    const [settings, devSettings] = await Promise.all([
+      settingsPersistAtom.get(),
+      devSettingsPersistAtom.get(),
+    ]);
+    const persisted: IKeylessSunsetConfig = settings?.keylessSunsetConfig ?? {
+      phase: EKeylessSunsetPhase.Active,
+    };
+    const override = devSettings?.enabled
+      ? devSettings?.settings?.keylessSunsetPhaseOverride
+      : undefined;
+    if (
+      override &&
+      override !== 'remote' &&
+      VALID_KEYLESS_SUNSET_PHASES.has(override)
+    ) {
+      return {
+        ...persisted,
+        phase: override,
+      };
+    }
+    return persisted;
   }
 
   private _fetchEarnClientFeatures = memoizee(

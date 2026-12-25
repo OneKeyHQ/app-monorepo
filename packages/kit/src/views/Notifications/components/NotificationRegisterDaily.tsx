@@ -10,7 +10,10 @@ import {
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
-import { useVerifyKeylessPinChecking } from '../../../components/KeylessWallet/useKeylessWallet';
+import {
+  useKeylessWalletRecoveryIsEnabled,
+  useVerifyKeylessPinChecking,
+} from '../../../components/KeylessWallet/useKeylessWallet';
 import { useRouteIsFocused } from '../../../hooks/useRouteIsFocused';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
 
@@ -49,6 +52,7 @@ export function NotificationRegisterDaily() {
   const [{ hideValue }] = useSettingsValuePersistAtom();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { verifyKeylessPinChecking } = useVerifyKeylessPinChecking();
+  const isKeylessRecoveryEnabled = useKeylessWalletRecoveryIsEnabled();
 
   const isFirstRender = useRef(true);
 
@@ -58,18 +62,25 @@ export function NotificationRegisterDaily() {
     }
     if (isFocused) {
       void fn();
-      void fn2({
-        verifyKeylessPinChecking: () => {
-          if (activeAccount?.wallet) {
-            return verifyKeylessPinChecking({
-              wallet: activeAccount.wallet,
-            });
-          }
-          return Promise.resolve();
-        },
-      });
+      if (isKeylessRecoveryEnabled) {
+        void fn2({
+          verifyKeylessPinChecking: () => {
+            if (activeAccount?.wallet) {
+              return verifyKeylessPinChecking({
+                wallet: activeAccount.wallet,
+              });
+            }
+            return Promise.resolve();
+          },
+        });
+      }
     }
-  }, [isFocused, verifyKeylessPinChecking, activeAccount?.wallet]);
+  }, [
+    isFocused,
+    isKeylessRecoveryEnabled,
+    verifyKeylessPinChecking,
+    activeAccount?.wallet,
+  ]);
 
   useDeepCompareEffect(() => {
     if (isFirstRender.current) {
