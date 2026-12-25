@@ -29516,7 +29516,7 @@
     "packages/shared/src/modules3rdParty/intercom/messengerClient.ts": 2138,
     "packages/shared/src/modules3rdParty/intercom/messengerModels.ts": 10373,
     "packages/shared/src/modules3rdParty/intercom/openFailure.ts": 16172,
-    "packages/shared/src/modules3rdParty/intercom/supportContext.ts": 5513,
+    "packages/shared/src/modules3rdParty/intercom/supportContext.ts": 7005,
     "packages/shared/src/modules3rdParty/intercom/upload.ts": 1562,
     "packages/shared/src/modules3rdParty/intercom/uploadFile.native.ts": 15247,
     "packages/shared/src/modules3rdParty/intercom/utils.ts": 13814,
