@@ -87,6 +87,8 @@ export type IIntercomConversation = {
   updatedAt: number;
   parts: IIntercomPart[];
   canReply: boolean;
+  // Support has ended it. A reply would still open it again.
+  closed: boolean;
   // The conversation refuses every end-user reply. A hidden composer alone
   // does not: bot steps hide it while still expecting a quick reply.
   repliesBlocked: boolean;
