@@ -1186,6 +1186,28 @@ describe('useBrowserTabActions', () => {
       expect(result.current.tab?.url).toBe('https://previous.example');
     });
 
+    it('drops a search that is in the short check before it opens', async () => {
+      const { result, report } = renderTab();
+      let answerCheck: (isWithheld: boolean) => void = () => {};
+      mockIsWalletSecretSearchInput.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            answerCheck = resolve;
+          }),
+      );
+      const text = 'how to stake eth';
+      const searched = result.current.actions.gotoSite({
+        id: 'tab-1',
+        url: text,
+        title: text,
+      });
+      await report('https://dapp.example/first');
+      await act(async () => answerCheck(false));
+
+      expect(await searched).toBe(false);
+      expect(result.current.tab?.url).toBe('https://dapp.example/first');
+    });
+
     it('keeps the address, title and icon for the tab and the recent pages', async () => {
       const page = {
         url: 'https://dapp.example/docs',

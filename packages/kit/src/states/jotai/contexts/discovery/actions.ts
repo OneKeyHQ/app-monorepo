@@ -1521,6 +1521,8 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
   // and one back then stays on the same page.
   private followAndroidWebView = contextAtomMethod(
     async (_, set, { id, pageUrl }: { id: string; pageUrl: string }) => {
+      // Like `gotoSite`, drop a search in the short check before it opens.
+      pendingInputChecks.delete(id);
       // A page such as about:blank gives the tab no address.
       if (!/^https?:/i.test(pageUrl)) {
         return;
