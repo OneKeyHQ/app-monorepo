@@ -32,6 +32,7 @@ import type {
 import { MarketTokenIcon } from '../../../Market/components/MarketTokenIcon';
 import { MarketWatchListProviderMirrorV2 } from '../../../Market/MarketWatchListProviderMirrorV2';
 import {
+  ASSET_MARKET_PAGE_CONTENT_STYLE,
   AssetMarketPriceChange,
   AssetMarketSimpleChart,
 } from '../../components/AssetMarketSimpleChart';
@@ -120,7 +121,10 @@ export function NativeMarketDetailContent({
       <Page.Header headerTitle={renderHeaderTitle} />
       <Page.Body>
         {token ? (
-          <ScrollView testID="native-asset-market-detail">
+          <ScrollView
+            testID="native-asset-market-detail"
+            contentContainerStyle={ASSET_MARKET_PAGE_CONTENT_STYLE}
+          >
             <YStack px="$5" py="$3" gap="$1">
               <SizableText size="$headingMd" color="$textSubdued">
                 {token.name}
