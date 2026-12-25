@@ -123,6 +123,7 @@ export function useMarketTopCoins(
   options: IUseMarketTopCoinNavigationOptions & {
     categoryId?: string;
     dataCacheRef?: RefObject<IMarketTopCoinsDataCache | undefined>;
+    isTabActive?: boolean;
   } = {},
 ) {
   const handleItemPress = useMarketTopCoinNavigation(options);
@@ -151,8 +152,16 @@ export function useMarketTopCoins(
     [requestType],
     {
       pollingInterval: timerUtils.getTimeDurationMs({ seconds: 50 }),
+      revalidateOnFocus: true,
+      focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
+        seconds: 5,
+      }),
       revalidateOnReconnect: true,
       watchLoading: true,
+      overrideIsFocused:
+        options.isTabActive === undefined
+          ? undefined
+          : (isFocused) => isFocused && Boolean(options.isTabActive),
     },
   );
   const localDataCacheRef = useRef<IMarketTopCoinsDataCache | undefined>(

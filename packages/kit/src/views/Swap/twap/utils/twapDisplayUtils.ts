@@ -13,11 +13,13 @@ import {
 } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   getSwapTwapDuration,
+  getSwapTwapFundingWindows,
   getSwapTwapOrderProgress,
   getSwapTwapProgressPercent,
   getSwapTwapTopUpAmount,
   isSwapTwapCancelling,
   isSwapTwapProtectionPercentInRange,
+  isTwapOrderAtomAmount,
   isValidTokenDecimals,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapDurationUnit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -31,6 +33,7 @@ import {
   SWAP_TWAP_MIN_PROTECTION_PERCENT,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
+  ISwapTwapFundingWindow,
   ISwapTwapLocalOrder,
   ISwapTwapOrderPart,
   ISwapTwapOrderState,
@@ -492,9 +495,7 @@ function getTwapPriceAmount(atoms: string, decimals: number) {
     : undefined;
 }
 
-export function isTwapOrderAtomAmount(atoms: unknown): atoms is string {
-  return typeof atoms === 'string' && /^\d+$/.test(atoms);
-}
+export { isTwapOrderAtomAmount };
 
 function hasPositiveTwapAtomAmount(atoms: unknown) {
   return isTwapOrderAtomAmount(atoms) && /[1-9]/.test(atoms);
@@ -878,17 +879,11 @@ function isTwapPartWindowClosed(
   return part.validTo > 0 && part.validTo * 1000 <= nowMs;
 }
 
-function isRemainingTwapPart(part: ISwapTwapOrderPart, nowMs: number) {
-  return (
-    (part.status === ESwapTwapPartStatus.PENDING ||
-      part.status === ESwapTwapPartStatus.OPEN) &&
-    !isTwapPartWindowClosed(part, nowMs)
-  );
-}
-
 // The window determines which part to show, never how many have settled.
 function getTwapDisplayPart(state: ISwapTwapOrderState, nowMs: number) {
-  return state.parts.find((part) => isRemainingTwapPart(part, nowMs));
+  return getSwapTwapFundingWindows(state).find(
+    (part) => !isTwapPartWindowClosed(part, nowMs),
+  );
 }
 
 export function getTwapDisplayProgress(
@@ -900,7 +895,8 @@ export function getTwapDisplayProgress(
     state,
     progress.skippedParts,
   );
-  if (!state.parts.length) return { ...progress, progressPercent };
+  if (!state.fundingWindows && !state.parts.length)
+    return { ...progress, progressPercent };
   const part = getTwapDisplayPart(state, nowMs);
   return {
     ...progress,
@@ -1041,13 +1037,10 @@ function getTwapUnfilledAtoms(sellAmount: string, executedSellAmount: string) {
   return sell.minus(executed);
 }
 
-function getTwapFundingWindow(part: ISwapTwapOrderPart, nowMs: number) {
+function getTwapFundingWindow(part: ISwapTwapFundingWindow, nowMs: number) {
   return {
     partNumber: part.index,
-    deadline:
-      getTwapPartDisplayStatus(part, nowMs) === ESwapTwapPartStatus.OPEN
-        ? part.validTo
-        : part.validFrom,
+    deadline: part.validFrom * 1000 <= nowMs ? part.validTo : part.validFrom,
   };
 }
 
@@ -1089,10 +1082,10 @@ export function evaluateTwapNextPartWarning({
   if (unsoldAmount === undefined) return undefined;
 
   // Progress can show a placeholder, but funding requires a real window.
-  const parts = state.parts
+  const parts = getSwapTwapFundingWindows(state)
     .filter(
       (part) =>
-        isRemainingTwapPart(part, nowMs) &&
+        !isTwapPartWindowClosed(part, nowMs) &&
         Number.isFinite(part.validFrom) &&
         Number.isFinite(part.validTo) &&
         part.validFrom > 0 &&
@@ -1106,7 +1099,7 @@ export function evaluateTwapNextPartWarning({
       ? allowanceBN.shiftedBy(decimals)
       : undefined;
   let required = new BigNumber(0);
-  let firstUncovered: ISwapTwapOrderPart | undefined;
+  let firstUncovered: ISwapTwapFundingWindow | undefined;
   for (const part of parts) {
     const unfilled = getTwapUnfilledAtoms(
       part.sellAmount,

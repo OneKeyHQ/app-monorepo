@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import {
   act,
@@ -15,6 +15,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { AccountSelectorWalletListSideBarV2 } from './AccountSelectorWalletListSideBarV2';
 
+import type { HiddenWalletReorder } from './HiddenWalletReorder';
 import type { IAccountSelectorWalletInfo } from '../../../type';
 import type {
   NativeListProps,
@@ -24,6 +25,8 @@ import type { GestureResponderEvent, LayoutChangeEvent } from 'react-native';
 
 const mockScrollToKey = jest.fn();
 const mockReloadWallets = jest.fn();
+const mockSetResult = jest.fn();
+const mockInsertWalletOrder = jest.fn();
 const mockActions = {
   current: { updateSelectedAccountFocusedWallet: jest.fn() },
 };
@@ -35,6 +38,7 @@ const mockAppTheme = {
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 let mockSelectedAccount: IAccountSelectorSelectedAccount;
 let mockListProps: NativeListProps;
+let mockHiddenReorderProps: ComponentProps<typeof HiddenWalletReorder>[];
 let mockBlur: (() => void) | undefined;
 
 const mockWallets: IAccountSelectorWalletInfo[] = ['hd-1', 'hd-2'].map(
@@ -49,6 +53,15 @@ const mockWallets: IAccountSelectorWalletInfo[] = ['hd-1', 'hd-2'].map(
   }),
 );
 const mockWalletResult = { wallets: mockWallets };
+const mockHardwareWallet = (id: string, hiddenIds: string[]) => ({
+  ...mockWallets[0],
+  id,
+  hiddenWallets: hiddenIds.map((hiddenId) => ({
+    ...mockWallets[0],
+    id: `${id}-${hiddenId}`,
+    passphraseState: hiddenId,
+  })),
+});
 
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
 jest.mock('react-native', () => ({ StyleSheet: { hairlineWidth: 1 } }));
@@ -100,7 +113,12 @@ jest.mock('@onekeyhq/components', () => {
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: { serviceAccount: {} },
+  default: {
+    serviceAccount: {
+      insertWalletOrder: (params: unknown): unknown =>
+        mockInsertWalletOrder(params),
+    },
+  },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useHardwareWalletConnectStatus', () => ({
   useHardwareWalletConnectStatus: () => ({ isWalletConnected: () => false }),
@@ -109,7 +127,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: () => ({
     result: mockWalletResult,
     run: mockReloadWallets,
-    setResult: jest.fn(),
+    setResult: mockSetResult,
   }),
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
@@ -147,6 +165,12 @@ jest.mock('../WalletDetails/hooks/useAddHiddenWallet', () => ({
 }));
 jest.mock('./AccountSelectorCreateWalletButton', () => ({
   AccountSelectorCreateWalletButton: () => null,
+}));
+jest.mock('./HiddenWalletReorder', () => ({
+  HiddenWalletReorder: (props: (typeof mockHiddenReorderProps)[number]) => {
+    mockHiddenReorderProps.push(props);
+    return null;
+  },
 }));
 
 describe('AccountSelectorWalletListSideBarV2 positioning', () => {
@@ -302,5 +326,60 @@ describe('AccountSelectorWalletListSideBarV2 positioning', () => {
     rerender(<AccountSelectorWalletListSideBarV2 num={0} />);
     flushFrames();
     expect(mockScrollToKey).not.toHaveBeenCalled();
+  });
+});
+
+describe('AccountSelectorWalletListSideBarV2 order', () => {
+  const first = mockHardwareWallet('hw-1', ['a', 'b', 'c']);
+  const second = mockHardwareWallet('hw-2', ['d']);
+  const [wallet] = mockWallets;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockHiddenReorderProps = [];
+    mockWalletResult.wallets = [wallet, first, second];
+    render(<AccountSelectorWalletListSideBarV2 num={0} />);
+  });
+
+  afterEach(() => {
+    cleanup();
+    mockWalletResult.wallets = mockWallets;
+  });
+
+  it('sorts a hidden wallet inside its own hardware wallet', () => {
+    expect(mockHiddenReorderProps.map(({ walletIds }) => walletIds)).toEqual([
+      ['hw-1-a', 'hw-1-b', 'hw-1-c'],
+      ['hw-2-d'],
+    ]);
+    const [a, b, c] = first.hiddenWallets;
+    mockHiddenReorderProps[0].onReorder({ key: 'hw-1-c', toIndex: 1 });
+    expect(mockSetResult).toHaveBeenCalledWith({
+      wallets: [wallet, { ...first, hiddenWallets: [a, c, b] }, second],
+    });
+    expect(mockInsertWalletOrder).toHaveBeenCalledWith({
+      targetWalletId: 'hw-1-c',
+      startWalletId: 'hw-1-a',
+      endWalletId: 'hw-1-b',
+      parentWalletId: 'hw-1',
+      emitEvent: true,
+    });
+  });
+
+  it('sorts a hardware wallet with its hidden wallets in the list', () => {
+    mockListProps.onReorder?.({
+      key: 'hw-1',
+      fromIndex: 1,
+      toIndex: 2,
+    } as Parameters<NonNullable<NativeListProps['onReorder']>>[0]);
+    expect(mockSetResult).toHaveBeenCalledWith({
+      wallets: [wallet, second, first],
+    });
+    expect(mockInsertWalletOrder).toHaveBeenCalledWith({
+      targetWalletId: 'hw-1',
+      startWalletId: 'hw-2',
+      endWalletId: undefined,
+      parentWalletId: undefined,
+      emitEvent: true,
+    });
   });
 });

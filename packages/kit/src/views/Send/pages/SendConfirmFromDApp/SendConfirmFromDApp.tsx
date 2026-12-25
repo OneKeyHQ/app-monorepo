@@ -14,6 +14,7 @@ import {
   useDevSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
+import { getErrorLabel } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -100,7 +101,7 @@ function SendConfirmFromDApp() {
         dappDomain: $sourceInfo.origin,
         action: 'SendTxn',
         network: networkId,
-        failReason: error ? (error?.message ?? String(error)) : undefined,
+        failReason: error ? getErrorLabel(error) : undefined,
       });
     },
     [$sourceInfo, networkId],

@@ -1,9 +1,19 @@
 import {
   type IThirdPartyHardwareUiState,
   publishThirdPartyHardwareUiState,
+  settingsPersistAtom,
   thirdPartyHardwareUiStateAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  EThirdPartyDevicePermissionDeniedReason,
+  ThirdPartyDevicePermissionDenied,
+} from '@onekeyhq/shared/src/errors/errors/thirdPartyHardwareErrors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import type { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
@@ -14,10 +24,176 @@ import type {
   IThirdPartyHardwareConnectionStateEvent,
 } from './types';
 
+type IDesktopBluetoothReason = EThirdPartyDevicePermissionDeniedReason | null;
+
+let desktopBluetoothReason: IDesktopBluetoothReason | undefined;
+let availabilityRequest: Promise<IDesktopBluetoothReason> | undefined;
+let observingAvailability = false;
+let reportedBluetoothState: { state: string } | undefined;
+
+function publishDesktopBluetoothReason(
+  reason: IDesktopBluetoothReason,
+): IDesktopBluetoothReason {
+  if (reason !== desktopBluetoothReason) {
+    desktopBluetoothReason = reason;
+    appEventBus.emit(
+      EAppEventBusNames.DesktopBluetoothAvailabilityChanged,
+      reason,
+    );
+  }
+  return reason;
+}
+
+function getBluetoothReason(state: string): IDesktopBluetoothReason {
+  if (state === 'poweredOn') return null;
+  return state === 'unauthorized'
+    ? EThirdPartyDevicePermissionDeniedReason.permissionDenied
+    : EThirdPartyDevicePermissionDeniedReason.bluetoothTurnedOff;
+}
+
+export function isDesktopHardwareTransportAllowed(
+  transport: 'usb' | 'ble',
+): boolean {
+  return transport === 'usb' || !desktopBluetoothReason;
+}
+
+export async function getDesktopBluetoothAvailability(): Promise<IDesktopBluetoothReason> {
+  if (!platformEnv.isSupportDesktopBle) return null;
+  if ((await settingsPersistAtom.get()).enableDesktopBluetooth === false) {
+    return publishDesktopBluetoothReason(
+      EThirdPartyDevicePermissionDeniedReason.bluetoothDisabledInApp,
+    );
+  }
+
+  const desktopApi = globalThis.desktopApi;
+  const thirdPartyBle = desktopApi?.thirdPartyBle;
+  if (!observingAvailability) {
+    observingAvailability = true;
+    if (thirdPartyBle?.onAvailabilityChanged) {
+      thirdPartyBle.onAvailabilityChanged((state) => {
+        if (
+          state === 'poweredOn' ||
+          state === 'poweredOff' ||
+          state === 'unauthorized'
+        ) {
+          const report = { state };
+          reportedBluetoothState = report;
+          void settingsPersistAtom.get().then(({ enableDesktopBluetooth }) => {
+            if (
+              enableDesktopBluetooth !== false &&
+              reportedBluetoothState === report
+            ) {
+              publishDesktopBluetoothReason(getBluetoothReason(state));
+            }
+          });
+        }
+      });
+    } else if (thirdPartyBle || desktopApi?.nobleBle) {
+      setInterval(() => void getDesktopBluetoothAvailability(), 1500);
+    }
+  }
+
+  if (!availabilityRequest) {
+    availabilityRequest = (async () => {
+      const stateAtCheck = reportedBluetoothState;
+      let reason: IDesktopBluetoothReason =
+        EThirdPartyDevicePermissionDeniedReason.bluetoothTurnedOff;
+      try {
+        if (thirdPartyBle?.checkAvailability) {
+          const status = await thirdPartyBle.checkAvailability();
+          reason = getBluetoothReason(status.state);
+        } else if (desktopApi?.nobleBle?.checkAvailability) {
+          let status = await desktopApi.nobleBle.checkAvailability();
+          if (status.state === 'unknown')
+            status = await desktopApi.nobleBle.checkAvailability();
+          reason = getBluetoothReason(status.state);
+        }
+      } catch (error) {
+        defaultLogger.hardware.sdkLog.log(
+          `[3rdPartyHW] Desktop Bluetooth availability check failed: ${String(error)}`,
+        );
+      }
+      if ((await settingsPersistAtom.get()).enableDesktopBluetooth === false) {
+        reason = EThirdPartyDevicePermissionDeniedReason.bluetoothDisabledInApp;
+      } else if (
+        reportedBluetoothState &&
+        reportedBluetoothState !== stateAtCheck
+      ) {
+        reason = getBluetoothReason(reportedBluetoothState.state);
+      }
+      return publishDesktopBluetoothReason(reason);
+    })().finally(() => {
+      availabilityRequest = undefined;
+    });
+  }
+  return availabilityRequest;
+}
+
+async function teardownThirdPartyBleLinks(
+  vendor: EHardwareVendor,
+): Promise<void> {
+  // Main owns links that have not yet produced an SDK session.
+  await globalThis.desktopApi?.thirdPartyBle?.cancelPairing?.({ vendor });
+}
+
 export abstract class BaseAdapter {
   abstract readonly vendor: EHardwareVendor;
 
   abstract readonly hw: IHardwareWallet;
+
+  private availabilityListener?: (reason: IDesktopBluetoothReason) => void;
+
+  watchDesktopBluetoothAvailability(): void {
+    if (!platformEnv.isSupportDesktopBle || this.availabilityListener) return;
+    this.availabilityListener = (reason) => {
+      if (!reason) return;
+      const hw: IHardwareWallet & {
+        disconnectTransport?: (transport: 'ble' | 'usb') => Promise<void>;
+      } = this.hw;
+      void Promise.allSettled([
+        hw.disconnectTransport?.('ble'),
+        teardownThirdPartyBleLinks(this.vendor),
+      ]).then((results) => {
+        for (const result of results) {
+          if (result.status === 'rejected') {
+            defaultLogger.hardware.sdkLog.log(
+              `[3rdPartyHW][${this.vendor}] BLE disconnect failed: ${String(result.reason)}`,
+            );
+          }
+        }
+      });
+    };
+    appEventBus.on(
+      EAppEventBusNames.DesktopBluetoothAvailabilityChanged,
+      this.availabilityListener,
+    );
+  }
+
+  protected async ensureDesktopBleSearchPermission(
+    transportType?: string,
+  ): Promise<void> {
+    if (!platformEnv.isSupportDesktopBle || transportType !== 'ble') return;
+    const reason = await getDesktopBluetoothAvailability();
+    if (!reason) return;
+    appEventBus.emit(EAppEventBusNames.ShowThirdPartyHardwarePermissionDialog, {
+      vendor: this.vendor,
+      reason,
+    });
+    throw new ThirdPartyDevicePermissionDenied({
+      vendor: this.vendor,
+      reason,
+      payload: {},
+    });
+  }
+
+  protected stopWatchingDesktopBluetoothAvailability(): void {
+    if (!this.availabilityListener) return;
+    appEventBus.off(
+      EAppEventBusNames.DesktopBluetoothAvailabilityChanged,
+      this.availabilityListener,
+    );
+    this.availabilityListener = undefined;
+  }
 
   private uiStateOwner?: { uiRequestId: string; sessionId?: string };
 

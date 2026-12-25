@@ -109,6 +109,39 @@ export function getTradingViewNativeKLineInterval(
   );
 }
 
+/**
+ * Candidate intervals to probe when a Market token's initial Pro interval has
+ * no candles. Expands rightward up to `1D` (matching OK-54443); if the initial
+ * preference is already coarser than `1D` (e.g. `1W` / `1M` on a new token),
+ * steps leftward so a valid interval can still be found.
+ */
+export function getTradingViewNativeEmptyIntervalFallbacks({
+  interval,
+  intervals = TRADING_VIEW_NATIVE_KLINE_INTERVALS,
+  maxRightwardInterval = '1D',
+}: {
+  interval: ITradingViewNativeChartInterval;
+  intervals?: readonly ITradingViewNativeKLineInterval[];
+  maxRightwardInterval?: ITradingViewNativeChartInterval;
+}): ITradingViewNativeKLineInterval[] {
+  const startIndex = intervals.findIndex((option) => option.value === interval);
+  if (startIndex < 0) {
+    return [];
+  }
+  const maxRightIndex = intervals.findIndex(
+    (option) => option.value === maxRightwardInterval,
+  );
+  const effectiveMaxRightIndex =
+    maxRightIndex >= 0 ? maxRightIndex : intervals.length - 1;
+  if (startIndex < effectiveMaxRightIndex) {
+    return intervals.slice(startIndex + 1, effectiveMaxRightIndex + 1);
+  }
+  if (startIndex > effectiveMaxRightIndex) {
+    return intervals.slice(0, startIndex).toReversed();
+  }
+  return [];
+}
+
 const TIME_RANGE_DURATION_SECONDS = {
   day: 24 * 60 * 60,
   month: 30 * 24 * 60 * 60,

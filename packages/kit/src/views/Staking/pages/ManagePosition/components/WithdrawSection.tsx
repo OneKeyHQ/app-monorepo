@@ -111,6 +111,12 @@ export type IWithdrawSuccessInfo = {
   receivedAmount?: string;
   // A loan's Repay or Withdraw collateral, for its done view
   borrowAction?: 'repay' | 'withdraw';
+  // Broadcast transaction context for the deposit result dialog
+  txid?: string;
+  accountId?: string;
+  expectedAccountAddress?: string;
+  skipDepositDoneDialog?: boolean;
+  serverOrderNavigatedToPortfolio?: boolean;
 };
 
 type IBorrowSelectedAssetState = {

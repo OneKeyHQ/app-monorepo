@@ -96,7 +96,6 @@ import {
   countEarnPositionsByNetwork,
   filterEarnProtocolsByNetworks,
   sumEarnClaimableRewards,
-  sumEarnPendingRewards,
 } from './earnPositionModel';
 import {
   failedLendingMarketKeys,
@@ -816,22 +815,19 @@ export function MyPortfolioPage({
     () => buildEarnPendingRewardGroups(visibleProtocols),
     [visibleProtocols],
   );
-  // Product rule: the header Rewards figure equals what the Claimable and
-  // Pending lists add up to, filter aside — the ledger totals are over every
-  // network, so the protocol part is summed over every protocol too.
+  // Count claimable rewards across the wallet, independent of the selected
+  // stage, network filter and ledger pagination.
   const rewardsHeaderFiat = useMemo(
     () =>
       sumRewardsHeaderFiat({
         ledgerRewardsFiatValue: rewardsError
           ? undefined
-          : rewardsTotals?.rewards,
+          : rewardsTotals?.claimable,
         borrowRewardsValue: batchRewards?.claimableFiat,
-        positionRewardsValue:
-          sumEarnClaimableRewards(view.protocols) +
-          sumEarnPendingRewards(view.protocols),
+        positionRewardsValue: sumEarnClaimableRewards(view.protocols),
       }),
     [
-      rewardsTotals?.rewards,
+      rewardsTotals?.claimable,
       rewardsError,
       view.protocols,
       batchRewards?.claimableFiat,
@@ -1081,7 +1077,7 @@ export function MyPortfolioPage({
         {
           key: 'rewards',
           label: intl.formatMessage({
-            id: ETranslations.earn_rewards,
+            id: ETranslations.referral_earnings__title,
           }),
           figure: rewardsTabFigure,
         },

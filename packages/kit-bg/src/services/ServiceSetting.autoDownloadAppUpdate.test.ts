@@ -61,7 +61,7 @@ test.each([
     if (expected)
       expect(emit).toHaveBeenCalledWith(
         EAppEventBusNames.StartAutoDownloadUpdate,
-        { decision: 'autoDownloadEnabled' },
+        { decision: 'autoDownloadEnabled', intent: expect.any(String) },
       );
     else expect(emit).not.toHaveBeenCalled();
   },

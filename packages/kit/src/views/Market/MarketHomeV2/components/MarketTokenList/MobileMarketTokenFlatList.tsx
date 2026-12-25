@@ -20,6 +20,7 @@ import { buildTokenMarketRow } from '../MarketNativeList/marketNativeListRows';
 import { WebMarketCompactList } from '../MarketNativeList/WebMarketCompactList';
 
 import { TokenListSkeleton } from './components/TokenListSkeleton';
+import { useMobileMarketTokenListLiveQuotes } from './hooks/useMarketHomeTokenListWebSocket';
 import { useMarketTokenList } from './hooks/useMarketTokenList';
 import { useToDetailPage } from './hooks/useToMarketDetailPage';
 import { shouldUseStockMetadataColumnsForTokens } from './utils/tokenListHelpers';
@@ -32,6 +33,8 @@ interface IMobileMarketTokenFlatListProps {
   selectedCategory?: string;
   stockCategory?: string;
   timeRange?: IMarketTimeRangeValue;
+  isTabActive?: boolean;
+  enableWebSocket?: boolean;
   onStockDataChange?: (categoryId: string, isStockData: boolean) => void;
   shouldSuppressItemPress?: () => boolean;
 }
@@ -43,6 +46,8 @@ function MobileMarketTokenFlatListBase({
   selectedCategory,
   stockCategory,
   timeRange,
+  isTabActive = true,
+  enableWebSocket = false,
   onStockDataChange,
   shouldSuppressItemPress,
 }: IMobileMarketTokenFlatListProps) {
@@ -54,7 +59,7 @@ function MobileMarketTokenFlatListBase({
 
   // Data management
   const {
-    data,
+    data: rawData,
     isLoading,
     isLoadingMore,
     isLoadMoreError,
@@ -71,6 +76,11 @@ function MobileMarketTokenFlatListBase({
     type: selectedCategory,
     category: stockCategory,
     timeRange,
+    isTabActive,
+  });
+  const { data, onVisibleRangeChanged } = useMobileMarketTokenListLiveQuotes({
+    tokens: rawData,
+    enabled: Boolean(enableWebSocket && isTabActive),
   });
 
   const isStockData = useMemo(
@@ -209,6 +219,7 @@ function MobileMarketTokenFlatListBase({
       onPress={handleWebItemPress}
       onPressIn={handleWebPressIn}
       onEndReached={handleEndReached}
+      onVisibleRangeChanged={onVisibleRangeChanged}
       empty={ListEmptyComponent}
       footer={ListFooterComponent}
       contentPaddingBottom={tabBarHeight}

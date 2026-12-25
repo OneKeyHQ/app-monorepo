@@ -30,7 +30,10 @@ import {
   useTradingModeAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/perps';
 import { useSpotActiveAssetAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/spot';
-import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
+import {
+  PERPS_EMPTY_ADDRESS,
+  PERPS_NETWORK_ID,
+} from '@onekeyhq/shared/src/consts/perp';
 import { COINTYPE_ETH } from '@onekeyhq/shared/src/engine/engineConsts';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import {
@@ -101,6 +104,7 @@ import {
   useSubscriptionActiveAtom,
 } from '../../../states/jotai/contexts/hyperliquid/atoms';
 import { markPerpsL2BookReceived } from '../../../states/jotai/contexts/hyperliquid/utils/l2BookUtils';
+import { useIsPerpsAccountSelectionResolved } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { upsertPerpsActiveAssetCtxColdCacheEntry } from '../hooks/usePerpsActiveAssetCtxDisplay';
 import { usePrewarmPerpsTokenSelectorImages } from '../hooks/usePrewarmPerpsTokenSelectorImages';
 import {
@@ -1726,7 +1730,23 @@ function useHyperliquidInstrumentSwitchRequest() {
   }, [actions]);
 }
 
+function usePreloadUsdcWithdrawal() {
+  const isFocused = usePerpRouteFocused();
+  const [account] = usePerpsActiveAccountAtom();
+  const resolved = useIsPerpsAccountSelectionResolved();
+  const accountAddress =
+    resolved && account.accountId ? account.accountAddress : undefined;
+  useEffect(() => {
+    if (isFocused && accountAddress && accountAddress !== PERPS_EMPTY_ADDRESS) {
+      void backgroundApiProxy.serviceHyperliquidExchange
+        .preloadUsdcWithdrawal({ accountAddress })
+        .catch(noop);
+    }
+  }, [accountAddress, isFocused]);
+}
+
 function PerpsGlobalEffectsView() {
+  usePreloadUsdcWithdrawal();
   usePrewarmPerpsTokenSelectorImages();
   useHydrateFavoritesBarMarketCache();
   useHyperliquidEventBusListener();

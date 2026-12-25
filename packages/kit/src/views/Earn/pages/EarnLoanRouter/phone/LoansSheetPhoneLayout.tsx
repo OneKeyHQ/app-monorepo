@@ -81,9 +81,8 @@ export function LoanPhoneMarketCard({
         route,
         currency,
         earnCopy,
-        collateralOffText: intl.formatMessage({
-          id: ETranslations.defi_enable_as_collateral__title,
-        }),
+        intl,
+        canCreateAddress: Boolean(item.facts?.createAddress),
       })
     : undefined;
   const isPressable = !disabled;
