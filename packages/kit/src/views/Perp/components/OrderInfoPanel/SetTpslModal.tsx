@@ -1,4 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { BigNumber } from 'bignumber.js';
@@ -16,6 +24,7 @@ import {
   YStack,
   getFontSize,
 } from '@onekeyhq/components';
+import type { StackNavigationProp } from '@onekeyhq/components/src/layouts/Navigation/StackNavigator';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   useHyperliquidActions,
@@ -72,7 +81,7 @@ export type { ISetTpslParams };
 
 interface ISetTpslFormProps extends Omit<ISetTpslParams, 'isMobile'> {
   inPage?: boolean;
-  isClosing?: () => boolean;
+  isClosing: () => boolean;
   onClose: () => void;
 }
 
@@ -842,7 +851,36 @@ function SetTpslModal() {
 
   const { coin, szDecimals, assetId, tradingUiMode, expectedAccountAddress } =
     route.params;
-  const navigation = useNavigation();
+  const navigation = useNavigation<StackNavigationProp<IModalPerpParamList>>();
+  // A closing screen can remain mounted. Parent removal reaches this route
+  // via beforeRemove, while a native back swipe can start its transition first.
+  const removal = useRef<{ defaultPrevented: boolean } | null>(null);
+  const closingTransition = useRef(false);
+  useLayoutEffect(() => {
+    const offRemove = navigation.addListener('beforeRemove', (event) => {
+      // A later listener may still prevent this removal.
+      removal.current = event;
+    });
+    const offTransition = navigation.addListener(
+      'transitionStart',
+      ({ data }) => {
+        closingTransition.current = data.closing;
+      },
+    );
+    const offCancel = navigation.addListener('gestureCancel', () => {
+      closingTransition.current = false;
+    });
+    return () => {
+      offRemove();
+      offTransition();
+      offCancel();
+    };
+  }, [navigation]);
+  const isClosing = useCallback(
+    () =>
+      closingTransition.current || removal.current?.defaultPrevented === false,
+    [],
+  );
   const handleClose = useCallback(() => {
     navigation.goBack();
   }, [navigation]);
@@ -864,6 +902,7 @@ function SetTpslModal() {
           >
             <PerpKeyboardAwareDialogContent inPage>
               <SetTpslForm
+                isClosing={isClosing}
                 expectedAccountAddress={expectedAccountAddress}
                 tradingUiMode={tradingUiMode}
                 coin={coin}

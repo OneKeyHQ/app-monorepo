@@ -15,7 +15,7 @@ export function usePositionDialogGuard(
   {
     isClosing,
     expectedSize,
-  }: { isClosing?: () => boolean; expectedSize?: string },
+  }: { isClosing: () => boolean; expectedSize?: string },
 ) {
   const isCurrentSession = usePerpsPositionSessionGuard();
   const [account] = usePerpsActiveAccountAtom();
@@ -53,7 +53,7 @@ export function usePositionDialogGuard(
     };
   }, [ready]);
   const canSubmit = useCallback(
-    () => !isClosing?.() && readyRef.current && isCurrentSession(),
+    () => !isClosing() && readyRef.current && isCurrentSession(),
     [isClosing, isCurrentSession],
   );
   return { position: valid ? current : undefined, ready, canSubmit };

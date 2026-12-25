@@ -27,6 +27,18 @@ import SetTpslModal, { showSetTpslDialog } from './SetTpslModal';
 let mockDialog: { renderContent: ReactNode; onCloseStart?: () => void };
 const mockAccountAddress = '0x1111111111111111111111111111111111111111';
 let mockActiveOwner = mockAccountAddress;
+type IMockRouteListener = (event: {
+  data?: { closing: boolean };
+  defaultPrevented?: boolean;
+}) => void;
+const mockRouteEvents = new Map<string, IMockRouteListener>();
+const mockNavigation = {
+  goBack: jest.fn(),
+  addListener: (name: string, listener: IMockRouteListener) => {
+    mockRouteEvents.set(name, listener);
+    return () => mockRouteEvents.delete(name);
+  },
+};
 let mockRoute = {
   coin: 'ETH',
   tradingUiMode: undefined as 'simple' | 'pro' | undefined,
@@ -135,7 +147,7 @@ jest.mock('@onekeyhq/components', () => ({
 }));
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ params: mockRoute }),
-  useNavigation: () => ({ goBack: jest.fn() }),
+  useNavigation: () => mockNavigation,
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -388,6 +400,40 @@ describe('position TP/SL confirmation', () => {
     expect(Toast.error).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['beforeRemove', 'transitionStart'])(
+    'drops a pending routed TP/SL confirmation on %s before unmount',
+    async (event) => {
+      const enabling = Promise.withResolvers<void>();
+      mockEnsureTradingEnabled.mockReturnValueOnce(enabling.promise);
+      const view = render(modalAtMid('1830'));
+      fireEvent.click(screen.getByRole('button', { name: '+10%' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+      mockRouteEvents.get(event)?.({
+        defaultPrevented: false,
+        data: { closing: true },
+      });
+      await act(async () => enabling.resolve());
+      expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+      expect(Toast.error).toHaveBeenCalledTimes(1);
+      view.unmount();
+      expect(mockRouteEvents.size).toBe(0);
+    },
+  );
+
+  it('keeps routed TP/SL eligible after cancelled navigation', async () => {
+    render(modalAtMid('1830'));
+    const event = { defaultPrevented: false };
+    mockRouteEvents.get('beforeRemove')?.(event);
+    event.defaultPrevented = true;
+    mockRouteEvents.get('transitionStart')?.({ data: { closing: true } });
+    mockRouteEvents.get('gestureCancel')?.({});
+    fireEvent.click(screen.getByRole('button', { name: '+10%' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+    });
+    expect(mockSetPositionTpsl).toHaveBeenCalledTimes(1);
+  });
+
   it('reports a confirmation interrupted while enabling trading and allows a fresh retry', async () => {
     const enabling = Promise.withResolvers<void>();
     mockEnsureTradingEnabled.mockReturnValueOnce(enabling.promise);
@@ -637,6 +683,19 @@ describe('position TP/SL confirmation', () => {
     view.rerender(modal(false));
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Confirm Order' })).toBeNull();
+  });
+
+  it('drops a routed TP cancellation when the page is removed during metadata lookup', async () => {
+    const metadata = Promise.withResolvers<{ assetId: number }>();
+    mockGetSymbolMeta.mockReturnValueOnce(metadata.promise);
+    mockGetOrderSigner.mockReturnValue({ accountId: 'wallet', mode: 'agent' });
+    mockCancel.mockClear();
+    render(modalAtMid('1830', { orders: [tpOrder] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    mockRouteEvents.get('beforeRemove')?.({ defaultPrevented: false });
+    await act(async () => metadata.resolve({ assetId: 1 }));
+    expect(mockCancel).not.toHaveBeenCalled();
+    expect(Toast.error).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the TP cancellation signer while looking up market metadata', async () => {
