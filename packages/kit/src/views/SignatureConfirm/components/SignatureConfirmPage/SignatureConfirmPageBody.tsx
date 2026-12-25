@@ -1140,6 +1140,19 @@ function SignatureConfirmPageBody(props: IProps) {
             </SignatureConfirmValueText>
           </Row>
         );
+      case 'refundableFee':
+        return (
+          <Row
+            key={index}
+            label={intl.formatMessage({
+              id: ETranslations.defi_refundable_fee,
+            })}
+          >
+            <SignatureConfirmValueText>
+              {`${row.amount} ${row.symbol}`}
+            </SignatureConfirmValueText>
+          </Row>
+        );
       case 'address': {
         const isRisk = row.tags.some(({ tone }) => tone === 'risk');
         const label = addressLabel(row);
