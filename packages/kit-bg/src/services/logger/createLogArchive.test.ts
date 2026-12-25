@@ -8,7 +8,8 @@ jest.mock('@onekeyhq/shared/src/errors', () => ({ OneKeyLocalError: Error }));
 describe('streaming diagnostic ZIP', () => {
   it.each([
     Buffer.from('日志🙂\r\n'.repeat(30_000)),
-    randomBytes(300_000),
+    // Hardly compressible, in short groups that no redaction pattern matches.
+    Buffer.from(randomBytes(300_000).toString('hex').replace(/.{32}/g, '$& ')),
     Buffer.alloc(0),
   ])(
     'writes a standard ZIP with an intact deflate stream',

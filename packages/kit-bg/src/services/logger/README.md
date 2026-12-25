@@ -53,6 +53,24 @@ not scan all retained history to select the recent suffix. Empty ID windows
 jump to the next older key. The read transaction temporarily queues writes;
 it does not lock the separate wallet database.
 
+Logs are stored as written and redacted while the ZIP is built, with the same
+patterns as the desktop and native file loggers. Both the normal export and the
+post-reset diagnostics pass through this step. Transaction hashes in known fields
+(`txid`, `txHash`, ...) are kept. A message over the length limit is redacted
+before it is truncated, so half a secret is never stored.
+
+`createLogArchive` is loaded when an export starts, which keeps it and the
+redaction patterns out of the desktop startup bundle. Web still has the patterns
+at startup, to redact long messages. If the module cannot be loaded, the export
+fails; logs never leave without redaction. The extension background is built
+without async chunks, so there the module is already in the background bundle.
+
+On web the load has 30 seconds, including the retries of the bundler; collecting
+and compressing the logs does not count. A failed load is not tried again on its
+own. While a request still hangs, a new export waits for that same request, until
+the bundler gives up on it after two minutes and sends a new one. A load that
+finishes late is not used by the export that gave up on it.
+
 After releasing the read queue, the background builds a standard ZIP containing
 OneKeyLogs.txt using streaming fflate ZipDeflate at level 1. Each 64 KiB Blob read
 await yields between compression inputs, allowing new writes to proceed. There
