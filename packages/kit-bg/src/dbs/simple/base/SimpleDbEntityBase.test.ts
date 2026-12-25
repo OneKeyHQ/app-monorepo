@@ -702,7 +702,7 @@ describe('SimpleDbEntityBase unreadable-record self-heal', () => {
     expect(waitAsyncMock).not.toHaveBeenCalled();
   });
 
-  test('NotReadableError propagates without deleting (transient IO condition)', async () => {
+  test('NotReadableError without the missing-file message propagates without deleting (transient IO condition)', async () => {
     const entity = makeHealEntity();
     const { storage, calls } = makeBrokenStorage({
       errorName: 'NotReadableError',
@@ -711,6 +711,45 @@ describe('SimpleDbEntityBase unreadable-record self-heal', () => {
 
     await expect(entity.getRawData()).rejects.toThrow(
       'Failed to read large IndexedDB value',
+    );
+    expect(calls).toEqual(['getItem']);
+  });
+
+  test('NotReadableError with Chromium missing-file message self-heals and unblocks builder setRawData', async () => {
+    const entity = makeHealEntity();
+    const { storage, store, calls } = makeBrokenStorage({
+      errorName: 'NotReadableError',
+      errorMessage:
+        'Data lost due to missing file. Affected record should be considered irrecoverable',
+    });
+    (entity as any).appStorage = storage;
+
+    await expect(
+      entity.setRawData((prev) => ({ v: (prev?.v ?? 0) + 1 })),
+    ).resolves.toEqual({ v: 1 });
+    expect(calls).toEqual([
+      ...Array(expectedHealGetItemCalls).fill('getItem'),
+      'removeItem',
+      'setItem',
+    ]);
+    expect(entity.entityKey in store).toBe(true);
+    await expect(entity.getRawData()).resolves.toEqual({ v: 1 });
+  });
+
+  test('NotReadableError with missing-file message propagates when self-heal is opted out', async () => {
+    const entity = new TestEntity({
+      name: 'test-no-heal-entity',
+      selfHeal: false,
+    });
+    const { storage, calls } = makeBrokenStorage({
+      errorName: 'NotReadableError',
+      errorMessage:
+        'Data lost due to missing file. Affected record should be considered irrecoverable',
+    });
+    (entity as any).appStorage = storage;
+
+    await expect(entity.getRawData()).rejects.toThrow(
+      'Data lost due to missing file. Affected record should be considered irrecoverable',
     );
     expect(calls).toEqual(['getItem']);
   });

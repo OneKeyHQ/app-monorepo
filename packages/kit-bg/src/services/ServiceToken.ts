@@ -1405,6 +1405,12 @@ class ServiceToken extends ServiceBase {
   }
 
   @backgroundMethod()
+  public async clearAccountTokensRuntimeCache() {
+    this.accountTokensSnapshotCache.clear();
+    this.homeTokenContext = undefined;
+  }
+
+  @backgroundMethod()
   public async clearLocalTokens() {
     this.accountTokensSnapshotCache.clear();
     return this.backgroundApi.simpleDb.localTokens.clearTokens();
