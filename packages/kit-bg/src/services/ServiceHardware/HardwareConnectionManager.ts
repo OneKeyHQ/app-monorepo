@@ -160,9 +160,11 @@ export class HardwareConnectionManager {
       if (!usb || typeof usb.getDevices !== 'function') return false;
       const list = (await usb.getDevices()) || [];
       const onekeyDevices = (Array.isArray(list) ? list : []).filter((dev) => {
-        const isOneKey = ONEKEY_WEBUSB_FILTER?.some(
-          (d) => dev?.vendorId === d.vendorId && dev?.productId === d.productId,
-        );
+        const isOneKey =
+          ONEKEY_WEBUSB_FILTER?.some(
+            (d) =>
+              dev?.vendorId === d.vendorId && dev?.productId === d.productId,
+          ) && !isKnownTrezorWebUsbDevice(dev);
         const path = resolveOneKeyUsbDevicePath(dev);
         return Boolean(
           isOneKey &&

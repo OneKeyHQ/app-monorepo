@@ -95,6 +95,38 @@ describe('usdc withdraw route resolution', () => {
     expect(requestMock).toHaveBeenCalledTimes(2);
   });
 
+  it('does not treat an unavailable live route as a confirmed bridge switch', async () => {
+    requestMock.mockRejectedValueOnce(new Error('offline'));
+    await expect(
+      getUsdcWithdrawRoute({ forceRefresh: true }),
+    ).resolves.toBeUndefined();
+    requestMock.mockResolvedValueOnce({ withdrawalRoute: 'unknown' });
+    await expect(
+      getUsdcWithdrawRoute({ forceRefresh: true }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('shares a confirmed route between preload and open, never a stale or guessed route', async () => {
+    const read = () => getUsdcWithdrawRoute({ requireConfirmed: true });
+    requestMock.mockRejectedValueOnce(new Error('offline'));
+    await expect(read()).resolves.toBeUndefined();
+    requestMock.mockResolvedValueOnce({ withdrawalRoute: 'cctp' });
+    await expect(Promise.all([read(), read()])).resolves.toEqual([
+      'cctp',
+      'cctp',
+    ]);
+    await expect(read()).resolves.toBe('cctp');
+    expect(requestMock).toHaveBeenCalledTimes(2);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 300_001);
+    try {
+      requestMock.mockRejectedValueOnce(new Error('offline'));
+      await expect(read()).resolves.toBeUndefined();
+      expect(requestMock).toHaveBeenCalledTimes(3);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   // Caching a failure would pin later withdrawals to the pricier rail.
   it('retries after a failed lookup', async () => {
     requestMock.mockRejectedValueOnce(new Error('network down'));
@@ -149,6 +181,32 @@ describe('usdc withdraw route resolution', () => {
     requestMock.mockResolvedValueOnce({ withdrawalRoute: 'bridge' });
     await expect(getLiveUsdcWithdrawRoute()).resolves.toBe('bridge');
     expect(requestMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('discards a preview arriving after a live bridge switch', async () => {
+    const late = Promise.withResolvers<unknown>();
+    requestMock
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ withdrawalRoute: 'bridge' });
+    const read = () => getUsdcWithdrawRoute({ requireConfirmed: true });
+    const preview = read();
+    await expect(getLiveUsdcWithdrawRoute()).resolves.toBe('bridge');
+    late.resolve({ withdrawalRoute: 'cctp' });
+    await expect(preview).resolves.toBe('bridge');
+    await expect(read()).resolves.toBe('bridge');
+    expect(requestMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('requires a new confirmation after an unreadable live route', async () => {
+    const read = () => getUsdcWithdrawRoute({ requireConfirmed: true });
+    requestMock
+      .mockResolvedValueOnce({ withdrawalRoute: 'cctp' })
+      .mockResolvedValueOnce({ withdrawalRoute: 'unknown' })
+      .mockResolvedValueOnce({ withdrawalRoute: 'bridge' });
+    await expect(read()).resolves.toBe('cctp');
+    await expect(getLiveUsdcWithdrawRoute()).rejects.toThrow();
+    await expect(read()).resolves.toBe('bridge');
+    expect(requestMock).toHaveBeenCalledTimes(3);
   });
 
   it('rejects an unknown live rail instead of silently falling back', async () => {
@@ -241,6 +299,43 @@ describe('usdc withdraw destinations and fees', () => {
     expect((cctpRequest?.[1][0] as { data: string }).data).toBe(
       `0xe26f7d23${'1'.padStart(64, '0')}${'3'.padStart(64, '0')}`,
     );
+  });
+
+  it('shares in-flight fee prefetches and ignores the cache for the signed action', async () => {
+    rpcCallMock
+      .mockResolvedValueOnce('0x30d40')
+      .mockResolvedValueOnce('0x61a80');
+    const read = () => getUsdcWithdrawFee('optimism', rpcCallMock);
+    const [preload, open] = await Promise.all([read(), read()]);
+    expect(open.components).toEqual(preload.components);
+    expect((await read()).components[0].amount).toBe('0.2');
+    expect(rpcCallMock).toHaveBeenCalledTimes(1);
+    const live = await getLiveUsdcWithdrawFee('optimism', rpcCallMock);
+    expect(live.components[0].amount).toBe('0.4');
+    expect(rpcCallMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the live quote when a preview arrives late and invalidates only the failed destination', async () => {
+    const late = Promise.withResolvers<unknown>();
+    rpcCallMock
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce('0x61a80')
+      .mockResolvedValueOnce('0x30d40')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce('0x30d40');
+    const read = () => getUsdcWithdrawFee('base', rpcCallMock);
+    const live = () => getLiveUsdcWithdrawFee('base', rpcCallMock);
+    const preview = read();
+    expect((await live()).components[0].amount).toBe('0.4');
+    late.resolve('0x30d40');
+    expect((await preview).components[0].amount).toBe('0.4');
+    expect((await read()).components[0].amount).toBe('0.4');
+    await getUsdcWithdrawFee('optimism', rpcCallMock);
+    await expect(live()).rejects.toThrow('offline');
+    await getUsdcWithdrawFee('optimism', rpcCallMock);
+    expect(rpcCallMock).toHaveBeenCalledTimes(4);
+    expect((await read()).components[0].amount).toBe('0.2');
+    expect(rpcCallMock).toHaveBeenCalledTimes(5);
   });
 
   it('marks the CCTP fallback as estimated', async () => {
