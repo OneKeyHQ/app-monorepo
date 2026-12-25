@@ -33,6 +33,7 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { buildAdaComposeTxPlanFailureLog } from '@onekeyhq/shared/src/utils/adaComposeTxPlanDiagnostics';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
@@ -77,6 +78,7 @@ import type { IDBUtxoAccount, IDBWalletType } from '../../../dbs/local/types';
 import type { KeyringBase } from '../../base/KeyringBase';
 import type {
   IBroadcastTransactionByCustomRpcParams,
+  IBroadcastTransactionParams,
   IBuildAccountAddressDetailParams,
   IBuildDecodedTxParams,
   IBuildEncodedTxParams,
@@ -149,6 +151,16 @@ export default class Vault extends VaultBase {
       );
 
     const amountBN = new BigNumber(amount);
+    const isNativeTransfer = !tokenInfo?.address;
+    const isMaxSend = params.transferPayload?.isMaxSend === true;
+    // largestFirst (used when setMax is true) parses accountPubKey via
+    // Bip32PublicKey.from_bytes(Buffer.from(xpub, 'hex')), which requires a
+    // 64-byte (128-hex-char) extended public key.
+    const hasValidHexXpub = Boolean(xpub && /^[0-9a-f]{128}$/i.test(xpub));
+    const useSdkSetMax = isNativeTransfer && isMaxSend && hasValidHexXpub;
+    const requestedNativeAmount = isNativeTransfer
+      ? amountBN.shiftedBy(decimals).toFixed()
+      : undefined;
 
     let output;
     if (tokenInfo?.address) {
@@ -162,40 +174,149 @@ export default class Vault extends VaultBase {
           },
         ],
       };
+    } else if (useSdkSetMax) {
+      output = {
+        address: to,
+        amount: undefined,
+        assets: [],
+        setMax: true,
+      };
     } else {
       output = {
         address: to,
-        amount: amountBN.shiftedBy(decimals).toFixed(),
+        amount: requestedNativeAmount,
         assets: [],
       };
     }
 
     const CardanoApi = await sdk.getCardanoApi();
-    let txPlan: Awaited<ReturnType<typeof CardanoApi.composeTxPlan>>;
-    try {
-      txPlan = await CardanoApi.composeTxPlan(
-        transferInfo,
-        dbAccount.xpub,
-        utxos,
-        dbAccount.address,
-        [output as any],
+    const isValidAdaTxPlan = (
+      plan: Awaited<ReturnType<typeof CardanoApi.composeTxPlan>>,
+    ) => {
+      // @ts-expect-error
+      const { fee: pFee, inputs: pInputs, outputs: pOutputs, max, type } = plan;
+      const planOutputs = Array.isArray(pOutputs)
+        ? (pOutputs as IAdaEncodeOutput[])
+        : [];
+      const recipientOutputs = planOutputs.filter((o) => !o.isChange);
+      const hasValidRecipientAmount =
+        recipientOutputs.length > 0 &&
+        recipientOutputs.every(
+          (o) => typeof o.amount === 'string' && new BigNumber(o.amount).gt(0),
+        );
+      const hasValidMax = max === undefined || new BigNumber(max).gt(0);
+      let isBalanced = true;
+      if (Array.isArray(pInputs) && pInputs.length > 0) {
+        const inputsLovelace = (pInputs as { amount?: IAdaAmount[] }[]).reduce(
+          (sum, input) => {
+            const lovelace = input.amount?.find((a) => a.unit === 'lovelace');
+            return sum.plus(lovelace?.quantity ?? 0);
+          },
+          new BigNumber(0),
+        );
+        const outputsLovelace = planOutputs.reduce(
+          (sum, o) => sum.plus(o.amount ?? 0),
+          new BigNumber(0),
+        );
+        isBalanced = inputsLovelace.eq(outputsLovelace.plus(pFee ?? 0));
+      }
+      return (
+        (type === undefined || type === 'final') &&
+        hasValidRecipientAmount &&
+        hasValidMax &&
+        isBalanced
       );
-    } catch (e: any) {
-      const utxoValueTooSmall = 'UTXO_VALUE_TOO_SMALL';
-      const insufficientBalance = 'UTXO_BALANCE_INSUFFICIENT';
+    };
+    const composePlan = async (
+      composeOutput: typeof output,
+      usedSdkSetMax: boolean,
+    ) => {
+      const composeStartedAt = Date.now();
+      try {
+        return await CardanoApi.composeTxPlan(
+          transferInfo,
+          dbAccount.xpub,
+          utxos,
+          dbAccount.address,
+          [composeOutput as any],
+        );
+      } catch (e: any) {
+        try {
+          defaultLogger.transaction.coinSelect.adaComposeTxPlanFailed(
+            buildAdaComposeTxPlanFailureLog({
+              isMaxSend,
+              useSdkSetMax: usedSdkSetMax,
+              isNativeTransfer,
+              utxos,
+              elapsedMs: Date.now() - composeStartedAt,
+              error: e,
+            }),
+          );
+        } catch {
+          // Local diagnostics must never mask or alter the transaction error.
+        }
+        const lowerAmountErrorCodes = new Set([
+          'UTXO_VALUE_TOO_SMALL',
+          'UTXO_BALANCE_INSUFFICIENT',
+        ]);
+        const lowerAmountErrorMessages = new Set([
+          'utxo value too small',
+          'utxo balance insufficient',
+        ]);
+        const errorCandidates = [
+          e?.code,
+          e?.payload?.remoteErrorCode,
+          e?.message,
+        ].filter((value): value is string => typeof value === 'string');
+        if (
+          errorCandidates.some(
+            (candidate) =>
+              lowerAmountErrorCodes.has(candidate) ||
+              lowerAmountErrorMessages.has(candidate.trim().toLowerCase()),
+          )
+        ) {
+          throw new LowerTransactionAmountError();
+        }
+        throw e;
+      }
+    };
+
+    let txPlan = await composePlan(output, useSdkSetMax);
+
+    if (useSdkSetMax && !isValidAdaTxPlan(txPlan)) {
+      const hasNativeTokens = utxos.some((utxo) =>
+        utxo.amount?.some((item) => item.unit !== 'lovelace'),
+      );
+      // When changeAddress (57-byte Shelley base) has a higher min-UTXO than
+      // a smaller recipient (e.g. 29-byte enterprise), largestFirst's
+      // prepareChangeOutput can drop the change output and return a zero max
+      // plan on small pure-ADA balances. Retry once via the legacy path.
       if (
-        [utxoValueTooSmall, insufficientBalance].includes(e.code) ||
-        [utxoValueTooSmall, insufficientBalance].includes(e.message)
+        !hasNativeTokens &&
+        requestedNativeAmount &&
+        new BigNumber(requestedNativeAmount).gt(0)
       ) {
+        txPlan = await composePlan(
+          {
+            address: to,
+            amount: requestedNativeAmount,
+            assets: [],
+          },
+          false,
+        );
+        if (!isValidAdaTxPlan(txPlan)) {
+          throw new LowerTransactionAmountError();
+        }
+      } else {
         throw new LowerTransactionAmountError();
       }
-      throw e;
     }
 
     const changeAddress = getChangeAddress(dbAccount);
 
     // @ts-expect-error
     const { fee, inputs, outputs, totalSpent, tx } = txPlan;
+
     const totalFeeInNative = new BigNumber(fee)
       .shiftedBy(-1 * feeMeta.decimals)
       .toFixed();
@@ -782,6 +903,23 @@ export default class Vault extends VaultBase {
     };
   }
 
+  // The UTXO pool is memoized for 30s. A broadcast attempt (successful or not)
+  // means part of that pool can no longer be trusted, so the next build must
+  // refetch instead of reusing spent inputs.
+  clearUtxoCaches() {
+    this._collectUTXOsInfoByApi.clear();
+  }
+
+  override async broadcastTransaction(
+    params: IBroadcastTransactionParams,
+  ): Promise<ISignedTxPro> {
+    try {
+      return await super.broadcastTransaction(params);
+    } finally {
+      this.clearUtxoCaches();
+    }
+  }
+
   override async broadcastTransactionFromCustomRpc(
     params: IBroadcastTransactionByCustomRpcParams,
   ): Promise<ISignedTxPro> {
@@ -796,6 +934,8 @@ export default class Vault extends VaultBase {
     } catch (err) {
       console.error('broadcastTransaction ERROR:', err);
       throw err;
+    } finally {
+      this.clearUtxoCaches();
     }
 
     console.log('broadcastTransaction END:', {

@@ -250,6 +250,44 @@ describe('background thread RPC handler', () => {
     expect(error.autoToast).not.toBe(true);
   });
 
+  it('preserves sanitized remote diagnostics payload without altering chainAdaLegacy error mapping', async () => {
+    const { rehydrateWebEmbedBridgeError } =
+      await import('./setupBackgroundThreadRPCHandler');
+    const addr =
+      'addr1q82v99wa542hsqq0hhamqggug3ufu2m55uxxykjtcqhex7cvyqggp5jwmj4ulfaagtcda4q4sjsdc47rxpc3ycx68lfqr9akvn';
+    const txHash = 'a'.repeat(64);
+
+    const error = rehydrateWebEmbedBridgeError(
+      {
+        name: 'Error',
+        message: 'abort',
+        code: 'UTXO_BALANCE_INSUFFICIENT',
+        autoToast: true,
+        stack: `abort@${addr}\nwasm2js_trap@http://127.0.0.1/web-embed.js:1:10\n$1234@http://127.0.0.1/web-embed.js:1:20 ${txHash}`,
+      },
+      'chainAdaLegacy',
+    ) as Error & {
+      code?: unknown;
+      autoToast?: unknown;
+      payload?: {
+        remoteErrorName?: string;
+        remoteErrorCode?: string;
+        remoteStack?: string;
+      };
+    };
+
+    expect(error).toBeInstanceOf(OneKeyLocalError);
+    expect(error.message).toBe('abort');
+    expect(error).not.toHaveProperty('code', 'UTXO_BALANCE_INSUFFICIENT');
+    expect(error.autoToast).not.toBe(true);
+    expect(error.payload?.remoteErrorName).toBe('Error');
+    expect(error.payload?.remoteErrorCode).toBe('UTXO_BALANCE_INSUFFICIENT');
+    expect(error.payload?.remoteStack).toContain('wasm2js_trap');
+    expect(error.payload?.remoteStack).toContain('$1234');
+    expect(error.payload?.remoteStack).not.toContain(addr);
+    expect(error.payload?.remoteStack).not.toContain(txHash);
+  });
+
   it('namespaces reverse WebEmbed call IDs by background boot', async () => {
     const { callWebEmbedBridgeViaMainThread } =
       await import('./setupBackgroundThreadRPCHandler');
