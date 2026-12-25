@@ -250,7 +250,7 @@ export async function buildEncodedTx(
       'Enable Zcash Privacy Mode before using a shielded pool',
     );
   }
-  // No pool chosen: same default the send page shows -- a transparent recipient is paid from transparent funds.
+  // No pool chosen: the recipient decides -- a transparent recipient is paid from transparent funds.
   const defaultsToTransparent =
     sourcePool === undefined &&
     requestedSpendSource === undefined &&
