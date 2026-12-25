@@ -24,7 +24,11 @@ import {
   BITREFILL_BRIDGE_SCRIPT,
   isBitrefillEmbedUrl,
 } from '../../utils/bitrefillUtils';
-import { getWebviewWrapperRef, webviewRefs } from '../../utils/explorerUtils';
+import {
+  getWebviewWrapperRef,
+  goBackInTab,
+  webviewRefs,
+} from '../../utils/explorerUtils';
 import { JUST_LEND_MOBILE_PROVIDER_SCRIPT } from '../../utils/justLendMobileConnect';
 import {
   PAGE_THEME_COLOR_SCRIPT,
@@ -61,6 +65,17 @@ type IWebContentProps = IWebTab &
     setForwardEnabled: Dispatch<SetStateAction<boolean>>;
     customReceiveHandler?: IJsBridgeReceiveHandler;
   };
+
+// Android's web view asks for a page again on a back. If the page answered a
+// form, it sends the form again, unless the page has replaced its own history
+// entry. The app cannot tell which page answers a form, so every page does this
+// once when it is first opened, with the state and address it has.
+const FORM_SENT_ONCE_SCRIPT = `(() => {
+  const [load] = performance.getEntriesByType('navigation');
+  if (window.__onekeyFormSentOnce || (load && load.type !== 'navigate')) return;
+  window.__onekeyFormSentOnce = true;
+  History.prototype.replaceState.call(history, history.state, '');
+})();`;
 
 // Best-effort script injection into a tab's WebView.
 function injectScript(tabId: string, script: string) {
@@ -111,6 +126,7 @@ function WebContent({
   const lastDocumentUrlRef = useRef('');
 
   const onLoadStart = ({ nativeEvent }: WebViewNavigationEvent) => {
+    if (platformEnv.isNativeAndroid) injectScript(id, FORM_SENT_ONCE_SCRIPT);
     notifyTabNavigation(id);
     // A hash change, or Android's same-document history update, reloads
     // nothing: the document keeps its colors.
@@ -229,6 +245,11 @@ function WebContent({
 
   const handleMessage = useCallback(
     (event: WebViewMessageEvent) => {
+      // The answer to `goBackInTab`. A page can send an empty message too, so
+      // only what the web view itself says counts.
+      if (platformEnv.isNativeAndroid && !event.nativeEvent.data) {
+        setWebTabData({ id, canGoBack: event.nativeEvent.canGoBack });
+      }
       if (
         tryDispatchPageThemeMessage(
           id,
@@ -240,13 +261,13 @@ function WebContent({
       }
       tryDispatchTranslateMessage(id, event.nativeEvent.data);
     },
-    [id],
+    [id, setWebTabData],
   );
 
   useBackHandler(
     useCallback(() => {
       if (isCurrent && webviewRefs[id] && canGoBack && id !== homeTab.id) {
-        (webviewRefs[id]?.innerRef as ReactNativeWebview)?.goBack();
+        goBackInTab(id);
         return true;
       }
       return false;
@@ -288,6 +309,12 @@ function WebContent({
               setWebTabData({
                 id,
                 refReady: true,
+                // A new web view has no page to go back to. The saved value is
+                // from the last one, and with it a back does nothing until the
+                // page has loaded.
+                ...(platformEnv.isNativeAndroid
+                  ? { canGoBack: false, canGoForward: false }
+                  : undefined),
               });
             }
             if (id !== homeTab.id) {
@@ -317,6 +344,8 @@ function WebContent({
         onMessage={handleMessage}
         onLoadStart={onLoadStart}
         nativeInjectedJavaScriptBeforeContentLoaded={
+          // Before `onLoadStart`, which waits while the app is busy.
+          (platformEnv.isNativeAndroid ? FORM_SENT_ONCE_SCRIPT : '') +
           justLendMobileProviderScript
         }
         // Android may miss document-start injection.

@@ -1516,6 +1516,37 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
       this.openWebSite.call(set, params, true),
   );
 
+  // The web view of Android reports a page once it has opened it, so only the
+  // tab has to follow. Loading the page again can add it to the history twice,
+  // and one back then stays on the same page.
+  private followAndroidWebView = contextAtomMethod(
+    async (_, set, { id, pageUrl }: { id: string; pageUrl: string }) => {
+      // Like `gotoSite`, drop a search in the short check before it opens.
+      pendingInputChecks.delete(id);
+      // A page such as about:blank gives the tab no address.
+      if (!/^https?:/i.test(pageUrl)) {
+        return;
+      }
+      const options = {
+        allowLocalhostUrl: isLocalhostUrlAllowedInDAppBrowser(),
+      };
+      // `validateUrl` turns a host it does not know into a web search.
+      const url = uriUtils.isWebSearchInput(pageUrl, options)
+        ? pageUrl
+        : uriUtils.validateUrl(pageUrl, options);
+      this.setWebTabData.call(set, { id, url });
+
+      const bookmarks = await this.getBookmarkData.call(set);
+      // The tab can be on another page by now.
+      if (this.getWebTabById.call(set, id)?.url === url) {
+        this.setWebTabData.call(set, {
+          id,
+          isBookmark: bookmarks.some((item) => item.url.includes(url)),
+        });
+      }
+    },
+  );
+
   onNavigation = contextAtomMethod(
     (
       get,
@@ -1582,7 +1613,11 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
       }
 
       if (isValidNewUrl) {
-        const lastNav = lastNavigationFlags[tab.id];
+        // Android loads nothing here, so there is no loop to stop. Without the
+        // report the tab would not know if there is a page to go back to.
+        const lastNav = platformEnv.isNativeAndroid
+          ? undefined
+          : lastNavigationFlags[tab.id];
         if (lastNav && now - lastNav < 500) {
           return;
         }
@@ -1596,7 +1631,12 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
 
         // Only call gotoSite for real navigation, not SPA route changes
         // SPA route changes typically have loading: false and navigationType: "other"
-        if (loading) {
+        if (loading && platformEnv.isNativeAndroid) {
+          void this.followAndroidWebView.call(set, {
+            id: tab.id,
+            pageUrl: url,
+          });
+        } else if (loading) {
           void this.gotoSite.call(set, {
             url,
             title,

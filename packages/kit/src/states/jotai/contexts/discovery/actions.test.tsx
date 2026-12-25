@@ -11,6 +11,7 @@ import { HandleRebuildBrowserData } from '@onekeyhq/kit/src/views/Discovery/comp
 import type {
   IBrowserBookmark,
   IBrowserHistory,
+  IOnWebviewNavigationFnParams,
   IWebTab,
 } from '@onekeyhq/kit/src/views/Discovery/types';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
@@ -25,6 +26,7 @@ import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EValidateUrlEnum } from '@onekeyhq/shared/types/dappConnection';
 
 import {
+  lastNavigationFlags,
   useBrowserAction,
   useBrowserHistoryAction,
   useBrowserTabActions,
@@ -47,6 +49,9 @@ const mockGetBrowserTabsRawData = jest.fn(
   async (): Promise<{ tabs: IWebTab[] }> => ({ tabs: [] }),
 );
 const mockSetBrowserTabsRawData = jest.fn();
+const mockGetBrowserBookmarksRawData = jest.fn(
+  async (): Promise<{ data: IBrowserBookmark[] }> => ({ data: [] }),
+);
 const mockAddBrowserHistoryEntries = jest.fn(
   async (_entries: IBrowserHistory[]) => true,
 );
@@ -173,7 +178,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         },
       },
       browserBookmarks: {
-        getRawData: jest.fn(async () => ({ data: [] })),
+        getRawData: () => mockGetBrowserBookmarksRawData(),
       },
       browserClosedTabs: {
         setRawData: (payload: unknown) => {
@@ -1084,6 +1089,211 @@ describe('useBrowserTabActions', () => {
         displayUrl: 'https://app.osmosis.zone/',
         loading: true,
       }),
+    );
+  });
+
+  // Android reports a page once the web view has opened it. Loading it again
+  // adds it to the history twice, so that one back stays on the same page.
+  describe('when the web view reports a page it has opened by itself', () => {
+    const renderTab = ({ isHomeShown = false } = {}) => {
+      const { result } = renderHook(
+        () => {
+          const [webTabs] = useWebTabsAtom();
+          return {
+            actions: useBrowserAction().current,
+            tabActions: useBrowserTabActions().current,
+            tab: webTabs.tabs.find(({ id }) => id === 'tab-1'),
+            isHomeShown: useDisplayHomePageAtom()[0],
+          };
+        },
+        { wrapper: createWrapper({ displayHomePage: isHomeShown }) },
+      );
+      const report = async (
+        urls: string | string[],
+        params: Partial<IOnWebviewNavigationFnParams> = {},
+      ) => {
+        await act(async () => {
+          for (const url of [urls].flat()) {
+            result.current.actions.onNavigation({
+              id: 'tab-1',
+              url,
+              title: 'dApp',
+              loading: true,
+              canGoBack: true,
+              canGoForward: false,
+              ...params,
+            });
+          }
+          await flushMicrotasks(20);
+        });
+      };
+      return { result, report };
+    };
+
+    beforeEach(() => {
+      Object.assign(platformEnv, { isNativeAndroid: true });
+      delete lastNavigationFlags['tab-1'];
+    });
+
+    it.each([
+      ['https://dapp.example/docs/', 'https://dapp.example/docs'],
+      [
+        'https://dapp.example/login?to=app',
+        'https://dapp.example/login?to=app',
+      ],
+      // The app would turn these three into a web search.
+      ['https://my_dapp.example/docs', 'https://my_dapp.example/docs'],
+      ['blob:https://dapp.example/1', 'https://previous.example'],
+      ['about:blank', 'https://previous.example'],
+    ])('does not load %s again on Android', async (url, tabUrl) => {
+      const { result, report } = renderTab();
+      await report(url);
+
+      expect(mockCrossWebviewLoadUrl).not.toHaveBeenCalled();
+      expect(result.current.tab).toEqual(
+        expect.objectContaining({
+          url: tabUrl,
+          displayUrl: url,
+          canGoBack: true,
+        }),
+      );
+    });
+
+    it('does not show the page again after the user has left it', async () => {
+      const { result, report } = renderTab({ isHomeShown: true });
+      await report('https://dapp.example/slow');
+
+      expect(result.current.isHomeShown).toBe(true);
+    });
+
+    it('knows after two quick backs that there is no page left', async () => {
+      const { result, report } = renderTab();
+      await report('https://dapp.example/second');
+      await report('https://dapp.example/first', { canGoBack: false });
+
+      expect(result.current.tab).toEqual(
+        expect.objectContaining({
+          url: 'https://dapp.example/first',
+          canGoBack: false,
+        }),
+      );
+    });
+
+    it('stays with the page after a link and a quick back', async () => {
+      const { result, report } = renderTab();
+      await report(['https://dapp.example/docs', 'https://previous.example/']);
+
+      expect(result.current.tab?.url).toBe('https://previous.example');
+    });
+
+    it('drops a search that is in the short check before it opens', async () => {
+      const { result, report } = renderTab();
+      let answerCheck: (isWithheld: boolean) => void = () => {};
+      mockIsWalletSecretSearchInput.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            answerCheck = resolve;
+          }),
+      );
+      const text = 'how to stake eth';
+      const searched = result.current.actions.gotoSite({
+        id: 'tab-1',
+        url: text,
+        title: text,
+      });
+      await report('https://dapp.example/first');
+      await act(async () => answerCheck(false));
+
+      expect(await searched).toBe(false);
+      expect(result.current.tab?.url).toBe('https://dapp.example/first');
+    });
+
+    it('keeps the address, title and icon for the tab and the recent pages', async () => {
+      const page = {
+        url: 'https://dapp.example/docs',
+        title: 'Docs',
+        favicon: 'https://dapp.example/icon.png',
+      };
+      const bookmark = { ...page, logo: undefined, sortIndex: undefined };
+      mockGetBrowserBookmarksRawData.mockResolvedValueOnce({
+        data: [bookmark],
+      });
+      const { result, report } = renderTab();
+      await report(page.url, page);
+
+      expect(result.current.tab).toEqual(
+        expect.objectContaining({ ...page, isBookmark: true }),
+      );
+      await act(async () => {
+        result.current.tabActions.closeWebTab({
+          tabId: 'tab-1',
+          entry: 'Menu',
+        });
+        await flushMicrotasks(20);
+      });
+      expect(mockAddBrowserHistoryEntries).toHaveBeenCalledWith([
+        expect.objectContaining({
+          url: page.url,
+          title: page.title,
+          logo: page.favicon,
+        }),
+      ]);
+    });
+
+    it.each(['http://dapp.example/docs', 'https://192.168.1.1/admin'])(
+      'still blocks %s',
+      async (url) => {
+        const handlePhishingUrl = jest.fn();
+        const { result, report } = renderTab();
+        await report(url, { handlePhishingUrl });
+
+        expect(handlePhishingUrl).toHaveBeenCalledWith(url);
+        expect(result.current.tab).toEqual(tabsFixture[0]);
+      },
+    );
+
+    it.each([
+      'wc://example?uri=wc%3A1',
+      'onekey-wallet://url_account?address=1',
+      'https://app.onekey.so/r/ABC123/app/perp',
+    ])('still leaves the browser with %s', async (url) => {
+      const { result, report } = renderTab();
+      await report(url);
+
+      expect(mockHandleDeepLinkUrl).toHaveBeenCalledWith({ url });
+      expect(result.current.tab).toEqual(tabsFixture[0]);
+    });
+
+    // The page is not open yet when these two report it. Desktop reports it as
+    // "in place", because its web view opens the page by itself.
+    it.each([
+      {
+        platform: 'iOS',
+        env: { isNativeIOS: true },
+        tabUrl: 'https://dapp.example/docs',
+        isLoadedAndShown: true,
+      },
+      {
+        platform: 'desktop',
+        env: { isNative: false, isDesktop: true },
+        tabUrl: 'https://dapp.example/docs/',
+        isInPlace: true,
+        isLoadedAndShown: false,
+      },
+    ])(
+      'handles one page in 500 ms on $platform as before',
+      async ({ env, tabUrl, isInPlace, isLoadedAndShown }) => {
+        Object.assign(platformEnv, { isNativeAndroid: false, ...env });
+        const { result, report } = renderTab({ isHomeShown: true });
+        await report('https://dapp.example/docs/', { isInPlace });
+        await report('https://dapp.example/next/', { isInPlace });
+
+        expect(result.current.tab?.url).toBe(tabUrl);
+        expect(result.current.isHomeShown).toBe(!isLoadedAndShown);
+        expect(mockCrossWebviewLoadUrl.mock.calls).toEqual(
+          isLoadedAndShown ? [[{ url: tabUrl, tabId: 'tab-1' }]] : [],
+        );
+      },
     );
   });
 
