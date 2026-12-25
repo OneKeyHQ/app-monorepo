@@ -1,4 +1,8 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IClearCacheOnAppState } from '@onekeyhq/shared/types/setting';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => {
@@ -85,6 +89,7 @@ describe('ServiceSetting.clearCacheOnApp', () => {
         simpleDb: {
           appStatus: {},
           localTokens: { clearRawData: jest.fn() },
+          aggregateToken: { clearRawData: jest.fn() },
           localNFTs: { clearRawData: jest.fn() },
           customTokens: { clearRawData: jest.fn() },
         },
@@ -105,6 +110,60 @@ describe('ServiceSetting.clearCacheOnApp', () => {
       tokenAndNFT: true,
     });
     expect(clearLocalWalletCaches).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears aggregateToken, localTokens, localNFTs, runtime token caches, and emits RefreshTokenList when clearing tokenAndNFT', async () => {
+    const order: string[] = [];
+    const clearAccountTokensRuntimeCache = jest.fn(async () => {
+      order.push('runtimeCache');
+    });
+    const clearLocalTokens = jest.fn(async () => {
+      order.push('localTokens');
+    });
+    const clearAggregateToken = jest.fn(async () => {
+      order.push('aggregateToken');
+    });
+    const clearLocalNFTs = jest.fn(async () => {
+      order.push('localNFTs');
+    });
+    const emitSpy = jest.spyOn(appEventBus, 'emit');
+    const service = new ServiceSetting({
+      backgroundApi: {
+        simpleDb: {
+          appStatus: {},
+          localTokens: { clearRawData: clearLocalTokens },
+          aggregateToken: { clearRawData: clearAggregateToken },
+          localNFTs: { clearRawData: clearLocalNFTs },
+        },
+        serviceToken: {
+          clearAccountTokensRuntimeCache,
+        },
+        servicePrivacyChain: {
+          clearLocalWalletCaches: jest.fn().mockResolvedValue(undefined),
+        },
+      },
+    });
+
+    try {
+      await service.clearCacheOnApp({
+        ...oneKeyIdOnlyValues,
+        oneKeyId: false,
+        tokenAndNFT: true,
+      });
+
+      expect(order).toEqual([
+        'runtimeCache',
+        'localTokens',
+        'aggregateToken',
+        'localNFTs',
+      ]);
+      expect(emitSpy).toHaveBeenCalledWith(
+        EAppEventBusNames.RefreshTokenList,
+        undefined,
+      );
+    } finally {
+      emitSpy.mockRestore();
+    }
   });
 
   it('marks OneKey ID logout failures for automatic toast and preserves the error', async () => {

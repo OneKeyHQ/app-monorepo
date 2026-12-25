@@ -352,9 +352,13 @@ class ServiceSetting extends ServiceBase {
   @toastIfError()
   public async clearCacheOnApp(values: IClearCacheOnAppState) {
     if (values.tokenAndNFT) {
-      // clear token and nft
+      // clear token and nft (runtime caches first so stale snapshots cannot
+      // serve cleared balances before the next home refresh completes)
+      await this.backgroundApi.serviceToken?.clearAccountTokensRuntimeCache?.();
       await this.backgroundApi.simpleDb.localTokens.clearRawData();
+      await this.backgroundApi.simpleDb.aggregateToken.clearRawData();
       await this.backgroundApi.simpleDb.localNFTs.clearRawData();
+      appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
     }
     if (values.transactionHistory) {
       // clear transaction history

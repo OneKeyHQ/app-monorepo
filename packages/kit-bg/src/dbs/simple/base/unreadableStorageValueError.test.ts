@@ -1,4 +1,5 @@
 import {
+  MISSING_INDEXED_DB_RECORD_FILE_MESSAGE,
   UNREADABLE_INDEXED_DB_VALUE_MESSAGE,
   isUnreadableStorageValueError,
 } from './unreadableStorageValueError';
@@ -22,15 +23,31 @@ describe('isUnreadableStorageValueError', () => {
     expect(isUnreadableStorageValueError(error)).toBe(true);
   });
 
-  test('rejects NotReadableError even with the same message', () => {
+  test('matches NotReadableError with the Chromium missing-record-file message', () => {
+    const error = new Error(`${MISSING_INDEXED_DB_RECORD_FILE_MESSAGE} `);
+    error.name = 'NotReadableError';
+    expect(isUnreadableStorageValueError(error)).toBe(true);
+  });
+
+  test('rejects NotReadableError without the missing-record-file message', () => {
     const error = new Error(UNREADABLE_INDEXED_DB_VALUE_MESSAGE);
     error.name = 'NotReadableError';
     expect(isUnreadableStorageValueError(error)).toBe(false);
+
+    const transientError = new Error(
+      'The requested file could not be read, typically due to permission problems',
+    );
+    transientError.name = 'NotReadableError';
+    expect(isUnreadableStorageValueError(transientError)).toBe(false);
   });
 
-  test('rejects UnknownError without the fragment', () => {
+  test('rejects UnknownError without the corrupted-blob fragment', () => {
     const error = new Error('Internal error opening backing store');
     error.name = 'UnknownError';
     expect(isUnreadableStorageValueError(error)).toBe(false);
+
+    const mismatchedError = new Error(MISSING_INDEXED_DB_RECORD_FILE_MESSAGE);
+    mismatchedError.name = 'UnknownError';
+    expect(isUnreadableStorageValueError(mismatchedError)).toBe(false);
   });
 });
