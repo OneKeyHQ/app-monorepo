@@ -23,7 +23,7 @@ export function useStockPriceSourceState({
   stockId?: string;
   stockDetail?: { marketStatus?: { isOpen?: boolean } } | null;
   isStockDetailError?: boolean;
-  // False while the status comes from a cache that may predate this session.
+  // False while the status comes from a cache that may predate this visit.
   isMarketStatusFresh?: boolean;
 }) {
   const [selection, setSelection] = useState<{

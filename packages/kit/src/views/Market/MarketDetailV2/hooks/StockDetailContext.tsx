@@ -754,16 +754,20 @@ export function StockDetailProvider({
     stockDetailResult?.stockId === normalizedStockId &&
     stockDetailResult.failed,
   );
+  const stockQuoteFetchedAt = isStockDetailReady
+    ? stockDetailResult?.requestStartedAt
+    : undefined;
+
   const priceSource = useStockPriceSourceState({
     stockId: normalizedStockId,
     stockDetail: currentStockDetail,
     isStockDetailError,
-    isMarketStatusFresh: isStockDetailReady,
+    // A cached quote can be ready to show yet predate an open or close, so only
+    // a request made during this visit settles the default.
+    isMarketStatusFresh:
+      stockQuoteFetchedAt !== undefined &&
+      stockQuoteFetchedAt >= stockEntry.enteredAt,
   });
-
-  const stockQuoteFetchedAt = isStockDetailReady
-    ? stockDetailResult?.requestStartedAt
-    : undefined;
 
   const value = useMemo<IStockDetailContextValue>(
     () => ({
