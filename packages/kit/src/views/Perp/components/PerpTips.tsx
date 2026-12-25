@@ -14,21 +14,26 @@ import {
 import { EQRCodeHandlerNames } from '@onekeyhq/shared/types/qrCode';
 
 import useParseQRCodeLazy from '../../ScanQrCode/hooks/useParseQRCodeLazy';
+import { useFocusFrozenValue } from '../hooks/useFocusFrozenValue';
 
 export function PerpTips() {
   const intl = useIntl();
   const themeVariant = useThemeVariant();
   const [{ perpConfigCommon }, setPerpsCommonConfigPersistAtom] =
     usePerpsCommonConfigPersistAtom();
+  // A refresh landing mid-visit would push the trading area around, so a new or
+  // removed banner waits for the next visit.
+  const perpBannerConfig = useFocusFrozenValue(
+    perpConfigCommon?.perpBannerConfig,
+  );
   const parseQRCode = useParseQRCodeLazy();
 
   const action = useMemo(() => {
-    const { href, hrefType, useSystemBrowser } =
-      perpConfigCommon?.perpBannerConfig ?? {
-        href: '',
-        hrefType: '',
-        useSystemBrowser: false,
-      };
+    const { href, hrefType, useSystemBrowser } = perpBannerConfig ?? {
+      href: '',
+      hrefType: '',
+      useSystemBrowser: false,
+    };
     if (!href || !hrefType) {
       return undefined;
     }
@@ -58,26 +63,24 @@ export function PerpTips() {
         }
       },
     };
-  }, [intl, parseQRCode, perpConfigCommon?.perpBannerConfig]);
+  }, [intl, parseQRCode, perpBannerConfig]);
 
   if (
     travelModeManager.getRuntimeEnvironmentSync().profile.kind ===
       'travel-mode' ||
-    !perpConfigCommon?.perpBannerConfig ||
-    perpConfigCommon?.perpBannerClosedIds?.includes(
-      perpConfigCommon?.perpBannerConfig?.id,
-    )
+    !perpBannerConfig ||
+    perpConfigCommon?.perpBannerClosedIds?.includes(perpBannerConfig.id)
   ) {
     return null;
   }
 
   const handleClose = () => {
-    if (perpConfigCommon?.perpBannerConfig?.id) {
+    if (perpBannerConfig.id) {
       void setPerpsCommonConfigPersistAtom((prev) => ({
         ...prev,
         perpConfigCommon: {
           ...prev.perpConfigCommon,
-          perpBannerClosedIds: [perpConfigCommon?.perpBannerConfig?.id ?? ''],
+          perpBannerClosedIds: [perpBannerConfig.id],
         },
       }));
     }
@@ -86,15 +89,15 @@ export function PerpTips() {
   return (
     <YStack>
       <Notice
+        // Notice remembers being closed; the next banner must not inherit it.
+        key={perpBannerConfig.id}
         type="info"
         fullBleed
         subdued={themeVariant === 'light'}
-        title={perpConfigCommon?.perpBannerConfig?.title}
-        description={perpConfigCommon?.perpBannerConfig?.description}
+        title={perpBannerConfig.title}
+        description={perpBannerConfig.description}
         action={action}
-        onClose={
-          perpConfigCommon.perpBannerConfig.canClose ? handleClose : undefined
-        }
+        onClose={perpBannerConfig.canClose ? handleClose : undefined}
       />
     </YStack>
   );
