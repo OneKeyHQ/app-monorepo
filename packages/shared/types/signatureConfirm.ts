@@ -154,6 +154,9 @@ export interface IDisplayComponentInternalAssets {
   // the same asset: its token address (a coin may have none), and whether it is the network's coin.
   tokenIdOnNetwork?: string;
   isNative?: boolean;
+  // What one of it is worth in the currency the app shows, where the wallet's own send form knew: the app's decoder
+  // names no price.
+  price?: number | string;
 }
 
 export interface IDisplayComponentApprove {

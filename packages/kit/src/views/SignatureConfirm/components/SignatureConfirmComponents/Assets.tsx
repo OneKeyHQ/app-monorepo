@@ -850,6 +850,7 @@ function AssetsInternalAssets(props: IInternalAssetsProps) {
       type={component.isNFT ? 'nft' : 'token'}
       transferDirection={component.transferDirection}
       NFTType={component.NFTType}
+      price={component.price}
       {...rest}
     />
   );
