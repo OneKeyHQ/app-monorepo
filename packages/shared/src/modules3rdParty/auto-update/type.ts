@@ -42,12 +42,14 @@ export type IDownloadPackage = (
   params: IDownloadPackageParams,
 ) => Promise<IUpdateDownloadedEvent | null>;
 
+export type IInstallPackageResult = boolean | 'ManualRequired';
+
 export type IInstallPackage = (
   params: IAppUpdateInfo & {
     userInitiated?: boolean;
     installSource?: 'capsule' | 'quit' | 'startup' | 'legacy';
   },
-) => Promise<boolean>;
+) => Promise<IInstallPackageResult>;
 
 export enum EAppUpdatePackageAvailabilityStatus {
   available = 'available',

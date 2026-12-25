@@ -1133,8 +1133,8 @@ test('manual AppImage fallback releases the install lock for retry', async () =>
     getText: () => `${mockSha256}  ${path.basename(file)}`,
     verify: async () => [{ verified: Promise.resolve(true) }],
   });
-  expect(await api.installPackage(params)).toBe(true);
-  expect(await api.installPackage(params)).toBe(true);
+  expect(await api.installPackage(params)).toBe('ManualRequired');
+  expect(await api.installPackage(params)).toBe('ManualRequired');
   expect(mockOpenPath).toHaveBeenCalledTimes(2);
   expect(mockAppQuit).not.toHaveBeenCalled();
 });
@@ -1155,7 +1155,7 @@ test('non-AppImage Linux startup and quit defer without opening download folder 
   );
   expect(mockOpenPath).not.toHaveBeenCalled();
   expect(await api.installPackage({ ...params, userInitiated: true })).toBe(
-    true,
+    'ManualRequired',
   );
   expect(mockOpenPath).toHaveBeenCalledWith(path.dirname(file));
 });
@@ -1169,7 +1169,7 @@ test('Linux AppImage without a writable current path offers the verified downloa
     getText: () => `${mockSha256}  ${path.basename(file)}`,
     verify: async () => [{ verified: Promise.resolve(true) }],
   });
-  expect(await api.installPackage(params)).toBe(true);
+  expect(await api.installPackage(params)).toBe('ManualRequired');
   expect(mockOpenPath).toHaveBeenCalledWith(path.dirname(file));
   expect(mockSpawn).not.toHaveBeenCalled();
 });
@@ -1203,12 +1203,15 @@ test.each(['missing', 'read-only-file', 'read-only-directory'] as const)(
     expect(
       await api.installPackage({ ...params, installSource: 'startup' }),
     ).toBe(false);
+    expect(await api.installPackage({ ...params, installSource: 'quit' })).toBe(
+      false,
+    );
     expect(mockOpenPath).not.toHaveBeenCalled();
     expect(mockAppQuit).not.toHaveBeenCalled();
     expect(mockAppRelaunch).not.toHaveBeenCalled();
     expect(mockStore.setUpdateBuildNumber).not.toHaveBeenCalled();
     expect(await api.installPackage({ ...params, userInitiated: true })).toBe(
-      true,
+      'ManualRequired',
     );
     expect(mockOpenPath).toHaveBeenCalledWith(path.dirname(file));
   },

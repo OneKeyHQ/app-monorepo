@@ -18,11 +18,14 @@ Pending.Startup
 Pending.Withdraw
 Ready.DispatchReady
 Ready.InstallNow
+Ready.Withdraw
 Recovery.Check
 Recovery.PackageLost
 Recovery.RetryDue
+Recovery.Withdraw
 Restart.InstallNow
 RetryDownload.Refresh
 RetryDownload.RetryDue
+RetryDownload.Withdraw
 Store.Accept
 Store.Cancel

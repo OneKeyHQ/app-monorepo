@@ -82,6 +82,7 @@ jest.mock('../../background/instance/backgroundApiProxy', () => {
     fetchChangeLog: jest.fn(),
     reset: jest.fn(),
     resetToInComplete: jest.fn(),
+    resetToManualInstall: jest.fn(),
     shouldResumeStalledDownload: jest.fn(),
     updateLastDialogShownAt: jest.fn(),
     pruneStaleArtifacts: jest.fn().mockResolvedValue(undefined),
@@ -584,6 +585,7 @@ function resetAllMocks() {
   svc.refreshUpdateStatus.mockResolvedValue(undefined);
   svc.reset.mockResolvedValue(undefined);
   svc.resetToInComplete.mockResolvedValue(undefined);
+  svc.resetToManualInstall.mockResolvedValue(undefined);
   svc.fetchChangeLog.mockResolvedValue(undefined);
   svc.updateLastDialogShownAt.mockResolvedValue(undefined);
   mockWhenAppUnlocked.mockResolvedValue(undefined);
@@ -2352,6 +2354,110 @@ describe('useDownloadPackage', () => {
 
       expect(onFail).not.toHaveBeenCalled();
       expect(mockToastError).not.toHaveBeenCalled();
+    });
+
+    test('Linux ManualRequired handoff enters ManualInstall without calling onSuccess or restoring installSource', async () => {
+      const onSuccess = jest.fn();
+      const onFail = jest.fn();
+      mockPlatformEnv.isDesktop = true;
+      const readySnapshot = {
+        status: EAppUpdateStatus.ready,
+        latestVersion: '2.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+        downloadUrl: 'https://cdn.onekey.so/OneKey-2.0.0-amd64.deb',
+        downloadedEvent: {
+          latestVersion: '2.0.0',
+          downloadUrl: 'https://cdn.onekey.so/OneKey-2.0.0-amd64.deb',
+        },
+      };
+      svc.getUpdateInfo.mockResolvedValue(readySnapshot);
+      appUpd.installPackage.mockResolvedValueOnce('ManualRequired');
+
+      const { result } = renderHook(() => useDownloadPackage());
+
+      await act(async () => {
+        await result.current.installPackage(onSuccess, onFail, {
+          userInitiated: true,
+          installSource: 'capsule',
+        });
+      });
+
+      expect(svc.recordInstallSource).toHaveBeenCalledWith(
+        'capsule',
+        '2.0.0',
+        'https://cdn.onekey.so/OneKey-2.0.0-amd64.deb',
+      );
+      expect(svc.resetToManualInstall).toHaveBeenCalledWith(readySnapshot);
+      expect(svc.restoreInstallSource).not.toHaveBeenCalled();
+      expect(onSuccess).not.toHaveBeenCalled();
+      expect(onFail).not.toHaveBeenCalled();
+      expect(mockToastError).not.toHaveBeenCalled();
+    });
+
+    test('CancelAppUpdateTransfer immediately wakes in-flight download backoff without late failure write-back', async () => {
+      const notifyInfo = {
+        status: EAppUpdateStatus.notify,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '12',
+        updateAt: 0,
+        updateStrategy: EUpdateStrategy.silent,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/12.zip',
+          sha256: 'a'.repeat(64),
+          signature: 'sig',
+          fileSize: 100,
+        },
+      };
+      setAtom(notifyInfo);
+      svc.downloadPackage.mockImplementationOnce(
+        async (_target: unknown, attemptId?: string) => {
+          setAtom({
+            ...notifyInfo,
+            status: EAppUpdateStatus.downloadPackage,
+            currentUpdateAttemptId: attemptId ?? 'attempt-1',
+          });
+          return true;
+        },
+      );
+      bundleUpd.downloadBundle.mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.networkError,
+          step: 'download',
+        }),
+      );
+      svc.cancelInFlightUpdate.mockResolvedValueOnce(false);
+
+      const { result } = renderHook(() => useDownloadPackage());
+      let settled = false;
+      const pending = result.current
+        .downloadPackage({ automatic: true, intent: updateIntent(notifyInfo) })
+        .then(() => {
+          settled = true;
+        });
+
+      // Allow attempt 1 to fail and enter waitBeforeRetry backoff without advancing 60s timers.
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        setAtom({
+          status: EAppUpdateStatus.done,
+          latestVersion: '1.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        appEventBus.emitToSelf({
+          type: EAppEventBusNames.CancelAppUpdateTransfer,
+          payload: undefined,
+        });
+        await pending;
+      });
+
+      expect(settled).toBe(true);
+      expect(bundleUpd.downloadBundle).toHaveBeenCalledTimes(1);
+      expect(svc.downloadPackageFailed).not.toHaveBeenCalled();
+      expect(mockAtomHolder.value.status).toBe(EAppUpdateStatus.done);
     });
 
     test('unverified package reconciliation does not claim install recovery', async () => {

@@ -2359,10 +2359,10 @@ class ServicePendingInstallTask {
           );
           await Machine.flow(
             'HandoffStarted',
-            { started: !!started },
+            { started: started === true },
             { false: restoreStartupSource, true: () => undefined },
           );
-          return Machine.rules.RestartResult({ started: !!started });
+          return Machine.rules.RestartResult({ started: started === true });
         } catch (error) {
           await restoreStartupSource();
           if (

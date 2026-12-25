@@ -2699,6 +2699,46 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(atomValue.errorText).toBeUndefined();
     });
 
+    test('resetToManualInstall revokes desktop quit handoff, clears pending task, and clears installSource', async () => {
+      const { AppUpdate } = jest.requireMock<{
+        AppUpdate: { prepareQuitInstall: jest.Mock };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const prevDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        const snapshot = {
+          latestVersion: '2.0.0',
+          updateAt: 0,
+          status: EAppUpdateStatus.ready,
+          updateStrategy: EUpdateStrategy.manual,
+          installSource: 'capsule' as const,
+          downloadUrl: 'https://data.onekey.so/OneKey-2.0.0-amd64.deb',
+          downloadedEvent: {
+            latestVersion: '2.0.0',
+            downloadUrl: 'https://data.onekey.so/OneKey-2.0.0-amd64.deb',
+          },
+        };
+        resetAtom(snapshot);
+        resetPendingTask({
+          status: EPendingInstallTaskStatus.pending,
+          type: EPendingInstallTaskType.appInstall,
+          targetAppVersion: '2.0.0',
+        });
+
+        await service.resetToManualInstall(snapshot);
+
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(undefined, {
+          latestVersion: '2.0.0',
+          downloadUrl: 'https://data.onekey.so/OneKey-2.0.0-amd64.deb',
+        });
+        expect(pendingInstallTaskValue).toBeUndefined();
+        expect(atomValue.status).toBe(EAppUpdateStatus.manualInstall);
+        expect(atomValue.installSource).toBeUndefined();
+      } finally {
+        platformEnv.isDesktop = prevDesktop;
+      }
+    });
+
     test('resetToInComplete sets updateIncomplete status and clears error', async () => {
       resetAtom({
         status: EAppUpdateStatus.downloadPackageFailed,
@@ -3170,6 +3210,98 @@ describe('ServiceAppUpdate state transitions', () => {
 
       expect(service.cachedUpdateInfo).toBeUndefined();
       expect(service.updateAt).toBe(0);
+    });
+
+    test('withdraws and retires active transfers, pending tasks, recovery offers, and open command sessions across seeds', async () => {
+      const {
+        Event: PolicyEvent,
+        State: PolicyState,
+        operationPolicy,
+      } = require('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions');
+
+      jest.spyOn(service, 'fetchAppUpdateInfo').mockResolvedValue(atomValue);
+      const cancelEvents: number[] = [];
+      const onCancel = () => cancelEvents.push(Date.now());
+      appEventBus.on(EAppEventBusNames.CancelAppUpdateTransfer, onCancel);
+      try {
+        // 1. Recovery seed: open Transfer command session + in-flight downloadPackage + late write attempt
+        resetAtom({
+          latestVersion: '1.0.0',
+          jsBundleVersion: '20',
+          status: EAppUpdateStatus.downloadPackage,
+          currentUpdateAttemptId: 'inflight-attempt-1',
+          updateStrategy: EUpdateStrategy.silent,
+        });
+        const openReply = await service.runUpdateStep({
+          policy: operationPolicy,
+          id: 'session-inflight-1',
+          kind: 'open',
+          state: PolicyState.Assess,
+          command: PolicyEvent.Transfer,
+        });
+        expect(openReply).toMatchObject({
+          kind: 'action',
+          method: 'onReadTransfer',
+        });
+
+        await expect(service.clearCache()).resolves.toEqual({ cleared: true });
+        expect(cancelEvents).toHaveLength(1);
+        expect(atomValue.status).toBe(EAppUpdateStatus.done);
+        expect(atomValue.currentUpdateAttemptId).toBeUndefined();
+
+        // Retired command session rejects late return messages with Conflict, and late download receipt cannot write back
+        await expect(
+          service.runUpdateStep({
+            policy: operationPolicy,
+            id: 'session-inflight-1',
+            kind: 'return',
+            method: 'onReadTransfer',
+            step: 1,
+            result: PolicyEvent.BeginDownload,
+          }),
+        ).rejects.toThrow('Conflict');
+        await expect(
+          service.updateDownloadedEvent(
+            {
+              latestVersion: '1.0.0',
+              bundleVersion: '20',
+              downloadUrl: 'https://cdn.onekey.so/20.zip',
+            },
+            'inflight-attempt-1',
+          ),
+        ).resolves.toBe(false);
+        expect(atomValue.status).toBe(EAppUpdateStatus.done);
+
+        // 2. RetryDownload seed: downloadPackageFailed
+        resetAtom({
+          latestVersion: '1.0.0',
+          jsBundleVersion: '21',
+          status: EAppUpdateStatus.downloadPackageFailed,
+          updateStrategy: EUpdateStrategy.silent,
+        });
+        await expect(service.clearCache()).resolves.toEqual({ cleared: true });
+        expect(atomValue.status).toBe(EAppUpdateStatus.done);
+
+        // 3. Pending seed: active pending install task
+        resetAtom({
+          latestVersion: '1.0.0',
+          jsBundleVersion: '22',
+          status: EAppUpdateStatus.ready,
+          updateStrategy: EUpdateStrategy.silent,
+        });
+        resetPendingTask({
+          status: EPendingInstallTaskStatus.pending,
+          type: EPendingInstallTaskType.jsBundleSwitch,
+          targetAppVersion: '1.0.0',
+          targetBundleVersion: '22',
+        });
+        await expect(service.clearCache()).resolves.toEqual({ cleared: true });
+        expect(pendingInstallTaskValue).toBeUndefined();
+        expect(atomValue.status).toBe(EAppUpdateStatus.done);
+        expect(cancelEvents).toHaveLength(3);
+      } finally {
+        appEventBus.off(EAppEventBusNames.CancelAppUpdateTransfer, onCancel);
+      }
     });
 
     test('preserves ready snapshot and pending task when UI install lease is active or desktop staged package refuses cleanup', async () => {

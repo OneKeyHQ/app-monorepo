@@ -48,6 +48,123 @@ describe('App-owned update policy', () => {
     expect(Machine.route('InstallNow', 'Restart')).toBe('RestartOnly');
     expect(Machine.route('Startup', 'RetryTask')).toBe('ReadStartup');
     expect(Machine.route('Startup', 'AwaitUnlock')).toBe('Finalize');
+    expect(Machine.route('Refresh', 'ManualInstall')).toBe('ReadRevision');
+    for (const state of [
+      'ManualInstall',
+      'Paused',
+      'Recovery',
+      'Deferred',
+      'RetryDownload',
+      'RetryFetch',
+      'RetryVerify',
+      'RetryPackage',
+      'RetryTask',
+    ] as const) {
+      expect(Machine.route('Withdraw', state)).toBe('Retire');
+    }
+  });
+
+  test('Linux manual handoff, cache withdrawal seed, single-track freeze timer, and background force publish rules', () => {
+    expect(Machine.rules.HandoffOutcome({ started: false, manual: true })).toBe(
+      'ManualRequired',
+    );
+    expect(Machine.rules.HandoffOutcome({ started: true, manual: false })).toBe(
+      'HandedOff',
+    );
+    expect(
+      Machine.rules.HandoffOutcome({ started: false, manual: false }),
+    ).toBe('NotStarted');
+
+    expect(
+      Machine.rules.WithdrawSeed({
+        pending: true,
+        status: EAppUpdateStatus.downloadPackage,
+      }),
+    ).toBe('Pending');
+    expect(
+      Machine.rules.WithdrawSeed({
+        pending: false,
+        status: EAppUpdateStatus.ready,
+      }),
+    ).toBe('Ready');
+    expect(
+      Machine.rules.WithdrawSeed({
+        pending: false,
+        status: EAppUpdateStatus.manualInstall,
+      }),
+    ).toBe('Ready');
+    expect(
+      Machine.rules.WithdrawSeed({
+        pending: false,
+        status: EAppUpdateStatus.downloadPackageFailed,
+      }),
+    ).toBe('RetryDownload');
+    expect(
+      Machine.rules.WithdrawSeed({
+        pending: false,
+        status: EAppUpdateStatus.downloadPackage,
+      }),
+    ).toBe('Recovery');
+
+    expect(
+      Machine.rules.FailureTimer({
+        downloading: true,
+        terminal: true,
+        exhausted: true,
+        retryable: true,
+      }),
+    ).toBe('Freeze');
+    expect(
+      Machine.rules.FailureTimer({
+        downloading: true,
+        terminal: true,
+        exhausted: false,
+        retryable: true,
+      }),
+    ).toBe('Arm');
+    expect(
+      Machine.rules.FailureTimer({
+        downloading: false,
+        terminal: false,
+        exhausted: false,
+        retryable: false,
+      }),
+    ).toBe('Stop');
+
+    expect(
+      Machine.rules.AutoPublish({
+        notify: true,
+        download: false,
+        background: true,
+        forced: true,
+      }),
+    ).toBe('Force');
+    expect(
+      Machine.rules.AutoPublish({
+        notify: true,
+        download: true,
+        background: true,
+        forced: false,
+      }),
+    ).toBe('Download');
+    expect(
+      Machine.rules.AutoPublish({
+        notify: true,
+        download: false,
+        background: false,
+        forced: true,
+      }),
+    ).toBe('Ignore');
+
+    expect(Machine.rules.AutoEntry({ recovery: true, force: true })).toBe(
+      'Resume',
+    );
+    expect(Machine.rules.AutoEntry({ recovery: false, force: true })).toBe(
+      'Force',
+    );
+    expect(Machine.rules.AutoEntry({ recovery: false, force: false })).toBe(
+      'Check',
+    );
   });
 
   test('reentry requires a live direct target and never invents consent for a store or automatic download', () => {
