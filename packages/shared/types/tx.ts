@@ -241,6 +241,9 @@ export type IDecodedTxTransferInfo = {
   symbol: string;
   tokenIdOnNetwork: string;
   isNative?: boolean;
+  // The network's coin a token transfer attaches to pay the token's contracts,
+  // which return what they don't use to the sender (TON: a Jetton transfer).
+  isRefundableFee?: boolean;
   isNFT?: boolean;
   isOwn?: boolean; // for UTXO
   isChange?: boolean;

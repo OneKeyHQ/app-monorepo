@@ -1,4 +1,5 @@
 import {
+  EParseTxComponentRole,
   EParseTxComponentType,
   ETransferDirection,
   type IDisplayComponentAddress,
@@ -153,6 +154,49 @@ describe('txActionUtils', () => {
     expect(addressComponents.map((component) => component.address)).toEqual([
       '0xrecipient1',
     ]);
+  });
+
+  it('marks a refundable fee and the address paid nothing else', () => {
+    const refundableFee = (to: string): IDecodedTxTransferInfo => ({
+      ...buildTransfer(to),
+      isRefundableFee: true,
+    });
+    const components =
+      convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({
+        decodedTx: buildDecodedTx([
+          buildTransfer('0xrecipient'),
+          refundableFee('0xtokenwallet'),
+        ]),
+        unsignedTx: {} as never,
+      });
+    expect(components).toMatchObject([
+      { type: EParseTxComponentType.InternalAssets },
+      { type: EParseTxComponentType.InternalAssets, isRefundableFee: true },
+      { type: EParseTxComponentType.Address, address: '0xrecipient' },
+      {
+        type: EParseTxComponentType.Address,
+        address: '0xtokenwallet',
+        role: EParseTxComponentRole.RefundableFee,
+      },
+    ]);
+    expect(components[0]).not.toHaveProperty('isRefundableFee');
+    expect(components[2]).not.toHaveProperty('role');
+
+    // An address that is paid as well stays a payee.
+    const alsoPaid =
+      convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({
+        decodedTx: buildDecodedTx([
+          buildTransfer('0xrecipient'),
+          refundableFee('0xrecipient'),
+        ]),
+        unsignedTx: {} as never,
+      });
+    const addressComponents = alsoPaid.filter(
+      (component): component is IDisplayComponentAddress =>
+        component.type === EParseTxComponentType.Address,
+    );
+    expect(addressComponents).toHaveLength(1);
+    expect(addressComponents[0]).not.toHaveProperty('role');
   });
 
   describe('UTXO output that has no address', () => {

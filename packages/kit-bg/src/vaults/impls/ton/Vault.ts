@@ -313,10 +313,22 @@ export default class Vault extends VaultBase {
               isNative: isNativeTransfer,
             },
           ];
-          if (!isNativeTransfer && new BigNumber(message.amount).gt(0)) {
+          if (decodedPayload.jetton && new BigNumber(message.amount).gt(0)) {
             // Attached TON is a separate signed outflow, even if the Jetton
             // wallet later refunds some of it to the payload's response address.
-            transfers.push(nativeTransfer);
+            // It is a refundable fee only on a plain transfer that returns the
+            // rest to the sender and forwards none of it on (a comment's
+            // notification takes 1 nanoton).
+            const { responseAddress, forwardAmount } = decodedPayload.jetton;
+            const isRefundableFee =
+              decodedPayload.type === EDecodedTxActionType.ASSET_TRANSFER &&
+              isSameTonAddress(responseAddress, from) &&
+              new BigNumber(forwardAmount).lte(1);
+            transfers.push(
+              isRefundableFee
+                ? { ...nativeTransfer, isRefundableFee: true }
+                : nativeTransfer,
+            );
           }
           const assetAction = await this.buildTxTransferAssetAction({
             from,

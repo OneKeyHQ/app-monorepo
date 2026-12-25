@@ -26,6 +26,8 @@ export enum EParseTxComponentRole {
   // The account that signs. The app says so for the row it adds itself: its address need not be the transaction's
   // signer (a Lightning account signs with no address of its own).
   Account = 'account',
+  // Where a refundable fee goes and nothing else does: it is no payee (TON: the sender's own Jetton wallet).
+  RefundableFee = 'refundableFee',
 }
 
 export enum EParseTxType {
@@ -154,6 +156,8 @@ export interface IDisplayComponentInternalAssets {
   // the same asset: its token address (a coin may have none), and whether it is the network's coin.
   tokenIdOnNetwork?: string;
   isNative?: boolean;
+  // The coin a token transfer attaches to pay the token's contracts, which return what they don't use.
+  isRefundableFee?: boolean;
 }
 
 export interface IDisplayComponentApprove {
