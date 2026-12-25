@@ -310,6 +310,31 @@ describe('ServiceHardware SDK debug logging', () => {
     expect(NativeLogger.write).not.toHaveBeenCalled();
   });
 
+  it('logs a call of the SDK without its parameters', async () => {
+    const log = jest.spyOn(defaultLogger.hardware.sdkLog, 'log');
+    const listeners = await registerSdkDebugLogListener({
+      showSdkDebugLogs: false,
+    });
+    const message = JSON.stringify({
+      type: 'iframe-call',
+      id: '1',
+      payload: { method: 'evmSignMessage', messageHex: 'CALL-TEXT' },
+    });
+
+    listeners.get(LOG_EVENT)?.({
+      event: LOG_EVENT,
+      type: 'log',
+      payload: ['@onekey/hd-core', '[1][CALL_API]', message],
+    });
+
+    expect(log.mock.calls).toEqual([
+      [
+        LOG_EVENT,
+        `@onekey/hd-core [1][CALL_API] {"id":"1","type":"iframe-call","method":"evmSignMessage","size":${message.length}}`,
+      ],
+    ]);
+  });
+
   it('does not write SDK log events when Desktop debug logging is disabled', async () => {
     const consoleLogSpy = jest.spyOn(console, 'log').mockImplementation();
     const listeners = await registerSdkDebugLogListener({

@@ -187,7 +187,7 @@ export function StockSimpleChartContent({
   isNative: boolean;
   networkId: string;
   tokenAddress: string;
-  tokenDetail?: IMarketTokenDetail;
+  tokenDetail?: Pick<IMarketTokenDetail, 'price' | 'stock'>;
   stockDetail?: IMarketStockPublicDetail | null;
   stockId?: string;
 }) {

@@ -26,6 +26,21 @@ export function getTrezorSearchTransportType(
   return undefined;
 }
 
+export function getTrezorTabSearchTransportType({
+  isSupportDesktopBle,
+  isBle,
+  forceTransportType,
+}: {
+  isSupportDesktopBle: boolean;
+  isBle: boolean;
+  forceTransportType: EHardwareTransportType | undefined;
+}): 'usb' | 'ble' | undefined {
+  if (isSupportDesktopBle) {
+    return isBle ? 'ble' : 'usb';
+  }
+  return getTrezorSearchTransportType(forceTransportType);
+}
+
 export function shouldRequestTrezorWebUsbPermissionBeforeListing({
   isDesktop,
   isExtension,

@@ -161,6 +161,7 @@ export enum EAppEventBusNames {
   BatchSendTxBroadcasted = 'BatchSendTxBroadcasted',
   HideTabBar = 'HideTabBar',
   RequestHardwareUIDialog = 'RequestHardwareUIDialog',
+  DesktopBluetoothAvailabilityChanged = 'DesktopBluetoothAvailabilityChanged',
   ShowThirdPartyHardwarePermissionDialog = 'ShowThirdPartyHardwarePermissionDialog',
   RequestDeviceInBootloaderForWebDevice = 'RequestDeviceInBootloaderForWebDevice',
   RequestDeviceForSwitchFirmwareWebDevice = 'RequestDeviceForSwitchFirmwareWebDevice',

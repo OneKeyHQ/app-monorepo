@@ -10,6 +10,11 @@ import {
   screen,
 } from '@testing-library/react';
 
+import { EThirdPartyDevicePermissionDeniedReason } from '@onekeyhq/shared/src/errors/errors/thirdPartyHardwareErrors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EHardwareTransportType } from '@onekeyhq/shared/types';
 
@@ -40,7 +45,14 @@ const mockShowDialog = jest.fn<void, [unknown]>();
 const mockHandleScanError = jest.fn();
 const mockResetScanError = jest.fn();
 const mockRegisterFooter = jest.fn((_props: { showFooter: boolean }) => null);
-let mockPublishBluetoothStatus: ((status: string) => void) | undefined;
+const mockGetDesktopBluetoothAvailability = jest.fn<
+  Promise<EThirdPartyDevicePermissionDeniedReason | null>,
+  []
+>(async () => null);
+const mockSetDesktopBluetoothAtom = jest.fn<
+  Promise<void>,
+  [{ isRequestedPermission: boolean }]
+>(async () => {});
 
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
 jest.mock('@react-navigation/core', () => ({ useIsFocused: () => true }));
@@ -67,6 +79,12 @@ jest.mock('@onekeyhq/shared/src/utils/deviceUtils', () => ({
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceSetting: {
+      getDesktopBluetoothAvailability: () =>
+        mockGetDesktopBluetoothAvailability(),
+      setDesktopBluetoothAtom: (value: { isRequestedPermission: boolean }) =>
+        mockSetDesktopBluetoothAtom(value),
+    },
     serviceHardware: { setForceTransportType: jest.fn(async () => {}) },
   },
 }));
@@ -96,22 +114,7 @@ jest.mock('../utils', () => ({
   getThirdPartySearchTarget: () => undefined,
   sortDevicesData: <T,>(devices: T[]) => devices,
 }));
-jest.mock('../hooks/useDeviceConnect', () => ({
-  EBluetoothStatus: {
-    checking: 'checking',
-    enabled: 'enabled',
-    disabledInApp: 'disabledInApp',
-    disabledInSystem: 'disabledInSystem',
-    noSystemPermission: 'noSystemPermission',
-  },
-  useDesktopBluetoothStatusPolling: (
-    _channel: unknown,
-    onChange: (status: string) => void,
-  ) => {
-    mockPublishBluetoothStatus = onChange;
-    return {};
-  },
-}));
+jest.mock('../hooks/useDeviceConnect', () => ({}));
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({}),
@@ -247,7 +250,6 @@ beforeEach(() => {
   mockPlatform.isNative = true;
   mockPlatform.isDesktop = false;
   mockPlatform.isSupportDesktopBle = false;
-  mockPublishBluetoothStatus = undefined;
   mockTransport = EHardwareTransportType.BLE;
   mockPermission.mockResolvedValue(true);
 });
@@ -328,15 +330,20 @@ test('WebUSB still waits for a user click instead of pretending to scan', async 
   expect(mockWebAccess).toHaveBeenCalledTimes(1);
 });
 
-test.each(['disabledInApp', 'disabledInSystem', 'noSystemPermission'])(
+test.each([
+  EThirdPartyDevicePermissionDeniedReason.bluetoothDisabledInApp,
+  EThirdPartyDevicePermissionDeniedReason.bluetoothTurnedOff,
+  EThirdPartyDevicePermissionDeniedReason.permissionDenied,
+])(
   'Cloud clears the registered connection action when desktop Bluetooth becomes %s',
   async (status) => {
     mockPlatform.isNative = false;
     mockPlatform.isDesktop = true;
     mockPlatform.isSupportDesktopBle = true;
     renderChannels();
-    fireEvent.click(screen.getByRole('button', { name: 'global.bluetooth' }));
-    await act(async () => mockPublishBluetoothStatus?.('enabled'));
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'global.bluetooth' })),
+    );
     const receiveScan = mockScanner.startDeviceScan.mock.calls.at(-1)?.[0];
     expect(receiveScan).toBeDefined();
     act(() => {
@@ -348,9 +355,56 @@ test.each(['disabledInApp', 'disabledInSystem', 'noSystemPermission'])(
     expect(mockRegisterFooter.mock.calls.at(-1)?.[0]).toEqual({
       showFooter: true,
     });
-    act(() => mockPublishBluetoothStatus?.(status));
+    await act(async () => {
+      appEventBus.emit(
+        EAppEventBusNames.DesktopBluetoothAvailabilityChanged,
+        status,
+      );
+    });
     expect(mockRegisterFooter.mock.calls.at(-1)?.[0]).toEqual({
       showFooter: false,
     });
   },
 );
+
+test('persists desktop Bluetooth permission before resuming discovery on event recovery', async () => {
+  mockPlatform.isNative = false;
+  mockPlatform.isDesktop = true;
+  mockPlatform.isSupportDesktopBle = true;
+  mockGetDesktopBluetoothAvailability.mockResolvedValueOnce(
+    EThirdPartyDevicePermissionDeniedReason.permissionDenied,
+  );
+  let resolvePersist!: () => void;
+  mockSetDesktopBluetoothAtom.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolvePersist = resolve;
+      }),
+  );
+
+  renderChannels();
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'global.bluetooth' })),
+  );
+  mockScanner.startDeviceScan.mockClear();
+
+  await act(async () => {
+    appEventBus.emit(
+      EAppEventBusNames.DesktopBluetoothAvailabilityChanged,
+      null,
+    );
+    await Promise.resolve();
+  });
+
+  expect(mockSetDesktopBluetoothAtom).toHaveBeenCalledWith({
+    isRequestedPermission: true,
+  });
+  expect(mockScanner.startDeviceScan).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolvePersist();
+    await Promise.resolve();
+  });
+
+  expect(mockScanner.startDeviceScan).toHaveBeenCalledTimes(1);
+});

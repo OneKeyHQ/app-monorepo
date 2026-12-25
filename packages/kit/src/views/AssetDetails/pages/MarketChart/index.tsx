@@ -1,29 +1,38 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { type RouteProp, useRoute } from '@react-navigation/core';
 
 import {
   Badge,
+  NumberSizeableText,
   Page,
+  ScrollView,
   SizableText,
-  Stack,
   XStack,
+  YStack,
   useMedia,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import {
-  TradingViewNative,
-  getTradingViewNativeSource,
-} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
   EModalAssetDetailRoutes,
   IModalAssetDetailsParamList,
 } from '@onekeyhq/shared/src/routes/assetDetails';
 
-import { MarketTestIDs } from '../../../Market/testIDs';
+import { MarketWatchListProviderMirrorV2 } from '../../../Market/MarketWatchListProviderMirrorV2';
+import {
+  AssetMarketPriceChange,
+  AssetMarketSimpleChart,
+} from '../../components/AssetMarketSimpleChart';
+import { ViewInMarketButton } from '../../components/ViewInMarketButton';
 
-export default function MarketChart() {
+import type { IStockSimpleChartRangeChange } from '../../../Market/MarketDetailV2/components/StockSimpleChart';
+
+// The token chart feeds are always priced in USD.
+const USD_PRICE_FORMATTER_OPTIONS = { currency: '$' };
+
+function MarketChartContent() {
   const route =
     useRoute<
       RouteProp<
@@ -42,17 +51,16 @@ export default function MarketChart() {
   const { gtMd } = useMedia();
   const { network } = useAccountData({ networkId });
   const resolvedNetworkName = networkName || network?.name || '';
-  const source = useMemo(
-    () =>
-      getTradingViewNativeSource({
-        hyperliquidCoin: '',
-        hyperliquidWhitelistBranch: 'wallet',
-        isNative,
-        marketDataSource: undefined,
-        networkId,
-        symbol,
-        tokenAddress,
-      }),
+  const [price, setPrice] = useState<number>();
+  // The chart reports no price for a range without trades. Its last one is still
+  // the token's latest known price.
+  const handlePriceUpdate = useCallback((next: number | undefined) => {
+    if (next !== undefined) setPrice(next);
+  }, []);
+  const [rangeChange, setRangeChange] =
+    useState<IStockSimpleChartRangeChange>();
+  const marketTarget = useMemo(
+    () => ({ isNative, networkId, symbol, tokenAddress }),
     [isNative, networkId, symbol, tokenAddress],
   );
   const renderHeaderTitle = useCallback(
@@ -89,15 +97,41 @@ export default function MarketChart() {
     <Page>
       <Page.Header headerTitle={renderHeaderTitle} />
       <Page.Body>
-        <Stack flex={1} minHeight={0} overflow="hidden">
-          <TradingViewNative
-            testID={MarketTestIDs.detailChart}
-            source={source}
-            compactPriceLabels
-            nativeControlsLayoutMode="mobile"
+        <ScrollView>
+          <YStack px="$5" py="$3" gap="$1">
+            {price === undefined ? (
+              <SizableText size="$heading3xl">--</SizableText>
+            ) : (
+              <NumberSizeableText
+                size="$heading3xl"
+                formatter="price"
+                formatterOptions={USD_PRICE_FORMATTER_OPTIONS}
+              >
+                {price}
+              </NumberSizeableText>
+            )}
+            <AssetMarketPriceChange rangeChange={rangeChange} />
+          </YStack>
+          <AssetMarketSimpleChart
+            isNative={isNative}
+            networkId={networkId}
+            tokenAddress={tokenAddress}
+            onPriceUpdate={handlePriceUpdate}
+            onRangeChange={setRangeChange}
           />
-        </Stack>
+          <ViewInMarketButton target={marketTarget} />
+        </ScrollView>
       </Page.Body>
     </Page>
+  );
+}
+
+export default function MarketChart() {
+  return (
+    <MarketWatchListProviderMirrorV2
+      storeName={EJotaiContextStoreNames.marketWatchListV2}
+    >
+      <MarketChartContent />
+    </MarketWatchListProviderMirrorV2>
   );
 }

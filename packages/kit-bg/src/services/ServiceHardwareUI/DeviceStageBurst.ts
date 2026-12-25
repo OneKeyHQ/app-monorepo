@@ -700,11 +700,15 @@ export class DeviceStageBurstScope {
    * not a gate read taken a moment earlier — a card painted with no burst
    * behind it has no exit, because end() finds nothing to close.
    */
-  async begin(params: IDeviceStageBurstBeginParams = {}): Promise<boolean> {
+  async begin(
+    params: IDeviceStageBurstBeginParams = {},
+    onAcquire?: (wasDismissed: () => boolean) => void,
+  ): Promise<boolean> {
     if (!(await this.isEnabled())) {
       return false;
     }
     const dismissal = this.dismissSeq;
+    onAcquire?.(() => dismissal !== this.dismissSeq);
     const burstReset = this.burstResetSeq;
     this.clearOffTimer();
     this.depth += 1;
@@ -865,7 +869,10 @@ export class DeviceStageBurstScope {
     await this.end({ error: params.error, doneI18n: params.doneI18n });
   }
 
-  async end(params: IDeviceStageBurstEndParams = {}) {
+  async end(
+    params: IDeviceStageBurstEndParams = {},
+    wasDismissed?: () => boolean,
+  ) {
     // Read, never returned on — the same reasoning that keeps the QR
     // beats off this gate: a burst already in flight must not lose its
     // bookkeeping because the gate closed under it. The firmware workflow
@@ -879,7 +886,7 @@ export class DeviceStageBurstScope {
     // No burst to end: the flag flipped mid-flow, or the person already
     // closed the stage (userClose drops the depth). Either way there is
     // nothing to land — never resurrect a dismissed stage with an outcome.
-    if (this.depth <= 0) {
+    if (wasDismissed?.() || this.depth <= 0) {
       return;
     }
     // The person cancelling on the device ends the whole run, not one
