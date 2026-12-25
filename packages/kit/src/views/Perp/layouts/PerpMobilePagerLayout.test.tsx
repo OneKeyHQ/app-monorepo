@@ -36,6 +36,13 @@ const mockScroll = jest.fn();
 const mockOffsets = new Map<string, (y: number) => void>();
 let mockFocusedTab: string;
 const mockJump = jest.fn();
+const mockCloseAll = jest.fn<void, unknown[]>();
+const mockOwner = '0xabc';
+const mockOrders = [
+  { coin: 'ETH', oid: 1 },
+  { coin: 'BTC', oid: 2 },
+];
+
 let mockMode: 'perp' | 'spot' = 'perp';
 let mockCoin = 'ETH';
 let mockInfoLoading = false;
@@ -174,8 +181,10 @@ jest.mock('@onekeyhq/components', () => {
   const Stack = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
     Page: Object.assign(Stack, { Header: () => null, Body: Stack }),
+    Checkbox: () => null,
     Button: ({
       children,
+      disabled,
       testID,
       onPress,
       id,
@@ -196,6 +205,7 @@ jest.mock('@onekeyhq/components', () => {
       <button
         type="button"
         data-testid={testID}
+        disabled={disabled}
         onClick={onPress}
         id={id}
         role={role}
@@ -328,6 +338,15 @@ jest.mock('@onekeyhq/kit/src/components/AppPager', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsCustomSettingsAtom: () => [{ chartPosition: 'top' }],
+  usePerpsActiveAccountAtom: () => [{ accountAddress: mockOwner }],
+  usePerpsActiveAssetAtom: () => [{ coin: mockCoin }],
+  useSpotActiveOpenOrdersAtom: () => [
+    { accountAddress: mockOwner, openOrders: [] },
+  ],
+  useSpotBalancesAtom: () => [{ balances: [] }],
+  usePerpsSpotBalancesAtom: () => [undefined],
+  usePerpsActiveAccountSummaryAtom: () => [undefined],
+  usePerpsAbstractionModeAtom: () => [undefined],
 }));
 jest.mock('../hooks/usePerpMobileInfoPanel', () => ({
   usePerpMobileInfoPanel: () => {
@@ -336,19 +355,107 @@ jest.mock('../hooks/usePerpMobileInfoPanel', () => ({
     return { activeTab, handleTabChange };
   },
 }));
-jest.mock('./PerpMobileLayout', () => ({
-  tabNameToTranslationKey: {},
-  usePerpMobileInfoTabTitles: () => undefined,
-  PerpMobileInfoPanelBody: ({
-    tab,
-    isActive,
+jest.mock('../hooks/usePerpsAccountScopedCacheAddress', () => ({
+  usePerpsAccountScopedCacheAddress: () => mockOwner,
+  usePerpsAccountSelectionState: () => ({ isAccountSelectionResolved: true }),
+}));
+jest.mock('../hooks/usePerpsAccountScopedActiveTwapOrders', () => ({
+  usePerpsAccountScopedActiveTwapOrders: () => ({ twapOrders: [] }),
+}));
+jest.mock('../hooks/useVisibleSpotHoldingsCount', () => ({
+  useVisibleSpotHoldingsCount: () => 0,
+}));
+jest.mock('../hooks/usePerpOrderInfoPanel', () => ({
+  usePerpUserFundingHistory: () => ({ records: [] }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
+  usePromiseResult: () => ({}),
+}));
+jest.mock(
+  '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
+  () => ({}),
+);
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
+  usePerpsActivePositionAtom: () => [{ activePositions: [] }],
+  usePerpsActiveOpenOrdersAtom: () => [
+    { accountAddress: mockOwner, openOrders: mockOrders },
+  ],
+  usePerpsActiveTwapOrdersAtom: () => [{ accountAddress: mockOwner }],
+  useOrderFilterByCurrentTokenAtom: () => [true],
+  usePositionFilterByCurrentTokenAtom: () => [false],
+}));
+jest.mock('../components/OrderInfoPanel/List/SpotBalanceList', () => ({
+  SpotBalanceList: () => <button type="button">Balances</button>,
+}));
+jest.mock('../components/OrderInfoPanel/CloseAllPositionsModal', () => ({
+  showCloseAllPositionsDialog: (...args: unknown[]) => mockCloseAll(...args),
+}));
+jest.mock('../components/OrderInfoPanel/CancelAllOrdersModal', () => ({}));
+jest.mock(
+  '../components/OrderInfoPanel/Components/PerpPositionsEmptyState',
+  () => ({}),
+);
+jest.mock(
+  '../components/OrderInfoPanel/Components/MobileTwapOpenOrdersRow',
+  () => ({}),
+);
+jest.mock('../components/OrderInfoPanel/Components/OrderInfoSubTabs', () => ({
+  OrderInfoSubTabs: () => null,
+}));
+jest.mock(
+  '../components/OrderInfoPanel/Components/MobileOpenOrdersListHeader',
+  () => ({ MobileOpenOrdersListHeader: () => null }),
+);
+jest.mock('../components/OrderInfoPanel/hooks/useOpenOrderActions', () => ({
+  useOpenOrderActions: () => ({ chasingOrderIds: new Set() }),
+}));
+jest.mock('../components/OrderInfoPanel/utils', () => ({}));
+jest.mock('../components/OrderInfoPanel/Components/PositionsRow', () => ({
+  PositionRow: ({
+    mockedPosition,
   }: {
-    tab: string;
-    isActive: boolean;
-  }) =>
-    tab === 'OpenOrders' && !isActive ? null : (
-      <button type="button">{tab}</button>
-    ),
+    mockedPosition: { accountAddress?: string };
+  }) => (
+    <div
+      data-testid="position-row"
+      data-owner={mockedPosition.accountAddress}
+    />
+  ),
+}));
+jest.mock('../components/OrderInfoPanel/Components/OpenOrdersRow', () => ({
+  OpenOrdersRow: ({ order }: { order: { coin: string } }) => (
+    <button type="button" data-testid="order-row">
+      {order.coin}
+    </button>
+  ),
+}));
+jest.mock('../components/OrderInfoPanel/List/CommonTableListView', () => ({
+  CommonTableListView: ({
+    data,
+    keyExtractor,
+    listLoading,
+    renderRow,
+    ListHeaderComponent,
+  }: {
+    data: unknown[];
+    keyExtractor?: (item: unknown, index: number) => string;
+    listLoading: boolean;
+    renderRow: (item: unknown, index: number) => React.ReactNode;
+    ListHeaderComponent: React.ReactNode;
+  }) => (
+    <>
+      {ListHeaderComponent}
+      {listLoading ? (
+        <div data-testid="list-loading" />
+      ) : (
+        data.map((item, index) => (
+          <div key={keyExtractor?.(item, index) ?? index}>
+            {renderRow(item, index)}
+          </div>
+        ))
+      )}
+    </>
+  ),
 }));
 jest.mock('../components/PerpMobileChartPanel', () => ({
   PerpMobileChartPanel: () => null,
@@ -385,6 +492,8 @@ jest.mock('../components/TradingPanel/PerpTradingPanel', () => ({
 }));
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
+  useHyperliquidActions: () => ({ current: { loadTwapData: jest.fn() } }),
+  useTradeRouteViewStateAtom: () => [{}],
   useActiveTradeInstrumentAtom: () => [{ coin: mockCoin, mode: mockMode }],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
