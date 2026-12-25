@@ -107,6 +107,7 @@ import {
   completionStore,
   launchStorage,
   readTask,
+  retireOpenCommandSessions,
   updateStore,
 } from './appUpdateStorage';
 import ServiceBase from './ServiceBase';
@@ -2630,34 +2631,49 @@ class ServiceAppUpdate extends ServiceBase {
     );
   }
 
-  private async cancelTransfer(owns: (current: IAppUpdateInfo) => boolean) {
+  private async cancelTransferUnlocked(
+    owns: (current: IAppUpdateInfo) => boolean,
+    clearCurrentAttempt = false,
+  ) {
     let committed = false;
-    await this.appShellTargetMutex.runExclusive(async () => {
-      await updateStore.set((prev) => {
-        const commit = (downloadedEvent: IAppUpdateInfo['downloadedEvent']) => {
-          if (!owns(prev)) return prev;
-          committed = true;
-          clearTimeout(downloadTimeoutId);
-          return {
-            ...prev,
-            status: EAppUpdateStatus.notify,
-            errorText: undefined,
-            updateError: undefined,
-            downloadedEvent,
-          };
+    await updateStore.set((prev) => {
+      const commit = (downloadedEvent: IAppUpdateInfo['downloadedEvent']) => {
+        if (!owns(prev)) return prev;
+        committed = true;
+        clearTimeout(downloadTimeoutId);
+        return {
+          ...prev,
+          status: EAppUpdateStatus.notify,
+          errorText: undefined,
+          updateError: undefined,
+          downloadedEvent,
+          ...(clearCurrentAttempt
+            ? { currentUpdateAttemptId: undefined }
+            : undefined),
         };
-        return Machine.flow(
-          'Cancel',
-          { status: prev.status },
-          {
-            Ignore: () => prev,
-            Clear: () => commit(undefined),
-            Retain: () => commit(prev.downloadedEvent),
-          },
-        );
-      });
+      };
+      return Machine.flow(
+        'Cancel',
+        { status: prev.status },
+        {
+          Ignore: () =>
+            clearCurrentAttempt &&
+            owns(prev) &&
+            prev.currentUpdateAttemptId !== undefined
+              ? { ...prev, currentUpdateAttemptId: undefined }
+              : prev,
+          Clear: () => commit(undefined),
+          Retain: () => commit(prev.downloadedEvent),
+        },
+      );
     });
     return committed;
+  }
+
+  private async cancelTransfer(owns: (current: IAppUpdateInfo) => boolean) {
+    return this.appShellTargetMutex.runExclusive(() =>
+      this.cancelTransferUnlocked(owns),
+    );
   }
 
   @backgroundMethod()
@@ -2817,18 +2833,18 @@ class ServiceAppUpdate extends ServiceBase {
         return false;
       const failed = await prepare(snapshot);
       const publish = async (downloading: boolean) => {
-        let committed = false;
-        let shouldArmTimer = isRetryableUpdateError(safeError);
+        let committedSnapshot: IAppUpdateInfo | undefined;
+        let targetKey: string | null = null;
+        let exhausted = false;
+        let shouldArmTimer = false;
+        const retryable = isRetryableUpdateError(safeError);
         await this.appShellTargetMutex.runExclusive(async () => {
           await updateStore.set((prev) => {
             if (!matchesFailedPackageSnapshot(prev, failed)) return prev;
-            committed = true;
             clearTimeout(downloadTimeoutId);
             clearTimeout(failedRecoveryTimerId);
-            const targetKey = this.computeUpdateTargetKey(prev);
+            targetKey = this.computeUpdateTargetKey(prev);
             let nextFullFlow = prev.fullFlowRetryByTarget;
-            let nextFreezeUntil = prev.freezeUntil;
-            let nextIgnored = prev.ignoredTargets;
             if (downloading && terminal && targetKey) {
               const storageKey = `${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${targetKey}`;
               const nextCount =
@@ -2839,23 +2855,9 @@ class ServiceAppUpdate extends ServiceBase {
                 ...prev.fullFlowRetryByTarget,
                 [storageKey]: { count: nextCount, updatedAt: now },
               };
-              if (
-                nextCount >= MAX_FAILED_RECOVERY_RETRY &&
-                !this.bootFailed(prev, targetKey)
-              ) {
-                shouldArmTimer = false;
-                nextFreezeUntil = now + FAILED_RECOVERY_FREEZE_MS;
-                nextIgnored = {
-                  ...prev.ignoredTargets,
-                  [targetKey]: {
-                    reason: 'DOWNLOAD_RETRY_EXHAUSTED',
-                    createdAt: now,
-                    expiresAt: now + FAILED_RECOVERY_IGNORE_TTL_MS,
-                  },
-                };
-              }
+              exhausted = nextCount >= MAX_FAILED_RECOVERY_RETRY;
             }
-            return {
+            const next: IAppUpdateInfo = {
               ...prev,
               status: EAppUpdateStatus[Machine.rules.WriteFailure({ stage })],
               errorText:
@@ -2863,13 +2865,40 @@ class ServiceAppUpdate extends ServiceBase {
                 ETranslations.global_update_failed,
               updateError: safeError,
               fullFlowRetryByTarget: nextFullFlow,
-              freezeUntil: nextFreezeUntil,
-              ignoredTargets: nextIgnored,
               ...(downloading && { downloadRetryExhausted: terminal }),
             };
+            committedSnapshot = next;
+            return next;
           });
+          if (!committedSnapshot) return;
+          const snapshotForRecovery = committedSnapshot;
+          await Machine.flow(
+            'FailureTimer',
+            {
+              downloading,
+              terminal: !!terminal,
+              exhausted,
+              retryable,
+            },
+            {
+              Freeze: async () => {
+                await this.recoverReceipt(snapshotForRecovery, targetKey, {
+                  status: snapshotForRecovery.status,
+                  timer: true,
+                  retryable: true,
+                  exhausted: true,
+                });
+              },
+              Arm: async () => {
+                shouldArmTimer = true;
+              },
+              Stop: async () => {
+                shouldArmTimer = false;
+              },
+            },
+          );
         });
-        if (!committed) return false;
+        if (!committedSnapshot) return false;
         const fallbackCode =
           stage === 'verifyASC' ? 'SIGNATURE_INVALID' : 'SHA256_MISMATCH';
         this.reportOtaTelemetry({
@@ -2879,11 +2908,7 @@ class ServiceAppUpdate extends ServiceBase {
             : resolveVerifyErrorCode(error ?? safeError, fallbackCode),
           errorSample: buildOtaErrorSample(safeError),
         });
-        Machine.flow(
-          'FailureTimer',
-          { retryable: shouldArmTimer },
-          { Arm: () => this.startFailedRecoveryTimer(), Stop: () => undefined },
-        );
+        if (shouldArmTimer) this.startFailedRecoveryTimer();
         return true;
       };
       return Machine.flow(
@@ -4185,22 +4210,60 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   public async resetToManualInstall(expected?: IAppUpdateInfo) {
     await this.appShellTargetMutex.runExclusive(async () => {
-      await updateStore.set((prev) =>
-        expected && !matchesExpectedUpdateSnapshot(prev, expected)
-          ? prev
-          : Machine.flow(
-              'MayCommit',
-              { previous: prev.status, next: EAppUpdateStatus.manualInstall },
+      const snapshot = await updateStore.get();
+      if (expected && !matchesExpectedUpdateSnapshot(snapshot, expected))
+        return;
+      await Machine.flow(
+        'MayCommit',
+        { previous: snapshot.status, next: EAppUpdateStatus.manualInstall },
+        {
+          false: async () => undefined,
+          true: async () => {
+            const receiptUrl =
+              snapshot.downloadedEvent?.downloadUrl ?? snapshot.downloadUrl;
+            await Machine.flow(
+              'RevokeQuit',
               {
-                false: () => prev,
-                true: () => ({
-                  ...prev,
-                  errorText: undefined,
-                  updateError: undefined,
-                  status: EAppUpdateStatus.manualInstall,
-                }),
+                desktop:
+                  !!platformEnv.isDesktop &&
+                  getUpdateFileType(snapshot) === EUpdateFileType.appShell,
+                clear: true,
+                url: !!receiptUrl,
+                revoked: false,
               },
-            ),
+              {
+                false: () => undefined,
+                true: () =>
+                  AppUpdate.prepareQuitInstall?.(undefined, {
+                    latestVersion: snapshot.latestVersion,
+                    downloadUrl: receiptUrl,
+                  }).catch(() => undefined),
+              },
+            );
+            await this.clearPendingForTarget(snapshot, true);
+            await updateStore.set((prev) =>
+              expected && !matchesExpectedUpdateSnapshot(prev, expected)
+                ? prev
+                : Machine.flow(
+                    'MayCommit',
+                    {
+                      previous: prev.status,
+                      next: EAppUpdateStatus.manualInstall,
+                    },
+                    {
+                      false: () => prev,
+                      true: () => ({
+                        ...prev,
+                        errorText: undefined,
+                        updateError: undefined,
+                        installSource: undefined,
+                        status: EAppUpdateStatus.manualInstall,
+                      }),
+                    },
+                  ),
+            );
+          },
+        },
       );
     });
   }
@@ -4304,6 +4367,26 @@ class ServiceAppUpdate extends ServiceBase {
             {
               Keep: async () => ({ cleared: false }),
               Reset: async () => {
+                const seed =
+                  PolicyState[
+                    Machine.rules.WithdrawSeed({
+                      pending: !!readTask(),
+                      status: snapshot.status,
+                    })
+                  ];
+                await runFromSnapshot(seed, PolicyEvent.Withdraw, {
+                  onRetire: async () => {
+                    this.recoveryOffer = undefined;
+                    failedRecoveryRetryCount.clear();
+                    await retireOpenCommandSessions();
+                    await this.cancelTransferUnlocked(() => true, true);
+                    appEventBus.emit(
+                      EAppEventBusNames.CancelAppUpdateTransfer,
+                      undefined,
+                    );
+                    return null;
+                  },
+                });
                 clearTimeout(downloadTimeoutId);
                 await this.resetDownloadAttemptBudget();
                 try {
@@ -5053,24 +5136,6 @@ class ServiceAppUpdate extends ServiceBase {
               (await settingsPersistAtom.get()).enableAutoDownloadAppUpdate !==
                 false;
             const expected = published;
-            if (
-              !forceUpdate &&
-              !revalidation &&
-              expected?.status === EAppUpdateStatus.notify &&
-              expected.updateStrategy === EUpdateStrategy.force
-            ) {
-              setTimeout(() => {
-                void (async () => {
-                  const current = await updateStore.get();
-                  if (!matchesExpectedUpdateSnapshot(current, expected)) return;
-                  appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
-                    decision: decision.decision,
-                    intent: updateIntent(current),
-                    promptForce: true,
-                  });
-                })();
-              }, 0);
-            }
             await Machine.flow(
               'AutoPublish',
               {
@@ -5083,10 +5148,30 @@ class ServiceAppUpdate extends ServiceBase {
                     !!platformEnv.isDesktopStore,
                   autoEnabled: autoDownloadEnabled,
                 }),
+                background: !forceUpdate && !revalidation,
+                forced: expected?.updateStrategy === EUpdateStrategy.force,
               },
               {
-                false: () => undefined,
-                true: async () => {
+                Ignore: () => undefined,
+                Force: () => {
+                  if (!expected) return;
+                  setTimeout(() => {
+                    void (async () => {
+                      const current = await updateStore.get();
+                      if (!matchesExpectedUpdateSnapshot(current, expected))
+                        return;
+                      appEventBus.emit(
+                        EAppEventBusNames.StartAutoDownloadUpdate,
+                        {
+                          decision: decision.decision,
+                          intent: updateIntent(current),
+                          promptForce: true,
+                        },
+                      );
+                    })();
+                  }, 0);
+                },
+                Download: async () => {
                   if (!expected) return;
                   Machine.flow(
                     'AutoConsent',

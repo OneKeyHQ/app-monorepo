@@ -49,6 +49,28 @@ export const commandStorage: CommandStorage = {
     }),
 };
 
+export async function retireOpenCommandSessions() {
+  await write(async () => {
+    const raw = await appStorage.getItem(commandKey);
+    if (!raw) return;
+    try {
+      const saved = JSON.parse(raw) as {
+        policy?: string;
+        records?: Array<{ pending?: unknown }>;
+      };
+      if (!saved || !Array.isArray(saved.records)) return;
+      const retained = saved.records.filter((item) => !item?.pending);
+      if (retained.length === saved.records.length) return;
+      await appStorage.setItem(
+        commandKey,
+        JSON.stringify({ ...saved, records: retained }),
+      );
+    } catch {
+      await appStorage.removeItem(commandKey);
+    }
+  });
+}
+
 export type ILaunchData = { restarting: boolean };
 const launchKey = EAppSyncStorageKeys.onekey_update_launch;
 export function launchStorage(launchId: string): OperationStorage<ILaunchData> {

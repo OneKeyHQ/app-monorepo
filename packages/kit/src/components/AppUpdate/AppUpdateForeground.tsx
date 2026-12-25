@@ -265,30 +265,37 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       scheduleUpdateUi(async () => {
         const currentAppUpdateInfo =
           await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        if (
-          guard &&
-          (updateIntent(currentAppUpdateInfo) !== guard.expectedIntent ||
-            (guard.requireNotify &&
-              currentAppUpdateInfo.status !== EAppUpdateStatus.notify))
-        ) {
-          return;
-        }
-        if (await tryShowFeaturedDialog(true)) return;
-        const pushModal = isFull
-          ? navigation.pushFullModal
-          : navigation.pushModal;
-        pushModal(EModalRoutes.AppUpdateModal, {
-          screen: EAppUpdateRoutes.UpdatePreview,
-          params: {
-            latestVersion:
-              params?.latestVersion ?? currentAppUpdateInfo.latestVersion,
-            isForceUpdate:
-              params?.isForceUpdate ??
-              isForceUpdateStrategy(appUpdateInfo.updateStrategy),
-            autoClose: isFull,
-            ...params,
+        await Machine.flow(
+          'GuardRevision',
+          {
+            same:
+              !guard ||
+              (updateIntent(currentAppUpdateInfo) === guard.expectedIntent &&
+                (!guard.requireNotify ||
+                  currentAppUpdateInfo.status === EAppUpdateStatus.notify)),
           },
-        });
+          {
+            Discard: async () => undefined,
+            Commit: async () => {
+              if (await tryShowFeaturedDialog(true)) return;
+              const pushModal = isFull
+                ? navigation.pushFullModal
+                : navigation.pushModal;
+              pushModal(EModalRoutes.AppUpdateModal, {
+                screen: EAppUpdateRoutes.UpdatePreview,
+                params: {
+                  latestVersion:
+                    params?.latestVersion ?? currentAppUpdateInfo.latestVersion,
+                  isForceUpdate:
+                    params?.isForceUpdate ??
+                    isForceUpdateStrategy(appUpdateInfo.updateStrategy),
+                  autoClose: isFull,
+                  ...params,
+                },
+              });
+            },
+          },
+        );
       }, 0);
     },
     [appUpdateInfo.updateStrategy, navigation, scheduleUpdateUi],
@@ -1146,7 +1153,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         const { step } = payload;
         await Machine.flow(
           'AutoEntry',
-          { recovery: !!step },
+          { recovery: !!step, force: !!payload.promptForce },
           {
             Resume: () =>
               resumeTransfer(
@@ -1154,50 +1161,91 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 { step: step!, recoveryId: payload.recoveryId },
                 () => disposed,
               ),
+            Force: async () => {
+              let info: IAppUpdateInfo | undefined;
+              let shell = false;
+              let shouldUpdate = false;
+              let isRollback = false;
+              let strategy = EUpdateStrategy.manual;
+              const capturedIntent = payload.intent;
+              const showForce = async () => {
+                if (!disposed && capturedIntent && info?.latestVersion) {
+                  onForceUpdate(info.latestVersion, {
+                    expectedIntent: capturedIntent,
+                    requireNotify: true,
+                  });
+                }
+                return null;
+              };
+              await runFromSnapshot(PolicyState.Assess, PolicyEvent.Check, {
+                onReadRelease: async () => {
+                  try {
+                    info =
+                      await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+                    shell =
+                      getUpdateFileType(info) === EUpdateFileType.appShell;
+                    const evaluation = isNeedUpdate({
+                      latestVersion: info.latestVersion,
+                      jsBundleVersion: info.jsBundleVersion,
+                      status: info.status,
+                    });
+                    shouldUpdate = !!evaluation.shouldUpdate;
+                    isRollback =
+                      !!info.isRollbackTarget || !!evaluation.isRollback;
+                    strategy = info.updateStrategy ?? EUpdateStrategy.manual;
+                  } catch {
+                    return PolicyEvent.Offline;
+                  }
+                  return PolicyEvent[
+                    Machine.rules.ReleaseResult({
+                      current:
+                        !disposed &&
+                        !!capturedIntent &&
+                        capturedIntent === updateIntent(info) &&
+                        info.status === EAppUpdateStatus.notify &&
+                        !!(platformEnv.isNative || platformEnv.isDesktop),
+                      available: !!info,
+                    })
+                  ];
+                },
+                onAssessTarget: async () =>
+                  PolicyEvent[
+                    Machine.rules.StartOffer({
+                      update: shouldUpdate,
+                      ready: info?.status === EAppUpdateStatus.ready,
+                      prompted: false,
+                      shell,
+                      rollback: isRollback,
+                      notify: info?.status === EAppUpdateStatus.notify,
+                      auto: isAutoUpdateStrategy(strategy),
+                    })
+                  ],
+                onReadChannel: async () =>
+                  PolicyEvent[
+                    Machine.rules.ChannelResult({
+                      store: isStoreUpdateChannel(info),
+                      force: strategy === EUpdateStrategy.force,
+                    })
+                  ],
+                onReadMode: async () =>
+                  PolicyEvent[
+                    Machine.rules.OfferMode({ mode: wireMode(strategy) })
+                  ],
+                onReadPreference: async () => PolicyEvent.Rejected,
+                onShowStore: async () => null,
+                onShowOffer: async () => null,
+                onShowForced: showForce,
+                onShowForcedStore: showForce,
+                onRequestTransfer: async () => null,
+              }).catch((error) =>
+                defaultLogger.app.appUpdate.log(
+                  getUpdateError(error, 'download').code,
+                ),
+              );
+            },
             Check: async () => {
               const info =
                 await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-              if (payload.promptForce) {
-                if (
-                  !payload.intent ||
-                  payload.intent !== updateIntent(info) ||
-                  info.status !== EAppUpdateStatus.notify
-                ) {
-                  return;
-                }
-                const capturedIntent = payload.intent;
-                const { shouldUpdate } = isNeedUpdate({
-                  latestVersion: info.latestVersion,
-                  jsBundleVersion: info.jsBundleVersion,
-                  status: info.status,
-                });
-                Machine.flow(
-                  'SyncPrompt',
-                  {
-                    prompted: false,
-                    status: info.status,
-                    forced: isForceUpdateStrategy(info.updateStrategy),
-                    auto: isAutoUpdateStrategy(
-                      info.updateStrategy ?? EUpdateStrategy.manual,
-                    ),
-                    update: !!shouldUpdate,
-                    host: !!(platformEnv.isNative || platformEnv.isDesktop),
-                  },
-                  {
-                    Force: () => {
-                      if (!disposed && info.latestVersion) {
-                        onForceUpdate(info.latestVersion, {
-                          expectedIntent: capturedIntent,
-                          requireNotify: true,
-                        });
-                      }
-                    },
-                    Offer: () => undefined,
-                    Ignore: () => undefined,
-                  },
-                );
-                return;
-              }
               const start = () => {
                 if (!disposed) return downloadPackage(payload.intent);
                 return undefined;

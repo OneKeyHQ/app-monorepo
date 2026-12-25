@@ -1269,7 +1269,7 @@ class DesktopApiAppUpdate {
     record: ICacheRecord,
     buildNumber: string,
     restart = true,
-  ): Promise<boolean> {
+  ): Promise<boolean | 'ManualRequired'> {
     const current = process.env.APPIMAGE;
     if (!this.canAutoInstallAppImage() || !current) {
       await this.manualInstallPackageInternal({
@@ -1277,7 +1277,7 @@ class DesktopApiAppUpdate {
         downloadUrl: record.url,
         latestVersion: record.version,
       });
-      return true;
+      return 'ManualRequired';
     }
     const oldName = path.basename(current);
     const destination =
@@ -1366,7 +1366,9 @@ class DesktopApiAppUpdate {
     }
   }
 
-  async installPackage(params: IInstallUpdateParams): Promise<boolean> {
+  async installPackage(
+    params: IInstallUpdateParams,
+  ): Promise<boolean | 'ManualRequired'> {
     if (this.installInProgress) return false;
     this.installInProgress = true;
     try {
@@ -1523,7 +1525,10 @@ class DesktopApiAppUpdate {
         return true;
       }
       if (isAppImage && this.canAutoInstallAppImage()) {
-        return await this.installAppImage(record, params.buildNumber, false);
+        return (
+          (await this.installAppImage(record, params.buildNumber, false)) ===
+          true
+        );
       }
       return false;
     } catch (error) {
@@ -1536,7 +1541,7 @@ class DesktopApiAppUpdate {
 
   private async installPackageLocked(
     params: IInstallUpdateParams,
-  ): Promise<boolean> {
+  ): Promise<boolean | 'ManualRequired'> {
     if (isStoreVersion) return false;
     if (
       isWin &&
@@ -1689,7 +1694,8 @@ class DesktopApiAppUpdate {
     }
     if (isAppImage) {
       if (
-        params.installSource === 'startup' &&
+        (params.installSource === 'startup' ||
+          params.installSource === 'quit') &&
         !this.canAutoInstallAppImage()
       ) {
         return false;
@@ -1701,7 +1707,7 @@ class DesktopApiAppUpdate {
       return false;
     }
     await this.manualInstallPackageInternal(params);
-    return true;
+    return 'ManualRequired';
   }
 
   async manualInstallPackage(params: IInstallUpdateParams): Promise<void> {
