@@ -970,6 +970,76 @@ it.each<[string, ISwapToken]>([
   },
 );
 
+it('quotes a standalone same-network swap into a non-EVM contract token while rejecting native or scaled outputs (OK-69814)', async () => {
+  const solFrom: ISwapToken = {
+    networkId: 'sol--101',
+    contractAddress: '',
+    isNative: true,
+    symbol: 'SOL',
+    name: 'Solana',
+    decimals: 9,
+  };
+  const solUsdg: ISwapToken = {
+    networkId: 'sol--101',
+    contractAddress: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+    isNative: false,
+    symbol: 'USDG',
+    name: 'Global Dollar',
+    decimals: 6,
+  };
+  const solPayer = {
+    accountId: 'hd-1--sol',
+    networkId: 'sol--101',
+    address: '5UCR1uEB52',
+  };
+  await expect(
+    fetchEarnSwapQuote({
+      fromToken: {
+        ...solUsdg,
+        contractAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        symbol: 'USDC',
+      },
+      toToken: solFrom,
+      amount: '1',
+      account: solPayer,
+      standalone: true,
+    }),
+  ).rejects.toMatchObject({ reason: 'unsupported' });
+  await expect(
+    fetchEarnSwapQuote({
+      fromToken: { ...solFrom, balanceMultiplier: '1.2' },
+      toToken: solUsdg,
+      amount: '1',
+      account: solPayer,
+      standalone: true,
+    }),
+  ).rejects.toMatchObject({ reason: 'unsupported' });
+  expect(mockFetchQuote).not.toHaveBeenCalled();
+
+  const quotePromise = fetchEarnSwapQuote({
+    fromToken: solFrom,
+    toToken: solUsdg,
+    amount: '0.03901829',
+    account: solPayer,
+    standalone: true,
+  });
+  const best = {
+    info: { provider: 'jupiter', providerName: 'Jupiter' },
+    fromTokenInfo: solFrom,
+    toTokenInfo: solUsdg,
+    fromAmount: '0.03901829',
+    toAmount: '2.41',
+  };
+  emitQuoteEvent({
+    type: 'message',
+    data: JSON.stringify({ data: [best] }),
+    lastEventId: null,
+    url: '',
+  });
+  emitQuoteEvent({ type: 'done' });
+  await expect(quotePromise).resolves.toMatchObject(best);
+});
+
 it('takes the same EVM funding hash in another casing as the one it recorded', async () => {
   const { confirm, prepared, reservation, onAccepted, result } =
     startConfirmation();

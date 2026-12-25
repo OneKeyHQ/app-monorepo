@@ -1126,18 +1126,32 @@ function EarnOffersDepositContent({
         return payToken;
       }
       const offerNetworkId = getOfferNetworkId(offer);
-      // Another token pays there through a swap, which only an EVM
-      // network's receipt proves
+      // Another token pays there through a swap where an EVM receipt proves it,
+      // or in two steps where the standalone ways run for a contract token
+      const hasContractDepositToken =
+        offer.kind === 'lending'
+          ? Boolean(offer.offer.tokenAddress?.trim())
+          : Boolean(offer.catalogOffer?.token?.address?.trim());
+      const canSwapOnCardNetwork =
+        networkUtils.isEvmNetwork({ networkId: offerNetworkId }) ||
+        (isAcrossNetworks && hasContractDepositToken);
       const paysOnCardNetwork =
         held.includes(offerNetworkId) &&
         (paySymbol.toLowerCase() === offerSymbol.toLowerCase() ||
-          networkUtils.isEvmNetwork({ networkId: offerNetworkId }));
+          canSwapOnCardNetwork);
       return {
         symbol: paySymbol,
         networkId: paysOnCardNetwork ? offerNetworkId : held[0],
       };
     },
-    [classPaySymbol, heldNetworksOf, payToken, pickedClass, tokenSymbol],
+    [
+      classPaySymbol,
+      heldNetworksOf,
+      isAcrossNetworks,
+      payToken,
+      pickedClass,
+      tokenSymbol,
+    ],
   );
   // What comes before a card's deposit: a bridge where Pay with's token is
   // on another network than the card's (a swap on the way if it's another

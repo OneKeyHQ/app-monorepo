@@ -133,11 +133,13 @@ const mockPayWith = {
   keepWrappedPick: jest.fn(),
   refresh: mockRefreshPayTokens,
   isSwapFundingUnavailable: false,
+  isStandaloneSwap: false,
+  shownSupply: undefined as string | undefined,
   payTokens: [] as {
     key: string;
     networkId: string;
     amount: string;
-    token: { symbol: string };
+    token: { symbol: string; address?: string; isNative?: boolean };
   }[],
 };
 const mockFundingSnapshot = jest.fn((scope: string) => {
@@ -685,9 +687,13 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
   ),
 }));
 jest.mock('../../../Staking/components/StakingAmountResultLine', () => ({
-  StakingAmountResultLine: ({ testID }: { testID: string }) => (
-    <span data-testid={testID} />
-  ),
+  StakingAmountResultLine: ({
+    testID,
+    value,
+  }: {
+    testID: string;
+    value?: string;
+  }) => <span data-testid={testID}>{value}</span>,
 }));
 jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -1087,6 +1093,8 @@ beforeEach(() => {
   mockRun.pendingStep = undefined;
   mockPayWith.isSwapRunning = false;
   mockPayWith.isSwapFundingUnavailable = false;
+  mockPayWith.isStandaloneSwap = false;
+  mockPayWith.shownSupply = undefined;
   mockPayWith.canReconcileFunding = false;
   mockPayWith.payTokens = [];
   mockWays = { visible: false, active: false, run: mockWaysRun };
@@ -2973,11 +2981,127 @@ it('turns down a same-network swap whose output its receipt cannot prove (EARN-0
   const submit = screen.getByTestId<HTMLButtonElement>('submit');
   expect(submit.textContent).toBe(ETranslations.global_not_available);
   expect(submit.disabled).toBe(true);
+  expect(screen.getByTestId('earn-loan-swap-no-route').textContent).toBe(
+    ETranslations.swap_page_alert_no_provider_supports_trade,
+  );
+  // Still shows the unavailable explanation when the picked pay balance is 0 or short
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '99999' },
+  });
+  expect(submit.textContent).toBe(ETranslations.global_not_available);
+  expect(screen.getByTestId('earn-loan-swap-no-route').textContent).toBe(
+    ETranslations.swap_page_alert_no_provider_supports_trade,
+  );
   fireEvent.click(submit);
   expect(mockSwap).not.toHaveBeenCalled();
   expect(screen.queryByTestId('loan-steps')).toBeNull();
   // Nothing to offer the ways for either
   expect(mockWaysParams.mock.lastCall?.[0]).toMatchObject({ enabled: false });
+});
+
+it('runs a standalone same-network swap loan (Solana Kamino SOL -> USDG) in two steps and hands over the exact contract balance (OK-69814)', () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockPayWith.isSwapping = true;
+  mockPayWith.isBridging = false;
+  mockPayWith.isStandaloneSwap = true;
+  mockPayWith.isSwapFundingUnavailable = false;
+  mockPayWith.estimatedSupply = '2.41';
+  mockPayWith.shownSupply = '2.41';
+  mockPayWith.payToken = {
+    amount: '0.2649',
+    token: { symbol: 'SOL', decimals: 9 },
+  };
+  mockPayWith.payTokens = [
+    {
+      key: 'evm--1|SPOOF_ETH',
+      networkId: 'evm--1',
+      amount: '99',
+      token: { symbol: 'ETH', address: '0xspoof', isNative: false },
+    },
+    {
+      key: 'evm--1|VERIFIED_ETH',
+      networkId: 'evm--1',
+      amount: '2.41',
+      token: { symbol: 'ETH', address: '0xeth', isNative: false },
+    },
+  ];
+  mockPayWith.holdPayer.mockClear();
+  mockPayWith.setPickedKey.mockClear();
+  const view = render(<EarnLoanRouter />);
+  const input = screen.getByTestId<HTMLInputElement>(
+    'earn-loan-collateral-input',
+  );
+  fireEvent.change(input, { target: { value: '0.03901829' } });
+  expect(
+    screen.getByTestId('earn-loan-swap-supply-amount').textContent,
+  ).toContain('2.41');
+  expect(screen.queryByTestId('earn-loan-swap-no-route')).toBeNull();
+
+  mockWays = {
+    visible: true,
+    active: true,
+    phase: 'idle',
+    button: { label: 'Get ETH', loading: false, disabled: false },
+    run: mockWaysRun,
+  };
+  view.rerender(<EarnLoanRouter />);
+  const submit = screen.getByTestId<HTMLButtonElement>('submit');
+  expect(submit.textContent).toBe('Swap Supply Borrow');
+  expect(submit.disabled).toBe(false);
+  fireEvent.click(submit);
+  expect(mockPayWith.holdPayer).toHaveBeenCalledTimes(1);
+  expect(mockWaysRun).toHaveBeenCalledTimes(1);
+  expect(mockSwap).not.toHaveBeenCalled();
+
+  mockWays = {
+    ...mockWays,
+    phase: 'funding',
+    button: { label: 'Swapping', loading: true, disabled: false },
+  };
+  view.rerender(<EarnLoanRouter />);
+  expect(submit.textContent).toBe('Swapping');
+  expect(screen.getByTestId('loan-steps').textContent).toContain(
+    ETranslations.global_swap,
+  );
+  expect(screen.getByTestId('loan-steps').textContent).not.toContain(
+    ETranslations.swap_page_bridge,
+  );
+
+  // Fresh quote at send time (via onQuote) delivers 2.45; then the full paying
+  // balance empties to 0 under a non-USD currency (clearing estimatedSupply
+  // and lacking USD prices), while landingNeed stays defined and hands over
+  // the full 2.45 execution amount without clipping
+  mockPayWith.estimatedSupply = '2.45';
+  view.rerender(<EarnLoanRouter />);
+  mockPayWith.payToken = {
+    amount: '0',
+    token: { symbol: 'SOL', decimals: 9 },
+  };
+  mockPayWith.estimatedSupply = '';
+  mockWays = {
+    visible: false,
+    active: true,
+    phase: 'added',
+    landed: '2.45',
+    button: { label: 'Added', loading: false, disabled: false },
+    run: mockWaysRun,
+  };
+  view.rerender(<EarnLoanRouter />);
+  expect(mockWaysParams.mock.lastCall?.[0]?.need).toMatchObject({
+    networkId: 'evm--1',
+  });
+  mockWays = {
+    visible: false,
+    active: false,
+    phase: 'idle',
+    landed: '2.45',
+    run: mockWaysRun,
+  };
+  view.rerender(<EarnLoanRouter />);
+  expect(mockPayWith.setPickedKey).toHaveBeenCalledWith('evm--1|VERIFIED_ETH');
+  expect(
+    screen.getByTestId<HTMLInputElement>('earn-loan-collateral-input').value,
+  ).toBe('2.45');
 });
 
 it('keeps the desktop header stable on blur and updates it again on focus', () => {

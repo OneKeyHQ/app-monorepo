@@ -1685,6 +1685,131 @@ describe('a same-network swap that funds the collateral', () => {
     expect(view.result.current.isSwapFundingUnavailable).toBe(false);
   });
 
+  it('quotes a Solana Kamino contract collateral swap as a standalone two-step transfer when ways are active, while still refusing a one-press combined swap (OK-69814)', async () => {
+    jest.mocked(fetchEarnSwapQuote).mockResolvedValueOnce(swapQuote('2.41'));
+    const solNetworkId = 'sol--101';
+    const usdgAddress = '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH';
+    const pyusdAddress = '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo';
+    const solHolding: IEarnRouterPayToken = {
+      ...daiHolding,
+      key: 'sol--101|SOL',
+      networkId: solNetworkId,
+      accountId: 'receiver-a',
+      amount: '0.2649',
+      fiatValueUsd: '16.34',
+      priceUsd: '61.68',
+      token: {
+        ...daiHolding.token,
+        $key: 'sol--101|SOL',
+        networkId: solNetworkId,
+        address: '',
+        symbol: 'SOL',
+        name: 'Solana',
+        decimals: 9,
+        isNative: true,
+      },
+    };
+    mockHeldTokens = [solHolding];
+    const kaminoUsdgRoute: ILoanRoute = {
+      ...route,
+      key: 'kamino-usdg-pyusd',
+      market: { ...route.market, provider: 'kamino', networkId: solNetworkId },
+      collateral: {
+        ...route.collateral,
+        symbol: 'USDG',
+        name: 'Global Dollar',
+        address: usdgAddress,
+        reserveAddress: 'ESCkPWKHmgNE7Msf77n9yzqJd5kQVWWGy3o5Mgxhvavp',
+        decimals: 6,
+        networkId: solNetworkId,
+      },
+      borrow: {
+        ...route.borrow,
+        symbol: 'PYUSD',
+        name: 'PayPal USD',
+        address: pyusdAddress,
+        reserveAddress: '2gc9Dm1eB6UgVYFBUN9bWks6Kes9PbWSaPaa9DqyvEiN',
+        decimals: 6,
+        networkId: solNetworkId,
+      },
+    };
+    const view = renderHook(
+      (props: { activeRoute: ILoanRoute; canQuoteBridge: boolean }) =>
+        useLoanPayWith({
+          route: props.activeRoute,
+          loanAccount: receiverAccount,
+          networkAccountId: 'receiver-a',
+          typedAmount: '0.03901829',
+          isLocked: false,
+          canQuoteBridge: props.canQuoteBridge,
+          markets: [],
+        }),
+      { initialProps: { activeRoute: kaminoUsdgRoute, canQuoteBridge: true } },
+    );
+    await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+    expect(view.result.current.isSwapping).toBe(true);
+    expect(view.result.current.isBridging).toBe(false);
+    expect(view.result.current.isStandaloneSwap).toBe(true);
+    expect(view.result.current.isSwapFundingUnavailable).toBe(false);
+    await waitFor(
+      () => expect(view.result.current.estimatedSupply).toBe('2.41'),
+      { timeout: 3000 },
+    );
+    expect(fetchEarnSwapQuote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: '0.03901829',
+        standalone: true,
+        fromToken: expect.objectContaining({
+          networkId: solNetworkId,
+          isNative: true,
+        }),
+        toToken: expect.objectContaining({
+          networkId: solNetworkId,
+          contractAddress: usdgAddress,
+        }),
+      }),
+    );
+    await act(async () => {
+      await expect(
+        view.result.current.swap({ payAmount: '0.03901829' }),
+      ).resolves.toBeUndefined();
+    });
+    expect(mockReserveFunding).not.toHaveBeenCalled();
+
+    // Native SOL collateral paid with SPL USDC still cannot verify output via balance growth
+    mockHeldTokens = [
+      {
+        ...solHolding,
+        key: 'sol--101|USDC',
+        token: {
+          ...solHolding.token,
+          $key: 'sol--101|USDC',
+          address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+          symbol: 'USDC',
+          decimals: 6,
+          isNative: false,
+        },
+      },
+    ];
+    const kaminoNativeSolRoute: ILoanRoute = {
+      ...kaminoUsdgRoute,
+      key: 'kamino-sol-pyusd',
+      collateral: {
+        ...kaminoUsdgRoute.collateral,
+        symbol: 'SOL',
+        name: 'Solana',
+        address: '',
+        decimals: 9,
+      },
+    };
+    view.rerender({
+      activeRoute: kaminoNativeSolRoute,
+      canQuoteBridge: true,
+    });
+    expect(view.result.current.isStandaloneSwap).toBe(false);
+    expect(view.result.current.isSwapFundingUnavailable).toBe(true);
+  });
+
   it('estimates the supply only from a quote for this amount and this pair', async () => {
     jest.mocked(fetchEarnSwapQuote).mockResolvedValueOnce(swapQuote('9.9'));
     const view = renderSwapPayWith();

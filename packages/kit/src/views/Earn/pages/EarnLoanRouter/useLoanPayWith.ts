@@ -28,6 +28,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
@@ -51,6 +52,7 @@ import {
 } from '../EarnRouter/earnPayWithPickerData';
 import {
   buildEarnSwapToken,
+  canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   findPayToken,
   getEarnSwapDepositAmount,
@@ -223,6 +225,7 @@ export function useLoanPayWith({
     networkId,
     depositSymbol: collateral?.symbol ?? '',
     depositToken,
+    supportsStandaloneSwap: canQuoteBridge,
     enabled: Boolean(route),
     acrossNetworks: true,
   });
@@ -617,18 +620,37 @@ export function useLoanPayWith({
     ? getLoanPayPathForToken({ route, payToken, wrappedFundingToken })
     : 'direct';
   const isSwapping = path !== 'direct';
-  // A new same-network swap only where its own receipt proves what it
-  // delivered, as the deposit modal's; a bridge is offered apart
+  // A new combined same-network swap only where its own receipt proves what it
+  // delivered; where the ways row runs, a standalone two-step swap (12-10) can
+  // also bring a contract token on non-EVM networks such as Solana Kamino
+  const canVerifyCombinedSwapOutput = Boolean(
+    !isBridging &&
+    fromToken &&
+    toToken &&
+    !tokenRebaseUtils.isScalingBalanceMultiplier(fromToken.balanceMultiplier) &&
+    canVerifyEarnSwapOutput({
+      payNetworkId: fromToken.networkId,
+      token: toToken,
+    }),
+  );
+  const canRunStandaloneSwap = Boolean(
+    !isBridging &&
+    canQuoteBridge &&
+    fromToken &&
+    toToken &&
+    !tokenRebaseUtils.isScalingBalanceMultiplier(fromToken.balanceMultiplier) &&
+    canVerifyEarnStandaloneSwapOutput({
+      payNetworkId: fromToken.networkId,
+      token: toToken,
+    }),
+  );
+  const isStandaloneSwap =
+    isSwapping &&
+    !isBridging &&
+    !canVerifyCombinedSwapOutput &&
+    canRunStandaloneSwap;
   const canVerifySwapOutput =
-    isBridging ||
-    Boolean(
-      fromToken &&
-      toToken &&
-      canVerifyEarnSwapOutput({
-        payNetworkId: fromToken.networkId,
-        token: toToken,
-      }),
-    );
+    isBridging || canVerifyCombinedSwapOutput || canRunStandaloneSwap;
   const scope = useCommittedEarnScopeGuard(fundingKey);
   const releaseFundedSwap = useCallback(async () => {
     if (fundingKey && getEarnFunding(fundingKey)?.status === 'funded') {
@@ -736,6 +758,7 @@ export function useLoanPayWith({
         account: fromAccount,
         toAccount,
         signal: controller.signal,
+        standalone: isBridging || isStandaloneSwap,
         onBest: (quote) => {
           if (isQuoteCurrent())
             setQuoteState({
@@ -778,7 +801,9 @@ export function useLoanPayWith({
     amountKey,
     canQuote,
     fromAccount,
+    isBridging,
     isFrozen,
+    isStandaloneSwap,
     pay.isExternalOwner,
     pay.owner,
     toAccount,
@@ -1140,8 +1165,12 @@ export function useLoanPayWith({
   // What pays stays the pick while a payment it starts is out (a swap, or
   // the whole payment across, 12-10): a balance spent to zero, or what lands
   // on the market's network, leaves Pay with where it was
+  const heldDefaultRef = useRef<
+    { wasDefault: boolean; revision: number } | undefined
+  >(undefined);
   const holdPayer = useCallback(() => {
     if (!payToken || !collateral || !fromAccount) return;
+    const wasDefault = pickedKey === undefined;
     if (heldTokens.includes(payToken)) {
       pinPayer({
         ...toPickedPayToken({
@@ -1165,15 +1194,31 @@ export function useLoanPayWith({
     } else {
       setPickedKey(payToken.key);
     }
+    heldDefaultRef.current = {
+      wasDefault,
+      revision: pickRevisionRef.current,
+    };
   }, [
     collateral,
     fromAccount,
     heldTokens,
     networkId,
     payToken,
+    pickedKey,
     pinPayer,
     setPickedKey,
   ]);
+  const releaseHeldPayer = useCallback(() => {
+    const held = heldDefaultRef.current;
+    heldDefaultRef.current = undefined;
+    if (
+      held?.wasDefault &&
+      pickRevisionRef.current === held.revision &&
+      !getEarnFunding(fundingKey)
+    ) {
+      setPickedKey(undefined);
+    }
+  }, [fundingKey, setPickedKey]);
   /**
    * One press's swap or bridge: a fresh quote, the wallet's confirm on the
    * pay token's network, the wait for what it brings to land on the market's
@@ -1276,7 +1321,7 @@ export function useLoanPayWith({
             token: toToken,
           });
           if (!canContinue()) return undefined;
-          if (!evidence && !isBridging && canVerifySwapOutput)
+          if (!evidence && !isBridging && canVerifyCombinedSwapOutput)
             throw new EarnSwapError('unknown');
           const balance = await readEarnSwapBalance({
             token: toToken,
@@ -1326,7 +1371,12 @@ export function useLoanPayWith({
       }
       // A destination transaction can batch multiple orders. The retained
       // record above can still be reconciled without starting another bridge.
-      if (retained || !canSpendPayToken || isBridging || !canVerifySwapOutput) {
+      if (
+        retained ||
+        !canSpendPayToken ||
+        isBridging ||
+        !canVerifyCombinedSwapOutput
+      ) {
         if (!retained) restoreDefaultPayer();
         return undefined;
       }
@@ -1554,7 +1604,7 @@ export function useLoanPayWith({
     [
       account,
       canSpendPayToken,
-      canVerifySwapOutput,
+      canVerifyCombinedSwapOutput,
       collateral,
       currencyInfo,
       currencyMap,
@@ -1586,8 +1636,17 @@ export function useLoanPayWith({
   // sendEarnTransfer): the press goes to the wallet's own confirmation, with
   // no Swap page between. The ways follow its order to the landing, and the
   // next press supplies what landed
-  const sendTransfer = useCallback<IEarnWaysSendTransfer>(
-    async (way, { onBroadcast }) => {
+  const sendTransfer = useCallback(
+    async (
+      way: Parameters<IEarnWaysSendTransfer>[0],
+      { onBroadcast }: Parameters<IEarnWaysSendTransfer>[1],
+      options?: {
+        beforeSend?: (
+          minToAmount: string,
+          toAmount?: string,
+        ) => Promise<boolean>;
+      },
+    ) => {
       const sendAmount = way.fromAmount;
       if (
         !sendAmount ||
@@ -1596,13 +1655,16 @@ export function useLoanPayWith({
         !toToken ||
         !isPayerBound ||
         (isBridging && !toAccount)
-      )
+      ) {
+        releaseHeldPayer();
         return false;
+      }
       const isScopeCurrent = scope.capture();
       const isSendCurrent = () =>
         isScopeCurrent() && isPaymentSelectionCurrent();
+      let broadcasted = false;
       try {
-        return await sendEarnTransfer({
+        const sent = await sendEarnTransfer({
           amount: sendAmount,
           fromToken,
           toToken,
@@ -1611,7 +1673,23 @@ export function useLoanPayWith({
           currencyInfo,
           navigateToConfirm: navigationToTxConfirm,
           isCurrent: isSendCurrent,
-          onBroadcast,
+          beforeSend: options?.beforeSend,
+          onQuote: (freshQuote) => {
+            if (sendAmount === amountKey) {
+              setQuoteState({
+                amount: sendAmount,
+                tokensKey,
+                quote: freshQuote,
+                quoteAmount: sendAmount,
+                quoteTokensKey: tokensKey,
+                isLoading: false,
+              });
+            }
+          },
+          onBroadcast: () => {
+            broadcasted = true;
+            onBroadcast();
+          },
           reviewDialog: {
             intl,
             currencyInfo,
@@ -1619,7 +1697,14 @@ export function useLoanPayWith({
             useGasAccountByDefault,
           },
         });
+        if (!sent && !broadcasted && isScopeCurrent()) {
+          releaseHeldPayer();
+        }
+        return sent;
       } catch (error: unknown) {
+        if (!broadcasted && isScopeCurrent()) {
+          releaseHeldPayer();
+        }
         if (!isSendCurrent()) return false;
         // Errors the swap service raised have shown their own toast
         if ((error as IOneKeyError | undefined)?.autoToast) return false;
@@ -1632,6 +1717,7 @@ export function useLoanPayWith({
       }
     },
     [
+      amountKey,
       currencyInfo,
       currencyMap,
       fromAccount,
@@ -1641,9 +1727,11 @@ export function useLoanPayWith({
       isPayerBound,
       isPaymentSelectionCurrent,
       navigationToTxConfirm,
+      releaseHeldPayer,
       scope,
       toAccount,
       toToken,
+      tokensKey,
       useGasAccountByDefault,
     ],
   );
@@ -1663,7 +1751,8 @@ export function useLoanPayWith({
     // A swap or a bridge brings the collateral first
     isSwapping,
     isBridging,
-    // A same-network swap whose delivered amount its receipt cannot prove:
+    isStandaloneSwap,
+    // A same-network swap whose delivered amount cannot be proven:
     // not offered, as in the deposit modal
     isSwapFundingUnavailable: isSwapping && !canVerifySwapOutput,
     payMax,

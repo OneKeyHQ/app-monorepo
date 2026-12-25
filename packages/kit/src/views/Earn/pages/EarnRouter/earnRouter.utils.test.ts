@@ -15,6 +15,7 @@ import {
   EARN_ROUTER_SWAP_IDLE,
   canFundEarnDepositOnNetwork,
   canPayEarnDepositWithOtherTokens,
+  canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   capEarnSwapCredit,
   earnRouterSwapReducer,
@@ -1776,6 +1777,29 @@ describe('Pay with across networks (11-05)', () => {
       ),
     ).toBe(true);
     expect(canPayEarnDepositWithOtherTokens(funding)).toBe(true);
+    // Single-network deposit forms on desktop/phoneSheet unlock the picker for
+    // Solana contract reserves too, while native without standalone ways stays
+    // locked on the deposit token itself
+    const solContractFunding = {
+      depositNetworkId: 'sol--101',
+      depositToken: {
+        address: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+        isNative: false,
+        decimals: 6,
+      },
+    };
+    expect(
+      canPayEarnDepositWithOtherTokens({
+        ...solContractFunding,
+        supportsStandaloneSwap: true,
+      }),
+    ).toBe(true);
+    expect(
+      canPayEarnDepositWithOtherTokens({
+        ...solContractFunding,
+        supportsStandaloneSwap: false,
+      }),
+    ).toBe(false);
   });
 
   it('tells which holdings pay for the deposit on its own network', () => {
@@ -1829,6 +1853,72 @@ describe('Pay with across networks (11-05)', () => {
         supportsSwapFunding: false,
       }),
     ).toBe(true);
+    // Solana contract deposits (Kamino USDG/USDC) are funded on-network in two steps
+    const solTokens = listPayTokensAcrossNetworks({
+      depositToken: { address: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH' },
+      groups: [
+        ethereum,
+        {
+          networkId: 'sol--101',
+          accountId: 'sol-acc',
+          tokens: [
+            {
+              $key: 'sol--101|SOL',
+              address: '',
+              symbol: 'SOL',
+              name: 'Solana',
+              decimals: 9,
+              isNative: true,
+              networkId: 'sol--101',
+            },
+          ],
+          map: {
+            'sol--101|SOL': {
+              balance: '40000000',
+              balanceParsed: '0.04',
+              fiatValue: '2.4',
+              price: 60,
+              currency: 'usd',
+            },
+          },
+        },
+      ],
+      depositSymbol: 'USDG',
+      depositNetworkId: 'sol--101',
+    });
+    const solNative = solTokens.find((item) => item.networkId === 'sol--101');
+    if (!solNative) throw new OneKeyLocalError('no SOL on sol--101');
+    const solUsdgFunding = {
+      depositNetworkId: 'sol--101',
+      depositToken: {
+        address: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+        isNative: false,
+        decimals: 6,
+      },
+    };
+    expect(canFundEarnDepositOnNetwork(solNative, solUsdgFunding)).toBe(true);
+    expect(
+      canFundEarnDepositOnNetwork(solNative, {
+        ...solUsdgFunding,
+        supportsStandaloneSwap: false,
+      }),
+    ).toBe(false);
+    expect(
+      pickDefaultPayToken([solNative], {
+        ...solUsdgFunding,
+        supportsStandaloneSwap: false,
+      }),
+    ).toBeUndefined();
+    expect(
+      pickDefaultPayToken([solNative], {
+        ...solUsdgFunding,
+        supportsStandaloneSwap: true,
+      }),
+    ).toBe(solNative);
+    expect(
+      pickDefaultPayTokenAcrossNetworks(solTokens, 'USDG', solUsdgFunding)
+        ?.networkId,
+    ).toBe('sol--101');
   });
 
   it('bridges a token on another network, the deposit token too', () => {
@@ -2013,6 +2103,70 @@ describe('canVerifyEarnSwapOutput', () => {
     ],
   ])('rejects %s', (_case, token, payNetworkId) => {
     expect(canVerifyEarnSwapOutput({ payNetworkId, token })).toBe(false);
+  });
+});
+
+describe('canVerifyEarnStandaloneSwapOutput', () => {
+  type IOutput = Parameters<
+    typeof canVerifyEarnStandaloneSwapOutput
+  >[0]['token'];
+  const solUsdg: IOutput = {
+    networkId: 'sol--101',
+    contractAddress: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+    isNative: false,
+    decimals: 6,
+  };
+
+  it('accepts non-native contract tokens with plain balances on non-EVM and EVM networks', () => {
+    expect(
+      canVerifyEarnStandaloneSwapOutput({
+        payNetworkId: 'sol--101',
+        token: solUsdg,
+      }),
+    ).toBe(true);
+    expect(
+      canVerifyEarnStandaloneSwapOutput({
+        payNetworkId: 'evm--1',
+        token: {
+          networkId: 'evm--1',
+          contractAddress: USDC,
+          isNative: false,
+          decimals: 6,
+          balanceMultiplier: '1',
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it.each<[string, IOutput, string]>([
+    [
+      'a native gas coin',
+      { ...solUsdg, contractAddress: '', isNative: true },
+      'sol--101',
+    ],
+    [
+      'an empty contract address',
+      { ...solUsdg, contractAddress: '   ' },
+      'sol--101',
+    ],
+    [
+      'an invalid EVM contract address',
+      {
+        networkId: 'evm--1',
+        contractAddress: '0xone',
+        isNative: false,
+        decimals: 6,
+      },
+      'evm--1',
+    ],
+    ['an output on another network', solUsdg, 'evm--1'],
+    ['fractional decimals', { ...solUsdg, decimals: 6.5 }, 'sol--101'],
+    ['out-of-range decimals', { ...solUsdg, decimals: 256 }, 'sol--101'],
+    ['a scaled balance', { ...solUsdg, balanceMultiplier: '1.5' }, 'sol--101'],
+  ])('rejects %s', (_case, token, payNetworkId) => {
+    expect(canVerifyEarnStandaloneSwapOutput({ payNetworkId, token })).toBe(
+      false,
+    );
   });
 });
 
