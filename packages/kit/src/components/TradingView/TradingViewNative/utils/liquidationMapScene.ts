@@ -106,6 +106,13 @@ export interface ITradingViewNativeLiquidationMapTotal {
   side?: 'long' | 'short';
 }
 
+export interface ITradingViewNativeLiquidationMapPointer {
+  x: number;
+  y: number;
+  /** The map whose card was visible on the previous frame. */
+  activeComponentId?: string;
+}
+
 export interface ITradingViewNativeLiquidationMapScene {
   /** Drawn under the price axis labels. */
   axisCommands: ITradingViewNativeChartSceneCommand[];
@@ -347,7 +354,7 @@ export function getTradingViewNativeLiquidationMapScene({
   minPrice: number;
   plotLeft: number;
   plotWidth: number;
-  pointer?: { x: number; y: number };
+  pointer?: ITradingViewNativeLiquidationMapPointer;
   priceAxisX: number;
   priceChartHeight: number;
   priceScaleMode: ITradingViewNativePriceScaleMode;
@@ -1080,6 +1087,10 @@ export function getTradingViewNativeLiquidationMapScene({
           const { x, y: pointerY } = pointerPosition;
           let selected: ILiquidationMapBar | undefined;
           const distance = (x - column.edgeX) * column.direction;
+          // Enter on a bar, then follow its column across shorter rows.
+          const followColumn =
+            pointerPosition.activeComponentId === map.id &&
+            distance <= column.width;
           if (distance >= 0 && pointerY >= paneTop && pointerY < paneBottom) {
             for (const bar of bars) {
               const along = distance - getBarInset(bar);
@@ -1087,7 +1098,8 @@ export function getTradingViewNativeLiquidationMapScene({
                 pointerY >= bar.y &&
                 pointerY < bar.y + bar.slotHeight &&
                 along >= 0 &&
-                along <= (barLengths.get(bar) ?? 0)
+                (along <= (barLengths.get(bar) ?? 0) ||
+                  (followColumn && !selected))
               ) {
                 selected = bar;
               }
