@@ -32,6 +32,13 @@ const mockScrollToLocation = jest.fn();
 let mockFetching = false;
 let mockAmount = '5';
 let mockQuotes: IFetchQuoteResult[] = [];
+let mockRequestAmount: string | undefined;
+let mockEventCompleted: boolean | undefined;
+
+afterEach(() => {
+  mockRequestAmount = undefined;
+  mockEventCompleted = undefined;
+});
 
 jest.mock('moti', () => ({
   AnimatePresence: ({ children }: PropsWithChildren) => children,
@@ -61,7 +68,15 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapQuoteEventTotalCountAtom: () => [
     { count: 4, eventId: 'test', totalQuoteCountReceived: true },
   ],
-  useSwapQuoteEventCompletedAtom: () => [!mockFetching],
+  useSwapQuoteEventCompletedAtom: () => [mockEventCompleted ?? !mockFetching],
+  useSwapQuoteActionLockAtom: () => [
+    {
+      type: 'swap',
+      fromToken: token,
+      toToken: token,
+      fromTokenAmount: mockRequestAmount ?? mockAmount,
+    },
+  ],
   useSwapQuoteCurrentEventReceivedCountAtom: () => [mockQuotes.length],
   useSwapQuoteCurrentEventProviderKeysAtom: () => [
     ['A-A', 'B-B', 'C-C', 'D-D'],
@@ -75,13 +90,15 @@ jest.mock('@onekeyhq/components', () => {
   function MockStack({
     children,
     onLayout,
+    testID,
   }: PropsWithChildren<{
     onLayout?: (event: { nativeEvent: { layout: { y: number } } }) => void;
+    testID?: string;
   }>) {
     useEffect(() => {
       onLayout?.({ nativeEvent: { layout: { y: 240 } } });
     }, [onLayout]);
-    return <div>{children}</div>;
+    return <div data-testid={testID}>{children}</div>;
   }
   type IListProps = { dataSet?: Record<string, string> };
   function MockList({ dataSet, children }: PropsWithChildren<IListProps>) {
@@ -116,12 +133,14 @@ jest.mock('@onekeyhq/components', () => {
     ref,
     dataSet,
     onContentSizeChange,
+    ListHeaderComponent: listHeader,
     sections,
     renderItem,
     renderSectionHeader,
   }: IListProps & {
     ref: Ref<{ scrollToLocation: typeof mockScrollToLocation }>;
     onContentSizeChange: () => void;
+    ListHeaderComponent?: ReactNode;
     sections: ISection[];
     renderSectionHeader: (props: { section: ISection }) => ReactNode;
     renderItem: (props: {
@@ -146,7 +165,12 @@ jest.mock('@onekeyhq/components', () => {
         ))}
       </div>
     ));
-    return <MockList dataSet={dataSet}>{items}</MockList>;
+    return (
+      <MockList dataSet={dataSet}>
+        {listHeader}
+        {items}
+      </MockList>
+    );
   }
   const Page = Object.assign(MockStack, { Header: () => null });
   return {
@@ -185,17 +209,18 @@ jest.mock('./SwapProviderListItem', () => ({
   default: ({
     providerResult,
     ref,
-    disabled,
+    isUnavailable,
     onPress,
   }: {
     providerResult: IFetchQuoteResult;
     ref?: (node: HTMLElement | null) => void;
-    disabled?: boolean;
+    isUnavailable: boolean;
     onPress?: () => void;
   }) => (
     <button
       type="button"
-      disabled={disabled}
+      disabled={!onPress}
+      data-unavailable={isUnavailable}
       onClick={onPress}
       ref={(node) => {
         if (node && ref) {
@@ -290,30 +315,194 @@ it('groups and selects providers by the amount, not merely the presence of limit
   expect(onSelectQuote).toHaveBeenCalledTimes(1);
 });
 
-it('keeps an all-unavailable group open through new results and starts collapsed on reopen', () => {
-  const renderQuotes = (quotes: IFetchQuoteResult[]) => (
+const surfaces = ['picker', 'panel', 'compact panel'];
+
+function providerView(surface: string) {
+  return surface === 'picker' ? (
     <SwapProviderSelectContent
-      quoteListForDisplay={quotes}
+      quoteListForDisplay={mockQuotes}
+      activeFromTokenAmount={mockAmount}
+      isQuoteFetching={mockFetching}
       currencySymbol="$"
       onSelectQuote={jest.fn()}
     />
+  ) : (
+    <SwapProviderListPanel
+      compact={surface === 'compact panel'}
+      hasXmrQuoteAddresses={false}
+      refreshAction={jest.fn()}
+    />
   );
-  const first = makeQuote('First', {});
-  const second = makeQuote('Second', {});
-  const { rerender, unmount } = render(renderQuotes([first]));
-  const toggle = screen.getByRole('button', { expanded: false });
-  expect(screen.queryByText('First')).toBeNull();
-  fireEvent.click(toggle);
-  rerender(renderQuotes([first, second]));
-  expect(toggle.textContent).toBe('provider.unavailable');
-  expect(screen.getByRole('button', { name: 'Second' })).toBeTruthy();
-  rerender(renderQuotes([makeQuote('Available', { toAmount: '1' })]));
-  expect(screen.queryByTestId('section-Unavailable')).toBeNull();
-  unmount();
-  render(renderQuotes([second]));
-  expect(screen.getByRole('button', { expanded: false })).toBeTruthy();
-  expect(screen.queryByText('Second')).toBeNull();
-});
+}
+
+it.each(surfaces)(
+  'shows sorting only for available providers in the %s',
+  (surface) => {
+    const isPicker = surface === 'picker';
+    const view = () => providerView(surface);
+    const first = makeQuote('A', { limit: { min: '0.02' } });
+    const second = makeQuote('B', {});
+    mockReveal.mockClear();
+    mockAmount = '0.01';
+    mockFetching = true;
+    mockQuotes = [first];
+    const { rerender, unmount } = render(view());
+    expect(screen.queryByTestId('swap-select')).toBeNull();
+    expect(screen.getByRole('button', { expanded: false })).toBeTruthy();
+    expect(screen.queryByText('A')).toBeNull();
+
+    mockFetching = false;
+    mockQuotes = [first, second];
+    rerender(view());
+    expect(screen.queryByTestId('swap-select')).toBeNull();
+    expect(screen.queryByTestId('section-Available')).toBeNull();
+    const list = screen.getByTestId('provider-list');
+    // Only the panels have a title above the list. The list has a single group.
+    expect(list.parentElement?.childNodes).toHaveLength(isPicker ? 1 : 2);
+    expect(list.childNodes).toHaveLength(1);
+    expect(
+      within(list)
+        .getAllByText(/\S/)
+        .map((node) => node.textContent),
+    ).toEqual(['provider.unavailable', 'A', 'B']);
+    const toggle = within(list).getByRole('button', { expanded: true });
+    const limited = screen.getByRole('button', { name: 'A' });
+    const failed = screen.getByRole('button', { name: 'B' });
+    expect(limited.dataset.unavailable).toBe('true');
+    expect(failed.dataset.unavailable).toBe('true');
+    expect(limited.hasAttribute('disabled')).toBe(isPicker);
+    expect(failed.hasAttribute('disabled')).toBe(true);
+    expect(mockReveal).not.toHaveBeenCalled();
+
+    // A refresh of the same results keeps the group open.
+    mockFetching = true;
+    rerender(view());
+    expect(screen.getByRole('button', { expanded: true })).toBeTruthy();
+    expect(screen.queryByTestId('swap-select')).toBeNull();
+    fireEvent.click(toggle);
+    mockFetching = false;
+    rerender(view());
+    expect(screen.getByRole('button', { expanded: false })).toBeTruthy();
+    expect(screen.queryByText('A')).toBeNull();
+    expect(screen.queryByTestId('swap-select')).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByText('A')).toBeTruthy();
+
+    mockAmount = '0.1';
+    mockQuotes = [makeQuote('A', { toAmount: '10' }), second];
+    rerender(view());
+    expect(screen.getByTestId('swap-select')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'A' }).dataset.unavailable).toBe(
+      'false',
+    );
+    expect(screen.getByRole('button', { expanded: false })).toBeTruthy();
+    expect(screen.queryByText('B')).toBeNull();
+
+    mockAmount = '0.01';
+    mockQuotes = [first, second];
+    rerender(view());
+    expect(screen.queryByTestId('swap-select')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { expanded: true }));
+    unmount();
+    render(view());
+    expect(screen.getByRole('button', { expanded: true })).toBeTruthy();
+    expect(screen.queryByTestId('swap-select')).toBeNull();
+  },
+);
+
+it.each(surfaces)(
+  'resets manual expansion only when availability changes in the %s',
+  (surface) => {
+    const failed = makeQuote('A', {});
+    const mixed = [failed, makeQuote('B', { toAmount: '1' })];
+    const toggle = () =>
+      screen.getByRole('button', { name: 'provider.unavailable' });
+    mockAmount = '5';
+    mockFetching = false;
+    mockQuotes = [failed];
+    const { rerender } = render(providerView(surface));
+    fireEvent.click(toggle());
+    fireEvent.click(toggle());
+
+    mockQuotes = mixed;
+    rerender(providerView(surface));
+    expect(screen.getByTestId('swap-select')).toBeTruthy();
+    expect(screen.queryByText('A')).toBeNull();
+
+    fireEvent.click(toggle());
+    mockFetching = true;
+    mockQuotes = [failed];
+    rerender(providerView(surface));
+    expect(screen.getByText('A')).toBeTruthy();
+    mockFetching = false;
+    mockQuotes = mixed;
+    rerender(providerView(surface));
+    expect(screen.getByText('A')).toBeTruthy();
+
+    fireEvent.click(toggle());
+    mockQuotes = [failed];
+    rerender(providerView(surface));
+    expect(screen.queryByTestId('swap-select')).toBeNull();
+    expect(screen.getByText('A')).toBeTruthy();
+  },
+);
+
+it.each([true, false])(
+  'keeps picker expansion (%s) across the empty interval before the first refresh result',
+  (expanded) => {
+    const failed = makeQuote('A', {});
+    mockFetching = false;
+    mockQuotes = [failed, makeQuote('B', {})];
+    const { rerender } = render(providerView('picker'));
+    if (!expanded) {
+      fireEvent.click(screen.getByRole('button', { expanded: true }));
+    }
+
+    mockFetching = true;
+    mockQuotes = [];
+    rerender(providerView('picker'));
+    expect(screen.queryByTestId('section-Unavailable')).toBeNull();
+    mockQuotes = [failed];
+    rerender(providerView('picker'));
+    expect(screen.getByRole('button', { expanded })).toBeTruthy();
+    expect(Boolean(screen.queryByText('A'))).toBe(expanded);
+    mockFetching = false;
+    rerender(providerView('picker'));
+    expect(screen.getByRole('button', { expanded })).toBeTruthy();
+  },
+);
+
+it.each(['panel', 'compact panel'])(
+  'waits for the new amount to finish quoting in the %s',
+  (surface) => {
+    mockAmount = '5';
+    mockFetching = false;
+    mockQuotes = [makeQuote('A', { limit: { min: '10' } }), makeQuote('B', {})];
+    const { rerender } = render(providerView(surface));
+    expect(screen.getByText('B')).toBeTruthy();
+
+    // The draft changes before the request, then the request starts before the first event.
+    mockRequestAmount = '5';
+    mockAmount = '1';
+    rerender(providerView(surface));
+    expect(screen.queryByText('B')).toBeNull();
+    mockRequestAmount = '1';
+    mockEventCompleted = false;
+    rerender(providerView(surface));
+    expect(screen.queryByText('B')).toBeNull();
+
+    mockFetching = true;
+    mockQuotes = [makeQuote('A', { limit: { min: '2' } })];
+    rerender(providerView(surface));
+    expect(screen.getByRole('button', { expanded: false })).toBeTruthy();
+    expect(screen.queryByText('A')).toBeNull();
+
+    mockFetching = false;
+    mockEventCompleted = true;
+    rerender(providerView(surface));
+    expect(screen.getByText('A')).toBeTruthy();
+  },
+);
 
 it('reveals only the first unavailable quote on expansion and leaves scrolling alone on refresh', () => {
   mockReveal.mockClear();
@@ -347,7 +536,10 @@ it('leaves the page still when the first unavailable card fits inside the list',
   mockScrollIntoView.mockClear();
   render(
     <SwapProviderSelectContent
-      quoteListForDisplay={[makeQuote('First', {})]}
+      quoteListForDisplay={[
+        makeQuote('Available', { toAmount: '1' }),
+        makeQuote('First', {}),
+      ]}
       currencySymbol="$"
       onSelectQuote={jest.fn()}
     />,
