@@ -59,6 +59,12 @@ post-reset diagnostics pass through this step. Transaction hashes in known field
 (`txid`, `txHash`, ...) are kept. A message over the length limit is redacted
 before it is truncated, so half a secret is never stored.
 
+`createLogArchive` is loaded when an export starts, which keeps it and the
+redaction patterns out of the desktop startup bundle. Web still has the patterns
+at startup, to redact long messages. If the module cannot be loaded, the export
+fails; logs never leave without redaction. The extension background is built
+without async chunks, so there the module is already in the background bundle.
+
 After releasing the read queue, the background builds a standard ZIP containing
 OneKeyLogs.txt using streaming fflate ZipDeflate at level 1. Each 64 KiB Blob read
 await yields between compression inputs, allowing new writes to proceed. There

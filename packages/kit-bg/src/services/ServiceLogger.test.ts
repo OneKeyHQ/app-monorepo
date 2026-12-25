@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { unzipSync } from 'fflate';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { beginAppResetSummary, saveAppResetSummary } from './appResetState';
@@ -98,6 +99,26 @@ describe('ServiceLogger export redaction', () => {
     const content = await exportText(service);
     expect(content).toContain(redacted);
     expect(content).not.toContain(secret);
+  });
+
+  it('fails the export when the archive code cannot be loaded', async () => {
+    const service = new ServiceLogger({ backgroundApi: {} });
+    (service as unknown as { persistentLogs: BrowserLogStore }).persistentLogs =
+      new BrowserLogStore(createInMemoryLogDatabase());
+    await service.addMsg(`${line}\r\n`);
+
+    jest.doMock('./logger/createLogArchive', () => {
+      throw new OneKeyLocalError('Loading chunk failed');
+    });
+    try {
+      await expect(service.beginLogExport()).rejects.toThrow(
+        'Loading chunk failed',
+      );
+    } finally {
+      jest.dontMock('./logger/createLogArchive');
+    }
+
+    expect(await exportText(service)).toContain(redacted);
   });
 });
 
