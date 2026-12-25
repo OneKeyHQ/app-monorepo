@@ -80,6 +80,8 @@ const openStockDetail: IMarketStockPublicDetail = {
 
 let mockStockDetailState = createStockDetailState();
 let mockStockSelectionPending = false;
+let mockIdentityResolutionError = false;
+const mockRetryIdentityResolution = jest.fn();
 let mockUseRealStockDetail = false;
 let mockChartMode: 'simple' | 'pro' = 'simple';
 let mockProSourceAvailable = false;
@@ -354,6 +356,8 @@ jest.mock('./SwapStockMarketData', () => ({
 jest.mock('./SwapStockMarketProvider', () => ({
   useSwapStockSelection: () => ({
     stockSelectionPending: mockStockSelectionPending,
+    identityResolutionError: mockIdentityResolutionError,
+    retryIdentityResolution: mockRetryIdentityResolution,
     loadingScopes: { tradeTarget: mockStockSelectionPending },
   }),
 }));
@@ -845,7 +849,21 @@ describe.each(['mobile', 'desktop', 'web', 'extension'] as const)(
     });
 
     afterEach(() => {
+      mockIdentityResolutionError = false;
+      mockRetryIdentityResolution.mockClear();
       Object.assign(platformEnv, initialPlatformEnv);
+    });
+
+    it('retries the identity lookup when the stock could not be resolved', () => {
+      mockStockDetailState.stockId = undefined;
+      mockStockDetailState.stockDetail = undefined;
+      mockIdentityResolutionError = true;
+      renderSurface();
+
+      expect(screen.queryByTestId('swap-stock-status-loading')).toBeNull();
+      fireEvent.click(screen.getByTestId('swap-stock-status-retry'));
+      expect(mockRetryIdentityResolution).toHaveBeenCalledTimes(1);
+      expect(mockStockDetailState.retryStockDetail).not.toHaveBeenCalled();
     });
 
     it('waits for authoritative status on every surface', () => {

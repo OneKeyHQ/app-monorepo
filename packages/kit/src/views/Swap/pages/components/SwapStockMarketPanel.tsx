@@ -321,6 +321,28 @@ function SwapStockMarketStatus({
   );
 }
 
+// The status needs the stock identity first and its detail second. Every surface
+// that shows it offers the retry for whichever step failed.
+function useSwapStockStatusRetry() {
+  const { isStockDetailStatusError, retryStockDetail } = useStockDetail();
+  const selection = useSwapStockSelection();
+  const isIdentityError = Boolean(selection?.identityResolutionError);
+  const retryIdentityResolution = selection?.retryIdentityResolution;
+  const retryStatus = useCallback(async () => {
+    if (isIdentityError) {
+      retryIdentityResolution?.();
+      return;
+    }
+    await retryStockDetail();
+  }, [isIdentityError, retryIdentityResolution, retryStockDetail]);
+  return {
+    isStatusError:
+      (isStockDetailStatusError || isIdentityError) &&
+      !selection?.stockSelectionPending,
+    retryStatus,
+  };
+}
+
 // Width the ticker asks for in a header that puts the market status beside it.
 const SWAP_STOCK_HEADER_TICKER_BASIS = 300;
 const SWAP_STOCK_HEADER_STATUS_LOADING_WIDTH = 96;
@@ -337,13 +359,8 @@ export function SwapStockMobileHeader({
   const { status } = useSwapStockPrice('share');
   // Mobile trade quotes the token only, so its status is always the token's.
   const tokenTrading = useSelectedStockTokenTrading(true);
-  const {
-    isStockDetailReady,
-    isStockDetailStatusError,
-    stockDetail,
-    stockId,
-    retryStockDetail,
-  } = useStockDetail();
+  const { isStockDetailReady, stockDetail, stockId } = useStockDetail();
+  const { isStatusError, retryStatus } = useSwapStockStatusRetry();
   const selection = useSwapStockSelection();
   const hasCurrentStockDetail = Boolean(
     stockDetail &&
@@ -359,18 +376,15 @@ export function SwapStockMobileHeader({
       minHeight={tradeModalSettings ? 16 : 20}
       flexShrink={1}
       testID={
-        isStatusLoading &&
-        (!isStockDetailStatusError || selection?.stockSelectionPending)
+        isStatusLoading && !isStatusError
           ? 'swap-stock-status-loading'
           : undefined
       }
     >
       <SwapStockMarketStatus
         isLoading={isStatusLoading}
-        isError={Boolean(
-          isStockDetailStatusError && !selection?.stockSelectionPending,
-        )}
-        onRetry={retryStockDetail}
+        isError={isStatusError}
+        onRetry={retryStatus}
         status={status}
         inlineSize={tradeModalSettings ? 'sm' : undefined}
         // Mobile trade quotes the token only, so the share price's
@@ -544,7 +558,6 @@ export function SwapStockMarketPanel({
     stockEnteredAt,
     stockChartSelectionRef,
     isStockDetailReady,
-    isStockDetailStatusError,
     selectedTokenVariant,
     isStockDetailError,
     retryStockDetail,
@@ -607,17 +620,7 @@ export function SwapStockMarketPanel({
   const isStatusLoading = Boolean(
     selection?.stockSelectionPending || !hasCurrentStockDetail,
   );
-  const isStatusError = Boolean(
-    (isStockDetailStatusError || selection?.identityResolutionError) &&
-    !selection?.stockSelectionPending,
-  );
-  const retryStatus = async () => {
-    if (selection?.identityResolutionError) {
-      selection.retryIdentityResolution();
-      return;
-    }
-    await retryStockDetail();
-  };
+  const { isStatusError, retryStatus } = useSwapStockStatusRetry();
   const toMarket = useToMarketStockDetailPage();
   const rangeSelectorWidth =
     chartRanges.length * MARKET_SIMPLE_CHART_RANGE_MIN_WIDTH +
