@@ -1501,6 +1501,7 @@
   "earn_supply_and_borrow__action": "供給して借りる",
   "earn_swap_and__action": "スワップして{action}",
   "earn_swap_supply_and_borrow__action": "スワップ、供給して借りる",
+  "earn_switch_account__action": "アカウントを切り替える",
   "earn_tokens": "トークン",
   "earn_tokens__title": "トークン",
   "earn_vault_load_failed__msg": "この金庫を読み込めませんでした",

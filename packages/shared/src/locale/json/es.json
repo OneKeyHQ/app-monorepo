@@ -1501,6 +1501,7 @@
   "earn_supply_and_borrow__action": "Depositar y pedir prestado",
   "earn_swap_and__action": "Intercambiar y {action}",
   "earn_swap_supply_and_borrow__action": "Intercambiar, depositar y pedir prestado",
+  "earn_switch_account__action": "Cambiar de cuenta",
   "earn_tokens": "Tokens",
   "earn_tokens__title": "Tokens",
   "earn_vault_load_failed__msg": "No se pudo cargar esta bóveda",

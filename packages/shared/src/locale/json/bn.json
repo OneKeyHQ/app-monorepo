@@ -1501,6 +1501,7 @@
   "earn_supply_and_borrow__action": "সরবরাহ করুন ও ধার নিন",
   "earn_swap_and__action": "সোয়াপ করুন ও {action}",
   "earn_swap_supply_and_borrow__action": "সোয়াপ করুন, সরবরাহ করুন ও ধার নিন",
+  "earn_switch_account__action": "অ্যাকাউন্ট পরিবর্তন করুন",
   "earn_tokens": "টোকেন",
   "earn_tokens__title": "টোকেন",
   "earn_vault_load_failed__msg": "এই ভল্টটি লোড করা যায়নি",

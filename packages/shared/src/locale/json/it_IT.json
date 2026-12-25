@@ -1501,6 +1501,7 @@
   "earn_supply_and_borrow__action": "Deposita e prendi in prestito",
   "earn_swap_and__action": "Scambia e {action}",
   "earn_swap_supply_and_borrow__action": "Scambia, deposita e prendi in prestito",
+  "earn_switch_account__action": "Cambia account",
   "earn_tokens": "Token",
   "earn_tokens__title": "Token",
   "earn_vault_load_failed__msg": "Impossibile caricare questo caveau",

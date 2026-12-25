@@ -258,6 +258,7 @@ jest.mock('@onekeyhq/components', () => ({
   getFontSize: (size: '$bodyXs' | '$bodySm' | '$bodyMd') =>
     ({ $bodyXs: 11, $bodySm: 12, $bodyMd: 14 })[size],
   useMedia: () => ({ gtMd: mockGtMd }),
+  Icon: ({ name }: { name: string }) => <span data-icon={name} />,
   IconButton: ({
     onPress,
     testID,
@@ -4640,5 +4641,26 @@ describe('TradingViewNativeContainer', () => {
         showChartCloseControl: false,
       }),
     );
+  });
+
+  it('renders the empty interval hint instead of loading or error when status is empty', () => {
+    mockDataState = { status: 'empty' };
+    mockPoints = [];
+    const view = render(
+      <TradingViewNativeContainer
+        testID="native-kline"
+        source={{
+          kind: 'market',
+          networkId: 'sol--101',
+          tokenAddress: '5dvXTZ-EMBER',
+          symbol: 'EMBER',
+          realtime: 'disabled',
+        }}
+      />,
+    );
+
+    expect(view.getByTestId('native-kline-empty')).toBeTruthy();
+    expect(view.queryByTestId('native-kline-loading')).toBeNull();
+    expect(view.queryByTestId('native-kline-error')).toBeNull();
   });
 });

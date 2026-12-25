@@ -1501,6 +1501,7 @@
   "earn_supply_and_borrow__action": "存入并借币",
   "earn_swap_and__action": "兑换并{action}",
   "earn_swap_supply_and_borrow__action": "兑换、存入并借币",
+  "earn_switch_account__action": "切换账户",
   "earn_tokens": "代币",
   "earn_tokens__title": "代币",
   "earn_vault_load_failed__msg": "无法加载此金库",

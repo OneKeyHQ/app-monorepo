@@ -15,6 +15,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 
@@ -75,8 +76,10 @@ export async function getLoanNetworkAccountId({
   account: ILoanRouterAccount;
   networkId: string;
 }) {
-  const resolved = await getLoanNetworkAccount({ account, networkId });
-  return resolved?.accountId;
+  const resolved = await getLoanNetworkAccount({ account, networkId }).catch(
+    () => undefined,
+  );
+  return resolved?.accountId || undefined;
 }
 
 async function getLoanNetworkAccount({
@@ -89,19 +92,79 @@ async function getLoanNetworkAccount({
   if (!account.accountId && !account.indexedAccountId) {
     return undefined;
   }
-  const earnAccount = await backgroundApiProxy.serviceStaking
-    .getEarnAccount({
-      accountId: account.accountId,
-      networkId,
-      indexedAccountId: account.indexedAccountId,
-    })
-    .catch(() => undefined);
-  return earnAccount?.accountId
-    ? {
-        accountId: earnAccount.accountId,
-        accountAddress: earnAccount.accountAddress || undefined,
-      }
-    : undefined;
+  return backgroundApiProxy.serviceStaking.getEarnAccount({
+    accountId: account.accountId,
+    networkId,
+    indexedAccountId: account.indexedAccountId,
+  });
+}
+
+// getEarnAccount can return null for both a missing address and a failed
+// read. Only offer a wallet action when the stored account confirms it.
+async function readMarketAccount(
+  account: ILoanRouterAccount,
+  networkId: string,
+): Promise<
+  | Pick<
+      ILoanRouteFacts,
+      'hasAccount' | 'createAddress' | 'networkAccountId' | 'accountAddress'
+    >
+  | undefined
+> {
+  const { accountId, indexedAccountId } = account;
+  // Guests can preview the public market until they connect a wallet.
+  if (!accountId && !indexedAccountId) return { hasAccount: true };
+  const resolved = await getLoanNetworkAccount({ account, networkId });
+  if (resolved !== null) {
+    if (!resolved?.accountId || !resolved.accountAddress) return undefined;
+    return {
+      hasAccount: true,
+      networkAccountId: resolved.accountId,
+      accountAddress: resolved.accountAddress,
+    };
+  }
+  const { serviceAccount, serviceNetwork } = backgroundApiProxy;
+  if (accountId) {
+    const stored = await serviceAccount.getDBAccount({ accountId });
+    return stored.id === accountId &&
+      !accountUtils.isAccountCompatibleWithNetwork({
+        account: stored,
+        networkId,
+      })
+      ? { hasAccount: false }
+      : undefined;
+  }
+  if (!indexedAccountId) return undefined;
+  const { walletId } = accountUtils.parseIndexedAccountId({ indexedAccountId });
+  if (!accountUtils.isIndexedAccountWallet({ walletId })) return undefined;
+  const [deriveType, wallet] = await Promise.all([
+    serviceNetwork.getGlobalDeriveTypeOfNetwork({ networkId }),
+    serviceAccount.getWallet({ walletId }),
+  ]);
+  if (
+    wallet?.id !== walletId ||
+    accountUtils.isWalletDeprecatedOrMocked(wallet)
+  ) {
+    return undefined;
+  }
+  const target = { indexedAccountId, networkId, deriveType };
+  const id = await serviceAccount.getDbAccountIdFromIndexedAccountId(target);
+  const { accounts } = await serviceAccount.getAllAccounts({ ids: [id] });
+  if (accounts.some((entry) => entry.id === id)) return undefined;
+  if (
+    accountUtils.isHwOrQrWallet({ walletId }) &&
+    (await serviceAccount.checkAccountNetworkNotSupported({
+      walletId,
+      activeNetworkId: networkId,
+    }))
+  ) {
+    return { hasAccount: false };
+  }
+  if (accountUtils.isQrWallet({ walletId })) {
+    const settings = await serviceNetwork.getVaultSettings({ networkId });
+    if (!settings.qrAccountEnabled) return { hasAccount: false };
+  }
+  return { hasAccount: false, createAddress: { walletId, ...target } };
 }
 
 export type ILoanRoutePosition = Omit<
@@ -169,7 +232,7 @@ export function createLoanReads() {
   return {
     networkAccount: (account: ILoanRouterAccount, networkId: string) =>
       once(`account|${networkId}`, () =>
-        getLoanNetworkAccount({ account, networkId }),
+        readMarketAccount(account, networkId).catch(() => undefined),
       ),
     reserveDetails: (
       params: IMarketParams & {
@@ -461,20 +524,20 @@ export async function readRouteFacts({
     marketAddress: market.marketAddress,
   };
   const networkAccount = await reads.networkAccount(account, market.networkId);
-  const networkAccountId = networkAccount?.accountId;
-  if (networkAccount && !networkAccount.accountAddress) return undefined;
+  if (!networkAccount) return undefined;
+  const { networkAccountId, accountAddress } = networkAccount;
   const [risk, position] = await Promise.all([
     readLoanRisk({
       route,
       reads,
       accountId: networkAccountId,
-      expectedAccountAddress: networkAccount?.accountAddress,
+      expectedAccountAddress: accountAddress,
     }),
-    networkAccount
+    networkAccountId
       ? readLoanRoutePosition({
           route,
-          networkAccountId: networkAccount.accountId,
-          expectedAccountAddress: networkAccount.accountAddress,
+          networkAccountId,
+          expectedAccountAddress: accountAddress,
           reads,
         })
       : undefined,
@@ -493,7 +556,7 @@ export async function readRouteFacts({
     const status = await reads.eModeStatus({
       ...marketParams,
       accountId: networkAccountId,
-      expectedAccountAddress: networkAccount?.accountAddress,
+      expectedAccountAddress: accountAddress,
     });
     if (status?.eModeId) {
       eModeLabel = status.categories.find(
@@ -501,22 +564,16 @@ export async function readRouteFacts({
       )?.label;
     }
   }
-  if (networkAccount?.accountAddress) {
+  if (networkAccountId && accountAddress) {
     const matches = await isTaskAccountCurrent({
-      accountId: networkAccount.accountId,
+      accountId: networkAccountId,
       networkId: market.networkId,
-      accountAddress: networkAccount.accountAddress,
+      accountAddress,
     }).catch(() => false);
     if (!matches) return undefined;
   }
   return {
-    // With no wallet at all every market shows its rates, and the window's
-    // button connects one (demo 10-29)
-    hasAccount:
-      Boolean(networkAccountId) ||
-      (!account.accountId && !account.indexedAccountId),
-    networkAccountId,
-    accountAddress: networkAccount?.accountAddress,
+    ...networkAccount,
     ...risk,
     weightedCollateral: position?.weightedCollateral ?? 0,
     debt: position?.debt ?? 0,

@@ -16,6 +16,7 @@ import { RenameInputWithNameSelector } from '@onekeyhq/kit/src/components/Rename
 import { MAX_LENGTH_HW_LABEL_NAME } from '@onekeyhq/kit/src/components/RenameDialog/renameConsts';
 import { waitForDeviceStageExit } from '@onekeyhq/kit/src/provider/Container/DeviceStageContainer/waitForDeviceStageExit';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
+import { isThirdPartyHardwareCancelCode } from '@onekeyhq/shared/src/errors/utils/thirdPartyDeviceErrorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -285,6 +286,7 @@ export const showLabelSetDialog = async (
     const deviceLabel = await backgroundApiProxy.serviceHardware.getDeviceLabel(
       {
         walletId: wallet?.id || '',
+        refresh: true,
       },
     );
 
@@ -308,6 +310,14 @@ export const showLabelSetDialog = async (
 
     return dialog;
   } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      isThirdPartyHardwareCancelCode(error.code)
+    ) {
+      return undefined;
+    }
     Toast.error({
       title: intl.formatMessage({
         id: ETranslations.global_connet_error_try_again,

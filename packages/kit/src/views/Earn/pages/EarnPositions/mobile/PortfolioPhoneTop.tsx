@@ -57,7 +57,9 @@ export function PortfolioPhoneRewardsFigure({
 }) {
   const intl = useIntl();
   const [settings] = useSettingsPersistAtom();
-  const label = intl.formatMessage({ id: ETranslations.earn_rewards });
+  const label = intl.formatMessage({
+    id: ETranslations.referral_earnings__title,
+  });
   return (
     <XStack ai="center" gap="$2">
       {isLoading ? null : (
@@ -94,7 +96,7 @@ export function PortfolioPhoneRewardsFigure({
             renderContent={
               <SizableText px="$pagePadding" py="$4">
                 {intl.formatMessage({
-                  id: ETranslations.earn_portfolio_rewards_tooltip__desc,
+                  id: ETranslations.defi_claimable_rewards,
                 })}
               </SizableText>
             }

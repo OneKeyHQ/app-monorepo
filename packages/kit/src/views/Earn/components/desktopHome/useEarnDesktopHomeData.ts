@@ -1005,9 +1005,17 @@ export function useEarnDesktopAccountMarkets({
     matchesAccountMarkets &&
     (!isEarnDesktopDesignPlatform() ||
       result.requestGeneration === requestScope);
-  const hasUnavailableEntries = entries.some(
-    (entry) => entry.accountIdentityUnverified || entry.accountDataUnavailable,
+  // A retry still displays the previous rows. Don't count a missing debt
+  // as zero while waiting for a complete replacement.
+  const hasDroppedDebt = entries.some(
+    (entry) => entry.reserves?.borrowed.hasDroppedAssets,
   );
+  const hasUnavailableEntries =
+    hasDroppedDebt ||
+    entries.some(
+      (entry) =>
+        entry.accountIdentityUnverified || entry.accountDataUnavailable,
+    );
   const isLoaded = hasSettled && !hasUnavailableEntries;
   return {
     entries,
@@ -1025,7 +1033,9 @@ export function useEarnDesktopAccountMarkets({
       entries.length === markets.length &&
       !hasUnavailableEntries,
     hasError: Boolean(
-      isScopeUnavailable || (hasSettled && !isLoaded && !isLoading),
+      isScopeUnavailable ||
+      hasDroppedDebt ||
+      (hasSettled && !isLoaded && !isLoading),
     ),
     refresh,
   };

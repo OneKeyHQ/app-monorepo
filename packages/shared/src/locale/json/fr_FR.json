@@ -1501,6 +1501,7 @@
   "earn_supply_and_borrow__action": "Fournir et emprunter",
   "earn_swap_and__action": "Échanger et {action}",
   "earn_swap_supply_and_borrow__action": "Échanger, fournir et emprunter",
+  "earn_switch_account__action": "Changer de compte",
   "earn_tokens": "Jetons",
   "earn_tokens__title": "Jetons",
   "earn_vault_load_failed__msg": "Impossible de charger ce coffre-fort",

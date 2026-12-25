@@ -572,6 +572,53 @@ describe('twapDisplayUtils', () => {
         retainedAllowance: '0',
       });
 
+    it('uses all pending windows for progress, deadlines and funding without fetching parts', () => {
+      const summary = {
+        ...state,
+        parts: [],
+        numberOfParts: 4,
+        skippedParts: 1,
+        hasPartActivity: true,
+        fundingWindows: [current, future].map(
+          ({ index, validFrom, validTo, sellAmount, executedSellAmount }) => ({
+            index: index + 1,
+            validFrom,
+            validTo,
+            sellAmount,
+            executedSellAmount,
+          }),
+        ),
+      };
+      const now = current.validFrom * 1000;
+      expect(getTwapDisplayProgress(summary, now)).toMatchObject({
+        progressPercent: 50,
+        remainingParts: 2,
+        currentPartIndex: 3,
+        nextPartTime: current.validFrom,
+      });
+      expect(
+        getNextTwapWindowTime([{ ...baseOrder, lastState: summary }], now),
+      ).toBe(current.validTo * 1000);
+      expect(funding('5', '10', summary)).toMatchObject({
+        kind: 'balance',
+        partNumber: 4,
+        deficit: '5',
+        deadline: future.validFrom,
+      });
+      expect(funding('10', '0', summary)).toMatchObject({
+        kind: 'allowance',
+        partNumber: 3,
+      });
+      const exhausted = {
+        ...summary,
+        fundingWindows: [],
+        parts: state.parts,
+        hasPartActivity: false,
+      };
+      expect(funding('0', '0', exhausted)).toBeUndefined();
+      expect(getTwapDisplayProgress(exhausted, now).remainingParts).toBe(0);
+    });
+
     it('shows the original plan and the full shortfall at the first uncovered part', () => {
       const warning = funding('5');
       expect(
