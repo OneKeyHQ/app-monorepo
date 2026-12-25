@@ -1,6 +1,7 @@
 import { TRADING_VIEW_NATIVE_CHART_TOP_PADDING } from '../chartConstants';
 
 import {
+  type ITradingViewNativeLiquidationMapPointer,
   TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH,
   clearTradingViewNativeLiquidationMapTotals,
   formatTradingViewNativeLiquidationMapUsd,
@@ -65,7 +66,7 @@ function createMap(
 // the current price at 150, 100px into the pane.
 function buildScene(
   components: ITradingViewNativeChartLeafComponent[],
-  pointer?: { x: number; y: number },
+  pointer?: ITradingViewNativeLiquidationMapPointer,
   {
     canvasWidth = CANVAS_WIDTH,
     cornerControl,
@@ -883,6 +884,40 @@ describe('TradingViewNative liquidation map scene', () => {
       ).toBeUndefined();
     });
 
+    // OK-69766: at a fixed x the middle bar falls short of the pointer.
+    it.each(['left', 'right'] as const)(
+      'follows successive rows on the %s only after hitting a bar',
+      (side) => {
+        const rows = [1000, 250, 900].map((notionalUsd, index) => ({
+          ...buckets[1],
+          priceLow: 130 - index * 5,
+          priceHigh: 135 - index * 5,
+          notionalUsd,
+        }));
+        const column = createMap(rows, { side });
+        // A hover on the previous symbol must not activate this map.
+        let activeComponentId: string | undefined = 'other-map';
+        const move = (price: number, distance = 40) => {
+          const { hover } = buildScene([column], {
+            x: side === 'left' ? distance : PLOT_RIGHT - distance,
+            y: yOf(price),
+            activeComponentId,
+          }).scene;
+          activeComponentId = hover?.componentId;
+          return hover?.bucket;
+        };
+        expect(move(127)).toBeUndefined();
+        expect(move(132)).toBe(rows[0]);
+        expect(move(127)).toBe(rows[1]);
+        expect(move(122)).toBe(rows[2]);
+        expect(move(127)).toBe(rows[1]);
+        expect(move(127, 113)).toBeUndefined();
+        expect(move(127)).toBeUndefined();
+        expect(move(127, 10)).toBe(rows[1]);
+        expect(move(140)).toBeUndefined();
+      },
+    );
+
     it('starts a bar under a control on the right edge beside it', () => {
       const rail = createMap(buckets, {
         guideColor: '#111111',
@@ -913,6 +948,13 @@ describe('TradingViewNative liquidation map scene', () => {
       // Past its end, and on the control: no bar there.
       expect(build(CANVAS_WIDTH - 35).scene.hover).toBeUndefined();
       expect(build(CANVAS_WIDTH - 10).scene.hover).toBeUndefined();
+      expect(
+        buildScene(
+          [rail],
+          { x: CANVAS_WIDTH - 10, y: yOf(115), activeComponentId: 'map' },
+          { edgeControl },
+        ).scene.hover,
+      ).toBeUndefined();
       expect(build(CANVAS_WIDTH - 10, 185).scene.hover).toBeDefined();
       // A ribbon has no width to give way with: it stays whole.
       const ribbons = [createMap(buckets, { layout: 'ribbons' })];

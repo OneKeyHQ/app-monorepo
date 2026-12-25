@@ -877,7 +877,12 @@ export const TradingViewNativeChart = memo(
           indicatorSeries,
           isMobileLayout,
           lastTradedPrice,
-          liquidationMapPointer: liquidationMapPointerRef.current,
+          liquidationMapPointer: liquidationMapPointerRef.current
+            ? {
+                ...liquidationMapPointerRef.current,
+                activeComponentId: liquidationMapHoverRef.current?.componentId,
+              }
+            : null,
           cornerControl: isToggleOver
             ? {
                 top: toggleBottom - TRADING_VIEW_NATIVE_DRAWING_TOGGLE_HEIGHT,
