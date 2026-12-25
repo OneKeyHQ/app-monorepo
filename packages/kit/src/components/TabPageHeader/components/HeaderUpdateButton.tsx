@@ -13,6 +13,7 @@ import {
   EAppUpdateStatus,
   EUpdateFileType,
   EUpdateStrategy,
+  isStoreUpdateChannel,
   isUsableUpdateDownloadUrl,
 } from '@onekeyhq/shared/src/appUpdate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -54,7 +55,7 @@ function BasicHeaderUpdateButton() {
     updateFileType === EUpdateFileType.appShell &&
     data.updateStrategy !== EUpdateStrategy.force &&
     data.status !== EAppUpdateStatus.manualInstall &&
-    !data.storeUrl &&
+    !isStoreUpdateChannel(data) &&
     // A real HTTPS URL and the known desktop placeholder are the only usable
     // download sources (desktop resolves app-shell installers via the feed).
     isUsableUpdateDownloadUrl(data.downloadUrl);
@@ -70,10 +71,9 @@ function BasicHeaderUpdateButton() {
           showUpdate={
             Boolean(isFullPackage) &&
             isNeedUpdate &&
-            data.updateStrategy !== EUpdateStrategy.seamless &&
-            (data.status !== EAppUpdateStatus.notify ||
-              data.updateStrategy === EUpdateStrategy.manual ||
-              enableAutoDownloadAppUpdate === false)
+            (showUpdate ||
+              (data.updateStrategy === EUpdateStrategy.silent &&
+                enableAutoDownloadAppUpdate === false))
           }
           onWhatsNew={onViewReleaseInfo}
         />

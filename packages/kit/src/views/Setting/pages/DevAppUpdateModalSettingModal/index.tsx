@@ -17,7 +17,6 @@ import {
   EAppUpdateStatus,
   EUpdateFileType,
   EUpdateStrategy,
-  clearWhatsNewShown,
 } from '@onekeyhq/shared/src/appUpdate';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { AppUpdate } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
@@ -202,68 +201,98 @@ export default function DevAppUpdateTestModal() {
         <YStack p="$4" gap="$2">
           <Button
             variant="secondary"
-            onPress={() => {
-              void backgroundApiProxy.serviceAppUpdate.downloadPackageFailed({
-                code: EUpdateErrorCode.httpError,
-                step: 'download',
-                httpStatus: 404,
-              });
+            onPress={async () => {
+              const { currentUpdateAttemptId } =
+                await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+              await backgroundApiProxy.serviceAppUpdate.downloadPackageFailed(
+                {
+                  code: EUpdateErrorCode.httpError,
+                  step: 'download',
+                  httpStatus: 404,
+                },
+                { attemptId: currentUpdateAttemptId },
+              );
             }}
           >
             Download Package Failed
           </Button>
           <Button
             variant="secondary"
-            onPress={() => {
-              void backgroundApiProxy.serviceAppUpdate.downloadASCFailed({
-                code: EUpdateErrorCode.httpError,
-                step: 'downloadASC',
-                httpStatus: 404,
-              });
+            onPress={async () => {
+              const { currentUpdateAttemptId } =
+                await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+              await backgroundApiProxy.serviceAppUpdate.downloadASCFailed(
+                {
+                  code: EUpdateErrorCode.httpError,
+                  step: 'downloadASC',
+                  httpStatus: 404,
+                },
+                currentUpdateAttemptId,
+              );
             }}
           >
             Download ASC Failed
           </Button>
           <Button
             variant="secondary"
-            onPress={() => {
-              void backgroundApiProxy.serviceAppUpdate.verifyASCFailed({
-                code: EUpdateErrorCode.integrityFailed,
-                step: 'verifyASC',
-              });
+            onPress={async () => {
+              const { currentUpdateAttemptId } =
+                await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+              await backgroundApiProxy.serviceAppUpdate.verifyASCFailed(
+                {
+                  code: EUpdateErrorCode.integrityFailed,
+                  step: 'verifyASC',
+                },
+                currentUpdateAttemptId,
+              );
             }}
           >
             Verify ASC Failed (Signature)
           </Button>
           <Button
             variant="secondary"
-            onPress={() => {
-              void backgroundApiProxy.serviceAppUpdate.verifyASCFailed({
-                code: EUpdateErrorCode.integrityFailed,
-                step: 'verifyASC',
-              });
+            onPress={async () => {
+              const { currentUpdateAttemptId } =
+                await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+              await backgroundApiProxy.serviceAppUpdate.verifyASCFailed(
+                {
+                  code: EUpdateErrorCode.integrityFailed,
+                  step: 'verifyASC',
+                },
+                currentUpdateAttemptId,
+              );
             }}
           >
             Verify ASC Failed (Compromised)
           </Button>
           <Button
             variant="secondary"
-            onPress={() => {
-              void backgroundApiProxy.serviceAppUpdate.verifyPackageFailed({
-                code: EUpdateErrorCode.integrityFailed,
-                step: 'verifyPackage',
-              });
+            onPress={async () => {
+              const { currentUpdateAttemptId } =
+                await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+              await backgroundApiProxy.serviceAppUpdate.verifyPackageFailed(
+                {
+                  code: EUpdateErrorCode.integrityFailed,
+                  step: 'verifyPackage',
+                },
+                currentUpdateAttemptId,
+              );
             }}
           >
             Verify Package Failed (Compromised)
           </Button>
           <Button
             variant="secondary"
-            onPress={() => {
-              void backgroundApiProxy.serviceAppUpdate.verifyPackageFailed({
-                code: EUpdateErrorCode.integrityFailed,
-                step: 'verifyPackage',
-              });
+            onPress={async () => {
+              const { currentUpdateAttemptId } =
+                await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+              await backgroundApiProxy.serviceAppUpdate.verifyPackageFailed(
+                {
+                  code: EUpdateErrorCode.integrityFailed,
+                  step: 'verifyPackage',
+                },
+                currentUpdateAttemptId,
+              );
             }}
           >
             Verify Package Failed (Not Safe)
@@ -341,8 +370,7 @@ export default function DevAppUpdateTestModal() {
               // Wipe the "what's new" marker and force the update status off
               // `done` so that isFirstLaunchAfterUpdated() + isWhatsNewShown()
               // both pass on the next cold start, replaying the changelog dialog.
-              await clearWhatsNewShown();
-              await backgroundApiProxy.serviceAppUpdate.resetToInComplete();
+              await backgroundApiProxy.serviceAppUpdate.devResetCompletion();
               Toast.success({
                 title: "What's New reset",
                 message: 'Restart the app to replay the changelog dialog.',

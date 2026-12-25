@@ -294,6 +294,21 @@ export async function openUrlInSystemBrowser(url: string) {
   return openViaSystemBrowser(trimmedUrl, parsedUrl);
 }
 
+// Await the system handoff. Opening a store does not confirm installation.
+export async function openStoreUrl(url: string): Promise<boolean | undefined> {
+  const parsed = parseUrl(url);
+  if (parsed?.urlSchema !== 'https') return false;
+  if (platformEnv.isNative) return openViaSystemBrowser(url, parsed);
+  if (platformEnv.isExtension) {
+    await chrome.tabs.create({ url });
+    return true;
+  }
+  const opened = window.open(url, '_blank');
+  // Electron denies window creation after requesting an external handoff.
+  if (platformEnv.isDesktop && !opened) return undefined;
+  return !!opened;
+}
+
 export const openUrlExternal = (
   url: string,
   options?: IOpenUrlExternalOptions,
