@@ -53,7 +53,10 @@ import {
 } from '../components/reserveFormSides';
 import { buildReserveBorrowParams } from '../components/reservePosition.utils';
 
-import { useBorrowReserveDetailData } from './useBorrowReserveDetailData';
+import {
+  useBorrowReserveDetailData,
+  useReserveAccountScope,
+} from './useBorrowReserveDetailData';
 import { useReserveAccountPosition } from './useReserveAccountPosition';
 import { useReserveTotalEarned } from './useReserveTotalEarned';
 
@@ -113,22 +116,30 @@ export function useReservePage() {
     routeTab = 'supply';
   }
 
+  const { scopedAccountId, scopedIndexedAccountId } = useReserveAccountScope({
+    isModalPage,
+    routeAccountId,
+    routeIndexedAccountId: indexedAccountId,
+  });
+
   const { earnAccount, details, reserveToken, isLoading, refreshData } =
     useBorrowReserveDetailData({
-      accountId: routeAccountId,
+      accountId: scopedAccountId,
       networkId,
-      indexedAccountId,
+      indexedAccountId: scopedIndexedAccountId,
       provider,
       marketAddress,
       reserveAddress,
       resolveTokenMetadata: !routeLogoURI,
     });
 
-  // The account the windows act for, as they take it: the market network's
-  // own account first
-  const accountId = earnAccount?.account?.id || routeAccountId || '';
+  // The verified account on the market's own network for reading positions and
+  // health; action windows fall back to the active others-wallet id if the
+  // wallet has no account on this network
+  const accountId = earnAccount?.account?.id || '';
+  const windowAccountId = accountId || scopedAccountId || '';
   const windowIndexedAccountId =
-    earnAccount?.account?.indexedAccountId ?? indexedAccountId;
+    earnAccount?.account?.indexedAccountId ?? scopedIndexedAccountId;
   const symbol = reserveToken?.symbol || routeSymbol;
   const logoURI = reserveToken?.logoURI || routeLogoURI;
   const isShareMetadataReady = Boolean(routeLogoURI || reserveToken?.logoURI);
@@ -146,10 +157,7 @@ export function useReservePage() {
   );
   const marketLabel = market ? getBorrowMarketLabel(market) : undefined;
 
-  const accountAddress =
-    earnAccount?.account?.id === accountId
-      ? earnAccount.account.address
-      : undefined;
+  const accountAddress = earnAccount?.account?.address;
   const position = useReserveAccountPosition({
     accountId,
     accountAddress,
@@ -394,7 +402,7 @@ export function useReservePage() {
   const handleAction = useCallback(
     (action: IReserveAction) => {
       const reserveParams = {
-        accountId,
+        accountId: windowAccountId,
         indexedAccountId: windowIndexedAccountId,
         networkId,
         provider,
@@ -430,7 +438,6 @@ export function useReservePage() {
       EarnNavigation.pushToEarnLoanRouter(navigation, borrowParams);
     },
     [
-      accountId,
       borrowParams,
       isEarnDesktopDesign,
       isFromLoans,
@@ -445,6 +452,7 @@ export function useReservePage() {
       reserveAddress,
       symbol,
       usesRedesignReserve,
+      windowAccountId,
       windowIndexedAccountId,
     ],
   );

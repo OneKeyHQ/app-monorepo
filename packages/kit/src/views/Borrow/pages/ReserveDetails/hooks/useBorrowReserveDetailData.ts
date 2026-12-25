@@ -3,11 +3,52 @@ import { useCallback, useMemo, useRef } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import {
+  useActiveAccount,
+  useSelectedAccount,
+} from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnAccount } from '@onekeyhq/kit/src/views/Staking/hooks/useEarnAccount';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowReserveTokenByAddress } from '../../../components/borrowReserve.utils';
+
+export function useReserveAccountScope({
+  isModalPage,
+  routeAccountId,
+  routeIndexedAccountId,
+}: {
+  isModalPage: boolean;
+  routeAccountId?: string;
+  routeIndexedAccountId?: string;
+}) {
+  const {
+    activeAccount: { indexedAccount },
+  } = useActiveAccount({ num: 0 });
+  const { selectedAccount } = useSelectedAccount({ num: 0 });
+
+  // Only use othersWalletAccountId (external/imported/watching wallets);
+  // activeAccount.account?.id is network-specific and mismatches cross-network reserves.
+  const liveAccountId = selectedAccount.othersWalletAccountId || undefined;
+  // When an others wallet is selected, do not fall back to async activeAccount.indexedAccount
+  // while it is still clearing from a previous HD/HW selection.
+  const liveIndexedAccountId = liveAccountId
+    ? undefined
+    : selectedAccount.indexedAccountId || indexedAccount?.id;
+
+  const normalizedModalAccountId = routeAccountId?.trim() || undefined;
+  const hasModalRouteScope =
+    isModalPage && Boolean(normalizedModalAccountId || routeIndexedAccountId);
+
+  return {
+    scopedAccountId: hasModalRouteScope
+      ? normalizedModalAccountId
+      : liveAccountId,
+    scopedIndexedAccountId: hasModalRouteScope
+      ? routeIndexedAccountId
+      : liveIndexedAccountId,
+  };
+}
 
 export function useBorrowReserveDetailData({
   accountId,
@@ -200,8 +241,10 @@ export function useBorrowReserveDetailData({
     [details],
   );
 
+  const verifiedEarnAccount = readAccount ? earnAccount : undefined;
+
   return {
-    earnAccount,
+    earnAccount: verifiedEarnAccount,
     details,
     reserveToken,
     userInfo,

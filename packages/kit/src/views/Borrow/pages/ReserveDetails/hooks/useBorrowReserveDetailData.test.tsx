@@ -23,6 +23,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
   useCurrency: () => ({ id: 'usd' }),
 }));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useActiveAccount: () => ({ activeAccount: { indexedAccount: undefined } }),
+  useSelectedAccount: () => ({ selectedAccount: {} }),
+}));
 jest.mock('@onekeyhq/kit/src/views/Staking/hooks/useEarnAccount', () => ({
   useEarnAccount: () => ({
     earnAccount: mockAccount.id
@@ -210,9 +214,40 @@ describe("a market on another network than the route's account", () => {
     await waitFor(() =>
       expect(hook.result.current.details).toEqual({ symbol: 'SOL' }),
     );
+    expect(hook.result.current.earnAccount).toBeUndefined();
     expect(mockGetDetails).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ accountId: expect.anything() }),
     );
+  });
+
+  it('does not leak an unverified earnAccount while a switched indexedAccountId is still loading (OK-70212)', async () => {
+    mockAccount.id = 'sol-account-1';
+    mockAccount.address = 'So1ana1';
+    mockAccount.indexedAccountId = 'hd-1--0';
+    mockGetDetails.mockReset();
+    mockGetDetails.mockResolvedValue({ userInfo: { suppliedBalance: '5' } });
+    const initialSolanaProps: Parameters<typeof useBorrowReserveDetailData>[0] =
+      solana;
+    const hook = renderHook(
+      (props: Parameters<typeof useBorrowReserveDetailData>[0]) =>
+        useBorrowReserveDetailData(props),
+      { initialProps: initialSolanaProps },
+    );
+    await waitFor(() =>
+      expect(hook.result.current.earnAccount?.account.id).toBe('sol-account-1'),
+    );
+
+    mockAccount.isLoading = true;
+    await act(async () => {
+      hook.rerender({
+        ...solana,
+        accountId: undefined,
+        indexedAccountId: 'hd-1--1',
+      });
+      await Promise.resolve();
+    });
+    expect(hook.result.current.earnAccount).toBeUndefined();
+    expect(hook.result.current.userInfo).toBeUndefined();
   });
 });
 
