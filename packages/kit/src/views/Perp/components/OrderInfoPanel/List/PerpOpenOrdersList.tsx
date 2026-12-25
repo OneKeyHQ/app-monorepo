@@ -64,6 +64,12 @@ type IOpenOrdersDisplayRow =
       order: IPerpsActiveTwapOrder;
     };
 
+function getMobileOrderKey(item: IOpenOrdersDisplayRow) {
+  return item.type === 'twap'
+    ? `twap:${item.order.twapId}`
+    : `order:${item.order.oid}`;
+}
+
 function useOpenOrdersColumnsConfig({
   actionColumnWidth,
   openOrdersLength,
@@ -551,6 +557,7 @@ function PerpOpenOrdersList({
         columns={columnsConfig}
         minTableWidth={totalMinWidth}
         data={displayRows}
+        keyExtractor={isMobile ? getMobileOrderKey : undefined}
         isMobile={isMobile}
         renderRow={renderOrderRow}
         listLoading={listLoading}

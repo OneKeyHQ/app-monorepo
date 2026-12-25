@@ -30,7 +30,6 @@ let mockUnderlineX: number | undefined;
 const mockOuterSetPage = jest.fn();
 let mockKeypad: ITradingKeypad;
 let mockBannerViewport: RefObject<HTMLDivElement | null>;
-let mockOrdersLayout: ((height: number) => void) | undefined;
 let mockSetChartOverlayOpen: (open: boolean) => void;
 const mockScroll = jest.fn();
 const mockOffsets = new Map<string, (y: number) => void>();
@@ -58,23 +57,24 @@ jest.mock('react-native', () => ({
   View: ({
     children,
     ref,
-    onLayout,
     style,
+    pointerEvents,
+    accessibilityElementsHidden,
   }: PropsWithChildren<{
-    onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
     ref?: RefObject<HTMLDivElement | null>;
     style?: React.CSSProperties;
-  }>) => {
-    if (onLayout) {
-      mockOrdersLayout = (height) =>
-        onLayout({ nativeEvent: { layout: { height } } });
-    }
-    return (
-      <div ref={ref} style={style}>
-        {children}
-      </div>
-    );
-  },
+    pointerEvents?: string;
+    accessibilityElementsHidden?: boolean;
+  }>) => (
+    <div
+      ref={ref}
+      style={style}
+      data-pointer-events={pointerEvents}
+      aria-hidden={accessibilityElementsHidden}
+    >
+      {children}
+    </div>
+  ),
   Dimensions: { get: () => ({ width: 400, height: 800 }) },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }));
@@ -694,7 +694,7 @@ it('leaves the chart to the column beside the form on a tablet in landscape', ()
   expect(market.queryByTestId('page-orderbook')).toBeNull();
 });
 
-it('previews first visits and hidden orders without mounting or activating the destination', () => {
+it('previews unvisited tabs and retains filtered orders without interaction between visits', () => {
   mockFocusedTab = ETabName.Positions;
   const view = render(<PerpMobilePagerLayout />);
   const orders = within(view.getByTestId(ETabName.OpenOrders));
@@ -721,21 +721,26 @@ it('previews first visits and hidden orders without mounting or activating the d
   expect(balances.queryByRole('button')).toBeNull();
 
   selectTab(ETabName.OpenOrders, 1);
-  expect(orders.getByRole('button')).toBeTruthy();
+  const row = orders.getByTestId('order-row');
+  expect(row.textContent).toBe('ETH');
   expect(orders.queryByTestId('preview')).toBeNull();
-  act(() => mockOrdersLayout?.(1240));
   selectTab(ETabName.Balances, 2);
-  expect(orders.getByTestId('preview').parentElement?.style.minHeight).toBe(
-    '1240px',
-  );
-  expect(orders.queryByRole('button')).toBeNull();
+  expect(orders.queryByTestId('preview')).toBeNull();
+  expect(orders.getByTestId('order-row')).toBe(row);
+  expect(
+    row.closest('[data-pointer-events="none"]')?.getAttribute('aria-hidden'),
+  ).toBe('true');
+  mockCoin = 'BTC';
   selectTab(ETabName.OpenOrders, 1);
-  expect(orders.getByRole('button').parentElement?.style.minHeight).toBe('');
-  act(() => mockOrdersLayout?.(280));
-  selectTab(ETabName.Balances, 2);
-  expect(orders.getByTestId('preview').parentElement?.style.minHeight).toBe(
-    '280px',
-  );
+  expect(orders.getByTestId('order-row').textContent).toBe('BTC');
+  expect(orders.queryByText('ETH')).toBeNull();
+  expect(orders.getByTestId('order-row')).not.toBe(row);
+  expect(
+    orders.getByTestId('order-row').closest('[data-pointer-events="auto"]'),
+  ).toBeTruthy();
+  selectTab(ETabName.Positions, 0);
+  expect(orders.queryByTestId('preview')).toBeNull();
+  expect(orders.getByTestId('order-row').textContent).toBe('BTC');
 });
 
 it('reveals the shared order field in only the focused scroller and dismisses on tab change', () => {
