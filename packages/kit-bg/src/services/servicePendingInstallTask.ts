@@ -116,6 +116,29 @@ export function getTargetKey(taskOrTarget: {
   return `${taskOrTarget.targetAppVersion}:${taskOrTarget.targetBundleVersion}`;
 }
 
+export async function readNativeBuildIdentity(): Promise<{
+  nativeAppVersion: string | undefined;
+  nativeBuildNumber: string | undefined;
+  unavailable: boolean;
+}> {
+  const [verRes, buildRes] = await Promise.allSettled([
+    BundleUpdate.getNativeAppVersion(),
+    BundleUpdate.getNativeBuildNumber(),
+  ]);
+  if (verRes.status === 'rejected' || buildRes.status === 'rejected') {
+    return {
+      nativeAppVersion: undefined,
+      nativeBuildNumber: undefined,
+      unavailable: true,
+    };
+  }
+  return {
+    nativeAppVersion: verRes.value,
+    nativeBuildNumber: buildRes.value,
+    unavailable: false,
+  };
+}
+
 @backgroundClass()
 class ServicePendingInstallTask {
   constructor({
@@ -738,8 +761,11 @@ class ServicePendingInstallTask {
       return undefined;
     }
 
-    const [nativeAppVersion, nativeBuildNumber] =
-      await this.readNativeBuildIdentity();
+    const { nativeAppVersion, nativeBuildNumber, unavailable } =
+      await readNativeBuildIdentity();
+    if (unavailable) {
+      return undefined;
+    }
     const now = Date.now();
     return {
       taskId: `jsbundle:${appVersion}:${bundleVersion}`,
@@ -775,8 +801,11 @@ class ServicePendingInstallTask {
     if (!downloadUrl || !isMatchingDownloadedRelease(appInfo, false)) {
       return undefined;
     }
-    const [nativeAppVersion, nativeBuildNumber] =
-      await this.readNativeBuildIdentity();
+    const { nativeAppVersion, nativeBuildNumber, unavailable } =
+      await readNativeBuildIdentity();
+    if (unavailable) {
+      return undefined;
+    }
     const now = Date.now();
     const createdAt =
       platformEnv.isDesktop &&
@@ -1656,19 +1685,6 @@ class ServicePendingInstallTask {
       },
     );
   }
-  private async readNativeBuildIdentity(): Promise<
-    [string | undefined, string | undefined]
-  > {
-    const [verRes, buildRes] = await Promise.allSettled([
-      BundleUpdate.getNativeAppVersion(),
-      BundleUpdate.getNativeBuildNumber(),
-    ]);
-    return [
-      verRes.status === 'fulfilled' ? verRes.value : undefined,
-      buildRes.status === 'fulfilled' ? buildRes.value : undefined,
-    ];
-  }
-
   private async dropCorruptArtifact(
     task: IPendingInstallTask,
     error: IUpdateErrorDTO,
@@ -3047,8 +3063,11 @@ class ServicePendingInstallTask {
         const pending = async () => {
           const currentAppVersion = platformEnv.version || '';
           const currentBundleVersion = String(platformEnv.bundleVersion || '');
-          const [nativeAppVersion, nativeBuildNumber] =
-            await this.readNativeBuildIdentity();
+          const { nativeAppVersion, nativeBuildNumber, unavailable } =
+            await readNativeBuildIdentity();
+          if (unavailable) {
+            return PolicyEvent.NotDue as const;
+          }
           const targetMatch = this.isTaskTargetAligned(task);
           const scheduledAppVersionMatch =
             task.scheduledEnvAppVersion === currentAppVersion;

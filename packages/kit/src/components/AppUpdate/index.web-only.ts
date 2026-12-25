@@ -71,6 +71,38 @@ const NOOP_WEB_DOWNLOAD_PACKAGE = {
 
 export const useDownloadPackage = () => NOOP_WEB_DOWNLOAD_PACKAGE;
 
+const reloadWebAppForUpdate = () => {
+  const sw = globalThis.navigator?.serviceWorker;
+  if (!sw?.getRegistration) {
+    globalThis.location?.reload?.();
+    return;
+  }
+  let reloaded = false;
+  const reloadOnce = () => {
+    if (reloaded) return;
+    reloaded = true;
+    globalThis.location?.reload?.();
+  };
+  const fallbackTimer = setTimeout(reloadOnce, 1500);
+  void sw
+    .getRegistration()
+    .then(async (registration) => {
+      await registration?.update?.().catch(() => undefined);
+      const waiting = registration?.waiting;
+      if (waiting) {
+        sw.addEventListener?.('controllerchange', reloadOnce, { once: true });
+        waiting.postMessage({ type: 'SKIP_WAITING' });
+        return;
+      }
+      clearTimeout(fallbackTimer);
+      reloadOnce();
+    })
+    .catch(() => {
+      clearTimeout(fallbackTimer);
+      reloadOnce();
+    });
+};
+
 export const useAppUpdateInfo = (isFullModal = false, _autoCheck = false) => {
   const [appUpdateInfo] = useAppUpdatePersistAtom();
   const navigation = useAppNavigation();
@@ -108,7 +140,7 @@ export const useAppUpdateInfo = (isFullModal = false, _autoCheck = false) => {
       onUpdateAction: NOOP_SYNC,
       onUpdateActionWithInfo: NOOP_SYNC,
       onUpdateActionDirect: NOOP_SYNC,
-      toUpdatePreviewPage: NOOP_SYNC,
+      toUpdatePreviewPage: reloadWebAppForUpdate,
       onViewReleaseInfo,
       checkForUpdates,
       downloadPackage: NOOP_ASYNC,

@@ -6,7 +6,10 @@ import { AppState } from 'react-native';
 import { Dialog, Toast } from '@onekeyhq/components';
 import { acquireDeferredGuideBlocker } from '@onekeyhq/components/src/hooks/useDeferredGuideBlocker';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
-import { useAppUpdatePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useAppIsLockedAtom,
+  useAppUpdatePersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppUpdateStatus,
   EUpdateFileType,
@@ -137,6 +140,23 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   const navigation = useAppNavigation();
   const dialog = Dialog;
   const [appUpdateInfo] = useAppUpdatePersistAtom();
+  const [isAppLocked] = useAppIsLockedAtom();
+  const lockedRef = useRef(isAppLocked);
+  lockedRef.current = isAppLocked;
+  useEffect(() => {
+    const onLock = () => {
+      lockedRef.current = true;
+    };
+    const onUnlock = () => {
+      lockedRef.current = false;
+    };
+    appEventBus.on(EAppEventBusNames.LockApp, onLock);
+    appEventBus.on(EAppEventBusNames.UnlockApp, onUnlock);
+    return () => {
+      appEventBus.off(EAppEventBusNames.LockApp, onLock);
+      appEventBus.off(EAppEventBusNames.UnlockApp, onUnlock);
+    };
+  }, []);
   const guideBlockerReleases = useRef(new Set<() => void>());
   const mounted = useRef(true);
   useEffect(() => {
@@ -240,11 +260,20 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     (
       isFull = false,
       params?: { latestVersion?: string; isForceUpdate?: boolean },
+      guard?: { expectedIntent: string; requireNotify?: boolean },
     ) => {
       scheduleUpdateUi(async () => {
-        if (await tryShowFeaturedDialog(true)) return;
         const currentAppUpdateInfo =
           await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        if (
+          guard &&
+          (updateIntent(currentAppUpdateInfo) !== guard.expectedIntent ||
+            (guard.requireNotify &&
+              currentAppUpdateInfo.status !== EAppUpdateStatus.notify))
+        ) {
+          return;
+        }
+        if (await tryShowFeaturedDialog(true)) return;
         const pushModal = isFull
           ? navigation.pushFullModal
           : navigation.pushModal;
@@ -266,8 +295,11 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   );
 
   const onForceUpdate = useCallback(
-    (latestVersion: string) =>
-      toUpdatePreviewPage(true, { latestVersion, isForceUpdate: true }),
+    (
+      latestVersion: string,
+      guard?: { expectedIntent: string; requireNotify?: boolean },
+    ) =>
+      toUpdatePreviewPage(true, { latestVersion, isForceUpdate: true }, guard),
     [toUpdatePreviewPage],
   );
   const downloadPackage = useCallback(
@@ -630,16 +662,30 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           proceed: (live: NonNullable<typeof info>) => Promise<T>,
         ): Promise<T | PolicyEvent.Superseded | PolicyEvent.Deferred> => {
           const defer = await shouldDeferPostUpdateUi();
-          const locked =
-            !defer && (await backgroundApiProxy.serviceApp.isAppLocked());
-          const live = await service.getUpdateInfo();
+          let lockedDuringRead = false;
+          const onLockDuringRead = () => {
+            lockedDuringRead = true;
+            lockedRef.current = true;
+          };
+          appEventBus.on(EAppEventBusNames.LockApp, onLockDuringRead);
+          let locked = false;
+          let live: IAppUpdateInfo;
+          try {
+            locked =
+              !defer &&
+              (lockedRef.current ||
+                (await backgroundApiProxy.serviceApp.isAppLocked()));
+            live = await service.getUpdateInfo();
+          } finally {
+            appEventBus.off(EAppEventBusNames.LockApp, onLockDuringRead);
+          }
           if (cancelled) return PolicyEvent.Deferred;
           return Machine.flow(
             'CompletionCommit',
             {
               same: updateIntent(live) === intent,
               installed: !!isFirstLaunchAfterUpdated(live),
-              locked,
+              locked: locked || lockedDuringRead || lockedRef.current,
               defer,
             },
             {
@@ -707,7 +753,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 Claimed: async () => {
                   let presented = false;
                   try {
-                    return await withCurrentRelease<ICommit>(async (live) => {
+                    const renderNotice = (
+                      live: NonNullable<typeof info>,
+                    ): Promise<ICommit> => {
                       const approval =
                         !!platformEnv.isExtensionUiSidePanel &&
                         sidePanelUiState.hasReceivedPushedModal;
@@ -716,9 +764,15 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                         {
                           expired: Date.now() >= claim.expires,
                           approval,
+                          locked: lockedRef.current,
                         },
                         {
-                          Wait: () => {
+                          Unlock: async () => {
+                            await whenAppUnlocked(completion.signal);
+                            if (cancelled) return PolicyEvent.Deferred as const;
+                            return withCurrentRelease<ICommit>(renderNotice);
+                          },
+                          Wait: async () => {
                             if (approval) deferredBySurface = true;
                             else expiredClaim = true;
                             return PolicyEvent.Deferred as const;
@@ -752,7 +806,8 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                           },
                         },
                       );
-                    });
+                    };
+                    return await withCurrentRelease<ICommit>(renderNotice);
                   } finally {
                     if (!presented)
                       await service.recordCompletion(intent, claim.id, false);
@@ -1103,6 +1158,14 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               const info =
                 await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
               if (payload.promptForce) {
+                if (
+                  !payload.intent ||
+                  payload.intent !== updateIntent(info) ||
+                  info.status !== EAppUpdateStatus.notify
+                ) {
+                  return;
+                }
+                const capturedIntent = payload.intent;
                 const { shouldUpdate } = isNeedUpdate({
                   latestVersion: info.latestVersion,
                   jsBundleVersion: info.jsBundleVersion,
@@ -1117,14 +1180,16 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                     auto: isAutoUpdateStrategy(
                       info.updateStrategy ?? EUpdateStrategy.manual,
                     ),
-                    update:
-                      !!shouldUpdate && payload.intent === updateIntent(info),
+                    update: !!shouldUpdate,
                     host: !!(platformEnv.isNative || platformEnv.isDesktop),
                   },
                   {
                     Force: () => {
                       if (!disposed && info.latestVersion) {
-                        onForceUpdate(info.latestVersion);
+                        onForceUpdate(info.latestVersion, {
+                          expectedIntent: capturedIntent,
+                          requireNotify: true,
+                        });
                       }
                     },
                     Offer: () => undefined,

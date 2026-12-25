@@ -7,7 +7,11 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { TEST_FILE_RE, isClientRuntimeFile } = require('./arch-brief-rules');
+const {
+  TEST_FILE_RE,
+  isClientRuntimeFile,
+  isRawConsoleRestrictedFile,
+} = require('./arch-brief-rules');
 
 const MAX_TOOL_BYTES = 12_000;
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -1500,7 +1504,7 @@ function checkExecutableLines(
   { rawConsoleHits, silentCatchHits },
 ) {
   const addedLines = new Set(file.addedLines.map(({ line }) => line));
-  const clientRuntime = isClientRuntimeFile(file.path);
+  const rawConsoleRestricted = isRawConsoleRestrictedFile(file.path);
   const catchLines = new Set();
   const consoleLines = new Map();
   const addedSyntax = new Map();
@@ -1512,7 +1516,7 @@ function checkExecutableLines(
         addedSyntax.get(currentLine).push(syntax);
         if (
           !native &&
-          clientRuntime &&
+          rawConsoleRestricted &&
           RAW_CONSOLE_RE.test(syntax.code) &&
           !consoleLines.has(currentLine)
         ) {

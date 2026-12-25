@@ -118,6 +118,7 @@ import {
   getPendingInstallTask,
   getTargetKey,
   pendingTaskMatches,
+  readNativeBuildIdentity,
   replacePendingTask,
 } from './servicePendingInstallTask';
 
@@ -684,14 +685,11 @@ class ServiceAppUpdate extends ServiceBase {
     defaultLogger.app.appUpdate.log(
       `fetchAppUpdateInfo: ${reason} — scheduling rollback to builtin for next cold start`,
     );
-    const [verRes, buildRes] = await Promise.allSettled([
-      BundleUpdate.getNativeAppVersion(),
-      BundleUpdate.getNativeBuildNumber(),
-    ]);
-    const nativeAppVersion =
-      verRes.status === 'fulfilled' ? verRes.value : undefined;
-    const nativeBuildNumber =
-      buildRes.status === 'fulfilled' ? buildRes.value : undefined;
+    const { nativeAppVersion, nativeBuildNumber, unavailable } =
+      await readNativeBuildIdentity();
+    if (unavailable) {
+      return false;
+    }
     const now = Date.now();
     const rollback: IPendingInstallTask = {
       taskId: `jsbundle:${appVersion}:builtin`,
@@ -1095,7 +1093,7 @@ class ServiceAppUpdate extends ServiceBase {
 
   private async chargeRecovery(info: IAppUpdateInfo) {
     const key = this.computeUpdateTargetKey(info);
-    if (key) {
+    if (key && !info.downloadRetryExhausted) {
       const nextCount = this.getFailedRecoveryCount(info, key) + 1;
       failedRecoveryRetryCount.set(key, nextCount);
       const storageKey = `${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${key}`;
@@ -2698,9 +2696,7 @@ class ServiceAppUpdate extends ServiceBase {
                       getUpdateFileType(current) === EUpdateFileType.appShell,
                     desktop: !!platformEnv.isDesktop,
                     auto:
-                      automatic &&
-                      status !== EAppUpdateStatus.downloadPackage &&
-                      isAutoUpdateStrategy(current.updateStrategy),
+                      automatic && isAutoUpdateStrategy(current.updateStrategy),
                   },
                   {
                     false: () => true,
@@ -4275,13 +4271,13 @@ class ServiceAppUpdate extends ServiceBase {
   }
 
   @backgroundMethod()
-  public async clearCache() {
-    await this.appShellTargetMutex.runExclusive(async () => {
+  public async clearCache(): Promise<{ cleared: boolean }> {
+    return this.appShellTargetMutex.runExclusive(async () => {
       const slot = await installerMutex.runExclusive(async () =>
         this.installerSlot(!!(await readUiInstaller())),
       );
-      await Machine.flow('InstallerSlot', slot, {
-        Wait: async () => undefined,
+      return Machine.flow('InstallerSlot', slot, {
+        Wait: async () => ({ cleared: false }),
         Acquire: async () => {
           const snapshot = await updateStore.get();
           await AppUpdate.prepareQuitInstall?.(undefined).catch(
@@ -4302,11 +4298,11 @@ class ServiceAppUpdate extends ServiceBase {
               }`,
             );
           }
-          await Machine.flow(
+          return Machine.flow(
             'ClearCache',
             { staged },
             {
-              Keep: async () => undefined,
+              Keep: async () => ({ cleared: false }),
               Reset: async () => {
                 clearTimeout(downloadTimeoutId);
                 await this.resetDownloadAttemptBudget();
@@ -4327,6 +4323,7 @@ class ServiceAppUpdate extends ServiceBase {
                 this.updateAt = 0;
                 void this.fetchAppChangeLog.clear();
                 await this.resetUnlocked();
+                return { cleared: true };
               },
             },
           );

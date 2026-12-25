@@ -3193,7 +3193,7 @@ describe('ServiceAppUpdate state transitions', () => {
         });
         const leaseId = await service.claimUiInstall();
         expect(leaseId).toBeDefined();
-        await service.clearCache();
+        await expect(service.clearCache()).resolves.toEqual({ cleared: false });
         expect(atomValue.status).toBe(EAppUpdateStatus.ready);
         await service.releaseUiInstall(leaseId!);
 
@@ -3203,7 +3203,7 @@ describe('ServiceAppUpdate state transitions', () => {
             step: 'cleanup',
           }),
         );
-        await service.clearCache();
+        await expect(service.clearCache()).resolves.toEqual({ cleared: false });
         expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(undefined);
         expect(atomValue.status).toBe(EAppUpdateStatus.ready);
       } finally {
@@ -8866,7 +8866,7 @@ describe('update self-healing and startup self-check', () => {
       .spyOn(service, 'fetchAppUpdateInfo')
       .mockResolvedValue(await service.getUpdateInfo());
 
-    await expect(service.clearCache()).resolves.toBeUndefined();
+    await expect(service.clearCache()).resolves.toEqual({ cleared: true });
     expect((await service.getUpdateInfo()).status).toBe(EAppUpdateStatus.done);
   });
 
@@ -9603,10 +9603,13 @@ describe('update self-healing and startup self-check', () => {
         jsBundleVersion: '42',
       });
 
-      // Simulate 3 consecutive cold-start processes each exhausting its 8-attempt download budget on jsBundle.
+      // Simulate 3 exhausted download batches interleaved with 2-hour timer recoveries.
+      // Batch 1 + Timer 1 + Batch 2 must NOT freeze early after 2 batches; Batch 3 freezes deterministically.
       const attemptKey = '1.0.0:42';
       for (let cycle = 1; cycle <= 3; cycle += 1) {
         const proc = createService();
+        // eslint-disable-next-line no-await-in-loop
+        expect(atomValue.ignoredTargets?.['1.0.0:42']).toBeUndefined();
         // eslint-disable-next-line no-await-in-loop
         expect(await proc.canDownloadCurrentTarget()).toBe(true);
         // eslint-disable-next-line no-await-in-loop
@@ -9625,21 +9628,53 @@ describe('update self-healing and startup self-check', () => {
         // Within the same session after 8-attempt exhaustion, AppState='active' resume is suppressed.
         // eslint-disable-next-line no-await-in-loop
         await expect(proc.shouldResumeStalledDownload()).resolves.toBeNull();
+        if (cycle < 3) {
+          // Firing the 2-hour recovery timer after Batch 1 and Batch 2 must NOT double-charge or freeze early!
+          // eslint-disable-next-line no-await-in-loop
+          await jest.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+          expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+          expect(atomValue.ignoredTargets?.['1.0.0:42']).toBeUndefined();
+        }
       }
 
-      // Process 4 after 3 macro recovery cycles: target is deterministically frozen & ignored across restarts!
-      const proc4 = createService();
+      // Process 4 after 3 full exhausted batches: target is deterministically frozen & ignored across restarts!
+      const procAfterExhaustion = createService();
       expect(atomValue.ignoredTargets?.['1.0.0:42']?.reason).toBe(
         'DOWNLOAD_RETRY_EXHAUSTED',
       );
       expect((atomValue.freezeUntil ?? 0) > Date.now()).toBe(true);
-      await expect(proc4.canDownloadCurrentTarget()).resolves.toBe(false);
-      await expect(proc4.shouldResumeStalledDownload()).resolves.toBeNull();
       await expect(
-        proc4.downloadPackage(undefined, 'attempt-4', true),
+        procAfterExhaustion.canDownloadCurrentTarget(),
       ).resolves.toBe(false);
+      await expect(
+        procAfterExhaustion.shouldResumeStalledDownload(),
+      ).resolves.toBeNull();
+      await expect(
+        procAfterExhaustion.downloadPackage(undefined, 'attempt-4', true),
+      ).resolves.toBe(false);
+
+      // Verify restarted desktop auto-download respects user auto-download opt-out and resets to notify.
+      Object.assign(platformEnv, { isNative: false, isDesktop: true });
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { settingsPersistAtom } = require('../states/jotai/atoms') as {
+        settingsPersistAtom: { get: jest.Mock };
+      };
+      settingsPersistAtom.get.mockResolvedValueOnce({
+        enableAutoDownloadAppUpdate: false,
+      });
+      resetAtom({
+        latestVersion: '2.5.0',
+        downloadUrl: 'https://data.onekey.so/OneKey-2.5.0.zip',
+        status: EAppUpdateStatus.downloadPackage,
+        updateStrategy: EUpdateStrategy.silent,
+      });
+      const desktopProc = createService();
+      await expect(
+        desktopProc.downloadPackage(undefined, 'desktop-resume', true),
+      ).resolves.toBe(false);
+      expect(atomValue.status).toBe(EAppUpdateStatus.notify);
     } finally {
-      Object.assign(platformEnv, { isNative: oldNative });
+      Object.assign(platformEnv, { isNative: oldNative, isDesktop: false });
     }
   });
 

@@ -135,4 +135,39 @@ describe('ServiceSetting.clearCacheOnApp', () => {
     expect(error.autoToast).toBe(true);
     expect(clearOneKeyIdLocalAuthCache).toHaveBeenCalledTimes(1);
   });
+
+  it('propagates appUpdateCacheSkipped when ServiceAppUpdate.clearCache skips due to active or staged install', async () => {
+    const clearCache = jest
+      .fn()
+      .mockResolvedValueOnce({ cleared: false })
+      .mockResolvedValueOnce({ cleared: true });
+    const clearIpTable = jest.fn().mockResolvedValue(undefined);
+    const service = new ServiceSetting({
+      backgroundApi: {
+        simpleDb: {
+          appStatus: {},
+          ipTable: { clearRawData: clearIpTable },
+        },
+        serviceAppUpdate: { clearCache },
+      },
+    });
+
+    await expect(
+      service.clearCacheOnApp({
+        ...oneKeyIdOnlyValues,
+        oneKeyId: false,
+        appUpdateCache: true,
+      }),
+    ).resolves.toEqual({ appUpdateCacheSkipped: true });
+    expect(clearIpTable).not.toHaveBeenCalled();
+
+    await expect(
+      service.clearCacheOnApp({
+        ...oneKeyIdOnlyValues,
+        oneKeyId: false,
+        appUpdateCache: true,
+      }),
+    ).resolves.toEqual({ appUpdateCacheSkipped: false });
+    expect(clearIpTable).toHaveBeenCalledTimes(1);
+  });
 });

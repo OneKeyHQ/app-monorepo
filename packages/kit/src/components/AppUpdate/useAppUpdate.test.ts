@@ -177,9 +177,12 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
   const atomHolder = {
     value: { status: 'done', updateStrategy: 2, latestVersion: '1.0.0' },
   };
+  const lockHolder = { value: false };
   (globalThis as any).__mockAtomHolder = atomHolder;
+  (globalThis as any).__mockLockHolder = lockHolder;
   return {
     useAppUpdatePersistAtom: () => [atomHolder.value],
+    useAppIsLockedAtom: () => [lockHolder.value],
   };
 });
 
@@ -3598,6 +3601,65 @@ describe('useAppUpdateInfo useEffect', () => {
       expect(svc.refreshUpdateStatus).not.toHaveBeenCalled();
     });
 
+    test('locking during getUpdateInfo with the same release defers presentation until unlock', async () => {
+      await clearWhatsNewShown();
+      const lockHolder = (globalThis as any).__mockLockHolder as {
+        value: boolean;
+      };
+      lockHolder.value = false;
+      setAtom({
+        status: EAppUpdateStatus.notify,
+        latestVersion: '1.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      const release = mockAtomHolder.value;
+      svc.isAppLocked.mockResolvedValueOnce(false);
+      let unlock!: () => void;
+      mockWhenAppUnlocked.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            unlock = resolve;
+          }),
+      );
+      let sawLockDuringRead = false;
+      svc.getUpdateInfo.mockImplementation(async () => {
+        if (!sawLockDuringRead && svc.claimCompletion.mock.calls.length > 0) {
+          sawLockDuringRead = true;
+          lockHolder.value = true;
+          svc.isAppLocked.mockResolvedValue(true);
+          appEventBus.emit(EAppEventBusNames.LockApp, undefined);
+        }
+        return release;
+      });
+      const hooks = requireFreshHooks();
+      const hook = renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+      expect(sawLockDuringRead).toBe(true);
+      expect(nav.pushModal).not.toHaveBeenCalled();
+      expect(svc.recordCompletion).not.toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(String),
+        true,
+      );
+
+      lockHolder.value = false;
+      svc.isAppLocked.mockResolvedValue(false);
+      await act(async () => {
+        appEventBus.emit(EAppEventBusNames.UnlockApp, undefined);
+        unlock();
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushModal).toHaveBeenCalled();
+      expect(svc.recordCompletion).toHaveBeenCalledWith(
+        expect.any(String),
+        'test',
+        true,
+      );
+      hook.unmount();
+    });
+
     test.each([
       'desktop',
       'desktopFailed',
@@ -4591,6 +4653,127 @@ describe('useAppUpdateInfo useEffect', () => {
         }),
       );
       hook.unmount();
+    });
+
+    test('rejects stale promptForce when status already left notify or intent changed before scheduled navigation', async () => {
+      mockPlatformEnv.isDesktop = true;
+      setAtom({
+        status: EAppUpdateStatus.done,
+        latestVersion: '1.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
+
+      const hooks = requireFreshHooks();
+      const hook = renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+      nav.pushFullModal.mockClear();
+
+      // Case 1: status is already downloadPackage when promptForce arrives
+      const activeDownload = {
+        status: EAppUpdateStatus.downloadPackage,
+        latestVersion: '3.0.0',
+        updateAt: 0,
+        updateStrategy: EUpdateStrategy.force,
+        downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
+      };
+      setAtom(activeDownload);
+      await act(async () => {
+        appEventBus.emitToSelf({
+          type: EAppEventBusNames.StartAutoDownloadUpdate,
+          payload: {
+            decision: 'appShellUpdate',
+            intent: updateIntent({
+              ...activeDownload,
+              status: EAppUpdateStatus.notify,
+            }),
+            promptForce: true,
+          },
+        });
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushFullModal).not.toHaveBeenCalled();
+
+      // Case 2: status was notify at dispatch, but moved to downloadPackage before scheduled UI callback runs
+      const notifySnap = {
+        status: EAppUpdateStatus.notify,
+        latestVersion: '3.0.0',
+        updateAt: 0,
+        updateStrategy: EUpdateStrategy.force,
+        downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
+      };
+      setAtom(notifySnap);
+      svc.getUpdateInfo
+        .mockResolvedValueOnce(notifySnap)
+        .mockResolvedValueOnce({
+          ...notifySnap,
+          status: EAppUpdateStatus.downloadPackage,
+          currentUpdateAttemptId: 'started-meanwhile',
+        });
+      await act(async () => {
+        appEventBus.emitToSelf({
+          type: EAppEventBusNames.StartAutoDownloadUpdate,
+          payload: {
+            decision: 'appShellUpdate',
+            intent: updateIntent(notifySnap),
+            promptForce: true,
+          },
+        });
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushFullModal).not.toHaveBeenCalled();
+      hook.unmount();
+    });
+
+    test('web-only useAppUpdateInfo toUpdatePreviewPage activates waiting Service Worker and reloads', async () => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const webOnly = require('./index.web-only') as {
+        useAppUpdateInfo: () => { toUpdatePreviewPage: () => void };
+      };
+      const postMessage = jest.fn();
+      const update = jest.fn(async () => undefined);
+      let onControllerChange: (() => void) | undefined;
+      const originalSw = Object.getOwnPropertyDescriptor(
+        globalThis.navigator,
+        'serviceWorker',
+      );
+      Object.defineProperty(globalThis.navigator, 'serviceWorker', {
+        configurable: true,
+        value: {
+          getRegistration: jest.fn(async () => ({
+            update,
+            waiting: { postMessage },
+          })),
+          addEventListener: jest.fn((event: string, cb: () => void) => {
+            if (event === 'controllerchange') onControllerChange = cb;
+          }),
+        },
+      });
+      try {
+        const hook = renderHook(() => webOnly.useAppUpdateInfo());
+        await act(async () => {
+          hook.result.current.toUpdatePreviewPage();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(update).toHaveBeenCalledTimes(1);
+        expect(postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+        onControllerChange?.();
+        hook.unmount();
+      } finally {
+        if (originalSw) {
+          Object.defineProperty(
+            globalThis.navigator,
+            'serviceWorker',
+            originalSw,
+          );
+        } else {
+          delete (globalThis.navigator as { serviceWorker?: unknown })
+            .serviceWorker;
+        }
+      }
     });
 
     test('a late mandatory release does not open a preview in a closed window', async () => {

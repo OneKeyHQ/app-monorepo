@@ -428,6 +428,8 @@ test('limits OBS-02 to OneKey runtime code even in a mixed diff', async () => {
     'packages/kit/src/logger.test.ts',
     'packages/shared/src/appUpdate/formal/verify-replay.mjs',
     'packages/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions.ts',
+    'packages/shared/src/logger/utils/index.ts',
+    'apps/desktop/app/logger.ts',
     'packages/components/src/forms/Input/Input.stories.tsx',
     'packages/components/src/composite/DeviceStage/stories/harness.tsx',
     'apps/mobile/harness/globalSetup.mjs',

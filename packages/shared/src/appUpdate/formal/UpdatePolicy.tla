@@ -499,7 +499,8 @@ MachineRules == [
   CorruptRetry |-> [f \in [same:BOOLEAN,ready:BOOLEAN,auto:BOOLEAN] |-> f.same /\ f.ready /\ f.auto],
   AutoEntry |-> [f \in [recovery:BOOLEAN] |-> IF f.recovery THEN "Resume" ELSE "Check"],
   ConsentProbe |-> [f \in [enabled:BOOLEAN] |-> IF f.enabled THEN "Inspect" ELSE "Ignore"],
-  NoticeDisplay |-> [f \in [expired:BOOLEAN,approval:BOOLEAN] |-> IF f.expired \/ f.approval THEN "Wait" ELSE "Present"],
+  NoticeDisplay |-> [f \in [expired:BOOLEAN,approval:BOOLEAN,locked:BOOLEAN] |->
+    IF f.locked THEN "Unlock" ELSE IF f.expired \/ f.approval THEN "Wait" ELSE "Present"],
   DeferredTarget |-> [f \in [present:BOOLEAN,same:BOOLEAN] |-> IF f.present /\ f.same THEN "Continue" ELSE "Skip"],
   AutoConsent |-> [f \in [enabled:BOOLEAN,allowed:BOOLEAN] |-> IF f.enabled /\ f.allowed THEN "Start" ELSE "Ignore"],
   ConsentWithdrawn |-> [f \in [manual:BOOLEAN,bundle:BOOLEAN,wasManual:BOOLEAN] |-> f.manual /\ (f.bundle \/ ~f.wasManual)],
@@ -696,8 +697,8 @@ MachineRules == [
   UndoPrepare |-> [f \in [published:BOOLEAN,desktop:BOOLEAN,source:BOOLEAN] |-> ~f.published /\ f.desktop /\ f.source],
   LaunchRoute |-> [f \in [installed:BOOLEAN] |-> IF f.installed THEN "Completion" ELSE "Foreground"],
   SyncPrompt |-> [f \in [status:Wire,forced:BOOLEAN,auto:BOOLEAN,update:BOOLEAN,host:BOOLEAN,prompted:BOOLEAN] |->
-    IF f.prompted THEN "Ignore" ELSE IF f.status \notin {"ready","done"} /\ f.forced THEN "Force"
-    ELSE IF f.update /\ f.status = "notify" /\ ~f.auto /\ f.host THEN "Offer" ELSE "Ignore"],
+    IF f.prompted \/ ~f.update THEN "Ignore" ELSE IF f.status \notin {"ready","done"} /\ f.forced THEN "Force"
+    ELSE IF f.status = "notify" /\ ~f.auto /\ f.host THEN "Offer" ELSE "Ignore"],
   Reminder |-> [f \in [ready:BOOLEAN,bundle:BOOLEAN] |-> f.ready /\ f.bundle],
   HideIndicator |-> [f \in [desktop:BOOLEAN,bundle:BOOLEAN] |-> f.desktop /\ f.bundle],
 
@@ -907,7 +908,7 @@ PolicyChecks ==
   /\ (\A f \in DOMAIN MachineRules.DeferredTarget :
         MachineRules.DeferredTarget[f] = "Continue" => f.same /\ f.present)
   /\ (\A f \in DOMAIN MachineRules.NoticeDisplay :
-        MachineRules.NoticeDisplay[f] = "Present" => ~f.expired /\ ~f.approval)
+        MachineRules.NoticeDisplay[f] = "Present" => ~f.expired /\ ~f.approval /\ ~f.locked)
   /\ (\A f \in DOMAIN MachineRules.NoticeClaim :
         MachineRules.NoticeClaim[f] = "Claimed" => f.same /\ f.installed /\ ~f.seen /\ ~f.busy)
   /\ (\A f \in DOMAIN MachineRules.NoticeAck :
@@ -986,6 +987,8 @@ PolicyChecks ==
         ~f.timer /\ f.exhausted => MachineRules.Recovery[f] = "Rejected")
   /\ (\A f \in DOMAIN MachineRules.ClearCache :
         (MachineRules.ClearCache[f] = "Keep") <=> f.staged)
+  /\ (\A f \in DOMAIN MachineRules.SyncPrompt :
+        ~f.update => MachineRules.SyncPrompt[f] = "Ignore")
 
 Terminal(s) == s \in {"Completed","Stopped","TransportDone"}
 ValidDecision(s,e,r) ==

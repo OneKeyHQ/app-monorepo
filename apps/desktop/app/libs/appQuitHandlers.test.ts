@@ -43,6 +43,10 @@ describe('appQuitHandlers quit-install timeout (V9)', () => {
       expect(quit).not.toHaveBeenCalled();
 
       jest.advanceTimersByTime(10_000);
+      if (isMac) {
+        expect(quit).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(125_000);
+      }
       jest.runAllTimers();
       expect(quit).toHaveBeenCalledTimes(1);
     },

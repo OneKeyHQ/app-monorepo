@@ -433,9 +433,14 @@ class ServiceSetting extends ServiceBase {
     if (values.browserCache) {
       await this.backgroundApi.serviceDiscovery.clearCache();
     }
+    let appUpdateCacheSkipped = false;
     if (values.appUpdateCache) {
-      await this.backgroundApi.serviceAppUpdate.clearCache();
-      await this.backgroundApi.simpleDb.ipTable.clearRawData();
+      const updateResult =
+        await this.backgroundApi.serviceAppUpdate.clearCache();
+      appUpdateCacheSkipped = updateResult?.cleared === false;
+      if (!appUpdateCacheSkipped) {
+        await this.backgroundApi.simpleDb.ipTable.clearRawData();
+      }
     }
     if (values.browserHistory) {
       // clear Browser History, Bookmarks, Pins
@@ -481,6 +486,7 @@ class ServiceSetting extends ServiceBase {
       await this.backgroundApi.servicePrime.clearOneKeyIdLocalAuthCache();
     }
     defaultLogger.setting.page.clearData({ action: 'Cache' });
+    return { appUpdateCacheSkipped };
   }
 
   @backgroundMethod()

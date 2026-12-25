@@ -2995,4 +2995,66 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.blockedDownloadUrl).toBe(badUrl);
     expect(appUpdateState.status).toBe(EAppUpdateStatus.verifyPackageFailed);
   });
+
+  test('rejected native build identity probe defers scheduling and defers pending execution instead of matching empty/hotfix build', async () => {
+    const { BundleUpdate } = jest.requireMock<{
+      BundleUpdate: {
+        getNativeBuildNumber: jest.Mock;
+        switchBundle: jest.Mock;
+      };
+    }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const service = createService();
+    setState({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '9',
+      status: EAppUpdateStatus.ready,
+      updateStrategy: EUpdateStrategy.silent,
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/bundle-9.zip',
+        sha256: 'a'.repeat(64),
+        fileSize: 1024,
+        signature: 'sig-9',
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '9',
+        downloadUrl: 'https://cdn.onekey.so/bundle-9.zip',
+        sha256: 'a'.repeat(64),
+        signature: 'sig-9',
+      },
+    });
+
+    // 1. Rejection during scheduling must NOT persist a task with empty scheduledEnvBuildNumber.
+    BundleUpdate.getNativeBuildNumber.mockRejectedValueOnce(
+      new Error('native bridge unavailable'),
+    );
+    const pub = await service.syncPendingInstallTaskWithReleaseInfo({
+      releaseInfo: {
+        version: '1.0.0',
+        jsBundleVersion: '9',
+        updateStrategy: EUpdateStrategy.silent,
+        jsBundle: appUpdateState.jsBundle,
+      },
+      requestSeq: await service.nextRequestSeq(),
+      traceId: 'rejected-build-probe-schedule',
+      stage: 'ready_to_install',
+      appInfo: appUpdateState,
+    });
+    expect(pub.result).toBe('Rejected');
+    expect(pendingTaskValue).toBeUndefined();
+
+    // 2. Rejection during startup execution must defer a task staged on build 100 without executing switchBundle or retiring it.
+    pendingTaskValue = makeSwitchTask({
+      scheduledEnvBuildNumber: '100',
+    });
+    BundleUpdate.getNativeBuildNumber.mockRejectedValueOnce(
+      new Error('native bridge unavailable'),
+    );
+    await service.processPendingInstallTask();
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    expect(pendingTaskValue).toMatchObject({
+      status: 'pending',
+      scheduledEnvBuildNumber: '100',
+    });
+  });
 });
