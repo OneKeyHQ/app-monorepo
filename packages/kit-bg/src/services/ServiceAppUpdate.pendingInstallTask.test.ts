@@ -1852,4 +1852,65 @@ describe('executeBundleSwitchTask rollback to builtin', () => {
       payload: { signature: 'dev-no-signature' },
     });
   });
+
+  test('Cold.Startup retires an invalid pending task payload via InvalidTask -> Retire', async () => {
+    resetPendingTask({
+      taskId: 'corrupt-task',
+      type: 'unknown-corrupt-type',
+      status: 'pending',
+    });
+
+    await service.backgroundApi.servicePendingInstallTask.processPendingInstallTask();
+
+    expect(pendingTaskValue).toBeUndefined();
+  });
+
+  test('Cold.Startup rejects legacy desktop migration when ready release has no verified receipt', async () => {
+    resetPendingTask(undefined);
+    const now = Date.now();
+    resetAppUpdateState({
+      status: EAppUpdateStatus.ready,
+      updateStrategy: EUpdateStrategy.manual,
+      latestVersion: '0.5.0',
+      downloadUrl: 'https://cdn.onekey.so/OneKey-0.5.0.dmg',
+      readyAt: now - 1000,
+    } as any);
+
+    await service.backgroundApi.servicePendingInstallTask.processPendingInstallTask();
+
+    expect(pendingTaskValue).toBeUndefined();
+  });
+
+  test('Cold.Startup migrates legacy desktop ready state and defers when ready in current process', async () => {
+    const prevDesktopApi = (globalThis as any).desktopApi;
+    const now = Date.now();
+    (globalThis as any).desktopApi = { processStartAt: now - 5000 };
+    try {
+      resetPendingTask(undefined);
+      resetAppUpdateState({
+        status: EAppUpdateStatus.ready,
+        updateStrategy: EUpdateStrategy.manual,
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/OneKey-2.0.0.dmg',
+        sha512: 'b'.repeat(128),
+        readyAt: now - 1000,
+        downloadedEvent: {
+          latestVersion: '2.0.0',
+          downloadUrl: 'https://cdn.onekey.so/OneKey-2.0.0.dmg',
+          sha512: 'b'.repeat(128),
+          signature: 'sig-2.0.0',
+        },
+      } as any);
+
+      await service.backgroundApi.servicePendingInstallTask.processPendingInstallTask();
+
+      expect(pendingTaskValue).toMatchObject({
+        type: 'app-install',
+        targetAppVersion: '2.0.0',
+        status: 'pending',
+      });
+    } finally {
+      (globalThis as any).desktopApi = prevDesktopApi;
+    }
+  });
 });

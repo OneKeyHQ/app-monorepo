@@ -77,15 +77,23 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
   useAppIsLockedAtom: () => [mockLocked],
   appIsLocked: { get: async () => mockLocked },
 }));
-jest.mock('../../background/instance/backgroundApiProxy', () => ({
-  __esModule: true,
-  default: {
-    serviceAppUpdate: { getUpdateInfo: () => mockLocalInfo() },
-    serviceSetting: {
-      getEnableAutoDownloadAppUpdate: () => mockAutoDownload(),
+jest.mock('../../background/instance/backgroundApiProxy', () => {
+  const { createCommandHost } = jest.requireActual<
+    typeof import('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions')
+  >('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions');
+  return {
+    __esModule: true,
+    default: {
+      serviceAppUpdate: {
+        getUpdateInfo: () => mockLocalInfo(),
+        runUpdateStep: createCommandHost(),
+      },
+      serviceSetting: {
+        getEnableAutoDownloadAppUpdate: () => mockAutoDownload(),
+      },
     },
-  },
-}));
+  };
+});
 jest.mock('./useAppUpdate', () => ({
   useAppUpdateInfo: () => ({
     checkForUpdates: mockCheck,

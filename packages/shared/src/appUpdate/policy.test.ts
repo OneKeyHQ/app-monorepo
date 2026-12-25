@@ -1,5 +1,6 @@
 import * as appUpdateBarrel from '.';
 
+import { Machine as StartupMachine } from './formal/generated/StartupPolicySync';
 import {
   Machine,
   Event as PolicyEvent,
@@ -495,5 +496,168 @@ describe('update checkpoints and action dispatch', () => {
     expect(Object.keys(appUpdateWebOnlyBarrel).toSorted()).toEqual(
       Object.keys(appUpdateBarrel).toSorted(),
     );
+  });
+
+  test('Phase 2 restored Queue/Builtin routes, unified Assess.Check rules, and StartupPolicySync 100% outcome coverage', () => {
+    expect(Machine.route('Check', 'Recovery')).toBe('QueueBuiltin');
+    expect(Machine.route('Startup', 'Pending')).toBe('ReadStartup');
+    expect(Machine.route('Startup', 'Cold')).toBe('ReadStartup');
+    expect(Machine.route('RetryDue', 'RetryDownload')).toBe('ReadBudget');
+    expect(Machine.route('Accept', 'CheckLater')).toBe('ReadReentry');
+    expect(
+      Machine.rules.QueueCommit({ result: 'Stored', rollback: false }),
+    ).toBe('Publish');
+    expect(
+      Machine.rules.QueueCommit({ result: 'Rejected', rollback: false }),
+    ).toBe('Reject');
+    expect(
+      shouldQueuePreparedUpdate({
+        decision: 'appShellUpdate',
+        strategy: EUpdateStrategy.manual,
+        manualDesktop: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      Machine.rules.CheckOffline({
+        manual: false,
+        local: true,
+        offered: false,
+        done: false,
+        details: true,
+      }),
+    ).toBe('WaitRetry');
+    expect(
+      Machine.rules.CheckOffline({
+        manual: true,
+        local: true,
+        offered: false,
+        done: false,
+        details: true,
+      }),
+    ).toBe('ShowDetails');
+    expect(
+      Machine.rules.CheckOffline({
+        manual: true,
+        local: false,
+        offered: false,
+        done: false,
+        details: false,
+      }),
+    ).toBe('PromptRetry');
+
+    expect(
+      Machine.rules.MenuOffer({
+        update: false,
+        details: true,
+        notify: false,
+        shell: true,
+      }),
+    ).toBe('UpToDate');
+    expect(
+      Machine.rules.MenuOffer({
+        update: true,
+        details: true,
+        notify: false,
+        shell: true,
+      }),
+    ).toBe('ActiveTransfer');
+    expect(
+      Machine.rules.MenuOffer({
+        update: true,
+        details: true,
+        notify: true,
+        shell: true,
+      }),
+    ).toBe('ShellNewer');
+    expect(
+      Machine.rules.MenuOffer({
+        update: true,
+        details: false,
+        notify: true,
+        shell: false,
+      }),
+    ).toBe('BundleNewer');
+
+    expect(
+      Machine.rules.PreferenceOutcome({ enabled: false, menuDetails: true }),
+    ).toBe('AutoOff');
+    expect(
+      Machine.rules.PreferenceOutcome({ enabled: true, menuDetails: true }),
+    ).toBe('ShowDetails');
+    expect(
+      Machine.rules.PreferenceOutcome({ enabled: true, menuDetails: false }),
+    ).toBe('Enabled');
+
+    // StartupPolicySync exhaustive outcome coverage (Entry: 4, Splash: 3, LaunchEvents: 2)
+    expect(
+      StartupMachine.rules.Entry({
+        done: false,
+        force: true,
+        locked: false,
+        travel: false,
+      }),
+    ).toBe('ForceUpdate');
+    expect(
+      StartupMachine.rules.Entry({
+        done: false,
+        force: false,
+        locked: true,
+        travel: true,
+      }),
+    ).toBe('Lock');
+    expect(
+      StartupMachine.rules.Entry({
+        done: false,
+        force: false,
+        locked: false,
+        travel: true,
+      }),
+    ).toBe('Travel');
+    expect(
+      StartupMachine.rules.Entry({
+        done: false,
+        force: false,
+        locked: false,
+        travel: false,
+      }),
+    ).toBe('Continue');
+
+    expect(
+      StartupMachine.rules.Splash({
+        cached: false,
+        displayed: false,
+        immediate: true,
+        pending: true,
+      }),
+    ).toBe('Dismiss');
+    expect(
+      StartupMachine.rules.Splash({
+        cached: false,
+        displayed: false,
+        immediate: false,
+        pending: true,
+      }),
+    ).toBe('WaitTask');
+    expect(
+      StartupMachine.rules.Splash({
+        cached: true,
+        displayed: false,
+        immediate: false,
+        pending: false,
+      }),
+    ).toBe('WaitHome');
+
+    expect(StartupMachine.rules.LaunchEvents({ ready: false })).toBe('Launch');
+    expect(
+      StartupMachine.flow(
+        'LaunchEvents',
+        { ready: true },
+        {
+          Launch: () => 'launch',
+          Wait: () => 'wait',
+        },
+      ),
+    ).toBe('wait');
   });
 });

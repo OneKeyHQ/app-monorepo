@@ -1,7 +1,7 @@
 ---------------------------- MODULE UpdatePolicy ----------------------------
 EXTENDS TLC, Naturals, Sequences
 Start == "Assess"
-InitialStates == {Start,"Cold","Gate","Restart","Missing","RetryDownload","CheckLater","Launch","Recovery","Store","ForcedStore","Ready","AwaitUnlock","Confirm","OptIn","Offer","Forced","Pending"}
+InitialStates == {Start,"Cold","Gate","Restart","RetryDownload","CheckLater","Launch","Recovery","Store","ForcedStore","Ready","AwaitUnlock","Confirm","OptIn","Offer","Forced","Pending"}
 Wait(s) == <<s,"None">>
 Stop == Wait("Stopped")
 Select == <<"Artifact","ReadArtifact">>
@@ -13,13 +13,13 @@ Verify == <<"SignatureCheck","VerifySignature">>
 CheckArchive == <<"Package","CheckPackage">>
 Recover == Wait("Recovery")
 MissingDiff == <<"FullOnly","DisableDiff">>
-Builtin == <<"Cold","QueueBuiltin">>
+Builtin == <<"Builtin","QueueBuiltin">>
 Gate == <<"Gate","CheckGate">>
 StartupCheck == <<"StartupCheck","ReadStartup">>
 Inspect == <<"Confirm","InspectActivation">>
 Finish == <<"Completion","Finalize">>
 Isolate == <<"Stopped","Quarantine">>
-Queue == <<"Pending","QueueTarget">>
+Queue == <<"Queue","QueueTarget">>
 Row(s, producers, edges) == [at |-> s, from |-> producers, on |-> edges]
 Input(s, edges) == Row(s, {}, edges)
 
@@ -28,12 +28,16 @@ Input(s, edges) == Row(s, {}, edges)
 Assessment == {
   Input("Recovery", [Check |-> Builtin]),
   Input(Start, [Check |-> <<Start,"ReadRelease">>, Startup |-> StartupCheck]),
-  Row(Start, {"ReadRelease"}, [Offline |-> Wait("CheckLater"), Compare |-> <<"Compare","AssessTarget">>,
+  Row(Start, {"ReadRelease"}, [Offline |-> <<"CheckOffline","HandleCheckOffline">>, Compare |-> <<"Compare","AssessTarget">>,
        Stale |-> Stop]),
+  Row("CheckOffline", {"HandleCheckOffline"}, [
+    WaitRetry |-> Wait("CheckLater"), ShowDetails |-> <<"Stopped","ShowUpdateDetails">>,
+    PromptRetry |-> <<"Stopped","ShowCheckRetry">>]),
   Input("CheckLater", [RetryDue |-> <<Start,"ReadRelease">>, Cancel |-> Stop]),
   Row("Compare", {"AssessTarget"}, [
     ShellNewer |-> <<"Channel","ReadChannel">>, BundleNewer |-> <<"Mode","ReadMode">>,
-    BundleOlder |-> Enqueue, NoChange |-> Stop]),
+    BundleOlder |-> Enqueue, ActiveTransfer |-> <<"Stopped","ShowUpdateDetails">>,
+    UpToDate |-> <<"Stopped","ShowUpToDate">>, NoChange |-> Stop]),
   Row("Channel", {"ReadChannel"}, [
     Direct |-> <<"Mode","ReadMode">>, Store |-> <<"Store","ShowStore">>,
     ForcedStore |-> <<"ForcedStore","ShowForcedStore">>]),
@@ -41,7 +45,9 @@ Assessment == {
     Manual |-> <<"Offer","ShowOffer">>,
     Force |-> <<"Forced","ShowForced">>, Silent |-> <<"Preference","ReadPreference">>,
     Seamless |-> <<"Preference","ReadPreference">>]),
-  Row("Preference", {"ReadPreference"}, [AutoOff |-> Wait("OptIn"), Enabled |-> Enqueue, Rejected |-> Stop]),
+  Row("Preference", {"ReadPreference"}, [
+    AutoOff |-> <<"OptIn","ShowOptIn">>, Enabled |-> Enqueue,
+    ShowDetails |-> <<"Stopped","ShowUpdateDetails">>, Rejected |-> Stop]),
   Input("OptIn", [Accept |-> Enqueue, AutoEnabled |-> Enqueue, Cancel |-> Stop]),
   Input("Offer", [Accept |-> Enqueue, Cancel |-> <<"Stopped","DismissOffer">>]),
   Input("Forced", [Accept |-> Enqueue, Cancel |-> Wait("Forced")]),
@@ -68,7 +74,7 @@ Refresh == {Input(s, [Refresh |-> <<s,"ReadRevision">>]) : s \in Reviewable \ {"
   \cup {Input("Confirm", [Refresh |-> Inspect])}
   \cup {Input(s, [AutoEnabled |-> <<s,"ReadReentry">>]) : s \in {"Paused","CheckLater"}}
   \cup {Input(s, [Accept |-> <<s,"ReadReentry">>]) : s \in {"CheckLater","Recovery"}}
-  \cup {Row(s, {"ReadReentry"}, [Eligible |-> <<"Transfer","ReadTransfer">>,
+  \cup {Row(s, {"ReadReentry"}, [Eligible |-> <<"Recovery","ClaimReentry">>,
            Ineligible |-> Wait(s), Superseded |-> Stop, ActionFailed |-> Stop]) : s \in Reentry}
   \cup {Row(s, {"ReadRevision"}, [
      ActionFailed |-> Stop, Stale |-> Wait(s), Unchanged |-> Wait(s), InProgress |-> Wait(s),
@@ -150,8 +156,8 @@ Delivery == {
    Rechecked |-> RestoredStage[s], Superseded |-> Stop, Rejected |-> Stop,
    Cancelled |-> Stop, ActionFailed |-> Stop, Transient |-> Stop]) : s \in DOMAIN RestoredStage}
 \* Separate transport, task and whole-flow counters. Resume the failed stage.
-Retries == [RetryDownload |-> Select, RetryFetch |-> Fetch, RetryVerify |-> Verify,
-            RetryPackage |-> CheckArchive,
+Retries == [RetryDownload |-> Enqueue, RetryFetch |-> Enqueue, RetryVerify |-> Enqueue,
+            RetryPackage |-> Enqueue,
             RetryTask |-> StartupCheck]
 RetryRules ==
   {Input(s, [RetryDue |-> <<s,"ReadBudget">>, Withdraw |-> <<"Stopped","Retire">>]) : s \in DOMAIN Retries}
@@ -162,7 +168,6 @@ RetryRules ==
 \* AutoOff only suppresses download. Use the pinned mode after preparation.
 \* A fresh seamless download yields. Startup may find it already activated.
 Installation == {
-  Input("Missing", [Startup |-> <<"Missing","ReadRollback">>]),
   Input("Launch", [RestartError |-> Isolate, Startup |-> <<"Launching","ReconcileLaunch">>]),
   Row("Launching", {"ReconcileLaunch","InspectLaunch"}, [
     HandedOff |-> Wait("Confirm"), Deferred |-> Stop]),
@@ -172,28 +177,34 @@ Installation == {
     Replaced |-> <<"Stopped","Retire">>]),
   Row("ManualGate", {"CheckManualGate"}, [Allowed |-> <<"Confirm","RevalidateAndApply">>, Busy |-> Wait("Ready"), Rejected |-> Stop]),
   Input("Ready", [InstallNow |-> <<"ManualGate","CheckManualGate">>, DispatchReady |-> <<"Ready","ReadReadyMode">>]),
-  Row("Pending", {"QueueTarget","InspectQueue"}, [Stored |-> Wait("Pending"), Rejected |-> Stop]),
-  Row("Cold", {"QueueRollback","InspectRollback","QueueBuiltin","InspectBuiltin"}, [Stored |-> Wait("Cold"), Rejected |-> Stop]),
-  Input("Pending", [Startup |-> <<"Pending","ReadPending">>, InstallNow |-> Gate]),
-  Row("Pending", {"ReadPending"}, [
-    Aligned |-> <<"AwaitUnlock","Acknowledge">>, BuildChanged |-> <<"Stopped","Retire">>,
-    NotDue |-> <<"RetryTask","LogBackoff">>, PendingValid |-> <<"Confirm","ApplyPending">>]),
+  Row("Queue", {"QueueTarget","InspectQueue"}, [Stored |-> Wait("Pending"), Rejected |-> Stop]),
+  Row("Builtin", {"QueueBuiltin","InspectBuiltin"}, [Stored |-> Wait("Cold"), Rejected |-> Stop]),
+  Row("Cold", {"QueueRollback","InspectRollback"}, [Stored |-> Wait("Cold"), Rejected |-> Stop]),
+  Input("Pending", [Startup |-> StartupCheck, InstallNow |-> Gate]),
   Row("Confirm",{"ApplyPending"},[
     HandedOff |-> Wait("Confirm"), Busy |-> Wait("Gate"), Cancelled |-> Wait("Deferred"),
     AlreadyTried |-> Wait("Deferred"), NotStarted |-> Wait("Deferred"), Aligned |-> Wait("AwaitUnlock"),
     RetryScheduled |-> Wait("RetryTask"), Superseded |-> Stop, Rejected |-> Stop]),
   Input("Cold", [Startup |-> StartupCheck, InstallNow |-> Wait("Cold")]),
+  Row("LegacyTask", {"MigrateLegacy"}, [Migrated |-> <<"Confirm","ApplyPending">>, Rejected |-> Stop]),
   Row("StartupCheck", {"ReadStartup"}, [
-    PreApplied |-> Inspect, BootFailed |-> Isolate, Aligned |-> Finish,
-    PendingValid |-> Gate, LegacyReady |-> Gate, AlreadyTried |-> Wait("Deferred"),
-    Running |-> Wait("Deferred"), StaleRunning |-> Wait("RetryTask"),
-    NotDue |-> Wait("RetryTask"), Expired |-> Stop, BuildChanged |-> Stop,
-    Missing |-> Gate, NoTask |-> Stop]),
+    PreApplied |-> Inspect, BootFailed |-> Isolate, InvalidTask |-> <<"Stopped","Retire">>,
+    Aligned |-> <<"AwaitUnlock","Acknowledge">>,
+    PendingValid |-> <<"Confirm","ApplyPending">>,
+    LegacyReady |-> <<"LegacyTask","MigrateLegacy">>,
+    AlreadyTried |-> Wait("Deferred"),
+    Running |-> Wait("Deferred"),
+    StaleRunning |-> <<"RetryTask","RetryInterrupted">>,
+    NotDue |-> <<"RetryTask","LogBackoff">>,
+    Expired |-> <<"Stopped","ExpireTask">>,
+    BuildChanged |-> <<"Stopped","Retire">>,
+    Missing |-> <<"Confirm","ApplyPending">>,
+    NoTask |-> Stop]),
   Row("Missing", {"ReadRollback"}, [
     OlderCustom |-> <<"Confirm","RestoreBuiltin">>, AlreadyBuiltin |-> <<"Stopped","ClearBuiltin">>,
     OtherTarget |-> Wait("Recovery")]),
   Row("Gate", {"CheckGate"}, [
-    Expired |-> Stop, Allowed |-> <<"Confirm","RevalidateAndApply">>, Busy |-> Wait("Gate"),
+    Expired |-> <<"Stopped","ExpireTask">>, Allowed |-> <<"Confirm","RevalidateAndApply">>, Busy |-> Wait("Gate"),
     Missing |-> <<"Missing","ReadRollback">>, PackageMissing |-> Wait("Recovery"), Corrupt |-> Wait("Recovery"),
     Withdrawn |-> <<"Stopped","Retire">>, Rejected |-> Stop, BootFailed |-> Isolate]),
   Input("Gate", [Startup |-> StartupCheck, RetryDue |-> Gate, InstallNow |-> Gate]),
@@ -269,7 +280,7 @@ Transport == {
     Elapsed |-> RenewAt(i+1), ActionFailed |-> Stop, Cancelled |-> Stop]) : i \in 1..(MaxRenewals-1)}
 
 Rules == Settlement \cup Transport \cup Completion \cup Assessment \cup Refresh \cup Delivery \cup RetryRules \cup Installation \cup Confirmation
-Reads == {"CommitCompletion","ShowChangelog","NotifyDesktop","ReadPending","ReadPrompt","ReadReentry","RequestLink","RenewLink","WaitNetwork","WaitLink","RecordFailure","CancelAttempt","ReconcileMissing",
+Reads == {"CommitCompletion","ShowChangelog","NotifyDesktop","HandleCheckOffline","MigrateLegacy","ReadPrompt","ReadReentry","RequestLink","RenewLink","WaitNetwork","WaitLink","RecordFailure","CancelAttempt","ReconcileMissing",
           "ReadReceipt","KeepRetry","ResetRetry","FetchFullSignature","VerifyFullSignature","CheckFullPackage",
           "ReadTransfer","Finalize","ReadRelease","AssessTarget","ReadChannel","ReadMode","ReadPreference","ReadRevision",
           "ReadArtifact","DisableDiff","ClearOldDownload","FetchSignature","VerifySignature",
@@ -277,8 +288,8 @@ Reads == {"CommitCompletion","ShowChangelog","NotifyDesktop","ReadPending","Read
           "ReadReadyMode","CheckManualGate","CheckGate","ReadStartup","InspectActivation","InspectStore"}
 \* UI actions publish idempotent views. Input is delivered on a later turn.
 Views == {"DismissOffer","NotifyRestartFailure","RequestTransfer","ShowStore","ShowForcedStore","ShowOffer","ShowForced",
-          "ShowReady","ShowForcedReady"}
-NoResult == Views \cup {"Acknowledge","EnterManual","LogBackoff","RetryInterrupted","RejectMismatch","ExpireTask","Quarantine","Retire","ClearBuiltin"}
+          "ShowOptIn","ShowUpdateDetails","ShowCheckRetry","ShowUpToDate","ShowReady","ShowForcedReady"}
+NoResult == Views \cup {"Acknowledge","ClaimReentry","EnterManual","LogBackoff","RetryInterrupted","RejectMismatch","ExpireTask","Quarantine","Retire","ClearBuiltin"}
 Checks == [ReconcileLaunch |-> "InspectLaunch", ApplyPending |-> "InspectActivation", DownloadFull |-> "InspectFull", DownloadDiff |-> "InspectDownload",
            RunRequest |-> "InspectRequest", QueueTarget |-> "InspectQueue",
            QueueBuiltin |-> "InspectBuiltin", QueueRollback |-> "InspectRollback",
@@ -354,9 +365,7 @@ DeliveryWaits == {"Ready","Pending","Cold","Gate","Deferred","RetryTask","Restar
 LossIgnored == {"RetryDownload","Paused","Incomplete"}
 CommandBoundaries ==
   \* The caller must start an independent transaction. No redispatch here.
-  RejectCommands({"Missing"}, {"Accept","AutoEnabled","Cancel","Check","DispatchReady","InstallNow","PackageLost",
-                   "Refresh","Renew","RestartError","RetryDue","Transfer","Transport","Unlocked","Withdraw"})
-  \cup RejectCommands({"Launch"}, {"Accept","AutoEnabled","Cancel","Check","DispatchReady","InstallNow","PackageLost",
+  RejectCommands({"Launch"}, {"Accept","AutoEnabled","Cancel","Check","DispatchReady","InstallNow","PackageLost",
                    "Refresh","Renew","RetryDue","Transfer","Transport","Unlocked","Withdraw"})
   \cup SeparateCommand(Reviewed \ {Start,"Recovery"}, "Check", Start, "Check")
   \cup UNION {SeparateCommand(Reviewed \ {Start}, e, Start, e) : e \in {"Transfer","Transport","Renew"}}
@@ -388,7 +397,7 @@ ReleasePath(f) ==
       second == IF first = "ReadChannel" THEN Decide("Channel",channel)[2] ELSE first
       mode == IF second = "ReadMode" THEN Decide("Mode",f.mode)[2] ELSE second
   IN LET effect == IF f.mode = "Unknown" /\ source # "BundleOlder" THEN "None"
-                   ELSE IF mode = "ReadPreference" THEN IF f.enabled THEN Decide("Preference","Enabled")[2] ELSE "ShowOptIn" ELSE mode
+                   ELSE IF mode = "ReadPreference" THEN IF f.enabled THEN Decide("Preference","Enabled")[2] ELSE Decide("Preference","AutoOff")[2] ELSE mode
       IN IF effect = "RequestTransfer" THEN "ReadArtifact" ELSE effect
 TaskGateEvent(f) == IF f.conflict THEN "Withdrawn" ELSE IF f.expired THEN "Expired" ELSE IF f.quarantined THEN "BootFailed" ELSE IF f.missing THEN "Missing" ELSE "Allowed"
 RollbackChoice(f) == IF ~f.older THEN "OtherTarget" ELSE IF f.alreadyBuiltin THEN "AlreadyBuiltin" ELSE "OlderCustom"
@@ -419,7 +428,7 @@ MachineRules == [
   DesktopRecovery |-> [f \in [known:BOOLEAN,advanced:BOOLEAN] |-> IF f.known /\ ~f.advanced THEN "Manual" ELSE "Skip"],
   QueueCommit |-> [f \in [result:{"Stored","Rejected","Skipped"},rollback:BOOLEAN] |->
     IF f.result = "Skipped" THEN "Publish"
-    ELSE IF Decide(IF f.rollback THEN "Cold" ELSE "Pending",f.result)[1] = "Stopped"
+    ELSE IF Decide(IF f.rollback THEN "Cold" ELSE "Queue",f.result)[1] = "Stopped"
          THEN "Reject" ELSE "Publish"],
   Prepared |-> [f \in [result:{"Published","Rejected","Superseded"}] |->
     IF Decide("Prepare",f.result)[1] = "Ready" THEN "Publish" ELSE "Stop"],
@@ -546,7 +555,7 @@ MachineRules == [
   ReadyQueue |-> [f \in [decision:ReleaseKinds,manualDesktop:BOOLEAN,mode:WireModes] |->
     LET mode == IF f.decision = "jsBundleRollback" THEN "Rollback"
                 ELSE IF f.decision = "appShellUpdate" /\ f.manualDesktop /\ f.mode = "Manual" THEN "ManualDesktop" ELSE f.mode
-    IN f.decision \in Upgrades \cup {"jsBundleRollback"} /\ mode # "Unknown" /\ Decide("Ready",mode)[1] \in {"Pending","Cold"}],
+    IN f.decision \in Upgrades \cup {"jsBundleRollback"} /\ mode # "Unknown" /\ Decide("Ready",mode)[1] \in {"Queue","Cold"}],
   ActivationResult |-> [f \in [same:BOOLEAN,clock:{"Expired","Failed","Wait","Running","Complete","Interrupted","Mismatch","Recover","Check"}] |->
     IF ~f.same THEN "Superseded" ELSE CASE f.clock="Complete" -> "Active" [] f.clock \in {"Interrupted","Recover"} -> "GraceExpired"
       [] f.clock="Mismatch" -> "Mismatch" [] f.clock="Expired" -> "ReceiptExpired"
@@ -558,7 +567,7 @@ MachineRules == [
   Startup |-> [f \in [aligned:BOOLEAN,sameBuild:BOOLEAN,retryDue:BOOLEAN] |->
     LET event == IF f.aligned THEN "Aligned" ELSE IF ~f.sameBuild THEN "BuildChanged" ELSE IF ~f.retryDue THEN "NotDue" ELSE "PendingValid"
         next == Decide("StartupCheck",event)[1]
-    IN CASE next = "Completion" -> "complete" [] next = "Stopped" -> "discard" [] next = "Gate" -> "check" [] OTHER -> "wait"],
+    IN CASE next \in {"Completion","AwaitUnlock"} -> "complete" [] next = "Stopped" -> "discard" [] next \in {"Gate","Confirm"} -> "check" [] OTHER -> "wait"],
   MissingBundle |-> [f \in [older:BOOLEAN,alreadyBuiltin:BOOLEAN] |->
     LET next == Decide("Missing",RollbackChoice(f))[1]
     IN CASE next = "Confirm" -> "restore" [] next = "Stopped" -> "clear" [] OTHER -> "recover"],
@@ -659,6 +668,19 @@ MachineRules == [
   ManualFailure |-> [f \in [recovered:BOOLEAN,incomplete:BOOLEAN,corrupted:BOOLEAN,retry:BOOLEAN] |->
     IF f.recovered THEN IF f.incomplete THEN "Prompt" ELSE "Recovered"
     ELSE IF f.retry THEN "Recovered" ELSE IF f.corrupted THEN "Error" ELSE "Reset"],
+  CheckOffline |-> [f \in [manual:BOOLEAN,local:BOOLEAN,offered:BOOLEAN,done:BOOLEAN,details:BOOLEAN] |->
+    IF ~f.manual THEN "WaitRetry"
+    ELSE IF f.local /\ ~f.offered /\ ~f.done /\ f.details THEN "ShowDetails"
+    ELSE "PromptRetry"],
+  MenuOffer |-> [f \in [update:BOOLEAN,details:BOOLEAN,notify:BOOLEAN,shell:BOOLEAN] |->
+    IF ~f.update THEN "UpToDate"
+    ELSE IF f.details /\ ~f.notify THEN "ActiveTransfer"
+    ELSE IF f.shell THEN "ShellNewer"
+    ELSE "BundleNewer"],
+  PreferenceOutcome |-> [f \in [enabled:BOOLEAN,menuDetails:BOOLEAN] |->
+    IF ~f.enabled THEN "AutoOff"
+    ELSE IF f.menuDetails THEN "ShowDetails"
+    ELSE "Enabled"],
   MenuPreference |-> [f \in [update:BOOLEAN,shell:BOOLEAN,auto:BOOLEAN,manual:BOOLEAN,details:BOOLEAN] |->
     f.update /\ f.shell /\ (f.auto \/ (f.details /\ ~f.manual))],
   MenuDetails |-> [f \in [shell:BOOLEAN,forced:BOOLEAN,seamless:BOOLEAN,manual:BOOLEAN,store:BOOLEAN,source:BOOLEAN] |->
@@ -909,7 +931,17 @@ PolicyChecks ==
   /\ (\A f \in DOMAIN MachineRules.PostUpdateSurface : f.standalone => MachineRules.PostUpdateSurface[f] = "Defer")
   /\ (\A f \in DOMAIN MachineRules.DownloadProbe : MachineRules.DownloadProbe[f] = "Superseded" <=> ~f.same)
   /\ Decide("Gate","PackageMissing") = Wait("Recovery")
-  /\ Decide("StartupCheck","Missing") = Gate
+  /\ Decide("StartupCheck","Missing") = <<"Confirm","ApplyPending">>
+  /\ Decide("StartupCheck","InvalidTask") = <<"Stopped","Retire">>
+  /\ Decide("StartupCheck","LegacyReady") = <<"LegacyTask","MigrateLegacy">>
+  /\ Decide("CheckLater","Eligible") = <<"Recovery","ClaimReentry">>
+  /\ Decide("RetryDownload","Available") = Enqueue
+  /\ (\A f \in DOMAIN MachineRules.CheckOffline :
+        ~f.manual => MachineRules.CheckOffline[f] = "WaitRetry")
+  /\ (\A f \in DOMAIN MachineRules.MenuOffer :
+        ~f.update => MachineRules.MenuOffer[f] = "UpToDate")
+  /\ (\A f \in DOMAIN MachineRules.PreferenceOutcome :
+        ~f.enabled => MachineRules.PreferenceOutcome[f] = "AutoOff")
   /\ (\A f \in DOMAIN MachineRules.TaskGate : MachineRules.TaskGate[f] = "Allowed" <=> ~f.conflict /\ ~f.quarantined /\ ~f.expired /\ ~f.missing)
   /\ (\A f \in DOMAIN MachineRules.StoreProbe : MachineRules.StoreProbe[f] = "Active" => f.active /\ f.same)
   /\ (\A f \in DOMAIN MachineRules.DownloadProbe : MachineRules.DownloadProbe[f] = "Downloaded" => f.same /\ ~f.failed /\ f.receipt)
@@ -1027,7 +1059,7 @@ ValidDecision(s,e,r) ==
   /\ (r[2] = "RevalidateAndApply" => s \in {"Gate","ManualGate"} /\ e = "Allowed")
   /\ (r[2] = "DisableDiff" => s \in {"SignatureCheck","Package"} /\ e = "DiffMissing")
   /\ (r[2] = "PrepareTarget" => (s = "Package" /\ e = "PackageValid"))
-  /\ (r[2] = "Finalize" => (s \in {"Confirm","Store","ForcedStore"} /\ e = "Active") \/ (s = "StartupCheck" /\ e = "Aligned") \/ (s = "AwaitUnlock" /\ e \in {"Unlocked","Startup"}))
+  /\ (r[2] = "Finalize" => s = "AwaitUnlock" /\ e \in {"Unlocked","Startup"})
   /\ (r[1] = "Completed" /\ s # "Completed" => s = "Committing" /\ e = "Committed")
   /\ (r[2] = "ShowChangelog" => s = "Completion" /\ e \in {"Manual","Force"})
   /\ (r[2] = "NotifyDesktop" => s = "Completion" /\ e = "DesktopPackage")
@@ -1036,7 +1068,7 @@ ValidDecision(s,e,r) ==
   /\ (s \in {"Forced","ForcedStore"} /\ e = "Cancel" => r = Wait(s))
   /\ (s = "Cold" /\ e = "InstallNow" => r = Wait(s))
   /\ (s = "Launch" /\ e = "Startup" => r = <<"Launching","ReconcileLaunch">> /\ Resume(r[2]) = "InspectLaunch")
-  /\ (s = "Pending" /\ e = "Startup" => r = <<"Pending","ReadPending">>)
+  /\ (s = "Pending" /\ e = "Startup" => r = StartupCheck)
   /\ (s \in {"Deferred","RetryTask","Gate"} /\ e = "InstallNow" => r = Gate)
   /\ (s = "Restart" /\ e = "InstallNow" => r = <<"Confirm","RestartOnly">>)
   /\ (s = "Confirm" /\ e = "Refresh" => r = Inspect)
@@ -1070,7 +1102,7 @@ AdvanceFacts(f,s,e,a,o) ==
         /\ Assert(op \notin {"CheckPackage","CheckFullPackage"} \/ ProofOf(f) = "signed", "Unsigned package")
         /\ Assert(op # "PrepareTarget" \/ ProofOf(f) = "checked", "Unverified package")
         /\ Assert(op \notin {"QueueTarget","QueueRollback"} \/ ProofOf(f) = "ready", "Unprepared task")
-        /\ Assert(op # "ApplyPending" \/ (e = "PendingValid" /\ s = "Pending" /\ Resume(op) = "InspectActivation"), "Invalid queued handoff")
+        /\ Assert(op # "ApplyPending" \/ (((s = "StartupCheck" /\ e \in {"PendingValid","Missing"}) \/ (s = "LegacyTask" /\ e = "Migrated")) /\ Resume(op) = "InspectActivation"), "Invalid queued handoff")
         /\ Assert(op # "RevalidateAndApply" \/ ProofOf(f) = "gate", "Unsafe apply")
         /\ Assert(op \notin {"ShowChangelog","NotifyDesktop"} \/ ProofOf(f) = "active", "Unconfirmed UI success")
         /\ Assert(op # "Finalize" \/ ProofOf(f) = "active" \/ s = "AwaitUnlock", "Missing activation evidence")
@@ -1223,7 +1255,24 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @event Direct 允许直接安装
 \* @action CommitCompletion 串行提交完成回执，首次提交后才允许展示
 \* @event Unconfirmed 已请求外部打开，系统未提供结果
-\* @action ReadPending 核对当前版本、构建与重试时间
+\* @state Builtin 写入内置版本恢复任务
+\* @state Queue 写入待安装队列
+\* @state CheckOffline 判断检查失败后的离线处理方式
+\* @state LegacyTask 迁移旧版桌面待安装状态
+\* @action HandleCheckOffline 根据触发入口决定离线重试或提示
+\* @action MigrateLegacy 将旧版就绪记录补齐为持久化任务
+\* @action ClaimReentry 认领续传会话并扣减恢复配额
+\* @action ShowOptIn 提示用户确认或开启自动下载
+\* @action ShowUpdateDetails 打开更新详情与进度面板
+\* @action ShowCheckRetry 提示检查失败并允许重试
+\* @action ShowUpToDate 提示当前已是最新版本
+\* @event WaitRetry 转入后台等待下次检查
+\* @event ShowDetails 展示本地已有传输或更新详情
+\* @event PromptRetry 弹窗提示网络异常并可重试
+\* @event ActiveTransfer 当前已有进行中或已就绪的更新任务
+\* @event UpToDate 当前已是最新版本
+\* @event InvalidTask 持久化任务结构非法
+\* @event Migrated 旧版待安装记录已迁移为标准任务
 \* @action ApplyPending 复核队列并交给安装器
 \* @action Acknowledge 清理已经生效的回执
 \* @action LogBackoff 记录重试等待

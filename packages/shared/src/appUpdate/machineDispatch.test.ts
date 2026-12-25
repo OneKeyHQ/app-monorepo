@@ -185,6 +185,7 @@ test('update entry points dispatch through Machine', () => {
     ].map((name) => `kit-bg/src/services/${name}.ts`),
     ...[
       'AppUpdateForeground.tsx',
+      'releaseAssessment.ts',
       'useDownloadPackage.tsx',
       'useAppUpdate.tsx',
       'useDesktopUpdateMenu.desktop.tsx',

@@ -56,6 +56,7 @@ import {
 } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
 import { runFromSnapshot } from './commandClient';
+import { runReleaseAssessment } from './releaseAssessment';
 import { buildSoftwareUpdateParams } from './updateAnalytics';
 // OK-55397: showSilentUpdateDialogUI no longer used — silent updates are
 // applied via a pending install task on restart instead of a "ready" dialog.
@@ -464,98 +465,61 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     let awaitingUpdateCheck = false;
 
     const fetchUpdateInfo = (_trigger: string) => {
-      let release: Awaited<ReturnType<typeof checkForUpdates>> | undefined;
-      let response: IAppUpdateInfo | undefined;
-      let shell = false;
-      let strategy = EUpdateStrategy.manual;
-      const force = async () => {
-        if (!cancelled && response)
-          toUpdatePreviewPage(true, { ...response, isForceUpdate: true });
-        return null;
+      const force = (current: IAppUpdateInfo) => {
+        if (!cancelled)
+          toUpdatePreviewPage(true, { ...current, isForceUpdate: true });
       };
-      const prompt = async () => {
-        const current = response;
+      const prompt = (current: IAppUpdateInfo) => {
         Machine.flow(
           'OfferHost',
           { host: !!(platformEnv.isNative || platformEnv.isDesktop) },
           {
             true: () => {
-              if (!cancelled && current)
+              if (!cancelled)
                 scheduleUpdateUi(() => showUpdateDialog(false, current), 200);
             },
             false: () => undefined,
           },
         );
-        return null;
       };
-      void runFromSnapshot(PolicyState.Assess, PolicyEvent.Check, {
-        onReadRelease: async () => {
-          try {
-            release = await checkForUpdates();
-            response = release.response;
-            shell = release.updateFileType === EUpdateFileType.appShell;
-            strategy = response?.updateStrategy ?? EUpdateStrategy.manual;
-          } catch {
-            return PolicyEvent.Offline;
-          }
-          return PolicyEvent[
-            Machine.rules.ReleaseResult({
-              current: !cancelled,
-              available: !!response,
-            })
-          ];
+      void runReleaseAssessment({
+        readRelease: async () => {
+          const release = await checkForUpdates();
+          return {
+            current: !cancelled,
+            release: release.response
+              ? {
+                  response: release.response,
+                  isNeedUpdate: !!release.isNeedUpdate,
+                  isRollback: !!release.isRollback,
+                  shell: release.updateFileType === EUpdateFileType.appShell,
+                  strategy:
+                    release.response.updateStrategy ?? EUpdateStrategy.manual,
+                }
+              : undefined,
+          };
         },
-        onAssessTarget: async () =>
-          PolicyEvent[
-            Machine.rules.StartOffer({
-              update: !!release?.isNeedUpdate,
-              ready: response?.status === EAppUpdateStatus.ready,
-              prompted: !!isShowForceUpdatePreviewPage,
-              shell,
-              rollback: !!release?.isRollback,
-              notify: response?.status === EAppUpdateStatus.notify,
-              auto: isAutoUpdateStrategy(strategy),
-            })
-          ],
-        onReadChannel: async () =>
-          PolicyEvent[
-            Machine.rules.ChannelResult({
-              store: isStoreUpdateChannel(response),
-              force: strategy === EUpdateStrategy.force,
-            })
-          ],
-        onReadMode: async () =>
-          PolicyEvent[Machine.rules.OfferMode({ mode: wireMode(strategy) })],
-        onReadPreference: async () => {
-          try {
-            const consentEnabled = await Machine.flow(
-              'ReadPreference',
-              {
-                shell,
-                desktop: !!platformEnv.isDesktop,
-                auto: isAutoUpdateStrategy(strategy),
-              },
-              {
-                true: () =>
-                  backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate(),
-                false: () => true,
-              },
-            );
-            return PolicyEvent[
-              Machine.rules.PreferenceResult({ enabled: consentEnabled })
-            ];
-          } catch {
-            return PolicyEvent.Rejected;
-          }
-        },
+        prompted: () => !!isShowForceUpdatePreviewPage,
+        readAutoPreference: (release) =>
+          Machine.flow(
+            'ReadPreference',
+            {
+              shell: release.shell,
+              desktop: !!platformEnv.isDesktop,
+              auto: isAutoUpdateStrategy(release.strategy),
+            },
+            {
+              true: () =>
+                backgroundApiProxy.serviceSetting.getEnableAutoDownloadAppUpdate(),
+              false: async () => true,
+            },
+          ),
         onShowStore: prompt,
         onShowOffer: prompt,
         onShowForced: force,
         onShowForcedStore: force,
-        onRequestTransfer: async () => {
-          if (!cancelled && response)
-            void downloadPackage(updateIntent(response));
-          return null;
+        onRequestTransfer: (current) => {
+          if (!cancelled) void downloadPackage(updateIntent(current));
         },
       })
         .catch((error) =>
@@ -1162,81 +1126,45 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 () => disposed,
               ),
             Force: async () => {
-              let info: IAppUpdateInfo | undefined;
-              let shell = false;
-              let shouldUpdate = false;
-              let isRollback = false;
-              let strategy = EUpdateStrategy.manual;
               const capturedIntent = payload.intent;
-              const showForce = async () => {
-                if (!disposed && capturedIntent && info?.latestVersion) {
+              const showForce = (info: IAppUpdateInfo) => {
+                if (!disposed && capturedIntent && info.latestVersion) {
                   onForceUpdate(info.latestVersion, {
                     expectedIntent: capturedIntent,
                     requireNotify: true,
                   });
                 }
-                return null;
               };
-              await runFromSnapshot(PolicyState.Assess, PolicyEvent.Check, {
-                onReadRelease: async () => {
-                  try {
-                    info =
-                      await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-                    shell =
-                      getUpdateFileType(info) === EUpdateFileType.appShell;
-                    const evaluation = isNeedUpdate({
-                      latestVersion: info.latestVersion,
-                      jsBundleVersion: info.jsBundleVersion,
-                      status: info.status,
-                    });
-                    shouldUpdate = !!evaluation.shouldUpdate;
-                    isRollback =
-                      !!info.isRollbackTarget || !!evaluation.isRollback;
-                    strategy = info.updateStrategy ?? EUpdateStrategy.manual;
-                  } catch {
-                    return PolicyEvent.Offline;
-                  }
-                  return PolicyEvent[
-                    Machine.rules.ReleaseResult({
-                      current:
-                        !disposed &&
-                        !!capturedIntent &&
-                        capturedIntent === updateIntent(info) &&
-                        info.status === EAppUpdateStatus.notify &&
-                        !!(platformEnv.isNative || platformEnv.isDesktop),
-                      available: !!info,
-                    })
-                  ];
+              await runReleaseAssessment({
+                readRelease: async () => {
+                  const info =
+                    await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+                  const evaluation = isNeedUpdate({
+                    latestVersion: info.latestVersion,
+                    jsBundleVersion: info.jsBundleVersion,
+                    status: info.status,
+                  });
+                  return {
+                    current:
+                      !disposed &&
+                      !!capturedIntent &&
+                      capturedIntent === updateIntent(info) &&
+                      info.status === EAppUpdateStatus.notify &&
+                      !!(platformEnv.isNative || platformEnv.isDesktop),
+                    release: {
+                      response: info,
+                      isNeedUpdate: !!evaluation.shouldUpdate,
+                      isRollback:
+                        !!info.isRollbackTarget || !!evaluation.isRollback,
+                      shell:
+                        getUpdateFileType(info) === EUpdateFileType.appShell,
+                      strategy: info.updateStrategy ?? EUpdateStrategy.manual,
+                    },
+                  };
                 },
-                onAssessTarget: async () =>
-                  PolicyEvent[
-                    Machine.rules.StartOffer({
-                      update: shouldUpdate,
-                      ready: info?.status === EAppUpdateStatus.ready,
-                      prompted: false,
-                      shell,
-                      rollback: isRollback,
-                      notify: info?.status === EAppUpdateStatus.notify,
-                      auto: isAutoUpdateStrategy(strategy),
-                    })
-                  ],
-                onReadChannel: async () =>
-                  PolicyEvent[
-                    Machine.rules.ChannelResult({
-                      store: isStoreUpdateChannel(info),
-                      force: strategy === EUpdateStrategy.force,
-                    })
-                  ],
-                onReadMode: async () =>
-                  PolicyEvent[
-                    Machine.rules.OfferMode({ mode: wireMode(strategy) })
-                  ],
-                onReadPreference: async () => PolicyEvent.Rejected,
-                onShowStore: async () => null,
-                onShowOffer: async () => null,
+                readAutoPreference: async () => 'Rejected',
                 onShowForced: showForce,
                 onShowForcedStore: showForce,
-                onRequestTransfer: async () => null,
               }).catch((error) =>
                 defaultLogger.app.appUpdate.log(
                   getUpdateError(error, 'download').code,
