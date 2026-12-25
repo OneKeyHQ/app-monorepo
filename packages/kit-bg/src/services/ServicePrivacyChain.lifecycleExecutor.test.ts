@@ -786,6 +786,53 @@ describe('privacy chain cache write-back racing a delete', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('starts fresh balance reads for rescanned aliases and preserves unrelated coalescing', async () => {
+    const { service, capability, privacyChainState } = createRealHarness();
+    await seedRecord(privacyChainState);
+    const alias = 'hd-2--0';
+    const unrelated = 'hd-3--0';
+    const pending: (() => void)[] = [];
+    const getAccountBalance = jest.fn(
+      () =>
+        new Promise<null>((resolve) => {
+          pending.push(() => resolve(null));
+        }),
+    );
+    Object.assign(service, {
+      requireAccountCapability: async () => ({ getAccountBalance }),
+    });
+    const read = (id: string) =>
+      service.getLocalWalletAccountBalance({ networkId, accountId: id });
+    const old = [read(accountId), read(alias), read(unrelated)];
+    await Promise.resolve();
+    expect(getAccountBalance).toHaveBeenCalledTimes(3);
+
+    await service.runLocalWalletLifecycle({
+      event: 'rescan',
+      targets: [
+        {
+          scope: 'accounts',
+          networkId,
+          capability,
+          accountIds: [accountId, alias],
+          runtimeAccountIds: [accountId],
+        },
+      ],
+    });
+    const fresh = [read(accountId), read(alias), read(unrelated)];
+    await Promise.resolve();
+    expect(getAccountBalance).toHaveBeenCalledTimes(5);
+
+    pending[0]();
+    pending[1]();
+    await Promise.all(old.slice(0, 2));
+    const coalesced = [read(accountId), read(alias)];
+    await Promise.resolve();
+    expect(getAccountBalance).toHaveBeenCalledTimes(5);
+    pending.slice(2).forEach((resolve) => resolve());
+    await Promise.all([...old, ...fresh, ...coalesced]);
+  });
+
   it('a write-back racing a rescan of an alias is refused too', async () => {
     const { service, capability, backgroundApi, privacyChainState } =
       createRealHarness();

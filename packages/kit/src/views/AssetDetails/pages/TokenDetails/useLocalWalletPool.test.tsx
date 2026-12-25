@@ -1206,6 +1206,30 @@ describe('useLocalWalletPool retained-page lifecycle', () => {
     expect(mockDisplay?.action?.fromAddress).toBe('t-account-b');
   });
 
+  it('ignores a balance from before the selected account was rescanned', async () => {
+    let finishOldRead!: (balance: ILocalWalletAccountBalance) => void;
+    mockGetBalance.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOldRead = resolve;
+        }),
+    );
+    const { result } = renderHook(useLocalWalletPool, { initialProps: props });
+    await flushMicrotasks();
+    expect(mockGetBalance).toHaveBeenCalledTimes(1);
+
+    emitPrivacyChange({
+      networkId: props.networkId,
+      accountIds: ['another-alias', props.accountId],
+    });
+    await flushMicrotasks();
+    expect(mockGetBalance).toHaveBeenCalledTimes(2);
+    expect(result.current.balance?.pools[0]?.totalParsed).toBe('1');
+
+    await act(async () => finishOldRead({ pools: [] }));
+    expect(result.current.balance?.pools[0]?.totalParsed).toBe('1');
+  });
+
   it('does not let a late balance read settle the next account', async () => {
     const resolveBalance: Record<
       string,

@@ -51,6 +51,13 @@ export async function getLocalWalletViewingKey({
   const record = await backgroundApi.simpleDb.privacyChainKeys.getKey({
     accountId,
   });
+  return validatePlainViewingKey(record, networkId);
+}
+
+function validatePlainViewingKey(
+  record: IPrivacyChainKeyRecord | undefined,
+  networkId: string,
+): ILocalWalletViewingKey | undefined {
   if (record?.networkId !== networkId || record.sealed.format !== 'plain') {
     return undefined;
   }
@@ -62,6 +69,25 @@ export async function getLocalWalletViewingKey({
     return undefined;
   }
   return { value, vkFp: record.vkFp };
+}
+
+export async function getLocalWalletViewingKeyFingerprints({
+  backgroundApi,
+  networkId,
+  accountIds,
+}: {
+  backgroundApi: IBackgroundApi;
+  networkId: string;
+  accountIds: string[];
+}): Promise<Map<string, string>> {
+  const records =
+    await backgroundApi.simpleDb.privacyChainKeys.getUnscopedKeys(accountIds);
+  const fingerprints = new Map<string, string>();
+  for (const [accountId, record] of records) {
+    const key = validatePlainViewingKey(record, networkId);
+    if (key) fingerprints.set(accountId, key.vkFp);
+  }
+  return fingerprints;
 }
 
 function createViewingKeyMismatchError(): OneKeyLocalError {

@@ -494,6 +494,7 @@ it.each([true, false])(
           mockResolveVault = resolve;
         }),
     );
+    mockGetVaultSettings.mockClear();
     const props = {
       ...baseProps,
       // A network not read by an earlier test: what was read is kept for the life of the app.
@@ -516,6 +517,7 @@ it.each([true, false])(
     expect(mockBuildHistoryActivityRow.mock.lastCall?.[0].tableLayout).toBe(
       true,
     );
+    expect(mockGetVaultSettings).toHaveBeenCalledTimes(1);
     const fee = () =>
       (mockSnapshot.rows.find((row) => row.type === 'activity') as ActivityRow)
         .fee;
@@ -524,6 +526,7 @@ it.each([true, false])(
       mockResolveVault({ hideFeeInfoInHistoryList: hidden });
     });
     expect(fee()?.hidden).toBe(hidden);
+    expect(mockGetVaultSettings).toHaveBeenCalledTimes(1);
   },
 );
 
