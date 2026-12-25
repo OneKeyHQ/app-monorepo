@@ -21,9 +21,11 @@ import {
   isStockSimpleChartSessionSeriesCurrent,
   mergeStockSimpleChartLivePrice,
   resolveStockSimpleChartBucketSeconds,
+  resolveStockSimpleChartCloseReference,
   resolveStockSimpleChartDisplayPoints,
   resolveStockSimpleChartHeadlinePreviousClose,
   resolveStockSimpleChartLivePrice,
+  resolveStockSimpleChartMarketSession,
   resolveStockSimpleChartMinRefreshMs,
   resolveStockSimpleChartPreviousClose,
   resolveStockSimpleChartPulseLastPoint,
@@ -32,6 +34,7 @@ import {
   resolveStockSimpleChartRequestScope,
   resolveStockSimpleChartSessionEnd,
   resolveStockSimpleChartTrend,
+  shouldEndStockSimpleChartOnLatestTrade,
   shouldMergeStockSimpleChartLivePrice,
   shouldStoreStockSimpleChartSeries,
 } from './stockSimpleChartData';
@@ -1011,6 +1014,46 @@ describe('stock simple chart request identity', () => {
     });
 
     expect(secondVariant).not.toEqual(firstVariant);
+  });
+});
+
+describe('resolveStockSimpleChartMarketSession', () => {
+  it.each([
+    [
+      'the title session',
+      { currentSession: 'overnight' as const },
+      'OVERNIGHT',
+    ],
+    ['a closed title', {}, 'CLOSED'],
+    ['the quote without a title', undefined, 'REGULAR'],
+  ])('follows %s', (_name, titleQuote, expected) => {
+    expect(
+      resolveStockSimpleChartMarketSession({
+        quoteSession: 'REGULAR',
+        titleQuote,
+      }),
+    ).toBe(expected);
+  });
+});
+
+describe('resolveStockSimpleChartCloseReference', () => {
+  const stockDetail = { previousClose: '141.22' };
+  it.each([
+    ['a confirmed close', 'OVERNIGHT', true, '141.44'],
+    ['no unconfirmed close overnight', 'OVERNIGHT', false, undefined],
+    ['the title’s close in pre-market', 'PRE_MARKET', true, '141.44'],
+    // A quote left from the day before still reports the close before that,
+    // whether or not a newer trade is shown beside it.
+    ['no unconfirmed close in pre-market', 'PRE_MARKET', false, undefined],
+    ['the quote’s close in regular trading', 'REGULAR', true, '141.22'],
+  ])('uses %s', (_name, marketSession, isCloseConfirmed, previousClose) => {
+    expect(
+      resolveStockSimpleChartCloseReference({
+        marketSession,
+        stockDetail,
+        titleQuote: { main: { price: '141.44' }, isCloseConfirmed },
+      })?.previousClose,
+    ).toBe(previousClose);
   });
 });
 
@@ -2236,5 +2279,154 @@ describe('buildStockSimpleChartScopeKey', () => {
     expect(
       buildStockSimpleChartScopeKey({ ...baseScope, coinGeckoId: 'bitcoin' }),
     ).not.toBe(key);
+  });
+});
+
+describe('shouldEndStockSimpleChartOnLatestTrade', () => {
+  const points: [number, number][] = [
+    [1000, 141],
+    [2000, 141.44],
+  ];
+
+  it('carries a range on to a newer overnight trade', () => {
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        marketSession: 'OVERNIGHT',
+        nowSeconds: 30_000,
+        points,
+        range: '1W',
+        tradedAt: 30_000,
+      }),
+    ).toBe(true);
+    expect(
+      resolveStockSimpleChartDisplayPoints({
+        livePrice: '136.64',
+        nowSeconds: 30_000,
+        points,
+      }).at(-1),
+    ).toEqual([30_000, 136.64]);
+  });
+
+  it('keeps a session that is over on its own last bucket', () => {
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        marketSession: 'OVERNIGHT',
+        nowSeconds: 30_000,
+        points,
+        range: '1D',
+        session: 'postMarket',
+        tradedAt: 30_000,
+      }),
+    ).toBe(false);
+  });
+
+  it('takes only its own trades into a single session', () => {
+    const args = {
+      marketSession: 'PRE_MARKET',
+      nowSeconds: 30_000,
+      points,
+      range: '1D' as const,
+      session: 'preMarket' as const,
+      tradedAt: 30_000,
+    };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        tradeSession: 'overnight',
+      }),
+    ).toBe(false);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        tradeSession: 'preMarket',
+      }),
+    ).toBe(true);
+  });
+
+  it('keeps a new day off full hours still showing the day before', () => {
+    const args = {
+      isSessionSeriesCurrent: false,
+      marketSession: 'OVERNIGHT',
+      nowSeconds: 30_000,
+      points,
+      range: '1D' as const,
+      tradedAt: 30_000,
+      tradeSession: 'overnight',
+    };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, session: 'fullHours' }),
+    ).toBe(false);
+    // The rolling day runs across both, and a closed market has no new day.
+    expect(shouldEndStockSimpleChartOnLatestTrade(args)).toBe(true);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        marketSession: 'CLOSED',
+        session: 'fullHours',
+      }),
+    ).toBe(true);
+  });
+
+  it('keeps a bucket newer than the trade', () => {
+    const args = {
+      marketSession: 'OVERNIGHT',
+      nowSeconds: 30_000,
+      points,
+      range: '1D' as const,
+    };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, tradedAt: 1940 }),
+    ).toBe(false);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, tradedAt: 2060 }),
+    ).toBe(true);
+  });
+
+  it('drops a trade the line has clearly outrun, but not for a daily bucket stamped ahead', () => {
+    // The last bucket is today's, stamped with a close that is still ahead.
+    const args = {
+      marketSession: 'PRE_MARKET',
+      nowSeconds: 1700,
+      points,
+      tradedAt: 1600,
+    };
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, range: '1D' }),
+    ).toBe(false);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({ ...args, range: '1Y' }),
+    ).toBe(true);
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        range: '1Y',
+        tradedAt: undefined,
+      }),
+    ).toBe(false);
+  });
+
+  it('keeps a closed daily bucket newer than a trade the title still holds', () => {
+    // The title's feeds lag: its newest trade is Friday's post-market, while
+    // the daily series already holds Monday's close.
+    const friday = 1_000_000;
+    const monday = friday + 3 * 86_400;
+    const args = {
+      marketSession: 'OVERNIGHT',
+      nowSeconds: monday + 3600,
+      points: [
+        [friday, 100],
+        [monday, 110],
+      ] as [number, number][],
+      range: '1Y' as const,
+      tradedAt: friday + 1800,
+    };
+    expect(shouldEndStockSimpleChartOnLatestTrade(args)).toBe(false);
+    // A trade made since that close still ends the line.
+    expect(
+      shouldEndStockSimpleChartOnLatestTrade({
+        ...args,
+        tradedAt: monday + 1800,
+      }),
+    ).toBe(true);
   });
 });

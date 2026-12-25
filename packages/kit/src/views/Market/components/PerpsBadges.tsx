@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { ReactElement } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -35,6 +36,7 @@ import {
   resolveStockTokenStatusVariant,
   resolveUSMarketStatusVariant,
 } from '@onekeyhq/shared/src/utils/tradingHoursUtils';
+import type { EUSMarketSessionKey } from '@onekeyhq/shared/src/utils/tradingHoursUtils';
 import type {
   IMarketStockInfo,
   IMarketStockTokenVariant,
@@ -382,14 +384,6 @@ function getStockTokenTradableDescriptionId(
     : ETranslations.market_token_trading_24_5__desc;
 }
 
-/**
- * Market status chip for tokenized stocks of every issuer (see OK-58043).
- * The chip describes the underlying market only; it does not determine
- * whether the token can trade (OK-58986).
- * Pass `disableTooltip` when the chip is used as a popover trigger (e.g. the
- * trading-hours panel) — the wrapping trigger owns the press, so the hover
- * tooltip must not compete with it.
- */
 // Matches the inline row's `gap="$1"`.
 const INLINE_STATUS_ROW_GAP = 4;
 
@@ -399,6 +393,14 @@ const STOCK_FROZEN_QUOTE_VARIANTS = new Set([
   EUSMarketStatusVariant.Halted,
 ]);
 
+/**
+ * Market status chip for tokenized stocks of every issuer (see OK-58043).
+ * The chip describes the underlying market only; it does not determine
+ * whether the token can trade (OK-58986).
+ * Pass `disableTooltip` when the chip is used as a popover trigger (e.g. the
+ * trading-hours panel) — the wrapping trigger owns the press, so the hover
+ * tooltip must not compete with it.
+ */
 const StockIsOpenBadge = memo(
   ({
     stock,
@@ -406,10 +408,14 @@ const StockIsOpenBadge = memo(
     variant: displayVariant = 'badge',
     inlineSize = 'md',
     showLastUpdate = true,
+    timeText,
     availableWidth: containerWidth,
     tokenStatus,
+    marketSession,
   }: {
     stock: IMarketStockInfo;
+    /** The session of the price beside the chip, when the caller knows it. */
+    marketSession?: `${EUSMarketSessionKey}`;
     /** Replaces the underlying market's status with the token's own. */
     tokenStatus?: IResolvedStockTokenStatus;
     disableTooltip?: boolean;
@@ -419,6 +425,7 @@ const StockIsOpenBadge = memo(
     /** Off for the token price: that quote trades around the clock, so its
      *  own timestamp is always now. */
     showLastUpdate?: boolean;
+    timeText?: string;
     availableWidth?: number;
   }) => {
     const intl = useIntl();
@@ -442,6 +449,7 @@ const StockIsOpenBadge = memo(
               isPaused,
               status: marketStatus,
               marketTradingHours,
+              session: marketSession,
             }),
       [
         isUSListing,
@@ -450,6 +458,7 @@ const StockIsOpenBadge = memo(
         marketStatus,
         tokenStatus,
         marketTradingHours,
+        marketSession,
       ],
     );
     const variant = tokenStatus ? tokenStatus.variant : marketVariant;
@@ -547,13 +556,24 @@ const StockIsOpenBadge = memo(
         : stock.nextOpenMinutes,
     });
 
-    // A countdown that ticks down to a shorter string can fit again, so every
-    // wording change starts a fresh measurement instead of reusing the width
-    // of the row that did not fit.
-    const measurementKey = `${lastUpdateText ?? ''}|${nextOpenText ?? ''}`;
+    // The icon box plus the row's own `$1` gap before the text stack.
+    const reservedWidth = iconWidth ? iconWidth + INLINE_STATUS_ROW_GAP : 0;
+    // A countdown that ticks down to a shorter string can fit again, so a row
+    // that did not fit starts a fresh measurement on every wording change. One
+    // that did fit keeps its width: "30 minutes" and "29 minutes" can be equally
+    // wide, and an unchanged layout reports nothing to measure again.
+    const measurementKey = `${timeText ?? ''}|${lastUpdateText ?? ''}|${nextOpenText ?? ''}`;
     measurementKeyRef.current = measurementKey;
     if (measurement.key !== measurementKey && measurement.width !== 0) {
-      setMeasurement({ key: measurementKey, width: 0 });
+      const wasShown = shouldShowOptionalSegment({
+        availableWidth: containerWidth ?? availableWidth,
+        contentWidth: measurement.width,
+        reservedWidth,
+      });
+      setMeasurement({
+        key: measurementKey,
+        width: wasShown ? measurement.width : 0,
+      });
     }
     const contentWidth =
       measurement.key === measurementKey ? measurement.width : 0;
@@ -571,8 +591,7 @@ const StockIsOpenBadge = memo(
       shouldShowOptionalSegment({
         availableWidth: containerWidth ?? availableWidth,
         contentWidth,
-        // The icon box plus the row's own `$1` gap before the text stack.
-        reservedWidth: iconWidth ? iconWidth + INLINE_STATUS_ROW_GAP : 0,
+        reservedWidth,
       });
     // Keep the optional segment in the layout while measuring, but hide it
     // until its width has been confirmed. Rendering it visible on the first
@@ -604,11 +623,18 @@ const StockIsOpenBadge = memo(
             <Icon name={chip.icon} size="$4" color={chip.color} />
           </Stack>
           <XStack alignItems="center" gap="$2" onLayout={handleContentLayout}>
-            <SizableText size={inlineTextSize} color={chip.color}>
-              {chip.titleId !== undefined
-                ? intl.formatMessage({ id: chip.titleId })
-                : chip.title}
-            </SizableText>
+            <XStack alignItems="center" gap="$1.5">
+              <SizableText size={inlineTextSize} color={chip.color}>
+                {chip.titleId !== undefined
+                  ? intl.formatMessage({ id: chip.titleId })
+                  : chip.title}
+              </SizableText>
+              {timeText ? (
+                <SizableText size={inlineMetaTextSize} color="$textSubdued">
+                  {timeText}
+                </SizableText>
+              ) : null}
+            </XStack>
             {lastUpdateText ? (
               <>
                 {/* Figma 26560:25110 */}
@@ -686,12 +712,21 @@ const StockMarketStatusBadge = memo(
     variant,
     inlineSize,
     showLastUpdate,
+    timeText,
+    label,
     tokenTrading,
+    marketSession,
   }: {
     stock?: IMarketStockInfo;
+    /** Keeps the chip on the session of the price it sits beside. */
+    marketSession?: `${EUSMarketSessionKey}`;
     variant?: 'badge' | 'inline';
     inlineSize?: 'md' | 'sm';
     showLastUpdate?: boolean;
+    /** The price's own time, part of the same trigger as the status. */
+    timeText?: string;
+    /** Shown in place of the live status, opening the same trading hours. */
+    label?: ReactElement;
     /** Pass while the token price is shown: the chip follows that token. */
     tokenTrading?: IStockTokenTradingStatus;
   }) => {
@@ -722,7 +757,7 @@ const StockMarketStatusBadge = memo(
     const isTokenTradable =
       tokenStatus?.variant === EUSMarketStatusVariant.TokenTradable;
     const useSheetDialog = platformEnv.isNative || media.md;
-    const trigger = (
+    const trigger = label ?? (
       <StockIsOpenBadge
         stock={stock}
         tokenStatus={tokenStatus}
@@ -731,6 +766,8 @@ const StockMarketStatusBadge = memo(
         variant={variant}
         inlineSize={inlineSize}
         showLastUpdate={showLastUpdate}
+        timeText={timeText}
+        marketSession={marketSession}
         availableWidth={variant === 'inline' ? availableWidth : undefined}
       />
     );
@@ -813,6 +850,42 @@ const StockMarketStatusBadge = memo(
   },
 );
 StockMarketStatusBadge.displayName = 'StockMarketStatusBadge';
+
+const STOCK_SESSION_VARIANTS = {
+  preMarket: EUSMarketStatusVariant.PreMarket,
+  regular: EUSMarketStatusVariant.Open,
+  postMarket: EUSMarketStatusVariant.PostMarket,
+  overnight: EUSMarketStatusVariant.Overnight,
+} as const;
+
+/**
+ * Names a session that is over, for a price that last moved in it. Laid out
+ * like the inline status chip, without its session color.
+ */
+export function StockSessionLabel({
+  session,
+  inlineSize = 'md',
+}: {
+  session: keyof typeof STOCK_SESSION_VARIANTS;
+  inlineSize?: 'md' | 'sm';
+}) {
+  const intl = useIntl();
+  const chip = STOCK_MARKET_STATUS_CHIPS[STOCK_SESSION_VARIANTS[session]];
+  const isCompact = inlineSize === 'sm';
+  return (
+    <XStack testID="stock-session-label" alignItems="center" gap="$1">
+      <Stack px={isCompact ? '$0' : '$0.5'}>
+        <Icon name={chip.icon} size="$4" color="$iconSubdued" />
+      </Stack>
+      <SizableText
+        size={isCompact ? '$bodySmMedium' : '$bodyMd'}
+        color="$textSubdued"
+      >
+        {chip.titleId ? intl.formatMessage({ id: chip.titleId }) : chip.title}
+      </SizableText>
+    </XStack>
+  );
+}
 
 const StockSourceLogo = memo(
   ({ stock }: { stock: IMarketStockInfo | undefined }) => {
