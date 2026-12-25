@@ -1,44 +1,40 @@
 /** @jest-environment jsdom */
 
-import { createElement } from 'react';
-
-import { NavigationRouteContext } from '@react-navigation/core';
 import { renderHook } from '@testing-library/react';
 
 import { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
 
+import { SUPPORT_PANEL_ID } from '../views/Intercom/client/supportPanel';
+
 import { useShortcutsOnRouteFocused } from './useShortcutsOnRouteFocused.desktop';
 
-type IUseShortcutsArgs = [
-  eventName: EShortcutEvents,
-  callback: (event: EShortcutEvents) => void,
-  routeKey?: string,
-];
-const mockUseShortcuts = jest.fn<void, IUseShortcutsArgs>();
+let mockFocused = true;
+let mockPress: () => void;
+
 jest.mock('@onekeyhq/components', () => ({
-  useShortcuts: (...args: IUseShortcutsArgs) => mockUseShortcuts(...args),
+  useShortcuts: (_: EShortcutEvents, callback: () => void) => {
+    mockPress = callback;
+  },
+}));
+jest.mock('./useRouteIsFocused', () => ({
+  useRouteIsFocused: () => mockFocused,
 }));
 
-it('answers for the page it is on, without the event', () => {
+it('serves the page in front, unless the user is in the support panel beside it', () => {
+  document.body.innerHTML = `<input /><div id="${SUPPORT_PANEL_ID}"><textarea></textarea></div>`;
   const onShortcuts = jest.fn();
-  renderHook(
-    () =>
-      useShortcutsOnRouteFocused(EShortcutEvents.AccountSelector, onShortcuts),
-    {
-      wrapper: ({ children }) =>
-        createElement(
-          NavigationRouteContext.Provider,
-          { value: { key: 'home-1', name: 'Home' } },
-          children,
-        ),
-    },
+  const { rerender } = renderHook(() =>
+    useShortcutsOnRouteFocused(EShortcutEvents.CopyAddressOrUrl, onShortcuts),
   );
-  expect(mockUseShortcuts).toHaveBeenCalledWith(
-    EShortcutEvents.AccountSelector,
-    expect.any(Function),
-    'home-1',
-  );
-  // Some of the functions passed in take options of their own.
-  mockUseShortcuts.mock.calls[0][1](EShortcutEvents.AccountSelector);
-  expect(onShortcuts).toHaveBeenCalledWith();
+  document.querySelector('textarea')?.focus();
+  mockPress();
+  expect(onShortcuts).not.toHaveBeenCalled();
+  document.querySelector('input')?.focus();
+  mockPress();
+  expect(onShortcuts).toHaveBeenCalledTimes(1);
+
+  mockFocused = false;
+  rerender();
+  mockPress();
+  expect(onShortcuts).toHaveBeenCalledTimes(1);
 });

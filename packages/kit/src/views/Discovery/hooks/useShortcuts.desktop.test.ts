@@ -8,6 +8,8 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
 
+import { SUPPORT_PANEL_ID } from '../../Intercom/client/supportPanel';
+
 import { useDiscoveryShortcuts } from './useShortcuts.desktop';
 
 const mockWebview = {
@@ -19,7 +21,6 @@ const mockWebview = {
 const mockCloseWebTab = jest.fn();
 const mockCopyText = jest.fn();
 const mockPushModal = jest.fn();
-const mockIsAtBrowserTab = { current: false };
 let mockPress: (event: EShortcutEvents) => void;
 
 jest.mock('@onekeyhq/components', () => ({
@@ -35,8 +36,11 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
   useBrowserTabActions: () => ({ current: { closeWebTab: mockCloseWebTab } }),
 }));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
+  useAppIsLockedAtom: () => [false],
+}));
 jest.mock('../../../hooks/useListenTabFocusState', () => ({
-  useShortcutsRouteStatus: () => ({ isAtBrowserTab: mockIsAtBrowserTab }),
+  useShortcutsRouteStatus: () => ({ isAtBrowserTab: { current: true } }),
 }));
 jest.mock('../utils/explorerUtils', () => ({
   webviewRefs: {
@@ -65,8 +69,10 @@ const effects = [
   mockCloseWebTab,
 ];
 
-it('leaves the browser tab alone on every other tab', () => {
+it('leaves the browser tab alone while the user is in the support panel beside it', () => {
+  document.body.innerHTML = `<input /><div id="${SUPPORT_PANEL_ID}"><textarea></textarea></div>`;
   renderHook(() => useDiscoveryShortcuts());
+  document.querySelector('textarea')?.focus();
   onTheTab.forEach((event) => mockPress(event));
   effects.forEach((effect) => expect(effect).not.toHaveBeenCalled());
   // Those of the app work from everywhere.
@@ -75,7 +81,7 @@ it('leaves the browser tab alone on every other tab', () => {
     screen: EDiscoveryModalRoutes.HistoryListModal,
   });
 
-  mockIsAtBrowserTab.current = true;
+  document.querySelector('input')?.focus();
   onTheTab.forEach((event) => mockPress(event));
   effects.forEach((effect) => expect(effect).toHaveBeenCalledTimes(1));
 });

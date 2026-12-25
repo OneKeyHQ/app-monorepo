@@ -53,7 +53,6 @@ const unrelatedModules = [
   '../hooks/useRunAfterTokensDone',
   '../hooks/useTrayDataProvider',
   './preloadComponents',
-  './runShortcut',
   './showAboutDialog',
   './useIPadMainMenu',
 ];

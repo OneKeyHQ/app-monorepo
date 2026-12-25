@@ -58,15 +58,21 @@ export function useShortcutsRouteStatus() {
       !isAtBrowserTab.current && !isAtPerpTab.current;
   }, []);
 
-  useListenTabFocusState(ETabRoutes.MultiTabBrowser, (isFocus) => {
-    isAtBrowserTab.current = isFocus;
-    updateShouldReloadAppByCmdR();
-  });
+  useListenTabFocusState(
+    ETabRoutes.MultiTabBrowser,
+    (isFocus, isHideByModal) => {
+      isAtBrowserTab.current = !isHideByModal && isFocus;
+      updateShouldReloadAppByCmdR();
+    },
+  );
 
-  useListenTabFocusState(ETabRoutes.WebviewPerpTrade, (isFocus) => {
-    isAtPerpTab.current = isFocus;
-    updateShouldReloadAppByCmdR();
-  });
+  useListenTabFocusState(
+    ETabRoutes.WebviewPerpTrade,
+    (isFocus, isHideByModal) => {
+      isAtPerpTab.current = !isHideByModal && isFocus;
+      updateShouldReloadAppByCmdR();
+    },
+  );
 
   useListenTabFocusState(ETabRoutes.Discovery, (isFocus) => {
     isAtDiscoveryTab.current = isFocus;

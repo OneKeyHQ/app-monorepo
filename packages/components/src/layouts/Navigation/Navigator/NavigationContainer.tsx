@@ -135,7 +135,7 @@ export function NavigationContainer(props: IBasicNavigationContainerProps) {
   );
 }
 
-export const getActiveTab = (): string | undefined => {
+const getActiveTab = (): string | undefined => {
   const s = rootNavigationRef.current?.getRootState();
   if (!s) return undefined;
   const main = s.routes?.find((r) => r.name === ERootRoutes.Main);
@@ -143,7 +143,7 @@ export const getActiveTab = (): string | undefined => {
   return main?.state?.routes?.[idx]?.name;
 };
 
-export const hasOverlayAboveMain = (): boolean => {
+const hasOverlayAboveMain = (): boolean => {
   const s = rootNavigationRef.current?.getRootState();
   if (!s) return false;
   const topRoute = s.routes?.[s.index ?? 0];
@@ -214,24 +214,6 @@ export function resetAboveMainRoute() {
       index: mainRoutes.length - 1,
     }),
   );
-}
-
-/**
- * Close everything above Main in one step, and say whether it is closed. The
- * pages are asked first, as by their close button: one may refuse, or ask.
- * Some end their flow only on a POP, so this is not resetAboveMainRoute().
- */
-export function closeRoutesAboveMain(): boolean {
-  const state = rootNavigationRef.current?.getRootState();
-  if (state?.index) {
-    rootNavigationRef.current?.dispatch({
-      ...StackActions.pop(state.index),
-      // A page that lets go later sends this again, from further down.
-      source: state.routes[state.index].key,
-      target: state.key,
-    });
-  }
-  return !hasOverlayAboveMain();
 }
 
 /**

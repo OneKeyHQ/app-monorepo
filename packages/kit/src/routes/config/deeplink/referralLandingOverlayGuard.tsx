@@ -149,7 +149,7 @@ function resetReferralBlockingRootOverlays(
   );
 }
 
-export function confirmCloseDirtyFormIfNeeded() {
+function confirmCloseDirtyFormIfNeeded() {
   if (!hasDirtyFormInstance()) {
     return Promise.resolve(true);
   }

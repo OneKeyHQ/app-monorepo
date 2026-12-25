@@ -54,7 +54,6 @@ import { publishToastTopObstruction } from '../../actions/Toast/topObstruction';
 import { easeInFn, easeOutFn } from '../../content/deviceScene';
 import { useReanimatedKeyboardAnimation } from '../../hooks/useKeyboardController';
 import { useSafeAreaInsets } from '../../hooks/useLayout';
-import { shortcutBlocker } from '../../hooks/useShortcuts';
 import { useMedia } from '../../hooks/useStyle';
 import { Stack } from '../../primitives';
 import { ImperativeOverlayMountBody } from '../../shared/imperativeOverlayMount';
@@ -1076,14 +1075,6 @@ export function MorphOverlay<T>({
   }, [dragAllowed, dragEnabled]);
   const blocking = modal || scrim;
   const ownsFocus = !platformEnv.isNative && blocking && pose !== 'hidden';
-  // The wall below is not in the overlay store, where shortcuts look for one.
-  useLayoutEffect(
-    () =>
-      platformEnv.isDesktop && ownsFocus
-        ? shortcutBlocker.acquire()
-        : undefined,
-    [ownsFocus],
-  );
   // The capsule's close button rides outside the measured row, so the
   // box simply widens by the button when the grant arrives — no
   // re-measure, and the row's words never rebuild for it.

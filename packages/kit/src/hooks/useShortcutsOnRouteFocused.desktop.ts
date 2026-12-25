@@ -1,15 +1,21 @@
-import { useCallback, useContext } from 'react';
-
-import { NavigationRouteContext } from '@react-navigation/core';
+import { useCallback } from 'react';
 
 import { useShortcuts } from '@onekeyhq/components';
 import type { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
+
+import { isSupportPanelFocused } from '../views/Intercom/client/supportPanel';
+
+import { useRouteIsFocused } from './useRouteIsFocused';
 
 export const useShortcutsOnRouteFocused = (
   shortcutKey: EShortcutEvents,
   onShortcuts: () => void,
 ) => {
-  const routeKey = useContext(NavigationRouteContext)?.key;
-  const handleShortcuts = useCallback(() => onShortcuts(), [onShortcuts]);
-  useShortcuts(shortcutKey, handleShortcuts, routeKey);
+  const isFocus = useRouteIsFocused();
+  const handleShortcuts = useCallback(() => {
+    if (isFocus && !isSupportPanelFocused()) {
+      onShortcuts();
+    }
+  }, [isFocus, onShortcuts]);
+  useShortcuts(shortcutKey, handleShortcuts);
 };
