@@ -84,6 +84,7 @@ export type ITradingViewNativeDataStatus =
   | 'live'
   | 'stale'
   | 'reconnecting'
+  | 'empty'
   | 'error';
 
 export interface ITradingViewNativeDataState {

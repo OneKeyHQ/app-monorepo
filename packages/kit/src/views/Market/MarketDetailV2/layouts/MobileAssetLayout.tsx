@@ -132,6 +132,7 @@ import {
 import type { IMarketDetailResponsiveLayoutProps } from './MarketDetailResponsiveLayout.types';
 import type { SwapPanel } from '../components/SwapPanel/SwapPanel';
 import type { SwapPanelWrap } from '../components/SwapPanel/SwapPanelWrap';
+import type { IStockChartSelectionRef } from '../hooks/StockDetailContext';
 import type { IMarketDetailShownChart } from '../utils/marketDetailChartOpenTiming';
 
 type ISwapPanelProps = ComponentProps<typeof SwapPanel>;
@@ -510,6 +511,8 @@ export function MobileLayout({
     mode: chartDisplayMode,
     isChartFullscreen,
   });
+  const tokenChartSelectionRef =
+    useRef<IStockChartSelectionRef['current']>(undefined);
   const networkId = pendingMarketAsset
     ? ''
     : selectedTokenVariant?.networkId || storeNetworkId || routeNetworkId;
@@ -1157,8 +1160,10 @@ export function MobileLayout({
           ) : null}
           {isPriceSourceReady && isSimpleChart ? (
             <MobileSimpleChart
+              chartSelectionRef={tokenChartSelectionRef}
               marketAssetId={marketTokenId}
               onChartShown={handleChartShown}
+              tokenScopeKey={`${networkId}|${tokenAddress}|${String(isNative)}`}
             />
           ) : null}
           {!isPriceSourceReady || isSimpleChart ? null : (
@@ -1341,6 +1346,7 @@ export function MobileLayout({
     handleNativeSubIndicatorCountChange,
     intl,
     isChartFullscreen,
+    isNative,
     handleChartShown,
     isPriceSourceReady,
     isSimpleChart,
@@ -1362,6 +1368,7 @@ export function MobileLayout({
     stockPreviousClose,
     stableChartHeaderLogoUrls,
     priceMode,
+    tokenAddress,
     tradingViewNativeSource,
     tradingViewChartHeight,
     tradingViewHeight,
