@@ -34,6 +34,9 @@ import type {
 const CHART_HEIGHT = 320;
 // What the line spans in a chart of `CHART_HEIGHT`; a taller one keeps its slope.
 const MAX_LINE_HEIGHT = 250;
+// The widest phone. A wider chart, as on a tablet, scales the line's height with
+// its width, or the same moves would look flat.
+const MAX_PHONE_CHART_WIDTH = 440;
 // Same pills as the range row of Market detail's mobile simple chart.
 const RANGE_BUTTON_HEIGHT = 30;
 /** Lets the chart grow to the bottom of the page's ScrollView. */
@@ -89,6 +92,7 @@ export function AssetMarketSimpleChart({
   const intl = useIntl();
   const [range, setRange] = useState<IStockSimpleChartRange>('1D');
   const [isRangePicked, setIsRangePicked] = useState(false);
+  const [chartWidth, setChartWidth] = useState(0);
   const tokenDetail = useMemo(
     () =>
       livePrice === undefined || livePrice === null
@@ -139,6 +143,8 @@ export function AssetMarketSimpleChart({
       </XStack>
       <Stack
         width="100%"
+        testID="asset-market-chart-area"
+        onLayout={(event) => setChartWidth(event.nativeEvent.layout.width)}
         {...(platformEnv.isNative
           ? { flexGrow: 1, minHeight: CHART_HEIGHT }
           : { height: CHART_HEIGHT })}
@@ -155,7 +161,9 @@ export function AssetMarketSimpleChart({
             range={range}
             priceMode="token"
             priceScaleFormat="full"
-            maxLineHeight={MAX_LINE_HEIGHT}
+            maxLineHeight={
+              MAX_LINE_HEIGHT * Math.max(1, chartWidth / MAX_PHONE_CHART_WIDTH)
+            }
             retainPreviousRange
             // A quiet token has no trades in the first range, so open on one that
             // has them. A range the user picked stays, even when empty.
