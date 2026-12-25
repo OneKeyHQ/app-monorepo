@@ -510,14 +510,25 @@ const useDownloadPackageImpl = () => {
         try {
           const data =
             await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-          const fileType = await getFileTypeFromUpdateInfo();
+          if (data.status !== EAppUpdateStatus.ready) {
+            defaultLogger.app.appUpdate.log(
+              `installPackage: skipping because status=${String(data.status)}`,
+            );
+            return { lockUntilRestart: false };
+          }
+          const fileType = getUpdateFileType(data);
           const showToastError = isShowToastError(data.updateStrategy);
+          let didAsyncPrecheck = false;
           if (
             platformEnv.isDesktop &&
-            data.updateStrategy !== EUpdateStrategy.force &&
-            !(await backgroundApiProxy.serviceAppUpdate.canRestartForUpdate())
+            data.updateStrategy !== EUpdateStrategy.force
           ) {
-            return { lockUntilRestart: false };
+            didAsyncPrecheck = true;
+            if (
+              !(await backgroundApiProxy.serviceAppUpdate.canRestartForUpdate())
+            ) {
+              return { lockUntilRestart: false };
+            }
           }
           ensureUpdateAttemptId();
           try {
@@ -528,6 +539,7 @@ const useDownloadPackageImpl = () => {
               data.latestVersion &&
               data.downloadUrl
             ) {
+              didAsyncPrecheck = true;
               installSourceSnapshot = data;
               await backgroundApiProxy.serviceAppUpdate.recordInstallSource(
                 options.installSource,
@@ -535,6 +547,35 @@ const useDownloadPackageImpl = () => {
                 data.downloadUrl,
               );
               recordedInstallSource = true;
+            }
+            if (didAsyncPrecheck) {
+              const currentData =
+                await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+              const isSameTarget =
+                currentData.status === EAppUpdateStatus.ready &&
+                currentData.latestVersion === data.latestVersion &&
+                currentData.jsBundleVersion === data.jsBundleVersion &&
+                currentData.downloadUrl === data.downloadUrl &&
+                currentData.jsBundle?.sha256 === data.jsBundle?.sha256 &&
+                currentData.jsBundle?.signature === data.jsBundle?.signature &&
+                currentData.downloadedEvent?.latestVersion ===
+                  data.downloadedEvent?.latestVersion &&
+                currentData.downloadedEvent?.bundleVersion ===
+                  data.downloadedEvent?.bundleVersion &&
+                currentData.downloadedEvent?.downloadUrl ===
+                  data.downloadedEvent?.downloadUrl &&
+                currentData.downloadedEvent?.sha256 ===
+                  data.downloadedEvent?.sha256 &&
+                currentData.downloadedEvent?.signature ===
+                  data.downloadedEvent?.signature;
+              if (!isSameTarget) {
+                defaultLogger.app.appUpdate.log(
+                  `installPackage: aborting because target or status changed during precheck (status=${String(
+                    currentData.status,
+                  )})`,
+                );
+                return { lockUntilRestart: false };
+              }
             }
             defaultLogger.app.appUpdate.startInstallPackage({
               fileType,
@@ -649,12 +690,7 @@ const useDownloadPackageImpl = () => {
         }
       });
     },
-    [
-      getFileTypeFromUpdateInfo,
-      intl,
-      recoverAppShellPackage,
-      recoverCorruptedReadyPackage,
-    ],
+    [intl, recoverAppShellPackage, recoverCorruptedReadyPackage],
   );
 
   const verifyPackageInternal = useCallback(async () => {
@@ -876,16 +912,92 @@ const useDownloadPackageImpl = () => {
                     const refreshed =
                       await requestRefreshedDownloadUrl('verifyASC');
                     if (!refreshed.ok) return refreshed.outcome;
-                    const nextUrl = refreshed.data.jsBundleDownloadUrl;
-                    if (
-                      !nextUrl ||
-                      nextUrl === activeVerifyParams.downloadUrl
+                    const refreshedData = refreshed.data;
+                    const nextUrl = refreshedData.jsBundleDownloadUrl;
+                    if (!nextUrl) {
+                      return false;
+                    }
+                    const nextFileSize =
+                      refreshedData.jsBundleFileSize ??
+                      refreshedData.fileSize ??
+                      activeVerifyParams.fileSize;
+                    let refreshedDiffFields: Partial<
+                      typeof activeVerifyParams
+                    > = {};
+                    let diffChanged = false;
+                    const hasCompleteRefreshedDiff = Boolean(
+                      refreshedData.jsBundleDiffDownloadUrl &&
+                      refreshedData.jsBundleDiffSha256 &&
+                      refreshedData.jsBundleDiffSignature,
+                    );
+                    if (hasCompleteRefreshedDiff) {
+                      const nextDiffUrl = refreshedData.jsBundleDiffDownloadUrl;
+                      const nextDiffSha256 = refreshedData.jsBundleDiffSha256;
+                      const nextDiffSignature =
+                        refreshedData.jsBundleDiffSignature;
+                      const nextDiffFileSize =
+                        refreshedData.jsBundleDiffFileSize;
+                      const diffIdentityChanged =
+                        nextDiffSha256 !== activeVerifyParams.diffSha256 ||
+                        nextDiffSignature !== activeVerifyParams.diffSignature;
+                      if (diffIdentityChanged) {
+                        defaultLogger.app.appUpdate.log(
+                          'verifyASC refreshUrl: replacement diff identity detected, clearing stale diff download artifacts',
+                        );
+                        await BundleUpdate.clearDownload?.().catch(
+                          (clearError: unknown) => {
+                            defaultLogger.app.appUpdate.log(
+                              `verifyASC refreshUrl: clearDownload failed: ${
+                                clearError instanceof Error
+                                  ? clearError.message
+                                  : String(clearError)
+                              }`,
+                            );
+                          },
+                        );
+                      }
+                      diffChanged =
+                        diffIdentityChanged ||
+                        nextDiffUrl !== activeVerifyParams.diffDownloadUrl ||
+                        nextDiffFileSize !== activeVerifyParams.diffFileSize;
+                      refreshedDiffFields = {
+                        diffDownloadUrl: nextDiffUrl,
+                        diffFileSize: nextDiffFileSize,
+                        diffSha256: nextDiffSha256,
+                        diffSignature: nextDiffSignature,
+                      };
+                    } else if (
+                      activeVerifyParams.diffDownloadUrl ||
+                      activeVerifyParams.diffSha256 ||
+                      activeVerifyParams.diffSignature ||
+                      activeVerifyParams.diffFileSize !== undefined
                     ) {
+                      defaultLogger.app.appUpdate.log(
+                        'verifyASC refreshUrl: server removed or returned incomplete diff metadata, clearing stale diff fields',
+                      );
+                      await BundleUpdate.clearDownload?.().catch(
+                        () => undefined,
+                      );
+                      diffChanged = true;
+                      refreshedDiffFields = {
+                        diffDownloadUrl: undefined,
+                        diffFileSize: undefined,
+                        diffSha256: undefined,
+                        diffSignature: undefined,
+                      };
+                    }
+                    const urlChanged =
+                      nextUrl !== activeVerifyParams.downloadUrl;
+                    const fileSizeChanged =
+                      nextFileSize !== activeVerifyParams.fileSize;
+                    if (!urlChanged && !diffChanged && !fileSizeChanged) {
                       return false;
                     }
                     activeVerifyParams = {
                       ...activeVerifyParams,
                       downloadUrl: nextUrl,
+                      fileSize: nextFileSize,
+                      ...refreshedDiffFields,
                     };
                     return true;
                   },
@@ -1358,17 +1470,25 @@ const useDownloadPackageImpl = () => {
                       };
                     }
                   }
+                  let refreshedMetaFields: Partial<
+                    typeof activeDownloadParams
+                  > = {};
+                  if (!isJsBundle) {
+                    refreshedMetaFields = {
+                      sha256: refreshed.sha256,
+                      sha512: refreshed.sha512,
+                      fileSize: refreshed.fileSize ?? 0,
+                    };
+                  } else if (refreshed.jsBundleFileSize !== undefined) {
+                    refreshedMetaFields = {
+                      fileSize: refreshed.jsBundleFileSize,
+                    };
+                  }
                   activeDownloadParams = {
                     ...activeDownloadParams,
                     downloadUrl: freshUrl,
                     ...refreshedDiffFields,
-                    ...(!isJsBundle
-                      ? {
-                          sha256: refreshed.sha256,
-                          sha512: refreshed.sha512,
-                          fileSize: refreshed.fileSize ?? 0,
-                        }
-                      : {}),
+                    ...refreshedMetaFields,
                   };
                   return true;
                 },

@@ -36,7 +36,7 @@ const SENSITIVE_URL_KEYS = new Set([
 ]);
 const NESTED_PAYLOAD_KEYS = new Set(['data', 'jsBundle', 'downloadedEvent']);
 
-function redactUrlForLog(url: string | undefined): string | undefined {
+export function redactUrlForLog(url: string | undefined): string | undefined {
   if (!url) {
     return url;
   }
@@ -61,6 +61,24 @@ function redactUrlForLog(url: string | undefined): string | undefined {
     }
     return withoutCredentials;
   }
+}
+
+export function redactUrlsInTextForLog(text: string): string {
+  if (!text) {
+    return text;
+  }
+  return text
+    .replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+      const trailingPunctuationMatch = /[),.;:]+$/.exec(match);
+      const trailing = trailingPunctuationMatch?.[0] ?? '';
+      const rawUrl = trailing ? match.slice(0, -trailing.length) : match;
+      return `${redactUrlForLog(rawUrl) ?? rawUrl}${trailing}`;
+    })
+    .replace(/\bBearer\s+[\w.~+/-]+=*/gi, `Bearer ${REDACTED_PLACEHOLDER}`)
+    .replace(
+      /\b((?:access[_-]?token|refresh[_-]?token|token|sig|signature|authorization|api[_-]?key|secret|password)\s*[:=]\s*)[^\s&,"'<>}]+/gi,
+      `$1${REDACTED_PLACEHOLDER}`,
+    );
 }
 
 function redactHeadersForLog(

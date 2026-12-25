@@ -1563,16 +1563,17 @@ describe('ServiceAppUpdate state transitions', () => {
             step: 'verifyPackage',
           });
           await clearing;
-          await service.fetchAppUpdateInfo(true);
+          const concurrentFetch = service.fetchAppUpdateInfo(true);
+          await Promise.resolve();
+          await Promise.resolve();
           expect(atomValue.latestVersion).toBe('2.0.0');
           expect(atomValue.status).toBe(status);
           expect(atomValue.blockedDownloadUrl).toBe(
             'https://cdn.onekey.so/A.exe',
           );
           finish();
-          await failure;
+          await Promise.all([failure, concurrentFetch]);
           expect(atomValue.downloadedEvent).toBeUndefined();
-          await service.fetchAppUpdateInfo(true);
           expect(atomValue.latestVersion).toBe('3.0.0');
           expect(atomValue.blockedDownloadUrl).toBeUndefined();
           expect(await service.canDownloadCurrentTarget()).toBe(true);
@@ -2343,6 +2344,7 @@ describe('ServiceAppUpdate state transitions', () => {
           downloadUrl: 'https://cdn.onekey.so/bundle.zip',
           sha256: 'a'.repeat(64),
           fileSize: 1024,
+          signature: 'valid-gpg-signature',
         },
       });
 
@@ -8060,5 +8062,263 @@ describe('update self-healing and startup self-check', () => {
       (platformEnv as { bundleVersion: string | undefined }).bundleVersion =
         prevBundleVersion;
     }
+  });
+
+  test('fetchConfig rejects jsBundle with missing, empty, or non-string signature', async () => {
+    const validSha = 'a'.repeat(64);
+    for (const badSignature of [undefined, '', '   ', 123, null]) {
+      const mockClient = {
+        get: jest.fn(async () => ({
+          data: {
+            code: 0,
+            data: {
+              version: '2.0.0',
+              updateStrategy: EUpdateStrategy.manual,
+              jsBundle: {
+                downloadUrl: 'https://cdn.onekey.so/bundle.zip',
+                sha256: validSha,
+                fileSize: 1024,
+                signature: badSignature,
+              },
+            },
+          },
+        })),
+      };
+      jest.spyOn(service, 'getClient').mockResolvedValueOnce(mockClient as any);
+      // eslint-disable-next-line no-await-in-loop
+      const result = await service.fetchConfig();
+      expect(result).toBeUndefined();
+    }
+  });
+
+  test('readyToInstall rejects downloadedEvent when jsBundle.signature mismatches downloadedEvent.signature', async () => {
+    const validSha = 'a'.repeat(64);
+    resetAtom({
+      status: EAppUpdateStatus.verifyPackage,
+      latestVersion: '1.0.0',
+      jsBundleVersion: '10',
+      updateStrategy: EUpdateStrategy.manual,
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/bundle.zip',
+        sha256: validSha,
+        signature: 'expected-gpg-signature',
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '10',
+        downloadUrl: 'https://cdn.onekey.so/bundle.zip',
+        sha256: validSha,
+        signature: 'stale-gpg-signature',
+      },
+    });
+
+    await service.readyToInstall();
+
+    expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+    expect(atomValue.downloadedEvent).toBeUndefined();
+  });
+
+  test('verifyPackageFailed quarantines desktop appShell when step=install fails with integrityFailed', async () => {
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const platform = require('@onekeyhq/shared/src/platformEnv').default;
+    platform.isDesktop = true;
+    AppUpdate.clearPackage.mockClear();
+    resetAtom({
+      status: EAppUpdateStatus.verifyPackage,
+      latestVersion: '2.0.0',
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/corrupt-installer.zip',
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/corrupt-installer.zip',
+      },
+    });
+    try {
+      await service.verifyPackageFailed({
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'install',
+      });
+      expect(atomValue.status).toBe(EAppUpdateStatus.verifyPackageFailed);
+      expect(atomValue.blockedDownloadUrl).toBe(
+        'https://cdn.onekey.so/corrupt-installer.zip',
+      );
+      expect(atomValue.downloadedEvent).toBeUndefined();
+      expect(AppUpdate.clearPackage).toHaveBeenCalledTimes(1);
+    } finally {
+      platform.isDesktop = false;
+    }
+  });
+
+  test('reconcileAppShellPackage does not clobber repaired diff metadata when diff identity changes during availability check', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const fullSha = 'a'.repeat(64);
+    const oldDiffSha = 'b'.repeat(64);
+    const repairedDiffSha = 'c'.repeat(64);
+    resetAtom({
+      status: EAppUpdateStatus.ready,
+      latestVersion: '1.0.0',
+      jsBundleVersion: '20',
+      updateStrategy: EUpdateStrategy.manual,
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/full-20.zip',
+        sha256: fullSha,
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff-20-old.zip',
+        diffSha256: oldDiffSha,
+        diffSignature: 'diff-sig-old',
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '20',
+        downloadUrl: 'https://cdn.onekey.so/full-20.zip',
+        sha256: fullSha,
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff-20-old.zip',
+        diffSha256: oldDiffSha,
+        diffSignature: 'diff-sig-old',
+      },
+    });
+    BundleUpdate.isBundleExists.mockImplementationOnce(async () => {
+      // Simulate server repairing diff metadata while availability check is in-flight
+      atomValue = {
+        ...atomValue,
+        jsBundle: {
+          ...atomValue.jsBundle,
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-20-repaired.zip',
+          diffSha256: repairedDiffSha,
+          diffSignature: 'diff-sig-repaired',
+        },
+      };
+      return false;
+    });
+
+    await service.reconcileAppShellPackage({ allowJsBundle: true });
+
+    expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+    expect(atomValue.jsBundle?.diffSha256).toBe(repairedDiffSha);
+  });
+
+  test('devFetchBundlesForVersion filters invalid bundles, strips invalid diff fields, and redacts query tokens in logs', async () => {
+    const validSha = 'a'.repeat(64);
+    const validDiffSha = 'b'.repeat(64);
+    const {
+      devSettingsPersistAtom,
+    } = require('../states/jotai/atoms/devSettings');
+    devSettingsPersistAtom.get.mockResolvedValue({
+      enabled: true,
+      settings: {},
+    });
+    const {
+      appApiClient,
+    } = require('@onekeyhq/shared/src/appApiClient/appApiClient');
+    const { defaultLogger } = require('@onekeyhq/shared/src/logger/logger');
+    defaultLogger.app.jsBundleDev.fetchBundles.mockClear();
+    const mockDevClient = {
+      get: jest.fn().mockResolvedValue({
+        data: {
+          code: 0,
+          data: [
+            {
+              ciBundleVersion: '1',
+              downloadUrl: 'http://evil.example/insecure.zip',
+              sha256: validSha,
+              fileSize: 1024,
+            },
+            {
+              ciBundleVersion: '2',
+              downloadUrl: 'https://cdn.onekey.so/bad-sha.zip',
+              sha256: 'short',
+              fileSize: 1024,
+            },
+            {
+              ciBundleVersion: '3',
+              downloadUrl: 'https://cdn.onekey.so/oversized.zip',
+              sha256: validSha,
+              fileSize: 513 * 1024 * 1024,
+            },
+            {
+              ciBundleVersion: '4',
+              downloadUrl:
+                'https://cdn.onekey.so/good-bundle.zip?sig=secret-query-token&expires=999',
+              sha256: validSha,
+              fileSize: 4096,
+              diffDownloadUrl: 'http://insecure.onekey.so/bad-diff.zip',
+              diffSha256: validDiffSha,
+              diffFileSize: 512,
+            },
+          ],
+        },
+      }),
+      interceptors: { request: { use: jest.fn() } },
+    };
+    appApiClient.getBasicClient.mockResolvedValueOnce(mockDevClient);
+
+    const bundles = await service.devFetchBundlesForVersion('6.9.0');
+
+    expect(bundles).toHaveLength(1);
+    expect(bundles[0]).toMatchObject({
+      ciBundleVersion: '4',
+      downloadUrl:
+        'https://cdn.onekey.so/good-bundle.zip?sig=secret-query-token&expires=999',
+      sha256: validSha,
+      fileSize: 4096,
+    });
+    expect(bundles[0].diffDownloadUrl).toBeUndefined();
+    expect(bundles[0].diffSha256).toBeUndefined();
+    expect(defaultLogger.app.jsBundleDev.fetchBundles).toHaveBeenCalledWith({
+      version: '6.9.0',
+      resultCount: 1,
+      bundles: [
+        {
+          bundleVersion: '4',
+          downloadUrl: 'https://cdn.onekey.so/good-bundle.zip?[REDACTED]',
+          sha256: validSha,
+          fileSize: 4096,
+        },
+      ],
+    });
+    expect(
+      JSON.stringify(defaultLogger.app.jsBundleDev.fetchBundles.mock.calls),
+    ).not.toContain('secret-query-token');
+  });
+
+  test('redacts URL query tokens in refreshDownloadUrlForRetry and clearCache error logs', async () => {
+    const {
+      AppUpdate,
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const { defaultLogger } = require('@onekeyhq/shared/src/logger/logger');
+    defaultLogger.app.appUpdate.log.mockClear();
+
+    jest
+      .spyOn(service, 'fetchAppUpdateInfo')
+      .mockRejectedValueOnce(
+        new Error(
+          '403 for https://cdn.onekey.so/app.zip?X-Amz-Signature=super-secret-sig',
+        ),
+      );
+    await service.refreshDownloadUrlForRetry();
+
+    AppUpdate.clearPackage.mockRejectedValueOnce(
+      new Error('unlink failed for https://cdn.onekey.so/a.zip?token=tok1'),
+    );
+    BundleUpdate.clearDownload.mockRejectedValueOnce(
+      new Error('clear failed for https://cdn.onekey.so/b.zip?sig=tok2'),
+    );
+    await service.clearCache();
+
+    const allLogs = defaultLogger.app.appUpdate.log.mock.calls
+      .map((args: unknown[]) => args.join(' '))
+      .join('\n');
+    expect(allLogs).not.toContain('super-secret-sig');
+    expect(allLogs).not.toContain('tok1');
+    expect(allLogs).not.toContain('tok2');
+    expect(allLogs).toContain('https://cdn.onekey.so/app.zip?[REDACTED]');
+    expect(allLogs).toContain('https://cdn.onekey.so/a.zip?[REDACTED]');
+    expect(allLogs).toContain('https://cdn.onekey.so/b.zip?[REDACTED]');
   });
 });

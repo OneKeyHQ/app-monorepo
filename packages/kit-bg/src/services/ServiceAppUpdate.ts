@@ -43,6 +43,10 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import {
+  redactUrlForLog,
+  redactUrlsInTextForLog,
+} from '@onekeyhq/shared/src/logger/scopes/app/scenes/appUpdate';
 import loggerUtils from '@onekeyhq/shared/src/logger/utils';
 import type { IUpdateDownloadedEvent } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
 import {
@@ -108,7 +112,12 @@ function matchesFailedPackageSnapshot(
     current.downloadUrl === snapshot.downloadUrl &&
     current.sha256 === snapshot.sha256 &&
     current.sha512 === snapshot.sha512 &&
+    current.jsBundle?.downloadUrl === snapshot.jsBundle?.downloadUrl &&
     current.jsBundle?.sha256 === snapshot.jsBundle?.sha256 &&
+    current.jsBundle?.signature === snapshot.jsBundle?.signature &&
+    current.jsBundle?.diffDownloadUrl === snapshot.jsBundle?.diffDownloadUrl &&
+    current.jsBundle?.diffSha256 === snapshot.jsBundle?.diffSha256 &&
+    current.jsBundle?.diffSignature === snapshot.jsBundle?.diffSignature &&
     current.downloadedEvent?.latestVersion ===
       snapshot.downloadedEvent?.latestVersion &&
     current.downloadedEvent?.bundleVersion ===
@@ -116,7 +125,15 @@ function matchesFailedPackageSnapshot(
     current.downloadedEvent?.downloadUrl ===
       snapshot.downloadedEvent?.downloadUrl &&
     current.downloadedEvent?.sha256 === snapshot.downloadedEvent?.sha256 &&
-    current.downloadedEvent?.sha512 === snapshot.downloadedEvent?.sha512
+    current.downloadedEvent?.sha512 === snapshot.downloadedEvent?.sha512 &&
+    current.downloadedEvent?.signature ===
+      snapshot.downloadedEvent?.signature &&
+    current.downloadedEvent?.diffDownloadUrl ===
+      snapshot.downloadedEvent?.diffDownloadUrl &&
+    current.downloadedEvent?.diffSha256 ===
+      snapshot.downloadedEvent?.diffSha256 &&
+    current.downloadedEvent?.diffSignature ===
+      snapshot.downloadedEvent?.diffSignature
   );
 }
 
@@ -1048,13 +1065,31 @@ class ServiceAppUpdate extends ServiceBase {
           current.jsBundleVersion === snapshot.jsBundleVersion &&
           current.updateStrategy === snapshot.updateStrategy &&
           current.storeUrl === snapshot.storeUrl &&
+          current.downloadUrl === snapshot.downloadUrl &&
+          current.jsBundle?.downloadUrl === snapshot.jsBundle?.downloadUrl &&
+          current.jsBundle?.sha256 === snapshot.jsBundle?.sha256 &&
+          current.jsBundle?.signature === snapshot.jsBundle?.signature &&
+          current.jsBundle?.diffDownloadUrl ===
+            snapshot.jsBundle?.diffDownloadUrl &&
+          current.jsBundle?.diffSha256 === snapshot.jsBundle?.diffSha256 &&
+          current.jsBundle?.diffSignature ===
+            snapshot.jsBundle?.diffSignature &&
           current.downloadedEvent?.latestVersion ===
             snapshot.downloadedEvent?.latestVersion &&
           current.downloadedEvent?.bundleVersion ===
             snapshot.downloadedEvent?.bundleVersion &&
           current.downloadedEvent?.downloadUrl ===
             snapshot.downloadedEvent?.downloadUrl &&
-          current.downloadedEvent?.sha256 === snapshot.downloadedEvent?.sha256;
+          current.downloadedEvent?.sha256 ===
+            snapshot.downloadedEvent?.sha256 &&
+          current.downloadedEvent?.signature ===
+            snapshot.downloadedEvent?.signature &&
+          current.downloadedEvent?.diffDownloadUrl ===
+            snapshot.downloadedEvent?.diffDownloadUrl &&
+          current.downloadedEvent?.diffSha256 ===
+            snapshot.downloadedEvent?.diffSha256 &&
+          current.downloadedEvent?.diffSignature ===
+            snapshot.downloadedEvent?.diffSignature;
         if (!isSamePackageState) {
           return current;
         }
@@ -1609,6 +1644,17 @@ class ServiceAppUpdate extends ServiceBase {
           defaultLogger.app.appUpdate.endInstallPackage(
             false,
             new Error('jsBundle fileSize is invalid'),
+          );
+          return this.cachedUpdateInfo;
+        }
+        if (
+          typeof data.jsBundle?.signature !== 'string' ||
+          typeof normalizedData.jsBundle.signature !== 'string' ||
+          normalizedData.jsBundle.signature.trim().length === 0
+        ) {
+          defaultLogger.app.appUpdate.endInstallPackage(
+            false,
+            new Error('jsBundle signature is invalid'),
           );
           return this.cachedUpdateInfo;
         }
@@ -2259,35 +2305,39 @@ class ServiceAppUpdate extends ServiceBase {
   ) {
     const safeError = normalizeUpdateErrorDTO(error, 'download');
     if (safeError.code === EUpdateErrorCode.cancelled) return;
-    const snapshot = await appUpdatePersistAtom.get();
-    const { status } = snapshot;
-    if (status !== EAppUpdateStatus.downloadPackage) {
-      defaultLogger.app.appUpdate.log(
-        `downloadPackageFailed: rejected, current status=${status}`,
-      );
-      return;
-    }
-    clearTimeout(downloadTimeoutId);
-    clearTimeout(failedRecoveryTimerId);
-    const failedSnapshot = await this.quarantineInvalidAppShell(
-      safeError,
-      snapshot,
-    );
+    let updated = false;
     await this.appShellTargetMutex.runExclusive(async () => {
-      await appUpdatePersistAtom.set((prev) =>
-        matchesFailedPackageSnapshot(prev, failedSnapshot)
-          ? {
-              ...prev,
-              errorText:
-                getUpdateErrorI18nKey(safeError) ??
-                ETranslations.global_update_failed,
-              updateError: safeError,
-              downloadRetryExhausted: options?.terminal === true,
-              status: EAppUpdateStatus.downloadPackageFailed,
-            }
-          : prev,
+      const snapshot = await appUpdatePersistAtom.get();
+      const { status } = snapshot;
+      if (status !== EAppUpdateStatus.downloadPackage) {
+        defaultLogger.app.appUpdate.log(
+          `downloadPackageFailed: rejected, current status=${status}`,
+        );
+        return;
+      }
+      clearTimeout(downloadTimeoutId);
+      clearTimeout(failedRecoveryTimerId);
+      const failedSnapshot = await this.quarantineInvalidAppShell(
+        safeError,
+        snapshot,
       );
+      await appUpdatePersistAtom.set((prev) => {
+        if (!matchesFailedPackageSnapshot(prev, failedSnapshot)) {
+          return prev;
+        }
+        updated = true;
+        return {
+          ...prev,
+          errorText:
+            getUpdateErrorI18nKey(safeError) ??
+            ETranslations.global_update_failed,
+          updateError: safeError,
+          downloadRetryExhausted: options?.terminal === true,
+          status: EAppUpdateStatus.downloadPackageFailed,
+        };
+      });
     });
+    if (!updated) return;
     this.reportOtaTelemetry({
       event: 'DOWNLOAD_FAILED',
       errorCode: mapDownloadErrorToOtaCode(safeError),
@@ -2598,6 +2648,7 @@ class ServiceAppUpdate extends ServiceBase {
     sha512?: string;
     fileSize?: number;
     jsBundleDownloadUrl?: string;
+    jsBundleFileSize?: number;
     jsBundleDiffDownloadUrl?: string;
     jsBundleDiffFileSize?: number;
     jsBundleDiffSha256?: string;
@@ -2634,7 +2685,9 @@ class ServiceAppUpdate extends ServiceBase {
       defaultLogger.app.appUpdate.log(
         `refreshDownloadUrlForRetry: fetchAppUpdateInfo failed (transient=${String(
           transientError,
-        )}, code=${refreshError.code}): ${(e as Error)?.message ?? ''}`,
+        )}, code=${refreshError.code}): ${redactUrlsInTextForLog(
+          (e as Error)?.message ?? '',
+        )}`,
       );
       return {
         refreshed: false,
@@ -2663,6 +2716,7 @@ class ServiceAppUpdate extends ServiceBase {
     }
     const downloadUrl = after.downloadUrl;
     const jsBundleDownloadUrl = after.jsBundle?.downloadUrl;
+    const jsBundleFileSize = after.jsBundle?.fileSize;
     const jsBundleDiffDownloadUrl = after.jsBundle?.diffDownloadUrl;
     const jsBundleDiffFileSize = after.jsBundle?.diffFileSize;
     const jsBundleDiffSha256 = after.jsBundle?.diffSha256;
@@ -2702,6 +2756,7 @@ class ServiceAppUpdate extends ServiceBase {
       sha512: appUrlRefreshed ? after.sha512 : undefined,
       fileSize: appUrlRefreshed ? after.fileSize : undefined,
       jsBundleDownloadUrl,
+      jsBundleFileSize,
       jsBundleDiffDownloadUrl,
       jsBundleDiffFileSize,
       jsBundleDiffSha256,
@@ -2865,33 +2920,37 @@ class ServiceAppUpdate extends ServiceBase {
   public async verifyASCFailed(error?: IUpdateErrorDTO) {
     const safeError = normalizeUpdateErrorDTO(error, 'verifyASC');
     if (safeError.code === EUpdateErrorCode.cancelled) return;
-    const snapshot = await appUpdatePersistAtom.get();
-    const { status } = snapshot;
-    if (status !== EAppUpdateStatus.verifyASC) {
-      defaultLogger.app.appUpdate.log(
-        `verifyASCFailed: rejected, current status=${status}`,
-      );
-      return;
-    }
-    clearTimeout(downloadTimeoutId);
-    clearTimeout(failedRecoveryTimerId);
-    const errorText = getUpdateErrorI18nKey(safeError);
-    const failedSnapshot = await this.quarantineInvalidAppShell(
-      safeError,
-      snapshot,
-    );
+    let updated = false;
     await this.appShellTargetMutex.runExclusive(async () => {
-      await appUpdatePersistAtom.set((prev) =>
-        matchesFailedPackageSnapshot(prev, failedSnapshot)
-          ? {
-              ...prev,
-              errorText: errorText ?? ETranslations.global_update_failed,
-              updateError: safeError,
-              status: EAppUpdateStatus.verifyASCFailed,
-            }
-          : prev,
+      const snapshot = await appUpdatePersistAtom.get();
+      const { status } = snapshot;
+      if (status !== EAppUpdateStatus.verifyASC) {
+        defaultLogger.app.appUpdate.log(
+          `verifyASCFailed: rejected, current status=${status}`,
+        );
+        return;
+      }
+      clearTimeout(downloadTimeoutId);
+      clearTimeout(failedRecoveryTimerId);
+      const errorText = getUpdateErrorI18nKey(safeError);
+      const failedSnapshot = await this.quarantineInvalidAppShell(
+        safeError,
+        snapshot,
       );
+      await appUpdatePersistAtom.set((prev) => {
+        if (!matchesFailedPackageSnapshot(prev, failedSnapshot)) {
+          return prev;
+        }
+        updated = true;
+        return {
+          ...prev,
+          errorText: errorText ?? ETranslations.global_update_failed,
+          updateError: safeError,
+          status: EAppUpdateStatus.verifyASCFailed,
+        };
+      });
     });
+    if (!updated) return;
     this.reportOtaTelemetry({
       event: 'VERIFY_FAILED',
       errorCode: resolveVerifyErrorCode(
@@ -2907,54 +2966,64 @@ class ServiceAppUpdate extends ServiceBase {
   public async verifyPackageFailed(error?: IUpdateErrorDTO) {
     if (error?.step === 'install') {
       const installError = normalizeUpdateErrorDTO(error, 'install');
-      await this.appShellTargetMutex.runExclusive(async () => {
-        clearTimeout(downloadTimeoutId);
-        await appUpdatePersistAtom.set((prev) =>
-          prev.status === EAppUpdateStatus.verifyPackage
-            ? {
-                ...prev,
-                status: EAppUpdateStatus.failed,
-                updateError: installError,
-              }
-            : prev,
-        );
-      });
-      return;
+      if (installError.code === EUpdateErrorCode.cancelled) return;
+      if (installError.code !== EUpdateErrorCode.integrityFailed) {
+        await this.appShellTargetMutex.runExclusive(async () => {
+          clearTimeout(downloadTimeoutId);
+          await appUpdatePersistAtom.set((prev) =>
+            prev.status === EAppUpdateStatus.verifyPackage
+              ? {
+                  ...prev,
+                  status: EAppUpdateStatus.failed,
+                  updateError: installError,
+                }
+              : prev,
+          );
+        });
+        return;
+      }
     }
-    const safeError = normalizeUpdateErrorDTO(error, 'verifyPackage');
+    const safeError = normalizeUpdateErrorDTO(
+      error,
+      error?.step === 'install' ? 'install' : 'verifyPackage',
+    );
     if (safeError.code === EUpdateErrorCode.cancelled) return;
     if (safeError.code === EUpdateErrorCode.installLocation) {
       clearTimeout(downloadTimeoutId);
       await this.installLocationFailed(safeError);
       return;
     }
-    const snapshot = await appUpdatePersistAtom.get();
-    const { status } = snapshot;
-    if (status !== EAppUpdateStatus.verifyPackage) {
-      defaultLogger.app.appUpdate.log(
-        `verifyPackageFailed: rejected, current status=${status}`,
-      );
-      return;
-    }
-    clearTimeout(downloadTimeoutId);
-    clearTimeout(failedRecoveryTimerId);
-    const errorText = getUpdateErrorI18nKey(safeError);
-    const failedSnapshot = await this.quarantineInvalidAppShell(
-      safeError,
-      snapshot,
-    );
+    let updated = false;
     await this.appShellTargetMutex.runExclusive(async () => {
-      await appUpdatePersistAtom.set((prev) =>
-        matchesFailedPackageSnapshot(prev, failedSnapshot)
-          ? {
-              ...prev,
-              errorText: errorText ?? ETranslations.global_update_failed,
-              updateError: safeError,
-              status: EAppUpdateStatus.verifyPackageFailed,
-            }
-          : prev,
+      const snapshot = await appUpdatePersistAtom.get();
+      const { status } = snapshot;
+      if (status !== EAppUpdateStatus.verifyPackage) {
+        defaultLogger.app.appUpdate.log(
+          `verifyPackageFailed: rejected, current status=${status}`,
+        );
+        return;
+      }
+      clearTimeout(downloadTimeoutId);
+      clearTimeout(failedRecoveryTimerId);
+      const errorText = getUpdateErrorI18nKey(safeError);
+      const failedSnapshot = await this.quarantineInvalidAppShell(
+        safeError,
+        snapshot,
       );
+      await appUpdatePersistAtom.set((prev) => {
+        if (!matchesFailedPackageSnapshot(prev, failedSnapshot)) {
+          return prev;
+        }
+        updated = true;
+        return {
+          ...prev,
+          errorText: errorText ?? ETranslations.global_update_failed,
+          updateError: safeError,
+          status: EAppUpdateStatus.verifyPackageFailed,
+        };
+      });
     });
+    if (!updated) return;
     this.reportOtaTelemetry({
       event: 'VERIFY_FAILED',
       errorCode: resolveVerifyErrorCode(error ?? safeError, 'SHA256_MISMATCH'),
@@ -3010,7 +3079,11 @@ class ServiceAppUpdate extends ServiceBase {
       return { ...snapshot, downloadedEvent: undefined };
     } catch (cleanupError) {
       defaultLogger.app.appUpdate.log(
-        `Failed to clear invalid app package: ${String(cleanupError)}`,
+        `Failed to clear invalid app package: ${redactUrlsInTextForLog(
+          cleanupError instanceof Error
+            ? cleanupError.message
+            : String(cleanupError),
+        )}`,
       );
     }
     return snapshot;
@@ -3061,6 +3134,7 @@ class ServiceAppUpdate extends ServiceBase {
         appVersion: latest.latestVersion,
         bundleVersion: latest.jsBundleVersion,
         sha256: latest.jsBundle?.sha256,
+        signature: latest.jsBundle?.signature,
         isJsBundle: getUpdateFileType(latest) === EUpdateFileType.jsBundle,
       });
       if (!isMatchingDownload) {
@@ -3074,13 +3148,15 @@ class ServiceAppUpdate extends ServiceBase {
             prev.latestVersion !== latest.latestVersion ||
             prev.jsBundleVersion !== latest.jsBundleVersion ||
             prev.jsBundle?.sha256 !== latest.jsBundle?.sha256 ||
+            prev.jsBundle?.signature !== latest.jsBundle?.signature ||
             prev.downloadedEvent?.latestVersion !==
               downloadedEvent?.latestVersion ||
             prev.downloadedEvent?.bundleVersion !==
               downloadedEvent?.bundleVersion ||
             prev.downloadedEvent?.downloadUrl !==
               downloadedEvent?.downloadUrl ||
-            prev.downloadedEvent?.sha256 !== downloadedEvent?.sha256
+            prev.downloadedEvent?.sha256 !== downloadedEvent?.sha256 ||
+            prev.downloadedEvent?.signature !== downloadedEvent?.signature
           ) {
             return prev;
           }
@@ -3184,17 +3260,21 @@ class ServiceAppUpdate extends ServiceBase {
           prev.latestVersion === latest.latestVersion &&
           prev.jsBundleVersion === latest.jsBundleVersion &&
           prev.jsBundle?.sha256 === latest.jsBundle?.sha256 &&
+          prev.jsBundle?.signature === latest.jsBundle?.signature &&
           prev.downloadedEvent?.latestVersion === latest.latestVersion &&
           prev.downloadedEvent?.bundleVersion ===
             latest.downloadedEvent?.bundleVersion &&
           prev.downloadedEvent?.downloadUrl ===
             latest.downloadedEvent?.downloadUrl &&
           prev.downloadedEvent?.sha256 === latest.downloadedEvent?.sha256 &&
+          prev.downloadedEvent?.signature ===
+            latest.downloadedEvent?.signature &&
           isMatchingDownloadedRelease({
             event: prev.downloadedEvent,
             appVersion: prev.latestVersion,
             bundleVersion: prev.jsBundleVersion,
             sha256: prev.jsBundle?.sha256,
+            signature: prev.jsBundle?.signature,
             isJsBundle: getUpdateFileType(prev) === EUpdateFileType.jsBundle,
           });
         if (!isSameVerifiedPackage) {
@@ -3350,18 +3430,18 @@ class ServiceAppUpdate extends ServiceBase {
         await AppUpdate.clearPackage();
       } catch (error) {
         defaultLogger.app.appUpdate.log(
-          `clearCache: AppUpdate.clearPackage failed: ${
-            (error as Error)?.message ?? String(error)
-          }`,
+          `clearCache: AppUpdate.clearPackage failed: ${redactUrlsInTextForLog(
+            (error as Error)?.message ?? String(error),
+          )}`,
         );
       }
       try {
         await BundleUpdate.clearDownload();
       } catch (error) {
         defaultLogger.app.appUpdate.log(
-          `clearCache: BundleUpdate.clearDownload failed: ${
-            (error as Error)?.message ?? String(error)
-          }`,
+          `clearCache: BundleUpdate.clearDownload failed: ${redactUrlsInTextForLog(
+            (error as Error)?.message ?? String(error),
+          )}`,
         );
       }
       await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
@@ -4310,7 +4390,7 @@ class ServiceAppUpdate extends ServiceBase {
       return [];
     } catch (e) {
       defaultLogger.app.jsBundleDev.fetchBundleVersionsError(
-        (e as Error)?.message || 'Unknown error',
+        redactUrlsInTextForLog((e as Error)?.message || 'Unknown error'),
       );
       return [];
     }
@@ -4365,44 +4445,89 @@ class ServiceAppUpdate extends ServiceBase {
         params: { version },
       });
       const { code, data } = response.data;
-      if (code === 0 && data) {
+      if (code === 0 && Array.isArray(data)) {
+        const maxBundleBytes = 512 * 1024 * 1024;
+        const sha256Re = /^[a-fA-F0-9]{64}$/;
+        const validBundles = data.flatMap((item) => {
+          const validFull =
+            typeof item?.downloadUrl === 'string' &&
+            item.downloadUrl.startsWith('https://') &&
+            typeof item.sha256 === 'string' &&
+            sha256Re.test(item.sha256) &&
+            typeof item.fileSize === 'number' &&
+            Number.isFinite(item.fileSize) &&
+            item.fileSize > 0 &&
+            item.fileSize <= maxBundleBytes;
+          if (!validFull) {
+            defaultLogger.app.appUpdate.log(
+              `devFetchBundlesForVersion: skipping invalid bundle metadata for version=${version}`,
+            );
+            return [];
+          }
+          const hasAnyDiffField =
+            item.diffDownloadUrl !== undefined ||
+            item.diffSha256 !== undefined ||
+            item.diffFileSize !== undefined ||
+            item.diffSignature !== undefined;
+          const hasValidDiff =
+            typeof item.diffDownloadUrl === 'string' &&
+            item.diffDownloadUrl.startsWith('https://') &&
+            typeof item.diffSha256 === 'string' &&
+            sha256Re.test(item.diffSha256) &&
+            (item.diffFileSize === undefined ||
+              (typeof item.diffFileSize === 'number' &&
+                Number.isFinite(item.diffFileSize) &&
+                item.diffFileSize > 0 &&
+                item.diffFileSize <= maxBundleBytes)) &&
+            (item.diffSignature === undefined ||
+              (typeof item.diffSignature === 'string' &&
+                item.diffSignature.trim().length > 0));
+          if (hasAnyDiffField && !hasValidDiff) {
+            defaultLogger.app.appUpdate.log(
+              `devFetchBundlesForVersion: clearing invalid diff metadata for version=${version}`,
+            );
+          }
+          return [
+            {
+              bundleVersion: item.bundleVersion,
+              ciBundleVersion: item.ciBundleVersion,
+              downloadUrl: item.downloadUrl,
+              sha256: item.sha256,
+              signature: item.signature || PLACEHOLDER_SIGNATURE,
+              fileSize: item.fileSize,
+              ...(hasValidDiff
+                ? {
+                    diffDownloadUrl: item.diffDownloadUrl,
+                    diffSha256: item.diffSha256,
+                    ...(item.diffFileSize !== undefined
+                      ? { diffFileSize: item.diffFileSize }
+                      : {}),
+                    ...(item.diffSignature !== undefined
+                      ? { diffSignature: item.diffSignature }
+                      : {}),
+                  }
+                : {}),
+              commitHash: item.commitHash,
+              branch: item.branch,
+              prTitle: item.prTitle,
+              changeLog: item.commitHash
+                ? `${item.branch || ''} ${item.commitHash.slice(0, 8)}`.trim()
+                : undefined,
+              buildNumber: item.buildNumber,
+            },
+          ];
+        });
         defaultLogger.app.jsBundleDev.fetchBundles({
           version,
-          resultCount: data.length,
-          bundles: data.map((item) => ({
+          resultCount: validBundles.length,
+          bundles: validBundles.map((item) => ({
             bundleVersion: item.ciBundleVersion,
-            downloadUrl: item.downloadUrl,
+            downloadUrl: redactUrlForLog(item.downloadUrl) ?? '',
             sha256: item.sha256,
             fileSize: item.fileSize,
           })),
         });
-        return data.map((item) => ({
-          bundleVersion: item.bundleVersion,
-          ciBundleVersion: item.ciBundleVersion,
-          downloadUrl: item.downloadUrl,
-          sha256: item.sha256,
-          signature: item.signature || PLACEHOLDER_SIGNATURE,
-          fileSize: item.fileSize,
-          ...(item.diffDownloadUrl !== undefined
-            ? { diffDownloadUrl: item.diffDownloadUrl }
-            : {}),
-          ...(item.diffSha256 !== undefined
-            ? { diffSha256: item.diffSha256 }
-            : {}),
-          ...(item.diffFileSize !== undefined
-            ? { diffFileSize: item.diffFileSize }
-            : {}),
-          ...(item.diffSignature !== undefined
-            ? { diffSignature: item.diffSignature }
-            : {}),
-          commitHash: item.commitHash,
-          branch: item.branch,
-          prTitle: item.prTitle,
-          changeLog: item.commitHash
-            ? `${item.branch || ''} ${item.commitHash.slice(0, 8)}`.trim()
-            : undefined,
-          buildNumber: item.buildNumber,
-        }));
+        return validBundles;
       }
       defaultLogger.app.jsBundleDev.fetchBundlesError({
         version,
@@ -4412,7 +4537,7 @@ class ServiceAppUpdate extends ServiceBase {
     } catch (e) {
       defaultLogger.app.jsBundleDev.fetchBundlesError({
         version,
-        error: (e as Error)?.message || 'Unknown error',
+        error: redactUrlsInTextForLog((e as Error)?.message || 'Unknown error'),
       });
       return [];
     }

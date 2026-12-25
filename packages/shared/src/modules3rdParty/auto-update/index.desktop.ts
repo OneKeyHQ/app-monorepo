@@ -250,7 +250,6 @@ export const useDownloadProgressDetails = (scope?: IDownloadProgressScope) => {
 
   const updatePercent = useThrottledCallback(
     (params: IUpdateProgressUpdate) => {
-      console.log('update/downloading', params);
       defaultLogger.update.app.log('downloading', params.percent);
       setProgress({
         percent: Math.round(params.percent),
@@ -339,10 +338,24 @@ export const AppUpdate: IAppUpdate = {
 
 let bundleInstallPromise: Promise<void> | undefined;
 let bundleInstallTarget: string | undefined;
+let bundleInstallSettled = false;
+
+function clearCompletedBundleInstallLock() {
+  // Keep an actively running install serialized until it settles;
+  // only invalidate a completed lock after cleanup completes so concurrent
+  // installBundle calls cannot race with artifact deletion.
+  if (bundleInstallPromise && !bundleInstallSettled) {
+    return;
+  }
+  bundleInstallPromise = undefined;
+  bundleInstallTarget = undefined;
+  bundleInstallSettled = false;
+}
 
 export function resetBundleInstallLockForTest() {
   bundleInstallPromise = undefined;
   bundleInstallTarget = undefined;
+  bundleInstallSettled = false;
 }
 
 export const BundleUpdate: IBundleUpdate = {
@@ -373,14 +386,17 @@ export const BundleUpdate: IBundleUpdate = {
     }
     if (!bundleInstallPromise) {
       bundleInstallTarget = target;
+      bundleInstallSettled = false;
       // Keep the successful operation until restart; share failures with all callers.
       bundleInstallPromise = (async () => {
         await runUpdateOperation('install', () =>
           globalThis.desktopApiProxy.bundleUpdate.installBundle(params),
         );
+        bundleInstallSettled = true;
       })().catch((error: unknown) => {
         bundleInstallPromise = undefined;
         bundleInstallTarget = undefined;
+        bundleInstallSettled = false;
         throw error;
       });
     }
@@ -425,35 +441,32 @@ export const BundleUpdate: IBundleUpdate = {
   listLocalBundles: () =>
     globalThis.desktopApiProxy.bundleUpdate.listLocalBundles(),
   clearBundle: async () => {
-    bundleInstallPromise = undefined;
-    bundleInstallTarget = undefined;
     await runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.clearBundle(),
     );
+    clearCompletedBundleInstallLock();
   },
   clearDownload: async () => {
-    bundleInstallPromise = undefined;
-    bundleInstallTarget = undefined;
     await runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.clearDownload(),
     );
+    clearCompletedBundleInstallLock();
   },
   resetToBuiltInBundle: async () => {
-    bundleInstallPromise = undefined;
-    bundleInstallTarget = undefined;
     await runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.resetToBuiltInBundle(),
     );
+    clearCompletedBundleInstallLock();
   },
   restart: () => {
     return globalThis.desktopApiProxy.bundleUpdate.restart();
   },
-  clearAllJSBundleData: () => {
-    bundleInstallPromise = undefined;
-    bundleInstallTarget = undefined;
-    return runUpdateOperation('cleanup', () =>
+  clearAllJSBundleData: async () => {
+    const result = await runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.clearAllJSBundleData(),
     );
+    clearCompletedBundleInstallLock();
+    return result;
   },
   testVerification: () =>
     globalThis.desktopApiProxy.bundleUpdate.testVerification(),

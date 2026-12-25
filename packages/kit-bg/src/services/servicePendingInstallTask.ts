@@ -54,12 +54,14 @@ export function isMatchingDownloadedRelease({
   appVersion,
   bundleVersion,
   sha256,
+  signature,
   isJsBundle,
 }: {
   event: IUpdateDownloadedEvent;
   appVersion?: string;
   bundleVersion?: string;
   sha256?: string;
+  signature?: string;
   isJsBundle: boolean;
 }): boolean {
   if (
@@ -70,6 +72,9 @@ export function isMatchingDownloadedRelease({
     return false;
   }
   if (!isJsBundle) return true;
+  if (signature && event.signature && event.signature !== signature) {
+    return false;
+  }
   return Boolean(
     bundleVersion &&
     event.bundleVersion === bundleVersion &&
@@ -899,6 +904,7 @@ class ServicePendingInstallTask {
       appVersion: releaseInfo.version,
       bundleVersion: releaseInfo.jsBundleVersion,
       sha256: releaseInfo.jsBundle?.sha256,
+      signature: releaseInfo.jsBundle?.signature,
       isJsBundle: decision.decision !== 'appShellUpdate',
     });
     if (!isMatchingDownload) {
@@ -991,6 +997,7 @@ class ServicePendingInstallTask {
           appVersion: releaseInfo.version,
           bundleVersion: releaseInfo.jsBundleVersion,
           sha256: releaseInfo.jsBundle?.sha256,
+          signature: releaseInfo.jsBundle?.signature,
           isJsBundle: decision.decision !== 'appShellUpdate',
         });
       if (!sameTarget) {

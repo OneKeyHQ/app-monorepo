@@ -537,4 +537,55 @@ describe('desktop bundle cleanup lock reset (V2)', () => {
     await BundleUpdate.installBundle(paramsA);
     expect(installBundle).toHaveBeenCalledTimes(5);
   });
+
+  test('cleanup keeps install lock held while deletion is in-flight and does not clear an active install lock', async () => {
+    const paramsA = {
+      latestVersion: '5.10.0',
+      bundleVersion: '5.10.0.1',
+      signature: 'sig-1',
+    };
+    const paramsB = {
+      latestVersion: '5.10.0',
+      bundleVersion: '5.10.0.2',
+      signature: 'sig-2',
+    };
+
+    await BundleUpdate.installBundle(paramsA);
+    expect(installBundle).toHaveBeenCalledTimes(1);
+
+    let finishClear = () => {};
+    clearBundle.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishClear = resolve;
+        }),
+    );
+
+    const pendingClear = BundleUpdate.clearBundle();
+    // While clearBundle is still deleting files, a concurrent install for another target must be blocked.
+    await expect(BundleUpdate.installBundle(paramsB)).rejects.toThrow(
+      'BUNDLE_INSTALL_TARGET_CONFLICT',
+    );
+    expect(installBundle).toHaveBeenCalledTimes(1);
+
+    finishClear();
+    await pendingClear;
+
+    // Now that cleanup finished, a new target can install.
+    let finishInstallB = () => {};
+    installBundle.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishInstallB = resolve;
+        }),
+    );
+    const activeInstallB = BundleUpdate.installBundle(paramsB);
+    // Cleanup running while installBundle(B) is still in-flight must NOT release the active lock.
+    await BundleUpdate.clearDownload();
+    await expect(BundleUpdate.installBundle(paramsA)).rejects.toThrow(
+      'BUNDLE_INSTALL_TARGET_CONFLICT',
+    );
+    finishInstallB();
+    await activeInstallB;
+  });
 });

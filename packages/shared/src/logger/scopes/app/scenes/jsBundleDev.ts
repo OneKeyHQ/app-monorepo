@@ -1,6 +1,8 @@
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal } from '../../../base/decorators';
 
+import { redactUrlForLog } from './appUpdate';
+
 export class JsBundleDevScene extends BaseScene {
   @LogToLocal({ level: 'info' })
   public fetchBundleVersions(data: {
@@ -26,7 +28,13 @@ export class JsBundleDevScene extends BaseScene {
       fileSize: number;
     }[];
   }) {
-    return data;
+    return {
+      ...data,
+      bundles: data.bundles.map((bundle) => ({
+        ...bundle,
+        downloadUrl: redactUrlForLog(bundle.downloadUrl) ?? '',
+      })),
+    };
   }
 
   @LogToLocal({ level: 'info' })
@@ -41,7 +49,10 @@ export class JsBundleDevScene extends BaseScene {
     downloadUrl: string;
     fileSize: number;
   }) {
-    return data;
+    return {
+      ...data,
+      downloadUrl: redactUrlForLog(data.downloadUrl) ?? '',
+    };
   }
 
   @LogToLocal({ level: 'info' })

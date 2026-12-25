@@ -80,16 +80,10 @@ export const readMetadataFileSha256 = async (
   if (typeof json?.sha256 !== 'string' || !json.sha256) {
     throw new OneKeyLocalError('Invalid signed metadata sha256');
   }
-  if (
-    (expected !== undefined || json.fileName !== undefined) &&
-    json.fileName !== 'metadata.json'
-  ) {
+  if (json.fileName !== 'metadata.json') {
     throw new OneKeyLocalError('Invalid signed metadata fileName');
   }
-  if (
-    (expected !== undefined || json.appType !== undefined) &&
-    json.appType !== 'electron'
-  ) {
+  if (json.appType !== 'electron') {
     throw new OneKeyLocalError('Invalid signed metadata appType');
   }
   if (
@@ -459,12 +453,22 @@ const readAndVerifyMetadataBuffer = async ({
     stampSHA256Failure(classifySHA256Error(error));
     throw new OneKeyLocalError('Invalid asc file');
   }
+  const normalizedExpectedSha256 = metadataFilesSha256.trim().toLowerCase();
   const fileSha256 = crypto
     .createHash('sha256')
     .update(fileBuffer)
     .digest('hex');
-  logger.info('bundle-download-verifySha256', metadataFilesSha256, fileSha256);
-  if (fileSha256 !== metadataFilesSha256) {
+  logger.info(
+    'bundle-download-verifySha256',
+    normalizedExpectedSha256,
+    fileSha256,
+  );
+  const actualBuf = Buffer.from(fileSha256, 'utf8');
+  const expectedBuf = Buffer.from(normalizedExpectedSha256, 'utf8');
+  if (
+    actualBuf.length !== expectedBuf.length ||
+    !crypto.timingSafeEqual(actualBuf, expectedBuf)
+  ) {
     stampSHA256Failure('MISMATCH');
     throw new OneKeyLocalError('Invalid asc file');
   }
@@ -539,7 +543,7 @@ export const getMetadata = async ({
       metadataPath,
     });
   }
-  return parseMetadataBuffer(fs.readFileSync(metadataPath));
+  return parseMetadataBuffer(readRegularFileBuffer(metadataPath));
 };
 
 export const TEST_SIGNATURE = `
