@@ -23,7 +23,7 @@ export const USD_AI_FUNDING_SWAP_SOURCE = ESwapQuoteSource.EARN;
 
 /**
  * Primary approved USDC entry route on Arbitrum One: single-step swap to sUSDai
- * via LI.FI (`integrator="onekey"`), attributed onchain via LiFiGenericSwapCompleted.
+ * via LI.FI (attributed via LI.FI `transactionId` / `integrator="onekey"`).
  */
 export const USD_AI_DEFAULT_USDC_FUNDING_ROUTE: TUSDaiFundingRoute =
   'route_a_direct_susdai';
