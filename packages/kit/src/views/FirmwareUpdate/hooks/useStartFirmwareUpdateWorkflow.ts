@@ -14,7 +14,11 @@ import {
 } from '@onekeyhq/shared/src/errors/utils/firmwareUpdateErrorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { parseFirmwareVersions } from '@onekeyhq/shared/src/logger/scopes/update/scenes/firmwareVersions';
-import { EModalFirmwareUpdateRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalFirmwareUpdateRoutes,
+  EModalRoutes,
+  ERootRoutes,
+} from '@onekeyhq/shared/src/routes';
 import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
 import type { ICheckAllFirmwareReleaseResult } from '@onekeyhq/shared/types/device';
 
@@ -70,8 +74,18 @@ export function useStartFirmwareUpdateWorkflow() {
 
         if (useV2FirmwareUpdateFlow) {
           if (navigateToInstallPage) {
-            navigation.push(EModalFirmwareUpdateRoutes.InstallV2, {
-              result,
+            // Use explicit nested navigation: the checklist Dialog mounts in
+            // the root overlay portal outside FirmwareUpdateModal, where
+            // useAppNavigation.push drops shorthand modal routes when the
+            // active modal child's routeNames are unavailable (OK-70376).
+            navigation.navigate(ERootRoutes.Modal, {
+              screen: EModalRoutes.FirmwareUpdateModal,
+              params: {
+                screen: EModalFirmwareUpdateRoutes.InstallV2,
+                params: {
+                  result,
+                },
+              },
             });
           }
           setWorkflowIsRunning(true);
@@ -92,8 +106,14 @@ export function useStartFirmwareUpdateWorkflow() {
           );
         }
         if (navigateToInstallPage) {
-          navigation.push(EModalFirmwareUpdateRoutes.Install, {
-            result,
+          navigation.navigate(ERootRoutes.Modal, {
+            screen: EModalRoutes.FirmwareUpdateModal,
+            params: {
+              screen: EModalFirmwareUpdateRoutes.Install,
+              params: {
+                result,
+              },
+            },
           });
         }
         setWorkflowIsRunning(true);
