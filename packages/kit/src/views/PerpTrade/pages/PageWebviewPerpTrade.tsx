@@ -48,12 +48,12 @@ import type { WebView as ReactNativeWebView } from 'react-native-webview';
 
 const origin = HYPER_LIQUID_ORIGIN;
 
-function usePerpPageShortcuts({
+export function usePerpPageShortcuts({
   webviewRef,
 }: {
   webviewRef: React.RefObject<IWebViewRef | null>;
 }) {
-  const { isAtPerpTab, shouldReloadAppByCmdR } = useShortcutsRouteStatus();
+  const { isAtPerpTab } = useShortcutsRouteStatus();
 
   const refresh = useCallback(() => {
     if (isAtPerpTab.current) {
@@ -63,10 +63,8 @@ function usePerpPageShortcuts({
       } catch {
         // empty
       }
-    } else if (shouldReloadAppByCmdR.current) {
-      void globalThis.desktopApiProxy?.system?.reload?.();
     }
-  }, [webviewRef, isAtPerpTab, shouldReloadAppByCmdR]);
+  }, [webviewRef, isAtPerpTab]);
 
   const handleShortcuts = useCallback(
     (data: EShortcutEvents) => {

@@ -36,6 +36,7 @@ import {
 } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { shortcutBlocker } from '../../hooks/useShortcuts';
 import { useMedia } from '../../hooks/useStyle';
 
 import type { IMorphOverlayPose, IMorphOverlayProps } from '.';
@@ -371,6 +372,30 @@ describe('MorphOverlay wall', () => {
     view.unmount();
     const open = setup();
     expect(open.view.queryByTestId('morph-overlay-wall')).toBeNull();
+  });
+
+  it('holds the desktop shortcuts back for exactly as long as it stands', () => {
+    const extra = { modal: true };
+    const { view, setPose } = setup(extra);
+    const expectWall = (stands: boolean) => {
+      expect(!!view.queryByTestId('morph-overlay-wall')).toBe(stands);
+      expect(shortcutBlocker.isHeld()).toBe(stands);
+    };
+    expectWall(true);
+    // A cancel hides the card, and the next request brings it back.
+    setPose('hidden');
+    expectWall(false);
+    setPose('card');
+    expectWall(true);
+    // An error that is only a notice leaves the page free.
+    extra.modal = false;
+    setPose('capsule');
+    expectWall(false);
+    extra.modal = true;
+    setPose('card');
+    expectWall(true);
+    view.unmount();
+    expectWall(false);
   });
 });
 

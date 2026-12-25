@@ -24443,6 +24443,7 @@
     "packages/kit/src/provider/index.tsx": 15327,
     "packages/kit/src/provider/navigateModalFromBackground.ts": 13849,
     "packages/kit/src/provider/preloadComponents.ts": 2971,
+    "packages/kit/src/provider/runShortcut.ts": 22033,
     "packages/kit/src/provider/showAboutDialog.tsx": 10313,
     "packages/kit/src/provider/useExtensionMarketTokenDetailHashNavigation.ts": 19124,
     "packages/kit/src/provider/useIPadMainMenu.ts": 14538,

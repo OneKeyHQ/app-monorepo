@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { Suspense, lazy, useCallback, useEffect, useRef } from 'react';
 
-import { debounce, isEqual, noop } from 'lodash';
+import { debounce, noop } from 'lodash';
 import pRetry from 'p-retry';
 import { useIntl } from 'react-intl';
 
@@ -11,8 +11,6 @@ import {
   Image,
   SizableText,
   YStack,
-  getDialogInstances,
-  getFormInstances,
   rootNavigationRef,
   useShortcuts,
   willTabFocusTransition,
@@ -94,7 +92,9 @@ import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../components/AccountSelector/AccountSelectorProvider';
 import { AppUpdateForeground } from '../components/AppUpdate';
 import { useDesktopUpdateMenu } from '../components/AppUpdate/useDesktopUpdateMenu';
-import useAppNavigation from '../hooks/useAppNavigation';
+import useAppNavigation, {
+  getRootRouteModalTarget,
+} from '../hooks/useAppNavigation';
 import { useHandleAppStateActive } from '../hooks/useHandleAppStateActive';
 import { useOnLock } from '../hooks/useOnLock';
 import { useRunAfterTokensDone } from '../hooks/useRunAfterTokensDone';
@@ -104,6 +104,7 @@ import { registerSwrCacheMutationInvalidation } from '../utils/swrCacheMutationI
 import { registerSwapTokenSelectorCacheInvalidation } from '../views/Swap/utils/swapTokenSelectorCacheInvalidation';
 
 import { preloadComponentsOnIdle } from './preloadComponents';
+import { closeWindowsThen, runShortcut } from './runShortcut';
 import { showAboutDialog } from './showAboutDialog';
 import { useIPadMainMenu } from './useIPadMainMenu';
 
@@ -158,11 +159,8 @@ async function getPerpTabRoute() {
     : ETabRoutes.Perp;
 }
 
-const useDesktopEvents = platformEnv.isDesktop
+export const useDesktopEvents = platformEnv.isDesktop
   ? () => {
-      const formInstances = getFormInstances();
-      const dialogInstances = getDialogInstances();
-      const intl = useIntl();
       const navigation = useAppNavigation();
       const onLock = useOnLockCallback();
       const useOnLockRef = useRef(onLock);
@@ -175,125 +173,25 @@ const useDesktopEvents = platformEnv.isDesktop
 
       const openSettings = useCallback(
         (isMainWindowVisible: boolean) => {
-          const openSettingPage = () => {
+          const front = rootNavigationRef.current
+            ?.getRootState()
+            ?.routes.at(-1);
+          const isInFront =
+            getRootRouteModalTarget(front)?.route === EModalRoutes.SettingModal;
+          // Hidden with the window, the settings come back with it.
+          if (isInFront && !isMainWindowVisible) return;
+          void closeWindowsThen(() => {
+            if (isInFront) return;
             navigation.pushModal(EModalRoutes.SettingModal, {
               screen: EModalSettingRoutes.SettingListModal,
             });
-          };
-
-          // close Settings page When MainWindow is visible
-          if (isMainWindowVisible) {
-            const routeState = rootNavigationRef.current?.getRootState();
-            if (routeState) {
-              const route = routeState.routes[routeState.routes.length - 1];
-              if (
-                route &&
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
-                (route.params as { screen: string })?.screen ===
-                  EModalRoutes.SettingModal
-              ) {
-                if (
-                  // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
-                  route.name === ERootRoutes.Modal ||
-                  // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
-                  route.name === ERootRoutes.iOSFullScreen
-                ) {
-                  const routeLength =
-                    route.state?.routes?.[0]?.state?.routes.length || 1;
-                  for (let i = 0; i < routeLength; i += 1)
-                    setTimeout(() => {
-                      rootNavigationRef.current?.goBack();
-                    }, 10);
-                  return;
-                }
-              }
-            }
-          }
-
-          openSettingPage();
+          });
         },
         [navigation],
       );
 
       const openSettingsRef = useRef(openSettings);
       openSettingsRef.current = openSettings;
-
-      const ensureModalClosedAndNavigate = useCallback(
-        (navigateAction?: () => void) => {
-          function getAllModalRoutes() {
-            const routeState = rootNavigationRef.current?.getRootState();
-            if (!routeState?.routes) {
-              return;
-            }
-            return routeState.routes.filter((_, index) => index !== 0);
-          }
-
-          function closeAllModalRoutes() {
-            const allModalRoutes = getAllModalRoutes();
-
-            if (!allModalRoutes) {
-              return;
-            }
-
-            let index = 1;
-            // close all modal routes
-            allModalRoutes.forEach((route) => {
-              const routeLength =
-                route.state?.routes?.[0]?.state?.routes.length || 1;
-              for (let i = 0; i < routeLength; i += 1)
-                setTimeout(() => {
-                  rootNavigationRef.current?.goBack();
-                }, index * 10);
-
-              index += 1;
-            });
-            index += 1;
-
-            setTimeout(() => {
-              navigateAction?.();
-            }, index * 10);
-          }
-
-          const allModalRoutes = getAllModalRoutes();
-
-          if (!allModalRoutes || dialogInstances.length !== 0) {
-            return;
-          }
-
-          const formInstance = formInstances[formInstances.length - 1];
-          const isFormChanged =
-            formInstance &&
-            !isEqual(
-              formInstance.formState.defaultValues,
-              formInstance.getValues(),
-            );
-
-          if (allModalRoutes.length > 0 && isFormChanged) {
-            Dialog.show({
-              title: intl.formatMessage({
-                id: ETranslations.global_close,
-              }),
-              description: intl.formatMessage({
-                id: ETranslations.global_close_confirm_description,
-              }),
-              showCancelButton: true,
-              showFooter: true,
-              showConfirmButton: true,
-              onConfirm: () => {
-                closeAllModalRoutes();
-              },
-            });
-            return;
-          }
-
-          closeAllModalRoutes();
-
-          setTimeout(() => {
-            navigateAction?.();
-          }, 100);
-        },
-        [intl, formInstances, dialogInstances],
-      );
 
       useEffect(() => {
         const unsubscribeCheckUpdate = globalThis.desktopApi.on(
@@ -321,79 +219,60 @@ const useDesktopEvents = platformEnv.isDesktop
         globalThis.desktopApi.on(ipcMessageKeys.APP_LOCK_NOW, () => {
           void useOnLockRef.current();
         });
+        const unsubscribeShortcut = globalThis.desktopApi.addIpcEventListener(
+          ipcMessageKeys.APP_SHORTCUT,
+          runShortcut,
+        );
         return () => {
           unsubscribeCheckUpdate?.();
+          unsubscribeShortcut();
         };
       }, []);
 
       useShortcuts(undefined, (eventName) => {
         switch (eventName) {
           case EShortcutEvents.TabWallet:
-            ensureModalClosedAndNavigate(() => {
-              navigation.switchTab(ETabRoutes.Home);
-            });
+            navigation.switchTab(ETabRoutes.Home);
             break;
           case EShortcutEvents.TabEarn:
-            ensureModalClosedAndNavigate(() => {
-              navigation.switchTab(ETabRoutes.Earn);
-            });
+            navigation.switchTab(ETabRoutes.Earn);
             break;
           case EShortcutEvents.TabSwap:
-            ensureModalClosedAndNavigate(() => {
-              navigation.switchTab(ETabRoutes.Swap);
-            });
+            navigation.switchTab(ETabRoutes.Swap);
             break;
-          case EShortcutEvents.TabMarket: {
-            // Checked before closing modals: pressing it while already on
-            // Market is not an entry, and an unconsumed marker would mislabel
-            // a later return from a detail page.
-            const isMarketEntry = willTabFocusTransition(ETabRoutes.Market);
-            ensureModalClosedAndNavigate(() => {
-              if (isMarketEntry) {
-                markMarketHomeEntry(EMarketHomeEntrySource.Shortcut);
-              }
-              navigation.switchTab(ETabRoutes.Market);
-            });
+          case EShortcutEvents.TabMarket:
+            // Pressing it while already on Market is not an entry, and an
+            // unconsumed marker would mislabel a later return from a detail
+            // page.
+            if (willTabFocusTransition(ETabRoutes.Market)) {
+              markMarketHomeEntry(EMarketHomeEntrySource.Shortcut);
+            }
+            navigation.switchTab(ETabRoutes.Market);
             break;
-          }
           case EShortcutEvents.TabPerps:
-            ensureModalClosedAndNavigate(() => {
-              // Resolved after the modals closed: the Perps tab the sidebar
-              // shows for the current config.
-              void getPerpTabRoute().then((perpTabRoute) => {
-                // Only an actual entry may record the source, or a later
-                // visit would consume it.
-                if (willTabFocusTransition(perpTabRoute)) {
-                  setPerpPageEnterSource(EPerpPageEnterSource.Shortcut);
-                }
-                navigation.switchTab(perpTabRoute);
-              });
+            // The Perps tab the sidebar shows for the current config.
+            void getPerpTabRoute().then((perpTabRoute) => {
+              // Only an actual entry may record the source, or a later
+              // visit would consume it.
+              if (willTabFocusTransition(perpTabRoute)) {
+                setPerpPageEnterSource(EPerpPageEnterSource.Shortcut);
+              }
+              navigation.switchTab(perpTabRoute);
             });
             break;
           case EShortcutEvents.TabReferAFriend:
-            ensureModalClosedAndNavigate(() => {
-              navigation.switchTab(ETabRoutes.ReferFriends);
-            });
+            navigation.switchTab(ETabRoutes.ReferFriends);
             break;
           case EShortcutEvents.TabMyOneKey:
-            ensureModalClosedAndNavigate(() => {
-              navigation.switchTab(ETabRoutes.DeviceManagement);
-            });
+            navigation.switchTab(ETabRoutes.DeviceManagement);
             break;
           case EShortcutEvents.TabBrowser:
-            ensureModalClosedAndNavigate(() => {
-              // Back to the browser page the sidebar icon would restore.
-              navigation.switchTab(getLastBrowserRoute());
-            });
+            // Back to the browser page the sidebar icon would restore.
+            navigation.switchTab(getLastBrowserRoute());
             break;
           case EShortcutEvents.TabDeveloper:
-            if (!platformEnv.isDev) {
-              break;
-            }
-            ensureModalClosedAndNavigate(() => {
-              navigation.pushModal(EModalRoutes.DeveloperModal, {
-                screen: ETabDeveloperRoutes.TabDeveloper,
-              });
+            navigation.pushModal(EModalRoutes.DeveloperModal, {
+              screen: ETabDeveloperRoutes.TabDeveloper,
             });
             break;
           case EShortcutEvents.NewTab2:

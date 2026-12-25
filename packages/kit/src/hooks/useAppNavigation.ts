@@ -150,7 +150,7 @@ const getNestedRouteScreenName = (route?: INavigationRouteWithNestedState) => {
   return activeChildParams?.screen ?? nestedRouteName ?? activeChildRoute.name;
 };
 
-const getRootRouteModalTarget = (
+export const getRootRouteModalTarget = (
   route?: INavigationRouteWithNestedState,
 ): IPendingModalTarget | undefined => {
   if (
