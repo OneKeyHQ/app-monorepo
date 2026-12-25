@@ -1,5 +1,6 @@
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { createUntrackedMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EParseTxType } from '@onekeyhq/shared/types/signatureConfirm';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
@@ -235,5 +236,92 @@ describe('fiat currency of cached rows', () => {
       'usd',
       'eur',
     ]);
+  });
+});
+
+describe('a transaction cached under both the old and the current id', () => {
+  const params = { networkId: 'sol--101', accountAddress: 'owner-address' };
+  const bucket = accountUtils.buildAccountLocalAssetsKey(params);
+  const currentId = (txid: string, $key?: string) =>
+    accountUtils.buildLocalHistoryId({ ...params, txid, $key });
+  // Ids ended at the owner before they carried the row key.
+  const oldId = (txid: string) =>
+    `${params.networkId}_${txid}_${params.accountAddress}`;
+  const row = (id: string, txid: string, updatedAt: number) =>
+    ({
+      id,
+      decodedTx: {
+        networkId: params.networkId,
+        txid,
+        owner: params.accountAddress,
+        status: EDecodedTxStatus.Confirmed,
+        updatedAt,
+      },
+    }) as IAccountHistoryTx;
+  const setup = async (rows: IAccountHistoryTx[]) => {
+    const storage = createUntrackedMemoryStorage(null);
+    const entity = new SimpleDbEntityLocalHistory();
+    Object.assign(entity, { appStorage: storage });
+    await entity.setRawData({
+      pendingTxs: {},
+      confirmedTxs: { [bucket]: rows },
+    });
+    const storedIds = () => {
+      const saved = (
+        typeof storage.value === 'string'
+          ? JSON.parse(storage.value)
+          : storage.value
+      ) as { data: { confirmedTxs: Record<string, IAccountHistoryTx[]> } };
+      return saved.data.confirmedTxs[bucket].map((item) => item.id);
+    };
+    return { entity, storedIds };
+  };
+
+  it('lists the transaction once and keeps the row with the current id', async () => {
+    const { entity } = await setup([
+      row(currentId('tx-1'), 'tx-1', 3000),
+      row(oldId('tx-1'), 'tx-1', 3000),
+      row(oldId('tx-2'), 'tx-2', 2000),
+      row(currentId('tx-3', 'a'), 'tx-3', 1000),
+      row(currentId('tx-3', 'b'), 'tx-3', 1000),
+    ]);
+
+    const txs = await entity.getAccountLocalHistoryConfirmedTxs(params);
+
+    expect(txs.map((item) => item.id)).toEqual([
+      currentId('tx-1'),
+      // A row that is cached under the old id only is still listed.
+      oldId('tx-2'),
+      // Rows of one transaction that differ by row key are separate rows.
+      currentId('tx-3', 'a'),
+      currentId('tx-3', 'b'),
+    ]);
+    await expect(
+      entity.getAccountsLocalHistoryConfirmedTxs([params]),
+    ).resolves.toHaveLength(4);
+  });
+
+  it('removes the old row from storage when the history is next saved', async () => {
+    const { entity, storedIds } = await setup([
+      row(currentId('tx-1'), 'tx-1', 3000),
+      row(oldId('tx-1'), 'tx-1', 3000),
+      row(oldId('tx-2'), 'tx-2', 2000),
+    ]);
+
+    await entity.batchUpdateLocalHistoryTxs([
+      {
+        ...params,
+        confirmedTxsToSave:
+          await entity.getAccountLocalHistoryConfirmedTxs(params),
+      },
+    ]);
+    expect(storedIds()).toEqual([currentId('tx-1'), oldId('tx-2')]);
+
+    // The server returns the second transaction again, now under the current id.
+    await entity.saveLocalHistoryConfirmedTxs({
+      ...params,
+      txs: [row(currentId('tx-2'), 'tx-2', 2000)],
+    });
+    expect(storedIds()).toEqual([currentId('tx-2'), currentId('tx-1')]);
   });
 });
