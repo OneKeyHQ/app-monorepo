@@ -5107,7 +5107,7 @@ describe('UniversalWithdraw share approval continuation', () => {
         );
       });
 
-      it('still starts over after a withdrawal of the stake that stays picked', async () => {
+      it('still starts over after a withdrawal of the stake that stays picked unless preserveSubmittedAmount is set', async () => {
         const screen = render(
           <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
         );
@@ -5119,6 +5119,127 @@ describe('UniversalWithdraw share approval continuation', () => {
             (screen.getByLabelText('amount') as unknown as { value: string })
               .value,
           ).toBe(''),
+        );
+      });
+
+      // OK-70089: opening the transaction confirmation resolves onConfirm on
+      // handoff; closing that confirmation without signing must return to the
+      // picked stake with its summary, fee and Withdraw button intact
+      it('keeps a whole-stake order’s summary, fee and Withdraw button active after returning from transaction confirmation without signing (OK-70089)', async () => {
+        mockConfirm.mockResolvedValue(true);
+        mockGetAccount.mockResolvedValue({ address: 'sol-address' });
+        mockQuote.mockResolvedValue({
+          withdrawPath: {
+            data: {
+              confirmBoxes: [
+                {
+                  withdrawType: 'queued',
+                  title: { text: 'Claimable' },
+                  subtitle: { text: '~2 days' },
+                  description: { text: '2.9878 SOL' },
+                },
+              ],
+            },
+          },
+        });
+        mockEstimateFee.mockResolvedValue({ feeFiatValue: '0.01' });
+        const orderModalProps: IProps = {
+          ...stakeProps('stake-1', '2.9878'),
+          isInModalContext: true,
+          preserveSubmittedAmount: true,
+          amountSlot: <div data-testid="earn-withdraw-orders" />,
+        };
+        const screen = render(<UniversalWithdraw {...orderModalProps} />);
+        const button = await settle(screen);
+        await act(async () => {
+          mockEstimateResult = await mockEstimateRequest?.();
+        });
+        screen.rerender(<UniversalWithdraw {...orderModalProps} />);
+
+        const footer = screen.getByTestId('form-footer');
+        await waitFor(
+          () =>
+            expect(
+              within(footer).getByTestId('summary-outcome').textContent,
+            ).toBe('2.9878 SOL'),
+          { timeout: 3000 },
+        );
+        expect(footer.textContent).toContain('Claimable~2 days');
+        expect(
+          within(footer).getByTestId('earn-withdraw-network-fee').textContent,
+        ).toBe('global.est_network_fee0.01');
+
+        // First press opens SendConfirm (detached handoff resolves true)
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(mockConfirm).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '2.9878' }),
+        );
+
+        // Returning from SendConfirm without signing: Receive, Claimable, fee and button stay active
+        await settle(screen);
+        const footerAfterReturn = screen.getByTestId('form-footer');
+        expect(
+          within(footerAfterReturn).getByTestId('summary-outcome').textContent,
+        ).toBe('2.9878 SOL');
+        expect(footerAfterReturn.textContent).toContain('Claimable~2 days');
+        expect(
+          within(footerAfterReturn).getByTestId('earn-withdraw-network-fee')
+            .textContent,
+        ).toBe('global.est_network_fee0.01');
+        expect(button.hasAttribute('disabled')).toBe(false);
+
+        // Pressing Withdraw a second time re-opens SendConfirm for the same picked stake
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(2));
+        expect(mockConfirm).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '2.9878' }),
+        );
+      });
+
+      it('keeps a fixed order amount on the two-page order withdraw form when preserveSubmittedAmount is enabled (OK-70089)', async () => {
+        mockConfirm.mockResolvedValue(true);
+        const screen = render(
+          <UniversalWithdraw
+            {...stakeProps('babylon-order-1', '0.05')}
+            preserveSubmittedAmount
+          />,
+        );
+        const button = await settle(screen);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        await settle(screen);
+        expect(
+          (screen.getByLabelText('amount') as unknown as { value: string })
+            .value,
+        ).toBe('0.05');
+        expect(button.hasAttribute('disabled')).toBe(false);
+      });
+
+      it('keeps withdrawAll when preserveSubmittedAmount preserves an editable Max input across handoff (OK-70089)', async () => {
+        mockConfirm.mockResolvedValue(true);
+        const screen = render(
+          <UniversalWithdraw
+            {...stakeProps('stake-1')}
+            identity={undefined}
+            initialAmount={undefined}
+            balance="2"
+            preserveSubmittedAmount
+          />,
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'max' }));
+        const button = await settle(screen);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(mockConfirm).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '2', withdrawAll: true }),
+        );
+
+        await settle(screen);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(2));
+        expect(mockConfirm).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '2', withdrawAll: true }),
         );
       });
 

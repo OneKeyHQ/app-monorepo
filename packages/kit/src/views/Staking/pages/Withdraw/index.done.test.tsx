@@ -39,6 +39,7 @@ const mockOnSuccess = jest.fn();
 const mockDoneProps = jest.fn<void, [IDoneProps]>();
 const mockHandleWithdraw = jest.fn<Promise<boolean>, [IWithdrawRequest]>();
 const mockFormDisabled = jest.fn<void, [boolean | undefined]>();
+const mockFormPreserveAmount = jest.fn<void, [boolean | undefined]>();
 const mockPhoneWithdraw = { current: true };
 const mockPreventRemove: {
   enabled: boolean;
@@ -174,13 +175,16 @@ jest.mock('../../components/EarnProtocolForms/Withdraw', () => ({
   EarnWithdrawForm: ({
     onConfirm,
     isDisabled,
+    preserveSubmittedAmount,
     beforeFooter,
   }: {
     onConfirm: IConfirm;
     isDisabled?: boolean;
+    preserveSubmittedAmount?: boolean;
     beforeFooter?: ReactNode;
   }) => {
     mockFormDisabled(isDisabled);
+    mockFormPreserveAmount(preserveSubmittedAmount);
     return (
       <>
         {beforeFooter}
@@ -230,6 +234,8 @@ beforeEach(() => {
   mockDispatch.mockReset();
   mockOnSuccess.mockReset();
   mockDoneProps.mockReset();
+  mockFormDisabled.mockReset();
+  mockFormPreserveAmount.mockReset();
   unstaking.mockClear();
   mockPreventRemove.enabled = false;
   mockPreventRemove.callback = undefined;
@@ -412,4 +418,23 @@ it('submits sUSDai shares without requiring an approval or a receive asset selec
       inputTokenAddress: vault,
     }),
   );
+});
+
+// OK-70089: fixed-amount order withdrawals preserve their amount across the
+// detached confirmation handoff; editable and cancel flows keep resetting
+it('preserves the submitted amount only when the page locks a non-cancel initial amount', () => {
+  const view = render(<WithdrawPage />);
+  expect(mockFormPreserveAmount).toHaveBeenLastCalledWith(true);
+
+  mockRouteParams = orderParams({ allowPartialWithdraw: true });
+  view.rerender(<WithdrawPage />);
+  expect(mockFormPreserveAmount).toHaveBeenLastCalledWith(false);
+
+  mockRouteParams = orderParams({ amount: undefined, fromPage: undefined });
+  view.rerender(<WithdrawPage />);
+  expect(mockFormPreserveAmount).toHaveBeenLastCalledWith(false);
+
+  mockRouteParams = orderParams({ withdrawType: 'cancel', amount: '0' });
+  view.rerender(<WithdrawPage />);
+  expect(mockFormPreserveAmount).toHaveBeenLastCalledWith(false);
 });

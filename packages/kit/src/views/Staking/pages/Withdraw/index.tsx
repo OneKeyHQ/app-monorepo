@@ -527,6 +527,9 @@ const WithdrawPage = () => {
             accountId={accountId}
             networkId={networkId}
             initialAmount={initialWithdrawAmount}
+            preserveSubmittedAmount={
+              initialWithdrawAmount !== undefined && !isCancelWithdrawal
+            }
             initialWithdrawType={withdrawType}
             tokenSymbol={tokenSymbol}
             requestSymbol={requestSymbol}
