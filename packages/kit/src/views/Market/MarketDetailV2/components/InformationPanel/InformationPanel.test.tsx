@@ -15,6 +15,8 @@ import { InformationPanel } from './InformationPanel';
 let mockSecurityData: IMarketTokenSecurityData | null = null;
 let mockDetail: IMarketTokenDetail;
 let mockMissingDetail = false;
+let mockIsPreviewTokenDetail = false;
+let mockIsLoading = false;
 let mockStockRoute = false;
 let mockCurrency = { id: 'usd', symbol: '$' };
 let mockRoute = { tokenAddress: '', isNative: false };
@@ -76,6 +78,8 @@ jest.mock('../../hooks/useMarketDetailDisplayData', () => ({
     tokenDetail: mockMissingDetail ? undefined : mockDetail,
     networkId: mockDetail?.networkId,
     ...mockRoute,
+    isPreviewTokenDetail: mockIsPreviewTokenDetail,
+    isLoading: mockIsLoading,
     isStockToken: mockStockRoute || Boolean(mockDetail?.stock),
   }),
 }));
@@ -97,6 +101,8 @@ beforeEach(() => {
   mockSecurityData = null;
   mockStockRoute = false;
   mockMissingDetail = false;
+  mockIsPreviewTokenDetail = false;
+  mockIsLoading = false;
   mockCurrency = { id: 'usd', symbol: '$' };
   mockRoute = { tokenAddress: '', isNative: false };
   mockUseTokenSecurity.mockClear();
@@ -341,6 +347,83 @@ it.each([
     expect(screen.getByText(`percent:${expected}`)).toBeTruthy();
   },
 );
+
+it('renders the skeleton when a pending market asset carries no preview quote', () => {
+  mockMissingDetail = true;
+  const { rerender } = render(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      pendingMarketAsset={{ symbol: 'ETH' }}
+    />,
+  );
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+
+  // Even when a previous token's detail is still in shared state, a pending
+  // asset without a quote keeps the skeleton instead of showing stale data.
+  mockMissingDetail = false;
+  rerender(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      pendingMarketAsset={{ symbol: 'ETH' }}
+    />,
+  );
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+});
+
+it('keeps the skeleton for a quote-less preview while initial detail refresh is pending and falls back once settled', () => {
+  mockIsPreviewTokenDetail = true;
+  mockDetail = {
+    address: '',
+    networkId: 'evm--1',
+    isNative: true,
+    name: 'Ethereum',
+    symbol: 'ETH',
+    decimals: 18,
+    logoUrl: '',
+  };
+
+  const { rerender } = render(
+    <InformationPanel mobileDetailKind="topCoin" isTokenDetailRequestPending />,
+  );
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+
+  mockIsLoading = true;
+  rerender(<InformationPanel mobileDetailKind="topCoin" />);
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+
+  mockIsLoading = false;
+  rerender(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      isTokenDetailRequestPending={false}
+    />,
+  );
+  expect(
+    screen.queryByTestId('market-detail-information-panel-skeleton'),
+  ).toBeNull();
+  expect(screen.getByTestId('preview-price').textContent).toBe('--');
+
+  // Subsequent polling retries must not flip the settled placeholder back to the skeleton.
+  mockIsLoading = true;
+  rerender(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      isTokenDetailRequestPending={false}
+    />,
+  );
+  expect(
+    screen.queryByTestId('market-detail-information-panel-skeleton'),
+  ).toBeNull();
+  expect(screen.getByTestId('preview-price').textContent).toBe('--');
+});
 
 it.each(['trending', 'topCoin'] as const)(
   'shows the dollar move and percentage for %s',

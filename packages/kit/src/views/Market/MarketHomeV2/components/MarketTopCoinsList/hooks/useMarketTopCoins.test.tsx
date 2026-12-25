@@ -165,6 +165,7 @@ describe('useMarketTopCoins', () => {
       {
         networkId: 'evm--1',
         tokenAddress: '0xbtc',
+        autoHandleError: false,
       },
     ]);
     expect(mockToMarketDetailPage).toHaveBeenCalledWith({

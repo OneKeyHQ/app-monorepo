@@ -6,7 +6,8 @@ import type { IMarketAssetListItem } from '@onekeyhq/shared/types/market';
 
 import { uniqueImageUris } from './marketDetailPreview';
 
-function toFiniteNumber(value: string) {
+function toFiniteNumber(value?: string | null) {
+  if (typeof value !== 'string' || value.trim() === '') return undefined;
   const numberValue = Number(value);
   return Number.isFinite(numberValue) ? numberValue : undefined;
 }
@@ -59,6 +60,7 @@ export async function resolveMarketTopCoinNavigationTarget(
         await backgroundApiProxy.serviceToken.fetchTokenInfoOnly({
           networkId: selectedVariant.networkId,
           tokenAddress: selectedVariant.tokenAddress,
+          autoHandleError: false,
         });
       decimals = tokenInfo?.info?.decimals;
     } catch {

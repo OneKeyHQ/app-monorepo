@@ -421,6 +421,7 @@ export interface IMobileLayoutProps {
   pendingMarketAsset?: IMarketDetailResponsiveLayoutProps['pendingMarketAsset'];
   retryMarketAsset?: () => void;
   isInitialContentPending?: boolean;
+  isTokenDetailRequestPending?: boolean;
   disablePerpsBanner?: boolean;
   disableTrade?: boolean;
   isChartFullscreen: boolean;
@@ -443,6 +444,7 @@ export function MobileLayout({
   pendingMarketAsset,
   retryMarketAsset,
   isInitialContentPending,
+  isTokenDetailRequestPending,
   disablePerpsBanner = false,
   disableTrade,
   isChartFullscreen,
@@ -1113,6 +1115,7 @@ export function MobileLayout({
             <InformationPanel
               mobileDetailKind={detailKind}
               pendingMarketAsset={pendingMarketAsset}
+              isTokenDetailRequestPending={isTokenDetailRequestPending}
             />
           </DelayedFreeze>
         </YStack>
@@ -1345,6 +1348,7 @@ export function MobileLayout({
     handleNativeIndicatorQuickBarChange,
     handleNativeSubIndicatorCountChange,
     intl,
+    isTokenDetailRequestPending,
     isChartFullscreen,
     isNative,
     handleChartShown,
