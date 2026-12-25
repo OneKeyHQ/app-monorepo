@@ -61,7 +61,7 @@ export function presentIntercomSupportUi(
   // support home.
   let screen = EIntercomRoutes.Home;
   let selectedBranch: 'rn-conversation' | 'rn-messages' | 'rn-home' = 'rn-home';
-  if (params.conversationId || params.composeId) {
+  if (params.conversationId || params.composeId || params.logs) {
     screen = EIntercomRoutes.Conversation;
     selectedBranch = 'rn-conversation';
   } else if (hasUnread) {

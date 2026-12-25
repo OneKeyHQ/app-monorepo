@@ -4,6 +4,8 @@ export type IShowIntercomParams = {
   requestId?: string;
   conversationId?: string;
   context?: ISupportContextInput;
+  // Opens the conversation, or a new one, with the card that asks for logs.
+  logs?: boolean;
 };
 
 export function createIntercomOpenGuard(onError: (error: unknown) => void) {
@@ -43,7 +45,7 @@ export function createIntercomOpenGuard(onError: (error: unknown) => void) {
       const targeted = !!params?.conversationId;
       const key = params?.context
         ? `context:${params.context.key}`
-        : (params?.requestId ?? '');
+        : `${params?.logs ? 'logs' : ''}${params?.requestId ?? ''}`;
       if (targeted) {
         // A late ordinary open must not replace a notification's conversation.
         current.conversationRevision += 1;

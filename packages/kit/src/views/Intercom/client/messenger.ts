@@ -656,6 +656,7 @@ async function openIntercom(
             userId,
             requestId: params?.requestId,
             conversationId: params?.conversationId,
+            logs: params?.logs,
             ...openContext?.(),
           },
           { hasUnread: unreadIds.size > 0, inPanel },

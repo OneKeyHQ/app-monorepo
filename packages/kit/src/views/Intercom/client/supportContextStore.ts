@@ -28,6 +28,9 @@ export type ISupportContextEntry = {
   attempted: boolean;
   // Where it is, or was tried. Without one it was to start a conversation.
   conversationId?: string;
+  // Diagnostic logs along with it: ticked, then allowed with the send button.
+  // They go out once this is sent.
+  logs?: 'ticked' | 'allowed';
   // Opened again after it was sent: its message comes into view.
   locate?: boolean;
 };
@@ -48,7 +51,20 @@ export function updateSupportContext(
   patch: Partial<ISupportContextEntry>,
 ) {
   // Sent is final, whatever a late answer of its request says.
-  if (entries.get(id)?.status !== 'sent') patchEntry(id, patch);
+  if (entries.get(id)?.status === 'sent') return;
+  // A card that was put away takes the consent to the logs with it.
+  patchEntry(
+    id,
+    patch.status === 'dismissed' ? { ...patch, logs: undefined } : patch,
+  );
+}
+
+// True once, when this was sent and the user wants the logs to follow.
+export function takeSupportContextLogs(id: string) {
+  const entry = entries.get(id);
+  if (entry?.status !== 'sent' || !entry.logs) return false;
+  patchEntry(id, { logs: undefined });
+  return entry.logs === 'allowed';
 }
 
 export const finishLocatingSupportContext = (id: string) =>

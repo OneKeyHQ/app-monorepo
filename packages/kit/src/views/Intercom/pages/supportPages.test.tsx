@@ -39,6 +39,7 @@ import {
   clearSupportContexts,
   openSupportContext,
 } from '../client/supportContextStore';
+import { clearSupportLogJobs } from '../client/supportLogStore';
 import { MessagePart } from '../components/MessagePart';
 import { cleanSupportImage, pickSupportImage } from '../utils/pickSupportImage';
 
@@ -124,6 +125,40 @@ jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
   },
   showIntercom: jest.fn(),
 }));
+jest.mock('../client/lockState', () => ({
+  isIntercomLocked: () => mockLocked,
+  whenIntercomUnlocked: async () => undefined,
+}));
+const mockLogUploads: { resolve: () => void; reject: (e: Error) => void }[] =
+  [];
+jest.mock('@onekeyhq/kit/src/views/Setting/pages/Tab/exportLogs', () => ({
+  collectLogDigest: async () => ({ sizeBytes: 1 }),
+  disposeLogDigest: async () => undefined,
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Setting/pages/Tab/exportLogs/uploadLogsWithRetry',
+  () => ({
+    uploadLogsWithRetry: () =>
+      new Promise<void>((resolve, reject) => {
+        mockLogUploads.push({ resolve, reject });
+      }),
+    isLogUploadRateLimitError: () => false,
+  }),
+);
+const mockShowLogsContents = jest.fn<void, []>();
+jest.mock(
+  '@onekeyhq/kit/src/views/Setting/pages/Tab/exportLogs/showDiagnosticLogsContentsDialog',
+  () => ({ showDiagnosticLogsContentsDialog: () => mockShowLogsContents() }),
+);
+let mockUploadsInTab = false;
+const mockAskInTab = jest.fn<void, [string?]>();
+jest.mock('../client/supportLogHandoff', () => ({
+  uploadsLogsInTab: () => mockUploadsInTab,
+  askForLogsInTab: (id?: string) => mockAskInTab(id),
+}));
+jest.mock('@onekeyhq/shared/src/utils/getInstanceId', () => ({
+  getInstanceId: async () => 'install-1',
+}));
 jest.mock('@onekeyhq/shared/src/modules3rdParty/intercom/upload', () => ({
   uploadIntercomImage: jest.fn(),
 }));
@@ -132,6 +167,7 @@ jest.mock('@onekeyhq/shared/src/utils/dateUtils', () => ({
   __esModule: true,
   default: { formatDate: () => '12:00', formatTime: () => '12:00' },
   formatRelativeDate: () => 'Today',
+  formatDateWithTimeZone: () => '2026-12-25 20:48 GMT+8',
   formatRelativeTimeAbbr: () => '1m',
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useThemeVariant', () => ({
@@ -157,6 +193,9 @@ jest.mock('@onekeyhq/shared/src/locale', () => ({
     support_context_decline__action: 'Don’t send',
     support_context_buy_order__title: 'Buy order',
     support_context_send_details__action: 'Send details',
+    support_diagnostic_logs__action: 'Diagnostic logs',
+    support_log_consent_send__title: 'Send diagnostic logs?',
+    global_remove: 'Remove',
     global_no_data: 'No data',
     global_refresh: 'Refresh',
     support_collaboration__action: 'Collaboration in the app language',
@@ -182,7 +221,10 @@ jest.mock('@react-navigation/elements', () => ({
   ),
 }));
 jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+  useIntl: () => ({
+    locale: 'en-US',
+    formatMessage: ({ id }: { id: string }) => id,
+  }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -471,7 +513,10 @@ jest.mock('@onekeyhq/components', () => {
       aria-label={accessibilityLabel}
       title={title}
       disabled={disabled}
-      onClick={onPress}
+      onClick={(event) => {
+        event.stopPropagation();
+        onPress?.();
+      }}
     >
       {children}
     </button>
@@ -563,6 +608,26 @@ jest.mock('@onekeyhq/components', () => {
     }),
     Spinner: () => <div>Loading</div>,
     Icon: () => null,
+    Checkbox: ({
+      testID,
+      value,
+      disabled,
+      onChange,
+    }: {
+      testID: string;
+      value: boolean;
+      disabled: boolean;
+      onChange: (value: boolean) => void;
+    }) => (
+      <input
+        type="checkbox"
+        data-testid={testID}
+        checked={value}
+        disabled={disabled}
+        onClick={(event) => event.stopPropagation()}
+        onChange={() => onChange(!value)}
+      />
+    ),
     Image: ({
       source,
       cachePolicy,
@@ -926,6 +991,9 @@ beforeEach(() => {
   mockPrime = { isLoggedIn: false };
   mockSearchComposing = false;
   clearSupportContexts();
+  clearSupportLogJobs();
+  mockLogUploads.length = 0;
+  mockUploadsInTab = false;
   mockLiveSession = undefined;
   mockResponses.clear();
   mockRoute.name = 'IntercomConversation';
@@ -1231,7 +1299,7 @@ it('cleans a delayed image selection when the route changes', async () => {
   mockRoute.params = { userId: null, conversationId: '42' };
   const view = render(<SupportScreen />);
   await screen.findByText('Hello support');
-  fireEvent.click(screen.getByTestId('support-add-image'));
+  fireEvent.click(screen.getByTestId('support-add-photo'));
   mockRoute.params = { userId: null };
   view.rerender(<SupportScreen />);
   await act(async () =>
@@ -1262,7 +1330,7 @@ it('aborts an old route upload and never posts its late result into either conve
   mockRoute.params = { userId: null, conversationId: '42' };
   const view = render(<SupportScreen />);
   await screen.findByText('Hello support');
-  fireEvent.click(screen.getByTestId('support-add-image'));
+  fireEvent.click(screen.getByTestId('support-add-photo'));
   await screen.findByTestId('support-remove-image');
   fireEvent.click(screen.getByTestId('support-send'));
   await waitFor(() => expect(uploadIntercomImage).toHaveBeenCalled());
@@ -2348,6 +2416,179 @@ describe('page information', () => {
     );
     expect(screen.queryByTestId('support-context-request')).toBeNull();
   });
+
+  describe('diagnostic logs', () => {
+    afterEach(() => mockSetParams.mockReset());
+    const finishUpload = () =>
+      act(async () => mockLogUploads.at(-1)?.resolve());
+    const logTexts = (server: ReturnType<typeof mockServer>, id: string) =>
+      (server.threads.get(id) ?? []).filter(({ body }) =>
+        JSON.stringify(body).includes('Diagnostic logs'),
+      );
+    const order = () =>
+      [...document.querySelectorAll('[data-testid]')]
+        .map((element) => element.getAttribute('data-testid') ?? '')
+        .filter((id) => /^support-(message-part|logs-pending)/.test(id));
+    // The page's own route changes, as the navigator would.
+    const followParams = (view: ReturnType<typeof render>) =>
+      mockSetParams.mockImplementation((params) => {
+        mockRoute.params = { ...mockRoute.params, ...params };
+        // An effect may have asked for it.
+        queueMicrotask(() => view.rerender(<SupportScreen />));
+      });
+
+    it('goes along only when ticked and sent', async () => {
+      const server = mockServer();
+      openCard();
+      const box = await screen.findByTestId<HTMLInputElement>(
+        'support-logs-checkbox',
+      );
+      expect(box.checked).toBe(false);
+      fireEvent.click(screen.getByTestId('support-logs-contents'));
+      expect(mockShowLogsContents).toHaveBeenCalledTimes(1);
+      fireEvent.click(box);
+      fireEvent.click(box);
+      expect(mockLogUploads).toHaveLength(0);
+      fireEvent.click(screen.getByTestId('support-context-allow'));
+      await screen.findByTestId('support-context-message');
+      expect(server.writes).toBe(1);
+      expect(mockLogUploads).toHaveLength(0);
+      expect(screen.queryByTestId('support-logs-pending')).toBeNull();
+    });
+
+    it('stays last while the user goes on, and is sent once', async () => {
+      const server = mockServer();
+      openCard();
+      fireEvent.click(await screen.findByTestId('support-logs-checkbox'));
+      const allow = screen.getByTestId('support-context-allow');
+      fireEvent.click(allow);
+      fireEvent.click(allow);
+      await screen.findByTestId('support-logs-pending');
+      expect(server.writes).toBe(1);
+      expect(mockLogUploads).toHaveLength(1);
+      // One at a time: the add button has nothing to offer.
+      expect(screen.queryByTestId('support-add-logs')).toBeNull();
+      await enterMessage('One more thing');
+      await waitFor(() => expect(server.writes).toBe(2));
+      expect(order().at(-1)).toBe('support-logs-pending');
+      await finishUpload();
+      await waitFor(() =>
+        expect(screen.queryByTestId('support-logs-pending')).toBeNull(),
+      );
+      expect(logTexts(server, '50')).toHaveLength(1);
+      expect(server.threads.get('50')).toHaveLength(3);
+      expect(order()).toHaveLength(3);
+      screen.getByTestId('support-add-logs');
+    });
+
+    it('goes on when the page is closed', async () => {
+      const server = mockServer();
+      const view = openCard();
+      fireEvent.click(await screen.findByTestId('support-logs-checkbox'));
+      fireEvent.click(screen.getByTestId('support-context-allow'));
+      await screen.findByTestId('support-logs-pending');
+      view.unmount();
+      await finishUpload();
+      await waitFor(() => expect(logTexts(server, '50')).toHaveLength(1));
+    });
+
+    it('is asked for in a conversation, and cancelled there', async () => {
+      const server = mockServer();
+      addThread(server, '60');
+      mockRoute.params = { userId: null, conversationId: '60' };
+      const view = render(<SupportScreen />);
+      followParams(view);
+      await screen.findByTestId('support-message-first-60');
+      fireEvent.click(await screen.findByTestId('support-add-logs'));
+      fireEvent.click(await screen.findByTestId('support-logs-decline'));
+      await screen.findByTestId('support-add-logs');
+      expect(screen.queryByTestId('support-logs-request')).toBeNull();
+      expect(mockLogUploads).toHaveLength(0);
+      fireEvent.click(screen.getByTestId('support-add-logs'));
+      fireEvent.click(await screen.findByTestId('support-logs-allow'));
+      await screen.findByTestId('support-logs-pending');
+      fireEvent.click(screen.getByTestId('support-logs-cancel'));
+      await finishUpload();
+      expect(screen.queryByTestId('support-logs-pending')).toBeNull();
+      expect(server.writes).toBe(0);
+    });
+
+    it('starts the conversation when nothing was written', async () => {
+      const server = mockServer();
+      mockRoute.params = { userId: null, logs: true };
+      const view = render(<SupportScreen />);
+      followParams(view);
+      const allow =
+        await screen.findByTestId<HTMLButtonElement>('support-logs-allow');
+      await waitFor(() => expect(allow.disabled).toBe(false));
+      fireEvent.click(allow);
+      await screen.findByTestId('support-logs-pending');
+      await finishUpload();
+      await screen.findByTestId('support-context-message');
+      expect(mockRoute.params.conversationId).toBe('50');
+      expect(server.writes).toBe(1);
+    });
+
+    it('forgets the consent of a card that was put away', async () => {
+      const server = mockServer();
+      server.lose = true;
+      openCard();
+      fireEvent.click(await screen.findByTestId('support-logs-checkbox'));
+      const answer = mockRequest.getMockImplementation();
+      let offline = true;
+      mockRequest.mockImplementation(async (path, parameters) => {
+        if (path === 'conversations' && offline)
+          throw new OneKeyLocalError('offline');
+        return answer?.(path, parameters);
+      });
+      fireEvent.click(screen.getByTestId('support-context-allow'));
+      await screen.findByText('Retry');
+      fireEvent.click(screen.getByTestId('support-context-decline'));
+      // It had arrived after all.
+      offline = false;
+      server.lose = false;
+      await enterMessage('Are you there?');
+      await screen.findByTestId('support-context-message');
+      expect(mockLogUploads).toHaveLength(0);
+    });
+
+    it('keeps the logs sent before when others follow', async () => {
+      const server = mockServer();
+      addThread(server, '60');
+      const answer = mockRequest.getMockImplementation();
+      // The thread is not read again meanwhile.
+      const first = await answer?.('conversations/60');
+      mockRequest.mockImplementation(async (path, parameters) =>
+        path === 'conversations/60' ? first : answer?.(path, parameters),
+      );
+      mockRoute.params = { userId: null, conversationId: '60' };
+      const view = render(<SupportScreen />);
+      followParams(view);
+      for (const count of [1, 2]) {
+        fireEvent.click(await screen.findByTestId('support-add-logs'));
+        fireEvent.click(await screen.findByTestId('support-logs-allow'));
+        await screen.findByTestId('support-logs-pending');
+        await finishUpload();
+        await waitFor(() =>
+          expect(screen.getAllByTestId('support-context-message')).toHaveLength(
+            count,
+          ),
+        );
+      }
+    });
+
+    it('moves to a tab from a window that closes by itself', async () => {
+      const server = mockServer();
+      mockUploadsInTab = true;
+      openCard();
+      fireEvent.click(await screen.findByTestId('support-logs-checkbox'));
+      fireEvent.click(screen.getByTestId('support-context-allow'));
+      await waitFor(() => expect(mockAskInTab).toHaveBeenCalledWith('50'));
+      expect(mockAskInTab).toHaveBeenCalledTimes(1);
+      expect(server.writes).toBe(1);
+      expect(mockLogUploads).toHaveLength(0);
+    });
+  });
 });
 
 it.each(['cursor', 'page'] as const)(
@@ -2486,7 +2727,7 @@ it('disables native image caching for selected, pending and received attachments
   );
   const view = render(<SupportScreen />);
   await screen.findByAltText('Support attachment');
-  fireEvent.click(screen.getByTestId('support-add-image'));
+  fireEvent.click(screen.getByTestId('support-add-photo'));
   await screen.findByTestId('support-remove-image');
   expect(screen.getAllByAltText('Support attachment')).toHaveLength(2);
   for (const image of screen.getAllByAltText('Support attachment'))

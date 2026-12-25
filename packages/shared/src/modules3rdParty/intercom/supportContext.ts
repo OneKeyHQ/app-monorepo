@@ -30,13 +30,15 @@ type IName = {
   label: ETranslations;
 };
 type ITitle = IName & { icon: IKeyOfIcons };
-type IField = IName & {
+type IField = Omit<IName, 'label'> & {
+  // None: the user reads the name that support reads.
+  label?: ETranslations;
   // Holds a transaction hash, the only place a 64-digit hex value may appear:
   // anywhere else it could be a private key.
   hash?: boolean;
 };
 const registry =
-  <N extends IName>() =>
+  <N extends ITitle | IField>() =>
   <T extends string>(names: Record<T, N>) =>
     names;
 
@@ -45,6 +47,12 @@ export const SUPPORT_TITLES = registry<ITitle>()({
     wire: 'Buy order',
     label: ETranslations.support_context_buy_order__title,
     icon: 'CurrencyDollarOutline',
+  },
+  // Not from a page: tells where uploaded logs are (supportLogUpload).
+  logs: {
+    wire: 'Diagnostic logs',
+    label: ETranslations.support_diagnostic_logs__action,
+    icon: 'CodeLinesOutline',
   },
 });
 
@@ -69,6 +77,8 @@ export const SUPPORT_FIELDS = registry<IField>()({
     label: ETranslations.global_transaction_id,
     hash: true,
   },
+  instanceId: { wire: 'Instance ID' },
+  uploadedAt: { wire: 'Uploaded' },
   // Always added, see buildSupportContext.
   app: {
     wire: 'App version',
@@ -82,7 +92,7 @@ type ISupportFieldName = keyof typeof SUPPORT_FIELDS;
 export type ISupportContextInput = {
   // The same for the same thing, say `buy:<order id>`. Never sent.
   key: string;
-  title: ISupportTitleName;
+  title: Exclude<ISupportTitleName, 'logs'>;
   // The headline: a few words that tell this one from others, cut at 120
   // characters. A long text, say an error, belongs in a field.
   description?: string;
@@ -172,7 +182,7 @@ export function supportContextToText(context: ISupportContext) {
   ].join('\n');
 }
 
-const byWire = <T extends string>(names: Record<T, IName>) =>
+const byWire = <T extends string>(names: Record<T, { wire: string }>) =>
   new Map((Object.keys(names) as T[]).map((name) => [names[name].wire, name]));
 const titleByWire = byWire(SUPPORT_TITLES);
 const fieldByWire = byWire(SUPPORT_FIELDS);

@@ -41,6 +41,7 @@ import type {
   IIntercomImage as IPickedImage,
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
 import {
+  SUPPORT_TITLES,
   parseSupportContextPart,
   supportContextToText,
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/supportContext';
@@ -60,16 +61,32 @@ import type { IImeKeyboardEventLike } from '@onekeyhq/shared/src/utils/imeUtils'
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import {
+  findCreatedConversation,
+  hasMessage,
+} from '../client/findConversation';
+import {
   finishLocatingSupportContext,
   leaveSupportContext,
   restoreSupportContext,
+  takeSupportContextLogs,
   updateSupportContext,
   useSupportContext,
 } from '../client/supportContextStore';
+import { askForLogsInTab, uploadsLogsInTab } from '../client/supportLogHandoff';
+import { useSupportLogJob } from '../client/supportLogStore';
+import {
+  holdSupportLogs,
+  startSupportLogUpload,
+} from '../client/supportLogUpload';
 import { MessagePart, MessagePartSkeleton } from '../components/MessagePart';
 import { SupportAvatars } from '../components/SupportAvatar';
 import { SupportContextRequest } from '../components/SupportContextCard';
 import { SupportError } from '../components/SupportError';
+import {
+  SupportLogsBubble,
+  SupportLogsOption,
+  SupportLogsRequest,
+} from '../components/SupportLogs';
 import { SupportPageHeader } from '../components/SupportPageHeader';
 import {
   SupportPrimeNote,
@@ -81,6 +98,7 @@ import { useSupportNavigation } from '../hooks/useSupportNavigation';
 import { useSupportResource } from '../hooks/useSupportResource';
 import { cleanSupportImage, pickSupportImage } from '../utils/pickSupportImage';
 
+import type { ISentMessage } from '../client/findConversation';
 import type { ISupportSessionProps } from '../components/SupportSessionBoundary';
 import type { RouteProp } from '@react-navigation/native';
 import type { TextInputInstance } from 'react-native';
@@ -97,8 +115,6 @@ type IOutgoing = {
   status: 'sending' | 'failed';
 };
 
-type ISentMessage = Pick<IOutgoing, 'id' | 'createdAt'>;
-
 // Stands in for an existing thread, which has bubbles from both sides.
 const MESSAGE_PLACEHOLDERS = [
   { isAdmin: true, width: 220 },
@@ -106,8 +122,8 @@ const MESSAGE_PLACEHOLDERS = [
   { isAdmin: true, width: 260 },
 ];
 
-const hasMessage = (conversation: IIntercomConversation, id: string) =>
-  conversation.parts.some((part) => part.clientId === id);
+const isLogsPart = (part: IIntercomPart) =>
+  parseSupportContextPart(part)?.title === 'logs';
 
 // Seconds. The official Messenger, too, starts anew after a closed one.
 const ONGOING_PERIOD = 7 * 24 * 60 * 60;
@@ -124,46 +140,6 @@ async function findOngoingConversation(session: IIntercomMessengerSession) {
     .toSorted((a, b) => b.updatedAt - a.updatedAt);
   // The inbox has only the last message.
   return latest && session.getConversation(latest.id);
-}
-
-// The conversation that any of these messages created without telling us.
-async function findCreatedConversation(
-  session: IIntercomMessengerSession,
-  messages: ISentMessage[],
-) {
-  const matches = (conversation: IIntercomConversation) =>
-    messages.some(({ id }) => hasMessage(conversation, id));
-  const since = Math.min(...messages.map(({ createdAt }) => createdAt ?? 0));
-  let inbox = await session.listConversations();
-  const visited = new Set<string>();
-  for (;;) {
-    for (const conversation of inbox.conversations) {
-      if (matches(conversation)) return conversation;
-      // The inbox may contain only the latest admin reply. Fetch recent threads
-      // to find the original client UUID without ever replaying the write.
-      if (!conversation.updatedAt || conversation.updatedAt >= since) {
-        const full = await session.getConversation(conversation.id);
-        if (matches(full)) return full;
-      }
-    }
-    if (
-      !inbox.hasMore ||
-      (inbox.conversations.length > 0 &&
-        inbox.conversations.every(
-          (conversation) =>
-            conversation.updatedAt > 0 && conversation.updatedAt < since,
-        ))
-    )
-      return undefined;
-    let cursor: string | undefined;
-    if (inbox.nextPage !== undefined) cursor = `page:${inbox.nextPage}`;
-    else if (inbox.before !== undefined) cursor = `before:${inbox.before}`;
-    // An incomplete or looping scan must never authorize another creation.
-    if (!cursor || visited.has(cursor))
-      throw new OneKeyLocalError('Support conversation recovery is incomplete');
-    visited.add(cursor);
-    inbox = await session.listConversations(inbox);
-  }
 }
 
 // A tablet browser that requests the desktop site sends a desktop user agent,
@@ -204,6 +180,7 @@ function SupportComposer({
   onPickImage,
   onRemoveImage,
   contextAction,
+  onAddLogs,
   onSend,
 }: {
   ref: Ref<ISupportComposerHandle>;
@@ -218,6 +195,7 @@ function SupportComposer({
   onRemoveImage: () => void;
   // Brings back the card that the user closed.
   contextAction?: { label: string; onPress: () => void };
+  onAddLogs?: () => void;
   // True when the message was taken and the draft can be cleared.
   onSend: (text: string) => boolean;
 }) {
@@ -281,6 +259,7 @@ function SupportComposer({
   });
   const addImageLabel = intl.formatMessage({ id: ETranslations.global_add });
   const sendLabel = intl.formatMessage({ id: ETranslations.global_send });
+  const hasMenu = !!contextAction || !!onAddLogs;
   const addButton = (
     <IconButton
       testID="support-add-image"
@@ -297,7 +276,7 @@ function SupportComposer({
       iconSize="$4.5"
       disabled={busy || !editable}
       onPress={
-        contextAction
+        hasMenu
           ? undefined
           : () => {
               void onPickImage();
@@ -363,7 +342,7 @@ function SupportComposer({
         {/* One row while short; the field grows upward and the buttons stay
             on its last line. */}
         <XStack alignItems="flex-end" p="$1.5" gap="$1">
-          {contextAction ? (
+          {hasMenu ? (
             <ActionList
               title={addImageLabel}
               placement="top-start"
@@ -384,15 +363,34 @@ function SupportComposer({
                     void onPickImage();
                   },
                 },
-                {
-                  testID: 'support-add-context',
-                  icon: 'FileTextOutline',
-                  label: contextAction.label,
-                  onPress: (close) => {
-                    close();
-                    contextAction.onPress();
-                  },
-                },
+                ...(contextAction
+                  ? [
+                      {
+                        testID: 'support-add-context',
+                        icon: 'FileTextOutline' as const,
+                        label: contextAction.label,
+                        onPress: (close: () => void) => {
+                          close();
+                          contextAction.onPress();
+                        },
+                      },
+                    ]
+                  : []),
+                ...(onAddLogs
+                  ? [
+                      {
+                        testID: 'support-add-logs',
+                        icon: SUPPORT_TITLES.logs.icon,
+                        label: intl.formatMessage({
+                          id: SUPPORT_TITLES.logs.label,
+                        }),
+                        onPress: (close: () => void) => {
+                          close();
+                          onAddLogs();
+                        },
+                      },
+                    ]
+                  : []),
               ]}
               renderTrigger={addButton}
             />
@@ -484,6 +482,8 @@ function SupportConversationContent({
   const isPrime = useSupportIsPrime();
   const [conversationId, setConversationId] = useState(route.conversationId);
   const supportContext = useSupportContext(route.composeId);
+  const { key: pageKey } = useRoute();
+  const logJob = useSupportLogJob({ pageKey, conversationId });
   // Opened with something to send. A page that was there before and is handed
   // something stays with the conversation it has, a new one too.
   const [joinsOngoing] = useState(
@@ -595,18 +595,35 @@ function SupportConversationContent({
       // Mark only a conversation committed to the active screen as read.
       void session?.markRead(current.id).catch(() => undefined);
   }, [active, conversationId, current, session]);
+  // The logs may start the conversation, when nothing was written before.
+  const logConversation = logJob?.conversation;
+  useEffect(() => {
+    if (!conversationId && logConversation) acceptConversation(logConversation);
+  }, [acceptConversation, conversationId, logConversation]);
+  const logPart = logJob?.part;
+  // Stays when other logs take the place of this job.
+  useEffect(() => {
+    if (logPart) setConfirmed((previous) => [...previous, logPart]);
+  }, [logPart]);
   const parts = useMemo(() => {
     const all = new Map<string, IIntercomPart>();
     for (const part of [
       ...(current?.parts ?? open?.initialParts ?? []),
       ...confirmed,
+      ...(logPart ? [logPart] : []),
     ]) {
       if (!all.has(part.id)) all.set(part.id, part);
     }
     return Array.from(all.values()).toSorted(
       (a, b) => a.createdAt - b.createdAt,
     );
-  }, [current, open, confirmed]);
+  }, [current, open, confirmed, logPart]);
+  const pendingLogs =
+    logJob &&
+    logJob.stage !== 'sent' &&
+    !parts.some((part) => part.clientId === logJob.clientId)
+      ? logJob
+      : undefined;
   // Nothing to follow before the first message: following would scroll the
   // centered greeting off screen when the keyboard shrinks the thread.
   // The card has its buttons at the end, so it is followed like a message.
@@ -614,10 +631,16 @@ function SupportConversationContent({
     supportContext?.status === 'dismissed' || supportContext?.status === 'sent'
       ? undefined
       : supportContext?.status;
+  const asksForLogs = !!route.logs && !contextStatus && !pendingLogs;
   const { scrollProps, followLatest, stopFollowing, locate } =
     useSupportAutoScroll(
       list,
-      active && (parts.length > 0 || !!pending || !!contextStatus),
+      active &&
+        (parts.length > 0 ||
+          !!pending ||
+          !!contextStatus ||
+          !!pendingLogs ||
+          asksForLogs),
       !parts.length,
     );
   useEffect(() => {
@@ -639,14 +662,27 @@ function SupportConversationContent({
     });
   }, [parts, supportContext]);
   const contextPart = parts[contextIndex];
+  const startLogs = useCallback(
+    (targetId?: string) => {
+      if (uploadsLogsInTab()) void askForLogsInTab(targetId);
+      else
+        startSupportLogUpload({
+          userId: route.userId,
+          pageKey,
+          conversationId: targetId,
+        });
+    },
+    [pageKey, route.userId],
+  );
   useEffect(() => {
-    if (supportContext && contextPart && conversationId)
-      updateSupportContext(supportContext.id, {
-        status: 'sent',
-        conversationId,
-        locate: contextPart.clientId !== supportContext.clientId,
-      });
-  }, [supportContext, contextPart, conversationId]);
+    if (!supportContext || !contextPart || !conversationId) return;
+    updateSupportContext(supportContext.id, {
+      status: 'sent',
+      conversationId,
+      locate: contextPart.clientId !== supportContext.clientId,
+    });
+    if (takeSupportContextLogs(supportContext.id)) startLogs(conversationId);
+  }, [supportContext, contextPart, conversationId, startLogs]);
   const locateId =
     supportContext?.locate && contextPart ? supportContext.id : undefined;
   useEffect(() => {
@@ -655,7 +691,11 @@ function SupportConversationContent({
     finishLocatingSupportContext(locateId);
   }, [contextIndex, locate, locateId]);
   // The card may still be on its way from a page that was closed since.
-  const busy = !!pending || contextStatus === 'sending';
+  const busy =
+    !!pending ||
+    contextStatus === 'sending' ||
+    // The logs are starting the conversation.
+    (pendingLogs?.stage === 'sending' && !pendingLogs.conversationId);
   const canReply =
     active && (current?.canReply ?? open?.canWriteMessage ?? false);
   const repliesBlocked = current?.repliesBlocked ?? false;
@@ -725,12 +765,17 @@ function SupportConversationContent({
       // Whoever goes on without the card finds it behind the add button.
       else if (supportContext && contextStatus)
         updateSupportContext(supportContext.id, { status: 'dismissed' });
-      const markContextSent = (id: string) => {
-        if (prepared.contextId)
-          updateSupportContext(prepared.contextId, {
-            status: 'sent',
-            conversationId: id,
-          });
+      if (route.logs) navigation.setParams({ logs: undefined });
+      const releaseLogs = currentId ? undefined : holdSupportLogs(pageKey);
+      let sentTo: string | undefined;
+      const markSent = (id: string) => {
+        sentTo = id;
+        if (!prepared.contextId) return;
+        updateSupportContext(prepared.contextId, {
+          status: 'sent',
+          conversationId: id,
+        });
+        if (takeSupportContextLogs(prepared.contextId)) startLogs(id);
       };
       followLatest();
       try {
@@ -757,7 +802,7 @@ function SupportConversationContent({
         }
         const existing = accepted ?? created;
         if (existing && hasMessage(existing, prepared.id)) {
-          markContextSent(existing.id);
+          markSent(existing.id);
           setConfirmed(existing.parts);
           setPending(undefined);
           return;
@@ -794,7 +839,7 @@ function SupportConversationContent({
                 text: prepared.text,
               })
             : await session.reply(targetId, message);
-          markContextSent(targetId);
+          markSent(targetId);
           if (alive.current) setConfirmed((previous) => [...previous, part]);
         } else {
           if (!open)
@@ -804,7 +849,7 @@ function SupportConversationContent({
             open,
             quickReplyId: prepared.quickReply?.replyId,
           });
-          markContextSent(conversation.id);
+          markSent(conversation.id);
           acceptConversation(conversation);
         }
         if (alive.current) {
@@ -829,6 +874,7 @@ function SupportConversationContent({
         }
       } finally {
         sending.current = false;
+        releaseLogs?.(sentTo);
         // However it ended, also after the page closed or the app locked.
         if (prepared.contextId)
           updateSupportContext(prepared.contextId, { status: 'failed' });
@@ -847,6 +893,10 @@ function SupportConversationContent({
       repliesBlocked,
       supportContext,
       contextStatus,
+      route.logs,
+      navigation,
+      pageKey,
+      startLogs,
     ],
   );
   const pickImage = useCallback(async () => {
@@ -878,6 +928,10 @@ function SupportConversationContent({
   );
   const allowContext = () => {
     if (!supportContext || !canReply || busy) return;
+    // Only what the card shows: without the option, no logs.
+    updateSupportContext(supportContext.id, {
+      logs: supportContext.logs && !pendingLogs ? 'allowed' : undefined,
+    });
     void send({
       id: supportContext.clientId,
       contextId: supportContext.id,
@@ -920,6 +974,19 @@ function SupportConversationContent({
       context={contextRequest.context}
       status={contextRequest.status}
       disabled={!canReply || busy}
+      logs={
+        pendingLogs ? null : (
+          <SupportLogsOption
+            checked={!!contextRequest.logs}
+            disabled={contextRequest.status === 'sending'}
+            onChange={(checked) =>
+              updateSupportContext(contextRequest.id, {
+                logs: checked ? 'ticked' : undefined,
+              })
+            }
+          />
+        )
+      }
       onExpand={stopFollowing}
       onAllow={allowContext}
       onDecline={() =>
@@ -927,6 +994,29 @@ function SupportConversationContent({
       }
     />
   ) : null;
+  const showLogsRequest = (logs: boolean) =>
+    navigation.setParams({ logs: logs || undefined });
+  const addLogs = () => {
+    if (uploadsLogsInTab()) {
+      startLogs(conversationId);
+      return;
+    }
+    showLogsRequest(true);
+    followLatest();
+  };
+  const logsCard =
+    asksForLogs && !initialLoading ? (
+      <SupportLogsRequest
+        disabled={!canReply || busy}
+        onAllow={() => {
+          showLogsRequest(false);
+          startLogs(conversationId);
+          followLatest();
+        }}
+        onDecline={() => showLogsRequest(false)}
+      />
+    ) : null;
+  const card = contextCard ?? logsCard;
   const removeImage = useCallback(() => setImage(undefined), []);
   const footer = (
     <YStack gap="$3" py="$3">
@@ -1025,7 +1115,14 @@ function SupportConversationContent({
           )}
         </YStack>
       ) : null}
-      {contextCard}
+      {pendingLogs ? (
+        // Always last, as the message will be. A sent one stands here after
+        // the one above it, without the space of this footer.
+        <YStack mt={parts.length && !pending ? '$-3' : undefined}>
+          <SupportLogsBubble job={pendingLogs} />
+        </YStack>
+      ) : null}
+      {card}
     </YStack>
   );
   let emptyState: ReactElement | undefined;
@@ -1079,7 +1176,7 @@ function SupportConversationContent({
                   alignItems="center"
                   gap="$4"
                   pt="$4"
-                  pb={contextRequest ? '$3' : '$8'}
+                  pb={card ? '$3' : '$8'}
                   px="$4"
                 >
                   {open?.header.avatars.length ? (
@@ -1120,16 +1217,14 @@ function SupportConversationContent({
               flexGrow: 1,
               // The greeting and the card under it read as one group.
               justifyContent:
-                contextRequest &&
-                !parts.length &&
-                (!pending || pending.contextId)
+                card && !parts.length && (!pending || pending.contextId)
                   ? 'center'
                   : undefined,
             }}
             // Until the first message the greeting sits in the middle of the
             // empty thread, a little above center.
             ListHeaderComponentStyle={
-              parts.length || pending || contextRequest
+              parts.length || pending || pendingLogs || card
                 ? undefined
                 : INTRO_CENTERED_STYLE
             }
@@ -1142,6 +1237,9 @@ function SupportConversationContent({
               const next = parts[index + 1];
               const isSameGroup = (other?: IIntercomPart) =>
                 !!other &&
+                // Its time tells when the logs went out, not the text above.
+                !isLogsPart(item) &&
+                !isLogsPart(other) &&
                 other.author === item.author &&
                 other.isAdmin === item.isAdmin &&
                 Math.abs(other.createdAt - item.createdAt) < 120;
@@ -1208,6 +1306,7 @@ function SupportConversationContent({
               onPickImage={pickImage}
               onRemoveImage={removeImage}
               contextAction={contextAction}
+              onAddLogs={pendingLogs || card ? undefined : addLogs}
               onSend={sendDraft}
             />
           </Page.Footer>

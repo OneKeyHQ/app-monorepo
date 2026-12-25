@@ -5,6 +5,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { IDialogShowProps } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import type { IntlShape } from 'react-intl';
@@ -58,10 +59,13 @@ function DiagnosticLogCopySection({
 
 export function showDiagnosticLogsContentsDialog({
   intl,
+  overlayLevel,
 }: {
   intl: IntlShape;
+  overlayLevel?: IDialogShowProps['overlayLevel'];
 }) {
   return Dialog.show({
+    overlayLevel,
     icon: 'InfoCircleOutline',
     title: intl.formatMessage({
       id: ETranslations.settings_diagnostic_logs_privacy__title,

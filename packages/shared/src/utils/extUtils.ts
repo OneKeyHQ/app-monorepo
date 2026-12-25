@@ -4,6 +4,7 @@ import { EXT_ONEKEY_ID_AUTH_FLOW_PARAM } from '@onekeyhq/shared/src/consts/authC
 import {
   PRIME_CARD_CHECKOUT_EXT_HANDOFF_QUERY,
   PRIME_SUBSCRIPTION_EXT_HANDOFF_QUERY,
+  SUPPORT_LOGS_EXT_HANDOFF_QUERY,
 } from '@onekeyhq/shared/src/consts/deeplinkConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -349,7 +350,8 @@ function isDedicatedRootHandoff(hash: string) {
   return (
     params.has(EXT_ONEKEY_ID_AUTH_FLOW_PARAM) ||
     params.has(PRIME_SUBSCRIPTION_EXT_HANDOFF_QUERY) ||
-    params.has(PRIME_CARD_CHECKOUT_EXT_HANDOFF_QUERY)
+    params.has(PRIME_CARD_CHECKOUT_EXT_HANDOFF_QUERY) ||
+    params.has(SUPPORT_LOGS_EXT_HANDOFF_QUERY)
   );
 }
 

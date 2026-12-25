@@ -31,6 +31,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getCurrentVisibilityState,
   onVisibilityStateChange,
@@ -55,6 +56,13 @@ export function IntercomNotificationContainer() {
     subscribeToSupportPanel,
     isSupportPanelOpen,
   );
+  useEffect(() => {
+    // Its popup leaves the upload of diagnostic logs to this tab.
+    if (platformEnv.isExtensionUiExpandTab)
+      void import('@onekeyhq/kit/src/views/Intercom/client/supportLogHandoff').then(
+        ({ listenForLogsHandoff }) => listenForLogsHandoff(),
+      );
+  }, []);
   useEffect(() => onVisibilityStateChange(setForeground), []);
   useEffect(() => {
     const onPush = ({ conversationId }: { conversationId?: string }) => {
