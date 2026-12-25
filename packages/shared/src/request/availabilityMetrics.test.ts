@@ -212,6 +212,85 @@ describe('availabilityMetrics', () => {
     expect(createApiAvailabilityTiming({ url: '/relative' })).toBeUndefined();
   });
 
+  // The request log shares the host check and the first three path parts with
+  // these metrics: what they report stays the same.
+  it.each([
+    // A service of the API, on both domains.
+    [
+      'https://wallet.onekeycn.com/wallet/v1/account/token/list',
+      'wallet',
+      '/wallet/v1/account',
+    ],
+    [
+      'https://swap.onekeytest.com/swap/v1/quote/events?a=1#b',
+      'swap',
+      '/swap/v1/quote',
+    ],
+    [
+      'https://notification.onekeycn.com/notification/v1/message/list',
+      'notification',
+      '/notification/v1/message',
+    ],
+    [
+      'https://prime.onekeytest.com:8443/prime/v1/user/info',
+      'prime',
+      '/prime/v1/user',
+    ],
+    [
+      'https://wallet.staging.onekeytest.com/wallet/v1/account',
+      'wallet',
+      '/wallet/v1/account',
+    ],
+    // Any other host of the API domains.
+    ['https://config.onekeycn.com/data.json', 'onekeyApiOther', '/data.json'],
+    [
+      'https://tx.onekeytest.com/btc/address/bc1qexample0',
+      'onekeyApiOther',
+      '/btc/address/:id',
+    ],
+    // The other counted hosts.
+    ['https://api.hyperliquid.xyz/info', 'hyperliquid', '/info'],
+    [
+      'https://project.supabase.co/auth/v1/token?grant_type=refresh_token',
+      'supabase',
+      '/auth/v1/token',
+    ],
+    ['https://onekey.so/download', 'onekeyWeb', '/download'],
+    [
+      'https://app.onekey.so/market/token/evm--1',
+      'onekeyWeb',
+      '/market/token/:id',
+    ],
+    // Paths.
+    ['https://wallet.onekeycn.com', 'wallet', '/'],
+    ['https://wallet.onekeycn.com/wallet/', 'wallet', '/wallet'],
+    [
+      'https://wallet.onekeycn.com//wallet//v1/account/list',
+      'wallet',
+      '/wallet/v1/account',
+    ],
+    [
+      'https://wallet.onekeycn.com/Wallet/V1/Account/list',
+      'wallet',
+      '/wallet/v1/account',
+    ],
+    ['https://wallet.onekeycn.com/wallet/v1/0xabc', 'wallet', '/wallet/v1/:id'],
+  ])('reports %s as %s %s', (url, service, routeGroup) => {
+    expect(createApiAvailabilityTiming({ url })).toMatchObject({
+      service,
+      routeGroup,
+    });
+  });
+
+  it.each([
+    'https://onekeycn.com/wallet/v1/account',
+    'https://evilonekeycn.com/wallet/v1/account',
+    'https://wallet.onekeycn.com.evil.example/wallet/v1/account',
+    'https://wallet.onekeycn.com./wallet/v1/account',
+  ])('does not count %s', (url) => {
+    expect(createApiAvailabilityTiming({ url })).toBeUndefined();
+  });
+
   it.each([
     [
       'ok',
