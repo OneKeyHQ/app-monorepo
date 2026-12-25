@@ -2980,7 +2980,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
           const attempt =
             await this.backgroundApi.serviceHardwareUI.tryRunExclusiveOneKeyOperation(
               runUpload,
-              { deviceKey: targetKey },
+              { deviceKey: targetKey, priority: 'background' },
             );
           if (!attempt.acquired) {
             this.releaseInFlightReservation({

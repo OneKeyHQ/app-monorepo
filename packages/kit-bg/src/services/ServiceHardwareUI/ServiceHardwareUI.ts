@@ -69,6 +69,7 @@ import {
 import {
   HardwareProcessingManager,
   type IOneKeyHardwareOperationLease,
+  type IOneKeyHardwareOperationPriority,
 } from './HardwareProcessingManager';
 import { buildPassphraseUiResponsePayload } from './passphraseUiResponseUtils';
 
@@ -1459,14 +1460,17 @@ class ServiceHardwareUI extends ServiceBase {
     {
       deviceKey,
       lease,
+      priority,
     }: {
       deviceKey?: string;
       lease?: IOneKeyHardwareOperationLease;
+      priority?: IOneKeyHardwareOperationPriority;
     } = {},
   ) {
     return this.hardwareProcessingManager.runExclusiveOneKeyOperation({
       deviceKey,
       lease,
+      priority,
       operation,
     });
   }
@@ -1476,9 +1480,11 @@ class ServiceHardwareUI extends ServiceBase {
     {
       deviceKey,
       lease,
+      priority,
     }: {
       deviceKey?: string;
       lease?: IOneKeyHardwareOperationLease;
+      priority?: IOneKeyHardwareOperationPriority;
     } = {},
   ) {
     if (await this.isHardwareChannelBusy()) {
@@ -1487,6 +1493,7 @@ class ServiceHardwareUI extends ServiceBase {
     return this.hardwareProcessingManager.tryRunExclusiveOneKeyOperation({
       deviceKey,
       lease,
+      priority,
       operation,
     });
   }

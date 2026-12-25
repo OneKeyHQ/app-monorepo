@@ -3,9 +3,12 @@ import { E_ALREADY_LOCKED, Semaphore, tryAcquire } from 'async-mutex';
 import { UserCancelFromOutside } from '@onekeyhq/shared/src/errors';
 import type { EHardwareTransportType } from '@onekeyhq/shared/types';
 
+export type IOneKeyHardwareOperationPriority = 'normal' | 'background';
+
 export type IOneKeyHardwareOperationLease = {
   readonly deviceKey: string | undefined;
   readonly owner: symbol;
+  readonly priority?: IOneKeyHardwareOperationPriority;
   readonly signal?: AbortSignal;
 };
 
@@ -76,15 +79,18 @@ export class HardwareProcessingManager {
 
   private async runWithNewOneKeyOperationLease<T>({
     deviceKey,
+    priority = 'normal',
     operation,
   }: {
     deviceKey?: string;
+    priority?: IOneKeyHardwareOperationPriority;
     operation: (lease: IOneKeyHardwareOperationLease) => Promise<T>;
   }): Promise<T> {
     const controller = new AbortController();
     const acquiredLease: IOneKeyHardwareOperationLease = Object.freeze({
       deviceKey,
       owner: Symbol('onekey-hardware-operation'),
+      priority,
       signal: controller.signal,
     });
     this.activeOneKeyOperationLease = acquiredLease;
@@ -111,10 +117,12 @@ export class HardwareProcessingManager {
   runExclusiveOneKeyOperation<T>({
     deviceKey,
     lease,
+    priority = 'normal',
     operation,
   }: {
     deviceKey?: string;
     lease?: IOneKeyHardwareOperationLease;
+    priority?: IOneKeyHardwareOperationPriority;
     operation: (lease: IOneKeyHardwareOperationLease) => Promise<T>;
   }): Promise<T> {
     if (lease && lease === this.activeOneKeyOperationLease) {
@@ -123,9 +131,19 @@ export class HardwareProcessingManager {
       return operation(lease);
     }
 
+    // Main-flow calls preempt an active best-effort background lease so
+    // silent Portfolio / authenticator / time sync work never blocks user actions.
+    if (
+      priority === 'normal' &&
+      this.activeOneKeyOperationLease?.priority === 'background'
+    ) {
+      this.cancelOneKeyOperation(this.activeOneKeyOperationLease);
+    }
+
     return this.oneKeyOperationSemaphore.runExclusive(() =>
       this.runWithNewOneKeyOperationLease({
         deviceKey,
+        priority,
         operation,
       }),
     );
@@ -134,10 +152,12 @@ export class HardwareProcessingManager {
   async tryRunExclusiveOneKeyOperation<T>({
     deviceKey,
     lease,
+    priority = 'normal',
     operation,
   }: {
     deviceKey?: string;
     lease?: IOneKeyHardwareOperationLease;
+    priority?: IOneKeyHardwareOperationPriority;
     operation: (lease: IOneKeyHardwareOperationLease) => Promise<T>;
   }): Promise<ITryRunExclusiveOneKeyOperationResult<T>> {
     if (lease && lease === this.activeOneKeyOperationLease) {
@@ -163,6 +183,7 @@ export class HardwareProcessingManager {
         acquired: true,
         result: await this.runWithNewOneKeyOperationLease({
           deviceKey,
+          priority,
           operation,
         }),
       };
