@@ -19,10 +19,13 @@ import type {
   ITradingViewNativePriceUpdateData,
   ITradingViewNativeReferenceLineAction,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import { tradingViewNativeHyperliquidGateway } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/tradingViewNativeHyperliquidGateway';
 import { TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/liquidationMapScene';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -33,6 +36,7 @@ import {
   formatPerpLiquidationMapWhatIfLabels,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapSettings,
+  getPerpLiquidationMapSnapshotStart,
   getPerpLiquidationMapWhatIf,
 } from '../utils/perpLiquidationMap';
 
@@ -48,6 +52,9 @@ import type {
   IPerpLiquidationMapTradedPriceRange,
 } from '../utils/perpLiquidationMap';
 
+// A chart that stays open gets each snapshot sooner than this. An older one was
+// taken before the chart opened, or while the computer slept.
+const MISSED_PRICES_MIN_AGE_MS = 60_000;
 const EMPTY_COMPONENTS: ITradingViewNativeChartComponentNode[] = [];
 const EMPTY_GROUPS: IPerpLiquidationMapBucketGroup[] = [];
 // The what-if line starts 1% above the price, as the provider's does.
@@ -137,7 +144,14 @@ export function usePerpsNativeChartLiquidationMap(
   // for the market and snapshot the map had last, without a render, and
   // counted once that snapshot is back.
   const unseenPricesRef = useRef<
-    { coin: string; snapshotId: string; prices: number[] } | undefined
+    | {
+        coin: string;
+        snapshotId: string;
+        prices: number[];
+        /** Whether `addMissedPrices` has looked, which it does once. */
+        isChecked: boolean;
+      }
+    | undefined
   >(undefined);
   useLayoutEffect(() => {
     mapSourceRef.current = mapSource;
@@ -150,6 +164,7 @@ export function usePerpsNativeChartLiquidationMap(
         coin: mapSource.coin,
         snapshotId,
         prices: [],
+        isChecked: false,
       };
     }
   }, [mapSource]);
@@ -248,13 +263,51 @@ export function usePerpsNativeChartLiquidationMap(
     },
     [coin, isEnabled, isWhatIfShown],
   );
+  // A chart that opened after the snapshot was taken missed the prices in
+  // between. Unless one of its candles opened with the snapshot, the exchange's
+  // 1m candles tell them, asked for once for each market and snapshot. Their
+  // own memory takes the answer, so a late one never reaches another map.
+  const addMissedPrices = useCallback(async () => {
+    const source = mapSourceRef.current;
+    const candles = candlesRef.current;
+    const unseen = unseenPricesRef.current;
+    if (source?.coin !== coin || !candles?.length) return;
+    if (!unseen || unseen.isChecked) return;
+    unseen.isChecked = true;
+    const { asOf } = source.snapshot;
+    const now = Date.now();
+    const timeFrom = getPerpLiquidationMapSnapshotStart(asOf);
+    if (now - asOf < MISSED_PRICES_MIN_AGE_MS) return;
+    if (candles.some(({ t }) => t === timeFrom)) return;
+    try {
+      const { points } = await tradingViewNativeHyperliquidGateway.fetchCandles(
+        {
+          coin,
+          environment: 'mainnet',
+          interval: '1m',
+          timeFrom,
+          timeTo: Math.floor(now / 1000),
+          waitOutRateLimit: false,
+        },
+      );
+      unseen.prices.push(...points.flatMap(({ h, l }) => [h, l]));
+      const latestPrice = latestPriceRef.current;
+      if (latestPrice?.coin === coin) handlePriceUpdate(latestPrice);
+    } catch (error) {
+      // The amounts stay as they are.
+      defaultLogger.app.error.log(
+        `Perps liquidation map candles failed: ${toPlainErrorObject(error).name}`,
+      );
+    }
+  }, [coin, handlePriceUpdate]);
   // Switched on, or with a new snapshot, the map does not wait for a price to
   // leave out what was already traded through. Before paint, so no total
   // counts it.
   useLayoutEffect(() => {
     const latestPrice = latestPriceRef.current;
     if (mapSource && latestPrice?.coin === coin) handlePriceUpdate(latestPrice);
-  }, [coin, handlePriceUpdate, mapSource]);
+    void addMissedPrices();
+  }, [addMissedPrices, coin, handlePriceUpdate, mapSource]);
   // The chart reports a price before it has the candle that came with it, so
   // a new high or low is taken from the candle once it is there.
   const handleCandles = useCallback(
@@ -262,8 +315,9 @@ export function usePerpsNativeChartLiquidationMap(
       candlesRef.current = candles;
       const latestPrice = latestPriceRef.current;
       if (candles && latestPrice?.coin === coin) handlePriceUpdate(latestPrice);
+      void addMissedPrices();
     },
-    [coin, handlePriceUpdate],
+    [addMissedPrices, coin, handlePriceUpdate],
   );
 
   // The chart hands the hovered range straight to the card, so a pointer move

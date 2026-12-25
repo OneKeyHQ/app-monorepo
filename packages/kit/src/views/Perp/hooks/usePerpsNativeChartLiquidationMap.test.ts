@@ -8,6 +8,7 @@ import type {
   ITradingViewNativeReferenceLineComponent,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import { getPerpLiquidationMapBucketGroups } from '../utils/perpLiquidationMap';
 
@@ -26,6 +27,7 @@ let mockSettings: IPerpsLiquidationMapSettings | undefined;
 let mockEndpoint = 'https://utility.onekey-test.test';
 let mockLive: IPerpLiquidationMapLiveData = { status: 'idle' };
 const mockLiveParams = jest.fn();
+const mockFetchCandles = jest.fn();
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
   ...jest.requireActual<object>(
@@ -53,6 +55,15 @@ jest.mock('./usePerpLiquidationMapLiveData', () => ({
     return mockLive;
   },
 }));
+
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/tradingViewNativeHyperliquidGateway',
+  () => ({
+    tradingViewNativeHyperliquidGateway: {
+      fetchCandles: (params: unknown) => mockFetchCandles(params) as unknown,
+    },
+  }),
+);
 
 jest.mock('@onekeyhq/components', () => ({
   useThemeName: () => mockThemeName,
@@ -200,6 +211,8 @@ beforeEach(() => {
   mockEndpoint = 'https://utility.onekey-test.test';
   mockLive = { status: 'idle' };
   mockLiveParams.mockClear();
+  // Never answers.
+  mockFetchCandles.mockReset().mockReturnValue(new Promise(() => undefined));
   jest.useFakeTimers();
   jest.setSystemTime(NOW);
 });
@@ -792,5 +805,173 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     );
     expect(tradedPriceRange()).toEqual({ low: 59_900, high: MARK });
     expect(whatIfTitle(result)).toContain('→ $0 longs liquidated · 0 pos');
+  });
+
+  describe('prices between the snapshot and the opening of the chart', () => {
+    // Taken 20 seconds into its minute.
+    const MINUTE = (NOW - 5 * 60_000) / 1000;
+    const LATE: IPerpLiquidationMapLiveData = {
+      ...READY,
+      snapshot: { ...SNAPSHOT, asOf: MINUTE * 1000 + 20_000 },
+    };
+    const candle = (t: number, h: number, l: number) => ({
+      t,
+      o: MARK,
+      h,
+      l,
+      c: MARK,
+      v: 1,
+    });
+    // Its high and low may be older than the snapshot.
+    const HOUR = candle(Date.UTC(2026, 11, 1, 6) / 1000, 61_000, 59_000);
+    const MISSED = [
+      candle(MINUTE, 60_100, 59_900),
+      candle(MINUTE + 60, 60_300, 59_950),
+    ];
+    const setCandles = (result: IRenderedMap, candles = [HOUR]) =>
+      act(() => result.current.candlesRef(candles));
+    const rangeOf = (result: IRenderedMap) =>
+      findMap(result.current.chartComponents)?.props.tradedPriceRange;
+    const openChart = (live = LATE, candles = [HOUR]) => {
+      mockLive = live;
+      const chart = renderMap(BTC);
+      setCandles(chart.result, candles);
+      reportPrice(chart.result, MARK);
+      return chart;
+    };
+    // An answer of the exchange, for the test to send.
+    const holdAnswer = () => {
+      let send: (answer: { points: typeof MISSED }) => void = () => undefined;
+      mockFetchCandles.mockReturnValueOnce(
+        new Promise((resolve) => {
+          send = resolve;
+        }),
+      );
+      return () => act(async () => send({ points: MISSED }));
+    };
+
+    it('are asked for once and counted', async () => {
+      const answer = holdAnswer();
+      const { result, rerender } = openChart();
+      expect(mockFetchCandles).toHaveBeenCalledWith({
+        coin: 'BTC',
+        environment: 'mainnet',
+        interval: '1m',
+        timeFrom: MINUTE,
+        timeTo: NOW / 1000,
+        waitOutRateLimit: false,
+      });
+      expect(rangeOf(result)).toEqual({ low: MARK, high: MARK });
+      await answer();
+      expect(rangeOf(result)).toEqual({ low: 59_900, high: 60_300 });
+
+      for (const isOn of [false, true]) {
+        mockShowLiquidationMap = isOn;
+        mockLive = isOn ? { ...LATE } : { status: 'idle' };
+        rerender(BTC);
+        setCandles(result);
+        reportPrice(result, MARK);
+      }
+      expect(rangeOf(result)).toEqual({ low: 59_900, high: 60_300 });
+      expect(mockFetchCandles).toHaveBeenCalledTimes(1);
+    });
+
+    it('are asked for once the map is there, and for a later snapshot that is old too', () => {
+      const { result, rerender } = openChart({
+        status: 'loading',
+        coin: 'BTC',
+      });
+      expect(mockFetchCandles).not.toHaveBeenCalled();
+      mockLive = LATE;
+      rerender(BTC);
+      expect(mockFetchCandles).toHaveBeenCalledTimes(1);
+
+      // The computer slept: the next snapshot is three minutes old.
+      jest.setSystemTime(NOW + SNAPSHOT_INTERVAL_MS);
+      const asOf = NOW + SNAPSHOT_INTERVAL_MS - 3 * 60_000;
+      mockLive = {
+        ...LATE,
+        snapshot: { ...SNAPSHOT, asOf, snapshotId: 'snapshot-2' },
+      };
+      rerender(BTC);
+      setCandles(result);
+      expect(mockFetchCandles).toHaveBeenCalledTimes(2);
+      expect(mockFetchCandles).toHaveBeenLastCalledWith(
+        expect.objectContaining({ timeFrom: asOf / 1000 }),
+      );
+    });
+
+    it('are not asked for while the chart stays open', () => {
+      const live = {
+        ...READY,
+        snapshot: { ...SNAPSHOT, asOf: NOW - 45_000 },
+      };
+      const { result } = openChart(live);
+      jest.setSystemTime(NOW + 5 * 60_000);
+      setCandles(result);
+      reportPrice(result, MARK);
+      expect(mockFetchCandles).not.toHaveBeenCalled();
+    });
+
+    it('are not asked for where the candles of the chart tell them', () => {
+      const { result } = openChart(LATE, [
+        candle(MINUTE - 60, 61_000, 59_000),
+        ...MISSED,
+      ]);
+      expect(rangeOf(result)).toEqual({ low: 59_900, high: 60_300 });
+      expect(mockFetchCandles).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['snapshot', BTC, NOW - 45_000, 'snapshot-2'],
+      ['market', ETH, LATE.snapshot?.asOf ?? 0, 'snapshot-1'],
+    ])(
+      'never reach another %s with a late answer',
+      async (_, target, asOf, snapshotId) => {
+        const answer = holdAnswer();
+        const { result, rerender } = openChart();
+        mockLive = {
+          status: 'ready',
+          coin: target.coin,
+          map: makeMap(target.coin, 'revision-2'),
+          snapshot: { ...SNAPSHOT, asOf, snapshotId },
+        };
+        rerender(target);
+        reportPrice(result, MARK);
+        await answer();
+        reportPrice(result, MARK);
+        expect(rangeOf(result)).toEqual({ low: MARK, high: MARK });
+      },
+    );
+
+    it('are counted once the map is back on', async () => {
+      const answer = holdAnswer();
+      const { result, rerender } = openChart();
+      mockShowLiquidationMap = false;
+      mockLive = { status: 'idle' };
+      rerender(BTC);
+      await answer();
+
+      mockShowLiquidationMap = true;
+      mockLive = { ...LATE };
+      rerender(BTC);
+      expect(rangeOf(result)).toEqual({ low: 59_900, high: 60_300 });
+    });
+
+    it('leave the map as it is when the exchange refuses them', async () => {
+      const log = jest.spyOn(defaultLogger.app.error, 'log');
+      mockFetchCandles.mockRejectedValueOnce(new TypeError('refused'));
+      const { result } = openChart();
+      await act(async () => undefined);
+      expect(log.mock.calls).toEqual([
+        ['Perps liquidation map candles failed: TypeError'],
+      ]);
+      log.mockRestore();
+
+      setCandles(result);
+      reportPrice(result, 60_050);
+      expect(rangeOf(result)).toEqual({ low: MARK, high: 60_050 });
+      expect(mockFetchCandles).toHaveBeenCalledTimes(1);
+    });
   });
 });
