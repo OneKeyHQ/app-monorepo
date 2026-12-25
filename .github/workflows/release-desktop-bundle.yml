@@ -178,23 +178,47 @@ jobs:
 
       - name: 'Setup ENV'
         run: |
+          set -euo pipefail
           pkg_version=$(node -p "require('./apps/desktop/package.json').version")
+          if [[ ! "$pkg_version" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::Invalid package version format: $pkg_version"
+            exit 1
+          fi
           echo "pkg_version=$pkg_version"
           printf 'PKG_VERSION=%s\n' "$pkg_version" >> "$GITHUB_ENV"
           artifacts_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          echo "ARTIFACTS_URL=$artifacts_url" >> $GITHUB_ENV
-          if [ -z "${{ env.BUILD_BUNDLE_VERSION }}" ]; then
-            echo "BUILD_BUNDLE_VERSION=$(( $(date -u +%s) - $(date -u -d '2026-01-01T00:00:00' +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%S' '2026-01-01T00:00:00' +%s) ))" >> $GITHUB_ENV
+          printf 'ARTIFACTS_URL=%s\n' "$artifacts_url" >> "$GITHUB_ENV"
+          if [ -z "${BUILD_BUNDLE_VERSION:-}" ]; then
+            printf 'BUILD_BUNDLE_VERSION=%s\n' "$(( $(date -u +%s) - $(date -u -d '2026-01-01T00:00:00' +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%S' '2026-01-01T00:00:00' +%s) ))" >> "$GITHUB_ENV"
           fi
 
       - name: Override params from caller
         if: ${{ inputs.build_number }}
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_BUILD_BUNDLE_VERSION: ${{ inputs.build_bundle_version }}
         run: |
-          echo "BUILD_NUMBER=${{ inputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ inputs.build_bundle_version }}" >> $GITHUB_ENV
+          set -euo pipefail
+          if [[ ! "$INPUT_BUILD_NUMBER" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::Invalid build_number format: $INPUT_BUILD_NUMBER"
+            exit 1
+          fi
+          if [[ ! "$INPUT_BUILD_BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid build_bundle_version format: $INPUT_BUILD_BUNDLE_VERSION"
+            exit 1
+          fi
+          printf 'BUILD_NUMBER=%s\n' "$INPUT_BUILD_NUMBER" >> "$GITHUB_ENV"
+          printf 'BUILD_BUNDLE_VERSION=%s\n' "$INPUT_BUILD_BUNDLE_VERSION" >> "$GITHUB_ENV"
           # Also update .env file since shared-env already wrote the old values
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ inputs.build_bundle_version }}/" .env
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ inputs.build_number }}/" .env
+          node -e '
+            const fs = require("node:fs");
+            const buildNumber = process.env.INPUT_BUILD_NUMBER;
+            const bundleVersion = process.env.INPUT_BUILD_BUNDLE_VERSION;
+            let content = fs.readFileSync(".env", "utf8");
+            content = content.replace(/^BUNDLE_VERSION=.*/m, () => "BUNDLE_VERSION=" + bundleVersion);
+            content = content.replace(/^CI_BUILD_NUMBER=.*/m, () => "CI_BUILD_NUMBER=" + buildNumber);
+            fs.writeFileSync(".env", content);
+          '
 
       - name: Resolve branch and commit
         env:
@@ -202,7 +226,10 @@ jobs:
           INPUT_COMMIT: ${{ inputs.commit }}
           WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
           WR_COMMIT: ${{ github.event.workflow_run.head_sha }}
+          GH_REF_NAME: ${{ github.ref_name }}
+          GH_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
           if [ -n "$INPUT_BRANCH" ]; then
             BRANCH="$INPUT_BRANCH"
             COMMIT="$INPUT_COMMIT"
@@ -210,8 +237,8 @@ jobs:
             BRANCH="$WR_BRANCH"
             COMMIT="$WR_COMMIT"
           else
-            BRANCH="${{ github.ref_name }}"
-            COMMIT="${{ github.sha }}"
+            BRANCH="$GH_REF_NAME"
+            COMMIT="$GH_SHA"
           fi
           # Validate commit SHA format to prevent env injection
           if [[ ! "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
@@ -384,6 +411,7 @@ jobs:
 
       - name: Generate bundle info
         run: |
+          set -euo pipefail
           echo "current dir: $(pwd)"
           cd apps/desktop/bundle-zip
           echo "current dir: $(pwd)"
@@ -391,25 +419,30 @@ jobs:
           BUNDLE_SHA256=$(shasum -a 256 "$BUNDLE_FILE" | cut -d ' ' -f 1)
           BUNDLE_SIZE=$(stat -f%z "$BUNDLE_FILE" 2>/dev/null || stat -c%s "$BUNDLE_FILE")
           GENERATED_AT=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
-          APP_VERSION=$(echo ${{ env.BUILD_APP_VERSION }})
-          BUILD_NUMBER=$(echo ${{ env.BUILD_NUMBER }})
-          BUILD_BUNDLE_VERSION=$(echo ${{ env.BUILD_BUNDLE_VERSION }})
 
-          cat > electron-bundle.json.info << EOF
-          {
-            "fileName": "$BUNDLE_FILE",
-            "sha256": "$BUNDLE_SHA256",
-            "size": $BUNDLE_SIZE,
-            "generatedAt": "$GENERATED_AT",
-            "appVersion": "$APP_VERSION",
-            "buildNumber": "$BUILD_NUMBER",
-            "bundleVersion": "$BUILD_BUNDLE_VERSION",
-            "appType": "electron"
-          }
-          EOF
+          jq -n \
+            --arg fileName "$BUNDLE_FILE" \
+            --arg sha256 "$BUNDLE_SHA256" \
+            --argjson size "$BUNDLE_SIZE" \
+            --arg generatedAt "$GENERATED_AT" \
+            --arg appVersion "${BUILD_APP_VERSION}" \
+            --arg buildNumber "${BUILD_NUMBER}" \
+            --arg bundleVersion "${BUILD_BUNDLE_VERSION}" \
+            --arg appType "electron" \
+            '{
+              fileName: $fileName,
+              sha256: $sha256,
+              size: $size,
+              generatedAt: $generatedAt,
+              appVersion: $appVersion,
+              buildNumber: $buildNumber,
+              bundleVersion: $bundleVersion,
+              appType: $appType
+            }' > electron-bundle.json.info
 
       - name: Generate metadata.json.info
         run: |
+          set -euo pipefail
           echo "current dir: $(pwd)"
           cd apps/desktop/bundle-zip
           echo "current dir: $(pwd)"
@@ -417,22 +450,26 @@ jobs:
           METADATA_SHA256=$(shasum -a 256 "$METADATA_FILE" | cut -d ' ' -f 1)
           METADATA_SIZE=$(stat -f%z "$METADATA_FILE" 2>/dev/null || stat -c%s "$METADATA_FILE")
           GENERATED_AT=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
-          APP_VERSION=$(echo ${{ env.BUILD_APP_VERSION }})
-          BUILD_NUMBER=$(echo ${{ env.BUILD_NUMBER }})
-          BUILD_BUNDLE_VERSION=$(echo ${{ env.BUILD_BUNDLE_VERSION }})
 
-          cat > electron.metadata.json.info << EOF
-          {
-            "fileName": "$METADATA_FILE",
-            "sha256": "$METADATA_SHA256",
-            "size": $METADATA_SIZE,
-            "generatedAt": "$GENERATED_AT",
-            "appVersion": "$APP_VERSION",
-            "buildNumber": "$BUILD_NUMBER",
-            "bundleVersion": "$BUILD_BUNDLE_VERSION",
-            "appType": "electron"
-          }
-          EOF
+          jq -n \
+            --arg fileName "$METADATA_FILE" \
+            --arg sha256 "$METADATA_SHA256" \
+            --argjson size "$METADATA_SIZE" \
+            --arg generatedAt "$GENERATED_AT" \
+            --arg appVersion "${BUILD_APP_VERSION}" \
+            --arg buildNumber "${BUILD_NUMBER}" \
+            --arg bundleVersion "${BUILD_BUNDLE_VERSION}" \
+            --arg appType "electron" \
+            '{
+              fileName: $fileName,
+              sha256: $sha256,
+              size: $size,
+              generatedAt: $generatedAt,
+              appVersion: $appVersion,
+              buildNumber: $buildNumber,
+              bundleVersion: $bundleVersion,
+              appType: $appType
+            }' > electron.metadata.json.info
 
       - name: Install ORAS
         id: install-oras
@@ -615,18 +652,35 @@ jobs:
       - name: Read metadata
         id: meta
         run: |
+          set -euo pipefail
           meta=./qa-upload-meta/meta.json
-          {
-            echo "artifact_name=$(jq -r .artifact_name "$meta")"
-            echo "commit=$(jq -r .commit "$meta")"
-            echo "branch=$(jq -r .branch "$meta")"
-          } >> "$GITHUB_OUTPUT"
-          DELIMITER=$(uuidgen)
-          {
-            echo "commit_message<<${DELIMITER}"
-            jq -r .commit_message "$meta"
-            echo "${DELIMITER}"
-          } >> "$GITHUB_OUTPUT"
+          artifact_name="$(jq -r '.artifact_name // ""' "$meta")"
+          commit="$(jq -r '.commit // ""' "$meta")"
+          branch="$(jq -r '.branch // ""' "$meta")"
+          commit_message="$(jq -r '.commit_message // ""' "$meta")"
+          if [[ ! "$commit" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::Invalid commit SHA in QA upload metadata: $commit"
+            exit 1
+          fi
+          if [[ "$artifact_name" == *$'\n'* || "$artifact_name" == *$'\r'* || -z "$artifact_name" ]]; then
+            echo "::error::Invalid artifact_name in QA upload metadata"
+            exit 1
+          fi
+          write_output() {
+            local key="$1"
+            local val="$2"
+            local delim
+            delim="EOF_$(uuidgen)"
+            {
+              printf '%s<<%s\n' "$key" "$delim"
+              printf '%s\n' "$val"
+              printf '%s\n' "$delim"
+            } >> "$GITHUB_OUTPUT"
+          }
+          write_output "artifact_name" "$artifact_name"
+          write_output "commit" "$commit"
+          write_output "branch" "$branch"
+          write_output "commit_message" "$commit_message"
 
       - name: Download bundle
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0

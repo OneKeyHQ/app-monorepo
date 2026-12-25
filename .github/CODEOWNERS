@@ -68,6 +68,13 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 /development/scripts/postinstall.js  @OneKeyHQ/big-fe-reviewer
 /development/scripts/build-desktop-webview-preload.js  @OneKeyHQ/big-fe-reviewer
 /development/scripts/copy-injected.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/archive-ota-base-bundle.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/ota-base-pin-pr.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/ota-base-bundle-oci.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/generate-ota-diff-bundle.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/bsdiff.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/ota-hermes-optimize.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/ota-android-png-optimize.js  @OneKeyHQ/big-fe-reviewer
 
 # M: schema, storage, and migrations
 /packages/kit-bg/src/dbs/  @OneKeyHQ/big-fe-reviewer
@@ -235,6 +242,9 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 
 # D: server data and endpoints
 /packages/kit-bg/src/services/ServiceAppUpdate*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/desktopApis/  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/components/AppUpdate/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/modules3rdParty/auto-update/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceIpTable*  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceAddressRiskCheck*  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceSignatureConfirm*  @OneKeyHQ/big-fe-reviewer

@@ -542,6 +542,10 @@ const runSentryCliWithRetry = ({
     const result = spawnSync(cli, args, {
       stdio: 'inherit',
       cwd: projectRootPath,
+      env: {
+        ...process.env,
+        ...(SENTRY_AUTH_TOKEN ? { SENTRY_AUTH_TOKEN } : {}),
+      },
     });
     if (result.error) {
       // spawnSync itself failed (binary not found, permission denied, …).
@@ -596,7 +600,6 @@ const uploadSourceMapsToSentry = ({ bundlePath, sourceMapPath, label }) => {
     sourceMapPath,
     `--org=${SENTRY_ORG}`,
     `--project=${SENTRY_PROJECT}`,
-    `--auth-token=${SENTRY_AUTH_TOKEN}`,
   ];
   runSentryCliWithRetry({
     args,
@@ -646,7 +649,6 @@ const uploadDirectoryToSentry = ({
     directory,
     `--org=${SENTRY_ORG}`,
     `--project=${SENTRY_PROJECT}`,
-    `--auth-token=${SENTRY_AUTH_TOKEN}`,
   ];
   runSentryCliWithRetry({
     args,
