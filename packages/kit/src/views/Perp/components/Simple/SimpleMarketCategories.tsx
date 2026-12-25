@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import Animated, {
   interpolateColor,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
 } from 'react-native-reanimated';
 
@@ -61,35 +62,35 @@ function CategoryTab({
   }
   const inactiveText = theme.text.val;
   const activeText = theme.textInverse.val;
-  // The first style of an inserted tab can run before the pager has moved
-  // its progress to the new index. Use selection by ID until that commit.
   const { tabId } = tab;
-  const readProgress = () => {
-    'worklet';
-    if (progressIds.value[index] !== tabId) return selected ? index : -1;
-    return indexDecimal.value;
-  };
+  // Read both shared values directly so the UI thread subscribes to changes
+  // in either the scroll position or the native page order.
+  const offset = useDerivedValue(() => {
+    if (index < 0 || progressIds.value[index] !== tabId)
+      return selected ? 0 : 1;
+    return indexDecimal.value - index;
+  });
   const backgroundStyle = useAnimatedStyle(() => ({
     backgroundColor: isStar
       ? inactiveBackground
       : interpolateColor(
-          readProgress(),
-          [index - 1, index, index + 1],
+          offset.value,
+          [-1, 0, 1],
           [inactiveBackground, activeBackground, inactiveBackground],
         ),
   }));
   const textStyle = useAnimatedStyle(() => ({
     color: interpolateColor(
-      readProgress(),
-      [index - 1, index, index + 1],
+      offset.value,
+      [-1, 0, 1],
       [inactiveText, activeText, inactiveText],
     ),
   }));
   const starStyle = useAnimatedStyle(() => ({
-    opacity: Math.max(0, 1 - Math.abs(readProgress() - index)),
+    opacity: Math.max(0, 1 - Math.abs(offset.value)),
   }));
   const inactiveStarStyle = useAnimatedStyle(() => ({
-    opacity: Math.min(1, Math.abs(readProgress() - index)),
+    opacity: Math.min(1, Math.abs(offset.value)),
   }));
 
   return (
@@ -147,6 +148,7 @@ function CategoryTab({
 // rarely change, so skip the redundant renders.
 export const SimpleMarketCategories = memo(function SimpleMarketCategories({
   tabs,
+  progressPageIds,
   selectedId,
   isLoading = false,
   onSelect,
@@ -154,6 +156,7 @@ export const SimpleMarketCategories = memo(function SimpleMarketCategories({
 }: {
   indexDecimal: SharedValue<number>;
   tabs: { tabId: string; name: string }[];
+  progressPageIds?: string[];
   selectedId: string;
   isLoading?: boolean;
   onSelect: (tabId: string) => void;
@@ -162,8 +165,8 @@ export const SimpleMarketCategories = memo(function SimpleMarketCategories({
   const progressIds = useSharedValue<string[]>([]);
   useEffect(() => {
     // The parent reconciles indexDecimal in its layout effect.
-    progressIds.value = tabs.map(({ tabId }) => tabId);
-  }, [progressIds, tabs]);
+    progressIds.value = progressPageIds ?? tabs.map(({ tabId }) => tabId);
+  }, [progressIds, progressPageIds, tabs]);
   const firstTextTabId = tabs.find((tab) => tab.tabId !== 'favorites')?.tabId;
   const scrollRef = useRef<IScrollViewRef>(null);
   const layouts = useRef(new Map<string, { x: number; width: number }>());
@@ -222,7 +225,7 @@ export const SimpleMarketCategories = memo(function SimpleMarketCategories({
           <CategoryTab
             key={tab.tabId}
             tab={tab}
-            index={index}
+            index={progressPageIds ? progressPageIds.indexOf(tab.tabId) : index}
             indexDecimal={indexDecimal}
             progressIds={progressIds}
             selected={selectedId === tab.tabId}

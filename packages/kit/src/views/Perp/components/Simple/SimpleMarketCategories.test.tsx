@@ -25,6 +25,11 @@ jest.mock('react-native-reanimated', () => ({
   },
   interpolateColor: (value: number, range: number[], colors: string[]) =>
     value === range[1] ? colors[1] : colors[0],
+  useDerivedValue: (read: () => number) => ({
+    get value() {
+      return read();
+    },
+  }),
   useAnimatedStyle: (style: () => object) => style(),
 }));
 
@@ -62,6 +67,38 @@ it('keeps a newly inserted Hot tab inactive while progress still points at the o
   expect(view.getByTestId('perps-simple-category-hot')).toHaveStyle({
     backgroundColor: 'inactive',
   });
+  expect(view.getByTestId('perps-simple-category-perps')).toHaveStyle({
+    backgroundColor: 'active',
+  });
+});
+
+it('tracks the swiping page IDs after a tab insertion until the pager reorders', () => {
+  const indexDecimal = makeMutable(0);
+  const original = ['favorites', 'perps'];
+  const updated = ['favorites', 'hot', 'perps'];
+  const categories = (ids: string[], progressPageIds: string[]) => (
+    <SimpleMarketCategories
+      tabs={ids.map((tabId) => ({ tabId, name: tabId }))}
+      selectedId="favorites"
+      onSelect={jest.fn()}
+      indexDecimal={indexDecimal}
+      progressPageIds={progressPageIds}
+    />
+  );
+  const view = render(categories(original, original));
+  view.rerender(categories(updated, original));
+  indexDecimal.value = 1;
+  view.rerender(categories(updated, original));
+  expect(view.getByTestId('perps-simple-category-hot')).toHaveStyle({
+    backgroundColor: 'inactive',
+  });
+  expect(view.getByTestId('perps-simple-category-perps')).toHaveStyle({
+    backgroundColor: 'active',
+  });
+  indexDecimal.value = 2;
+  view.rerender(categories(updated, updated));
+  // Re-read the animated style after the effect publishes the new slots.
+  view.rerender(categories(updated, updated));
   expect(view.getByTestId('perps-simple-category-perps')).toHaveStyle({
     backgroundColor: 'active',
   });

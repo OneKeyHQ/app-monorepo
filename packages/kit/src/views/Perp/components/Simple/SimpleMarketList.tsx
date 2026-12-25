@@ -178,6 +178,7 @@ type ISimpleMarketListProps = {
   renderCategories: (
     onSelect: (tabId: string) => void,
     indexDecimal: SharedValue<number>,
+    progressPageIds?: string[],
   ) => ReactElement;
   emptyState?: ReactElement;
   onCategoryChange: (tabId: string) => void;
@@ -212,13 +213,6 @@ export function SimpleMarketList({
   const canBuildRows = isPagerVisible && isHomeFocused && !!emptyState;
   const [builtPages, setBuiltPages] = useState(() => new Set<string>());
   const themeVariant = useThemeVariant();
-  const pages = useMemo(
-    () => categories.map(({ id }) => ({ key: id, name: id })),
-    [categories],
-  );
-  const pageOrder = platformEnv.isNativeIOS
-    ? JSON.stringify(pages.map((page) => page.key))
-    : undefined;
   // iOS accepts initialPage until its first command. Keep it independent
   // of swipes, but let the first server response move the selected slot.
   const initialPage = useRef<{ index: number; pending: boolean } | undefined>(
@@ -230,16 +224,17 @@ export function SimpleMarketList({
   // UIKit retains the old numeric slot until idle. Keep its rows attached
   // until we know which category the swipe landed on.
   const pagerCategories = swipe.current?.categories ?? categories;
-  // A command queued during an iOS drag suppresses the native selection
-  // event. Let the controller record a reorder, but send it only after idle.
-  const commandRef = useMemo(
-    () => ({
-      get current() {
-        return swipe.current ? null : pagerRef.current;
-      },
-    }),
-    [],
+  const progressPageIds = useMemo(
+    () => pagerCategories.map(({ id }) => id),
+    [pagerCategories],
   );
+  const pages = useMemo(
+    () => progressPageIds.map((id) => ({ key: id, name: id })),
+    [progressPageIds],
+  );
+  const pageOrder = platformEnv.isNativeIOS
+    ? JSON.stringify(progressPageIds)
+    : undefined;
   const pendingSync = useRef<
     | {
         key: string;
@@ -251,7 +246,7 @@ export function SimpleMarketList({
   const controller = useAppPagerController({
     pages,
     initialTabName: selectedCategoryId,
-    pagerRef: commandRef,
+    pagerRef,
     animationEnabled: false,
     removedPageFallback: { tabName: 'perps' },
     onSelectionChange: ({ tabName }) => onCategoryChange(tabName),
@@ -264,8 +259,14 @@ export function SimpleMarketList({
       if (reason === 'command' && !pendingSync.current) {
         return;
       }
+      // A reorder can land after idle but before the tap reaches UIKit.
+      // Rebase the outstanding selection until a gesture or native ack replaces it.
+      const requested =
+        reason === 'reconcile' && pendingSync.current
+          ? pendingSync.current.key
+          : pages[index].key;
       pendingSync.current = {
-        key: pages[index].key,
+        key: progressPageIds.includes(requested) ? requested : 'perps',
         order: pageOrder,
       };
       // A reorder with no size change won't emit a layout event.
@@ -457,7 +458,11 @@ export function SimpleMarketList({
             }
           }}
         >
-          {renderCategories(selectCategory, indexDecimal)}
+          {renderCategories(
+            selectCategory,
+            indexDecimal,
+            pagerCategories !== categories ? progressPageIds : undefined,
+          )}
         </YStack>
       }
       onPageScroll={
@@ -488,7 +493,7 @@ export function SimpleMarketList({
           }
           if (tappedKey && pageOrder !== undefined) {
             pendingSync.current = {
-              key: pages.some(({ key }) => key === tappedKey)
+              key: categories.some(({ id }) => id === tappedKey)
                 ? tappedKey
                 : 'perps',
               order: pageOrder,

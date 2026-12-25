@@ -493,11 +493,13 @@ const mocks = {
   '../components/Simple/SimpleMarketCategories': {
     SimpleMarketCategories: ({
       tabs: items,
+      progressPageIds,
       selectedId,
       onSelect,
       isLoading,
     }: {
       tabs: IPerpDynamicTab[];
+      progressPageIds?: string[];
       selectedId: string;
       onSelect: (id: string) => void;
       isLoading?: boolean;
@@ -508,6 +510,9 @@ const mocks = {
           <button
             type="button"
             aria-pressed={selectedId === tabId}
+            data-progress-index={(
+              progressPageIds ?? items.map((item) => item.tabId)
+            ).indexOf(tabId)}
             key={tabId}
             data-testid={`category-${tabId}`}
             onClick={() => onSelect(tabId)}
@@ -1776,6 +1781,16 @@ it.each([
     } else {
       tabs = [hot];
       view.rerender(<PerpSimpleLayout />);
+      if (interaction === 'insert') {
+        expect(
+          view
+            .getByTestId('category-perps')
+            .getAttribute('data-progress-index'),
+        ).toBe('1');
+        expect(
+          view.getByTestId('category-hot').getAttribute('data-progress-index'),
+        ).toBe('-1');
+      }
       if (interaction === 'insert and drag again') fireEvent.touchStart(pager);
       if (interaction === 'tap between two insertions') {
         fireEvent.click(view.getByTestId('category-hot'));
@@ -1785,6 +1800,9 @@ it.each([
     }
     fireEvent.touchEnd(pager, { changedTouches: [{ clientX: 12 }] });
     if (interaction === 'insert' || interaction === 'insert and drag again') {
+      expect(
+        view.getByTestId('category-perps').getAttribute('data-progress-index'),
+      ).toBe('2');
       // Rebuilding the slots must not expose Hot at the old All index.
       expect(
         within(view.getByRole('tabpanel')).getByTestId(
@@ -1803,6 +1821,38 @@ it.each([
       active.getByTestId(`perps-simple-market-list-${expected}`),
     ).toBeTruthy();
     if (expected === 'perps') expect(active.getByText('BTC')).toBeTruthy();
+  } finally {
+    tabs = [];
+    ios.restore();
+    jest.useRealTimers();
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('keeps a deferred Favorites tap when Hot arrives between idle and the next frame', () => {
+  jest.useFakeTimers();
+  const ios = jest.replaceProperty(platformEnv, 'isNativeIOS', true);
+  mockMarketList(['BTC', 'ETH']);
+  tabs = null;
+  try {
+    const view = render(<PerpSimpleLayout />);
+    const pager = view.getByTestId('perps-simple-market-pager');
+    fireEvent.touchStart(pager);
+    fireEvent.click(view.getByTestId('category-favorites'));
+    fireEvent.touchEnd(pager);
+    tabs = [{ tabId: 'hot', name: 'Hot', tokens: ['ETH'] }];
+    view.rerender(<PerpSimpleLayout />);
+    act(() => {
+      jest.advanceTimersByTime(48);
+    });
+    expect(view.getByRole('button', { pressed: true })).toBe(
+      view.getByTestId('category-favorites'),
+    );
+    expect(
+      within(view.getByRole('tabpanel')).getByTestId(
+        'perps-simple-market-list-favorites',
+      ),
+    ).toBeTruthy();
   } finally {
     tabs = [];
     ios.restore();

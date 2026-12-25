@@ -950,9 +950,10 @@ function PerpSimpleLayoutContent() {
           ) : null}
         </YStack>
       )}
-      renderCategories={(onSelect, indexDecimal) => (
+      renderCategories={(onSelect, indexDecimal, progressPageIds) => (
         <SimpleMarketCategories
           tabs={categoryTabs}
+          progressPageIds={progressPageIds}
           isLoading={dynamicTabs === null}
           selectedId={selectedMarketTab.tabId}
           onSelect={onSelect}
