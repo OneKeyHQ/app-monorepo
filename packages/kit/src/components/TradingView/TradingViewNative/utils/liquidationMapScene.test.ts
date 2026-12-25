@@ -1001,6 +1001,7 @@ describe('TradingViewNative liquidation map scene', () => {
       ({ layout, side, x, y }) => {
         const { paintOf, scene } = buildNote('No data', { layout, side });
         const top = PANE_BOTTOM + y;
+        const [box, text] = scene.plotCommands;
         expect(scene).toEqual({
           axisCommands: [],
           coveredRects: [],
@@ -1011,9 +1012,9 @@ describe('TradingViewNative liquidation map scene', () => {
             expect.objectContaining({ height: 15, width: 50, x, y: top }),
             expect.objectContaining({ text: 'No data', x: x + 4, y: top + 11 }),
           ],
+          plotTotals: [{ commands: [text], limitY: PANE_TOP, rect: box }],
           stripCommands: layout === 'rail' ? [] : undefined,
         });
-        const [, text] = scene.plotCommands;
         expect(paintOf(text)).toEqual({ color: '#999999', opacity: 1 });
       },
     );
@@ -1035,6 +1036,42 @@ describe('TradingViewNative liquidation map scene', () => {
         const { scene } = buildNote('No data', { side: 'left' }, control);
         expect(scene.plotCommands[0]).toMatchObject({ y: PANE_BOTTOM - 18 });
       }
+    });
+
+    it('moves up off lines and their labels, not off candles and marks', () => {
+      const all = { width: PLOT_WIDTH, x: PLOT_LEFT };
+      const rect = (y: number, height: number) => ({
+        ...all,
+        height,
+        y: PANE_BOTTOM + y,
+      });
+      const clear = (
+        lines: ReturnType<typeof rect>[],
+        others: typeof lines = [],
+      ) => {
+        const { scene } = buildNote('No data', { side: 'right' });
+        clearTradingViewNativeLiquidationMapTotals({
+          getCandles: () => others,
+          lines,
+          marks: [...lines, ...others],
+          totals: scene.plotTotals,
+        });
+        const [box, text] = scene.plotCommands.flatMap((command) =>
+          'y' in command ? [command.y - PANE_BOTTOM] : [],
+        );
+        // As one.
+        expect(text).toBe(box + 11);
+        return box;
+      };
+      expect(clear([])).toBe(-18);
+      expect(clear([], [rect(-30, 20)])).toBe(-18);
+      // 15 high and 3 over the line, or over the next one where it reaches it.
+      expect(clear([rect(-10, 8)])).toBe(-28);
+      expect(clear([rect(-10, 8)], [rect(-30, 20)])).toBe(-28);
+      expect(clear([rect(-10, 8), rect(-40, 20)])).toBe(-58);
+      // Beside it, and where they leave no room in the pane.
+      expect(clear([{ ...rect(-10, 8), width: 20 }])).toBe(-18);
+      expect(clear([rect(-PRICE_CHART_HEIGHT, 190)])).toBe(-18);
     });
   });
 

@@ -92,14 +92,18 @@ interface ILiquidationMapColumn {
   labelEdgeX: number;
 }
 
-/** A side's total, drawn on the plot under the candles and what marks them. */
+/**
+ * A side's total, drawn on the plot under the candles and what marks them, or
+ * the text shown without bars.
+ */
 export interface ITradingViewNativeLiquidationMapTotal {
   /** Its background, marker and text: they move with `rect`. */
   commands: { y: number }[];
   /** How far towards the price it can move. */
   limitY: number;
   rect: ITradingViewNativeChartSceneRect;
-  side: 'long' | 'short';
+  /** The text without bars has none: only lines and their labels move it. */
+  side?: 'long' | 'short';
 }
 
 export interface ITradingViewNativeLiquidationMapScene {
@@ -381,7 +385,6 @@ export function getTradingViewNativeLiquidationMapScene({
     const bars: ILiquidationMapBar[] = [];
     // The plot ends before a rail that covers its end.
     let plotEnd = plotLeft + plotWidth;
-    let whatIfY = 0;
     if (map && map.props.groups.length > 0) {
       const { props } = map;
       const { groups, longColor, shortColor } = props;
@@ -566,7 +569,7 @@ export function getTradingViewNativeLiquidationMapScene({
           Number.isFinite(whatIf.price) &&
           whatIf.price > 0
         ) {
-          whatIfY = getTradingViewNativePriceY(whatIf.price, priceLayout);
+          const whatIfY = getTradingViewNativePriceY(whatIf.price, priceLayout);
           const top = clampY(Math.min(whatIfY, referenceY));
           const bottom = clampY(Math.max(whatIfY, referenceY));
           if (bottom > top) {
@@ -1153,45 +1156,45 @@ export function getTradingViewNativeLiquidationMapScene({
         ? plotLeft
         : Math.max(plotLeft, plotEnd - PRICE_BUTTON_SPACE - width);
       // Where the longs total sits, over a control in the corner if it can.
-      const labelSpace = TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT;
-      let y = paneBottom - labelSpace;
+      let y = paneBottom - TOTAL_LABEL_SPACE;
       if (
         cornerControl &&
         x < cornerControl.right &&
         y < cornerControl.bottom
       ) {
-        const aboveControl = cornerControl.top - labelSpace;
+        const aboveControl = cornerControl.top - TOTAL_LABEL_SPACE;
         if (aboveControl >= paneTop) y = Math.min(y, aboveControl);
       }
-      // Up over the what-if line and its label, 20 high, where they reach it.
-      if (whatIfY > y - 10 && whatIfY <= paneBottom) y -= 38;
-      const backgroundPaintId = `liquidationMap:${map.id}:emptyBackground`;
-      const textPaintId = `liquidationMap:${map.id}:emptyText`;
-      customPaintStyles[backgroundPaintId] = getPaintStyle(
+      const box = {
+        customPaintId: `liquidationMap:${map.id}:emptyBackground`,
+        height: TOTAL_LABEL_HEIGHT,
+        kind: 'rect' as const,
+        paint: 'background' as const,
+        width,
+        x,
+        y,
+      };
+      const text = {
+        customPaintId: `liquidationMap:${map.id}:emptyText`,
+        font: EMPTY_NOTE_FONT,
+        kind: 'text' as const,
+        paint: 'axisText' as const,
+        text: emptyNote.text,
+        x: x + TOTAL_LABEL_PADDING,
+        y: y + TOTAL_LABEL_HEIGHT / 2 + TOTAL_LABEL_BASELINE_OFFSET,
+      };
+      customPaintStyles[box.customPaintId] = getPaintStyle(
         emptyNote.backgroundColor,
         TOTAL_LABEL_BACKGROUND_OPACITY,
       );
-      customPaintStyles[textPaintId] = getPaintStyle(emptyNote.color, 1);
-      scene.plotCommands.push(
-        {
-          customPaintId: backgroundPaintId,
-          height: TOTAL_LABEL_HEIGHT,
-          kind: 'rect',
-          paint: 'background',
-          width,
-          x,
-          y,
-        },
-        {
-          customPaintId: textPaintId,
-          font: EMPTY_NOTE_FONT,
-          kind: 'text',
-          paint: 'axisText',
-          text: emptyNote.text,
-          x: x + TOTAL_LABEL_PADDING,
-          y: y + TOTAL_LABEL_HEIGHT / 2 + TOTAL_LABEL_BASELINE_OFFSET,
-        },
-      );
+      customPaintStyles[text.customPaintId] = getPaintStyle(emptyNote.color, 1);
+      scene.plotCommands.push(box, text);
+      // In place of the totals, it makes way for labels as they do.
+      (scene.plotTotals ??= []).push({
+        commands: [text],
+        limitY: paneTop,
+        rect: box,
+      });
     }
   }
   return scene;
@@ -1215,6 +1218,8 @@ function overlaps(
  * Moves a total that a mark is drawn over towards the price, to the first
  * place clear of the marks, the lines and the candles, or of all but the
  * candles where they leave no room. It stays where there is no room at all.
+ * The text without bars moves up in the same way, but only off lines and
+ * their labels: candles and what marks them would move it with every drag.
  */
 export function clearTradingViewNativeLiquidationMapTotals({
   getCandles,
@@ -1253,10 +1258,12 @@ export function clearTradingViewNativeLiquidationMapTotals({
       }
       return undefined;
     };
-    if (marks.some((mark) => overlaps(rect, mark))) {
-      const taken = [...marks, ...lines];
+    const movers = side ? marks : lines;
+    if (movers.some((mark) => overlaps(rect, mark))) {
+      const taken = [...movers, ...lines];
       const y =
-        findY([...taken, ...getCandles(rect.x, rect.x + rect.width)]) ??
+        (side &&
+          findY([...taken, ...getCandles(rect.x, rect.x + rect.width)])) ??
         findY(taken) ??
         rect.y;
       for (const command of commands) command.y += y - rect.y;
