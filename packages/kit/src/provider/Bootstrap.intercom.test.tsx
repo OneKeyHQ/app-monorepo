@@ -4,7 +4,7 @@
 
 import React from 'react';
 
-import { act, render } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 
 let mockUserId: string | null = 'A';
 const mockInit = jest.fn(async () => {});
@@ -14,8 +14,7 @@ jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
   startIntercomBackgroundPolling: () => mockStartPolling(),
 }));
 
-// Bootstrap imports unrelated startup features; this suite mounts only its
-// real Intercom hook and observes identity synchronization at its boundary.
+// Mount individual startup hooks without initializing unrelated services.
 const unrelatedModules = [
   '@react-navigation/native',
   '@onekeyhq/components',
@@ -63,7 +62,12 @@ function createToken(userId: string) {
   )}.signature`;
 }
 
-describe('Intercom startup identity synchronization', () => {
+describe('Bootstrap startup hooks', () => {
+  let useLaunchEvents: typeof import('./Bootstrap').useLaunchEvents;
+  const getUpdateStatus = jest.fn(() => new Promise(() => {}));
+  const updateLaunchTimes = jest.fn(async () => undefined);
+  let localStatus = 'done';
+  const env = { isWeb: true };
   let useIntercomInit: typeof import('./Bootstrap').useIntercomInit;
 
   function SessionSync() {
@@ -76,6 +80,8 @@ describe('Intercom startup identity synchronization', () => {
     jest.clearAllMocks();
     jest.useFakeTimers();
     mockUserId = 'A';
+    localStatus = 'done';
+    env.isWeb = true;
     localStorage.clear();
     jest.doMock('react', () => React);
     for (const name of unrelatedModules) {
@@ -111,8 +117,28 @@ describe('Intercom startup identity synchronization', () => {
     );
     jest.doMock('@onekeyhq/shared/src/platformEnv', () => ({
       __esModule: true,
-      default: { isWeb: true },
+      default: env,
     }));
+    jest.doMock('react-intl', () => ({ useIntl: () => ({}) }));
+    jest.doMock('../background/instance/backgroundApiProxy', () => ({
+      __esModule: true,
+      default: {
+        serviceAppUpdate: { getUpdateStatus },
+        serviceApp: { updateLaunchTimes },
+      },
+    }));
+    jest.doMock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
+      useAppIsLockedAtom: () => [false],
+    }));
+    jest.doMock('@onekeyhq/kit-bg/src/states/jotai/atoms/appUpdate', () => ({
+      appUpdatePersistAtom: { atom: () => ({ status: localStatus }) },
+    }));
+    jest.doMock(
+      '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore',
+      () => ({
+        jotaiDefaultStore: { get: (snapshot: unknown) => snapshot },
+      }),
+    );
     jest.doMock('@onekeyhq/kit-bg/src/states/jotai/atoms/prime', () => ({
       usePrimePersistAtom: () => [
         { onekeyUserId: mockUserId, isLoggedIn: mockUserId !== null },
@@ -154,11 +180,42 @@ describe('Intercom startup identity synchronization', () => {
       getInstanceId: async () => 'test-instance',
       getIntercomLanguageOverride: async () => 'en',
     }));
-    ({ useIntercomInit } = await import('./Bootstrap'));
+    ({ useIntercomInit, useLaunchEvents } = await import('./Bootstrap'));
   });
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it.each(['ready', 'done'])(
+    'uses local status %s when the background status read never resolves',
+    async (status) => {
+      env.isWeb = false;
+      localStatus = status;
+      const hook = renderHook(() => useLaunchEvents());
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(250);
+      });
+      expect(getUpdateStatus).not.toHaveBeenCalled();
+      expect(updateLaunchTimes).toHaveBeenCalledTimes(
+        status === 'ready' ? 0 : 1,
+      );
+      hook.unmount();
+    },
+  );
+
+  it('samples the current Web status when the launch delay ends', async () => {
+    const hook = renderHook(() => useLaunchEvents());
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5999);
+    });
+    localStatus = 'ready';
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(251);
+    });
+    expect(getUpdateStatus).not.toHaveBeenCalled();
+    expect(updateLaunchTimes).not.toHaveBeenCalled();
+    hook.unmount();
   });
 
   it('defers background polling for ten seconds and cancels it on unmount', async () => {

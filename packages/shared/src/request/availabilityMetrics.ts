@@ -9,10 +9,10 @@
  * the aggregator's `appStorage` writes are masked to no-ops, so nothing is
  * stored to be sent after switching back.
  */
-import { EServiceEndpointEnum } from '../../types/endpoint';
 import { ANALYTICS_EVENT_PATH } from '../analytics';
 import { ONEKEY_API_HOST, ONEKEY_TEST_API_HOST } from '../config/appConfig';
 import platformEnv, { ERuntimeRole } from '../platformEnv';
+import uriUtils from '../utils/uriUtils';
 
 import {
   AVAILABILITY_SLOW_MS,
@@ -77,10 +77,6 @@ export type IApiAvailabilityTiming = {
   reported?: boolean;
 };
 
-const ONEKEY_API_SERVICES = new Set<string>(
-  Object.values(EServiceEndpointEnum),
-);
-
 // Endpoints with their own success denominator, from the blocking criteria
 // of the availability requirements (transfer, fiat, swap, earn, perps, KYT,
 // login, IP Table config).
@@ -118,12 +114,12 @@ function getNow() {
  * counts as ok.
  */
 function getService(host: string) {
+  if (uriUtils.isOneKeyApiHost(host)) return host.split('.')[0];
   if (
     host.endsWith(`.${ONEKEY_API_HOST}`) ||
     host.endsWith(`.${ONEKEY_TEST_API_HOST}`)
   ) {
-    const label = host.split('.')[0];
-    return ONEKEY_API_SERVICES.has(label) ? label : 'onekeyApiOther';
+    return 'onekeyApiOther';
   }
   if (host === 'api.hyperliquid.xyz') return 'hyperliquid';
   if (host.endsWith('.supabase.co')) return 'supabase';
@@ -291,11 +287,7 @@ export function createApiAvailabilityTiming({
     // Started on the first counted request so the async native seed usually
     // resolves before that request settles.
     startAvailabilityNetworkTypeTracking();
-    const segments = pathname
-      .split('/')
-      .filter(Boolean)
-      .slice(0, 3)
-      .map(sanitizeRouteSegment);
+    const segments = uriUtils.getRouteParts(pathname).map(sanitizeRouteSegment);
     return {
       startedAt: getNow(),
       service,

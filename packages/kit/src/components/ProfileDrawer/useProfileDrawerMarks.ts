@@ -4,7 +4,10 @@ import {
   useFirmwareUpdatesDetectStatusPersistAtom,
   useNotificationsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { EAppUpdateStatus } from '@onekeyhq/shared/src/appUpdate';
+import {
+  APP_UPDATE_FAILED_STATUSES,
+  APP_UPDATE_IN_FLIGHT_STATUSES,
+} from '@onekeyhq/shared/src/appUpdate';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -39,20 +42,6 @@ import type {
   IProfileDrawerSeen,
   IProfileDrawerSignals,
 } from './profileDrawerMarks';
-
-const APP_UPDATE_IN_PROGRESS = new Set([
-  EAppUpdateStatus.downloadPackage,
-  EAppUpdateStatus.downloadASC,
-  EAppUpdateStatus.verifyASC,
-  EAppUpdateStatus.verifyPackage,
-]);
-const APP_UPDATE_FAILED = new Set([
-  EAppUpdateStatus.downloadPackageFailed,
-  EAppUpdateStatus.downloadASCFailed,
-  EAppUpdateStatus.verifyASCFailed,
-  EAppUpdateStatus.verifyPackageFailed,
-  EAppUpdateStatus.failed,
-]);
 
 // UI-only and read on every render, so it stays in sync storage with an
 // in-memory copy.
@@ -160,8 +149,8 @@ export function useProfileDrawerMarks({
   let appUpdate: IProfileDrawerAppUpdate | undefined;
   if (appUpdateShown) {
     const { status } = appUpdateInfo.data;
-    if (APP_UPDATE_FAILED.has(status)) appUpdate = 'failed';
-    else if (APP_UPDATE_IN_PROGRESS.has(status)) appUpdate = 'updating';
+    if (APP_UPDATE_FAILED_STATUSES.has(status)) appUpdate = 'failed';
+    else if (APP_UPDATE_IN_FLIGHT_STATUSES.has(status)) appUpdate = 'updating';
     else appUpdate = 'available';
   }
   const isTravelMode =

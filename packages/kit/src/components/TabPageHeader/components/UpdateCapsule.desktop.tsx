@@ -30,10 +30,13 @@ import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   EAppUpdateStatus,
   EUpdateFileType,
+  EUpdateStrategy,
   getAppUpdateProgressScope,
   getUpdateFileType,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -126,47 +129,35 @@ function DownloadCircle({ percent }: { percent: number }) {
   );
 }
 
-type ICapsuleMode = 'download' | 'verify' | 'ready' | 'securityError' | 'error';
-
-function getCapsuleMode(data: IAppUpdateInfo): ICapsuleMode {
-  if (data.status === EAppUpdateStatus.ready) return 'ready';
-  if (
-    data.status === EAppUpdateStatus.downloadASC ||
-    data.status === EAppUpdateStatus.verifyASC ||
-    data.status === EAppUpdateStatus.verifyPackage
-  )
-    return 'verify';
-  if (
-    data.status === EAppUpdateStatus.failed ||
-    data.status === EAppUpdateStatus.downloadASCFailed ||
-    data.status === EAppUpdateStatus.verifyASCFailed ||
-    data.status === EAppUpdateStatus.verifyPackageFailed ||
-    data.status === EAppUpdateStatus.downloadPackageFailed ||
-    data.status === EAppUpdateStatus.updateIncomplete
-  ) {
-    if (
-      (data.updateError?.code === EUpdateErrorCode.integrityFailed ||
-        data.updateError?.code === EUpdateErrorCode.securityRejected) &&
-      getUpdateFileType(data) === EUpdateFileType.appShell
-    ) {
-      return 'securityError';
-    }
-    if (
-      (data.status === EAppUpdateStatus.downloadPackageFailed ||
-        data.status === EAppUpdateStatus.downloadASCFailed ||
-        data.status === EAppUpdateStatus.verifyASCFailed ||
-        data.status === EAppUpdateStatus.verifyPackageFailed) &&
-      !data.downloadRetryExhausted &&
-      data.updateError &&
-      isRetryableUpdateError(data.updateError)
-    ) {
-      return data.status === EAppUpdateStatus.downloadPackageFailed
-        ? 'download'
-        : 'verify';
-    }
-    return 'error';
-  }
-  return 'download';
+function getCapsuleMode(data: IAppUpdateInfo) {
+  const visual = {
+    mode: 'download',
+    offer: false,
+    ready: false,
+    retrying: false,
+  };
+  return Machine.flow(
+    'Capsule',
+    {
+      status: data.status,
+      shell: getUpdateFileType(data) === EUpdateFileType.appShell,
+      integrity:
+        data.updateError?.code === EUpdateErrorCode.integrityFailed ||
+        data.updateError?.code === EUpdateErrorCode.securityRejected,
+      exhausted: !!data.downloadRetryExhausted,
+      retryable: !!data.updateError && isRetryableUpdateError(data.updateError),
+    },
+    {
+      Offer: () => ({ ...visual, offer: true }),
+      Download: () => visual,
+      Verify: () => ({ ...visual, mode: 'verify' }),
+      Ready: () => ({ ...visual, mode: 'ready', ready: true }),
+      SecurityError: () => ({ ...visual, mode: 'securityError' }),
+      Error: () => ({ ...visual, mode: 'error' }),
+      RetryDownload: () => ({ ...visual, retrying: true }),
+      RetryVerify: () => ({ ...visual, mode: 'verify', retrying: true }),
+    },
+  );
 }
 
 export function UpdateCapsule({
@@ -203,8 +194,7 @@ export function UpdateCapsule({
   );
   const previousStatus = useRef(data.status);
   const keyboardStarting = useRef(false);
-  const { downloadPackage, downloadASC, verifyASC, installPackage } =
-    useDownloadPackage();
+  const { downloadPackage, installPackage } = useDownloadPackage();
   const progressScope = useMemo(
     () =>
       getAppUpdateProgressScope({
@@ -215,7 +205,13 @@ export function UpdateCapsule({
   );
   const progress = useDownloadProgressDetails(progressScope);
   const { percent } = progress;
-  const mode = getCapsuleMode(data);
+  const {
+    mode,
+    ready: isReady,
+    retrying: isRetrying,
+    offer,
+  } = getCapsuleMode(data);
+  const intent = updateIntent(data);
 
   const isVisibleHost = useCallback(() => {
     const host = document.getElementById(anchorId);
@@ -360,33 +356,53 @@ export function UpdateCapsule({
     busyTimer.current = setTimeout(() => setBusy(false), 3000);
   }, [detailsOnly, intl]);
 
+  const withRestartGate = useCallback(
+    (proceed: () => Promise<void>) =>
+      Machine.flow(
+        'RestartGate',
+        {
+          source: 'Capsule',
+          desktop: true,
+          forced: data.updateStrategy === EUpdateStrategy.force,
+        },
+        {
+          Allow: proceed,
+          Probe: async () => {
+            const allowed =
+              await backgroundApiProxy.serviceAppUpdate.canRestartForUpdate();
+            await Machine.flow(
+              'RestartProbe',
+              { allowed },
+              { Proceed: proceed, Busy: showBusy },
+            );
+          },
+        },
+      ),
+    [data.updateStrategy, showBusy],
+  );
   const restart = useCallback(async () => {
     if (restarting) return;
-    if (!(await backgroundApiProxy.serviceAppUpdate.canRestartForUpdate())) {
-      showBusy();
-      return;
-    }
     setRestarting(true);
     try {
-      await installPackage(
-        () => {},
-        () => {},
-        { userInitiated: true, installSource: 'capsule' },
+      await withRestartGate(() =>
+        installPackage(
+          () => {},
+          () => {},
+          { userInitiated: true, installSource: 'capsule', intent },
+        ),
       );
     } finally {
       setRestarting(false);
     }
-  }, [installPackage, restarting, showBusy]);
+  }, [installPackage, restarting, withRestartGate, intent]);
 
   const moveToApplications = useCallback(async () => {
     if (moving) return;
-    if (!(await backgroundApiProxy.serviceAppUpdate.canRestartForUpdate())) {
-      showBusy();
-      return;
-    }
     setMoving(true);
     try {
-      await globalThis.desktopApiProxy.appUpdate.moveToApplicationsFolder();
+      await withRestartGate(async () => {
+        await globalThis.desktopApiProxy.appUpdate.moveToApplicationsFolder();
+      });
     } catch {
       Toast.error({
         title: intl.formatMessage({
@@ -396,7 +412,7 @@ export function UpdateCapsule({
     } finally {
       setMoving(false);
     }
-  }, [intl, moving, showBusy]);
+  }, [intl, moving, withRestartGate]);
 
   const retryInFlight = useRef(false);
   const retry = useCallback(async () => {
@@ -405,58 +421,11 @@ export function UpdateCapsule({
     // interleaving points where a second click would otherwise pass the guard.
     retryInFlight.current = true;
     try {
-      const isInvalidVerifyAscArtifact =
-        data.updateError?.code === EUpdateErrorCode.integrityFailed ||
-        data.updateError?.code === EUpdateErrorCode.securityRejected ||
-        data.updateError?.code === EUpdateErrorCode.incompatible ||
-        data.updateError?.code === EUpdateErrorCode.packageMissing;
-      if (data.status !== EAppUpdateStatus.notify) {
-        const preserveArtifact =
-          data.status === EAppUpdateStatus.downloadASCFailed ||
-          (data.status === EAppUpdateStatus.verifyASCFailed &&
-            !isInvalidVerifyAscArtifact);
-        await backgroundApiProxy.serviceAppUpdate
-          .prepareUserUpdateRetry?.({ preserveArtifact })
-          .catch(() => undefined);
-      }
-      // Enforce hard target safety gates (https://, non-store, BOOT_FAILED)
-      // after clearing user-retryable freeze/exhaustion state.
-      if (
-        !(await backgroundApiProxy.serviceAppUpdate.canDownloadCurrentTarget())
-      ) {
-        return;
-      }
-      switch (data.status) {
-        case EAppUpdateStatus.downloadASCFailed:
-          // Installer is already on disk; only the ASC fetch failed. Resuming
-          // downloadPackage() would clear downloadedEvent and re-download the
-          // whole installer.
-          await downloadASC();
-          break;
-        case EAppUpdateStatus.verifyASCFailed:
-          if (isInvalidVerifyAscArtifact) {
-            await downloadPackage({ userInitiated: true });
-          } else {
-            await verifyASC();
-          }
-          break;
-        case EAppUpdateStatus.notify:
-          await downloadPackage();
-          break;
-        default:
-          await downloadPackage({ userInitiated: true });
-          break;
-      }
+      await downloadPackage({ userInitiated: true, intent });
     } finally {
       retryInFlight.current = false;
     }
-  }, [
-    data.status,
-    data.updateError?.code,
-    downloadASC,
-    downloadPackage,
-    verifyASC,
-  ]);
+  }, [downloadPackage, intent]);
 
   const startDownload = useCallback(async () => {
     setStarting(true);
@@ -478,17 +447,7 @@ export function UpdateCapsule({
     onWhatsNew();
   }, [completedVersion, onWhatsNew]);
 
-  const isReady = mode === 'ready';
   const isError = mode === 'error' || mode === 'securityError';
-  const isRetrying =
-    !isError &&
-    Boolean(data.updateError && isRetryableUpdateError(data.updateError)) &&
-    [
-      EAppUpdateStatus.downloadPackageFailed,
-      EAppUpdateStatus.downloadASCFailed,
-      EAppUpdateStatus.verifyASCFailed,
-      EAppUpdateStatus.verifyPackageFailed,
-    ].includes(data.status);
   const detailsLabel = intl.formatMessage({
     id: ETranslations.app_update_details__title,
   });
@@ -656,29 +615,39 @@ export function UpdateCapsule({
               {errorDescription}
             </SizableText>
           ) : null}
-          {data.updateError?.code === EUpdateErrorCode.installLocation ? (
-            <Button
-              testID="header-update-move-to-applications"
-              size="small"
-              variant="secondary"
-              alignSelf="flex-start"
-              disabled={moving}
-              onPress={() => void moveToApplications()}
-            >
-              {intl.formatMessage({
-                id: ETranslations.app_update_move_to_applications__action,
-              })}
-            </Button>
-          ) : (
-            <Button
-              testID="header-update-retry"
-              size="small"
-              variant="secondary"
-              alignSelf="flex-start"
-              onPress={() => void retry()}
-            >
-              {intl.formatMessage({ id: ETranslations.global_retry })}
-            </Button>
+          {Machine.flow(
+            'CapsuleRecovery',
+            {
+              location:
+                data.updateError?.code === EUpdateErrorCode.installLocation,
+            },
+            {
+              Move: () => (
+                <Button
+                  testID="header-update-move-to-applications"
+                  size="small"
+                  variant="secondary"
+                  alignSelf="flex-start"
+                  disabled={moving}
+                  onPress={() => void moveToApplications()}
+                >
+                  {intl.formatMessage({
+                    id: ETranslations.app_update_move_to_applications__action,
+                  })}
+                </Button>
+              ),
+              Retry: () => (
+                <Button
+                  testID="header-update-retry"
+                  size="small"
+                  variant="secondary"
+                  alignSelf="flex-start"
+                  onPress={() => void retry()}
+                >
+                  {intl.formatMessage({ id: ETranslations.global_retry })}
+                </Button>
+              ),
+            },
           )}
         </YStack>
       ) : null}
@@ -749,7 +718,7 @@ export function UpdateCapsule({
       />
     );
 
-  if (data.status === EAppUpdateStatus.notify) {
+  if (offer) {
     const updateLabel = intl.formatMessage({ id: ETranslations.global_update });
     const triggerProps = {
       id: anchorId,

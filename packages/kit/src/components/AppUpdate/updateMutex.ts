@@ -12,9 +12,12 @@
 // happens synchronously before any await suspension point, so a second
 // caller in any subsequent task / microtask sees the in-flight Promise.
 
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
-export const DEFAULT_PENDING_NATIVE_WAIT_TIMEOUT_MS = 5000;
+export const DEFAULT_PENDING_NATIVE_WAIT_TIMEOUT_MS = Machine.rules.Timing({
+  kind: 'NativeWait',
+});
 
 export class DownloadMutexBlockedError extends OneKeyLocalError {
   readonly reason = 'PENDING_NATIVE_OPERATION' as const;
@@ -207,7 +210,10 @@ export function withDownloadMutex(
       const deferred = inFlightDeferredOutcome;
       const currentSlot = inFlightDownloadPackage;
       return currentSlot
-        .then(() => deferred)
+        .then(
+          () => deferred,
+          () => deferred,
+        )
         .then((outcome) => {
           if (outcome === 'skipped') {
             return withDownloadMutex(run, options);

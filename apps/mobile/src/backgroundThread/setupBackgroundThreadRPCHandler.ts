@@ -663,7 +663,8 @@ async function handleRequest(callId: string, value: string | number | boolean) {
   }
   const shouldTracePendingInstallTask =
     request.type === 'service-call' &&
-    request.method === 'servicePendingInstallTask.processPendingInstallTask';
+    (request.method === 'servicePendingInstallTask.processPendingInstallTask' ||
+      request.method === 'serviceAppUpdate.dispatch');
   const requestStartedAt = Date.now();
   let traceHeartbeatTimer: ReturnType<typeof setInterval> | undefined;
   if (shouldTracePendingInstallTask) {

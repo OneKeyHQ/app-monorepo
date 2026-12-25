@@ -3674,6 +3674,22 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@dagrejs/dagre@npm:^3.1.5":
+  version: 3.1.5
+  resolution: "@dagrejs/dagre@npm:3.1.5"
+  dependencies:
+    "@dagrejs/graphlib": "npm:4.1.0"
+  checksum: 10/a4e4d4675ee3ae65415ff056ccba9c7603aa55af3d36ac01e3a4dd39cdc81b70a524815d0f6aea78f2ecfd00ee791e2a9fdf3ae56a4b2606f5ac3812135edea4
+  languageName: node
+  linkType: hard
+
+"@dagrejs/graphlib@npm:4.1.0":
+  version: 4.1.0
+  resolution: "@dagrejs/graphlib@npm:4.1.0"
+  checksum: 10/e0ab7c82806fc078ba49dde54a87e2f565e392555f452ceeff49f846af9bb16d811f57cbd66c38879551b28edf2a9296dd44a3b786e5d2d889958edd0ccc0861
+  languageName: node
+  linkType: hard
+
 "@develar/schema-utils@npm:~2.6.5":
   version: 2.6.5
   resolution: "@develar/schema-utils@npm:2.6.5"
@@ -10573,6 +10589,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@onekeyfe/tla-decision-codegen@npm:6.9.0-30":
+  version: 6.9.0-30
+  resolution: "@onekeyfe/tla-decision-codegen@npm:6.9.0-30"
+  dependencies:
+    "@dagrejs/dagre": "npm:^3.1.5"
+  bin:
+    tla-decisions: lib/cli.js
+  checksum: 10/e6d15652833f8cbed040ebf3ddffc3e97822244e7a430a570f9744484538d23a76f3577223cddc23e412194cba800ae0e38c73968e668111172ecaa828c3f962
+  languageName: node
+  linkType: hard
+
 "@onekeyfe/zcash-keys@npm:0.1.2":
   version: 0.1.2
   resolution: "@onekeyfe/zcash-keys@npm:0.1.2"
@@ -10643,6 +10670,7 @@ __metadata:
     "@onekeyfe/hwk-trezor-connector-rn-ble": "npm:1.2.12-alpha.10"
     "@onekeyfe/hwk-trezor-connector-webusb": "npm:1.2.12-alpha.10"
     "@onekeyfe/onekey-cross-webview": "npm:2.2.80"
+    "@onekeyfe/tla-decision-codegen": "npm:6.9.0-30"
     "@open-wc/webpack-import-meta-loader": "npm:^0.4.7"
     "@pmmmwh/react-refresh-webpack-plugin": "npm:^0.5.11"
     "@polkadot/extension-inject": "npm:0.54.1"
