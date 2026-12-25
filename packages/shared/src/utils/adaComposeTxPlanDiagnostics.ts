@@ -1,7 +1,7 @@
-export const ADA_REMOTE_STACK_MAX_LENGTH = 1200;
-export const ADA_LOCAL_STACK_MAX_LENGTH = 500;
-export const ADA_ERROR_MESSAGE_MAX_LENGTH = 240;
-export const ADA_UTXO_SHAPE_SAMPLE_LIMIT = 10;
+const REMOTE_STACK_MAX = 1200;
+const LOCAL_STACK_MAX = 500;
+const ERROR_MESSAGE_MAX = 240;
+const UTXO_SHAPE_LIMIT = 10;
 
 export type IAdaRemoteErrorDiagnostics = {
   remoteErrorName?: string;
@@ -12,7 +12,6 @@ export type IAdaRemoteErrorDiagnostics = {
 export type IAdaUtxoShapeSummary = {
   lovelace: string;
   assetCount: number;
-  hasDatumHash: boolean;
   outputIndexType: string;
 };
 
@@ -25,7 +24,6 @@ export type IAdaComposeTxPlanFailedLog = {
   minUtxoLovelace: string | null;
   maxUtxoLovelace: string | null;
   totalAssetKinds: number;
-  datumHashUtxoCount: number;
   utxoShapes: IAdaUtxoShapeSummary[];
   elapsedMs: number;
   errorName?: string;
@@ -37,7 +35,6 @@ export type IAdaComposeTxPlanFailedLog = {
 
 export type IAdaDiagnosticUtxoLike = {
   amount?: { unit?: string; quantity?: string }[];
-  datum_hash?: string | null;
   output_index?: unknown;
 };
 
@@ -45,132 +42,74 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * Scrub Cardano addresses, extended keys, and long hex identifiers (tx hashes,
- * policy IDs, raw tx bytes) while keeping short asm.js frame names such as
- * `$1234` and `wasm2js_trap`.
- */
+// Scrub Shelley/Byron addresses, extended keys, and >=56-char hex while keeping
+// short asm.js frame names (`$1234`, `wasm2js_trap`).
 export function sanitizeAdaDiagnosticText(
   value: string,
   maxLength: number,
 ): string {
   const scrubbed = value
     .replace(/\b(?:addr|stake)(?:_test)?1[0-9a-z]{20,}/gi, '[addr]')
+    .replace(/\b(?:Ae2|DdzFF)[1-9A-HJ-NP-Za-km-z]{30,}\b/g, '[addr]')
     .replace(/\b(?:xpub|xprv|acct_xvk|acct_xsk)[0-9a-z]{20,}/gi, '[key]')
     .replace(/\b[0-9a-f]{56,}\b/gi, '[hex]');
-
-  if (scrubbed.length <= maxLength) {
-    return scrubbed;
-  }
-  return `${scrubbed.slice(0, maxLength)}...(truncated)`;
+  return scrubbed.length <= maxLength
+    ? scrubbed
+    : `${scrubbed.slice(0, maxLength)}...(truncated)`;
 }
 
-function readRemotePayload(
-  value: unknown,
-): IAdaRemoteErrorDiagnostics | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-  const result: IAdaRemoteErrorDiagnostics = {};
-  if (
-    typeof value.remoteErrorName === 'string' &&
-    value.remoteErrorName.length > 0
-  ) {
-    result.remoteErrorName = sanitizeAdaDiagnosticText(
-      value.remoteErrorName,
-      120,
-    );
-  }
-  if (
-    typeof value.remoteErrorCode === 'string' ||
-    typeof value.remoteErrorCode === 'number'
-  ) {
-    result.remoteErrorCode =
-      typeof value.remoteErrorCode === 'string'
-        ? sanitizeAdaDiagnosticText(value.remoteErrorCode, 120)
-        : value.remoteErrorCode;
-  }
-  if (typeof value.remoteStack === 'string' && value.remoteStack.length > 0) {
-    result.remoteStack = sanitizeAdaDiagnosticText(
-      value.remoteStack,
-      ADA_REMOTE_STACK_MAX_LENGTH,
-    );
-  }
-  return Object.keys(result).length > 0 ? result : undefined;
+function sanitizeText(value: unknown, maxLength: number): string | undefined {
+  return typeof value === 'string' && value.length > 0
+    ? sanitizeAdaDiagnosticText(value, maxLength)
+    : undefined;
 }
 
-/**
- * Extract sanitized remote error diagnostics from either a pre-captured
- * `error.payload` or the raw error fields returned across the WebEmbed bridge.
- */
+function pickDiagnostics(
+  source: Record<string, unknown> | undefined,
+  nameKey: string,
+  codeKey: string,
+  stackKey: string,
+): IAdaRemoteErrorDiagnostics {
+  if (!source) return {};
+  const remoteErrorName = sanitizeText(source[nameKey], 120);
+  const rawCode = source[codeKey];
+  const remoteErrorCode =
+    typeof rawCode === 'number' ? rawCode : sanitizeText(rawCode, 120);
+  const remoteStack = sanitizeText(source[stackKey], REMOTE_STACK_MAX);
+  return {
+    ...(remoteErrorName ? { remoteErrorName } : undefined),
+    ...(remoteErrorCode !== undefined ? { remoteErrorCode } : undefined),
+    ...(remoteStack ? { remoteStack } : undefined),
+  };
+}
+
 export function extractAdaRemoteErrorDiagnostics(
   error: unknown,
 ): IAdaRemoteErrorDiagnostics | undefined {
-  if (!isRecord(error)) {
-    return undefined;
-  }
-  const fromPayload = readRemotePayload(error.payload);
-  const result: IAdaRemoteErrorDiagnostics = { ...fromPayload };
-
-  if (!result.remoteErrorName && typeof error.name === 'string' && error.name) {
-    result.remoteErrorName = sanitizeAdaDiagnosticText(error.name, 120);
-  }
-  if (
-    result.remoteErrorCode === undefined &&
-    (typeof error.code === 'string' || typeof error.code === 'number')
-  ) {
-    result.remoteErrorCode =
-      typeof error.code === 'string'
-        ? sanitizeAdaDiagnosticText(error.code, 120)
-        : error.code;
-  }
-  if (!result.remoteStack && typeof error.stack === 'string' && error.stack) {
-    result.remoteStack = sanitizeAdaDiagnosticText(
-      error.stack,
-      ADA_REMOTE_STACK_MAX_LENGTH,
-    );
-  }
-
+  if (!isRecord(error)) return undefined;
+  const payload = isRecord(error.payload) ? error.payload : undefined;
+  const result: IAdaRemoteErrorDiagnostics = {
+    ...pickDiagnostics(error, 'name', 'code', 'stack'),
+    ...pickDiagnostics(
+      payload,
+      'remoteErrorName',
+      'remoteErrorCode',
+      'remoteStack',
+    ),
+  };
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-/**
- * Preserve raw WKWebView error diagnostics on `error.payload` without altering
- * the original error instance, `name`, `code`, `message`, or `stack`.
- * Both JsBridgeBase.toPlainError and buildBackgroundThreadErrorResponse
- * forward `payload` intact.
- */
 export function attachAdaRemoteErrorDiagnostics(error: unknown): unknown {
   try {
-    if (!isRecord(error)) {
-      return error;
-    }
     const diagnostics = extractAdaRemoteErrorDiagnostics(error);
-    if (!diagnostics) {
-      return error;
-    }
+    if (!isRecord(error) || !diagnostics) return error;
     const existingPayload = isRecord(error.payload) ? error.payload : undefined;
-    Object.assign(error, {
-      payload: {
-        ...existingPayload,
-        ...diagnostics,
-      },
-    });
+    Object.assign(error, { payload: { ...existingPayload, ...diagnostics } });
   } catch {
     // Frozen/hostile error objects must pass through untouched.
   }
   return error;
-}
-
-function parseLovelaceBigInt(quantity: unknown): bigint {
-  if (typeof quantity !== 'string' || !/^\d+$/.test(quantity)) {
-    return 0n;
-  }
-  try {
-    return BigInt(quantity);
-  } catch {
-    return 0n;
-  }
 }
 
 export function summarizeAdaUtxosForDiagnostics(
@@ -179,25 +118,22 @@ export function summarizeAdaUtxosForDiagnostics(
   let totalLovelace = 0n;
   let minUtxoLovelace: bigint | null = null;
   let maxUtxoLovelace: bigint | null = null;
-  let datumHashUtxoCount = 0;
   const assetUnits = new Set<string>();
   const utxoShapes: IAdaUtxoShapeSummary[] = [];
 
-  for (let i = 0; i < utxos.length; i += 1) {
-    const utxo = utxos[i];
-    const amounts = Array.isArray(utxo.amount) ? utxo.amount : [];
+  for (const utxo of utxos) {
     let lovelace = 0n;
     let assetCount = 0;
-
-    for (const item of amounts) {
+    for (const item of Array.isArray(utxo.amount) ? utxo.amount : []) {
       if (item?.unit === 'lovelace') {
-        lovelace += parseLovelaceBigInt(item.quantity);
+        if (typeof item.quantity === 'string' && /^\d+$/.test(item.quantity)) {
+          lovelace += BigInt(item.quantity);
+        }
       } else if (typeof item?.unit === 'string' && item.unit.length > 0) {
         assetCount += 1;
         assetUnits.add(item.unit);
       }
     }
-
     totalLovelace += lovelace;
     if (minUtxoLovelace === null || lovelace < minUtxoLovelace) {
       minUtxoLovelace = lovelace;
@@ -205,18 +141,10 @@ export function summarizeAdaUtxosForDiagnostics(
     if (maxUtxoLovelace === null || lovelace > maxUtxoLovelace) {
       maxUtxoLovelace = lovelace;
     }
-
-    const hasDatumHash =
-      utxo.datum_hash !== null && utxo.datum_hash !== undefined;
-    if (hasDatumHash) {
-      datumHashUtxoCount += 1;
-    }
-
-    if (utxoShapes.length < ADA_UTXO_SHAPE_SAMPLE_LIMIT) {
+    if (utxoShapes.length < UTXO_SHAPE_LIMIT) {
       utxoShapes.push({
         lovelace: lovelace.toString(),
         assetCount,
-        hasDatumHash,
         outputIndexType: typeof utxo.output_index,
       });
     }
@@ -225,12 +153,9 @@ export function summarizeAdaUtxosForDiagnostics(
   return {
     utxoCount: utxos.length,
     totalLovelace: totalLovelace.toString(),
-    minUtxoLovelace:
-      minUtxoLovelace !== null ? minUtxoLovelace.toString() : null,
-    maxUtxoLovelace:
-      maxUtxoLovelace !== null ? maxUtxoLovelace.toString() : null,
+    minUtxoLovelace: minUtxoLovelace?.toString() ?? null,
+    maxUtxoLovelace: maxUtxoLovelace?.toString() ?? null,
     totalAssetKinds: assetUnits.size,
-    datumHashUtxoCount,
     utxoShapes,
   };
 }
@@ -243,59 +168,31 @@ export function buildAdaComposeTxPlanFailureLog(params: {
   elapsedMs: number;
   error: unknown;
 }): IAdaComposeTxPlanFailedLog {
-  const {
-    isMaxSend,
-    isNativeTransfer,
-    requestedAmount,
-    utxos,
-    elapsedMs,
-    error,
-  } = params;
+  const { error, elapsedMs, requestedAmount } = params;
   const errRecord = isRecord(error) ? error : undefined;
-  const remotePayload = readRemotePayload(errRecord?.payload);
-
-  const safeRequestedAmount =
-    typeof requestedAmount === 'string' &&
-    /^\d+(?:\.\d+)?$/.test(requestedAmount)
-      ? requestedAmount
-      : undefined;
-
-  const rawErrorName =
-    remotePayload?.remoteErrorName ??
-    (typeof errRecord?.name === 'string' ? errRecord.name : undefined);
-  const rawErrorCode =
-    remotePayload?.remoteErrorCode ??
-    (typeof errRecord?.code === 'string' || typeof errRecord?.code === 'number'
-      ? errRecord.code
-      : undefined);
-  let rawErrorMessage: string | undefined;
-  if (typeof errRecord?.message === 'string') {
-    rawErrorMessage = errRecord.message;
-  } else if (typeof error === 'string') {
-    rawErrorMessage = error;
-  }
-  const rawLocalStack =
-    typeof errRecord?.stack === 'string' ? errRecord.stack : undefined;
+  const diagnostics = extractAdaRemoteErrorDiagnostics(error);
+  const hasPayloadRemoteStack =
+    isRecord(errRecord?.payload) &&
+    typeof errRecord.payload.remoteStack === 'string' &&
+    errRecord.payload.remoteStack.length > 0;
 
   return {
-    isMaxSend,
-    isNativeTransfer,
-    requestedAmount: safeRequestedAmount,
-    ...summarizeAdaUtxosForDiagnostics(utxos),
+    isMaxSend: params.isMaxSend,
+    isNativeTransfer: params.isNativeTransfer,
+    requestedAmount:
+      typeof requestedAmount === 'string' &&
+      /^\d+(?:\.\d+)?$/.test(requestedAmount)
+        ? requestedAmount
+        : undefined,
+    ...summarizeAdaUtxosForDiagnostics(params.utxos),
     elapsedMs: Number.isFinite(elapsedMs) && elapsedMs >= 0 ? elapsedMs : 0,
-    errorName: rawErrorName
-      ? sanitizeAdaDiagnosticText(rawErrorName, 120)
-      : undefined,
-    errorCode:
-      typeof rawErrorCode === 'string'
-        ? sanitizeAdaDiagnosticText(rawErrorCode, 120)
-        : rawErrorCode,
-    errorMessage: rawErrorMessage
-      ? sanitizeAdaDiagnosticText(rawErrorMessage, ADA_ERROR_MESSAGE_MAX_LENGTH)
-      : undefined,
-    remoteStack: remotePayload?.remoteStack,
-    localStack: rawLocalStack
-      ? sanitizeAdaDiagnosticText(rawLocalStack, ADA_LOCAL_STACK_MAX_LENGTH)
-      : undefined,
+    errorName: diagnostics?.remoteErrorName,
+    errorCode: diagnostics?.remoteErrorCode,
+    errorMessage: sanitizeText(
+      typeof error === 'string' ? error : errRecord?.message,
+      ERROR_MESSAGE_MAX,
+    ),
+    remoteStack: hasPayloadRemoteStack ? diagnostics?.remoteStack : undefined,
+    localStack: sanitizeText(errRecord?.stack, LOCAL_STACK_MAX),
   };
 }
