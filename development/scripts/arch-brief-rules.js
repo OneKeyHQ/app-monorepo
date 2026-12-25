@@ -46,12 +46,22 @@ function filesMatching(files, regex) {
 const TEST_FILE_RE =
   /(?:^|\/)(?:__tests__|__mocks__|e2e|tests?)\/|\.(?:test|spec|node-test|e2e)\.[cm]?[jt]sx?$/i;
 
+const NON_RUNTIME_CLIENT_FILE_RE =
+  /(?:^|\/)(?:__fixtures__|__test-utils__|@tests|__generated__|formal|codegen|tools|bin|cli|stories|storybook|harness|benchmarks?)\/|\.(?:stories|story|bench|harness|fixture)\.[cm]?[jt]sx?$|\.(?:mjs|cjs)$/i;
+
+const LOGGER_INFRA_FILE_RE =
+  /^(?:packages\/shared\/src\/logger\/|apps\/desktop\/app\/logger(?:\.|\/)|apps\/mobile\/src\/logger(?:\.|\/))/i;
+
+function isRawConsoleRestrictedFile(file) {
+  return isClientRuntimeFile(file) && !LOGGER_INFRA_FILE_RE.test(file);
+}
+
 // OBS-02 is a client logging policy. Build and release tools have their own output contracts.
 function isClientRuntimeFile(file) {
   if (
     typeof file !== 'string' ||
     TEST_FILE_RE.test(file) ||
-    /\/(?:__fixtures__|__test-utils__|@tests)\//.test(file)
+    NON_RUNTIME_CLIENT_FILE_RE.test(file)
   )
     return false;
   if (file === 'background.js') return true;
@@ -648,7 +658,7 @@ const ARCH_BRIEF_RULES = [
       const files = uniq([
         ...facts.signals.rawConsoleFiles,
         ...filesMatching(
-          facts.changedFiles.filter(isClientRuntimeFile),
+          facts.changedFiles.filter(isRawConsoleRestrictedFile),
           /(?:logger|electron-log|OneKeyLog|src-electron\/|ios\/|android\/)/i,
         ),
       ]);
@@ -831,6 +841,7 @@ module.exports = {
   ARCH_BRIEF_RULES,
   TEST_FILE_RE,
   isClientRuntimeFile,
+  isRawConsoleRestrictedFile,
   getRuleInlinePolicy,
   selectTriggeredRules,
 };
