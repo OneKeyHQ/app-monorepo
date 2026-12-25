@@ -88,6 +88,9 @@ let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
 const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
 let activePositions = [position];
+let resumePositions:
+  | { owner: string; positions: typeof activePositions }
+  | undefined;
 let positionOwner: string | undefined = 'account-a';
 const renderPosition = jest.fn();
 const getOrderDisplayLeverage = jest.fn(async () => 12);
@@ -350,6 +353,7 @@ const mocks = {
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid': {
     useHyperliquidActions: () => actions,
     useActiveTradeInstrumentAtom: () => [{ mode: 'perp', coin: 'BTC' }],
+    usePerpsResumePositionsAtom: () => [resumePositions],
     usePerpsActivePositionAtom: () => [
       { accountAddress: positionOwner, activePositions },
     ],
@@ -685,10 +689,12 @@ it('sizes the native preview from owned positions or visible orders while positi
     activePositions = Array.from({ length: 7 }, () => position);
     view.rerender(<PerpSimpleLayout />);
     expect(rows()).toHaveLength(6);
+    resumePositions = { owner: positionOwner, positions: activePositions };
     positionOwner = undefined;
     activePositions = [];
     view.rerender(<PerpSimpleLayout />);
     expect(rows()).toHaveLength(6);
+    resumePositions = undefined;
     positionOwner = 'account-a';
     view.rerender(<PerpSimpleLayout />);
     expect(rows()).toHaveLength(1);
@@ -705,6 +711,7 @@ it('sizes the native preview from owned positions or visible orders while positi
     activeTwapOrders = [];
     ordinaryOrders = [order];
     positionOwner = 'account-a';
+    resumePositions = undefined;
     native.restore();
     jest.useRealTimers();
   }
@@ -743,6 +750,10 @@ it("keeps the account's last positions until a fresh snapshot arrives", () => {
   const positionsTab = () => view.queryByTestId('perps-simple-positions-tab');
   const orderRow = () => view.queryByTestId('perps-simple-order-xyz:GOLD');
   const updatePositions = (snapshot: typeof activePositions | undefined) => {
+    resumePositions =
+      !snapshot && positionOwner
+        ? { owner: positionOwner, positions: activePositions }
+        : undefined;
     positionOwner = snapshot ? 'account-a' : undefined;
     activePositions = snapshot ?? [];
     view.rerender(<PerpSimpleLayout />);
@@ -794,6 +805,7 @@ it("keeps the account's last positions until a fresh snapshot arrives", () => {
     selectedWallet = walletA;
     savedDisplayEntry = undefined;
     activePositions = [position];
+    resumePositions = undefined;
     positionOwner = 'account-a';
   }
 });

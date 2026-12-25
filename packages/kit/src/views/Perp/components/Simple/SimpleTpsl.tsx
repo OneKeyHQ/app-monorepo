@@ -60,10 +60,12 @@ export function SimpleTpslPnl({
 export function SimplePositionTpsl({
   orders,
   position,
+  disabled,
   onEdit,
 }: {
   orders?: IPositionTpslOrders;
   position: IPerpsAssetPosition['position'];
+  disabled?: boolean;
   onEdit: () => void;
 }) {
   const intl = useIntl();
@@ -86,7 +88,9 @@ export function SimplePositionTpsl({
             justifyContent="space-between"
             gap="$3"
             accessibilityRole="button"
-            {...simplePerpsEditableRowStyle}
+            accessibilityState={{ disabled }}
+            disabled={disabled}
+            {...(!disabled && simplePerpsEditableRowStyle)}
             onPress={onEdit}
           >
             <SizableText flexShrink={1} size="$bodyMd" color="$textSubdued">

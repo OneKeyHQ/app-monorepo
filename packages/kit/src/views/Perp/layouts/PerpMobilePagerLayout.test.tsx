@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 
+import { createContext, useContext } from 'react';
 import type { PropsWithChildren, RefObject } from 'react';
 
 import { act, fireEvent, render, within } from '@testing-library/react';
@@ -14,6 +15,10 @@ import { ETabName } from './perpMobileTabName';
 
 import type { ITradingKeypad } from '../components/TradingPanel/inputs/tradingKeypad';
 
+const mockFrame = createContext<
+  'loading' | 'live' | 'retained' | 'flat' | 'retained-flat'
+>('loading');
+const mockRows = [{ position: { coin: 'ETH' } }];
 let mockPager: IAppPagerProps;
 let mockOuterPager: {
   initialPage?: number;
@@ -495,6 +500,27 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useHyperliquidActions: () => ({ current: { loadTwapData: jest.fn() } }),
   useTradeRouteViewStateAtom: () => [{}],
   useActiveTradeInstrumentAtom: () => [{ coin: mockCoin, mode: mockMode }],
+  usePerpsActivePositionAtom: () => {
+    const frame = useContext(mockFrame);
+    return [
+      {
+        accountAddress:
+          frame === 'live' || frame === 'flat' ? mockOwner : undefined,
+        activePositions: frame === 'live' ? mockRows : [],
+      },
+    ];
+  },
+  usePerpsResumePositionsAtom: () => {
+    const frame = useContext(mockFrame);
+    return [
+      frame.startsWith('retained')
+        ? {
+            owner: mockOwner,
+            positions: frame === 'retained' ? mockRows : [],
+          }
+        : undefined,
+    ];
+  },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
   useDevSettingsPersistAtom: () => [{ enabled: false }],
@@ -674,6 +700,44 @@ it('keeps the campaign banner above the ticker and measures recall inside the pa
   expect(viewport?.contains(view.getByTestId('network-alert'))).toBe(true);
   expect(viewport?.contains(view.getByTestId('recall-banner'))).toBe(true);
   expect(viewport?.style.overflow).toBe('hidden');
+});
+
+it('keeps Pro counts and rows while only a live account can close positions', () => {
+  mockFocusedTab = ETabName.Positions;
+  const pager = (frame: React.ContextType<typeof mockFrame>) => (
+    <mockFrame.Provider value={frame}>
+      <PerpMobilePagerLayout />
+    </mockFrame.Provider>
+  );
+  const view = render(pager('loading'));
+  const panel = within(view.getByTestId(ETabName.Positions));
+  const title = () =>
+    mockPager.nativeTabBar?.items.find(({ key }) => key === ETabName.Positions)
+      ?.title;
+  const closeAll = () => panel.getByTestId('perp-btn');
+  const row = () => panel.queryByTestId('position-row');
+  expect(panel.getByTestId('list-loading')).toBeTruthy();
+  view.rerender(pager('live'));
+  expect(title()).toContain('(1)');
+  expect(row()?.getAttribute('data-owner')).toBe(mockOwner);
+  view.rerender(pager('retained'));
+  expect(title()).toContain('(1)');
+  expect(panel.queryByTestId('list-loading')).toBeNull();
+  expect(row()).toBeTruthy();
+  expect(row()?.getAttribute('data-owner')).toBeNull();
+  expect(closeAll().hasAttribute('disabled')).toBe(true);
+  fireEvent.click(closeAll());
+  expect(mockCloseAll).not.toHaveBeenCalled();
+  for (const frame of ['flat', 'retained-flat'] as const) {
+    view.rerender(pager(frame));
+    expect(title()).not.toContain('(1)');
+    expect(panel.queryByTestId('list-loading')).toBeNull();
+    expect(row()).toBeNull();
+    expect(panel.queryByTestId('perp-btn')).toBeNull();
+  }
+  view.rerender(pager('live'));
+  fireEvent.click(closeAll());
+  expect(mockCloseAll).toHaveBeenCalledWith(undefined, mockOwner);
 });
 
 it('leaves the chart to the column beside the form on a tablet in landscape', () => {

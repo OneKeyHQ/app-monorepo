@@ -27,6 +27,7 @@ export {
   useTradingFormSide,
   useTradingLoadingAtom,
   usePerpsActivePositionAtom,
+  usePerpsResumePositionsAtom,
   useSubscriptionActiveAtom,
   usePerpsAllAssetCtxsAtom,
   usePerpsLedgerUpdatesAtom,

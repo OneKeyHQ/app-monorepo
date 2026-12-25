@@ -64,11 +64,7 @@ import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
 import { SimpleValue } from '../components/Simple/SimpleValue';
 import { useSimpleMarketFavorites } from '../components/Simple/useSimpleMarketFavorites';
 import { usePerpsAccountDisplayState } from '../hooks/usePerpsAccountDisplayState';
-import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
-import {
-  usePerpsAccountScopedCacheAddress,
-  usePerpsAccountSelectionState,
-} from '../hooks/usePerpsAccountScopedCacheAddress';
+import { usePerpsDisplayPositions } from '../hooks/usePerpsDisplayPositions';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
 import { openPerpPairBesideList } from '../PerpTabLayout/perpTabLayoutState';
@@ -266,8 +262,14 @@ function PerpSimpleLayoutContent() {
     ACCOUNT_SUMMARY_HEIGHT,
   );
   const [account] = usePerpsActiveAccountAtom();
-  const { isAccountSelectionResolved, isAccountSelectionPending } =
-    usePerpsAccountSelectionState();
+  const {
+    isAccountSelectionResolved,
+    isAccountSelectionPending,
+    accountScopedAddress,
+    activePositions: positions,
+    liveAccountAddress: positionOwner,
+    positionsReady,
+  } = usePerpsDisplayPositions();
   const address = isAccountSelectionResolved ? account.accountAddress : null;
   const hasAccount = Boolean(address);
   const [timePeriod, setTimePeriod] = useState<IPortfolioTimePeriod>('week');
@@ -313,7 +315,6 @@ function PerpSimpleLayoutContent() {
   const [value] = usePerpsComputedAccountValueAtom();
   const { displayReady, snapshotEntry, selectedWalletAccount } =
     usePerpsAccountDisplayState();
-  const accountScopedAddress = usePerpsAccountScopedCacheAddress();
   const selectedAccount = selectedWalletAccount.ready
     ? selectedWalletAccount.account
     : undefined;
@@ -333,42 +334,6 @@ function PerpSimpleLayoutContent() {
     })
       ? snapshotEntry.accountValue
       : undefined;
-  const { activePositions: livePositions, accountAddress: positionOwner } =
-    usePerpsAccountScopedPositionsState();
-  // Backgrounding clears positions until a fresh snapshot arrives. Keep showing
-  // the same account's last rows meanwhile; the detail still waits for the live
-  // position before offering any action.
-  const lastOwnedPositions = useRef<
-    { owner: string; positions: IPerpsAssetPosition[] } | undefined
-  >(undefined);
-  useEffect(() => {
-    if (positionOwner) {
-      lastOwnedPositions.current = {
-        owner: positionOwner,
-        positions: livePositions,
-      };
-    }
-  }, [livePositions, positionOwner]);
-  const positions = useMemo(() => {
-    const last = lastOwnedPositions.current;
-    return !positionOwner &&
-      last &&
-      (isAccountSelectionPending || hasAccount) &&
-      isPerpsAccountAddressMatched({
-        activeAccountAddress: accountScopedAddress,
-        dataAccountAddress: last.owner,
-      })
-      ? last.positions
-      : livePositions;
-  }, [
-    accountScopedAddress,
-    hasAccount,
-    isAccountSelectionPending,
-    livePositions,
-    positionOwner,
-  ]);
-  const hasPositionSnapshot =
-    Boolean(positionOwner) || positions !== livePositions;
   const leverageByCoin = useMemo(
     () =>
       new Map(
@@ -551,7 +516,7 @@ function PerpSimpleLayoutContent() {
     value?.accountValue !== undefined &&
     new BigNumber(value.accountValue).lte(0);
   const positionCount =
-    accountScopedAddress && !hasPositionSnapshot ? undefined : positions.length;
+    accountScopedAddress && !positionsReady ? undefined : positions.length;
   const orderCount = openOrders.length;
   // Without known positions, SimplePortfolioTabs shows only orders.
   // A saved balance alone doesn't imply any open positions.

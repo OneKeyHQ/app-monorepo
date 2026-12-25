@@ -13,10 +13,7 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import {
-  usePerpsActivePositionAtom,
-  usePositionFilterByCurrentTokenAtom,
-} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import { usePositionFilterByCurrentTokenAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
   usePerpsActiveAccountAtom,
   usePerpsActiveAssetAtom,
@@ -25,15 +22,8 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { usePerpUserFundingHistory } from '../../../hooks/usePerpOrderInfoPanel';
-import {
-  usePerpsAccountScopedCacheAddress,
-  usePerpsAccountSelectionState,
-} from '../../../hooks/usePerpsAccountScopedCacheAddress';
-import {
-  getPerpsAccountScopedListData,
-  isPerpsAccountAddressMatched,
-  isPerpsAccountScopedDataReady,
-} from '../../../utils/accountScopedData';
+import { usePerpsDisplayPositions } from '../../../hooks/usePerpsDisplayPositions';
+import { isPerpsAccountAddressMatched } from '../../../utils/accountScopedData';
 import {
   type IPerpsMobileLayoutTraceRect,
   getPerpsMobileLayoutTraceRect,
@@ -88,11 +78,14 @@ function PerpPositionsList({
     Record<string, IPerpsMobileLayoutTraceRect | undefined>
   >({});
   const [currentUser] = usePerpsActiveAccountAtom();
-  const accountScopedAddress = usePerpsAccountScopedCacheAddress();
-  const { isAccountSelectionPending } = usePerpsAccountSelectionState();
+  const {
+    accountScopedAddress,
+    activePositions: scopedActivePositions,
+    liveAccountAddress,
+    positionsReady,
+  } = usePerpsDisplayPositions();
   const [filterByCurrentToken] = usePositionFilterByCurrentTokenAtom();
   const [activeAsset] = usePerpsActiveAssetAtom();
-  const [positions] = usePerpsActivePositionAtom();
   const {
     records: fundingHistory,
     isError: isFundingHistoryError,
@@ -101,24 +94,8 @@ function PerpPositionsList({
   const [currentListPage, setCurrentListPage] = useState(1);
   const canMutateScopedPositions = isPerpsAccountAddressMatched({
     activeAccountAddress: currentUser?.accountAddress,
-    dataAccountAddress: accountScopedAddress,
+    dataAccountAddress: liveAccountAddress,
   });
-  const scopedActivePositions = useMemo(
-    () =>
-      getPerpsAccountScopedListData({
-        activeAccountAddress: accountScopedAddress,
-        dataAccountAddress: positions.accountAddress,
-        data: positions.activePositions,
-      }),
-    [accountScopedAddress, positions.accountAddress, positions.activePositions],
-  );
-  // Without a cached address, wait for selection so cold start skips the empty state.
-  const positionsReady =
-    (Boolean(accountScopedAddress) || !isAccountSelectionPending) &&
-    isPerpsAccountScopedDataReady({
-      activeAccountAddress: accountScopedAddress,
-      dataAccountAddress: positions.accountAddress,
-    });
   const positionsLength = scopedActivePositions.length;
   const positionCoinsKey = useMemo(
     () =>
@@ -250,12 +227,12 @@ function PerpPositionsList({
           canMutateScopedPositions && {
             headerHoverStyle: PERP_TEXT_ACTION_HOVER_STYLE,
             onPress: () =>
-              showCloseAllPositionsDialog(undefined, accountScopedAddress),
+              showCloseAllPositionsDialog(undefined, liveAccountAddress),
           }),
       },
     ];
   }, [
-    accountScopedAddress,
+    liveAccountAddress,
     canMutateScopedPositions,
     intl,
     positionsLength,
@@ -289,7 +266,7 @@ function PerpPositionsList({
       return scopedActivePositions.map((activePosition, index) => ({
         index,
         activePosition,
-        accountAddress: positions.accountAddress,
+        accountAddress: liveAccountAddress,
         assetId: positionSymbolMetaMap?.[activePosition.position.coin]?.assetId,
       }));
     }
@@ -297,13 +274,13 @@ function PerpPositionsList({
       .map((activePosition, originalIndex) => ({
         index: originalIndex,
         activePosition,
-        accountAddress: positions.accountAddress,
+        accountAddress: liveAccountAddress,
         assetId: positionSymbolMetaMap?.[activePosition.position.coin]?.assetId,
       }))
       .filter((item) => item.activePosition.position.coin === activeAsset.coin);
   }, [
     scopedActivePositions,
-    positions.accountAddress,
+    liveAccountAddress,
     isMobile,
     filterByCurrentToken,
     activeAsset?.coin,
@@ -580,7 +557,7 @@ function PerpPositionsList({
             <MobilePositionsListHeader
               totalPositionCount={scopedActivePositions.length}
               canCloseAll={canMutateScopedPositions}
-              scopedAccountAddress={accountScopedAddress}
+              scopedAccountAddress={liveAccountAddress}
             />
           ) : null
         }

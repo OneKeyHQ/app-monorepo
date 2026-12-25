@@ -77,8 +77,8 @@ import { SimpleSideLabel } from '../components/Simple/SimpleSideLabel';
 import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
 import { SimpleValue } from '../components/Simple/SimpleValue';
 import { FavoriteButton } from '../components/TokenSelector/PerpTokenSelectorRow';
-import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAssetCtx } from '../hooks/usePerpsAssetCtx';
+import { usePerpsDisplayPositions } from '../hooks/usePerpsDisplayPositions';
 import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
@@ -796,8 +796,10 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
     route.params.coin,
     focused && isSimpleMode,
   );
-  const { activePositions: positions, accountAddress: positionAccountAddress } =
-    usePerpsAccountScopedPositionsState();
+  const {
+    activePositions: positions,
+    liveAccountAddress: positionAccountAddress,
+  } = usePerpsDisplayPositions();
   const currentPosition = positions.find(
     (item) => item.position.coin === route.params.coin,
   );

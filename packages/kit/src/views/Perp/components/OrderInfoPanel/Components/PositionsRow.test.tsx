@@ -35,7 +35,9 @@ jest.mock('@onekeyhq/components', () => {
     children,
     onPress,
     testID,
+    disabled,
   }: {
+    disabled?: boolean;
     children?: ReactNode;
     onPress?: () => void;
     testID?: string;
@@ -46,6 +48,7 @@ jest.mock('@onekeyhq/components', () => {
       <Element
         data-testid={testID}
         onClick={onPress}
+        disabled={disabled}
         type={onPress ? 'button' : undefined}
       >
         {children}
@@ -60,7 +63,9 @@ jest.mock('@onekeyhq/components', () => {
     DebugRenderTracker: Stack,
     Button: Stack,
     Icon: () => null,
-    IconButton: ({ icon }: { icon: string }) => <span aria-label={icon} />,
+    IconButton: ({ icon, disabled }: { icon: string; disabled?: boolean }) => (
+      <span aria-label={icon} aria-disabled={disabled} />
+    ),
     Divider: () => null,
     Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
     useInPageDialog: () => ({ show: jest.fn() }),
@@ -142,11 +147,11 @@ const columns = Array.from({ length: 10 }, (_, index) => ({
   title: String(index),
 }));
 
-function renderPosition(isMobile = false) {
+function renderPosition(isMobile = false, position = row) {
   return render(
     <PositionRow
       isMobile={isMobile}
-      mockedPosition={row}
+      mockedPosition={position}
       cellMinWidth={900}
       columnConfigs={columns}
       handleViewTpslOrders={mockViewOrders}
@@ -225,6 +230,33 @@ describe('desktop position action visibility', () => {
       expect(mockShowTpsl).not.toHaveBeenCalled();
     },
   );
+});
+
+it('keeps mobile positions visible without offering actions on a retained row', () => {
+  setSettings({});
+  const view = renderPosition(true, {
+    ...row,
+    accountAddress: undefined,
+    activePosition: {
+      ...row.activePosition,
+      position: {
+        ...row.activePosition.position,
+        leverage: { type: 'isolated', value: 10, rawUsd: '200' },
+      },
+    },
+  });
+  for (const action of ['add', 'reverse', 'set-tpsl', 'close-market']) {
+    expect(
+      view
+        .getByTestId(`perp-position-${action}-button`)
+        .hasAttribute('disabled'),
+    ).toBe(true);
+  }
+  for (const icon of ['ShareOutline', 'PencilOutline']) {
+    expect(view.getByLabelText(icon).getAttribute('aria-disabled')).toBe(
+      'true',
+    );
+  }
 });
 
 it('skips mobile action renders for chart changes but applies visibility changes', () => {

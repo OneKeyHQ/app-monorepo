@@ -21,7 +21,6 @@ import {
   useHyperliquidActions,
   usePerpsActiveOpenOrdersAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -40,8 +39,6 @@ import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { useEnsureTradingEnabled } from '../../hooks/useEnableTradingWithDepositFallback';
-import { usePerpsAccountScopedPositionsState } from '../../hooks/usePerpsAccountScopedActivePositions';
-import { useIsPerpsAccountSelectionResolved } from '../../hooks/usePerpsAccountScopedCacheAddress';
 import { usePerpsMidPrice } from '../../hooks/usePerpsMidPrice';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
@@ -58,6 +55,7 @@ import { getSizeKeypadShortcuts } from '../TradingPanel/inputs/sizeKeypadShortcu
 import { TpslInput } from '../TradingPanel/inputs/TpslInput';
 import { TradingFormInput } from '../TradingPanel/inputs/TradingFormInput';
 
+import { usePositionDialogGuard } from './hooks/usePositionDialogGuard';
 import {
   buildPositionTpslScopeKey,
   buildPositionTpslSubmission,
@@ -145,6 +143,7 @@ function CancelOrderButton({
       minWidth={isSimple ? 68 : 56}
       height={isSimple ? 32 : 24}
       px="$2.5"
+      disabled={!onPress}
       onPress={onPress}
       flexShrink={0}
     >
@@ -221,7 +220,7 @@ function ExistingTpslOrderSummary({
   onCancel,
 }: IExistingTpslOrder & {
   isSimple: boolean;
-  onCancel: () => void;
+  onCancel?: () => void;
 }) {
   const intl = useIntl();
   return (
@@ -265,7 +264,6 @@ const SetTpslForm = memo(
     onClose = () => {},
   }: ISetTpslFormProps) => {
     const intl = useIntl();
-    const isPositionSessionCurrent = usePerpsPositionSessionGuard();
     const dialogButtonSize = usePerpDialogButtonSize();
     const hyperliquidActions = useHyperliquidActions();
     const ensureTradingEnabled = useEnsureTradingEnabled();
@@ -277,38 +275,16 @@ const SetTpslForm = memo(
     const latestMidPriceRef = useRef(midPrice);
     latestMidPriceRef.current = midPrice;
 
-    const { activePositions, accountAddress: positionsOwner } =
-      usePerpsAccountScopedPositionsState();
     const [activeAccount] = usePerpsActiveAccountAtom();
-    const selectionResolved = useIsPerpsAccountSelectionResolved();
     const [activeOpenOrders] = usePerpsActiveOpenOrdersAtom();
-    const currentPosition = useMemo(() => {
-      if (
-        !isPositionSessionCurrent() ||
-        !selectionResolved ||
-        !isPerpsAccountAddressMatched({
-          activeAccountAddress: expectedAccountAddress,
-          dataAccountAddress: activeAccount.accountAddress,
-        }) ||
-        !isPerpsAccountAddressMatched({
-          activeAccountAddress: expectedAccountAddress,
-          dataAccountAddress: positionsOwner,
-        })
-      )
-        return undefined;
-      return activePositions.find((p) => p.position.coin === coin)?.position;
-    }, [
-      isPositionSessionCurrent,
-      selectionResolved,
-      expectedAccountAddress,
-      activeAccount.accountAddress,
-      positionsOwner,
-      activePositions,
-      coin,
-    ]);
+    const {
+      position: currentPosition,
+      ready,
+      canSubmit,
+    } = usePositionDialogGuard(coin, expectedAccountAddress);
 
     useEffect(() => {
-      if (!currentPosition || new BigNumber(currentPosition.szi || '0').eq(0)) {
+      if (!currentPosition) {
         onClose();
       }
     }, [currentPosition, onClose]);
@@ -384,6 +360,7 @@ const SetTpslForm = memo(
 
     const handleCancelOrder = useCallback(
       async (order: IPerpsFrontendOrder) => {
+        if (!canSubmit()) return;
         const expectedSigner = hyperliquidActions.current.getOrderSigner();
         if (!expectedSigner) {
           Toast.error({
@@ -399,11 +376,18 @@ const SetTpslForm = memo(
             await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
               coin: order.coin,
             });
+          if (!canSubmit()) {
+            Toast.error({
+              title: intl.formatMessage({
+                id: ETranslations.perp_simple_failed_cancel_order__msg,
+              }),
+            });
+            return;
+          }
           if (!symbolMeta) {
             console.warn(`Token info not found for coin: ${order.coin}`);
             return;
           }
-          if (!isPositionSessionCurrent()) return;
           await hyperliquidActions.current.cancelOrder({
             expectedAccountAddress,
             expectedSigner,
@@ -420,7 +404,7 @@ const SetTpslForm = memo(
         }
       },
       [
-        isPositionSessionCurrent,
+        canSubmit,
         expectedAccountAddress,
         ensureTradingEnabled,
         hyperliquidActions,
@@ -542,11 +526,22 @@ const SetTpslForm = memo(
       hasPositionTpslSubmission(draft) && !priceErrors.tp && !priceErrors.sl;
 
     const handleSubmit = useCallback(async () => {
+      if (!canSubmit()) return;
       try {
         setIsSubmitting(true);
 
         await ensureTradingEnabled();
-        if (!isPositionSessionCurrent()) return;
+        if (!canSubmit()) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.perp_position_tp_sl,
+            }),
+            message: intl.formatMessage({
+              id: ETranslations.perp_status_failed,
+            }),
+          });
+          return;
+        }
         const scopeChangeErrorTitle = getPositionTpslScopeChangeErrorTitle({
           initialScopeKey: initialScopeKeyRef.current,
           currentScopeKey: latestScopeKeyRef.current,
@@ -622,7 +617,7 @@ const SetTpslForm = memo(
         setIsSubmitting(false);
       }
     }, [
-      isPositionSessionCurrent,
+      canSubmit,
       tradingUiMode,
       configureAmount,
       formData.amount,
@@ -653,7 +648,7 @@ const SetTpslForm = memo(
           size={dialogButtonSize}
           variant="primary"
           onPress={handleSubmit}
-          disabled={!isValidForm || isSubmitting}
+          disabled={!ready || !isValidForm || isSubmitting}
           loading={isSubmitting}
         >
           {intl.formatMessage({
@@ -716,7 +711,7 @@ const SetTpslForm = memo(
               kind="tp"
               order={tpOrder}
               position={currentPosition}
-              onCancel={() => handleCancelOrder(tpOrder)}
+              onCancel={ready ? () => handleCancelOrder(tpOrder) : undefined}
             />
           ) : null}
           <TpslInput
@@ -743,7 +738,7 @@ const SetTpslForm = memo(
               kind="sl"
               order={slOrder}
               position={currentPosition}
-              onCancel={() => handleCancelOrder(slOrder)}
+              onCancel={ready ? () => handleCancelOrder(slOrder) : undefined}
             />
           ) : null}
 

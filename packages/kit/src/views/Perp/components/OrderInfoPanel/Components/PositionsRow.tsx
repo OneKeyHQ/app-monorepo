@@ -841,7 +841,7 @@ const PositionRowMobileHeader = memo(
     side: 'long' | 'short';
     assetInfo: IAssetInfo;
     onChangeAsset: () => void;
-    onShare: () => void;
+    onShare?: () => void;
   }) => {
     const intl = useIntl();
 
@@ -888,6 +888,7 @@ const PositionRowMobileHeader = memo(
           size="small"
           icon="ShareOutline"
           iconSize="$3.5"
+          disabled={!onShare}
           onPress={onShare}
         />
       </XStack>
@@ -1023,7 +1024,7 @@ const PositionRowMobileMargin = memo(
   }: {
     marginUsedFormatted: IOtherInfo['marginUsedFormatted'];
     isIsolatedMode: boolean;
-    onAdjustMargin: () => void;
+    onAdjustMargin?: () => void;
   }) => {
     const intl = useIntl();
 
@@ -1059,6 +1060,7 @@ const PositionRowMobileMargin = memo(
               size="small"
               icon="PencilOutline"
               iconSize="$3"
+              disabled={!onAdjustMargin}
               onPress={onAdjustMargin}
               cursor="default"
             />
@@ -1291,11 +1293,13 @@ const selectPositionActionVisibility = (settings: IPerpsCustomSettings) =>
 
 const PositionRowMobileActions = memo(
   ({
+    readOnly,
     onAddPosition,
     onSetTpsl,
     onClosePosition,
     onReversePosition,
   }: {
+    readOnly: boolean;
     onAddPosition: () => void;
     onSetTpsl: () => void;
     onClosePosition: (type: 'market' | 'limit') => void;
@@ -1373,6 +1377,7 @@ const PositionRowMobileActions = memo(
               testID={action.testID}
               size="medium"
               variant="secondary"
+              disabled={readOnly}
               onPress={action.onPress}
               flex={1}
               flexBasis={0}
@@ -1402,6 +1407,7 @@ const PositionRowMobileActions = memo(
 PositionRowMobileActions.displayName = 'PositionRowMobileActions';
 
 interface IPositionRowMobileProps {
+  readOnly: boolean;
   side: 'long' | 'short';
   assetInfo: IAssetInfo;
   sizeInfo: ISizeInfo;
@@ -1423,6 +1429,7 @@ interface IPositionRowMobileProps {
 
 const PositionRowMobile = memo(
   ({
+    readOnly,
     side,
     assetInfo,
     sizeInfo,
@@ -1457,7 +1464,7 @@ const PositionRowMobile = memo(
             side={side}
             assetInfo={assetInfo}
             onChangeAsset={onChangeAsset}
-            onShare={onShare}
+            onShare={readOnly ? undefined : onShare}
           />
           <PositionRowMobilePnLAndROE otherInfo={otherInfo} />
           <XStack width="100%" flex={1} alignItems="center">
@@ -1470,7 +1477,7 @@ const PositionRowMobile = memo(
             <PositionRowMobileMargin
               marginUsedFormatted={otherInfo.marginUsedFormatted}
               isIsolatedMode={isIsolatedMode}
-              onAdjustMargin={onAdjustMargin}
+              onAdjustMargin={readOnly ? undefined : onAdjustMargin}
             />
             <PositionRowMobileEntryPrice priceInfo={priceInfo} />
           </XStack>
@@ -1485,6 +1492,7 @@ const PositionRowMobile = memo(
             <PositionRowMobileLiqPrice priceInfo={priceInfo} />
           </XStack>
           <PositionRowMobileActions
+            readOnly={readOnly}
             onAddPosition={onAddPosition}
             onReversePosition={onReversePosition}
             onSetTpsl={onSetTpsl}
@@ -1729,28 +1737,26 @@ const PositionRow = memo(
     }, [owner, isMobile, navigation, actions, intl]);
 
     const handleAddPosition = useCallback(() => {
-      if (!activeAccount?.accountAddress) {
-        return;
-      }
+      if (!owner) return;
       showAddPositionDialog({
         coin,
         isBuy: new BigNumber(posRef.current.szi || '0').gt(0),
-        accountAddress: activeAccount.accountAddress,
+        accountAddress: owner,
         intl,
       });
-    }, [activeAccount?.accountAddress, coin, intl]);
+    }, [owner, coin, intl]);
 
     const handleReversePosition = useCallback(() => {
-      if (!activeAccount?.accountAddress) return;
+      if (!owner) return;
       showReversePositionDialog(
         {
           coin,
-          accountAddress: activeAccount.accountAddress,
+          accountAddress: owner,
           positionSize: posRef.current.szi,
         },
         intl.formatMessage({ id: ETranslations.perp_reverse_position__title }),
       );
-    }, [activeAccount?.accountAddress, coin, intl]);
+    }, [owner, coin, intl]);
 
     const handleChangeAsset = useCallback(() => {
       void actions.current.changeActiveAsset({
@@ -1774,6 +1780,7 @@ const PositionRow = memo(
     const { showPositionShare } = useShowPositionShare();
 
     const handleShare = useCallback(async () => {
+      if (!owner) return;
       const latest = posRef.current;
       defaultLogger.perp.common.perpShareClick({ source: 'position' });
       const priceData = await actions.current.getMidPrice({ coin });
@@ -1799,11 +1806,12 @@ const PositionRow = memo(
         },
         'position',
       );
-    }, [showPositionShare, decimals, coin, actions]);
+    }, [owner, showPositionShare, decimals, coin, actions]);
 
     if (isMobile) {
       return (
         <PositionRowMobile
+          readOnly={!owner}
           side={side}
           assetInfo={assetInfo}
           sizeInfo={sizeInfo}

@@ -32,10 +32,7 @@ import { recordPerpsCensus } from '@onekeyhq/shared/src/performance/perpsPerfCen
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 
-import {
-  usePerpsActiveOpenOrdersAtom,
-  usePerpsActivePositionAtom,
-} from '../../../states/jotai/contexts/hyperliquid/atoms';
+import { usePerpsActiveOpenOrdersAtom } from '../../../states/jotai/contexts/hyperliquid/atoms';
 import { PerpOpenOrdersList } from '../components/OrderInfoPanel/List/PerpOpenOrdersList';
 import { PerpPositionsList } from '../components/OrderInfoPanel/List/PerpPositionsList';
 import { SpotBalanceList } from '../components/OrderInfoPanel/List/SpotBalanceList';
@@ -57,7 +54,7 @@ import { createTradingKeypad } from '../components/TradingPanel/inputs/tradingKe
 import { PerpTradingPanel } from '../components/TradingPanel/PerpTradingPanel';
 import { usePerpMobileInfoPanel } from '../hooks/usePerpMobileInfoPanel';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
-import { usePerpsAccountScopedCacheAddress } from '../hooks/usePerpsAccountScopedCacheAddress';
+import { usePerpsDisplayPositions } from '../hooks/usePerpsDisplayPositions';
 import { useVisibleSpotHoldingsCount } from '../hooks/useVisibleSpotHoldingsCount';
 import { useVisitedTabs } from '../hooks/useVisitedTabs';
 import { isHyperLiquidUnifiedAccountMode } from '../utils';
@@ -86,12 +83,11 @@ export function usePerpMobileInfoTabTitles(
   const intl = useIntl();
   const [perpOpenOrdersState] = usePerpsActiveOpenOrdersAtom();
   const [spotOpenOrdersState] = useSpotActiveOpenOrdersAtom();
-  const [positionsState] = usePerpsActivePositionAtom();
   const [{ balances, isLoaded: isSpotBalancesLoaded }] = useSpotBalancesAtom();
   const [cachedSpotBalances] = usePerpsSpotBalancesAtom();
   const [accountSummary] = usePerpsActiveAccountSummaryAtom();
   const [currentUser] = usePerpsActiveAccountAtom();
-  const accountScopedAddress = usePerpsAccountScopedCacheAddress();
+  const { accountScopedAddress, activePositions } = usePerpsDisplayPositions();
   const { twapOrders } =
     usePerpsAccountScopedActiveTwapOrders(accountScopedAddress);
   const [abstractionMode] = usePerpsAbstractionModeAtom();
@@ -100,11 +96,7 @@ export function usePerpMobileInfoTabTitles(
     currentUser?.accountAddress,
   );
   const currentUserAddress = accountScopedAddress;
-  const positionsLength = getPerpsAccountScopedListData({
-    activeAccountAddress: currentUserAddress,
-    dataAccountAddress: positionsState.accountAddress,
-    data: positionsState.activePositions,
-  }).length;
+  const positionsLength = activePositions.length;
   const openOrdersLength =
     getPerpsAccountScopedListData({
       activeAccountAddress: currentUserAddress,

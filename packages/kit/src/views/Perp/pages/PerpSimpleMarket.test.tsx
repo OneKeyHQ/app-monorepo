@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 /* oxlint-disable react/jsx-no-constructed-context-values */
 
+import { createContext, useContext } from 'react';
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 
 import {
@@ -97,8 +98,23 @@ const assetCtx = {
 };
 let positionOwner: string | undefined = 'account-a';
 let accountAddress = 'account-a';
+let externalAddress: string | undefined;
+let selectedIndexedId: string | undefined;
+let hdLookup: 'pending' | 'btc-only' | 'failed' | undefined;
+const AccountRefresh = createContext(false);
+let resumePositions:
+  | { owner: string; positions: IPerpsAssetPosition[] }
+  | undefined;
+
+function publishPositions(items?: IPerpsAssetPosition[]) {
+  resumePositions =
+    !items && positionOwner ? { owner: positionOwner, positions } : undefined;
+  positions = items ?? [];
+  positionOwner = items ? accountAddress : undefined;
+}
 const sdkOrder = perpsTestSdk.order;
 const ordersClose = jest.fn();
+const showError = jest.fn();
 const getMarketOrderReferencePrice = jest.fn().mockResolvedValue('50000');
 const getOrderSigner = jest.fn();
 const cancelOrder = jest.fn();
@@ -178,7 +194,7 @@ const Box = ({
       data-press-opacity={pressStyle?.opacity}
       onClick={onPress}
       ref={(element) => {
-        if (element && !disabled) pressHandlers.set(element, onPress);
+        if (element) pressHandlers.set(element, onPress);
       }}
     >
       {children}
@@ -264,7 +280,7 @@ const mocks = {
     NavBackButton: ({ onPress }: { onPress: () => void }) => (
       <button type="button" aria-label="back" onClick={onPress} />
     ),
-    Toast: { success: jest.fn(), error: jest.fn() },
+    Toast: { success: jest.fn(), error: showError },
     DebugRenderTracker: Box,
     DashText: Box,
     IconButton: ({
@@ -394,6 +410,10 @@ const mocks = {
         resetTradingForm: jest.fn(),
       },
     }),
+    usePerpsActivePositionAtom: () => [
+      { accountAddress: positionOwner, activePositions: positions },
+    ],
+    usePerpsResumePositionsAtom: () => [resumePositions],
     usePerpsActiveOpenOrdersAtom: () => [
       { accountAddress, openOrders: [{ coin: 'BTC', oid: 7 }] },
     ],
@@ -405,10 +425,15 @@ const mocks = {
     useActiveAccount: () => ({
       activeAccount: {
         ready: true,
-        account: {
-          id: externalId,
-          address: accountAddress,
-        },
+        indexedAccount: selectedIndexedId
+          ? { id: selectedIndexedId }
+          : undefined,
+        account: selectedIndexedId
+          ? undefined
+          : {
+              id: externalId,
+              address: externalAddress ?? accountAddress,
+            },
       },
     }),
   },
@@ -418,7 +443,17 @@ const mocks = {
     useSpotTokenFavoritesPersistAtom: () => [{ favorites: [] }],
     usePerpsFavoritesOrderPersistAtom: () => [{ sequence: [] }],
     usePerpsAccountDisplaySnapshotAtom: () => [{ entries: {} }],
-    usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
+    getPerpsAccountDisplaySnapshotEntry: ({
+      indexedAccountId,
+    }: {
+      indexedAccountId?: string;
+    }) =>
+      indexedAccountId === 'indexed-a'
+        ? { account: { accountAddress } }
+        : undefined,
+    usePerpsAccountLoadingInfoAtom: () => [
+      { selectAccountLoading: useContext(AccountRefresh) },
+    ],
     perpsActiveAccountAtom: {
       atom: () => atom({ accountId: externalId, accountAddress }),
       get: async () => ({ accountAddress }),
@@ -430,9 +465,24 @@ const mocks = {
         details: { signingMode: 'main', agentOk: false },
       }),
     },
-    usePerpsActiveAccountAtom: () => [
-      { accountId: externalId, accountAddress },
-    ],
+    usePerpsActiveAccountAtom: () => {
+      if (hdLookup) {
+        return [
+          {
+            // The service clears the indexed ID only for BTC-only firmware.
+            indexedAccountId: hdLookup === 'failed' ? selectedIndexedId : null,
+            accountAddress: null,
+            unavailableForAccountId:
+              hdLookup === 'pending' ? undefined : selectedIndexedId,
+          },
+        ];
+      }
+      return [
+        selectedIndexedId
+          ? { indexedAccountId: 'indexed-a', accountAddress }
+          : { accountId: externalId, accountAddress },
+      ];
+    },
     useSpotActiveOpenOrdersAtom: () => [{ accountAddress, openOrders: [] }],
     usePerpsCustomSettingsAtom: () => [marketSettings],
     perpsCustomSettingsAtom: { ready: async () => {}, get: persistedMode },
@@ -785,6 +835,57 @@ it('opens live liquidation distance without opening the market and hides it for 
   }
 });
 
+it('keeps the risk badge read-only during resume and uses fresh data on recovery', () => {
+  const onPress = jest.fn();
+  const item = {
+    ...positionItem,
+    position: {
+      ...positionItem.position,
+      szi: '2',
+      positionValue: '200',
+      liquidationPx: '80',
+    },
+  };
+  const row = () => (
+    <SimplePositionSummary
+      item={item}
+      assetId={0}
+      accountAddress={positionOwner}
+      onPress={onPress}
+    />
+  );
+  hideValue = false;
+  assetCtx.markPrice = '81';
+  pageDialog.show.mockClear();
+  try {
+    const view = render(row());
+    const badge = () => view.getByTestId('perps-simple-liquidation-BTC');
+    expect(badge().textContent).toBe('1.23%');
+    expect(within(badge()).getByTestId('icon-ErrorOutline')).toBeTruthy();
+    positionOwner = undefined;
+    assetCtx.markPrice = '125';
+    view.rerender(row());
+    fireEvent.click(badge());
+    expect(pageDialog.show).not.toHaveBeenCalled();
+    expect(onPress).not.toHaveBeenCalled();
+    expect(badge().textContent).toBe('1.23%');
+    expect(within(badge()).getByTestId('icon-ErrorOutline')).toBeTruthy();
+    hideValue = true;
+    view.rerender(row());
+    hideValue = false;
+    view.rerender(row());
+    expect(view.queryByTestId('perps-simple-liquidation-BTC')).toBeNull();
+    positionOwner = accountAddress;
+    view.rerender(row());
+    expect(badge().textContent).toBe('36.00%');
+    expect(within(badge()).queryByTestId('icon-ErrorOutline')).toBeNull();
+  } finally {
+    hideValue = true;
+    assetCtx.markPrice = '119';
+    positionOwner = accountAddress;
+  }
+});
+
 it('centers the visible token group only on iPad without reserving hidden quote width', () => {
   const platform = mocks['@onekeyhq/shared/src/platformEnv'].default;
   platform.isNativeIOSPad = true;
@@ -905,7 +1006,7 @@ it('shows a read-only liquidation distance in the market position only when avai
       liquidationPx: '78.09',
     },
   };
-  positions = [item];
+  publishPositions([item]);
   assetCtx.markPrice = '100';
   try {
     const view = render(<PerpSimpleMarket />);
@@ -927,11 +1028,18 @@ it('shows a read-only liquidation distance in the market position only when avai
     expect(view.getByText('N/A')).toBeTruthy();
     expect(within(row).getByText('100%')).toBeTruthy();
     expect(row.closest('button')).toBeNull();
-    positions = [item];
+    publishPositions([item]);
     view.rerender(<PerpSimpleMarket />);
     expect(within(row).getByText('21.91%')).toBeTruthy();
+    publishPositions();
+    view.rerender(<PerpSimpleMarket />);
+    expect(
+      within(view.getByTestId('perps-simple-liquidation-BTC')).getByText(
+        '21.91%',
+      ),
+    ).toBeTruthy();
   } finally {
-    positions = [];
+    publishPositions([]);
     assetCtx.markPrice = '119';
   }
 });
@@ -1441,57 +1549,181 @@ it('honors repeated entries for the same coin without resetting manual tabs on q
   }
 });
 
+it.each(['btc-only', 'failed'] as const)(
+  'discards cached HD data after a %s lookup and recovers on retry',
+  async (result) => {
+    const { usePerpsDisplayPositions } =
+      await import('../hooks/usePerpsDisplayPositions');
+    const { usePerpsAccountScopedCacheAddress } =
+      await import('../hooks/usePerpsAccountScopedCacheAddress');
+    selectedIndexedId = 'indexed-a';
+    publishPositions([positionItem]);
+    try {
+      const view = renderHook(() => ({
+        ...usePerpsDisplayPositions(),
+        orderAddress: usePerpsAccountScopedCacheAddress(),
+      }));
+      publishPositions();
+      hdLookup = 'pending';
+      view.rerender();
+      expect(view.result.current).toMatchObject({
+        activePositions: [positionItem],
+        liveAccountAddress: undefined,
+        positionsReady: true,
+      });
+      selectedIndexedId = 'indexed-b';
+      view.rerender();
+      expect(view.result.current.activePositions).toEqual([]);
+      selectedIndexedId = 'indexed-a';
+      view.rerender();
+      expect(view.result.current.orderAddress).toBe(accountAddress);
+      hdLookup = result;
+      view.rerender();
+      expect(view.result.current).toMatchObject({
+        activePositions: [],
+        accountScopedAddress: null,
+        orderAddress: null,
+        isAccountSelectionResolved: false,
+        isAccountSelectionPending: false,
+        liveAccountAddress: undefined,
+        positionsReady: true,
+      });
+      hdLookup = undefined;
+      publishPositions([]);
+      view.rerender();
+      expect(view.result.current).toMatchObject({
+        orderAddress: accountAddress,
+        isAccountSelectionResolved: true,
+        liveAccountAddress: accountAddress,
+        activePositions: [],
+        positionsReady: true,
+      });
+    } finally {
+      hdLookup = undefined;
+      selectedIndexedId = undefined;
+      publishPositions([]);
+    }
+  },
+);
+
 it('does not mount market orders instead of a position during a resume', () => {
   try {
     marketOrders = [marketOrder];
-    positions = [positionItem];
+    publishPositions([positionItem]);
     const view = render(<PerpSimpleMarket />);
     expect(view.getByTestId('perps-simple-market-orders-tab')).toBeTruthy();
-    positionOwner = undefined;
-    positions = [];
+    publishPositions();
     view.rerender(<PerpSimpleMarket />);
     expect(view.queryByTestId('perps-simple-close-order-1')).toBeNull();
     expect(
       view.getByTestId('perps-simple-market-positions-tab').textContent,
-    ).toContain('--');
-    expect(view.queryByTestId('perps-simple-position-share-BTC')).toBeNull();
-    positionOwner = accountAddress;
+    ).toContain('1');
+    expect(
+      view
+        .getByTestId('perps-simple-position-share-BTC')
+        .hasAttribute('disabled'),
+    ).toBe(true);
+    publishPositions([]);
     view.rerender(<PerpSimpleMarket />);
     expect(view.getByTestId('perps-simple-close-order-1')).toBeTruthy();
   } finally {
     marketOrders = [];
-    positionOwner = accountAddress;
-    positions = [];
+    publishPositions([]);
   }
 });
 
 it('waits for the current account snapshot before showing flat-market actions on resume', () => {
   try {
-    positions = [positionItem];
+    marketOrders = [
+      {
+        ...marketOrder,
+        isTrigger: true,
+        isPositionTpsl: true,
+        reduceOnly: true,
+        orderType: 'Trigger',
+        triggerPx: '70000',
+      },
+    ];
+    publishPositions([positionItem]);
     const view = render(<PerpSimpleMarket />);
     expect(view.getByTestId('perps-simple-close-position')).toBeTruthy();
+    const protection = view.getByTestId('perps-simple-edit-tp').textContent;
 
-    positionOwner = undefined;
-    positions = [];
+    publishPositions();
     view.rerender(<PerpSimpleMarket />);
-    expect(view.queryByTestId('perps-simple-close-position')).toBeNull();
+    expect(
+      view.getByTestId('perps-simple-position-footer').textContent,
+    ).toContain('67.55');
+    expect(view.getByTestId('perps-simple-liquidation-BTC')).toBeTruthy();
+    expect(view.getByTestId('perps-simple-edit-tp').textContent).toBe(
+      protection,
+    );
+    navigation.push.mockClear();
+    editPositionTpsl.mockClear();
+    closeContent = undefined;
+    for (const id of ['close-position', 'add-position', 'edit-tp', 'add-sl']) {
+      const button = view.getByTestId(`perps-simple-${id}`);
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+    }
+    expect(closeContent).toBeUndefined();
+    expect(editPositionTpsl).not.toHaveBeenCalled();
+    expect(navigation.push).not.toHaveBeenCalled();
     expect(view.queryByTestId('PerpSimpleMarket-3')).toBeNull();
     expect(view.queryByTestId('PerpSimpleMarket-4')).toBeNull();
 
-    positionOwner = accountAddress;
-    positions = [positionItem];
+    publishPositions([positionItem]);
     view.rerender(<PerpSimpleMarket />);
-    expect(view.getByTestId('perps-simple-add-position')).toBeTruthy();
+    expect(
+      view.getByTestId('perps-simple-add-position').hasAttribute('disabled'),
+    ).toBe(false);
 
-    positions = [];
+    publishPositions([]);
     view.rerender(<PerpSimpleMarket />);
     expect(view.getByTestId('PerpSimpleMarket-3')).toBeTruthy();
     expect(view.getByTestId('PerpSimpleMarket-4')).toBeTruthy();
+    publishPositions();
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.queryByTestId('PerpSimpleMarket-3')).toBeNull();
+    expect(view.queryByTestId('PerpSimpleMarket-4')).toBeNull();
   } finally {
-    positionOwner = accountAddress;
-    positions = [];
+    marketOrders = [];
+    publishPositions([]);
   }
 });
+
+it.each(['close', 'reverse'])(
+  'honors a confirmed %s immediately before invalidation',
+  (action) => {
+    publishPositions([positionItem]);
+    try {
+      const view = render(<PerpSimpleMarket />);
+      const footer = () => view.queryByTestId('perps-simple-position-footer');
+      expect(footer()?.textContent).toContain(ETranslations.perp_position_b);
+      act(() => {
+        publishPositions(
+          action === 'close'
+            ? []
+            : [
+                {
+                  ...positionItem,
+                  position: { ...positionItem.position, szi: '-4' },
+                },
+              ],
+        );
+        publishPositions();
+      });
+      view.rerender(<PerpSimpleMarket />);
+      if (action === 'close') expect(footer()).toBeNull();
+      else
+        expect(footer()?.textContent).toContain(ETranslations.perp_position_s);
+      // The distance last shown belonged to the long.
+      expect(view.queryByTestId('perps-simple-liquidation-BTC')).toBeNull();
+    } finally {
+      publishPositions([]);
+    }
+  },
+);
 
 it('opens the long and short order forms in footer order without a position', () => {
   const view = render(<PerpSimpleMarket />);
@@ -1532,6 +1764,114 @@ it('opens either side for the notification coin while the previous market is act
     route.params.coin = 'BTC';
   }
 });
+
+it.each(['wallet change', 'HD account change', 'close', 'reverse'])(
+  'dismisses the close form on a real %s even during a refresh',
+  (change) => {
+    positions = [positionItem];
+    if (change === 'HD account change') selectedIndexedId = 'indexed-a';
+    try {
+      const market = render(<PerpSimpleMarket />);
+      fireEvent.click(market.getByTestId('perps-simple-close-position'));
+      const modal = (loading: boolean) => (
+        <AccountRefresh.Provider value={loading}>
+          {closeContent}
+        </AccountRefresh.Provider>
+      );
+      const dialog = render(modal(false));
+      expect(dialog.getByTestId('perp-processed-value-btn')).toBeTruthy();
+      if (change === 'wallet change') externalAddress = 'account-b';
+      if (change === 'HD account change') selectedIndexedId = 'indexed-b';
+      if (change === 'close') positions = [];
+      if (change === 'reverse') {
+        positions = [
+          {
+            ...positionItem,
+            position: { ...positionItem.position, szi: '-4' },
+          },
+        ];
+      }
+      dialog.rerender(modal(true));
+      expect(dialog.queryByTestId('perp-processed-value-btn')).toBeNull();
+    } finally {
+      dismissClose?.();
+      externalAddress = undefined;
+      selectedIndexedId = undefined;
+      positions = [];
+    }
+  },
+);
+
+it('only sends a limit close once the same wallet is ready again', async () => {
+  positions = [positionItem];
+  try {
+    const market = render(<PerpSimpleMarket />);
+    fireEvent.click(market.getByTestId('perps-simple-close-position'));
+    const content = (loading: boolean) => (
+      <AccountRefresh.Provider value={loading}>
+        {closeContent}
+      </AccountRefresh.Provider>
+    );
+    const dialog = render(content(false));
+    fireEvent.click(dialog.getByText(ETranslations.perp_trade_market));
+    getOrderSigner.mockReturnValue({ accountId: externalId, mode: 'main' });
+    getMarketOrderReferencePrice.mockClear();
+    dispatchClose.mockClear();
+    const confirm = () =>
+      pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
+    dialog.rerender(content(true));
+    await act(async () => confirm());
+    expect(dispatchClose).not.toHaveBeenCalled();
+    dialog.rerender(content(false));
+    await act(async () => confirm());
+    expect(dispatchClose).toHaveBeenCalledWith(
+      [expect.objectContaining({ limitPx: '50000' })],
+      expect.objectContaining({ expectedAccountAddress: accountAddress }),
+    );
+    expect(getMarketOrderReferencePrice).not.toHaveBeenCalled();
+  } finally {
+    dismissClose?.();
+    positions = [];
+  }
+});
+
+it.each(['unmount', 'background'])(
+  'reports an interrupted market close on %s before the price returns',
+  async (interruption) => {
+    const price = Promise.withResolvers<string>();
+    positions = [positionItem];
+    try {
+      const view = render(<PerpSimpleMarket />);
+      fireEvent.click(view.getByTestId('perps-simple-close-position'));
+      const dialog = render(<>{closeContent}</>);
+      getOrderSigner.mockReturnValue({ accountId: externalId, mode: 'main' });
+      getMarketOrderReferencePrice.mockReturnValueOnce(price.promise);
+      dispatchClose.mockClear();
+      showError.mockClear();
+      act(() => {
+        void pressHandlers.get(
+          dialog.getByTestId('perp-processed-value-btn'),
+        )?.();
+      });
+      if (interruption === 'unmount') dialog.unmount();
+      else {
+        const { beginPerpsPositionSession } =
+          await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms');
+        beginPerpsPositionSession();
+      }
+      await act(async () => price.resolve('50000'));
+      expect(dispatchClose).not.toHaveBeenCalled();
+      expect(showError).toHaveBeenCalledWith({
+        title: ETranslations.perp_close_position_title,
+        message: ETranslations.perp_status_failed,
+      });
+      expect(showError).toHaveBeenCalledTimes(1);
+    } finally {
+      dismissClose?.();
+      positions = [];
+    }
+  },
+);
 
 it.each(['Easy', 'Pro'] as const)(
   'closes the displayed row for its owner from %s',
@@ -1598,7 +1938,11 @@ it.each(['Easy', 'Pro'] as const)(
       closeContent = undefined;
       accountAddress = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
       const stale = render(row);
-      pressClose(stale);
+      if (mode === 'Easy') {
+        expect(stale.queryByTestId('perps-simple-close-position')).toBeNull();
+      } else {
+        pressClose(stale);
+      }
       expect(closeContent).toBeUndefined();
       stale.unmount();
       accountAddress = positionOwner.toLowerCase();
@@ -1612,18 +1956,44 @@ it.each(['Easy', 'Pro'] as const)(
         });
       }
       pressClose(view);
-      const dialog = render(<>{closeContent}</>);
+      const content = (loading: boolean) => (
+        <AccountRefresh.Provider value={loading}>
+          {closeContent}
+        </AccountRefresh.Provider>
+      );
+      const dialog = render(content(mode === 'Easy'));
       expect(dialog.getByTestId('dialog-body').dataset.hasKeypadAction).toBe(
         String(mode === 'Pro'),
       );
       const confirm = () =>
         pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
       getMarketOrderReferencePrice.mockClear();
+      dialog.rerender(content(true));
+      expect(
+        dialog.getByTestId('perp-processed-value-btn').hasAttribute('disabled'),
+      ).toBe(true);
+      await act(async () => confirm());
+      expect(getMarketOrderReferencePrice).not.toHaveBeenCalled();
+      dialog.rerender(content(false));
       getOrderSigner.mockReturnValue(undefined);
       await act(async () => confirm());
       expect(getMarketOrderReferencePrice).not.toHaveBeenCalled();
       const mainSigner = { accountId: externalId, mode: 'main' };
       getOrderSigner.mockReturnValue(mainSigner);
+      const price = Promise.withResolvers<string>();
+      getMarketOrderReferencePrice.mockReturnValueOnce(price.promise);
+      dispatchClose.mockClear();
+      act(() => {
+        void confirm();
+      });
+      dialog.rerender(content(true));
+      await act(async () => price.resolve('50000'));
+      expect(dispatchClose).not.toHaveBeenCalled();
+      expect(showError).toHaveBeenLastCalledWith({
+        title: ETranslations.perp_close_position_title,
+        message: ETranslations.perp_status_failed,
+      });
+      dialog.rerender(content(false));
       await exchange.setup({
         userAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         userAccountId: externalId,

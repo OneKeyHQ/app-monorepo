@@ -14,13 +14,26 @@ import {
   isPerpsAccountSelectionResolved,
 } from '../utils/accountScopedData';
 
-export function usePerpsAccountScopedCacheAddress() {
+function usePerpsAccountIdentity() {
   const [activeAccount] = usePerpsActiveAccountAtom();
-  const [displaySnapshot] = usePerpsAccountDisplaySnapshotAtom();
   const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
+  const selectedId =
+    selectedWalletAccount.indexedAccount?.id ??
+    selectedWalletAccount.account?.id;
+  // A failed HD lookup can keep the indexed ID even when no address exists.
+  const isAccountUnavailable = Boolean(
+    selectedId && activeAccount.unavailableForAccountId === selectedId,
+  );
+  return { activeAccount, selectedWalletAccount, isAccountUnavailable };
+}
+
+export function usePerpsAccountScopedCacheAddress() {
+  const { activeAccount, selectedWalletAccount, isAccountUnavailable } =
+    usePerpsAccountIdentity();
+  const [displaySnapshot] = usePerpsAccountDisplaySnapshotAtom();
 
   return useMemo(() => {
-    if (!selectedWalletAccount.ready) {
+    if (!selectedWalletAccount.ready || isAccountUnavailable) {
       return null;
     }
 
@@ -66,6 +79,7 @@ export function usePerpsAccountScopedCacheAddress() {
     activeAccount.accountId,
     activeAccount.indexedAccountId,
     displaySnapshot,
+    isAccountUnavailable,
     selectedWalletAccount.account?.id,
     selectedWalletAccount.account?.address,
     selectedWalletAccount.deriveType,
@@ -75,14 +89,16 @@ export function usePerpsAccountScopedCacheAddress() {
 }
 
 export function usePerpsAccountSelectionState() {
-  const [activeAccount] = usePerpsActiveAccountAtom();
+  const { activeAccount, selectedWalletAccount, isAccountUnavailable } =
+    usePerpsAccountIdentity();
   const [{ selectAccountLoading }] = usePerpsAccountLoadingInfoAtom();
-  const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
   const selectedAccount = selectedWalletAccount.account;
-  const isAccountSelectionResolved =
+  // A refresh of the same wallet suspends actions without changing ownership.
+  const isAccountSelectionMatched =
+    !isAccountUnavailable &&
     isPerpsAccountSelectionResolved({
       selectedWalletReady: selectedWalletAccount.ready,
-      selectAccountLoading,
+      selectAccountLoading: false,
       selectedAccountId: selectedAccount?.id,
       selectedIndexedAccountId: selectedWalletAccount.indexedAccount?.id,
       activeAccountId: activeAccount.accountId,
@@ -94,16 +110,17 @@ export function usePerpsAccountSelectionState() {
         activeAccountAddress: activeAccount.accountAddress,
         dataAccountAddress: selectedAccount.address,
       }));
-  const selectedId =
-    selectedWalletAccount.indexedAccount?.id ?? selectedAccount?.id;
-  const isAccountUnavailable = Boolean(
-    selectedId && activeAccount.unavailableForAccountId === selectedId,
-  );
+  const isAccountSelectionResolved =
+    isAccountSelectionMatched && !selectAccountLoading;
   const isAccountSelectionPending =
     !selectedWalletAccount.ready ||
     selectAccountLoading ||
     (!isAccountSelectionResolved && !isAccountUnavailable);
-  return { isAccountSelectionResolved, isAccountSelectionPending };
+  return {
+    isAccountSelectionResolved,
+    isAccountSelectionPending,
+    isAccountSelectionMatched,
+  };
 }
 
 export function useIsPerpsAccountSelectionResolved() {

@@ -734,6 +734,14 @@ export const {
       ? snapshot
       : emptyPerpsPositions,
 });
+// Memory-only display data. Only perpsActivePositionAtom carries a live owner.
+export const {
+  atom: perpsResumePositionsAtom,
+  use: usePerpsResumePositionsAtom,
+} = contextAtom<
+  { owner: string; positions: HL.IPerpsAssetPosition[] } | undefined
+>(undefined);
+
 export const {
   atom: perpsActivePositionLengthAtom,
   use: usePerpsActivePositionLengthAtom,

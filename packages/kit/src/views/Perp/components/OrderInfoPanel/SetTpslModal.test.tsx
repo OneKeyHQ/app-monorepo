@@ -34,12 +34,15 @@ let mockRoute = {
   expectedAccountAddress: mockAccountAddress,
 };
 const mockGetSymbolMeta = jest.fn<Promise<{ assetId: number }>, []>();
+const mockRefreshing = createContext(false);
+const mockSelectionMatched = createContext(true);
 const mockMidPrice = createContext('1830');
 const mockPositionSize = createContext('1');
 const mockOpenOrders = createContext<IPerpsFrontendOrder[]>([]);
 const mockSetPositionTpsl = jest.fn();
 const mockGetOrderSigner = jest.fn();
 const mockCancel = jest.fn();
+const mockEnsureTradingEnabled = jest.fn<Promise<void>, []>();
 
 function mockContainer({ children }: PropsWithChildren) {
   return children;
@@ -162,7 +165,10 @@ const mockUsePositions = function usePositions() {
   ];
 };
 jest.mock('../../hooks/usePerpsAccountScopedCacheAddress', () => ({
-  useIsPerpsAccountSelectionResolved: () => true,
+  usePerpsAccountSelectionState: () => ({
+    isAccountSelectionResolved: !useContext(mockRefreshing),
+    isAccountSelectionMatched: useContext(mockSelectionMatched),
+  }),
 }));
 jest.mock('../../hooks/usePerpsAccountScopedActivePositions', () => ({
   usePerpsAccountScopedPositionsState: () => ({
@@ -174,7 +180,7 @@ jest.mock('../../hooks/usePerpsMidPrice', () => ({
   usePerpsMidPrice: () => ({ mid: useContext(mockMidPrice) }),
 }));
 jest.mock('../../hooks/useEnableTradingWithDepositFallback', () => ({
-  useEnsureTradingEnabled: () => jest.fn(),
+  useEnsureTradingEnabled: () => mockEnsureTradingEnabled,
 }));
 jest.mock('../../PerpsAccountSelectorProviderMirror', () => ({
   PerpsAccountSelectorProviderMirror: mockContainer,
@@ -236,6 +242,7 @@ describe('position TP/SL confirmation', () => {
   beforeEach(() => {
     mockRoute.tradingUiMode = undefined;
     mockSetPositionTpsl.mockClear();
+    jest.mocked(Toast.error).mockClear();
   });
 
   it('cannot edit the incoming same-coin position after metadata resolves for the outgoing row', async () => {
@@ -349,6 +356,33 @@ describe('position TP/SL confirmation', () => {
     } finally {
       platformEnv.isNative = native;
     }
+  });
+
+  it('reports a confirmation interrupted while enabling trading and allows a fresh retry', async () => {
+    const enabling = Promise.withResolvers<void>();
+    mockEnsureTradingEnabled.mockReturnValueOnce(enabling.promise);
+    const modal = (refreshing: boolean) => (
+      <mockRefreshing.Provider value={refreshing}>
+        {modalAtMid('1830')}
+      </mockRefreshing.Provider>
+    );
+    const view = render(modal(false));
+    fireEvent.click(screen.getByRole('button', { name: '+10%' }));
+    const confirm = () => screen.getByRole('button', { name: 'Confirm Order' });
+    fireEvent.click(confirm());
+    view.rerender(modal(true));
+    await act(async () => enabling.resolve());
+    expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+    expect(Toast.error).toHaveBeenCalledWith({
+      title: enMessages['perp.position_tp_sl'],
+      message: enMessages['perp.status_failed'],
+    });
+    view.rerender(modal(false));
+    await act(async () => {
+      fireEvent.click(confirm());
+    });
+    expect(mockSetPositionTpsl).toHaveBeenCalledTimes(1);
+    expect(Toast.error).toHaveBeenCalledTimes(1);
   });
 
   it('rechecks the mid when a confirmation is already pending', async () => {
@@ -513,6 +547,66 @@ describe('position TP/SL confirmation', () => {
     expect(screen.getByText('1850')).toBeTruthy();
     expect(screen.queryByText('-$20.00')).toBeNull();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+  });
+
+  it('keeps the same position visible but blocks submit and cancel during a refresh', async () => {
+    const modal = (refreshing: boolean) => (
+      <mockRefreshing.Provider value={refreshing}>
+        {modalAtMid('1830', { orders: [tpOrder] })}
+      </mockRefreshing.Provider>
+    );
+    mockCancel.mockClear();
+    const view = render(modal(false));
+    const cancel = () => screen.getByRole('button', { name: 'Cancel' });
+    const confirm = () => screen.getByRole('button', { name: 'Confirm Order' });
+    fireEvent.click(screen.getByRole('button', { name: '-10%' }));
+    expect(confirm().hasAttribute('disabled')).toBe(false);
+    view.rerender(modal(true));
+    expect(cancel().hasAttribute('disabled')).toBe(true);
+    expect(confirm().hasAttribute('disabled')).toBe(true);
+    fireEvent.click(cancel());
+    fireEvent.click(confirm());
+    expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+    expect(mockCancel).not.toHaveBeenCalled();
+    view.rerender(modal(false));
+    expect(confirm().hasAttribute('disabled')).toBe(false);
+    const metadata = Promise.withResolvers<{ assetId: number }>();
+    mockGetOrderSigner.mockReturnValue({ accountId: 'wallet', mode: 'agent' });
+    mockGetSymbolMeta.mockReturnValueOnce(metadata.promise);
+    await act(async () => {
+      fireEvent.click(cancel());
+    });
+    view.rerender(modal(true));
+    await act(async () => metadata.resolve({ assetId: 1 }));
+    expect(mockCancel).not.toHaveBeenCalled();
+    expect(Toast.error).toHaveBeenCalledWith({
+      title: enMessages.perp_simple_failed_cancel_order__msg,
+    });
+    try {
+      mockActiveOwner = '0x2222222222222222222222222222222222222222';
+      view.rerender(modal(true));
+      expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: 'Confirm Order' }),
+      ).toBeNull();
+    } finally {
+      mockActiveOwner = mockAccountAddress;
+    }
+  });
+
+  it('dismisses TP/SL when the wallet selection changes before the live owner updates', () => {
+    const modal = (matched: boolean) => (
+      <mockSelectionMatched.Provider value={matched}>
+        <mockRefreshing.Provider value>
+          {modalAtMid('1830', { orders: [tpOrder] })}
+        </mockRefreshing.Provider>
+      </mockSelectionMatched.Provider>
+    );
+    const view = render(modal(true));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    view.rerender(modal(false));
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Confirm Order' })).toBeNull();
   });
 
   it('keeps the TP cancellation signer while looking up market metadata', async () => {

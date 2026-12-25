@@ -47,7 +47,7 @@ export function SimpleMarketPortfolio({
   const intl = useIntl();
   const { showPositionShare } = useShowPositionShare();
   const handleShare = async () => {
-    if (!position) return;
+    if (!position || !positionAccountAddress) return;
     defaultLogger.perp.common.perpShareClick({ source: 'position' });
     const currentPosition = position.position;
     try {
@@ -87,12 +87,15 @@ export function SimpleMarketPortfolio({
     handleCancelOrder,
     handleChaseOrderPress,
   } = useOpenOrderActions(accountAddress, 'simple');
+  // A retained position has no owner yet. Keep its TP/SL so it doesn't look
+  // unprotected meanwhile.
   const tpslOrders =
     position?.position.coin === coin &&
-    isPerpsAccountAddressMatched({
-      activeAccountAddress: accountAddress,
-      dataAccountAddress: positionAccountAddress,
-    })
+    (!positionAccountAddress ||
+      isPerpsAccountAddressMatched({
+        activeAccountAddress: accountAddress,
+        dataAccountAddress: positionAccountAddress,
+      }))
       ? selectPositionTpslOrders(scopedOrders, coin)
       : undefined;
   const orders = scopedOrders.filter(isSimpleLimitOrder);
