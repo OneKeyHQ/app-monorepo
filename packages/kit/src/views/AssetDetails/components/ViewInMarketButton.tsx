@@ -2,7 +2,12 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Button, XStack, resetAboveMainRoute } from '@onekeyhq/components';
+import {
+  Button,
+  Page,
+  XStack,
+  resetAboveMainRoute,
+} from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -88,7 +93,7 @@ async function resolveTradableStockId({
 }
 
 function useMarketQuote({ networkId, tokenAddress }: IMarketDetailTarget) {
-  const { result } = usePromiseResult(
+  const { result, isLoading } = usePromiseResult(
     async () => {
       const response =
         await backgroundApiProxy.serviceMarketV2.fetchMarketTokenDetailByTokenAddress(
@@ -112,20 +117,28 @@ function useMarketQuote({ networkId, tokenAddress }: IMarketDetailTarget) {
       };
     },
     [networkId, tokenAddress],
-    { undefinedResultIfError: true, revalidateOnReconnect: true },
+    {
+      undefinedResultIfError: true,
+      revalidateOnReconnect: true,
+      watchLoading: true,
+    },
   );
   // The previous token's result stays until the new request settles.
-  return result?.hasQuote &&
+  const quote =
+    result?.hasQuote &&
     result.networkId === networkId &&
     result.tokenAddress === tokenAddress
-    ? result
-    : undefined;
+      ? result
+      : undefined;
+  return { quote, isPending: !quote && isLoading !== false };
 }
 
 /**
  * Closes the asset modal and opens the full Market detail page. A stock token
  * opens its stock page with that token selected for trading.
  * Hidden until Market is known to have a quote, as the page is blank without one.
+ * On native it is the page's footer, and its place is kept during that check so
+ * the chart above does not jump.
  */
 export function ViewInMarketButton({
   target,
@@ -133,7 +146,7 @@ export function ViewInMarketButton({
   target: IMarketDetailTarget;
 }) {
   const intl = useIntl();
-  const marketQuote = useMarketQuote(target);
+  const { quote: marketQuote, isPending } = useMarketQuote(target);
   const stockId = marketQuote?.stockId;
   const { popStack } = useAppNavigation();
   const toMarketDetailPage = useToDetailPage({
@@ -155,6 +168,25 @@ export function ViewInMarketButton({
     });
   }, [popStack, stockId, target, toMarketDetailPage]);
 
+  const label = intl.formatMessage({
+    id: ETranslations.button_view_full_stock_data_in_markets,
+  });
+
+  if (platformEnv.isNative) {
+    return marketQuote || isPending ? (
+      <Page.Footer
+        onConfirm={handlePress}
+        onConfirmText={label}
+        confirmButtonProps={{
+          testID: AssetDetailsTestIDs.viewInMarketBtn,
+          variant: 'secondary',
+          disabled: !marketQuote,
+          opacity: marketQuote ? 1 : 0,
+        }}
+      />
+    ) : null;
+  }
+
   // Market sends this asset back to its home page on web.
   if (
     !marketQuote ||
@@ -172,9 +204,7 @@ export function ViewInMarketButton({
         iconAfter="OpenOutline"
         onPress={handlePress}
       >
-        {intl.formatMessage({
-          id: ETranslations.button_view_full_stock_data_in_markets,
-        })}
+        {label}
       </Button>
     </XStack>
   );
