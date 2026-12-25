@@ -50,6 +50,7 @@ import { shouldRenderMobileOpenOrdersNativeTree } from './mobileOpenOrdersVisibi
 interface IPerpOpenOrdersListProps {
   isMobile?: boolean;
   isPanelActive?: boolean;
+  keepMounted?: boolean;
   disableListScroll?: boolean;
 }
 
@@ -195,6 +196,7 @@ function useOpenOrdersColumnsConfig({
 function PerpOpenOrdersList({
   isMobile,
   isPanelActive,
+  keepMounted,
   disableListScroll,
 }: IPerpOpenOrdersListProps) {
   const intl = useIntl();
@@ -426,6 +428,7 @@ function PerpOpenOrdersList({
       });
       return (
         <MobileTwapOpenOrdersRow
+          isPanelActive={isPanelActive}
           order={item.order}
           status={status}
           activatedAt={
@@ -494,6 +497,7 @@ function PerpOpenOrdersList({
   );
 
   if (
+    !keepMounted &&
     !shouldRenderMobileOpenOrdersNativeTree({
       isNative: Boolean(platformEnv.isNative),
       isMobile,

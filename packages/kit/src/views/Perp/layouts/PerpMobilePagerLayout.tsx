@@ -186,7 +186,8 @@ const PerpMobilePagerPage = memo(
         {isMounted ? (
           <PerpMobileInfoPanelBody
             tab={tab}
-            isActive
+            isActive={isActive}
+            keepMounted
             onViewTpslOrders={onViewTpslOrders}
           />
         ) : (
