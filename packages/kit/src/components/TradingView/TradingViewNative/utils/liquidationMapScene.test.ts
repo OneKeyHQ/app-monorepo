@@ -529,41 +529,51 @@ describe('TradingViewNative liquidation map scene', () => {
       },
     );
 
-    it('puts the longs total over a control in a low pane without shorts', () => {
-      const top = PANE_TOP + 35;
-      const { scene } = buildScene(
-        [
-          createMap(
-            buckets.filter(({ side }) => side === 'long'),
-            { cumulative, layout: 'rail', side: 'left' },
-          ),
-        ],
-        undefined,
-        { cornerControl: { ...CORNER, top } },
-      );
-      const markers = scene.stripCommands?.flatMap((command) =>
-        command.kind === 'rect' && command.width === 2 ? [command.y] : [],
-      );
-      expect(markers).toEqual([top - 18]);
-    });
+    it.each([
+      // The price at the top of the pane leaves it the room there.
+      [200, PANE_TOP + 35 - 18],
+      // Over the control it would stand past the price.
+      [150, PANE_BOTTOM - 18],
+    ])(
+      'puts the longs total over a control in a low pane without shorts, up to the price (%s)',
+      (referencePrice, total) => {
+        const { scene } = buildScene(
+          [
+            createMap(
+              buckets.filter(({ side }) => side === 'long'),
+              { cumulative, layout: 'rail', side: 'left' },
+            ),
+          ],
+          undefined,
+          { cornerControl: { ...CORNER, top: PANE_TOP + 35 }, referencePrice },
+        );
+        const markers = scene.stripCommands?.flatMap((command) =>
+          command.kind === 'rect' && command.width === 2 ? [command.y] : [],
+        );
+        expect(markers).toEqual([total]);
+      },
+    );
 
     it('keeps totals as wide as the plot off a control on its left edge', () => {
       const label = 'N'.repeat(60);
       const wide = { ...cumulative, longLabel: label, shortLabel: label };
       const top = PANE_BOTTOM - 10;
-      // Docked on the right, where they usually end far from it.
-      const { scene } = buildScene(
-        [createMap(buckets, { cumulative: wide })],
-        undefined,
-        { cornerControl: { ...CORNER, top } },
-      );
-      // The longs over it, and the shorts can move down to there.
-      expect(
-        scene.plotTotals?.map(({ limitY, rect }) => [rect.y, limitY]),
-      ).toEqual([
-        [top - 18, PANE_TOP + 3],
-        [PANE_TOP + 3, top - 18],
+      const placesOf = (referencePrice?: number) => {
+        // Docked on the right, where they usually end far from it.
+        const { scene } = buildScene(
+          [createMap(buckets, { cumulative: wide })],
+          undefined,
+          { cornerControl: { ...CORNER, top }, referencePrice },
+        );
+        return scene.plotTotals?.map(({ limitY, rect }) => [rect.y, limitY]);
+      };
+      // The longs over it. Each can move up to the price.
+      expect(placesOf()).toEqual([
+        [top - 18, yOf(150) - 15],
+        [PANE_TOP + 3, yOf(150)],
       ]);
+      // With the price beside it, the shorts can move down to it.
+      expect(placesOf(101)).toEqual([[PANE_TOP + 3, top - 18]]);
     });
 
     it.each([
@@ -594,6 +604,38 @@ describe('TradingViewNative liquidation map scene', () => {
           .filter((rect) => rect.width === 2)
           .map((rect) => rect.y);
         expect(markers).toEqual([PANE_BOTTOM + tops[0], PANE_TOP + tops[1]]);
+      },
+    );
+
+    it.each([
+      { price: 110, top: PANE_BOTTOM - 20 },
+      { price: 185, top: PANE_TOP - 10 },
+    ])(
+      'leaves a total under a control on the right edge sooner than past the price ($price)',
+      ({ price, top }) => {
+        const { rectsOf, scene } = buildScene(
+          [
+            createMap(
+              [
+                { ...buckets[2], priceLow: 102, priceHigh: 104 },
+                { ...buckets[0], priceLow: 196, priceHigh: 198 },
+              ],
+              { cumulative, layout: 'rail' },
+            ),
+          ],
+          undefined,
+          {
+            edgeControl: { left: CANVAS_WIDTH - 15, top, bottom: top + 30 },
+            referencePrice: price,
+          },
+        );
+        const markers = rectsOf(scene.overlayCommands).filter(
+          (rect) => rect.width === 2,
+        );
+        expect(markers.map((rect) => rect.y)).toEqual([
+          PANE_BOTTOM - 18,
+          PANE_TOP + 3,
+        ]);
       },
     );
 
@@ -652,19 +694,24 @@ describe('TradingViewNative liquidation map scene', () => {
       },
     );
 
-    it('moves a total off marks, towards the price', () => {
-      const box = { width: 20, x: 0 };
+    describe.each(['left', 'right'] as const)('docked on the %s', (docked) => {
+      const box = { width: PLOT_WIDTH, x: PLOT_LEFT };
       const rect = (y: number, end: number) => ({ ...box, height: end - y, y });
-      // Both totals are 15 high, 3 from their end of the pane (24 to 224).
+      // Both totals are 15 high, 3 from their end of the pane (24 to 224), with
+      // the price at 124.
       const clear = (
         marks = [rect(24, 35), rect(210, 221)],
         candles: typeof marks = [],
         shown = buckets,
+        referencePrice = 150,
       ) => {
-        const style = { guideColor: '#111111', side: 'left' as const };
+        const style = { guideColor: '#111111', side: docked };
         const map = createMap(shown, { ...style, cumulative });
         const cornerControl = { ...CORNER, top: 260 };
-        const { scene } = buildScene([map], undefined, { cornerControl });
+        const { scene } = buildScene([map], undefined, {
+          cornerControl,
+          referencePrice,
+        });
         clearTradingViewNativeLiquidationMapTotals({
           getCandles: () => candles,
           marks,
@@ -672,18 +719,48 @@ describe('TradingViewNative liquidation map scene', () => {
         });
         return scene.plotTotals?.map((total) => total.rect.y);
       };
-      expect(clear([], [rect(20, 90)])).toEqual([206, 27]);
-      expect(clear()).toEqual([192, 38]);
-      // Past the candles too, each of which starts where the last one ends.
-      const candles = [rect(20, 60), rect(58, 90), rect(180, 220)];
-      expect(clear(undefined, candles)).toEqual([162, 93]);
-      // Under the candles without room, in the pane, not past the other total.
-      const marks = [rect(24, 35)];
-      expect(clear(marks, [rect(20, 200)])).toEqual([206, 38]);
-      expect(clear(marks, [rect(20, 230)], buckets.slice(0, 2))).toEqual([38]);
-      expect(clear([rect(24, 200)])).toEqual([206, 27]);
-      // The other corner is not free either while that side has no total.
-      expect(clear([rect(24, 200)], [], buckets.slice(0, 2))).toEqual([27]);
+
+      it('moves a total off marks, towards the price', () => {
+        expect(clear([], [rect(20, 90)])).toEqual([206, 27]);
+        expect(clear()).toEqual([192, 38]);
+        // Past the candles too, each of which starts where the last one ends.
+        const candles = [rect(20, 60), rect(58, 90), rect(180, 220)];
+        expect(clear(undefined, candles)).toEqual([162, 93]);
+        // Under the candles without room, in the pane, not past the other total.
+        const marks = [rect(24, 35)];
+        expect(clear(marks, [rect(20, 200)])).toEqual([206, 38]);
+        expect(clear(marks, [rect(20, 230)], buckets.slice(0, 2))).toEqual([
+          38,
+        ]);
+        expect(clear([rect(24, 200)])).toEqual([206, 27]);
+        // The other corner is not free either while that side has no total.
+        expect(clear([rect(24, 200)], [], buckets.slice(0, 2))).toEqual([27]);
+      });
+
+      it('moves a total under the candles sooner than past the price', () => {
+        // Clear of the candles, both had a place on the other side.
+        const candles = [rect(20, 130), rect(110, 221)];
+        expect(clear([rect(24, 35)], candles.slice(0, 1))).toEqual([206, 38]);
+        expect(clear([rect(210, 221)], candles.slice(1))).toEqual([192, 27]);
+      });
+
+      it('leaves a total in its corner without a place before the price', () => {
+        // The last place ends beside the price, one pixel less has none.
+        expect(clear([rect(24, 103)])).toEqual([206, 106]);
+        expect(clear([rect(24, 104)])).toEqual([206, 27]);
+        expect(clear([rect(145, 221)])).toEqual([127, 27]);
+        expect(clear([rect(144, 221)])).toEqual([206, 27]);
+      });
+
+      it('leaves a total in its corner on a side lower than it', () => {
+        const [short, long] = [
+          { priceLow: 196, priceHigh: 198, side: 'short' as const },
+          { priceLow: 102, priceHigh: 104, side: 'long' as const },
+        ].map((bucket) => [{ ...bucket, notionalUsd: 1000 }]);
+        // 10px from the price to the end of the pane.
+        expect(clear([rect(24, 35)], [], short, 195)).toEqual([27]);
+        expect(clear([rect(210, 221)], [], long, 105)).toEqual([206]);
+      });
     });
 
     it('leaves out ranges already traded through', () => {
