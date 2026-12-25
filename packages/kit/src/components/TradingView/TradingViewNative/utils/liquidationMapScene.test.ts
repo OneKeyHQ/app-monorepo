@@ -1038,6 +1038,80 @@ describe('TradingViewNative liquidation map scene', () => {
     });
   });
 
+  describe('with levels, none of them in view', () => {
+    const buildLevel = (
+      level: { priceLow: number; priceHigh: number },
+      props: Partial<IMapProps> = {},
+      canvasWidth = CANVAS_WIDTH,
+    ) => {
+      const { scene } = buildScene(
+        [
+          createMap([{ ...level, notionalUsd: 1000, side: 'short' }], {
+            backgroundColor: '#ffffff',
+            cumulative: { longLabel: 'L', shortLabel: 'S', style: 'line' },
+            emptyNote: { backgroundColor: '#fff', color: '#999', text: 'None' },
+            guideColor: '#111111',
+            ...props,
+          }),
+        ],
+        undefined,
+        { canvasWidth, cornerControl: { ...CORNER, top: PANE_BOTTOM - 10 } },
+      );
+      const texts = [
+        ...scene.plotCommands,
+        ...scene.axisCommands,
+        ...scene.overlayCommands,
+        ...(scene.stripCommands ?? []),
+      ].flatMap((command) =>
+        command.kind === 'text' ? [[command.text, command.x, command.y]] : [],
+      );
+      return { scene, texts };
+    };
+
+    it.each([
+      { layout: 'dock', side: 'right', x: LABEL_RIGHT - 32 },
+      { layout: 'axis', side: 'left', x: LABEL_RIGHT - 32 },
+      { layout: 'ribbons', side: 'right', x: LABEL_RIGHT - 32 },
+      { layout: 'rail', side: 'right', x: LABEL_RIGHT - 32 },
+      // Without a price axis the rail covers the end of the plot.
+      { layout: 'rail', side: 'right', x: LABEL_RIGHT - 64 - 32, axis: 0 },
+      // Over the control in the corner.
+      { layout: 'dock', side: 'left', x: PLOT_LEFT },
+      { layout: 'ribbons', side: 'left', x: PLOT_LEFT },
+      { layout: 'rail', side: 'left', x: PLOT_LEFT },
+    ] as const)(
+      'says so in place of the bars and the totals ($layout, $side, $x)',
+      ({ layout, side, x, ...others }) => {
+        const { scene, texts } = buildLevel(
+          { priceLow: 210, priceHigh: 220 },
+          { layout, side },
+          'axis' in others ? PRICE_AXIS_X : undefined,
+        );
+        const y = PANE_BOTTOM - (x === PLOT_LEFT ? 28 : 18);
+        expect(texts).toEqual([['None', x + 4, y + 11]]);
+        expect(scene.plotCommands).toContainEqual(
+          expect.objectContaining({ height: 15, width: 32, x, y }),
+        );
+      },
+    );
+
+    it.each([
+      ['a bar', 155, 160],
+      ['the end of a bar without a total', 199, 210],
+      ['a row of pixels', 199.5, 199.6],
+      ['a bar the price is past', 130, 140],
+    ])('says nothing beside %s', (_, priceLow, priceHigh) => {
+      const { scene, texts } = buildLevel({ priceLow, priceHigh });
+      expect(scene.plotCommands).toContainEqual(
+        expect.objectContaining({
+          customPaintId: expect.stringContaining(':short') as string,
+          kind: 'rect',
+        }),
+      );
+      expect(texts.map(([text]) => text)).not.toContain('None');
+    });
+  });
+
   it('shades the plot between the price and a what-if price', () => {
     const { paintOf, scene } = buildScene([
       createMap(

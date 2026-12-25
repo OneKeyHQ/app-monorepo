@@ -4390,6 +4390,7 @@
   "perp_liquidation_map_more_longs__desc": "Лонгов в {ratio} раза больше",
   "perp_liquidation_map_more_shorts__desc": "Шортов в {ratio} раза больше",
   "perp_liquidation_map_no_data__desc": "Данные о ликвидациях недоступны",
+  "perp_liquidation_map_none_in_view__desc": "На экране нет уровней ликвидации",
   "perp_liquidation_map_notional__title": "Номинал",
   "perp_liquidation_map_only_longs__desc": "Только лонги",
   "perp_liquidation_map_only_shorts__desc": "Только шорты",

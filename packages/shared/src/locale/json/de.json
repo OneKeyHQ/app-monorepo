@@ -4390,6 +4390,7 @@
   "perp_liquidation_map_more_longs__desc": "{ratio}× mehr Longs",
   "perp_liquidation_map_more_shorts__desc": "{ratio}× mehr Shorts",
   "perp_liquidation_map_no_data__desc": "Keine Liquidationsdaten verfügbar",
+  "perp_liquidation_map_none_in_view__desc": "Keine Liquidationsniveaus sichtbar",
   "perp_liquidation_map_notional__title": "Nominalwert",
   "perp_liquidation_map_only_longs__desc": "Nur Longs",
   "perp_liquidation_map_only_shorts__desc": "Nur Shorts",

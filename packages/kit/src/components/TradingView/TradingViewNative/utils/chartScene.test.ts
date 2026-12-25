@@ -1056,6 +1056,65 @@ describe('TradingViewNative shared chart scene', () => {
       expect(byTrade.liquidationMapHover?.referencePrice).toBe(101);
       expect(isShortFaded(byTrade)).toBe(false);
     });
+
+    it.each(['left', 'right'] as const)(
+      'keeps the text of a map with no level in view off the what-if line (%s)',
+      (side) => {
+        const { layout } = buildWithMap();
+        const bottom =
+          TRADING_VIEW_NATIVE_CHART_TOP_PADDING + layout!.priceChartHeight;
+        const build = (lineY: number) => {
+          const price = getTradingViewNativePriceAtY({ ...layout!, y: lineY })!;
+          const label = { backgroundColor: '#fff', color: '#111', offset: 10 };
+          const level = { notionalUsd: 1, priceHigh: 210, priceLow: 200 };
+          const { commands, referenceLineHitRegions } = buildWithMap(
+            {
+              emptyNote: { backgroundColor: '#fff', color: '#999', text: '-' },
+              groups: [{ buckets: [{ ...level, side: 'short' }] }],
+              side,
+              whatIf: { color: '#00f', price },
+            },
+            undefined,
+            undefined,
+            101,
+            undefined,
+            [
+              {
+                id: 'line',
+                type: 'referenceLine',
+                props: {
+                  anchor: { type: 'price', price },
+                  color: '#00f',
+                  interactive: false,
+                  label: { ...label, variant: 'order' },
+                  style: 'dashed',
+                  title: 'What if',
+                },
+              },
+            ],
+          );
+          const [note] = commands.flatMap((command) =>
+            command.kind === 'rect' &&
+            command.customPaintId === 'liquidationMap:map:emptyBackground'
+              ? [command]
+              : [],
+          );
+          // The label stands across the line, in the middle of its height.
+          const rect = referenceLineHitRegions?.find(
+            ({ isLine }) => !isLine,
+          )?.rect;
+          return { label: rect!, note };
+        };
+        for (let lineY = bottom; lineY > bottom - 60; lineY -= 1) {
+          const { label, note } = build(lineY);
+          expect(
+            note.y + note.height <= label.y || note.y >= label.y + label.height,
+          ).toBe(true);
+          expect(note.y).toBeGreaterThan(bottom - 60);
+        }
+        expect(build(bottom - 60).note.y).toBe(bottom - 18);
+      },
+    );
   });
 
   it('renders active overlays and includes Bollinger bands in auto scale', () => {

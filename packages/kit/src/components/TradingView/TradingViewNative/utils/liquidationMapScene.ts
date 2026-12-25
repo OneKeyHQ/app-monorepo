@@ -378,60 +378,10 @@ export function getTradingViewNativeLiquidationMapScene({
 
   for (const component of components) {
     const map = getMapComponent(component);
-    if (
-      map?.props.emptyNote &&
-      !map.props.groups.some((group) => group.buckets.length > 0)
-    ) {
-      const { emptyNote, layout } = map.props;
-      // On the edge of the plot in every layout: no bars, no rail.
-      const isLeft = layout !== 'axis' && map.props.side === 'left';
-      const width =
-        measureTextWidth(emptyNote.text, EMPTY_NOTE_FONT) +
-        TOTAL_LABEL_PADDING * 2;
-      // Wider than the plot, it loses its end: without its start, "No data"
-      // would say the opposite.
-      const x = isLeft
-        ? plotLeft
-        : Math.max(plotLeft, plotLeft + plotWidth - PRICE_BUTTON_SPACE - width);
-      // Where the longs total sits, over a control in the corner if it can.
-      const labelSpace = TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT;
-      let y = paneBottom - labelSpace;
-      if (
-        cornerControl &&
-        x < cornerControl.right &&
-        y < cornerControl.bottom
-      ) {
-        const aboveControl = cornerControl.top - labelSpace;
-        if (aboveControl >= paneTop) y = Math.min(y, aboveControl);
-      }
-      const backgroundPaintId = `liquidationMap:${map.id}:emptyBackground`;
-      const textPaintId = `liquidationMap:${map.id}:emptyText`;
-      customPaintStyles[backgroundPaintId] = getPaintStyle(
-        emptyNote.backgroundColor,
-        TOTAL_LABEL_BACKGROUND_OPACITY,
-      );
-      customPaintStyles[textPaintId] = getPaintStyle(emptyNote.color, 1);
-      scene.plotCommands.push(
-        {
-          customPaintId: backgroundPaintId,
-          height: TOTAL_LABEL_HEIGHT,
-          kind: 'rect',
-          paint: 'background',
-          width,
-          x,
-          y,
-        },
-        {
-          customPaintId: textPaintId,
-          font: EMPTY_NOTE_FONT,
-          kind: 'text',
-          paint: 'axisText',
-          text: emptyNote.text,
-          x: x + TOTAL_LABEL_PADDING,
-          y: y + TOTAL_LABEL_HEIGHT / 2 + TOTAL_LABEL_BASELINE_OFFSET,
-        },
-      );
-    }
+    const bars: ILiquidationMapBar[] = [];
+    // The plot ends before a rail that covers its end.
+    let plotEnd = plotLeft + plotWidth;
+    let whatIfY = 0;
     if (map && map.props.groups.length > 0) {
       const { props } = map;
       const { groups, longColor, shortColor } = props;
@@ -498,7 +448,6 @@ export function getTradingViewNativeLiquidationMapScene({
         scene.hidesHorizontalGrid = true;
         const { buckets } = activeGroup;
         const tradedPriceRange = props.tradedPriceRange;
-        const bars: ILiquidationMapBar[] = [];
         const rows: Record<string, ILiquidationMapBar> = {};
         for (const bucket of buckets) {
           if (isDrawableBucket(bucket)) {
@@ -564,7 +513,10 @@ export function getTradingViewNativeLiquidationMapScene({
           y: paneTop,
         };
         commands.push({ kind: 'clip', rect: columnClip });
-        if (column.target === 'overlay') scene.coveredRects.push(columnClip);
+        if (column.target === 'overlay') {
+          scene.coveredRects.push(columnClip);
+          plotEnd = Math.min(plotEnd, column.left);
+        }
         if (column.isRail && props.backgroundColor) {
           const railPaintId = `${paintIdPrefix}:rail`;
           customPaintStyles[railPaintId] = getPaintStyle(
@@ -614,7 +566,7 @@ export function getTradingViewNativeLiquidationMapScene({
           Number.isFinite(whatIf.price) &&
           whatIf.price > 0
         ) {
-          const whatIfY = getTradingViewNativePriceY(whatIf.price, priceLayout);
+          whatIfY = getTradingViewNativePriceY(whatIf.price, priceLayout);
           const top = clampY(Math.min(whatIfY, referenceY));
           const bottom = clampY(Math.max(whatIfY, referenceY));
           if (bottom > top) {
@@ -1186,6 +1138,60 @@ export function getTradingViewNativeLiquidationMapScene({
         }
         commands.push({ kind: 'restore' });
       }
+    }
+    // Without data, or with no level in view: totals never come without bars.
+    if (map?.props.emptyNote && bars.length === 0) {
+      const { emptyNote, layout } = map.props;
+      // On the edge of the plot in every layout: there are no bars.
+      const isLeft = layout !== 'axis' && map.props.side === 'left';
+      const width =
+        measureTextWidth(emptyNote.text, EMPTY_NOTE_FONT) +
+        TOTAL_LABEL_PADDING * 2;
+      // Wider than the plot, it loses its end: without its start, "No data"
+      // would say the opposite.
+      const x = isLeft
+        ? plotLeft
+        : Math.max(plotLeft, plotEnd - PRICE_BUTTON_SPACE - width);
+      // Where the longs total sits, over a control in the corner if it can.
+      const labelSpace = TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT;
+      let y = paneBottom - labelSpace;
+      if (
+        cornerControl &&
+        x < cornerControl.right &&
+        y < cornerControl.bottom
+      ) {
+        const aboveControl = cornerControl.top - labelSpace;
+        if (aboveControl >= paneTop) y = Math.min(y, aboveControl);
+      }
+      // Up over the what-if line and its label, 20 high, where they reach it.
+      if (whatIfY > y - 10 && whatIfY <= paneBottom) y -= 38;
+      const backgroundPaintId = `liquidationMap:${map.id}:emptyBackground`;
+      const textPaintId = `liquidationMap:${map.id}:emptyText`;
+      customPaintStyles[backgroundPaintId] = getPaintStyle(
+        emptyNote.backgroundColor,
+        TOTAL_LABEL_BACKGROUND_OPACITY,
+      );
+      customPaintStyles[textPaintId] = getPaintStyle(emptyNote.color, 1);
+      scene.plotCommands.push(
+        {
+          customPaintId: backgroundPaintId,
+          height: TOTAL_LABEL_HEIGHT,
+          kind: 'rect',
+          paint: 'background',
+          width,
+          x,
+          y,
+        },
+        {
+          customPaintId: textPaintId,
+          font: EMPTY_NOTE_FONT,
+          kind: 'text',
+          paint: 'axisText',
+          text: emptyNote.text,
+          x: x + TOTAL_LABEL_PADDING,
+          y: y + TOTAL_LABEL_HEIGHT / 2 + TOTAL_LABEL_BASELINE_OFFSET,
+        },
+      );
     }
   }
   return scene;
