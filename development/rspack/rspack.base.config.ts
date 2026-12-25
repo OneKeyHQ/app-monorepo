@@ -391,6 +391,7 @@ interface IBaseConfigOptions {
   platform: string;
   basePath: string;
   configName?: string;
+  webOpenInAppLinkCode?: string;
   target?: RspackOptions['target'];
   swcTargets?: string | Record<string, string>;
   enableImportMetaCompat?: boolean;
@@ -403,6 +404,7 @@ export function createBaseConfig({
   platform,
   basePath,
   configName,
+  webOpenInAppLinkCode = '',
   target = ['web'],
   swcTargets = 'defaults',
   enableImportMetaCompat = false,
@@ -511,6 +513,7 @@ export function createBaseConfig({
             isDev,
             platform,
           }),
+          webOpenInAppLinkCode,
           WEB_PUBLIC_URL: publicUrl || '/',
           releaseMetaUrl: `${(publicUrl || (platform === 'web-embed' ? './' : '/')).replace(/\/?$/, '/')}release-meta.js`,
           WEB_TITLE: platform,
