@@ -207,6 +207,7 @@ jobs:
         if: steps.lint-scope.outputs.run_app_update_formal == 'true'
         env:
           UPDATE_POLICY_REPORT: ${{ runner.temp }}/update-policy
+          UPDATE_POLICY_GIT_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: bash packages/shared/src/appUpdate/formal/verify-tla.sh
 
       - name: Upload the verified App policy for offline review

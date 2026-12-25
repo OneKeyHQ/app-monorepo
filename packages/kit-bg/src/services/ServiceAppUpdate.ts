@@ -4277,34 +4277,61 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   public async clearCache() {
     await this.appShellTargetMutex.runExclusive(async () => {
-      clearTimeout(downloadTimeoutId);
-      await this.resetDownloadAttemptBudget();
-      try {
-        await AppUpdate.clearPackage();
-      } catch (error) {
-        defaultLogger.app.appUpdate.log(
-          `clearCache: AppUpdate.clearPackage failed: ${
-            (error as Error)?.message ?? String(error)
-          }`,
-        );
-      }
-      try {
-        await BundleUpdate.clearDownload();
-      } catch (error) {
-        defaultLogger.app.appUpdate.log(
-          `clearCache: BundleUpdate.clearDownload failed: ${
-            (error as Error)?.message ?? String(error)
-          }`,
-        );
-      }
-      await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
-      // reset() below schedules an immediate fetchAppUpdateInfo(forceUpdate=false)
-      // which would hit getAppLatestInfo's 5-min in-memory cache and replay the
-      // release the user just asked us to clear straight back onto the atom.
-      this.cachedUpdateInfo = undefined;
-      this.updateAt = 0;
-      void this.fetchAppChangeLog.clear();
-      await this.resetUnlocked();
+      const slot = await installerMutex.runExclusive(async () =>
+        this.installerSlot(!!(await readUiInstaller())),
+      );
+      await Machine.flow('InstallerSlot', slot, {
+        Wait: async () => undefined,
+        Acquire: async () => {
+          const snapshot = await updateStore.get();
+          await AppUpdate.prepareQuitInstall?.(undefined).catch(
+            () => undefined,
+          );
+          let staged = false;
+          try {
+            await AppUpdate.clearPackage();
+          } catch (error) {
+            staged =
+              !!platformEnv.isDesktop &&
+              getUpdateFileType(snapshot) === EUpdateFileType.appShell &&
+              getUpdateError(error, 'cleanup').code ===
+                EUpdateErrorCode.installFailed;
+            defaultLogger.app.appUpdate.log(
+              `clearCache: AppUpdate.clearPackage failed: ${
+                (error as Error)?.message ?? String(error)
+              }`,
+            );
+          }
+          await Machine.flow(
+            'ClearCache',
+            { staged },
+            {
+              Keep: async () => undefined,
+              Reset: async () => {
+                clearTimeout(downloadTimeoutId);
+                await this.resetDownloadAttemptBudget();
+                try {
+                  await BundleUpdate.clearDownload();
+                } catch (error) {
+                  defaultLogger.app.appUpdate.log(
+                    `clearCache: BundleUpdate.clearDownload failed: ${
+                      (error as Error)?.message ?? String(error)
+                    }`,
+                  );
+                }
+                await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
+                // reset() below schedules an immediate fetchAppUpdateInfo(forceUpdate=false)
+                // which would hit getAppLatestInfo's 5-min in-memory cache and replay the
+                // release the user just asked us to clear straight back onto the atom.
+                this.cachedUpdateInfo = undefined;
+                this.updateAt = 0;
+                void this.fetchAppChangeLog.clear();
+                await this.resetUnlocked();
+              },
+            },
+          );
+        },
+      });
     });
   }
 

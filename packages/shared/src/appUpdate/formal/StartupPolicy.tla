@@ -48,4 +48,13 @@ AdvanceFacts(f,s,e,a,o) == Assert(s = Start /\ a = e /\ o = "", "Only synchronou
 \* @action Launch 启动后处理
 \* @action Wait 等待更新完成
 \* @action WaitTask 等待任务完成通知
+\* @event Lock 保留锁屏
+\* @event Travel 旅行模式
+\* @event ForceUpdate 强更入口
+\* @event Continue 继续正常启动
+\* @event Dismiss 放行启动屏
+\* @event WaitHome 等待首页
+\* @event Launch 启动后处理
+\* @event Wait 等待更新完成
+\* @event WaitTask 等待任务完成通知
 ========================================================================

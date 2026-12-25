@@ -23,7 +23,10 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { EUpdateErrorCode } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
+import {
+  EUpdateErrorCode,
+  createUpdateError as buildUpdateError,
+} from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import { EAppUpdatePackageAvailabilityStatus } from '@onekeyhq/shared/src/modules3rdParty/auto-update/type';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
@@ -3167,6 +3170,45 @@ describe('ServiceAppUpdate state transitions', () => {
 
       expect(service.cachedUpdateInfo).toBeUndefined();
       expect(service.updateAt).toBe(0);
+    });
+
+    test('preserves ready snapshot and pending task when UI install lease is active or desktop staged package refuses cleanup', async () => {
+      const { AppUpdate } = jest.requireMock<{
+        AppUpdate: {
+          clearPackage: jest.Mock;
+          prepareQuitInstall: jest.Mock;
+        };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const prevDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      try {
+        resetAtom({
+          latestVersion: '2.0.0',
+          status: EAppUpdateStatus.ready,
+          downloadUrl: 'https://data.onekey.so/OneKey-2.0.0.zip',
+          downloadedEvent: {
+            latestVersion: '2.0.0',
+            downloadUrl: 'https://data.onekey.so/OneKey-2.0.0.zip',
+          },
+        });
+        const leaseId = await service.claimUiInstall();
+        expect(leaseId).toBeDefined();
+        await service.clearCache();
+        expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+        await service.releaseUiInstall(leaseId!);
+
+        AppUpdate.clearPackage.mockRejectedValueOnce(
+          buildUpdateError({
+            code: EUpdateErrorCode.installFailed,
+            step: 'cleanup',
+          }),
+        );
+        await service.clearCache();
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(undefined);
+        expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+      } finally {
+        platformEnv.isDesktop = prevDesktop;
+      }
     });
   });
 

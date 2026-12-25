@@ -1697,6 +1697,9 @@ class DesktopApiAppUpdate {
       this.quitInstallParams = undefined;
       return this.installAppImage(record, params.buildNumber);
     }
+    if (params.installSource === 'startup' || params.installSource === 'quit') {
+      return false;
+    }
     await this.manualInstallPackageInternal(params);
     return true;
   }

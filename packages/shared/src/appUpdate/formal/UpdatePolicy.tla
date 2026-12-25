@@ -879,7 +879,8 @@ MachineRules == [
     IF ~f.same \/ ~f.notify \/ f.store \/ ~(f.auto \/ f.rollback) THEN "Ignore"
     ELSE IF f.desktopShell THEN "CheckPreference" ELSE "Start"],
   ShowError |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN] |-> ~f.silent /\ ~f.seamless],
-  Visible |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN,ready:BOOLEAN] |-> ~f.seamless /\ (~f.silent \/ f.ready)]
+  Visible |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN,ready:BOOLEAN] |-> ~f.seamless /\ (~f.silent \/ f.ready)],
+  ClearCache |-> [f \in [staged:BOOLEAN] |-> IF f.staged THEN "Keep" ELSE "Reset"]
 ]
 \* The CLI instantiates the policy. Make every check reachable from
 \* ValidDecision even when the model checker skips imported assumptions.
@@ -983,6 +984,8 @@ PolicyChecks ==
         (MachineRules.DesktopCheck[f] = "ReadBuild") <=> (f.ready /\ f.shell))
   /\ (\A f \in DOMAIN MachineRules.Recovery :
         ~f.timer /\ f.exhausted => MachineRules.Recovery[f] = "Rejected")
+  /\ (\A f \in DOMAIN MachineRules.ClearCache :
+        (MachineRules.ClearCache[f] = "Keep") <=> f.staged)
 
 Terminal(s) == s \in {"Completed","Stopped","TransportDone"}
 ValidDecision(s,e,r) ==
@@ -1336,3 +1339,4 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @action ReadLossKind 核对缺包或损坏原因
 \* @event DamagedShell 应用安装包损坏，等待用户重试
 \* @event LimitReached 自动恢复次数用尽
+\* @event PackageMissing 校验时安装包缺失

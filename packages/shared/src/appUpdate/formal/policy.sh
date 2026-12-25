@@ -13,15 +13,6 @@ esac
 
 cli="$root/node_modules/.bin/tla-decisions"
 report="${UPDATE_POLICY_REPORT:-$root/node_modules/.cache/update-policy}"
-if [[ "$command" = inspect ]]; then
-  args=(--out "$report")
-  if [[ -n "${UPDATE_POLICY_BASELINE:-}" ]]; then
-    args+=(--baseline "$UPDATE_POLICY_BASELINE")
-  fi
-  node "$cli" inspect "$here/StartupPolicy.tla" --out "$report"
-  node "$cli" inspect "$here/UpdatePolicy.tla" "${args[@]}"
-  exit 0
-fi
 
 # Keep intermediate tables and standalone compilers outside the App tree.
 work="$(mktemp -d)"
@@ -31,6 +22,25 @@ cleanup() {
   if [[ -n "$scratch" ]]; then rm -rf "$scratch"; fi
 }
 trap cleanup EXIT
+
+if [[ -z "${UPDATE_POLICY_BASELINE:-}" && -n "${UPDATE_POLICY_GIT_BASE:-}" ]]; then
+  policy_rel="packages/shared/src/appUpdate/formal/UpdatePolicy.tla"
+  if git -C "$root" cat-file -e "${UPDATE_POLICY_GIT_BASE}:${policy_rel}" 2>/dev/null; then
+    mkdir -p "$work/baseline"
+    git -C "$root" show "${UPDATE_POLICY_GIT_BASE}:${policy_rel}" > "$work/baseline/UpdatePolicy.tla"
+    export UPDATE_POLICY_BASELINE="$work/baseline/UpdatePolicy.tla"
+  fi
+fi
+
+if [[ "$command" = inspect ]]; then
+  args=(--out "$report")
+  if [[ -n "${UPDATE_POLICY_BASELINE:-}" ]]; then
+    args+=(--baseline "$UPDATE_POLICY_BASELINE")
+  fi
+  node "$cli" inspect "$here/StartupPolicy.tla" --out "$report"
+  node "$cli" inspect "$here/UpdatePolicy.tla" "${args[@]}"
+  exit 0
+fi
 
 startup=("$here/StartupPolicy.tla" --targets ts --sync --out "$work")
 node "$cli" generate "${startup[@]}"

@@ -1139,6 +1139,27 @@ test('manual AppImage fallback releases the install lock for retry', async () =>
   expect(mockAppQuit).not.toHaveBeenCalled();
 });
 
+test('non-AppImage Linux startup and quit defer without opening download folder or reporting handoff', async () => {
+  const { api, file, params } = await preparePackage('linux');
+  mockStore.getASCFile.mockReturnValue('signed checksums');
+  mockReadKey.mockResolvedValue({});
+  mockReadCleartextMessage.mockResolvedValue({
+    getText: () => `${mockSha256}  ${path.basename(file)}`,
+    verify: async () => [{ verified: Promise.resolve(true) }],
+  });
+  expect(
+    await api.installPackage({ ...params, installSource: 'startup' }),
+  ).toBe(false);
+  expect(await api.installPackage({ ...params, installSource: 'quit' })).toBe(
+    false,
+  );
+  expect(mockOpenPath).not.toHaveBeenCalled();
+  expect(await api.installPackage({ ...params, userInitiated: true })).toBe(
+    true,
+  );
+  expect(mockOpenPath).toHaveBeenCalledWith(path.dirname(file));
+});
+
 test('Linux AppImage without a writable current path offers the verified download folder', async () => {
   delete process.env.APPIMAGE;
   const { api, file, params } = await preparePackage('linux', 'appImage');

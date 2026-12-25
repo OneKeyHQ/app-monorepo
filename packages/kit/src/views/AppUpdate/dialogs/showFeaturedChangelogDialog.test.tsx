@@ -109,9 +109,9 @@ jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
   openStoreUrl: jest.fn(async () => true),
 }));
 jest.mock('../../../background/instance/backgroundApiProxy', () => {
-  const {
-    createCommandHost,
-  } = require('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions');
+  const { createCommandHost } = jest.requireActual<
+    typeof import('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions')
+  >('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions');
   return {
     __esModule: true,
     default: {

@@ -158,7 +158,8 @@ JSON tables in a temporary directory and removes them on exit. `check` and
 
 The reports are `StartupPolicy.html` and `UpdatePolicy.html` in `node_modules/.cache/update-policy/`.
 Set `UPDATE_POLICY_REPORT` to change that directory. For a comparison set
-`UPDATE_POLICY_BASELINE` to an older file also named UpdatePolicy.tla.
+`UPDATE_POLICY_BASELINE` to an older file also named UpdatePolicy.tla, or set
+`UPDATE_POLICY_GIT_BASE` to a Git revision such as `HEAD~1`.
 Use `policy.sh inspect` to preview changes before generation. The `verify` command
 runs the runtime model and replays the same transition traces in TypeScript, Swift and Kotlin. Finite rules, the owner and the RPC bridge run in TypeScript only.
 Run `yarn install --immutable` at the repository root to install the pinned
