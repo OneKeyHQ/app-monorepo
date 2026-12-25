@@ -405,7 +405,7 @@ export class JotaiStorageNativeMMKV implements AsyncStorage<any> {
           error,
         )}`,
       );
-      if (report.status !== 'complete') throw error;
+      throw error;
     }
   }
 

@@ -73,8 +73,20 @@ describe('hydrateJotaiFromNativeStorage', () => {
     jotaiInitFromUi.mockClear();
   });
 
+  const seedValidLockControls = () => {
+    storedValues.set(
+      'g_states_v5:passwordPersistAtom',
+      JSON.stringify({ isPasswordSet: false, appLockDuration: 0 }),
+    );
+    storedValues.set(
+      'g_states_v5:passwordPersistManualLockStateAtom',
+      JSON.stringify({ manualLocking: false }),
+    );
+  };
+
   it('injects the persisted atoms it finds', async () => {
     storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
+    seedValidLockControls();
     storedValues.set(
       'g_states_v5:settingsPersistAtom',
       JSON.stringify({ theme: 'dark' }),
@@ -85,11 +97,15 @@ describe('hydrateJotaiFromNativeStorage', () => {
 
     expect(result).toEqual({
       hydrated: true,
-      atomCount: 1,
+      atomCount: 3,
     });
-    expect(hydrate.readyHandler.hasVerifiedLockControls).toBe(false);
+    expect(hydrate.readyHandler.hasVerifiedLockControls).toBe(true);
     expect(jotaiInitFromUi).toHaveBeenCalledWith({
-      states: { settingsPersistAtom: { theme: 'dark' } },
+      states: {
+        passwordPersistAtom: { isPasswordSet: false, appLockDuration: 0 },
+        passwordPersistManualLockStateAtom: { manualLocking: false },
+        settingsPersistAtom: { theme: 'dark' },
+      },
       useSnapshotInjection: true,
     });
   });
@@ -141,16 +157,21 @@ describe('hydrateJotaiFromNativeStorage', () => {
 
   it('skips the atoms it cannot parse and keeps the rest', async () => {
     storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
+    seedValidLockControls();
     storedValues.set('g_states_v5:settingsPersistAtom', '{not json');
     storedValues.set('g_states_v5:currencyPersistAtom', JSON.stringify('usd'));
     const hydrate = await loadSubject();
 
     expect(await hydrate()).toEqual({
       hydrated: true,
-      atomCount: 1,
+      atomCount: 3,
     });
     expect(jotaiInitFromUi).toHaveBeenCalledWith({
-      states: { currencyPersistAtom: 'usd' },
+      states: {
+        passwordPersistAtom: { isPasswordSet: false, appLockDuration: 0 },
+        passwordPersistManualLockStateAtom: { manualLocking: false },
+        currencyPersistAtom: 'usd',
+      },
       useSnapshotInjection: true,
     });
   });
@@ -289,18 +310,42 @@ describe('hydrateJotaiFromNativeStorage', () => {
     expect(hydrate.readyHandler.hasVerifiedLockControls).toBe(true);
   });
 
-  it('keeps hasVerifiedLockControls false when only one lock control key is present', async () => {
-    storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
-    storedValues.set(
-      'g_states_v5:passwordPersistAtom',
-      JSON.stringify({ isPasswordSet: false, appLockDuration: 0 }),
-    );
-    const hydrate = await loadSubject();
+  it.each([
+    ['both lock control keys are missing', () => undefined],
+    [
+      'only passwordPersistAtom is present',
+      () =>
+        storedValues.set(
+          'g_states_v5:passwordPersistAtom',
+          JSON.stringify({ isPasswordSet: false, appLockDuration: 0 }),
+        ),
+    ],
+    [
+      'only passwordPersistManualLockStateAtom is present',
+      () =>
+        storedValues.set(
+          'g_states_v5:passwordPersistManualLockStateAtom',
+          JSON.stringify({ manualLocking: false }),
+        ),
+    ],
+  ])(
+    'refuses fast hydration when %s so AppStateLockContainer waits for background',
+    async (_label, configureLockKeys) => {
+      storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
+      storedValues.set(
+        'g_states_v5:settingsPersistAtom',
+        JSON.stringify({ theme: 'dark' }),
+      );
+      configureLockKeys();
+      const hydrate = await loadSubject();
 
-    expect(await hydrate()).toEqual({
-      hydrated: true,
-      atomCount: 1,
-    });
-    expect(hydrate.readyHandler.hasVerifiedLockControls).toBe(false);
-  });
+      expect(await hydrate()).toEqual({
+        hydrated: false,
+        atomCount: 0,
+        reason: 'store-unavailable',
+      });
+      expect(hydrate.readyHandler.hasVerifiedLockControls).toBe(false);
+      expect(jotaiInitFromUi).not.toHaveBeenCalled();
+    },
+  );
 });

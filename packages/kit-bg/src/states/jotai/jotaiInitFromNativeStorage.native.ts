@@ -151,9 +151,9 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
   if (atomCount === 0) {
     return { hydrated: false, atomCount: 0, reason: 'empty' };
   }
+  if (validLockCount !== LOCK_CONTROL_KEYS.size) return STORE_UNAVAILABLE;
 
-  globalJotaiStorageReadyHandler.hasVerifiedLockControls =
-    validLockCount === LOCK_CONTROL_KEYS.size;
+  globalJotaiStorageReadyHandler.hasVerifiedLockControls = true;
   await jotaiInitFromUi({ states, useSnapshotInjection: true });
   return { hydrated: true, atomCount };
 }

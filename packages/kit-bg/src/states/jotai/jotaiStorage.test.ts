@@ -1221,4 +1221,42 @@ describe('JotaiStorageNativeMMKV unchanged write skip', () => {
       setSpy.mockRestore();
     }
   });
+
+  it('does not mark migration complete if replacing a degraded report with a complete report fails', async () => {
+    mmkvInstance.clearAll();
+    migrationLedger.clear();
+    mmkvInstance.set(
+      MIGRATION_REPORT_KEY,
+      JSON.stringify({
+        status: 'degraded',
+        enumerationStatus: 'failed',
+        failures: [],
+        version: 1,
+      }),
+    );
+    const passwordKey = 'g_states_v5:passwordPersistAtom';
+    legacyData.set(
+      passwordKey,
+      JSON.stringify({ isPasswordSet: false, appLockDuration: 0 }),
+    );
+    const originalSet = mmkvInstance.set.bind(mmkvInstance);
+    const setSpy = jest
+      .spyOn(mmkvInstance, 'set')
+      .mockImplementation((key, value) => {
+        if (key === MIGRATION_REPORT_KEY) {
+          throw new OneKeyLocalError('complete report write failed');
+        }
+        originalSet(key, value);
+      });
+    const storage = createStorage();
+
+    try {
+      await expect(
+        storage.migrateFromAsyncStorage([passwordKey], PROBE_KEY),
+      ).rejects.toThrow('complete report write failed');
+      expect(mmkvInstance.getString(MIGRATION_KEY)).toBeUndefined();
+    } finally {
+      setSpy.mockRestore();
+    }
+  });
 });

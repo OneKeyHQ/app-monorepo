@@ -41,6 +41,7 @@ let mockAndroidTabContainerHeight: number | string | undefined;
 const mockSimpleChart = jest.fn();
 const mockNativeChart = jest.fn();
 const mockWebViewChart = jest.fn();
+const mockInformationPanel = jest.fn();
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -202,7 +203,10 @@ jest.mock('../../hooks/usePerpsNavigation', () => ({
 }));
 jest.mock('../../MarketWatchListProviderMirrorV2', () => ({}));
 jest.mock('../components/InformationPanel/InformationPanel', () => ({
-  InformationPanel: () => null,
+  InformationPanel: (props: unknown) => {
+    mockInformationPanel(props);
+    return null;
+  },
 }));
 jest.mock('../components/InformationPanel/StockMobilePriceHeader', () => ({
   STOCK_MOBILE_PRICE_HEADER_HEIGHT: 100,
@@ -687,3 +691,26 @@ describe.each([
     );
   },
 );
+
+it('forwards isTokenDetailRequestPending through LegacyMobileLayout to InformationPanel', () => {
+  jest.clearAllMocks();
+  mockIsStockRoute = false;
+  try {
+    render(
+      <LegacyMobileLayout
+        isChartFullscreen={false}
+        isTradingViewNative={false}
+        isTokenDetailRequestPending={false}
+        onChartFullscreenChange={jest.fn()}
+        onChartSwitch={jest.fn()}
+      />,
+    );
+    expect(mockInformationPanel).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isTokenDetailRequestPending: false,
+      }),
+    );
+  } finally {
+    mockIsStockRoute = true;
+  }
+});
