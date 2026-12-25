@@ -52,6 +52,38 @@ describe('DappScene WebLN diagnostic sanitization', () => {
       },
     ]);
   });
+
+  it('writes the end of a WebLN payment without its site', () => {
+    const scene = new DappScene();
+    const request = {
+      id: 21,
+      origin: 'https://merchant.example',
+      scope: IInjectedProviderNames.webln,
+      data: { id: 1, method: 'sendPayment', params: INVOICE },
+    };
+
+    scene.dappRequest({
+      request: { ...request, data: { method: 'sendPayment' } },
+    });
+    expect(
+      scene.dappRequestFinished({
+        request,
+        durationMs: 40,
+        success: false,
+        error: new TypeError(`cannot pay ${INVOICE}`),
+      }),
+    ).toEqual([
+      {
+        id: 21,
+        scope: IInjectedProviderNames.webln,
+        method: 'sendPayment',
+        size: INVOICE.length + 2,
+        durationMs: 40,
+        success: false,
+        error: 'TypeError',
+      },
+    ]);
+  });
 });
 
 // Users export this log. What a site asks to have signed names accounts, payees
@@ -60,6 +92,7 @@ describe('DappScene leaves the payload of a request out of the log', () => {
   const PLAINTEXT = 'meet me at noon';
   const ADDRESS = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb';
   const request = {
+    id: 22,
     origin: 'https://app.example',
     scope: IInjectedProviderNames.nostr,
     data: {
@@ -69,6 +102,7 @@ describe('DappScene leaves the payload of a request out of the log', () => {
     },
   };
   const described = {
+    id: 22,
     origin: 'https://app.example',
     scope: IInjectedProviderNames.nostr,
     method: 'encrypt',
@@ -100,7 +134,22 @@ describe('DappScene leaves the payload of a request out of the log', () => {
     ]);
   });
 
+  it.each([PLAINTEXT, 'a'.repeat(65), 7, undefined])(
+    'takes no text but a name for the method, %s',
+    (method) => {
+      expect(
+        new DappScene().dappRequestNotSupport({
+          request: { ...request, data: { ...request.data, method } },
+        }),
+      ).toEqual([{ ...described, method: undefined }]);
+    },
+  );
+
   it('takes a request without data', () => {
-    expect(new DappScene().dappRequest({ request: {} })).toEqual([{}]);
+    const scene = new DappScene();
+    expect(scene.dappRequest({ request: {} })).toEqual([{}]);
+    expect(
+      scene.dappRequestFinished({ request: {}, durationMs: 0, success: true }),
+    ).toEqual([{ durationMs: 0, success: true }]);
   });
 });

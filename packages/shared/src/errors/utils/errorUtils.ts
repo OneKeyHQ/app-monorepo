@@ -290,6 +290,18 @@ export function isRequestCanceledError(error: unknown): boolean {
   );
 }
 
+// Names an error by its class, its code and the key of its text, never by its
+// message.
+export function getErrorLabel(error: unknown): string {
+  const { className, name, code, key } = (error ?? {}) as Partial<IOneKeyError>;
+  return (
+    [className || name, code, key]
+      .map((part) => String(part ?? ''))
+      .filter((part) => /^[\w.-]{1,80}$/.test(part))
+      .join(':') || typeof error
+  );
+}
+
 // WalletConnect's own code for "User rejected."
 const WALLET_CONNECT_USER_REJECTED_CODE = 5000;
 
@@ -340,6 +352,7 @@ export function isWalletSignRejection(error: unknown): boolean {
 const errorUtils = {
   autoPrintErrorIgnore,
   isRequestCanceledError,
+  getErrorLabel,
   isExternalWalletRejection,
   isLocalSignCancellation,
   isWalletSignRejection,
