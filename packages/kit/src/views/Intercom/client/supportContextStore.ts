@@ -10,6 +10,8 @@ import type {
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/supportContext';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
+import { onSupportIdentityChange } from './supportIdentity';
+
 // Memory of the UI runtime only: nothing here is stored, logged or put in a
 // route. An entry outlives a remount of its page (app lock), and is gone with
 // the page, another identity or the app.
@@ -102,6 +104,7 @@ export function clearSupportContexts() {
   entries.clear();
   notify();
 }
+onSupportIdentityChange(clearSupportContexts);
 
 function subscribe(listener: () => void) {
   listeners.add(listener);

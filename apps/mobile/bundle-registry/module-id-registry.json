@@ -26204,6 +26204,7 @@
     "packages/kit/src/views/Intercom/client/polling.ts": 9404,
     "packages/kit/src/views/Intercom/client/supportAppInfo.native.ts": 1327,
     "packages/kit/src/views/Intercom/client/supportContextStore.ts": 15660,
+    "packages/kit/src/views/Intercom/client/supportIdentity.ts": 10694,
     "packages/kit/src/views/Intercom/client/supportPanel.ts": 6528,
     "packages/kit/src/views/Intercom/client/supportUi.ts": 4022,
     "packages/kit/src/views/Intercom/components/ConversationRow.tsx": 11348,
