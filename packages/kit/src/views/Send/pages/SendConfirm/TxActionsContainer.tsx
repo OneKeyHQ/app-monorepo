@@ -153,6 +153,7 @@ function TxActionsContainer(props: IProps) {
       if (
         transferPayload?.isMaxSend &&
         isSendNativeTokenOnly &&
+        !vaultSettings?.maxSendCanNotSentFullAmount &&
         nativeTokenTransferBN.plus(feeBN).gte(nativeTokenBalanceBN)
       ) {
         const transferAmountBN = BigNumber.min(

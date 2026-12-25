@@ -25,6 +25,7 @@ import {
   type INativeStorageGlobal,
   NATIVE_SYNC_STORAGE_MUTATION_EVENT,
 } from '@onekeyhq/shared/src/storage/nativeStorageTypes';
+import { extractAdaRemoteErrorDiagnostics } from '@onekeyhq/shared/src/utils/adaComposeTxPlanDiagnostics';
 
 import {
   persistNativeStorageContractViolation,
@@ -936,6 +937,13 @@ export function rehydrateWebEmbedBridgeError(
   const error = new OneKeyLocalError(
     errorInfo?.message || 'WebEmbed bridge call failed',
   );
+  if (module === 'chainAdaLegacy') {
+    const diagnostics = extractAdaRemoteErrorDiagnostics(errorInfo);
+    if (diagnostics) {
+      Object.assign(error, { payload: diagnostics });
+    }
+    return error;
+  }
   if (!module || !STRUCTURED_ERROR_WEBEMBED_MODULES.has(module)) {
     return error;
   }

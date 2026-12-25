@@ -33,6 +33,7 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { buildAdaComposeTxPlanFailureLog } from '@onekeyhq/shared/src/utils/adaComposeTxPlanDiagnostics';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
@@ -77,6 +78,7 @@ import type { IDBUtxoAccount, IDBWalletType } from '../../../dbs/local/types';
 import type { KeyringBase } from '../../base/KeyringBase';
 import type {
   IBroadcastTransactionByCustomRpcParams,
+  IBroadcastTransactionParams,
   IBuildAccountAddressDetailParams,
   IBuildDecodedTxParams,
   IBuildEncodedTxParams,
@@ -149,6 +151,16 @@ export default class Vault extends VaultBase {
       );
 
     const amountBN = new BigNumber(amount);
+    const isNativeTransfer = !tokenInfo?.address;
+    const isMaxSend = params.transferPayload?.isMaxSend === true;
+    // largestFirst (used when setMax is true) parses accountPubKey via
+    // Bip32PublicKey.from_bytes(Buffer.from(xpub, 'hex')), which requires a
+    // 64-byte (128-hex-char) extended public key.
+    const hasValidHexXpub = Boolean(xpub && /^[0-9a-f]{128}$/i.test(xpub));
+    const useSdkSetMax = isNativeTransfer && isMaxSend && hasValidHexXpub;
+    const requestedNativeAmount = isNativeTransfer
+      ? amountBN.shiftedBy(decimals).toFixed()
+      : undefined;
 
     let output;
     if (tokenInfo?.address) {
@@ -162,16 +174,24 @@ export default class Vault extends VaultBase {
           },
         ],
       };
+    } else if (useSdkSetMax) {
+      output = {
+        address: to,
+        amount: undefined,
+        assets: [],
+        setMax: true,
+      };
     } else {
       output = {
         address: to,
-        amount: amountBN.shiftedBy(decimals).toFixed(),
+        amount: requestedNativeAmount,
         assets: [],
       };
     }
 
     const CardanoApi = await sdk.getCardanoApi();
     let txPlan: Awaited<ReturnType<typeof CardanoApi.composeTxPlan>>;
+    const composeStartedAt = Date.now();
     try {
       txPlan = await CardanoApi.composeTxPlan(
         transferInfo,
@@ -181,11 +201,41 @@ export default class Vault extends VaultBase {
         [output as any],
       );
     } catch (e: any) {
-      const utxoValueTooSmall = 'UTXO_VALUE_TOO_SMALL';
-      const insufficientBalance = 'UTXO_BALANCE_INSUFFICIENT';
+      try {
+        defaultLogger.transaction.coinSelect.adaComposeTxPlanFailed(
+          buildAdaComposeTxPlanFailureLog({
+            isMaxSend,
+            isNativeTransfer,
+            requestedAmount: tokenInfo?.address
+              ? output.assets[0]?.quantity
+              : requestedNativeAmount,
+            utxos,
+            elapsedMs: Date.now() - composeStartedAt,
+            error: e,
+          }),
+        );
+      } catch {
+        // Local diagnostics must never mask or alter the transaction error.
+      }
+      const lowerAmountErrorCodes = new Set([
+        'UTXO_VALUE_TOO_SMALL',
+        'UTXO_BALANCE_INSUFFICIENT',
+      ]);
+      const lowerAmountErrorMessages = new Set([
+        'utxo value too small',
+        'utxo balance insufficient',
+      ]);
+      const errorCandidates = [
+        e?.code,
+        e?.payload?.remoteErrorCode,
+        e?.message,
+      ].filter((value): value is string => typeof value === 'string');
       if (
-        [utxoValueTooSmall, insufficientBalance].includes(e.code) ||
-        [utxoValueTooSmall, insufficientBalance].includes(e.message)
+        errorCandidates.some(
+          (candidate) =>
+            lowerAmountErrorCodes.has(candidate) ||
+            lowerAmountErrorMessages.has(candidate.trim().toLowerCase()),
+        )
       ) {
         throw new LowerTransactionAmountError();
       }
@@ -195,7 +245,44 @@ export default class Vault extends VaultBase {
     const changeAddress = getChangeAddress(dbAccount);
 
     // @ts-expect-error
-    const { fee, inputs, outputs, totalSpent, tx } = txPlan;
+    const { fee, inputs, outputs, totalSpent, tx, max, type } = txPlan;
+
+    if (useSdkSetMax) {
+      const planOutputs = Array.isArray(outputs)
+        ? (outputs as IAdaEncodeOutput[])
+        : [];
+      const recipientOutputs = planOutputs.filter((o) => !o.isChange);
+      const hasValidRecipientAmount =
+        recipientOutputs.length > 0 &&
+        recipientOutputs.every(
+          (o) => typeof o.amount === 'string' && new BigNumber(o.amount).gt(0),
+        );
+      const hasValidMax = max === undefined || new BigNumber(max).gt(0);
+      let isBalanced = true;
+      if (Array.isArray(inputs) && inputs.length > 0) {
+        const inputsLovelace = (inputs as { amount?: IAdaAmount[] }[]).reduce(
+          (sum, input) => {
+            const lovelace = input.amount?.find((a) => a.unit === 'lovelace');
+            return sum.plus(lovelace?.quantity ?? 0);
+          },
+          new BigNumber(0),
+        );
+        const outputsLovelace = planOutputs.reduce(
+          (sum, o) => sum.plus(o.amount ?? 0),
+          new BigNumber(0),
+        );
+        isBalanced = inputsLovelace.eq(outputsLovelace.plus(fee ?? 0));
+      }
+      if (
+        (type !== undefined && type !== 'final') ||
+        !hasValidRecipientAmount ||
+        !hasValidMax ||
+        !isBalanced
+      ) {
+        throw new LowerTransactionAmountError();
+      }
+    }
+
     const totalFeeInNative = new BigNumber(fee)
       .shiftedBy(-1 * feeMeta.decimals)
       .toFixed();
@@ -782,6 +869,23 @@ export default class Vault extends VaultBase {
     };
   }
 
+  // The UTXO pool is memoized for 30s. A broadcast attempt (successful or not)
+  // means part of that pool can no longer be trusted, so the next build must
+  // refetch instead of reusing spent inputs.
+  clearUtxoCaches() {
+    this._collectUTXOsInfoByApi.clear();
+  }
+
+  override async broadcastTransaction(
+    params: IBroadcastTransactionParams,
+  ): Promise<ISignedTxPro> {
+    try {
+      return await super.broadcastTransaction(params);
+    } finally {
+      this.clearUtxoCaches();
+    }
+  }
+
   override async broadcastTransactionFromCustomRpc(
     params: IBroadcastTransactionByCustomRpcParams,
   ): Promise<ISignedTxPro> {
@@ -796,6 +900,8 @@ export default class Vault extends VaultBase {
     } catch (err) {
       console.error('broadcastTransaction ERROR:', err);
       throw err;
+    } finally {
+      this.clearUtxoCaches();
     }
 
     console.log('broadcastTransaction END:', {

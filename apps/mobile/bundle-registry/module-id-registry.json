@@ -29815,6 +29815,7 @@
     "packages/shared/src/utils/DeviceScannerUtils.ts": 19051,
     "packages/shared/src/utils/accountSelectorUtils.ts": 22078,
     "packages/shared/src/utils/accountUtils.ts": 18686,
+    "packages/shared/src/utils/adaComposeTxPlanDiagnostics.ts": 23031,
     "packages/shared/src/utils/appVisibility.ts": 3084,
     "packages/shared/src/utils/approvalUtils.ts": 18345,
     "packages/shared/src/utils/assertUtils.ts": 16346,
