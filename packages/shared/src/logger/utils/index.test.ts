@@ -48,4 +48,14 @@ describe('web/extension log export deduplication', () => {
       '[2 repeat]\r\n',
     ]);
   });
+
+  it('redacts a long message before cutting it, so half a secret is never stored', () => {
+    const key = `0x${'5e'.repeat(32)}`;
+    // The cut at 2000 characters falls inside the key.
+    utils.consoleFunc(`${'x '.repeat(980)}${key}${' y'.repeat(200)}`);
+    const [message] = addMsg.mock.calls[0];
+    expect(message).toContain('[REDACTED]');
+    expect(message).not.toContain('5e5e');
+    expect(message.endsWith('...(truncated)\r\n')).toBe(true);
+  });
 });
