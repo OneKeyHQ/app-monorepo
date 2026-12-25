@@ -56,4 +56,5 @@ Use the exported hooks instead of direct atom writes:
 - Valid deep links are passed to `handleDeepLinkUrl` instead of being loaded in the webview.
 - Fast URL changes inside 500ms are debounced to avoid redirect loops, except on Android.
 - The Android WebView reports a page after it has opened it, so `onNavigation` only lets the tab follow (`followAndroidWebView`). Do not load the page again there: it can enter the history a second time.
+- Android asks the server again on a back, and sends a form again if the page answered one. Every page therefore replaces its own history entry once when it opens (`FORM_SENT_ONCE_SCRIPT`). Keep it in both places in `WebContent.native.tsx`: at the start of the page and in `onLoadStart`.
 - Resetting to `about:blank` has a short guard window through `homeResettingFlags`.

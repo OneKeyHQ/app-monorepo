@@ -62,6 +62,17 @@ type IWebContentProps = IWebTab &
     customReceiveHandler?: IJsBridgeReceiveHandler;
   };
 
+// Android's web view asks for a page again on a back. If the page answered a
+// form, it sends the form again, unless the page has replaced its own history
+// entry. The app cannot tell which page answers a form, so every page does this
+// once when it is first opened, with the state and address it has.
+const FORM_SENT_ONCE_SCRIPT = `(() => {
+  const [load] = performance.getEntriesByType('navigation');
+  if (window.__onekeyFormSentOnce || (load && load.type !== 'navigate')) return;
+  window.__onekeyFormSentOnce = true;
+  History.prototype.replaceState.call(history, history.state, '');
+})();`;
+
 // Best-effort script injection into a tab's WebView.
 function injectScript(tabId: string, script: string) {
   try {
@@ -111,6 +122,7 @@ function WebContent({
   const lastDocumentUrlRef = useRef('');
 
   const onLoadStart = ({ nativeEvent }: WebViewNavigationEvent) => {
+    if (platformEnv.isNativeAndroid) injectScript(id, FORM_SENT_ONCE_SCRIPT);
     notifyTabNavigation(id);
     // A hash change, or Android's same-document history update, reloads
     // nothing: the document keeps its colors.
@@ -323,6 +335,8 @@ function WebContent({
         onMessage={handleMessage}
         onLoadStart={onLoadStart}
         nativeInjectedJavaScriptBeforeContentLoaded={
+          // Before `onLoadStart`, which waits while the app is busy.
+          (platformEnv.isNativeAndroid ? FORM_SENT_ONCE_SCRIPT : '') +
           justLendMobileProviderScript
         }
         // Android may miss document-start injection.
