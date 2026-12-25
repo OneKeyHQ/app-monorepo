@@ -3,6 +3,7 @@ import { memo, useEffect } from 'react';
 import { useIntl } from 'react-intl';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { listenForLogsHandoff } from '@onekeyhq/kit/src/views/Intercom/client/supportLogHandoff';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { EOneKeyDeepLinkPath } from '@onekeyhq/shared/src/consts/deeplinkConsts';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -58,6 +59,9 @@ async function continuePrimeCardCheckout({
 
 function ExtPrimeSubscriptionHandoffOnMountCmp() {
   const intl = useIntl();
+
+  // The other handoff of the popup to this tab: diagnostic logs for support.
+  useEffect(listenForLogsHandoff, []);
 
   // Bootstrap only mounts this in the expand tab.
   useEffect(() => {

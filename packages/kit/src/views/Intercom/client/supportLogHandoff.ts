@@ -10,7 +10,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { closeExtensionPopupAfterExpandTabOpen } from '@onekeyhq/shared/src/utils/extUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
-import { whenIntercomUnlocked } from './lockState';
+import { whenIntercomUnlocked } from './whenIntercomUnlocked';
 
 // These windows close as soon as they lose the focus, and an upload with them.
 export const uploadsLogsInTab = () =>

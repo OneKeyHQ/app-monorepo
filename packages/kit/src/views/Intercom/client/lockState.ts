@@ -42,18 +42,3 @@ export function isIntercomLocked() {
     now >= getAppAutoLockDeadline({ lastActivity: time, appLockDuration })
   );
 }
-
-// The lock, or its deadline, which the user's activity moves.
-export async function whenIntercomUnlocked() {
-  await markIntercomLockReady();
-  if (!isIntercomLocked()) return;
-  const atoms = [appIsLocked.atom(), settingsLastActivityAtom.atom()];
-  let unsubscribes: (() => void)[] = [];
-  await new Promise<void>((resolve) => {
-    const onChange = () => {
-      if (!isIntercomLocked()) resolve();
-    };
-    unsubscribes = atoms.map((atom) => jotaiDefaultStore.sub(atom, onChange));
-  });
-  unsubscribes.forEach((unsubscribe) => unsubscribe());
-}

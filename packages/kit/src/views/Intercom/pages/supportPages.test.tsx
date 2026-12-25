@@ -127,6 +127,8 @@ jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
 }));
 jest.mock('../client/lockState', () => ({
   isIntercomLocked: () => mockLocked,
+}));
+jest.mock('../client/whenIntercomUnlocked', () => ({
   whenIntercomUnlocked: async () => undefined,
 }));
 const mockLogUploads: { resolve: () => void; reject: (e: Error) => void }[] =

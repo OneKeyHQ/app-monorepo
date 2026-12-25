@@ -26212,6 +26212,7 @@
     "packages/kit/src/views/Intercom/client/supportLogUpload.ts": 1470,
     "packages/kit/src/views/Intercom/client/supportPanel.ts": 6528,
     "packages/kit/src/views/Intercom/client/supportUi.ts": 4022,
+    "packages/kit/src/views/Intercom/client/whenIntercomUnlocked.ts": 18047,
     "packages/kit/src/views/Intercom/components/ConversationRow.tsx": 11348,
     "packages/kit/src/views/Intercom/components/MessagePart.tsx": 15824,
     "packages/kit/src/views/Intercom/components/SupportAvatar.tsx": 6751,

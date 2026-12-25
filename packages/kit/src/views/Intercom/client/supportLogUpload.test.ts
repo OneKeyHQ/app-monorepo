@@ -64,8 +64,8 @@ jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
   createIntercomMessengerSession: (userId: string | null) =>
     mockCreateSession(userId),
 }));
-jest.mock('./lockState', () => ({
-  isIntercomLocked: () => mockLocked,
+jest.mock('./lockState', () => ({ isIntercomLocked: () => mockLocked }));
+jest.mock('./whenIntercomUnlocked', () => ({
   whenIntercomUnlocked: () =>
     new Promise<void>((resolve) => {
       mockLockListeners.add(() => {

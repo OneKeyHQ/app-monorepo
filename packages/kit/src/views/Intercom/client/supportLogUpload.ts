@@ -17,13 +17,14 @@ import { getInstanceId } from '@onekeyhq/shared/src/utils/getInstanceId';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import { findCreatedConversation, hasMessage } from './findConversation';
-import { isIntercomLocked, whenIntercomUnlocked } from './lockState';
+import { isIntercomLocked } from './lockState';
 import {
   addSupportLogJob,
   findSupportLogJob,
   getSupportLogJob,
   updateSupportLogJob,
 } from './supportLogStore';
+import { whenIntercomUnlocked } from './whenIntercomUnlocked';
 
 import type { ISupportLogJob } from './supportLogStore';
 

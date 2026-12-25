@@ -28,7 +28,7 @@ jest.mock('@onekeyhq/shared/src/utils/timerUtils', () => ({
 jest.mock('@onekeyhq/shared/src/modules3rdParty/intercom/openFailure', () => ({
   notifyIntercomOpenFailed: jest.fn(),
 }));
-jest.mock('./lockState', () => ({
+jest.mock('./whenIntercomUnlocked', () => ({
   whenIntercomUnlocked: () =>
     new Promise<void>((resolve) => {
       mockUnlock = resolve;
