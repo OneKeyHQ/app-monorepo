@@ -1,0 +1,390 @@
+/** @jest-environment jsdom */
+
+import type { PropsWithChildren } from 'react';
+
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IMarketTokenDetail } from '@onekeyhq/shared/types/market';
+
+import {
+  ViewInMarketButton,
+  buildCoinMarketDetailTarget,
+} from './ViewInMarketButton';
+
+const mockCalls: string[] = [];
+const mockToDetailPage = jest.fn((_target: unknown, _options: unknown) => {
+  mockCalls.push('open');
+});
+const mockUseToDetailPage = jest.fn((_options: unknown) => mockToDetailPage);
+let mockXmrUnavailable = false;
+const mockFetchDetail = jest.fn<Promise<unknown>, unknown[]>();
+const mockFetchVariants = jest.fn<Promise<unknown>, unknown[]>();
+const quote = { data: { token: { name: 'ABC', price: '1' } } };
+
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceMarketV2: {
+      fetchMarketTokenDetailByTokenAddress: (...args: unknown[]) =>
+        mockFetchDetail(...args),
+      fetchMarketStockTokenVariants: (...args: unknown[]) =>
+        mockFetchVariants(...args),
+    },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
+  const { useEffect, useRef, useState } =
+    jest.requireActual<typeof import('react')>('react');
+  return {
+    usePromiseResult: (method: () => Promise<unknown>, deps: unknown[]) => {
+      const [result, setResult] = useState<unknown>();
+      const [isLoading, setIsLoading] = useState<boolean>();
+      const methodRef = useRef(method);
+      methodRef.current = method;
+      const key = JSON.stringify(deps);
+      useEffect(() => {
+        setIsLoading(true);
+        void methodRef
+          .current()
+          .then(setResult, () => setResult(undefined))
+          .finally(() => setIsLoading(false));
+      }, [key]);
+      return { result, isLoading };
+    },
+  };
+});
+
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isNative: false, isNativeIOS: false },
+}));
+jest.mock('@onekeyhq/components', () => ({
+  resetAboveMainRoute: () => mockCalls.push('reset'),
+  XStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
+  Page: {
+    Footer: ({
+      onConfirm,
+      onConfirmText,
+      confirmButtonProps,
+    }: {
+      onConfirm: () => void;
+      onConfirmText: string;
+      confirmButtonProps: {
+        testID: string;
+        disabled: boolean;
+        opacity: number;
+      };
+    }) => (
+      <footer>
+        <button
+          data-testid={confirmButtonProps.testID}
+          disabled={confirmButtonProps.disabled}
+          style={{ opacity: confirmButtonProps.opacity }}
+          onClick={onConfirm}
+        >
+          {onConfirmText}
+        </button>
+      </footer>
+    ),
+  },
+  Button: ({
+    children,
+    testID,
+    onPress,
+  }: PropsWithChildren<{ testID?: string; onPress: () => void }>) => (
+    <button data-testid={testID} onClick={onPress}>
+      {children}
+    </button>
+  ),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => ({ popStack: () => mockCalls.push('close') }),
+}));
+jest.mock('@onekeyhq/shared/src/utils/swapXmrUtils', () => ({
+  isMarketXmrUnavailableOnWeb: () => mockXmrUnavailable,
+}));
+jest.mock(
+  '../../Market/MarketHomeV2/components/MarketTokenList/hooks/useToMarketDetailPage',
+  () => ({
+    useToDetailPage: (options: unknown) => mockUseToDetailPage(options),
+  }),
+);
+
+const token = {
+  name: 'Ethereum',
+  symbol: 'eth',
+  image: 'https://example.com/eth.png',
+  stats: {
+    currentPrice: '1000',
+    performance: { priceChangePercentage24h: 1 },
+    marketCap: 0,
+    volume24h: 0,
+  },
+  detailPlatforms: {},
+  platforms: {},
+} as unknown as IMarketTokenDetail;
+
+beforeEach(() => {
+  mockFetchDetail.mockResolvedValue(quote);
+});
+
+afterEach(() => {
+  cleanup();
+  jest.clearAllMocks();
+  mockCalls.length = 0;
+  mockXmrUnavailable = false;
+  platformEnv.isNative = false;
+  platformEnv.isNativeIOS = false;
+});
+
+it('closes the asset modal before opening Market detail', async () => {
+  const target = { networkId: 'evm--1', tokenAddress: '0x1', symbol: 'ABC' };
+  render(<ViewInMarketButton target={target} />);
+  expect(mockUseToDetailPage).toHaveBeenCalledWith({
+    switchToMarketTabFirst: true,
+    from: 'WalletTokenDetails',
+  });
+  fireEvent.click(
+    await screen.findByTestId('asset-details-view-in-market-btn'),
+  );
+  expect(mockCalls).toEqual(['close', 'open']);
+  expect(mockToDetailPage).toHaveBeenCalledWith(target, expect.anything());
+});
+
+it('waits for the modal to be gone before opening Market on iOS', async () => {
+  platformEnv.isNativeIOS = true;
+  render(
+    <ViewInMarketButton
+      target={{ networkId: 'evm--1', tokenAddress: '0x1', symbol: 'ABC' }}
+    />,
+  );
+  const button = await screen.findByTestId('asset-details-view-in-market-btn');
+  jest.useFakeTimers();
+  try {
+    fireEvent.click(button);
+    await act(() => jest.advanceTimersByTimeAsync(99));
+    expect(mockCalls).toEqual(['reset']);
+    await act(() => jest.advanceTimersByTimeAsync(1));
+    expect(mockCalls).toEqual(['reset', 'open']);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+describe('a stock token', () => {
+  const target = {
+    networkId: 'evm--1',
+    tokenAddress: '0xAa',
+    symbol: 'AAPLon',
+  };
+  const variant = {
+    networkId: 'evm--1',
+    contractAddress: '0xaa',
+    tradingEnabled: true,
+    status: 'active',
+  };
+  beforeEach(() => {
+    mockFetchDetail.mockResolvedValue({
+      data: {
+        token: {
+          name: 'AAPLon',
+          price: '1',
+          stock: { underlyingAssetTicker: 'AAPL' },
+        },
+      },
+    });
+  });
+
+  const press = async () => {
+    render(<ViewInMarketButton target={target} />);
+    fireEvent.click(
+      await screen.findByTestId('asset-details-view-in-market-btn'),
+    );
+  };
+
+  it('opens the stock page with the held token', async () => {
+    mockFetchVariants.mockResolvedValue({ stockId: 'AAPL', items: [variant] });
+    await press();
+    expect(mockFetchVariants).toHaveBeenCalledWith({ stockId: 'AAPL' });
+    expect(mockToDetailPage).toHaveBeenCalledWith(
+      { ...target, stockId: 'AAPL' },
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    [
+      'the held token is paused',
+      () =>
+        Promise.resolve({
+          stockId: 'AAPL',
+          items: [{ ...variant, isPaused: true }],
+        }),
+    ],
+    [
+      'the stock does not list the held token',
+      () =>
+        Promise.resolve({
+          stockId: 'AAPL',
+          items: [{ ...variant, networkId: 'evm--56' }],
+        }),
+    ],
+    ['the stock request fails', () => Promise.reject(new Error('offline'))],
+  ])('opens the token page when %s', async (_, answer) => {
+    mockFetchVariants.mockImplementation(answer);
+    await press();
+    expect(mockToDetailPage).toHaveBeenCalledWith(target, expect.anything());
+  });
+});
+
+it.each([
+  ['no token', () => Promise.resolve({ data: {} })],
+  [
+    'an empty token',
+    () => Promise.resolve({ data: { token: { name: '', price: '' } } }),
+  ],
+  ['a failed request', () => Promise.reject(new Error('offline'))],
+])('is hidden when Market answers with %s', async (_, answer) => {
+  mockFetchDetail.mockImplementation(answer);
+  const { container } = render(
+    <ViewInMarketButton
+      target={{ networkId: 'ada--0', tokenAddress: '', symbol: 'ADA' }}
+    />,
+  );
+  await act(async () => {});
+  expect(mockFetchDetail).toHaveBeenCalledWith('', 'ada--0', {
+    autoHandleError: false,
+  });
+  expect(container.innerHTML).toBe('');
+});
+
+it('does not keep the button of the previous token', async () => {
+  const { container, rerender } = render(
+    <ViewInMarketButton
+      target={{ networkId: 'evm--1', tokenAddress: '0x1', symbol: 'ABC' }}
+    />,
+  );
+  await screen.findByTestId('asset-details-view-in-market-btn');
+  mockFetchDetail.mockReturnValue(new Promise(() => {}));
+  rerender(
+    <ViewInMarketButton
+      target={{ networkId: 'ada--0', tokenAddress: '', symbol: 'ADA' }}
+    />,
+  );
+  expect(container.innerHTML).toBe('');
+});
+
+it('is hidden for an asset Market cannot show on this platform', async () => {
+  mockXmrUnavailable = true;
+  const { container } = render(
+    <ViewInMarketButton
+      target={{ networkId: 'xmr--0', tokenAddress: '', symbol: 'XMR' }}
+    />,
+  );
+  await act(async () => {});
+  expect(container.innerHTML).toBe('');
+});
+
+describe('on native', () => {
+  const target = { networkId: 'evm--1', tokenAddress: '0x1', symbol: 'ABC' };
+  const getButton = () =>
+    screen.getByTestId<HTMLButtonElement>('asset-details-view-in-market-btn');
+  beforeEach(() => {
+    platformEnv.isNative = true;
+  });
+
+  it('keeps the footer place until the quote arrives', async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockFetchDetail.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    render(<ViewInMarketButton target={target} />);
+    expect(getButton().disabled).toBe(true);
+    expect(getButton().style.opacity).toBe('0');
+    await act(async () => answer(quote));
+    expect(getButton().disabled).toBe(false);
+    expect(getButton().style.opacity).toBe('1');
+    fireEvent.click(getButton());
+    expect(mockCalls).toEqual(['close', 'open']);
+  });
+
+  it.each([
+    ['has no quote', () => Promise.resolve({ data: {} })],
+    ['cannot be reached', () => Promise.reject(new Error('offline'))],
+  ])('drops the footer when Market %s', async (_, answer) => {
+    mockFetchDetail.mockImplementation(answer);
+    const { container } = render(<ViewInMarketButton target={target} />);
+    await act(async () => {});
+    expect(container.innerHTML).toBe('');
+  });
+});
+
+it('has no target for a coin that maps to no chain', () => {
+  expect(
+    buildCoinMarketDetailTarget({ coinGeckoId: 'stellar', token }),
+  ).toBeUndefined();
+});
+
+it('opens the network and contract the wallet holds', () => {
+  const target = buildCoinMarketDetailTarget({
+    coinGeckoId: 'ethereum',
+    token,
+    preferredToken: {
+      networkId: 'evm--10',
+      tokenAddress: '',
+      isNative: true,
+    },
+  });
+  // Market does not know CoinGecko IDs.
+  expect(target).not.toHaveProperty('marketTokenId');
+  expect(target).toMatchObject({
+    networkId: 'evm--10',
+    tokenAddress: '',
+    isNative: true,
+    tokenDetailPreview: { name: 'Ethereum', networkId: 'evm--10' },
+  });
+});
+
+it('opens the native coin when CoinGecko lists it under a contract', () => {
+  const contract = '0x0000000000000000000000000000000000001010';
+  expect(
+    buildCoinMarketDetailTarget({
+      coinGeckoId: 'polygon-ecosystem-token',
+      token: {
+        ...token,
+        symbol: 'pol',
+        detailPlatforms: {
+          'evm--137': {
+            contract_address: contract,
+            onekeyNetworkId: 'evm--137',
+            isNative: false,
+            tokenAddress: contract,
+          },
+        },
+      } as unknown as IMarketTokenDetail,
+      preferredToken: {
+        networkId: 'evm--137',
+        tokenAddress: '',
+        isNative: true,
+      },
+    }),
+  ).toMatchObject({
+    networkId: 'evm--137',
+    tokenAddress: '',
+    isNative: true,
+    tokenDetailPreview: { address: '', isNative: true },
+  });
+});

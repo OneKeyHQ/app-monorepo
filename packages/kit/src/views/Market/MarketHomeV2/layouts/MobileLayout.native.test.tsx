@@ -115,6 +115,10 @@ const mockNativeSelections = {
   stocks: '',
   topCoins: '',
 };
+const mockNativeActivityState: Record<
+  string,
+  { isTabActive?: boolean; isRouteFocused?: boolean }
+> = {};
 
 const mockSpotTabItems = [
   { categoryId: 'trending', tabName: 'Trending' },
@@ -295,44 +299,66 @@ jest.mock('../components/MarketFilterBarSmall', () => ({
   MarketFilterBarSmall: () => null,
 }));
 jest.mock('../components/MarketNativeList/MobileMarketNativeLists', () => ({
-  MobileMarketNativePerpsList: () => null,
+  MobileMarketNativePerpsList: ({ isTabActive }: { isTabActive?: boolean }) => {
+    mockNativeActivityState.perps = { isTabActive };
+    return null;
+  },
   MobileMarketNativeStockList: ({
     selectedCategoryId,
+    isTabActive,
   }: {
     selectedCategoryId: string;
+    isTabActive?: boolean;
   }) => {
     mockNativeSelections.stocks = selectedCategoryId;
+    mockNativeActivityState.stocks = { isTabActive };
     return null;
   },
   MobileMarketNativeTokenList: ({
     listContainerProps,
     selectedCategory,
+    isTabActive,
+    isRouteFocused,
   }: {
     listContainerProps: IMockListContainerProps;
     selectedCategory: string;
+    isTabActive?: boolean;
+    isRouteFocused?: boolean;
   }) => {
     if (selectedCategory === 'trending') {
       mockTrendingListContainerProps = listContainerProps;
     }
+    mockNativeActivityState[`spot:${selectedCategory}`] = {
+      isTabActive,
+      isRouteFocused,
+    };
     return null;
   },
   MobileMarketNativeTopCoinsList: ({
     selectedCategoryId,
+    isTabActive,
   }: {
     selectedCategoryId: string;
+    isTabActive?: boolean;
   }) => {
     mockNativeSelections.topCoins = selectedCategoryId;
+    mockNativeActivityState.topCoins = { isTabActive };
     return null;
   },
   MobileMarketNativeWatchlist: ({
     selectedFilter,
     listContainerProps,
+    isTabActive,
+    isRouteFocused,
   }: {
     selectedFilter: string;
     listContainerProps: IMockListContainerProps;
+    isTabActive?: boolean;
+    isRouteFocused?: boolean;
   }) => {
     mockWatchlistContainerProps = listContainerProps;
     mockNativeSelections.watchlist = selectedFilter;
+    mockNativeActivityState.watchlist = { isTabActive, isRouteFocused };
     return null;
   },
 }));
@@ -976,4 +1002,53 @@ it('keeps Android empty Favorites scrollable without a header-sized blank area',
   });
   expect(mockWatchlistContainerProps?.emptyContentPaddingTop).toBe(16);
   expect(mockWatchlistContainerProps?.emptyScrollContentMinHeight).toBe(569);
+});
+
+it('forwards isTabActive only to the active pager tab and propagates isRouteFocused (OK-62112)', () => {
+  Object.keys(mockNativeActivityState).forEach((key) => {
+    delete mockNativeActivityState[key];
+  });
+  const view = render(
+    <MobileLayout
+      filterBarProps={filterBarProps}
+      selectedNetworkId="evm--1"
+      onTabChange={jest.fn()}
+      isFocused
+    />,
+  );
+
+  // Favorites is the initial active tab; sibling mounted Trending tab is inactive.
+  expect(mockNativeActivityState.watchlist).toEqual({
+    isTabActive: true,
+    isRouteFocused: true,
+  });
+  expect(mockNativeActivityState['spot:trending']).toEqual({
+    isTabActive: false,
+    isRouteFocused: true,
+  });
+
+  // Switching to Trending via native tab press activates Trending and deactivates Favorites.
+  pressNativeTab('Trending');
+  expect(mockNativeActivityState.watchlist).toEqual({
+    isTabActive: false,
+    isRouteFocused: true,
+  });
+  expect(mockNativeActivityState['spot:trending']).toEqual({
+    isTabActive: true,
+    isRouteFocused: true,
+  });
+
+  // Leaving Market route sets isRouteFocused=false while keeping active tab state.
+  view.rerender(
+    <MobileLayout
+      filterBarProps={filterBarProps}
+      selectedNetworkId="evm--1"
+      onTabChange={jest.fn()}
+      isFocused={false}
+    />,
+  );
+  expect(mockNativeActivityState['spot:trending']).toEqual({
+    isTabActive: true,
+    isRouteFocused: false,
+  });
 });

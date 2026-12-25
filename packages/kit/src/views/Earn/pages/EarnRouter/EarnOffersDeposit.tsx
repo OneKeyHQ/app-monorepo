@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -107,6 +108,7 @@ import {
 } from './earnFirstFrameCache';
 import {
   EarnFormRunningContext,
+  EarnServerOrderDepositContext,
   useEarnFormRunningState,
 } from './earnFormRunning';
 import { EarnOfferFacts, warmEarnOfferFacts } from './EarnOfferFacts';
@@ -1490,6 +1492,32 @@ function EarnOffersDepositContent({
     ]),
   );
   const { isCurrent: isSelectionCurrent } = useEarnSelectorRevision();
+  const parentServerOrderDepositHost = useContext(
+    EarnServerOrderDepositContext,
+  );
+  const offersServerOrderDepositHost = useMemo(
+    () =>
+      parentServerOrderDepositHost
+        ? {
+            ...parentServerOrderDepositHost,
+            getReceipt: () => ({
+              target: selectedReceiptTarget,
+              targetLogoURI: selectedReceiptLogo,
+              provider: selectedReceiptProvider,
+            }),
+          }
+        : null,
+    [
+      parentServerOrderDepositHost,
+      selectedReceiptLogo,
+      selectedReceiptProvider,
+      selectedReceiptTarget,
+    ],
+  );
+  const selectedReceiptNetworkId =
+    (selected ? getOfferNetworkId(selected) : undefined) || networkId;
+  const selectedReceiptAccountId =
+    completionSelection.othersWalletAccountId || activeAccount.account?.id;
   const handleDeposited = useMemo(
     () =>
       onDeposited
@@ -1500,6 +1528,8 @@ function EarnOffersDepositContent({
               !deposited
             )
               return;
+            const resolvedAccountId =
+              info?.accountId || selectedReceiptAccountId;
             onDeposited(
               deposited,
               {
@@ -1514,6 +1544,22 @@ function EarnOffersDepositContent({
                 outcome: isEarnDesktopDesignPlatform()
                   ? info?.receiptOutcome
                   : outcomeCarry.current,
+                ...(info?.txid ? { txid: info.txid } : undefined),
+                ...(selectedReceiptNetworkId
+                  ? { networkId: selectedReceiptNetworkId }
+                  : undefined),
+                ...(resolvedAccountId
+                  ? { accountId: resolvedAccountId }
+                  : undefined),
+                ...(info?.expectedAccountAddress
+                  ? { expectedAccountAddress: info.expectedAccountAddress }
+                  : undefined),
+                ...(info?.skipDepositDoneDialog
+                  ? { skipDepositDoneDialog: true }
+                  : undefined),
+                ...(info?.serverOrderNavigatedToPortfolio
+                  ? { serverOrderNavigatedToPortfolio: true }
+                  : undefined),
               },
               () => completionScope.isCurrent() && isSelectionCurrent(),
             );
@@ -1524,7 +1570,9 @@ function EarnOffersDepositContent({
       isSelectionCurrent,
       onDeposited,
       outcomeCarry,
+      selectedReceiptAccountId,
       selectedReceiptLogo,
+      selectedReceiptNetworkId,
       selectedReceiptProvider,
       selectedReceiptTarget,
       selectedSymbol,
@@ -2196,31 +2244,35 @@ function EarnOffersDepositContent({
       <EarnFormRunningContext.Provider value={beginRunning}>
         <EarnOutcomeCarryContext.Provider value={outcomeCarry}>
           <EarnAmountBoxCarryContext.Provider value={amountBoxCarry}>
-            <OfferDepositForm
-              // Another network's offer starts the form over on its network
-              key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
-                selected,
-                selectedSymbol,
-              )}`}
-              offer={selected}
-              catalogEnabled={desktopCatalog || isRunning}
-              symbol={selectedSymbol}
-              networkId={getOfferNetworkId(selected) || networkId}
-              logoURI={selectedLogo}
-              logoOf={logoOf}
-              initialAmount={startAmount}
-              payWith={payWith}
-              offerSwitch={offerSwitch}
-              onAmountChange={handleAmountChange}
-              onHeaderRightChange={onHeaderRightChange}
-              onDeposited={handleDeposited}
-              footerActionOverride={
-                unavailableAction ??
-                guideWindow.footerAction ??
-                footerActionOverride
-              }
-              utm={utm}
-            />
+            <EarnServerOrderDepositContext.Provider
+              value={offersServerOrderDepositHost}
+            >
+              <OfferDepositForm
+                // Another network's offer starts the form over on its network
+                key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
+                  selected,
+                  selectedSymbol,
+                )}`}
+                offer={selected}
+                catalogEnabled={desktopCatalog || isRunning}
+                symbol={selectedSymbol}
+                networkId={getOfferNetworkId(selected) || networkId}
+                logoURI={selectedLogo}
+                logoOf={logoOf}
+                initialAmount={startAmount}
+                payWith={payWith}
+                offerSwitch={offerSwitch}
+                onAmountChange={handleAmountChange}
+                onHeaderRightChange={onHeaderRightChange}
+                onDeposited={handleDeposited}
+                footerActionOverride={
+                  unavailableAction ??
+                  guideWindow.footerAction ??
+                  footerActionOverride
+                }
+                utm={utm}
+              />
+            </EarnServerOrderDepositContext.Provider>
           </EarnAmountBoxCarryContext.Provider>
         </EarnOutcomeCarryContext.Provider>
       </EarnFormRunningContext.Provider>

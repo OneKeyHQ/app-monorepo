@@ -107,6 +107,7 @@ export interface IUseMarketWatchlistTokenListParams {
   pageSize?: number;
   pollingInterval?: number;
   dataCacheRef?: RefObject<IMarketWatchlistDataCache | undefined>;
+  isTabActive?: boolean;
 }
 
 export interface IMarketWatchlistListingQuoteEntry {
@@ -235,6 +236,7 @@ export function useMarketWatchlistTokenList({
   pageSize = 100,
   pollingInterval = timerUtils.getTimeDurationMs({ seconds: 30 }),
   dataCacheRef,
+  isTabActive = true,
 }: IUseMarketWatchlistTokenListParams) {
   const watchlist = useMemo(
     () =>
@@ -389,10 +391,11 @@ export function useMarketWatchlistTokenList({
       watchLoading: true,
       revalidateOnFocus: listingItems.length > 0,
       focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
-        seconds: 15,
+        seconds: 5,
       }),
       revalidateOnReconnect: listingItems.length > 0,
-      overrideIsFocused: (isFocused) => isFocused && pageIndex === 0,
+      overrideIsFocused: (isFocused) =>
+        isFocused && pageIndex === 0 && isTabActive,
       checkIsFocused: true,
     },
   );
@@ -428,6 +431,9 @@ export function useMarketWatchlistTokenList({
   // re-trigger loading; preserve the post-initial-load pass for spot lists.
   const spotInitialLoadCycle = activeSpotItems ? isInitialLoad : false;
   const initialEmptyDelayRef = useRef(true);
+  const lastSpotFetchRef = useRef<
+    { requestKey: string | undefined; fetchedAt: number } | undefined
+  >(undefined);
 
   // ── Spot data fetching (existing logic) ──
   const {
@@ -454,10 +460,17 @@ export function useMarketWatchlistTokenList({
         contractAddress: item.contractAddress,
         isNative: isLegacyNativeFavorite(item),
       }));
+      const shouldSkipCache =
+        lastSpotFetchRef.current !== undefined &&
+        lastSpotFetchRef.current.requestKey === requestKey &&
+        Date.now() - lastSpotFetchRef.current.fetchedAt >=
+          timerUtils.getTimeDurationMs({ seconds: 5 });
       try {
         const response = await fetchMarketTokenListBatchForPlatform({
           tokenAddressList,
+          ...(shouldSkipCache ? { skipCache: true } : undefined),
         });
+        lastSpotFetchRef.current = { requestKey, fetchedAt: Date.now() };
         return { ...response, failed: false, requestKey };
       } catch (error) {
         if (!platformEnv.isNative) throw error;
@@ -477,10 +490,11 @@ export function useMarketWatchlistTokenList({
       watchLoading: true,
       revalidateOnFocus: Boolean(activeSpotItems),
       focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
-        seconds: 15,
+        seconds: 5,
       }),
       revalidateOnReconnect: Boolean(activeSpotItems),
-      overrideIsFocused: (isFocused) => isFocused && pageIndex === 0,
+      overrideIsFocused: (isFocused) =>
+        isFocused && pageIndex === 0 && isTabActive,
       checkIsFocused: true,
     },
   );
@@ -515,8 +529,13 @@ export function useMarketWatchlistTokenList({
     {
       pollingInterval: timerUtils.getTimeDurationMs({ seconds: 30 }),
       watchLoading: true,
+      revalidateOnFocus: perpsItems.length > 0,
+      focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
+        seconds: 5,
+      }),
       revalidateOnReconnect: platformEnv.isNative && perpsItems.length > 0,
-      overrideIsFocused: (isFocused) => isFocused && pageIndex === 0,
+      overrideIsFocused: (isFocused) =>
+        isFocused && pageIndex === 0 && isTabActive,
       checkIsFocused: true,
     },
   );

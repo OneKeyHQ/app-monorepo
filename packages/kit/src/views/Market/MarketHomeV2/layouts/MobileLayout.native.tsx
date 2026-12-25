@@ -947,6 +947,10 @@ function MobileLayoutComponent({
               <MobileMarketNativeWatchlist
                 dataCacheRef={marketWatchlistDataCacheRef}
                 selectedFilter={watchlistFilter}
+                isTabActive={
+                  (activeTabName || tabNames[0] || '') === watchlistTabName
+                }
+                isRouteFocused={isFocused}
                 onEmptyStateChange={setWatchlistShowsEmptyState}
                 listContainerProps={getListContainerProps(watchlistTabName)}
                 shouldSuppressItemPress={shouldSuppressItemPress}
@@ -959,12 +963,15 @@ function MobileLayoutComponent({
               item.categoryId,
             );
             const listContainerProps = getListContainerProps(item.tabName);
+            const isCurrentTabActive =
+              (activeTabName || tabNames[0] || '') === item.tabName;
             let content;
             if (item.categoryId === MARKET_TOP_COINS_CATEGORY_ID) {
               content = (
                 <MobileMarketNativeTopCoinsList
                   dataCacheRef={topCoinsDataCacheRef}
                   selectedCategoryId={selectedTopCoinsCategoryId}
+                  isTabActive={isCurrentTabActive}
                   listContainerProps={listContainerProps}
                   shouldSuppressItemPress={shouldSuppressItemPress}
                 />
@@ -973,6 +980,7 @@ function MobileLayoutComponent({
               content = (
                 <MobileMarketNativeStockList
                   selectedCategoryId={selectedStockCategoryId}
+                  isTabActive={isCurrentTabActive}
                   listContainerProps={listContainerProps}
                   shouldSuppressItemPress={shouldSuppressItemPress}
                 />
@@ -983,6 +991,8 @@ function MobileLayoutComponent({
                   networkId={selectedNetworkId}
                   selectedCategory={item.categoryId}
                   timeRange={filterBarProps.timeRange}
+                  isTabActive={isCurrentTabActive}
+                  isRouteFocused={isFocused}
                   listContainerProps={listContainerProps}
                   onStockDataChange={handleStockDataChange}
                   shouldSuppressItemPress={shouldSuppressItemPress}
@@ -1000,6 +1010,9 @@ function MobileLayoutComponent({
               <MobileMarketNativePerpsList
                 dataCacheRef={perpsDataCacheRef}
                 selectedCategoryId={selectedCategoryId}
+                isTabActive={
+                  (activeTabName || tabNames[0] || '') === perpsTabName
+                }
                 listContainerProps={getListContainerProps(perpsTabName)}
                 shouldSuppressItemPress={shouldSuppressItemPress}
               />

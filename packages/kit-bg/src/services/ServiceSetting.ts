@@ -9,12 +9,6 @@ import {
 // oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { IAccountSelectorAvailableNetworksMap } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import {
-  EAppUpdateStatus,
-  EUpdateFileType,
-  getUpdateFileType,
-  isAutoUpdateStrategy,
-} from '@onekeyhq/shared/src/appUpdate';
-import {
   backgroundClass,
   backgroundMethod,
   toastIfError,
@@ -439,9 +433,14 @@ class ServiceSetting extends ServiceBase {
     if (values.browserCache) {
       await this.backgroundApi.serviceDiscovery.clearCache();
     }
+    let appUpdateCacheSkipped = false;
     if (values.appUpdateCache) {
-      await this.backgroundApi.serviceAppUpdate.clearCache();
-      await this.backgroundApi.simpleDb.ipTable.clearRawData();
+      const updateResult =
+        await this.backgroundApi.serviceAppUpdate.clearCache();
+      appUpdateCacheSkipped = updateResult?.cleared === false;
+      if (!appUpdateCacheSkipped) {
+        await this.backgroundApi.simpleDb.ipTable.clearRawData();
+      }
     }
     if (values.browserHistory) {
       // clear Browser History, Bookmarks, Pins
@@ -487,6 +486,7 @@ class ServiceSetting extends ServiceBase {
       await this.backgroundApi.servicePrime.clearOneKeyIdLocalAuthCache();
     }
     defaultLogger.setting.page.clearData({ action: 'Cache' });
+    return { appUpdateCacheSkipped };
   }
 
   @backgroundMethod()
@@ -1171,6 +1171,23 @@ class ServiceSetting extends ServiceBase {
       ...prev,
       enableDesktopBluetooth: value,
     }));
+    if (platformEnv.isSupportDesktopBle)
+      await this.getDesktopBluetoothAvailability();
+  }
+
+  @backgroundMethod()
+  public async getDesktopBluetoothAvailability() {
+    const { getDesktopBluetoothAvailability } =
+      await import('./ServiceHardware/adapters/BaseAdapter');
+    const reason = await getDesktopBluetoothAvailability();
+    if (
+      platformEnv.isSupportDesktopBle &&
+      !reason &&
+      !(await desktopBluetoothAtom.get()).isRequestedPermission
+    ) {
+      await desktopBluetoothAtom.set({ isRequestedPermission: true });
+    }
+    return reason;
   }
 
   @backgroundMethod()
@@ -1224,19 +1241,62 @@ class ServiceSetting extends ServiceBase {
       ...prev,
       enableAutoDownloadAppUpdate: value,
     }));
-    if (!value || wasEnabled || !platformEnv.isDesktop) return;
-    const update = await appUpdatePersistAtom.get();
-    if (
-      update.status === EAppUpdateStatus.notify &&
-      isAutoUpdateStrategy(update.updateStrategy) &&
-      getUpdateFileType(update) === EUpdateFileType.appShell &&
-      !update.storeUrl &&
-      (await this.backgroundApi.serviceAppUpdate.canDownloadCurrentTarget())
-    ) {
-      appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
-        decision: 'autoDownloadEnabled',
-      });
-    }
+    if (platformEnv.isWeb) return;
+    const [
+      { reentryFacts, updateIntent },
+      { Machine, Event: PolicyEvent, State: PolicyState, runFromSnapshot },
+    ] = await Promise.all([
+      import('@onekeyhq/shared/src/appUpdate'),
+      import('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions'),
+    ]);
+    await Machine.flow(
+      'CheckSetting',
+      {
+        desktop: !!platformEnv.isDesktop,
+        enabled: value,
+        previous: wasEnabled,
+      },
+      {
+        false: () => undefined,
+        true: async () => {
+          const update = await appUpdatePersistAtom.get();
+          await Machine.flow('Reenter', reentryFacts(update, 'AutoEnabled'), {
+            Ineligible: () => undefined,
+            Eligible: async () => {
+              await Machine.flow(
+                'AutoConsent',
+                {
+                  enabled: value,
+                  allowed:
+                    await this.backgroundApi.serviceAppUpdate.canDownloadCurrentTarget(),
+                },
+                {
+                  Ignore: () => undefined,
+                  Start: async () => {
+                    await runFromSnapshot(
+                      PolicyState.OptIn,
+                      PolicyEvent.AutoEnabled,
+                      {
+                        onRequestTransfer: async () => {
+                          appEventBus.emit(
+                            EAppEventBusNames.StartAutoDownloadUpdate,
+                            {
+                              decision: 'autoDownloadEnabled',
+                              intent: updateIntent(update),
+                            },
+                          );
+                          return null;
+                        },
+                      },
+                    );
+                  },
+                },
+              );
+            },
+          });
+        },
+      },
+    );
   }
 
   @backgroundMethod()

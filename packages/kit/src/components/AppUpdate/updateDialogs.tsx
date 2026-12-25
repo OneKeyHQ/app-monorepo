@@ -9,20 +9,36 @@ import {
   LottieView,
   YStack,
 } from '@onekeyhq/components';
+import {
+  type EAppUpdateStatus,
+  isFirstLaunchAfterUpdated,
+  updateIntent,
+} from '@onekeyhq/shared/src/appUpdate';
+import {
+  type Actions,
+  Machine,
+  Event as PolicyEvent,
+  State as PolicyState,
+  runFromSnapshot as runLocal,
+} from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { getUpdateError } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { openStoreUrl } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 
+import { runFromSnapshot } from './commandClient';
+
 import type { IntlShape } from 'react-intl';
 
 export const DIALOG_THROTTLE_TIME = timerUtils.getTimeDurationMs({
-  seconds: 30,
+  seconds: Machine.rules.TaskTiming({ key: 'PromptSeconds' }),
 });
 export const UPDATE_DIALOG_INTERVAL = timerUtils.getTimeDurationMs({
-  day: 1,
+  day: Machine.rules.TaskTiming({ key: 'DialogDays' }),
 });
 
 function resolveLottieModule(module: unknown): ILottieViewProps['source'] {
@@ -133,7 +149,50 @@ export const showSilentUpdateDialogUI = throttle(
   DIALOG_THROTTLE_TIME,
 );
 
+export const openUpdateStore = async (url: string, forced = false) => {
+  const state = forced ? PolicyState.ForcedStore : PolicyState.Store;
+  let opened = false;
+  const actions: Pick<Actions, 'onOpenStore'> = {
+    onOpenStore: async () => {
+      try {
+        const started = await openStoreUrl(url);
+        opened = started === true;
+        if (started === undefined) return PolicyEvent.Unconfirmed;
+        return PolicyEvent[Machine.rules.RestartResult({ started })];
+      } catch {
+        return PolicyEvent.Rejected;
+      }
+    },
+  };
+  // Desktop and Web must invoke window.open during the original click.
+  if (!platformEnv.isNative && !platformEnv.isExtension)
+    return runLocal(state, PolicyEvent.Accept, actions);
+  const service = backgroundApiProxy.serviceAppUpdate;
+  const target = service.getUpdateInfo().catch(() => undefined);
+  return runFromSnapshot(state, PolicyEvent.Accept, actions, undefined, {
+    onInspectStore: async () => {
+      const before = await target;
+      const live = await service.getUpdateInfo().catch(() => undefined);
+      // An unconfirmed handoff is never a reason to reopen the store.
+      if (!before || !live) return PolicyEvent.NotStarted;
+      return PolicyEvent[
+        Machine.rules.StoreProbe({
+          same:
+            !!before.latestVersion &&
+            before.storeUrl === url &&
+            live.storeUrl === url &&
+            updateIntent(before) === updateIntent(live),
+          active: !!isFirstLaunchAfterUpdated(live),
+          started: opened,
+        })
+      ];
+    },
+  });
+};
+
 export const showUpdateDialogUI = ({
+  owner,
+  store = false,
   dialog,
   intl,
   themeVariant,
@@ -141,6 +200,8 @@ export const showUpdateDialogUI = ({
   lastUpdateDialogShownAt,
   onConfirm,
 }: {
+  owner: { intent: string; status: EAppUpdateStatus; storeUrl?: string };
+  store?: boolean;
   dialog: Pick<typeof Dialog, 'show'>;
   themeVariant: 'light' | 'dark';
   intl: IntlShape;
@@ -149,32 +210,52 @@ export const showUpdateDialogUI = ({
   onConfirm: () => void;
 }) => {
   const now = Date.now();
-  if (
-    lastUpdateDialogShownAt &&
-    now - lastUpdateDialogShownAt < UPDATE_DIALOG_INTERVAL
-  ) {
-    return;
-  }
-  void backgroundApiProxy.serviceAppUpdate.updateLastDialogShownAt();
-
-  dialog.show({
-    dismissOnOverlayPress: false,
-    renderIcon: <LottieViewIcon themeVariant={themeVariant} />,
-    title: intl.formatMessage({
-      id: ETranslations.update_notification_dialog_title,
-    }),
-    description:
-      summary ||
-      intl.formatMessage({
-        id: ETranslations.update_notification_dialog_desc,
-      }),
-    onConfirmText: intl.formatMessage({
-      id: ETranslations.update_update_now,
-    }),
-    showCancelButton: false,
-    onHeaderCloseButtonPress: () => {
-      defaultLogger.app.component.closedInUpdateDialog();
+  Machine.flow(
+    'ShowPrompt',
+    {
+      shown: !!lastUpdateDialogShownAt,
+      recent: now - (lastUpdateDialogShownAt ?? 0) < UPDATE_DIALOG_INTERVAL,
     },
-    onConfirm,
-  });
+    {
+      false: () => undefined,
+      true: () => {
+        dialog.show({
+          dismissOnOverlayPress: false,
+          renderIcon: <LottieViewIcon themeVariant={themeVariant} />,
+          title: intl.formatMessage({
+            id: ETranslations.update_notification_dialog_title,
+          }),
+          description:
+            summary ||
+            intl.formatMessage({
+              id: ETranslations.update_notification_dialog_desc,
+            }),
+          onConfirmText: intl.formatMessage({
+            id: ETranslations.update_update_now,
+          }),
+          showCancelButton: false,
+          onHeaderCloseButtonPress: () => {
+            void runFromSnapshot(
+              store ? PolicyState.Store : PolicyState.Offer,
+              PolicyEvent.Cancel,
+              {
+                onDismissOffer: async () => {
+                  defaultLogger.app.component.closedInUpdateDialog();
+                  return null;
+                },
+              },
+            );
+          },
+          onConfirm,
+        });
+        void backgroundApiProxy.serviceAppUpdate
+          .updateLastDialogShownAt(owner)
+          .catch((error: unknown) => {
+            defaultLogger.app.appUpdate.log(
+              getUpdateError(error, 'download').code,
+            );
+          });
+      },
+    },
+  );
 };

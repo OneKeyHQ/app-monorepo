@@ -11,6 +11,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 import {
   EAppUpdateStatus,
   EUpdateStrategy,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -18,10 +19,14 @@ import { EUpdateErrorCode } from '@onekeyhq/shared/src/modules3rdParty/auto-upda
 
 import { AppUpdateTestIDs } from '../testIDs';
 
+const mockHeartbeat = jest.fn();
+let mockPercent = 0;
 const mockDownloadPackage = jest.fn();
 const mockDownloadASC = jest.fn();
 const mockInstallPackage = jest.fn();
 const mockShowUpdateInCompleteDialog = jest.fn();
+const mockGetUpdateInfo = jest.fn<Promise<IAppUpdateInfo>, []>();
+const mockLocked = jest.fn(async () => false);
 const mockPushModal = jest.fn();
 const mockPopStack = jest.fn();
 const mockHandleContactSupport = jest.fn();
@@ -187,8 +192,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceDevSetting: {
       getSkipBundleGPGVerification: jest.fn(() => Promise.resolve(false)),
     },
+    serviceApp: { isAppLocked: () => mockLocked() },
     serviceAppUpdate: {
-      onDownloadProgressHeartbeat: jest.fn(() => Promise.resolve()),
+      getUpdateInfo: () => mockGetUpdateInfo(),
+      onDownloadProgressHeartbeat: (...args: unknown[]) =>
+        mockHeartbeat(...args),
     },
   },
 }));
@@ -202,7 +210,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 }));
 
 jest.mock('@onekeyhq/shared/src/modules3rdParty/auto-update', () => ({
-  useDownloadProgress: () => 0,
+  useDownloadProgress: () => mockPercent,
 }));
 
 jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
@@ -241,6 +249,7 @@ import DownloadVerify from './DownloadVerify';
 describe('DownloadVerify self-healing UI retry flows', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPercent = 0;
     mockState.isForceUpdate = false;
     mockState.data = {
       latestVersion: '2.0.0',
@@ -259,6 +268,38 @@ describe('DownloadVerify self-healing UI retry flows', () => {
       />,
     );
   }
+
+  test('a cached percentage cannot heal a failed attempt without new progress', () => {
+    mockPercent = 40;
+    mockState.data = {
+      ...mockState.data,
+      status: EAppUpdateStatus.downloadPackage,
+      currentUpdateAttemptId: 'A',
+    };
+    const view = renderPage();
+    const redraw = () =>
+      view.rerender(
+        <DownloadVerify
+          route={{ params: { isForceUpdate: false } } as any}
+          navigation={{} as any}
+        />,
+      );
+    mockState.data = {
+      ...mockState.data,
+      status: EAppUpdateStatus.downloadPackageFailed,
+    };
+    redraw();
+    expect(mockHeartbeat).not.toHaveBeenCalled();
+    mockPercent = 41;
+    redraw();
+    expect(mockHeartbeat).not.toHaveBeenCalled();
+    mockState.data = { ...mockState.data, currentUpdateAttemptId: 'B' };
+    mockPercent = 42;
+    redraw();
+    mockPercent = 55;
+    redraw();
+    expect(mockHeartbeat).not.toHaveBeenCalled();
+  });
 
   test.each([
     [EAppUpdateStatus.verifyASCFailed],
@@ -293,13 +334,19 @@ describe('DownloadVerify self-healing UI retry flows', () => {
       await act(async () => {
         fireEvent.click(inlineRetry);
       });
-      expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
+      expect(mockDownloadPackage).toHaveBeenCalledWith({
+        userInitiated: true,
+        intent: updateIntent(mockState.data),
+      });
 
       mockDownloadPackage.mockClear();
       await act(async () => {
         fireEvent.click(footerConfirm);
       });
-      expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
+      expect(mockDownloadPackage).toHaveBeenCalledWith({
+        userInitiated: true,
+        intent: updateIntent(mockState.data),
+      });
     },
   );
 
@@ -342,11 +389,14 @@ describe('DownloadVerify self-healing UI retry flows', () => {
       await act(async () => {
         fireEvent.click(view.getByTestId(AppUpdateTestIDs.retryBtn));
       });
-      expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
+      expect(mockDownloadPackage).toHaveBeenCalledWith({
+        userInitiated: true,
+        intent: updateIntent(mockState.data),
+      });
     },
   );
 
-  test('downloadASCFailed footer Retry resumes downloadASC without re-downloading full package', async () => {
+  test('downloadASCFailed footer retry sends one manual transfer intent', async () => {
     mockState.data = {
       latestVersion: '2.0.0',
       updateAt: 0,
@@ -363,8 +413,11 @@ describe('DownloadVerify self-healing UI retry flows', () => {
     await act(async () => {
       fireEvent.click(footerConfirm);
     });
-    expect(mockDownloadASC).toHaveBeenCalledTimes(1);
-    expect(mockDownloadPackage).not.toHaveBeenCalled();
+    expect(mockDownloadPackage).toHaveBeenCalledWith({
+      userInitiated: true,
+      intent: updateIntent(mockState.data),
+    });
+    expect(mockDownloadASC).not.toHaveBeenCalled();
   });
 
   test('manualInstall status enables footer Manual Update button instead of keeping it disabled', async () => {
@@ -389,6 +442,46 @@ describe('DownloadVerify self-healing UI retry flows', () => {
     expect(mockPushModal).toHaveBeenCalledTimes(1);
   });
 
+  test.each(['superseded', 'locked', 'finished'])(
+    'ignores a %s install failure',
+    async (reason) => {
+      mockInstallPackage.mockImplementationOnce(
+        async (_onSuccess: () => void, onFail: () => void) => {
+          onFail();
+        },
+      );
+      mockState.data = {
+        ...mockState.data,
+        currentUpdateAttemptId: 'started',
+        readyAt: 123,
+      };
+      mockGetUpdateInfo.mockResolvedValueOnce({
+        ...mockState.data,
+        readyAt: undefined,
+        status:
+          reason === 'finished'
+            ? EAppUpdateStatus.done
+            : EAppUpdateStatus.updateIncomplete,
+        currentUpdateAttemptId: reason === 'superseded' ? 'new' : 'started',
+      });
+      mockLocked.mockResolvedValueOnce(reason === 'locked');
+      const view = renderPage(false);
+      await act(async () => {
+        fireEvent.click(view.getByTestId('footer-confirm-btn'));
+      });
+      expect(mockInstallPackage).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.any(Function),
+        {
+          userInitiated: true,
+          installSource: 'legacy',
+          intent: updateIntent(mockState.data),
+        },
+      );
+      expect(mockShowUpdateInCompleteDialog).not.toHaveBeenCalled();
+    },
+  );
+
   test('install failure immediately resets installing loading state and invokes incomplete dialog on missing package', async () => {
     mockInstallPackage.mockImplementationOnce(
       async (_onSuccess: () => void, onFail: () => void) => {
@@ -400,7 +493,21 @@ describe('DownloadVerify self-healing UI retry flows', () => {
       updateAt: 0,
       updateStrategy: EUpdateStrategy.manual,
       status: EAppUpdateStatus.ready,
+      readyAt: 123,
+      currentUpdateAttemptId: 'installed',
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.zip',
+        sha256: 'a'.repeat(64),
+      },
     };
+    const incomplete = {
+      ...mockState.data,
+      status: EAppUpdateStatus.updateIncomplete,
+      downloadedEvent: undefined,
+      readyAt: undefined,
+    };
+    mockGetUpdateInfo.mockResolvedValueOnce(incomplete);
 
     const view = renderPage(false);
     const footerConfirm = view.getByTestId(
@@ -413,6 +520,10 @@ describe('DownloadVerify self-healing UI retry flows', () => {
     });
 
     expect(mockShowUpdateInCompleteDialog).toHaveBeenCalledTimes(1);
+    expect(mockShowUpdateInCompleteDialog).toHaveBeenCalledWith({
+      intent: updateIntent(incomplete),
+      onCancel: expect.any(Function),
+    });
     expect(footerConfirm.disabled).toBe(false);
   });
 });

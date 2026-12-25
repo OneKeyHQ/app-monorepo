@@ -108,6 +108,7 @@ const STOCK_SIMPLE_CHART_SESSION_POLLING_MS = 5 * 60 * 1000;
 type IStockSimpleChartProps = {
   active?: boolean;
   initialHeight?: number;
+  maxLineHeight?: number;
   coinGeckoId?: string;
   marketAssetId?: string;
   range: IStockSimpleChartRange;
@@ -158,6 +159,7 @@ export function StockSimpleChartContent({
   active = true,
   allowAutoFallback = true,
   initialHeight = STOCK_SIMPLE_CHART_INITIAL_HEIGHT,
+  maxLineHeight,
   coinGeckoId,
   marketAssetId,
   range,
@@ -187,7 +189,7 @@ export function StockSimpleChartContent({
   isNative: boolean;
   networkId: string;
   tokenAddress: string;
-  tokenDetail?: IMarketTokenDetail;
+  tokenDetail?: Pick<IMarketTokenDetail, 'price' | 'stock'>;
   stockDetail?: IMarketStockPublicDetail | null;
   stockId?: string;
 }) {
@@ -1081,6 +1083,7 @@ export function StockSimpleChartContent({
           testID="stock-simple-chart-content"
           data={chartPlaceholder ? EMPTY_CHART_POINTS : chartData}
           height={chartHeight}
+          maxLineHeight={maxLineHeight}
           pulseLastPoint={pulseLastPoint}
           previousClose={chartPlaceholder ? undefined : previousClose}
           timeSpanEnd={chartPlaceholder ? undefined : timeSpanEnd}
