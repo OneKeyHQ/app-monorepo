@@ -166,6 +166,9 @@ const useAndroidHardwareBack = platformEnv.isNativeAndroid
               } catch (error) {
                 console.error('Error while navigating back:', error);
               }
+            } else {
+              // A tab opened again after a restart has no web view at first.
+              void handleGoBackHome();
             }
           } else {
             void handleGoBackHome();

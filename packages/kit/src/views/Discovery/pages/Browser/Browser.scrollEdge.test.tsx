@@ -243,20 +243,29 @@ describe('Browser.native Explore tab migration', () => {
     mockSelectedBrowserTab = ETranslations.global_browser;
     mockTabs.push({ id: 'test-tab' });
 
-    const pressBack = (canGoBack: boolean) => {
-      mockActiveTab = { id: 'test-tab', canGoBack };
+    const pressBack = (id: string, canGoBack: boolean) => {
+      mockActiveTab = { id, canGoBack };
       const { unmount } = render(<AndroidBrowser />);
       expect(mockBackPress?.()).toBe(true);
       unmount();
     };
 
-    pressBack(true);
+    pressBack('test-tab', true);
     expect(mockGoBackInTab.mock.calls).toEqual([['test-tab']]);
-    pressBack(false);
+    pressBack('test-tab', false);
     await waitFor(() =>
       expect(mockActions.setDisplayHomePage.mock.calls).toEqual([[true]]),
     );
+    // Opened again after a restart, and the web view is not there yet.
+    pressBack('saved-tab', true);
+    await waitFor(() =>
+      expect(mockActions.setDisplayHomePage.mock.calls).toEqual([
+        [true],
+        [true],
+      ]),
+    );
     expect(mockGoBackInTab).toHaveBeenCalledTimes(1);
+    expect(mockActions.closeWebTab).not.toHaveBeenCalled();
   });
 
   it.each([
