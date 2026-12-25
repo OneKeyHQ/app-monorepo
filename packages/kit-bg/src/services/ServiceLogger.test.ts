@@ -37,17 +37,6 @@ jest.mock('@onekeyhq/shared/src/logger/utils', () => ({
   },
 }));
 
-// Loading the archive code on web looks for a request that still hangs.
-beforeAll(() => {
-  (globalThis as { document?: unknown }).document = {
-    querySelector: () => null,
-  };
-});
-
-afterAll(() => {
-  delete (globalThis as { document?: unknown }).document;
-});
-
 function createInMemoryLogDatabase(): IBrowserLogDatabase & {
   lines: string[];
   closedWithClear?: boolean;

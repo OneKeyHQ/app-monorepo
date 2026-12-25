@@ -67,8 +67,8 @@ without async chunks, so there the module is already in the background bundle.
 
 On web the load has 30 seconds, including the retries of the bundler; collecting
 and compressing the logs does not count. A failed load is not tried again on its
-own. When a request still hangs, a new export requests the code again from a new
-address, because the bundler would only hand out the hanging load. A load that
+own. While a request still hangs, a new export waits for that same request, until
+the bundler gives up on it after two minutes and sends a new one. A load that
 finishes late is not used by the export that gave up on it.
 
 After releasing the read queue, the background builds a standard ZIP containing
