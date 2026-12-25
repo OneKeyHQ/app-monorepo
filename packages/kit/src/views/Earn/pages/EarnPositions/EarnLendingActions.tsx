@@ -30,7 +30,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { getBorrowMarketLabel } from '@onekeyhq/kit/src/views/Borrow/borrowMarketDisplayName';
 import { BorrowNavigation } from '@onekeyhq/kit/src/views/Borrow/borrowUtils';
 import { BorrowBonusTooltip } from '@onekeyhq/kit/src/views/Borrow/components/BorrowBonusTooltip';
-import { withNetApyLossColor } from '@onekeyhq/kit/src/views/Borrow/components/borrowOverview.utils';
+import { withNetApyGainColor } from '@onekeyhq/kit/src/views/Borrow/components/borrowOverview.utils';
 import { CollateralBadge } from '@onekeyhq/kit/src/views/Borrow/components/BorrowTableList/CollateralBadge';
 import { CollateralSwitch } from '@onekeyhq/kit/src/views/Borrow/components/CollateralSwitchCell';
 import { useBorrowEModeStatus } from '@onekeyhq/kit/src/views/Borrow/hooks/useBorrowEModeStatus';
@@ -303,9 +303,10 @@ function LendingEModeTrigger() {
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 
 /**
- * The position's Net APY, the market page's figure: red where its loans
- * cost more than the position earns, the text's color otherwise, as the
- * Loans list and the Loans window write it (11-10)
+ * The position's Net APY, the market page's figure: green where the position
+ * earns more than its loans cost; a loss stays in the text's color, the
+ * normal cost of a loan, as the home's Loans list and Your loans write it:
+ * red is left for what is at risk (12-08)
  */
 function LendingNetApy() {
   const intl = useIntl();
@@ -324,7 +325,7 @@ function LendingNetApy() {
         color="$text"
         fontVariant={TABULAR_NUMS}
         numberOfLines={1}
-        text={withNetApyLossColor({ text: netApyText })}
+        text={withNetApyGainColor({ text: netApyText })}
       />
     </XStack>
   );

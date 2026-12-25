@@ -60,6 +60,7 @@ import { EarnDesktopSearchEmpty } from './EarnDesktopSearchEmpty';
 import { EarnDesktopSearchField } from './EarnDesktopSearchField';
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import { EarnDesktopYourLoans } from './EarnDesktopYourLoans';
+import { EarnRetryButton } from './EarnRetryButton';
 import { useStableItems } from './useContentStable';
 import { useEarnLoanDirectory } from './useEarnLoanDirectory';
 import { useEarnStableAssetList } from './useEarnPageAvailableAssets';
@@ -573,17 +574,7 @@ function FailedMarketRow({
   isWide: boolean;
   onRetry: () => Promise<void>;
 }) {
-  const intl = useIntl();
   const earnCopy = useEarnDesktopHomeCopy();
-  const [isRetrying, setIsRetrying] = useState(false);
-  const retry = async () => {
-    setIsRetrying(true);
-    try {
-      await onRetry();
-    } finally {
-      setIsRetrying(false);
-    }
-  };
   const name = (
     <XStack
       {...(isWide ? COLUMNS.market : { flex: 1, minWidth: 0 })}
@@ -605,15 +596,7 @@ function FailedMarketRow({
     </XStack>
   );
   const retryButton = (
-    <Button
-      testID="earn-loans-reserves-retry"
-      size="small"
-      variant="secondary"
-      loading={isRetrying}
-      onPress={retry}
-    >
-      {intl.formatMessage({ id: ETranslations.global_retry })}
-    </Button>
+    <EarnRetryButton testID="earn-loans-reserves-retry" onRetry={onRetry} />
   );
   return (
     <ListItem

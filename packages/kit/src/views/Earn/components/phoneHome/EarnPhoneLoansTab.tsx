@@ -12,25 +12,14 @@ import {
   Stack,
   XStack,
   YStack,
-  getFontSize,
 } from '@onekeyhq/components';
-import type { ColorTokens } from '@onekeyhq/components';
-import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
-import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
-import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
-import { resolveHealthFactorValueColor } from '../../../Borrow/components/healthFactorValueColor';
 import { DottedUnderlineText } from '../../../Staking/components/ProtocolDetails/DottedUnderline';
-import { ProtocolImage } from '../../../Staking/components/ProtocolDisplayShared';
-import {
-  LOAN_HEALTH_TEXT_COLOR,
-  getLoanHealthTone,
-} from '../../pages/EarnLoanRouter/loanRouter.utils';
 import { EarnAccountMarketsError } from '../desktopHome/EarnAccountMarketsError';
 import {
   EarnDesktopLoanAssetFilter,
@@ -42,11 +31,7 @@ import {
   useEarnDesktopOpenLoanPair,
   useEarnLoanPairList,
 } from '../desktopHome/EarnDesktopBorrowTab';
-import {
-  EARN_DESKTOP_LOAN_LTV,
-  readLoanHealth,
-  summarizeLoanPosition,
-} from '../desktopHome/earnDesktopHome.utils';
+import { EARN_DESKTOP_LOAN_LTV } from '../desktopHome/earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from '../desktopHome/earnDesktopHomeCopy';
 import { EarnDesktopPillScroller } from '../desktopHome/EarnDesktopPillScroller';
 import { EarnDesktopSearchField } from '../desktopHome/EarnDesktopSearchField';
@@ -55,7 +40,10 @@ import {
   useEarnYourLoansEntries,
 } from '../desktopHome/EarnDesktopYourLoans';
 import { EasedSection } from '../desktopHome/EarnEasedSection';
-import { ASTERISK_DROP } from '../desktopHome/EarnTickingTotal';
+import {
+  EarnYourLoanCompactCells,
+  EarnYourLoansFold,
+} from '../desktopHome/EarnYourLoansParts';
 import { EarnEmptyState } from '../EarnEmptyState';
 import { EARN_LIST_ROW_GAP, EARN_SECTION_GAP } from '../earnListRhythm';
 import { EarnPhoneSectionTitle } from '../EarnPhoneSectionTitle';
@@ -81,34 +69,11 @@ const NETWORK_TRIGGER_PROPS = {
   pressStyle: { bg: '$bgActive' },
 } as const;
 
-// A loan's size the eye hides, its asterisks dropped onto the line the
-// figures fill, as the home's other amounts
-function LoanRowAmount({ value }: { value: number }) {
-  const { symbol: currency } = useCurrency();
-  const [{ hideValue: isHidden }] = useSettingsValuePersistAtom();
-  return (
-    <NumberSizeableTextWrapper
-      hideValue
-      size="$bodyMd"
-      color="$textSubdued"
-      formatter="value"
-      formatterOptions={{ currency }}
-      numberOfLines={1}
-      y={
-        isHidden
-          ? Math.round(getFontSize('$bodyMd') * ASTERISK_DROP)
-          : undefined
-      }
-    >
-      {String(value)}
-    </NumberSizeableTextWrapper>
-  );
-}
-
 /**
- * One row per loan (P401): the market, what is borrowed in it, and its
- * Health Factor in the Borrow page's color, both in view. The row opens the
- * market's card in My portfolio, which holds the collateral (P152, P160)
+ * One row per loan (P401): the market, what is borrowed in it and its Net
+ * APY, and its Health Factor in the Borrow page's color, the server's tag
+ * under it once the loan is at risk (P507). The row opens the market's card
+ * in My portfolio, which holds the collateral (P152, P160)
  */
 function BasicLoanRow({
   entry,
@@ -117,62 +82,18 @@ function BasicLoanRow({
   entry: IEarnDesktopAccountMarket;
   onOpenMarket: (market: IBorrowMarketItem) => void;
 }) {
-  const intl = useIntl();
   const { market } = entry;
-  const marketLabel = getBorrowMarketLabel(market);
-  const position = summarizeLoanPosition(entry.reserves);
-  const health = readLoanHealth(entry.healthFactor);
-  let healthColor: ColorTokens | undefined;
-  if (health.detail) {
-    healthColor = resolveHealthFactorValueColor(health.detail);
-  } else if (health.value !== undefined) {
-    healthColor = LOAN_HEALTH_TEXT_COLOR[getLoanHealthTone(health.value)];
-  }
   return (
     <ListItem
       testID={`earn-phone-your-loan-${buildBorrowMarketKey(market)}`}
       role="button"
-      aria-label={`${marketLabel}, ${market.network.name}`}
+      aria-label={`${getBorrowMarketLabel(market)}, ${market.network.name}`}
       minHeight={ROW_HEIGHT}
       gap="$3"
       userSelect="none"
       onPress={() => onOpenMarket(market)}
     >
-      <ProtocolImage
-        logoURI={market.logoURI}
-        networkLogoURI={market.network.logoURI}
-      />
-      <YStack flex={1} minWidth={0}>
-        <SizableText size="$bodyLgMedium" numberOfLines={1}>
-          {marketLabel}
-        </SizableText>
-        <XStack ai="center" gap="$1" minWidth={0}>
-          <SizableText
-            size="$bodyMd"
-            color="$textSubdued"
-            numberOfLines={1}
-            flexShrink={0}
-          >
-            {intl.formatMessage({
-              id: ETranslations.wallet_defi_asset_type_borrowed,
-            })}
-          </SizableText>
-          <LoanRowAmount value={position.debtValue} />
-        </XStack>
-      </YStack>
-      <YStack ai="flex-end" flexShrink={0}>
-        <SizableText
-          size="$bodyLgMedium"
-          color={healthColor}
-          numberOfLines={1}
-          fontVariant={['tabular-nums']}
-        >
-          {health.text || '–'}
-        </SizableText>
-        <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
-          {intl.formatMessage({ id: ETranslations.defi_health_factor })}
-        </SizableText>
-      </YStack>
+      <EarnYourLoanCompactCells entry={entry} />
     </ListItem>
   );
 }
@@ -186,6 +107,7 @@ function LoanRowSkeleton() {
       <YStack flex={1} gap="$2">
         <Skeleton w={96} h={14} borderRadius="$2" />
         <Skeleton w={72} h={12} borderRadius="$2" />
+        <Skeleton w={88} h={12} borderRadius="$2" />
       </YStack>
       <YStack ai="flex-end" gap="$2">
         <Skeleton w={40} h={14} borderRadius="$2" />
@@ -196,9 +118,10 @@ function LoanRowSkeleton() {
 }
 
 /**
- * Your loans over the pairs: every loan, never folded (HOME-23), the
- * riskiest first; a market whose read failed keeps a row with Retry. With no
- * loan the section isn't there (P464)
+ * Your loans over the pairs, the riskiest first: up to six loans each keep a
+ * row; from seven, the first five show and the healthy rest fold under one
+ * line (HOME-23, P506, P507). A market whose read failed keeps a row with
+ * Retry. With no loan the section isn't there (P464)
  */
 function EarnPhoneYourLoans({
   loans,
@@ -210,21 +133,23 @@ function EarnPhoneYourLoans({
   onOpenMarket,
 }: IEarnDesktopYourLoansProps) {
   const earnCopy = useEarnDesktopHomeCopy();
-  const { sortedLoans, failed, pendingCount } = useEarnYourLoansEntries({
-    loans,
-    isLoaded,
-    hasError,
-    onRetry,
-    failedMarkets,
-    accountScope,
-  });
-  const rows: ReactNode[] = sortedLoans.map((entry) => (
+  const { leading, failed, healthy, pendingCount, folded, easeKey } =
+    useEarnYourLoansEntries({
+      loans,
+      isLoaded,
+      hasError,
+      onRetry,
+      failedMarkets,
+      accountScope,
+    });
+  const renderLoan = (entry: IEarnDesktopAccountMarket) => (
     <LoanRow
       key={buildBorrowMarketKey(entry.market)}
       entry={entry}
       onOpenMarket={onOpenMarket}
     />
-  ));
+  );
+  const rows: ReactNode[] = leading.map(renderLoan);
   if (onRetry) {
     failed.forEach((market) => {
       rows.push(
@@ -247,19 +172,32 @@ function EarnPhoneYourLoans({
       );
     });
   }
+  healthy.forEach((entry) => rows.push(renderLoan(entry)));
   Array.from({ length: pendingCount }).forEach((_, index) => {
     rows.push(<LoanRowSkeleton key={`skeleton-${index}`} />);
   });
   return (
     // The rows come and go with the room under them, easing the list below
-    <EasedSection>
+    <EasedSection easeKey={easeKey}>
       {rows.length ? (
         <YStack testID="earn-phone-your-loans" pb="$5">
           <EarnPhoneSectionTitle
             title={earnCopy.yourLoans}
             testID="earn-phone-your-loans-title"
           />
-          <YStack gap={EARN_LIST_ROW_GAP}>{rows}</YStack>
+          <YStack gap={EARN_LIST_ROW_GAP}>
+            {rows}
+            {folded.length ? (
+              <EarnYourLoansFold
+                testID="earn-phone-your-loans-more"
+                loans={folded}
+                isWide={false}
+                px="$pagePadding"
+                gap={EARN_LIST_ROW_GAP}
+                renderLoan={renderLoan}
+              />
+            ) : null}
+          </YStack>
         </YStack>
       ) : null}
     </EasedSection>

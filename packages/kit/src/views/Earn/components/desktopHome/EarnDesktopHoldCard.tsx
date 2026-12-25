@@ -37,6 +37,7 @@ import { EarnAprSuffixText } from '../EarnAprSuffixText';
 import { EarnPhoneSectionTitle } from '../EarnPhoneSectionTitle';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
+import { EarnDesktopColumnLabel } from './EarnDesktopColumnLabel';
 import { getHoldRowImageUri, getHoldRowTarget } from './earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import {
@@ -465,25 +466,6 @@ function BasicHoldRow({
 // modal opening or closing); the rows keep their render
 const HoldRow = memo(BasicHoldRow);
 
-function HeaderLabel({
-  children,
-  align = 'left',
-}: {
-  children: string;
-  align?: 'left' | 'right';
-}) {
-  return (
-    <SizableText
-      size="$bodySmMedium"
-      color="$textSubdued"
-      textAlign={align}
-      numberOfLines={1}
-    >
-      {children}
-    </SizableText>
-  );
-}
-
 // The column labels, on the page over the tiles' content. The token's
 // column has none: the symbols name themselves (D100)
 function HoldLabels() {
@@ -492,19 +474,19 @@ function HoldLabels() {
     <XStack h="$8" ai="center" gap={ROW_GAP} px={TILE_PX} mt="$3">
       <Stack {...COLUMNS.asset} />
       <Stack {...COLUMNS.network}>
-        <HeaderLabel>
+        <EarnDesktopColumnLabel>
           {intl.formatMessage({ id: ETranslations.global_network })}
-        </HeaderLabel>
+        </EarnDesktopColumnLabel>
       </Stack>
       <Stack {...COLUMNS.balance}>
-        <HeaderLabel align="right">
+        <EarnDesktopColumnLabel align="right">
           {intl.formatMessage({ id: ETranslations.global_wallet_balance })}
-        </HeaderLabel>
+        </EarnDesktopColumnLabel>
       </Stack>
       <Stack {...COLUMNS.apr}>
-        <HeaderLabel align="right">
+        <EarnDesktopColumnLabel align="right">
           {intl.formatMessage({ id: ETranslations.defi_apr_apy })}
-        </HeaderLabel>
+        </EarnDesktopColumnLabel>
       </Stack>
       <Stack w={ACTION_WIDTH} flexShrink={0} />
     </XStack>

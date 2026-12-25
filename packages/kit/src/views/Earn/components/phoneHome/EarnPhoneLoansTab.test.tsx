@@ -14,16 +14,25 @@ import type {
 } from '../desktopHome/earnDesktopHome.utils';
 import type { IEarnDesktopAccountMarket } from '../desktopHome/useEarnDesktopHomeData';
 
-type IBoxProps = { children?: ReactNode; testID?: string };
+type IBoxProps = {
+  children?: ReactNode;
+  testID?: string;
+  color?: string;
+  onPress?: () => void;
+};
 
 let mockHideValue = false;
 let mockList: Record<string, unknown> = {};
 
 jest.mock('@onekeyhq/components', () => {
-  const Box = ({ children, testID }: IBoxProps) => (
-    <div data-testid={testID}>{children}</div>
+  const Box = ({ children, testID, color, onPress }: IBoxProps) => (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+    <div data-testid={testID} data-color={color} onClick={onPress}>
+      {children}
+    </div>
   );
   return {
+    Badge: Box,
     Icon: () => null,
     IconButton: ({
       testID,
@@ -61,6 +70,7 @@ jest.mock('@onekeyhq/components', () => {
     getFontSize: () => 14,
   };
 });
+jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }, values?: Record<string, string>) =>
@@ -150,16 +160,24 @@ jest.mock('../desktopHome/earnDesktopHome.utils', () => ({
   readLoanHealth: (healthFactor?: string) => ({
     text: healthFactor,
     value: healthFactor ? Number(healthFactor) : undefined,
-    detail: undefined,
+    // The server tags a loan at risk, in the Borrow page's words
+    detail:
+      healthFactor && Number(healthFactor) < 1.5
+        ? { status: { tag: 'High Risk', badge: 'critical' } }
+        : undefined,
   }),
   summarizeLoanPosition: (reserves: { debtValue: number }) => ({
+    collateralValue: 0,
     debtValue: reserves.debtValue,
   }),
+  formatLoanPositionNetApy: (reserves?: { netApy?: string }) =>
+    reserves?.netApy,
 }));
 jest.mock('../desktopHome/earnDesktopHomeCopy', () => ({
   useEarnDesktopHomeCopy: () => ({
     loadFailed: 'Unable to load',
     yourLoans: 'Your loans',
+    more: (count: number) => `${count} more`,
     networkPairs: 'pairs',
     loanNetApyHeader: (ltv: string) => `Net APY (${ltv} LTV)`,
     loanNetApyInfo: () => 'What the collateral earns less what the loan costs',
@@ -185,6 +203,10 @@ jest.mock('../desktopHome/EarnDesktopSearchField', () => ({
     />
   ),
 }));
+jest.mock('../desktopHome/earnDesktopPressable', () => ({
+  buildKeyboardPressProps: () => ({}),
+}));
+// The home's split over the loans as given, riskiest first
 jest.mock('../desktopHome/EarnDesktopYourLoans', () => ({
   useEarnYourLoansEntries: ({
     loans,
@@ -192,7 +214,36 @@ jest.mock('../desktopHome/EarnDesktopYourLoans', () => ({
   }: {
     loans: IEarnDesktopAccountMarket[];
     isLoaded: boolean;
-  }) => ({ sortedLoans: loans, failed: [], pendingCount: isLoaded ? 0 : 1 }),
+  }) => {
+    const { splitYourLoans } = jest.requireActual<
+      typeof import('../desktopHome/yourLoansFold')
+    >('../desktopHome/yourLoansFold');
+    const { isYourLoanHealthy } = jest.requireActual<
+      typeof import('../desktopHome/EarnYourLoansParts')
+    >('../desktopHome/EarnYourLoansParts');
+    return {
+      ...splitYourLoans({
+        loans,
+        failedCount: 0,
+        isHealthy: isYourLoanHealthy,
+      }),
+      failed: [],
+      pendingCount: isLoaded ? 0 : 1,
+    };
+  },
+}));
+// The shared fold opens and shuts at once here; its motion is its own
+jest.mock('@onekeyhq/kit/src/components/EarnFormFold', () => ({
+  EarnFormFold: ({
+    shows,
+    children,
+  }: {
+    shows: boolean;
+    children?: ReactNode;
+  }) => (shows ? <div>{children}</div> : null),
+}));
+jest.mock('../../utils/earnListFoldTiming', () => ({
+  getListFoldTiming: () => ({}),
 }));
 jest.mock('../desktopHome/EarnEasedSection', () => ({
   EasedSection: ({ children }: IBoxProps) => <div>{children}</div>,
@@ -255,11 +306,12 @@ const loan = (
   market: typeof aaveCore,
   healthFactor: string,
   debtValue: number,
+  netApy?: string,
 ) =>
   ({
     market,
     healthFactor,
-    reserves: { debtValue },
+    reserves: { debtValue, netApy },
   }) as unknown as IEarnDesktopAccountMarket;
 const pair = {
   key: 'aave:evm--1|weth|usdc',
@@ -337,11 +389,14 @@ beforeEach(() => {
 });
 
 describe('EarnPhoneLoansTab', () => {
-  it('lists every loan with its Health Factor, the amount hidden with the eye, each opening its card in My portfolio (P401, HOME-23)', () => {
+  it('lists the loans with their Net APY and Health Factor, the amount hidden with the eye, each opening its card in My portfolio (P401, HOME-23)', () => {
     mockHideValue = true;
     const onOpenMarket = jest.fn();
     renderTab({
-      loans: [loan(aaveArbitrum, '1.65', 4.75), loan(aaveCore, '1.78', 1.5)],
+      loans: [
+        loan(aaveArbitrum, '1.65', 4.75, '-3.12%'),
+        loan(aaveCore, '1.78', 1.5, '0.85%'),
+      ],
       onOpenMarket,
     });
 
@@ -356,9 +411,76 @@ describe('EarnPhoneLoansTab', () => {
     // Hidden amounts hold for the loans too
     expect(arbitrum.textContent).toContain('****');
     expect(arbitrum.textContent).not.toContain('4.75');
+    // The rate stays in view under what is borrowed: green for a gain, a
+    // loss in the line's color (12-08)
+    expect(arbitrum.textContent).toContain(ETranslations.defi_net_apy);
+    expect(screen.getByText('-3.12%').getAttribute('data-color')).toBe(
+      '$textSubdued',
+    );
+    expect(screen.getByText('0.85%').getAttribute('data-color')).toBe(
+      '$textSuccess',
+    );
 
     fireEvent.click(core);
     expect(onOpenMarket).toHaveBeenCalledWith(aaveCore);
+  });
+
+  it('keeps a row for every loan up to six; from seven, five show and the healthy rest fold under one line that opens in place (HOME-23, P506, P508)', () => {
+    const markets = Array.from({ length: 8 }, (_, index) => ({
+      ...aaveCore,
+      name: `Loan ${index + 1}`,
+      networkId: `evm--${index + 1}`,
+    }));
+    const loans = markets.map((market, index) =>
+      loan(market, (1.6 + index / 10).toFixed(2), 1),
+    );
+    const view = renderTab({ loans: loans.slice(0, 6) });
+    markets
+      .slice(0, 6)
+      .forEach(({ name }) => expect(screen.getByText(name)).toBeTruthy());
+    expect(screen.queryByTestId('earn-phone-your-loans-more')).toBeNull();
+
+    view.unmount();
+    renderTab({ loans });
+    markets
+      .slice(0, 5)
+      .forEach(({ name }) => expect(screen.getByText(name)).toBeTruthy());
+    markets
+      .slice(5)
+      .forEach(({ name }) => expect(screen.queryByText(name)).toBeNull());
+    const line = screen.getByTestId('earn-phone-your-loans-more');
+    expect(line.textContent).toContain('3 more');
+    expect(line.textContent).toContain(
+      ETranslations.perp_portfolio_health_status_healthy,
+    );
+    fireEvent.click(line);
+    markets.forEach(({ name }) => expect(screen.getByText(name)).toBeTruthy());
+  });
+
+  it('puts a loan at risk first with its tag where the label was, and never folds it (P507)', () => {
+    const markets = Array.from({ length: 7 }, (_, index) => ({
+      ...aaveCore,
+      name: `Loan ${index + 1}`,
+      networkId: `evm--${index + 1}`,
+    }));
+    const risky = { ...aaveCore, name: 'USDC | cbBTC', networkId: 'evm--8453' };
+    renderTab({
+      loans: [
+        loan(risky, '1.08', 1),
+        ...markets.map((market, index) =>
+          loan(market, (1.6 + index / 10).toFixed(2), 1),
+        ),
+      ],
+    });
+    const row = screen.getByTestId('earn-phone-your-loan-aave:evm--8453');
+    expect(row.textContent).toContain('1.08');
+    expect(row.textContent).toContain('High Risk');
+    expect(row.textContent).not.toContain(ETranslations.defi_health_factor);
+    // The one at risk and the four lowest healthy show; three fold
+    expect(
+      screen.getByTestId('earn-phone-your-loans-more').textContent,
+    ).toContain('3 more');
+    expect(screen.queryByText('Loan 5')).toBeNull();
   });
 
   it('has no Your loans without a loan, the picks leading (P464)', () => {
