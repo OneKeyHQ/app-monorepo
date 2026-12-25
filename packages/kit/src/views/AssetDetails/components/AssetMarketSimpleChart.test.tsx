@@ -23,7 +23,12 @@ type IChartProps = {
   onRangeFallback?: (range: string) => void;
   priceMode: 'share' | 'token';
   tokenDetail?: { price?: string };
+  maxLineHeight?: number;
 };
+type ILayoutHandler = (event: {
+  nativeEvent: { layout: { width: number } };
+}) => void;
+let mockChartAreaLayout: ILayoutHandler | undefined;
 const mockChart = jest.fn<void, [IChartProps]>();
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -47,7 +52,13 @@ jest.mock('@onekeyhq/components', () => {
     ),
     ScrollView: Box,
     SizableText: Box,
-    Stack: Box,
+    Stack: ({
+      children,
+      onLayout,
+    }: PropsWithChildren<{ onLayout?: ILayoutHandler }>) => {
+      if (onLayout) mockChartAreaLayout = onLayout;
+      return <div>{children}</div>;
+    },
     XStack: Box,
     YStack: Box,
   };
@@ -118,4 +129,16 @@ it('follows the chart to a range with trades until the user picks one', () => {
   expect(last()).toMatchObject({ range: '1W', allowAutoFallback: true });
   fireEvent.click(screen.getByTestId('asset-market-chart-range-1D'));
   expect(last()).toMatchObject({ range: '1D', allowAutoFallback: false });
+});
+
+it('scales the height of the line with the chart only above phone widths', () => {
+  render(<AssetMarketSimpleChart onRangeChange={jest.fn()} />);
+  const lineHeightAt = (width: number) => {
+    act(() => mockChartAreaLayout?.({ nativeEvent: { layout: { width } } }));
+    return mockChart.mock.calls.at(-1)?.[0].maxLineHeight;
+  };
+  expect(mockChart.mock.calls[0][0].maxLineHeight).toBe(250);
+  expect(lineHeightAt(360)).toBe(250);
+  expect(lineHeightAt(440)).toBe(250);
+  expect(lineHeightAt(880)).toBe(500);
 });

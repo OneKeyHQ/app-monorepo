@@ -45,13 +45,18 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   return {
     usePromiseResult: (method: () => Promise<unknown>, deps: unknown[]) => {
       const [result, setResult] = useState<unknown>();
+      const [isLoading, setIsLoading] = useState<boolean>();
       const methodRef = useRef(method);
       methodRef.current = method;
       const key = JSON.stringify(deps);
       useEffect(() => {
-        void methodRef.current().then(setResult, () => setResult(undefined));
+        setIsLoading(true);
+        void methodRef
+          .current()
+          .then(setResult, () => setResult(undefined))
+          .finally(() => setIsLoading(false));
       }, [key]);
-      return { result };
+      return { result, isLoading };
     },
   };
 });
@@ -61,11 +66,37 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNativeIOS: false },
+  default: { isNative: false, isNativeIOS: false },
 }));
 jest.mock('@onekeyhq/components', () => ({
   resetAboveMainRoute: () => mockCalls.push('reset'),
   XStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
+  Page: {
+    Footer: ({
+      onConfirm,
+      onConfirmText,
+      confirmButtonProps,
+    }: {
+      onConfirm: () => void;
+      onConfirmText: string;
+      confirmButtonProps: {
+        testID: string;
+        disabled: boolean;
+        opacity: number;
+      };
+    }) => (
+      <footer>
+        <button
+          data-testid={confirmButtonProps.testID}
+          disabled={confirmButtonProps.disabled}
+          style={{ opacity: confirmButtonProps.opacity }}
+          onClick={onConfirm}
+        >
+          {onConfirmText}
+        </button>
+      </footer>
+    ),
+  },
   Button: ({
     children,
     testID,
@@ -113,6 +144,7 @@ afterEach(() => {
   jest.clearAllMocks();
   mockCalls.length = 0;
   mockXmrUnavailable = false;
+  platformEnv.isNative = false;
   platformEnv.isNativeIOS = false;
 });
 
@@ -262,6 +294,42 @@ it('is hidden for an asset Market cannot show on this platform', async () => {
   );
   await act(async () => {});
   expect(container.innerHTML).toBe('');
+});
+
+describe('on native', () => {
+  const target = { networkId: 'evm--1', tokenAddress: '0x1', symbol: 'ABC' };
+  const getButton = () =>
+    screen.getByTestId<HTMLButtonElement>('asset-details-view-in-market-btn');
+  beforeEach(() => {
+    platformEnv.isNative = true;
+  });
+
+  it('keeps the footer place until the quote arrives', async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockFetchDetail.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    render(<ViewInMarketButton target={target} />);
+    expect(getButton().disabled).toBe(true);
+    expect(getButton().style.opacity).toBe('0');
+    await act(async () => answer(quote));
+    expect(getButton().disabled).toBe(false);
+    expect(getButton().style.opacity).toBe('1');
+    fireEvent.click(getButton());
+    expect(mockCalls).toEqual(['close', 'open']);
+  });
+
+  it.each([
+    ['has no quote', () => Promise.resolve({ data: {} })],
+    ['cannot be reached', () => Promise.reject(new Error('offline'))],
+  ])('drops the footer when Market %s', async (_, answer) => {
+    mockFetchDetail.mockImplementation(answer);
+    const { container } = render(<ViewInMarketButton target={target} />);
+    await act(async () => {});
+    expect(container.innerHTML).toBe('');
+  });
 });
 
 it('has no target for a coin that maps to no chain', () => {
