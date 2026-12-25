@@ -2,13 +2,14 @@
  * @jest-environment jsdom
  */
 
+import { createRef } from 'react';
 import type { ReactNode } from 'react';
 
 import assert from 'node:assert/strict';
 
 import { act, render } from '@testing-library/react';
 
-import PassCodeInput from './PassCodeInput';
+import PassCodeInput, { AUTO_FOCUS_DELAY_MS } from './PassCodeInput';
 
 interface ICaptured {
   field: {
@@ -20,6 +21,7 @@ interface ICaptured {
 }
 interface ICodeFieldMock {
   __captured: ICaptured;
+  __focus: jest.Mock;
 }
 
 jest.mock('react-native', () => ({
@@ -31,13 +33,20 @@ jest.mock('react-native', () => ({
 // needs the props PassCodeInput hands it: the value it displays, the text
 // handler, and the cell-tap setter from useClearByFocusCell.
 jest.mock('react-native-confirmation-code-field', () => {
+  const { forwardRef, useImperativeHandle } =
+    jest.requireActual<typeof import('react')>('react');
   const capture = {} as ICaptured;
+  const focus = jest.fn();
   return {
     __captured: capture,
-    CodeField: (props: ICaptured['field']) => {
-      capture.field = props;
-      return null;
-    },
+    __focus: focus,
+    CodeField: forwardRef<{ focus: () => void }, ICaptured['field']>(
+      (props, ref) => {
+        capture.field = props;
+        useImperativeHandle(ref, () => ({ focus }));
+        return null;
+      },
+    ),
     useClearByFocusCell: ({
       setValue,
     }: {
@@ -59,9 +68,8 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: { isNativeAndroid: false, isNativeIOS: false },
 }));
 
-const { __captured: captured } = jest.requireMock<ICodeFieldMock>(
-  'react-native-confirmation-code-field',
-);
+const { __captured: captured, __focus: focus } =
+  jest.requireMock<ICodeFieldMock>('react-native-confirmation-code-field');
 
 describe('PassCodeInput', () => {
   it('keeps showing the caller value when the caller rejects an edit', () => {
@@ -158,5 +166,108 @@ describe('PassCodeInput', () => {
 
     expect(onPinCodeChange).not.toHaveBeenCalled();
     assert.equal(captured.field.value, '1234');
+  });
+
+  it('locks queued text, cell taps and imperative focus during opt-in loading', () => {
+    const onPinCodeChange = jest.fn();
+    const onComplete = jest.fn();
+    const ref = createRef<{ focus: () => void }>();
+    focus.mockClear();
+    const { rerender } = render(
+      <PassCodeInput
+        ref={ref}
+        value="123"
+        cellCount={4}
+        editable
+        lockWhileDisabled
+        onPinCodeChange={onPinCodeChange}
+        onComplete={onComplete}
+      />,
+    );
+    rerender(
+      <PassCodeInput
+        ref={ref}
+        value="123"
+        cellCount={4}
+        editable={false}
+        lockWhileDisabled
+        onPinCodeChange={onPinCodeChange}
+        onComplete={onComplete}
+      />,
+    );
+    act(() => {
+      captured.field.onChangeText('1234');
+      captured.cellSetValue('1');
+      ref.current?.focus();
+    });
+    expect(onPinCodeChange).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+    assert.equal(captured.field.value, '123');
+
+    rerender(
+      <PassCodeInput
+        ref={ref}
+        value="123"
+        cellCount={4}
+        editable
+        lockWhileDisabled
+        onPinCodeChange={onPinCodeChange}
+        onComplete={onComplete}
+      />,
+    );
+    act(() => {
+      captured.field.onChangeText('1234');
+      ref.current?.focus();
+    });
+    expect(onPinCodeChange).toHaveBeenCalledWith('1234');
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels pending autofocus and validation focus even after fast retry unlock', () => {
+    jest.useFakeTimers();
+    focus.mockClear();
+    try {
+      const { rerender } = render(
+        <PassCodeInput
+          editable
+          autoFocus
+          clearCodeAndFocus
+          lockWhileDisabled
+        />,
+      );
+      rerender(
+        <PassCodeInput
+          editable={false}
+          autoFocus
+          clearCodeAndFocus
+          lockWhileDisabled
+        />,
+      );
+      // The operation fails before either scheduled focus fires.
+      rerender(
+        <PassCodeInput
+          editable
+          autoFocus
+          clearCodeAndFocus
+          lockWhileDisabled
+        />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(AUTO_FOCUS_DELAY_MS);
+      });
+      expect(focus).not.toHaveBeenCalled();
+
+      // A fresh focus request after the failure still works.
+      rerender(<PassCodeInput editable lockWhileDisabled />);
+      rerender(<PassCodeInput editable autoFocus lockWhileDisabled />);
+      act(() => {
+        jest.advanceTimersByTime(AUTO_FOCUS_DELAY_MS);
+      });
+      expect(focus).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

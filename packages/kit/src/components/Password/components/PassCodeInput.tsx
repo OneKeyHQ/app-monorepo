@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -33,6 +34,7 @@ function BasicPassCodeInput(
     disabledComplete,
     autoFocus,
     editable,
+    lockWhileDisabled,
     // showMask,
     testId,
     clearCode,
@@ -48,6 +50,9 @@ function BasicPassCodeInput(
     disabledComplete?: boolean;
     autoFocus?: boolean;
     editable?: boolean;
+    // An opt-in for modal loading: also block queued native events and
+    // programmed focus while this field is disabled.
+    lockWhileDisabled?: boolean;
     testId?: string;
     clearCode?: boolean;
     clearCodeAndFocus?: boolean;
@@ -77,6 +82,36 @@ function BasicPassCodeInput(
   };
 
   const pinInputRef = useRef<TextInputInstance>(null);
+  const inputLocked = lockWhileDisabled && editable === false;
+  const inputLockedRef = useRef(inputLocked);
+  inputLockedRef.current = inputLocked;
+  const focusTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const scheduleFocus = useCallback((delayMs: number) => {
+    if (inputLockedRef.current) {
+      return () => {};
+    }
+    const timers = focusTimers.current;
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      if (!inputLockedRef.current) {
+        pinInputRef.current?.focus();
+      }
+    }, delayMs);
+    timers.add(timer);
+    return () => {
+      clearTimeout(timer);
+      timers.delete(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (inputLocked) {
+      // A pending first-step or validation-error focus must not reopen the
+      // keyboard over a loading dialog. Do not reschedule it on re-enable.
+      focusTimers.current.forEach((timer) => clearTimeout(timer));
+      focusTimers.current.clear();
+    }
+  }, [inputLocked]);
   const [props, getCellOnLayoutHandler] = useClearByFocusCell({
     value: displayValue,
     // Tapping a cell truncates the code without going through onChangeText, so
@@ -110,17 +145,17 @@ function BasicPassCodeInput(
 
   useImperativeHandle(forwardedRef, () => ({
     focus: () => {
-      pinInputRef.current?.focus();
+      if (!inputLockedRef.current) {
+        pinInputRef.current?.focus();
+      }
     },
   }));
 
   useEffect(() => {
     if (autoFocus && pinInputRef.current) {
-      setTimeout(() => {
-        pinInputRef.current?.focus();
-      }, autoFocusDelayMs);
+      return scheduleFocus(autoFocusDelayMs);
     }
-  }, [autoFocusDelayMs, autoFocus]);
+  }, [autoFocusDelayMs, autoFocus, scheduleFocus]);
 
   const renderCell = ({
     index,
@@ -166,11 +201,9 @@ function BasicPassCodeInput(
   useEffect(() => {
     if (clearCodeAndFocus) {
       setPinValue('');
-      setTimeout(() => {
-        pinInputRef.current?.focus();
-      }, AUTO_FOCUS_DELAY_MS);
+      return scheduleFocus(AUTO_FOCUS_DELAY_MS);
     }
-  }, [clearCodeAndFocus]);
+  }, [clearCodeAndFocus, scheduleFocus]);
   return (
     <CodeField
       autoFocus={false}
@@ -185,6 +218,9 @@ function BasicPassCodeInput(
       }}
       value={displayValue}
       onChangeText={(text) => {
+        if (inputLockedRef.current) {
+          return;
+        }
         const newText = text.replace(PassCodeRegex, '');
         updateValue(newText);
         onPinCodeChange?.(newText);

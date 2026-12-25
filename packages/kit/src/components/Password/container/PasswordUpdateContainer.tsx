@@ -16,8 +16,13 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import {
+  blurFocusedInput,
+  dismissKeyboardWithDelay,
+} from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EPasswordMode } from '@onekeyhq/shared/types/password';
 
 import PasswordSetup from '../components/PasswordSetup';
@@ -54,6 +59,18 @@ const PasswordUpdateContainer = ({
         let updatedPassword: string;
         try {
           if (platformEnv.isNative) {
+            if (platformEnv.isNativeIOS) {
+              // The system keyboard is above the global native dialog. Dismiss
+              // its first responder before displaying the non-dismissible loader.
+              try {
+                await dismissKeyboardWithDelay();
+              } catch {
+                // The password inputs are RN TextInputs. Fall back to blurring
+                // them if the global keyboard controller fails.
+                blurFocusedInput();
+                await timerUtils.wait(80);
+              }
+            }
             await backgroundApiProxy.serviceApp.showDialogLoading({
               title: intl.formatMessage({
                 id: ETranslations.global_processing,
@@ -132,6 +149,7 @@ const PasswordUpdateContainer = ({
   return (
     <PasswordSetup
       loading={loading}
+      lockInputWhileLoading={platformEnv.isNativeIOS}
       passwordMode={passwordMode}
       onSetupPassword={onUpdatePassword}
       confirmBtnText={intl.formatMessage({ id: ETranslations.global_confirm })}
