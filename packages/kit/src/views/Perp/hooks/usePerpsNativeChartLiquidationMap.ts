@@ -17,6 +17,7 @@ import type {
   ITradingViewNativeLiquidationMapComponent,
   ITradingViewNativeLiquidationMapHover,
   ITradingViewNativePriceUpdateData,
+  ITradingViewNativeProps,
   ITradingViewNativeReferenceLineAction,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/liquidationMapScene';
@@ -50,9 +51,14 @@ import type {
 
 const EMPTY_COMPONENTS: ITradingViewNativeChartComponentNode[] = [];
 const EMPTY_GROUPS: IPerpLiquidationMapBucketGroup[] = [];
-// The what-if line starts 1% above the price, as the provider's does.
+// The what-if line starts 1% above the price, as the provider's does. Out of
+// view there, it starts halfway from the price to the upper end of the view, or
+// to the lower one where that is too near for both prices on the axis.
 const WHAT_IF_START_RATIO = 1.01;
+const WHAT_IF_MIN_ROOM_PX = 40;
 const WHAT_IF_LABEL_OFFSET = 10;
+
+type IRangeHandler = NonNullable<ITradingViewNativeProps['onPriceRangeDrawn']>;
 
 interface IMapSource {
   coin: string;
@@ -166,6 +172,17 @@ export function usePerpsNativeChartLiquidationMap(
     undefined,
   );
   const [whatIf, setWhatIf] = useState<{ coin: string; price: number }>();
+  const [whatIfStart, setWhatIfStart] = useState<typeof whatIf>();
+  // The prices in view, without a render: only another interval causes one.
+  const priceRangeRef = useRef<Parameters<IRangeHandler>[0]>(undefined);
+  const [drawnInterval, setDrawnInterval] = useState<number>();
+  const handlePriceRangeDrawn = useCallback<IRangeHandler>(
+    (range, interval) => {
+      priceRangeRef.current = range;
+      setDrawnInterval(interval);
+    },
+    [],
+  );
   const [whatIfReference, setWhatIfReference] = useState<{
     coin: string;
     price: number;
@@ -318,12 +335,32 @@ export function usePerpsNativeChartLiquidationMap(
         : undefined,
     [tradedHigh, tradedLow],
   );
+  // Where a line nobody moved starts, found as it turns on and for another
+  // interval. Zooming and panning leave it in place.
+  useLayoutEffect(() => {
+    const markPrice = mapSourceRef.current?.markPrice;
+    const range = priceRangeRef.current;
+    if (!isWhatIfShown || !isCurrentSource || !markPrice || !range) return;
+    const { maxPrice, minPrice, priceChartHeight } = range;
+    const usual = markPrice * WHAT_IF_START_RATIO;
+    const isUsualInView = usual >= minPrice && usual <= maxPrice;
+    const latest = latestPriceRef.current;
+    const price = latest?.coin === coin ? latest.price : markPrice;
+    // The axis can go on below zero, where no price is.
+    const bottom = Math.max(0, minPrice);
+    const from = Math.min(maxPrice, Math.max(bottom, price));
+    const pixel = (maxPrice - minPrice) / priceChartHeight;
+    const minRoom = Math.min(WHAT_IF_MIN_ROOM_PX * pixel, from - bottom);
+    const start = (from + (maxPrice - from >= minRoom ? maxPrice : bottom)) / 2;
+    setWhatIfStart(
+      isUsualInView || start <= 0 ? undefined : { coin, price: start },
+    );
+  }, [coin, drawnInterval, isCurrentSource, isWhatIfShown]);
   let whatIfPrice: number | undefined;
   if (isWhatIfShown && isCurrentSource && mapSource) {
     whatIfPrice =
-      whatIf?.coin === coin
-        ? whatIf.price
-        : mapSource.markPrice * WHAT_IF_START_RATIO;
+      [whatIf, whatIfStart].find((line) => line?.coin === coin)?.price ??
+      mapSource.markPrice * WHAT_IF_START_RATIO;
   }
   const whatIfLineId = `perp-liquidation-map-what-if-${coin}`;
   const whatIfReferencePrice =
@@ -520,6 +557,7 @@ export function usePerpsNativeChartLiquidationMap(
     card,
     chartComponents,
     onLiquidationMapHover: handleHover,
+    onPriceRangeDrawn: handlePriceRangeDrawn,
     onPriceUpdate: isOffered ? handlePriceUpdate : undefined,
     /** The id of the what-if line while it shows, for routing its drag. */
     whatIfLineId: whatIfPrice === undefined ? undefined : whatIfLineId,

@@ -604,6 +604,130 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(whatIfTitle(result)).toContain('→ $0 longs liquidated');
   });
 
+  describe('where the what-if line starts', () => {
+    const drawPrices = (
+      result: IRenderedMap,
+      [minPrice, maxPrice]: readonly [number, number],
+      candleIntervalSeconds = 3600,
+      priceChartHeight = 400,
+    ) =>
+      act(() =>
+        result.current.onPriceRangeDrawn(
+          { maxPrice, minPrice, priceChartHeight },
+          candleIntervalSeconds,
+        ),
+      );
+    // The line, and the map that shades up to it.
+    const startOf = (result: IRenderedMap) => {
+      const { chartComponents } = result.current;
+      const price = findWhatIfLine(chartComponents)?.props.anchor.price;
+      expect(findMap(chartComponents)?.props.whatIf?.price).toBe(price);
+      return price;
+    };
+
+    beforeEach(() => {
+      mockSettings = { whatIf: true };
+      mockLive = READY;
+    });
+
+    it.each([
+      ['1% above the price in view', 60_600, 400, [59_000, 61_000]],
+      ['halfway up with 1% out of view', 60_200, 400, [59_800, 60_400]],
+      // It takes 40px.
+      ['halfway down without room above', 59_550, 400, [59_100, 60_099]],
+      ['halfway up with just enough room', 60_050, 400, [59_100, 60_100]],
+      ['halfway down in a low panel', 59_700, 120, [59_400, 60_200]],
+      ['halfway up in one too low for it', 60_050, 60, [59_900, 60_100]],
+      ['in the middle of prices above', 61_500, 400, [61_000, 62_000]],
+      ['in the middle of prices below', 58_500, 400, [58_000, 59_000]],
+      ['halfway to zero on an axis below it', 30_000, 400, [-90_000, 60_099]],
+      ['1% above without a price in view', 60_600, 400, [-90_000, -10_000]],
+    ] as const)('starts %s', (_, price, height, range) => {
+      const { result } = renderMap(BTC);
+      expect(startOf(result)).toBe(MARK * 1.01);
+      drawPrices(result, range, undefined, height);
+      expect(startOf(result)).toBe(price);
+    });
+
+    it('measures from the latest price once there is one', () => {
+      const { result } = renderMap(BTC);
+      reportPrice(result, 60_100);
+      drawPrices(result, [59_800, 60_400]);
+      expect(startOf(result)).toBe(60_250);
+      // It stays while the price moves on.
+      reportPrice(result, 60_300);
+      expect(startOf(result)).toBe(60_250);
+    });
+
+    it.each([
+      ['1% above the price', [59_000, 61_000], 60_600],
+      ['halfway up', [59_800, 60_400], 60_200],
+    ] as const)(
+      'stays while the chart zooms and pans: %s',
+      (_, range, price) => {
+        const { result } = renderMap(BTC);
+        drawPrices(result, range);
+        for (const other of [
+          [59_900, 60_100],
+          [50_000, 70_000],
+          [57_000, 58_000],
+        ] as const) {
+          drawPrices(result, other);
+          expect(startOf(result)).toBe(price);
+        }
+      },
+    );
+
+    it('starts again for another interval, until somebody moves it', async () => {
+      const { result } = renderMap(BTC);
+      drawPrices(result, [59_800, 60_400], 300);
+      drawPrices(result, [59_900, 60_100], 60);
+      expect(startOf(result)).toBe(60_050);
+      drawPrices(result, [59_000, 61_000], 3600);
+      expect(startOf(result)).toBe(60_600);
+
+      await dragWhatIfLine(result, 60_350);
+      for (const interval of [60, 300]) {
+        drawPrices(result, [59_900, 60_100], interval);
+        expect(startOf(result)).toBe(60_350);
+      }
+    });
+
+    it('starts again for another market', () => {
+      const { result, rerender } = renderMap(BTC);
+      drawPrices(result, [59_900, 60_100]);
+      expect(startOf(result)).toBe(60_050);
+
+      mockLive = { status: 'loading', coin: 'ETH' };
+      rerender(ETH);
+      expect(startOf(result)).toBeUndefined();
+      drawPrices(result, [2990, 3010]);
+      mockLive = {
+        ...READY,
+        coin: 'ETH',
+        map: makeMap('ETH', 'revision-eth', undefined, 3000),
+      };
+      rerender(ETH);
+      expect(startOf(result)).toBe(3005);
+    });
+
+    it('starts in view as it is switched on', () => {
+      mockSettings = { whatIf: false };
+      const { result, rerender } = renderMap(BTC);
+      const setOn = (whatIf: boolean) => {
+        mockSettings = { whatIf };
+        rerender(BTC);
+        return startOf(result);
+      };
+      drawPrices(result, [59_800, 60_400]);
+      expect(startOf(result)).toBeUndefined();
+      expect(setOn(true)).toBe(60_200);
+      expect(setOn(false)).toBeUndefined();
+      drawPrices(result, [59_900, 60_100]);
+      expect(setOn(true)).toBe(60_050);
+    });
+  });
+
   it('counts what the candles show the price went through while the map was off', async () => {
     mockSettings = { whatIf: true };
     mockLive = READY;

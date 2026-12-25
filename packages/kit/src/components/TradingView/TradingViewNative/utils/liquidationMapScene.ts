@@ -940,6 +940,12 @@ export function getTradingViewNativeLiquidationMapScene({
             const labelCommands =
               layout === 'axis' ? scene.plotCommands : commands;
             for (const path of paths) {
+              // The price ends a side: past it, a total would read as the
+              // amount of the other side's levels.
+              const openEndY = path.side === 'long' ? paneTop : paneBottom;
+              const sideEndY = hasReferencePrice
+                ? clampY(referenceY)
+                : openEndY;
               const amount = formatTradingViewNativeLiquidationMapUsd(
                 path.total,
               );
@@ -975,7 +981,13 @@ export function getTradingViewNativeLiquidationMapScene({
                   ? TOTAL_LABEL_INSET + TOTAL_LABEL_HEIGHT
                   : 0;
                 // A very low pane may have no room for both totals above it.
-                if (aboveControl >= paneTop + shortsTotalHeight) {
+                if (
+                  aboveControl >=
+                  Math.max(
+                    paneTop + shortsTotalHeight,
+                    sideEndY + TOTAL_LABEL_INSET,
+                  )
+                ) {
                   boxY = aboveControl;
                 }
               }
@@ -995,8 +1007,9 @@ export function getTradingViewNativeLiquidationMapScene({
                     : edgeControl.bottom + TOTAL_LABEL_INSET;
                 if (
                   path.side === 'long'
-                    ? clearY >= paneTop + taken
-                    : clearY <= paneBottom - space - taken
+                    ? clearY >=
+                      Math.max(paneTop + taken, sideEndY + TOTAL_LABEL_INSET)
+                    : clearY + space <= Math.min(paneBottom - taken, sideEndY)
                 ) {
                   boxY = clearY;
                 }
@@ -1064,12 +1077,15 @@ export function getTradingViewNativeLiquidationMapScene({
                   limitY:
                     path.side === 'short'
                       ? Math.min(
-                          cornerControl && boxX < cornerControl.right
-                            ? cornerControl.top
-                            : paneBottom,
-                          paneBottom,
-                        ) - TOTAL_LABEL_SPACE
-                      : paneTop + TOTAL_LABEL_INSET,
+                          (cornerControl && boxX < cornerControl.right
+                            ? Math.min(cornerControl.top, paneBottom)
+                            : paneBottom) - TOTAL_LABEL_SPACE,
+                          sideEndY,
+                        )
+                      : Math.max(
+                          paneTop + TOTAL_LABEL_INSET,
+                          sideEndY - TOTAL_LABEL_HEIGHT,
+                        ),
                   rect: {
                     height: TOTAL_LABEL_HEIGHT,
                     width: boxWidth,

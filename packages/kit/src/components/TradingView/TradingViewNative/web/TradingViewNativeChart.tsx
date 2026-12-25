@@ -213,6 +213,7 @@ export const TradingViewNativeChart = memo(
     onCompareLegendAction,
     onReferenceLineAction,
     onLiquidationMapHover,
+    onPriceRangeDrawn,
     onPriceSelect,
     priceSelectionLabel,
     onInteractionChange,
@@ -1066,6 +1067,9 @@ export const TradingViewNativeChart = memo(
         setMeasuredChartWidth((currentWidth) =>
           currentWidth === nextChartWidth ? currentWidth : nextChartWidth,
         );
+        if (scene?.layout && points.length) {
+          onPriceRangeDrawn?.(scene.layout, candleIntervalSeconds);
+        }
         // Last: the charts following this one redraw inside these calls.
         publishViewport(
           scene?.layout
@@ -1093,6 +1097,7 @@ export const TradingViewNativeChart = memo(
         getDrawingRenderState,
         getReferenceLinePriceRange,
         getSyncedCrosshair,
+        onPriceRangeDrawn,
         publishCrosshair,
         publishViewport,
         chartSettings,

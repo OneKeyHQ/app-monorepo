@@ -390,6 +390,11 @@ export interface ITradingViewNativeProps {
   onLiquidationMapHover?: (
     hover: ITradingViewNativeLiquidationMapHover | null,
   ) => void;
+  /** Web only: the prices in view and the candles' interval, on every draw. */
+  onPriceRangeDrawn?: (
+    range: { maxPrice: number; minPrice: number; priceChartHeight: number },
+    candleIntervalSeconds: number,
+  ) => void;
   accountMarksContext?: ITradingViewNativeAccountMarksContext;
   /**
    * Opt-in for stock detail charts, which can anchor the Prev close line on the
