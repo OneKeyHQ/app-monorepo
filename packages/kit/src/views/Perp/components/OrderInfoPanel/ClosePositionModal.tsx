@@ -72,6 +72,7 @@ interface IClosePositionParams extends IPerpsTradeAnalyticsContext {
 }
 
 interface IClosePositionFormProps extends IClosePositionParams {
+  isClosing: () => boolean;
   onClose: () => void;
 }
 
@@ -79,6 +80,7 @@ const ClosePositionForm = memo(
   ({
     position,
     type,
+    isClosing,
     onClose,
     tradingUiMode,
     expectedAccountAddress,
@@ -118,11 +120,10 @@ const ClosePositionForm = memo(
       position: currentPosition,
       ready,
       canSubmit,
-    } = usePositionDialogGuard(
-      position.coin,
-      expectedAccountAddress,
-      isLongPosition ? 'long' : 'short',
-    );
+    } = usePositionDialogGuard(position.coin, expectedAccountAddress, {
+      isClosing,
+      expectedSize: position.szi,
+    });
 
     const [formData, setFormData] = useState<IClosePositionFormData>({
       type,
@@ -732,7 +733,12 @@ export function showClosePositionDialog({
   ) {
     return activeCloseDialog;
   }
+  let closing = false;
+  const isClosing = () => closing;
   const dialogInstance = Dialog.show({
+    onCloseStart: () => {
+      closing = true;
+    },
     title: intl.formatMessage({
       id: ETranslations.perp_close_position_title,
     }),
@@ -746,6 +752,7 @@ export function showClosePositionDialog({
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
           <ClosePositionForm
+            isClosing={isClosing}
             tradingUiMode={tradingUiMode}
             expectedAccountAddress={expectedAccountAddress}
             position={position}

@@ -1,17 +1,21 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 
+import BigNumber from 'bignumber.js';
+
 import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 
 import { usePerpsAccountScopedPositionsState } from '../../../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAccountSelectionState } from '../../../hooks/usePerpsAccountScopedCacheAddress';
 import { isPerpsAccountAddressMatched } from '../../../utils/accountScopedData';
-import { getPositionDirection } from '../utils/addPosition';
 
 export function usePositionDialogGuard(
   coin: string,
   expectedAccountAddress: string,
-  direction?: 'long' | 'short',
+  {
+    isClosing,
+    expectedSize,
+  }: { isClosing?: () => boolean; expectedSize?: string },
 ) {
   const isCurrentSession = usePerpsPositionSessionGuard();
   const [account] = usePerpsActiveAccountAtom();
@@ -22,7 +26,7 @@ export function usePositionDialogGuard(
   const current = activePositions.find(
     (item) => item.position.coin === coin,
   )?.position;
-  const side = current && getPositionDirection(current.szi);
+  const size = new BigNumber(current?.szi ?? '');
   const valid =
     isCurrentSession() &&
     isAccountSelectionMatched &&
@@ -34,8 +38,10 @@ export function usePositionDialogGuard(
       activeAccountAddress: expectedAccountAddress,
       dataAccountAddress: accountAddress,
     }) &&
-    !!side &&
-    (!direction || side === direction);
+    size.isFinite() &&
+    !size.isZero() &&
+    // Close percentages are based on the signed size at dialog open.
+    (expectedSize === undefined || size.eq(expectedSize));
   const ready = valid && isAccountSelectionResolved;
   // Price, trading enablement and order metadata can resolve after a refresh
   // starts or the sheet unmounts. Check the latest committed selection again.
@@ -47,8 +53,8 @@ export function usePositionDialogGuard(
     };
   }, [ready]);
   const canSubmit = useCallback(
-    () => readyRef.current && isCurrentSession(),
-    [isCurrentSession],
+    () => !isClosing?.() && readyRef.current && isCurrentSession(),
+    [isClosing, isCurrentSession],
   );
   return { position: valid ? current : undefined, ready, canSubmit };
 }

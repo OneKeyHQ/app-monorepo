@@ -72,6 +72,7 @@ export type { ISetTpslParams };
 
 interface ISetTpslFormProps extends Omit<ISetTpslParams, 'isMobile'> {
   inPage?: boolean;
+  isClosing?: () => boolean;
   onClose: () => void;
 }
 
@@ -261,6 +262,7 @@ const SetTpslForm = memo(
     presetTriggerPrice,
     presetTpsl,
     inPage = false,
+    isClosing,
     onClose = () => {},
   }: ISetTpslFormProps) => {
     const intl = useIntl();
@@ -281,7 +283,7 @@ const SetTpslForm = memo(
       position: currentPosition,
       ready,
       canSubmit,
-    } = usePositionDialogGuard(coin, expectedAccountAddress);
+    } = usePositionDialogGuard(coin, expectedAccountAddress, { isClosing });
 
     useEffect(() => {
       if (!currentPosition) {
@@ -889,7 +891,12 @@ export function showSetTpslDialog({
   expectedAccountAddress,
   intl,
 }: ISetTpslParams & { intl: IntlShape }) {
+  let closing = false;
+  const isClosing = () => closing;
   const dialogInstance = Dialog.show({
+    onCloseStart: () => {
+      closing = true;
+    },
     title: intl.formatMessage({
       id: ETranslations.perp_tp_sl_position,
     }),
@@ -900,6 +907,7 @@ export function showSetTpslDialog({
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
           <SetTpslForm
+            isClosing={isClosing}
             expectedAccountAddress={expectedAccountAddress}
             tradingUiMode={tradingUiMode}
             coin={coin}

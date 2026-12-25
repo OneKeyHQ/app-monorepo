@@ -87,8 +87,11 @@ export function SimpleMarketPortfolio({
     handleCancelOrder,
     handleChaseOrderPress,
   } = useOpenOrderActions(accountAddress, 'simple');
-  // A retained position has no owner yet. Keep its TP/SL so it doesn't look
-  // unprotected meanwhile.
+  // Orders can refresh before positions after a reversal. Only show triggers
+  // that reduce the displayed position.
+  const closingSide = new BigNumber(position?.position.szi ?? '0').gt(0)
+    ? 'A'
+    : 'B';
   const tpslOrders =
     position?.position.coin === coin &&
     (!positionAccountAddress ||
@@ -96,7 +99,10 @@ export function SimpleMarketPortfolio({
         activeAccountAddress: accountAddress,
         dataAccountAddress: positionAccountAddress,
       }))
-      ? selectPositionTpslOrders(scopedOrders, coin)
+      ? selectPositionTpslOrders(
+          scopedOrders.filter((order) => order.side === closingSide),
+          coin,
+        )
       : undefined;
   const orders = scopedOrders.filter(isSimpleLimitOrder);
   const symbol = parseDexCoin(coin).displayName;

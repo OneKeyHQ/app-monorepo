@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { createContext, useContext } from 'react';
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 
 import {
   act,
@@ -11,7 +11,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { createStore } from 'jotai';
-import { IntlProvider } from 'react-intl';
+import { IntlProvider, createIntl } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
 import { beginPerpsPositionSession } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
@@ -22,8 +22,9 @@ import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk
 
 import { TpslInput } from '../TradingPanel/inputs/TpslInput';
 
-import SetTpslModal from './SetTpslModal';
+import SetTpslModal, { showSetTpslDialog } from './SetTpslModal';
 
+let mockDialog: { renderContent: ReactNode; onCloseStart?: () => void };
 const mockAccountAddress = '0x1111111111111111111111111111111111111111';
 let mockActiveOwner = mockAccountAddress;
 let mockRoute = {
@@ -78,6 +79,12 @@ jest.mock('react-native', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
+  Dialog: {
+    show: (params: typeof mockDialog) => {
+      mockDialog = params;
+      return { close: jest.fn() };
+    },
+  },
   Page: Object.assign(mockContainer, {
     Header: () => null,
     Body: mockContainer,
@@ -356,6 +363,29 @@ describe('position TP/SL confirmation', () => {
     } finally {
       platformEnv.isNative = native;
     }
+  });
+
+  it('blocks a pending TP/SL confirmation as soon as dialog dismissal starts', async () => {
+    const enabling = Promise.withResolvers<void>();
+    mockEnsureTradingEnabled.mockReturnValueOnce(enabling.promise);
+    showSetTpslDialog({
+      ...mockRoute,
+      intl: createIntl({ locale: 'en', messages: enMessages }),
+    });
+    const { renderContent, onCloseStart } = mockDialog;
+    render(
+      <IntlProvider locale="en" messages={enMessages}>
+        <mockMidPrice.Provider value="1830">
+          {renderContent}
+        </mockMidPrice.Provider>
+      </IntlProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '+10%' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+    onCloseStart?.();
+    await act(async () => enabling.resolve());
+    expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+    expect(Toast.error).toHaveBeenCalledTimes(1);
   });
 
   it('reports a confirmation interrupted while enabling trading and allows a fresh retry', async () => {

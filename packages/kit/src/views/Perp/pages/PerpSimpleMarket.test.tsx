@@ -138,6 +138,7 @@ const updateTokenSelectorFavorite = jest.fn(
 );
 const dispatchClose = jest.fn();
 let closeContent: ReactNode;
+let startDismissingClose: (() => void) | undefined;
 let dismissClose: (() => void) | undefined;
 let modalPage = true;
 let tabInFront = ETabRoutes.Perp;
@@ -308,7 +309,12 @@ const mocks = {
     ),
     useInPageDialog: () => pageDialog,
     Dialog: {
-      show: (params: { renderContent: ReactNode; onClose: () => void }) => {
+      show: (params: {
+        renderContent: ReactNode;
+        onClose: () => void;
+        onCloseStart?: () => void;
+      }) => {
+        startDismissingClose = params.onCloseStart;
         closeContent = params.renderContent;
         dismissClose = params.onClose;
         return {
@@ -1765,7 +1771,46 @@ it('opens either side for the notification coin while the previous market is act
   }
 });
 
-it.each(['wallet change', 'HD account change', 'close', 'reverse'])(
+it('does not show a new short stop on a retained long when orders arrive first', () => {
+  try {
+    publishPositions([positionItem]);
+    const view = render(<PerpSimpleMarket />);
+    publishPositions();
+    marketOrders = [
+      {
+        ...marketOrder,
+        side: 'B',
+        isTrigger: true,
+        isPositionTpsl: true,
+        reduceOnly: true,
+        orderType: 'Trigger',
+        triggerPx: '70000',
+        triggerCondition: 'Price above 70000',
+      },
+    ];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-close-position')).toBeTruthy();
+    expect(view.queryByTestId('perps-simple-edit-sl')).toBeNull();
+    publishPositions([
+      { ...positionItem, position: { ...positionItem.position, szi: '-1' } },
+    ]);
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-edit-sl')).toBeTruthy();
+  } finally {
+    marketOrders = [];
+    publishPositions([]);
+  }
+});
+
+const closeFormChanges = [
+  'wallet change',
+  'HD account change',
+  'close',
+  'reverse',
+  'increase',
+  'decrease',
+];
+it.each(closeFormChanges)(
   'dismisses the close form on a real %s even during a refresh',
   (change) => {
     positions = [positionItem];
@@ -1783,11 +1828,16 @@ it.each(['wallet change', 'HD account change', 'close', 'reverse'])(
       if (change === 'wallet change') externalAddress = 'account-b';
       if (change === 'HD account change') selectedIndexedId = 'indexed-b';
       if (change === 'close') positions = [];
-      if (change === 'reverse') {
+      if (
+        change === 'reverse' ||
+        change === 'increase' ||
+        change === 'decrease'
+      ) {
+        const sizes = { reverse: '-4', increase: '2', decrease: '0.001' };
         positions = [
           {
             ...positionItem,
-            position: { ...positionItem.position, szi: '-4' },
+            position: { ...positionItem.position, szi: sizes[change] },
           },
         ];
       }
@@ -1835,7 +1885,7 @@ it('only sends a limit close once the same wallet is ready again', async () => {
   }
 });
 
-it.each(['unmount', 'background'])(
+it.each(['dismissal start', 'unmount', 'background'])(
   'reports an interrupted market close on %s before the price returns',
   async (interruption) => {
     const price = Promise.withResolvers<string>();
@@ -1853,7 +1903,8 @@ it.each(['unmount', 'background'])(
           dialog.getByTestId('perp-processed-value-btn'),
         )?.();
       });
-      if (interruption === 'unmount') dialog.unmount();
+      if (interruption === 'dismissal start') startDismissingClose?.();
+      else if (interruption === 'unmount') dialog.unmount();
       else {
         const { beginPerpsPositionSession } =
           await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms');
