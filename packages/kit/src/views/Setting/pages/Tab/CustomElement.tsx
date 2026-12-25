@@ -41,10 +41,7 @@ import {
   useClipboard,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import {
-  isShowAppUpdateUIWhenUpdating,
-  useAppUpdateInfo,
-} from '@onekeyhq/kit/src/components/AppUpdate';
+import { useAppUpdateInfo } from '@onekeyhq/kit/src/components/AppUpdate';
 import { UniversalContainerWithSuspense } from '@onekeyhq/kit/src/components/BiologyAuthComponent/container/UniversalContainer';
 import { useKeylessWallet } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -69,9 +66,13 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import {
+  EAppUpdateStatus,
   displayAppUpdateVersion,
   displayFullVersion,
+  resolveUpdateDecision,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import { wireMode } from '@onekeyhq/shared/src/appUpdate/policy';
 import { ELockDuration } from '@onekeyhq/shared/src/consts/appAutoLockConsts';
 import {
   EAppEventBusNames,
@@ -560,39 +561,44 @@ export function ListVersionItem(props: ICustomElementProps) {
     logItemClick?.();
     appUpdateInfo.onViewReleaseInfo();
   }, [appUpdateInfo, logItemClick]);
-  const isShowAppUpdateUI = useMemo(() => {
-    return isShowAppUpdateUIWhenUpdating({
-      updateStrategy: appUpdateInfo.data.updateStrategy,
-      updateStatus: appUpdateInfo.data.status,
-    });
-  }, [appUpdateInfo.data.updateStrategy, appUpdateInfo.data.status]);
-  return isShowAppUpdateUI && appUpdateInfo.isNeedUpdate ? (
-    <TabSettingsListItem
-      {...props}
-      onPress={handleToUpdatePreviewPage}
-      iconProps={{ ...iconProps, color: '$textSuccess' }}
-      titleProps={{ ...titleProps, color: '$textSuccess' }}
-      drillIn
-    >
-      <ListItem.Text
-        primary={
-          <Badge badgeType="success" badgeSize="lg">
-            {displayAppUpdateVersion(appUpdateInfo.data)}
-          </Badge>
-        }
-        align="right"
-      />
-    </TabSettingsListItem>
-  ) : (
-    <TabSettingsListItem {...props} onPress={handleViewReleaseInfo} drillIn>
-      {isMobileLayout ? null : (
-        <ListItem.Text
-          primaryTextProps={props?.valueTextProps ?? props?.titleProps}
-          primary={platformEnv.version}
-          align="right"
-        />
-      )}
-    </TabSettingsListItem>
+  return Machine.flow(
+    'SettingsVersionItem',
+    {
+      needUpdate: appUpdateInfo.isNeedUpdate,
+      mode: wireMode(appUpdateInfo.data.updateStrategy),
+      ready: appUpdateInfo.data.status === EAppUpdateStatus.ready,
+    },
+    {
+      Upgrade: () => (
+        <TabSettingsListItem
+          {...props}
+          onPress={handleToUpdatePreviewPage}
+          iconProps={{ ...iconProps, color: '$textSuccess' }}
+          titleProps={{ ...titleProps, color: '$textSuccess' }}
+          drillIn
+        >
+          <ListItem.Text
+            primary={
+              <Badge badgeType="success" badgeSize="lg">
+                {displayAppUpdateVersion(appUpdateInfo.data)}
+              </Badge>
+            }
+            align="right"
+          />
+        </TabSettingsListItem>
+      ),
+      Current: () => (
+        <TabSettingsListItem {...props} onPress={handleViewReleaseInfo} drillIn>
+          {isMobileLayout ? null : (
+            <ListItem.Text
+              primaryTextProps={props?.valueTextProps ?? props?.titleProps}
+              primary={platformEnv.version}
+              align="right"
+            />
+          )}
+        </TabSettingsListItem>
+      ),
+    },
   );
 }
 
@@ -829,18 +835,36 @@ function useAppVersionDetails() {
     );
   }, [copyText, versionString]);
   const formattedVersion = upperFirst(versionString);
-  const isUpToDate = useMemo(() => {
-    if (!appUpdateInfo.latestVersion) {
-      return true;
-    }
-    if (appUpdateInfo.jsBundleVersion) {
-      return (
-        appUpdateInfo.latestVersion === platformEnv.version &&
-        appUpdateInfo.jsBundleVersion === platformEnv.bundleVersion
-      );
-    }
-    return appUpdateInfo.latestVersion === platformEnv.version;
-  }, [appUpdateInfo.jsBundleVersion, appUpdateInfo.latestVersion]);
+  const versionDecision = useMemo(
+    () =>
+      resolveUpdateDecision({
+        currentAppVersion: platformEnv.version,
+        currentBundleVersion: platformEnv.bundleVersion,
+        remoteAppVersion: appUpdateInfo.latestVersion,
+        remoteBundleVersion: appUpdateInfo.jsBundleVersion,
+        allowRollback:
+          !!appUpdateInfo.isRollbackTarget &&
+          appUpdateInfo.status !== EAppUpdateStatus.done,
+      }).decision,
+    [
+      appUpdateInfo.isRollbackTarget,
+      appUpdateInfo.jsBundleVersion,
+      appUpdateInfo.latestVersion,
+      appUpdateInfo.status,
+    ],
+  );
+  const renderUpToDateNotice = useCallback(
+    (render: () => ReactNode, hidden = false) =>
+      Machine.flow(
+        'VersionUpToDate',
+        { decision: versionDecision, hidden },
+        {
+          true: render,
+          false: () => null,
+        },
+      ),
+    [versionDecision],
+  );
 
   return {
     copyVersionAccessibilityLabel: `${intl.formatMessage({
@@ -849,7 +873,7 @@ function useAppVersionDetails() {
     formattedVersion,
     handleCopyVersion,
     isSkipGpgVerificationAllowed,
-    isUpToDate,
+    renderUpToDateNotice,
   };
 }
 
@@ -868,7 +892,7 @@ export function MobileSettingsVersionFooter() {
     formattedVersion,
     handleCopyVersion,
     isSkipGpgVerificationAllowed,
-    isUpToDate,
+    renderUpToDateNotice,
   } = useAppVersionDetails();
 
   return (
@@ -896,7 +920,7 @@ export function MobileSettingsVersionFooter() {
         </SizableText>
       </YStack>
       {isSkipGpgVerificationAllowed ? <SkipGpgBadges mt="$1" /> : null}
-      {isUpToDate ? (
+      {renderUpToDateNotice(() => (
         <SizableText
           color="$textDisabled"
           mt="$1"
@@ -905,7 +929,7 @@ export function MobileSettingsVersionFooter() {
         >
           {intl.formatMessage({ id: ETranslations.update_app_up_to_date })}
         </SizableText>
-      ) : null}
+      ))}
     </YStack>
   );
 }
@@ -921,7 +945,7 @@ export function SocialButtonGroup({
     formattedVersion,
     handleCopyVersion,
     isSkipGpgVerificationAllowed,
-    isUpToDate,
+    renderUpToDateNotice,
   } = useAppVersionDetails();
   const isTabNavigator = useIsTabNavigator();
 
@@ -971,17 +995,20 @@ export function SocialButtonGroup({
           {formattedVersion}
         </SizableText>
         {isSkipGpgVerificationAllowed ? <SkipGpgBadges mt="$2" /> : null}
-        {!isTabNavigator && isUpToDate ? (
-          <SizableText
-            color="$textDisabled"
-            mt="$1"
-            size={textSize}
-            ai="center"
-            textAlign="center"
-          >
-            {intl.formatMessage({ id: ETranslations.update_app_up_to_date })}
-          </SizableText>
-        ) : null}
+        {renderUpToDateNotice(
+          () => (
+            <SizableText
+              color="$textDisabled"
+              mt="$1"
+              size={textSize}
+              ai="center"
+              textAlign="center"
+            >
+              {intl.formatMessage({ id: ETranslations.update_app_up_to_date })}
+            </SizableText>
+          ),
+          isTabNavigator,
+        )}
       </YStack>
     </YStack>
   );

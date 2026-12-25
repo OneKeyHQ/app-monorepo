@@ -143,3 +143,48 @@ test('marks failed verification results with the critical text color', () => {
     view.getByText(ETranslations.global_unknown).getAttribute('data-color'),
   ).toBe('$textCritical');
 });
+
+test('shows paused message on downloadPackageFailed and preserves verified rows on post-verify installLocation error', () => {
+  const pausedView = render(
+    <UpdateVerifyReceipt
+      data={{
+        latestVersion: '2.0.0',
+        updateAt: 0,
+        status: EAppUpdateStatus.downloadPackageFailed,
+        updateStrategy: EUpdateStrategy.manual,
+        updateError: {
+          code: EUpdateErrorCode.networkError,
+          step: 'download',
+        },
+      }}
+      progress={{ percent: 40, total: 80 * 1024 * 1024, transferred: 0 }}
+      reducedMotion={false}
+    />,
+  );
+  expect(
+    pausedView.getByText(ETranslations.app_update_download_paused__msg),
+  ).toBeTruthy();
+
+  const locationView = render(
+    <UpdateVerifyReceipt
+      data={{
+        latestVersion: '2.0.0',
+        updateAt: 0,
+        status: EAppUpdateStatus.failed,
+        updateStrategy: EUpdateStrategy.manual,
+        fileSize: 80 * 1024 * 1024,
+        updateError: {
+          code: EUpdateErrorCode.installLocation,
+          step: 'install',
+        },
+      }}
+      progress={{ percent: 100, total: 0, transferred: 0 }}
+      reducedMotion={false}
+    />,
+  );
+  expect(locationView.getByText('80 MB')).toBeTruthy();
+  expect(locationView.getByText('OneKey')).toBeTruthy();
+  expect(
+    locationView.getByText(ETranslations.app_update_contents_unchanged__msg),
+  ).toBeTruthy();
+});

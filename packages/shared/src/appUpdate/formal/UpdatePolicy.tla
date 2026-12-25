@@ -401,6 +401,36 @@ ReleasePath(f) ==
       IN IF effect = "RequestTransfer" THEN "ReadArtifact" ELSE effect
 TaskGateEvent(f) == IF f.conflict THEN "Withdrawn" ELSE IF f.expired THEN "Expired" ELSE IF f.quarantined THEN "BootFailed" ELSE IF f.missing THEN "Missing" ELSE "Allowed"
 RollbackChoice(f) == IF ~f.older THEN "OtherTarget" ELSE IF f.alreadyBuiltin THEN "AlreadyBuiltin" ELSE "OlderCustom"
+VisibleUI(silent,seamless,ready) == ~seamless /\ (~silent \/ ready)
+ReceiptSteps == {"none","download","verifyASC","verifyPackage","install"}
+VerifyReceiptState(f) ==
+  LET integrity == f.code \in {"INTEGRITY_FAILED","SECURITY_REJECTED"}
+      location == f.code = "INSTALL_LOCATION"
+      downloadFailed == f.status = "downloadPackageFailed" \/ (integrity /\ f.step = "download")
+      signatureFailed == integrity /\ f.step = "verifyASC"
+      contentFailed == integrity /\ f.step \in {"verifyPackage","install"}
+      postVerifyFailed == ~integrity /\ (location \/ f.step = "install")
+      downloaded == f.status \in {"downloadASC","downloadASCFailed","verifyASC","verifyASCFailed",
+                                  "verifyPackage","verifyPackageFailed","ready"}
+                    \/ postVerifyFailed \/ signatureFailed \/ contentFailed
+      signed == f.status \in {"verifyPackage","verifyPackageFailed","ready"}
+                \/ postVerifyFailed \/ contentFailed
+  IN CASE f.row = "download" ->
+       IF downloadFailed THEN IF ~f.retrying \/ integrity THEN "failed" ELSE "processing"
+       ELSE IF f.status = "downloadPackage" THEN "processing"
+       ELSE IF downloaded THEN "done"
+       ELSE "pending"
+     [] f.row = "signature" ->
+       IF signatureFailed THEN "failed"
+       ELSE IF f.status \in {"downloadASC","verifyASC"}
+            \/ (f.retrying /\ f.status \in {"downloadASCFailed","verifyASCFailed"}) THEN "processing"
+       ELSE IF signed THEN "done"
+       ELSE "pending"
+     [] OTHER ->
+       IF contentFailed THEN "failed"
+       ELSE IF f.status = "verifyPackage" \/ (f.retrying /\ f.status = "verifyPackageFailed") THEN "processing"
+       ELSE IF f.status = "ready" \/ postVerifyFailed THEN "done"
+       ELSE "pending"
 MachineRules == [
   PostUpdateSurface |-> [f \in [standalone:BOOLEAN,panel:BOOLEAN,pushed:BOOLEAN] |->
     IF f.standalone \/ (f.panel /\ f.pushed) THEN "Defer" ELSE IF f.panel THEN "ReadApproval" ELSE "Continue"],
@@ -785,8 +815,25 @@ MachineRules == [
     ELSE IF f.status \in Broken /\ ~f.exhausted /\ f.retryable
       THEN IF f.status = "downloadPackageFailed" THEN "RetryDownload" ELSE "RetryVerify"
     ELSE "Error"],
-  PreviewAction |-> [f \in [shell:BOOLEAN,store:BOOLEAN,source:BOOLEAN] |->
-    IF f.shell /\ f.store THEN "Store" ELSE IF f.source THEN "Transfer" ELSE "Ignore"],
+  VerifyReceipt |-> [f \in [row:{"download","signature","content"},status:Wire,code:Codes,step:ReceiptSteps,retrying:BOOLEAN] |->
+    VerifyReceiptState(f)],
+  HeaderSurface |-> [f \in [needUpdate:BOOLEAN,shell:BOOLEAN,mode:WireModes,
+                            ready:BOOLEAN,done:BOOLEAN,manualInstall:BOOLEAN,store:BOOLEAN,source:BOOLEAN,autoDownload:BOOLEAN] |->
+    LET capsule == f.shell /\ f.mode # "Force" /\ ~f.manualInstall /\ ~f.store /\ f.source
+        visible == VisibleUI(f.mode = "Silent",f.mode = "Seamless",f.ready)
+    IN IF capsule \/ f.done THEN
+         IF capsule /\ f.needUpdate /\ (visible \/ (f.mode = "Silent" /\ ~f.autoDownload))
+         THEN "CapsuleActive"
+         ELSE "CapsuleIdle"
+       ELSE IF f.needUpdate /\ visible THEN "Button"
+       ELSE "Hidden"],
+  VersionUpToDate |-> [f \in [decision:ReleaseKinds,hidden:BOOLEAN] |->
+    ~f.hidden /\ f.decision \in {"none","staleRemote","invalidRemote"}],
+  SettingsVersionItem |-> [f \in [needUpdate:BOOLEAN,mode:WireModes,ready:BOOLEAN] |->
+    IF f.needUpdate /\ VisibleUI(f.mode = "Silent",f.mode = "Seamless",f.ready) THEN "Upgrade" ELSE "Current"],
+  PreviewHelp |-> [f \in [forced:BOOLEAN] |-> f.forced],
+  PreviewAction |-> [f \in [extension:BOOLEAN,shell:BOOLEAN,store:BOOLEAN,source:BOOLEAN] |->
+    IF f.extension THEN "HelpLink" ELSE IF f.shell /\ f.store THEN "Store" ELSE IF f.source THEN "Transfer" ELSE "Ignore"],
   OpenUpdate |-> [f \in [status:Wire] |->
     CASE f.status \in {"done","notify"} -> "Preview" [] f.status = "updateIncomplete" -> "Incomplete"
       [] f.status = "manualInstall" -> "Manual" [] OTHER -> "Details"],
@@ -914,7 +961,7 @@ MachineRules == [
     IF ~f.same \/ ~f.notify \/ f.store \/ ~(f.auto \/ f.rollback) THEN "Ignore"
     ELSE IF f.desktopShell THEN "CheckPreference" ELSE "Start"],
   ShowError |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN] |-> ~f.silent /\ ~f.seamless],
-  Visible |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN,ready:BOOLEAN] |-> ~f.seamless /\ (~f.silent \/ f.ready)],
+  Visible |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN,ready:BOOLEAN] |-> VisibleUI(f.silent,f.seamless,f.ready)],
   ClearCache |-> [f \in [staged:BOOLEAN] |-> IF f.staged THEN "Keep" ELSE "Reset"],
   WithdrawSeed |-> [f \in [pending:BOOLEAN,status:Wire] |->
     IF f.pending THEN "Pending"
@@ -1047,6 +1094,15 @@ PolicyChecks ==
         (MachineRules.FailureTimer[f] = "Freeze") <=> (f.downloading /\ f.terminal /\ f.exhausted))
   /\ (\A f \in DOMAIN MachineRules.AutoPublish :
         MachineRules.AutoPublish[f] # "Ignore" => f.notify /\ (f.download \/ (f.background /\ f.forced)))
+  /\ (\A f \in DOMAIN MachineRules.PreviewAction :
+        f.extension => MachineRules.PreviewAction[f] = "HelpLink")
+  /\ (\A f \in DOMAIN MachineRules.VersionUpToDate :
+        (f.decision \in Upgrades => ~MachineRules.VersionUpToDate[f]) /\
+        ((~f.hidden /\ f.decision = "staleRemote") => MachineRules.VersionUpToDate[f]))
+  /\ (\A f \in DOMAIN MachineRules.HeaderSurface :
+        (f.mode = "Seamless" /\ ~f.done) => MachineRules.HeaderSurface[f] \notin {"CapsuleActive","Button"})
+  /\ (\A f \in DOMAIN MachineRules.VerifyReceipt :
+        (f.status = "ready" /\ f.code = "UNKNOWN" /\ f.step = "none") => MachineRules.VerifyReceipt[f] = "done")
 
 Terminal(s) == s \in {"Completed","Stopped","TransportDone"}
 ValidDecision(s,e,r) ==

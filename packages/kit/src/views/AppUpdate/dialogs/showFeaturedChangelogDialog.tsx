@@ -165,26 +165,35 @@ function useFeaturedCta({
     [latestVersion, jsBundleVersion],
   );
   const previewAction = Machine.rules.PreviewAction({
+    extension: !!platformEnv.isExtension,
     shell: updateFileType === EUpdateFileType.appShell,
     store: !!storeUrl?.startsWith('https://'),
     source: !!(downloadUrl || jsBundle?.downloadUrl),
   });
-  const shouldOpenStore =
-    isPreInstall &&
-    Machine.act(previewAction, {
-      Store: () => true,
-      Ignore: () => false,
-      Transfer: () => false,
-    });
+  const preInstallLabelId = Machine.flow(
+    'PreviewAction',
+    {
+      extension: !!platformEnv.isExtension,
+      shell: updateFileType === EUpdateFileType.appShell,
+      store: !!storeUrl?.startsWith('https://'),
+      source: !!(downloadUrl || jsBundle?.downloadUrl),
+    },
+    {
+      Store: (): ETranslations => ETranslations.update_update_now,
+      HelpLink: (): ETranslations => ETranslations.update_manual_update,
+      Ignore: (): ETranslations =>
+        ETranslations.update_download_and_verify_text,
+      Transfer: (): ETranslations =>
+        ETranslations.update_download_and_verify_text,
+    },
+  );
 
   let ctaText =
     activeFeature?.ctaText ??
     intl.formatMessage({ id: ETranslations.global_done });
   if (isPreInstall) {
     ctaText = intl.formatMessage({
-      id: shouldOpenStore
-        ? ETranslations.update_update_now
-        : ETranslations.update_download_and_verify_text,
+      id: preInstallLabelId,
     });
   } else if (activeFeature?.ctaAction === 'next') {
     ctaText = intl.formatMessage({
@@ -226,6 +235,10 @@ function useFeaturedCta({
           if (storeUrl?.startsWith('https://')) {
             await openUpdateStore(storeUrl, isLocked);
           }
+          await closeIfUnlocked();
+        },
+        HelpLink: async () => {
+          openUrlExternal('https://help.onekey.so/en/articles/11461166');
           await closeIfUnlocked();
         },
         Ignore: async () => {

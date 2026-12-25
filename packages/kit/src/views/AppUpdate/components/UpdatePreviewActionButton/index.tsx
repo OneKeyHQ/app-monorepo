@@ -45,6 +45,7 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
   });
 
   const previewAction = Machine.rules.PreviewAction({
+    extension: false,
     shell: updateFileType === EUpdateFileType.appShell,
     store: !!appUpdateInfo.data?.storeUrl?.startsWith('https://'),
     source: !!(
@@ -52,16 +53,45 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
       appUpdateInfo.data?.jsBundle?.downloadUrl
     ),
   });
-  const shouldOpenStore = Machine.act(previewAction, {
-    Store: () => true,
-    Ignore: () => false,
-    Transfer: () => false,
-  });
+  type IPreviewConfirmMeta = {
+    action: 'store' | 'download' | 'helpLink';
+    label: ETranslations;
+  };
+  const confirmMeta: IPreviewConfirmMeta = Machine.flow(
+    'PreviewAction',
+    {
+      extension: false,
+      shell: updateFileType === EUpdateFileType.appShell,
+      store: !!appUpdateInfo.data?.storeUrl?.startsWith('https://'),
+      source: !!(
+        appUpdateInfo.data?.downloadUrl ||
+        appUpdateInfo.data?.jsBundle?.downloadUrl
+      ),
+    },
+    {
+      Store: (): IPreviewConfirmMeta => ({
+        action: 'store',
+        label: ETranslations.update_update_now,
+      }),
+      HelpLink: (): IPreviewConfirmMeta => ({
+        action: 'helpLink',
+        label: ETranslations.update_manual_update,
+      }),
+      Ignore: (): IPreviewConfirmMeta => ({
+        action: 'download',
+        label: ETranslations.update_download_and_verify_text,
+      }),
+      Transfer: (): IPreviewConfirmMeta => ({
+        action: 'download',
+        label: ETranslations.update_download_and_verify_text,
+      }),
+    },
+  );
   const handleToUpdate: IPageFooterProps['onConfirm'] = useCallback(() => {
     const data = appUpdateInfo.data;
     if (!data) return;
     defaultLogger.app.appUpdate.changelogUpdateClicked({
-      action: shouldOpenStore ? 'store' : 'download',
+      action: confirmMeta.action,
     });
     Machine.act(previewAction, {
       Store: () => {
@@ -72,15 +102,16 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
         void requestTransfer(data.status, updateIntent(data));
         navigation.push(EAppUpdateRoutes.DownloadVerify, { isForceUpdate });
       },
+      HelpLink: () => {},
       Ignore: () => {},
     });
   }, [
     appUpdateInfo.data,
+    confirmMeta.action,
     requestTransfer,
     isForceUpdate,
     navigation,
     previewAction,
-    shouldOpenStore,
   ]);
   const handleContactSupport = useCallback(() => {
     if (onContactSupport) {
@@ -89,37 +120,33 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
     }
     void showIntercom();
   }, [onContactSupport]);
+  const help = Machine.flow(
+    'PreviewHelp',
+    { forced: !!isForceUpdate },
+    {
+      true: () => ({
+        stacked: true,
+        onCancelText: intl.formatMessage({
+          id: ETranslations.swap_review_tx_failed_2,
+        }),
+        onCancel: (_close: () => void) => {
+          handleContactSupport();
+        },
+        cancelButtonProps: {
+          testID: AppUpdateTestIDs.contactUsBtn,
+        },
+      }),
+      false: () => ({ stacked: false }),
+    },
+  );
 
   return (
     <Page.Footer>
       <YStack>
         <Page.FooterActions
-          stacked={isForceUpdate}
-          onCancelText={
-            isForceUpdate
-              ? intl.formatMessage({
-                  id: ETranslations.swap_review_tx_failed_2,
-                })
-              : undefined
-          }
-          onCancel={
-            isForceUpdate
-              ? (_close) => {
-                  handleContactSupport();
-                }
-              : undefined
-          }
-          cancelButtonProps={
-            isForceUpdate
-              ? {
-                  testID: AppUpdateTestIDs.contactUsBtn,
-                }
-              : undefined
-          }
+          {...help}
           onConfirmText={intl.formatMessage({
-            id: shouldOpenStore
-              ? ETranslations.update_update_now
-              : ETranslations.update_download_and_verify_text,
+            id: confirmMeta.label,
           })}
           onConfirm={handleToUpdate}
         />

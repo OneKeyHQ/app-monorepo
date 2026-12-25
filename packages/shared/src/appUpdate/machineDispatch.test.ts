@@ -194,10 +194,14 @@ test('update entry points dispatch through Machine', () => {
       'updateDialogs.tsx',
       'updateStrategy.ts',
     ].map((name) => `kit/src/components/AppUpdate/${name}`),
+    'kit/src/components/TabPageHeader/components/HeaderUpdateButton.tsx',
     'kit/src/components/TabPageHeader/components/UpdateCapsule.desktop.tsx',
+    'kit/src/components/TabPageHeader/components/UpdateVerifyReceipt.tsx',
     'kit/src/views/AppUpdate/pages/DownloadVerify.tsx',
     'kit/src/views/AppUpdate/dialogs/showFeaturedChangelogDialog.tsx',
     'kit/src/views/AppUpdate/components/UpdatePreviewActionButton/index.tsx',
+    'kit/src/views/AppUpdate/components/UpdatePreviewActionButton/index.ext.tsx',
+    'kit/src/views/Setting/pages/Tab/CustomElement.tsx',
   ];
   expect(
     checkSources(

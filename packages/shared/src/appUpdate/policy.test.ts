@@ -427,15 +427,22 @@ describe('update checkpoints and action dispatch', () => {
   });
   test('a single click cannot both open a store and start a transfer', () => {
     const actions = {
+      HelpLink: jest.fn(),
       Store: jest.fn(),
       Transfer: jest.fn(),
       Ignore: jest.fn(),
     };
     Machine.act(
-      Machine.rules.PreviewAction({ shell: true, store: true, source: true }),
+      Machine.rules.PreviewAction({
+        extension: false,
+        shell: true,
+        store: true,
+        source: true,
+      }),
       actions,
     );
     expect(actions.Store).toHaveBeenCalledTimes(1);
+    expect(actions.HelpLink).not.toHaveBeenCalled();
     expect(actions.Transfer).not.toHaveBeenCalled();
     expect(actions.Ignore).not.toHaveBeenCalled();
   });
@@ -659,5 +666,130 @@ describe('update checkpoints and action dispatch', () => {
         },
       ),
     ).toBe('wait');
+  });
+
+  test('Phase 3 peripheral UI projections: VerifyReceipt, HeaderSurface, VersionUpToDate, SettingsVersionItem, and Extension PreviewAction', () => {
+    expect(
+      Machine.rules.PreviewAction({
+        extension: true,
+        shell: true,
+        store: true,
+        source: true,
+      }),
+    ).toBe('HelpLink');
+    expect(Machine.rules.PreviewHelp({ forced: true })).toBe(true);
+    expect(Machine.rules.PreviewHelp({ forced: false })).toBe(false);
+
+    // VersionUpToDate treats staleRemote (remote older or initial 0.0.0) and invalidRemote (empty) as up to date
+    expect(
+      Machine.rules.VersionUpToDate({ decision: 'staleRemote', hidden: false }),
+    ).toBe(true);
+    expect(
+      Machine.rules.VersionUpToDate({ decision: 'none', hidden: false }),
+    ).toBe(true);
+    expect(
+      Machine.rules.VersionUpToDate({
+        decision: 'invalidRemote',
+        hidden: false,
+      }),
+    ).toBe(true);
+    expect(
+      Machine.rules.VersionUpToDate({ decision: 'none', hidden: true }),
+    ).toBe(false);
+    expect(
+      Machine.rules.VersionUpToDate({
+        decision: 'appShellUpdate',
+        hidden: false,
+      }),
+    ).toBe(false);
+    expect(
+      Machine.rules.VersionUpToDate({
+        decision: 'jsBundleUpgrade',
+        hidden: false,
+      }),
+    ).toBe(false);
+    expect(
+      Machine.rules.VersionUpToDate({
+        decision: 'jsBundleRollback',
+        hidden: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      Machine.rules.SettingsVersionItem({
+        needUpdate: true,
+        mode: 'Silent',
+        ready: false,
+      }),
+    ).toBe('Current');
+    expect(
+      Machine.rules.SettingsVersionItem({
+        needUpdate: true,
+        mode: 'Silent',
+        ready: true,
+      }),
+    ).toBe('Upgrade');
+
+    const baseHeader = {
+      needUpdate: true,
+      shell: true,
+      mode: 'Silent' as const,
+      ready: false,
+      done: false,
+      manualInstall: false,
+      store: false,
+      source: true,
+      autoDownload: true,
+    };
+    expect(Machine.rules.HeaderSurface(baseHeader)).toBe('CapsuleIdle');
+    expect(
+      Machine.rules.HeaderSurface({ ...baseHeader, autoDownload: false }),
+    ).toBe('CapsuleActive');
+    expect(
+      Machine.rules.HeaderSurface({ ...baseHeader, mode: 'Seamless' }),
+    ).toBe('CapsuleIdle');
+    expect(
+      Machine.rules.HeaderSurface({
+        ...baseHeader,
+        shell: false,
+        mode: 'Manual',
+      }),
+    ).toBe('Button');
+    expect(
+      Machine.rules.HeaderSurface({
+        ...baseHeader,
+        shell: false,
+        mode: 'Silent',
+        ready: false,
+      }),
+    ).toBe('Hidden');
+
+    expect(
+      Machine.rules.VerifyReceipt({
+        row: 'download',
+        status: EAppUpdateStatus.downloadPackageFailed,
+        code: 'NETWORK_ERROR',
+        step: 'download',
+        retrying: true,
+      }),
+    ).toBe('processing');
+    expect(
+      Machine.rules.VerifyReceipt({
+        row: 'content',
+        status: EAppUpdateStatus.verifyPackageFailed,
+        code: 'INTEGRITY_FAILED',
+        step: 'verifyPackage',
+        retrying: false,
+      }),
+    ).toBe('failed');
+    expect(
+      Machine.rules.VerifyReceipt({
+        row: 'content',
+        status: EAppUpdateStatus.failed,
+        code: 'INSTALL_LOCATION',
+        step: 'none',
+        retrying: false,
+      }),
+    ).toBe('done');
   });
 });
