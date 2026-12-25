@@ -11,6 +11,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { TRADING_VIEW_NATIVE_CHART_CONTROLS_HEIGHT } from '@onekeyhq/kit/src/components/TradingView/TradingViewV2/components/TradingViewV2ChartControls';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { PriceChangePercentage } from '../../Market/components/PriceChangePercentage';
 import { TOKEN_SIMPLE_CHART_RANGES } from '../../Market/MarketDetailV2/components/StockSimpleChart';
@@ -29,9 +30,14 @@ import type {
   IStockSimpleChartRangeChange,
 } from '../../Market/MarketDetailV2/components/StockSimpleChart';
 
+// The fixed height, or the least one where the chart fills a native page.
 const CHART_HEIGHT = 320;
+// What the line spans in a chart of `CHART_HEIGHT`; a taller one keeps its slope.
+const MAX_LINE_HEIGHT = 250;
 // Same pills as the range row of Market detail's mobile simple chart.
 const RANGE_BUTTON_HEIGHT = 30;
+/** Lets the chart grow to the bottom of the page's ScrollView. */
+export const ASSET_MARKET_PAGE_CONTENT_STYLE = { flexGrow: 1 } as const;
 const RANGE_ROW_STYLE = { flexGrow: 1, alignItems: 'center' } as const;
 
 /** The change over the charted range, or the 24h one until a line is drawn. */
@@ -58,7 +64,10 @@ export function AssetMarketPriceChange({
   );
 }
 
-/** Needs a `marketV2` context above it. */
+/**
+ * Needs a `marketV2` context above it. On native it fills the height left in a
+ * page that scrolls with `ASSET_MARKET_PAGE_CONTENT_STYLE`.
+ */
 export function AssetMarketSimpleChart({
   coinGeckoId,
   networkId = '',
@@ -88,7 +97,11 @@ export function AssetMarketSimpleChart({
     [livePrice],
   );
   return (
-    <YStack width="100%" testID="asset-market-simple-chart">
+    <YStack
+      width="100%"
+      flexGrow={platformEnv.isNative ? 1 : undefined}
+      testID="asset-market-simple-chart"
+    >
       <XStack
         h={TRADING_VIEW_NATIVE_CHART_CONTROLS_HEIGHT}
         px="$3"
@@ -124,24 +137,34 @@ export function AssetMarketSimpleChart({
           ))}
         </ScrollView>
       </XStack>
-      <Stack height={CHART_HEIGHT} width="100%">
-        <StockSimpleChartContent
-          coinGeckoId={coinGeckoId}
-          networkId={networkId}
-          tokenAddress={tokenAddress}
-          isNative={isNative}
-          tokenDetail={tokenDetail}
-          range={range}
-          priceMode="token"
-          priceScaleFormat="full"
-          retainPreviousRange
-          // A quiet token has no trades in the first range, so open on one that
-          // has them. A range the user picked stays, even when empty.
-          allowAutoFallback={!isRangePicked}
-          onRangeFallback={setRange}
-          onPriceUpdate={onPriceUpdate}
-          onRangeChange={onRangeChange}
-        />
+      <Stack
+        width="100%"
+        {...(platformEnv.isNative
+          ? { flexGrow: 1, minHeight: CHART_HEIGHT }
+          : { height: CHART_HEIGHT })}
+      >
+        {/* Out of the flow, so the measured chart cannot hold the page open
+            when the footer appears or the window shrinks. */}
+        <Stack position="absolute" top={0} right={0} bottom={0} left={0}>
+          <StockSimpleChartContent
+            coinGeckoId={coinGeckoId}
+            networkId={networkId}
+            tokenAddress={tokenAddress}
+            isNative={isNative}
+            tokenDetail={tokenDetail}
+            range={range}
+            priceMode="token"
+            priceScaleFormat="full"
+            maxLineHeight={MAX_LINE_HEIGHT}
+            retainPreviousRange
+            // A quiet token has no trades in the first range, so open on one that
+            // has them. A range the user picked stays, even when empty.
+            allowAutoFallback={!isRangePicked}
+            onRangeFallback={setRange}
+            onPriceUpdate={onPriceUpdate}
+            onRangeChange={onRangeChange}
+          />
+        </Stack>
       </Stack>
     </YStack>
   );
