@@ -1,7 +1,13 @@
 const REMOTE_STACK_MAX = 1200;
 const LOCAL_STACK_MAX = 500;
 const ERROR_MESSAGE_MAX = 240;
-const UTXO_SHAPE_LIMIT = 10;
+
+export type IAdaAmountBucket =
+  | '0'
+  | '<1_ada'
+  | '1_to_10_ada'
+  | '10_to_100_ada'
+  | '>=100_ada';
 
 export type IAdaRemoteErrorDiagnostics = {
   remoteErrorName?: string;
@@ -9,22 +15,16 @@ export type IAdaRemoteErrorDiagnostics = {
   remoteStack?: string;
 };
 
-export type IAdaUtxoShapeSummary = {
-  lovelace: string;
-  assetCount: number;
-  outputIndexType: string;
-};
-
 export type IAdaComposeTxPlanFailedLog = {
   isMaxSend: boolean;
+  useSdkSetMax: boolean;
   isNativeTransfer: boolean;
-  requestedAmount?: string;
+  totalLovelaceBucket: IAdaAmountBucket;
   utxoCount: number;
-  totalLovelace: string;
-  minUtxoLovelace: string | null;
-  maxUtxoLovelace: string | null;
-  totalAssetKinds: number;
-  utxoShapes: IAdaUtxoShapeSummary[];
+  nativeAssetUtxoCount: number;
+  distinctAssetCount: number;
+  hasNonNumericOutputIndex: boolean;
+  hasInvalidLovelaceQuantity: boolean;
   elapsedMs: number;
   errorName?: string;
   errorCode?: string | number;
@@ -112,63 +112,64 @@ export function attachAdaRemoteErrorDiagnostics(error: unknown): unknown {
   return error;
 }
 
+function bucketLovelaceAmount(totalLovelace: bigint): IAdaAmountBucket {
+  if (totalLovelace <= 0n) return '0';
+  if (totalLovelace < 1_000_000n) return '<1_ada';
+  if (totalLovelace < 10_000_000n) return '1_to_10_ada';
+  if (totalLovelace < 100_000_000n) return '10_to_100_ada';
+  return '>=100_ada';
+}
+
 export function summarizeAdaUtxosForDiagnostics(
   utxos: IAdaDiagnosticUtxoLike[],
 ) {
   let totalLovelace = 0n;
-  let minUtxoLovelace: bigint | null = null;
-  let maxUtxoLovelace: bigint | null = null;
+  let nativeAssetUtxoCount = 0;
+  let hasNonNumericOutputIndex = false;
+  let hasInvalidLovelaceQuantity = false;
   const assetUnits = new Set<string>();
-  const utxoShapes: IAdaUtxoShapeSummary[] = [];
 
   for (const utxo of utxos) {
-    let lovelace = 0n;
-    let assetCount = 0;
+    if (typeof utxo.output_index !== 'number') {
+      hasNonNumericOutputIndex = true;
+    }
+    let hasNativeAsset = false;
     for (const item of Array.isArray(utxo.amount) ? utxo.amount : []) {
       if (item?.unit === 'lovelace') {
         if (typeof item.quantity === 'string' && /^\d+$/.test(item.quantity)) {
-          lovelace += BigInt(item.quantity);
+          totalLovelace += BigInt(item.quantity);
+        } else {
+          hasInvalidLovelaceQuantity = true;
         }
       } else if (typeof item?.unit === 'string' && item.unit.length > 0) {
-        assetCount += 1;
+        hasNativeAsset = true;
         assetUnits.add(item.unit);
       }
     }
-    totalLovelace += lovelace;
-    if (minUtxoLovelace === null || lovelace < minUtxoLovelace) {
-      minUtxoLovelace = lovelace;
-    }
-    if (maxUtxoLovelace === null || lovelace > maxUtxoLovelace) {
-      maxUtxoLovelace = lovelace;
-    }
-    if (utxoShapes.length < UTXO_SHAPE_LIMIT) {
-      utxoShapes.push({
-        lovelace: lovelace.toString(),
-        assetCount,
-        outputIndexType: typeof utxo.output_index,
-      });
+    if (hasNativeAsset) {
+      nativeAssetUtxoCount += 1;
     }
   }
 
   return {
+    totalLovelaceBucket: bucketLovelaceAmount(totalLovelace),
     utxoCount: utxos.length,
-    totalLovelace: totalLovelace.toString(),
-    minUtxoLovelace: minUtxoLovelace?.toString() ?? null,
-    maxUtxoLovelace: maxUtxoLovelace?.toString() ?? null,
-    totalAssetKinds: assetUnits.size,
-    utxoShapes,
+    nativeAssetUtxoCount,
+    distinctAssetCount: assetUnits.size,
+    hasNonNumericOutputIndex,
+    hasInvalidLovelaceQuantity,
   };
 }
 
 export function buildAdaComposeTxPlanFailureLog(params: {
   isMaxSend: boolean;
+  useSdkSetMax: boolean;
   isNativeTransfer: boolean;
-  requestedAmount?: string;
   utxos: IAdaDiagnosticUtxoLike[];
   elapsedMs: number;
   error: unknown;
 }): IAdaComposeTxPlanFailedLog {
-  const { error, elapsedMs, requestedAmount } = params;
+  const { error, elapsedMs } = params;
   const errRecord = isRecord(error) ? error : undefined;
   const diagnostics = extractAdaRemoteErrorDiagnostics(error);
   const hasPayloadRemoteStack =
@@ -178,12 +179,8 @@ export function buildAdaComposeTxPlanFailureLog(params: {
 
   return {
     isMaxSend: params.isMaxSend,
+    useSdkSetMax: params.useSdkSetMax,
     isNativeTransfer: params.isNativeTransfer,
-    requestedAmount:
-      typeof requestedAmount === 'string' &&
-      /^\d+(?:\.\d+)?$/.test(requestedAmount)
-        ? requestedAmount
-        : undefined,
     ...summarizeAdaUtxosForDiagnostics(params.utxos),
     elapsedMs: Number.isFinite(elapsedMs) && elapsedMs >= 0 ? elapsedMs : 0,
     errorName: diagnostics?.remoteErrorName,

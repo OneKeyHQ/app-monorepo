@@ -217,6 +217,127 @@ describe('VaultAda MAX send, error/cache guards & diagnostics', () => {
     ]);
   });
 
+  it('retries legacy path once for payable small pure-ADA max (Shelley base -> enterprise)', async () => {
+    const vault = createVault({
+      utxos: [
+        {
+          tx_hash: SAMPLE_TX_HASH,
+          output_index: 0,
+          address: SAMPLE_ADDR,
+          datum_hash: null,
+          amount: [{ unit: 'lovelace', quantity: '1100000' }],
+        },
+      ],
+    });
+    mockComposeTxPlan
+      .mockResolvedValueOnce(
+        makePlan({
+          max: '0',
+          fee: '1100000',
+          inputs: [lovelaceInput('1100000')],
+          outputs: [{ address: SAMPLE_TO_ADDR, amount: '0', assets: [] }],
+          totalSpent: '1100000',
+        }),
+      )
+      .mockResolvedValueOnce(
+        makePlan({
+          max: undefined,
+          fee: '200000',
+          inputs: [lovelaceInput('1100000')],
+          outputs: [{ address: SAMPLE_TO_ADDR, amount: '900000', assets: [] }],
+          totalSpent: '1100000',
+        }),
+      );
+
+    const result = await vault.buildEncodedTx(
+      makeParams({ amount: '1.1', isMaxSend: true }),
+    );
+
+    expect(mockComposeTxPlan).toHaveBeenCalledTimes(2);
+    expect(mockComposeTxPlan.mock.calls[0][4]).toEqual([
+      { address: SAMPLE_TO_ADDR, amount: undefined, assets: [], setMax: true },
+    ]);
+    expect(mockComposeTxPlan.mock.calls[1][4]).toEqual([
+      { address: SAMPLE_TO_ADDR, amount: '1100000', assets: [] },
+    ]);
+    expect(result.fee).toBe('200000');
+    expect(result.outputs).toEqual([
+      { address: SAMPLE_TO_ADDR, amount: '900000', assets: [] },
+    ]);
+    expect(mockLogAdaComposeTxPlanFailed).not.toHaveBeenCalled();
+  });
+
+  it('throws LowerTransactionAmountError when pure-ADA legacy fallback also fails', async () => {
+    const vault = createVault({
+      utxos: [
+        {
+          tx_hash: SAMPLE_TX_HASH,
+          output_index: 0,
+          address: SAMPLE_ADDR,
+          datum_hash: null,
+          amount: [{ unit: 'lovelace', quantity: '950000' }],
+        },
+      ],
+    });
+    mockComposeTxPlan
+      .mockResolvedValueOnce(
+        makePlan({
+          max: '0',
+          fee: '950000',
+          inputs: [lovelaceInput('950000')],
+          outputs: [{ address: SAMPLE_TO_ADDR, amount: '0', assets: [] }],
+          totalSpent: '950000',
+        }),
+      )
+      .mockRejectedValueOnce({
+        code: 'UTXO_VALUE_TOO_SMALL',
+        message: 'UTxO value too small',
+      });
+
+    await expect(
+      vault.buildEncodedTx(makeParams({ amount: '0.95', isMaxSend: true })),
+    ).rejects.toBeInstanceOf(LowerTransactionAmountError);
+    expect(mockComposeTxPlan).toHaveBeenCalledTimes(2);
+    expect(mockLogAdaComposeTxPlanFailed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isMaxSend: true,
+        useSdkSetMax: false,
+        totalLovelaceBucket: '<1_ada',
+      }),
+    );
+  });
+
+  it('does not retry legacy path on invalid setMax plan when UTXOs carry native tokens', async () => {
+    const vault = createVault({
+      utxos: [
+        {
+          tx_hash: SAMPLE_TX_HASH,
+          output_index: 0,
+          address: SAMPLE_ADDR,
+          datum_hash: null,
+          amount: [
+            { unit: 'lovelace', quantity: '1500000' },
+            { unit: `${SAMPLE_POLICY_ID}4d494e`, quantity: '573761' },
+          ],
+        },
+      ],
+    });
+    mockComposeTxPlan.mockResolvedValueOnce(
+      makePlan({
+        max: '0',
+        fee: '1500000',
+        inputs: [lovelaceInput('1500000')],
+        outputs: [{ address: SAMPLE_TO_ADDR, amount: '0', assets: [] }],
+        totalSpent: '1500000',
+      }),
+    );
+
+    await expect(
+      vault.buildEncodedTx(makeParams({ amount: '1.5', isMaxSend: true })),
+    ).rejects.toBeInstanceOf(LowerTransactionAmountError);
+    expect(mockComposeTxPlan).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     [
       'zero max and zero recipient output',
@@ -305,25 +426,27 @@ describe('VaultAda MAX send, error/cache guards & diagnostics', () => {
     ],
     ['payload UTXO_VALUE_TOO_SMALL', withRemoteCode('UTXO_VALUE_TOO_SMALL')],
   ])(
-    'maps %s to LowerTransactionAmountError and logs requestedAmount',
+    'maps %s to LowerTransactionAmountError without logging exact amounts',
     async (_label, error) => {
       const vault = createVault();
       mockComposeTxPlan.mockRejectedValue(error);
       await expect(
         vault.buildEncodedTx(makeParams({ isMaxSend: true })),
       ).rejects.toBeInstanceOf(LowerTransactionAmountError);
+      expect(mockComposeTxPlan).toHaveBeenCalledTimes(1);
       expect(mockLogAdaComposeTxPlanFailed).toHaveBeenCalledTimes(1);
-      expect(mockLogAdaComposeTxPlanFailed).toHaveBeenCalledWith(
-        expect.objectContaining({
-          isMaxSend: true,
-          isNativeTransfer: true,
-          requestedAmount: '19799097',
-        }),
-      );
+      const logged = mockLogAdaComposeTxPlanFailed.mock.calls[0][0];
+      expect(logged).toMatchObject({
+        isMaxSend: true,
+        useSdkSetMax: true,
+        isNativeTransfer: true,
+        totalLovelaceBucket: '10_to_100_ada',
+      });
+      expect(stringifyFunc(logged)).not.toContain('19799097');
     },
   );
 
-  it('logs sanitized diagnostics (incl. Byron addresses) and preserves WKWebView remoteStack on abort', async () => {
+  it('logs sanitized structural diagnostics (no exact amounts, incl. Byron scrubbing) and does not retry on abort', async () => {
     const utxos = Array.from({ length: 12 }, (_, idx) => ({
       tx_hash: SAMPLE_TX_HASH,
       output_index: idx,
@@ -357,21 +480,23 @@ describe('VaultAda MAX send, error/cache guards & diagnostics', () => {
       vault.buildEncodedTx(makeParams({ isMaxSend: true })),
     ).rejects.toBe(bgError);
 
+    expect(mockComposeTxPlan).toHaveBeenCalledTimes(1);
     expect(mockLogAdaComposeTxPlanFailed).toHaveBeenCalledTimes(1);
     const logged = mockLogAdaComposeTxPlanFailed.mock.calls[0][0];
     expect(logged).toMatchObject({
       isMaxSend: true,
+      useSdkSetMax: true,
       isNativeTransfer: true,
-      requestedAmount: '19799097',
+      totalLovelaceBucket: '10_to_100_ada',
       utxoCount: 12,
-      minUtxoLovelace: '1000000',
-      maxUtxoLovelace: '2100000',
-      totalAssetKinds: 1,
+      nativeAssetUtxoCount: 12,
+      distinctAssetCount: 1,
+      hasNonNumericOutputIndex: false,
+      hasInvalidLovelaceQuantity: false,
       errorName: 'Error',
       errorMessage: 'abort',
     });
     expect(logged.elapsedMs).toBeGreaterThanOrEqual(0);
-    expect(logged.utxoShapes).toHaveLength(10);
     expect(logged.remoteStack).toContain('wasm2js_trap');
     expect(logged.remoteStack).toContain('$1234');
     expect(logged.localStack).toBeTruthy();
@@ -390,6 +515,11 @@ describe('VaultAda MAX send, error/cache guards & diagnostics', () => {
       SAMPLE_TX_HASH,
       SAMPLE_XPUB,
       SAMPLE_POLICY_ID,
+      '19799097',
+      '18600000',
+      '1000000',
+      '2100000',
+      '573761',
     ]) {
       expect(serialized).not.toContain(secret);
     }
