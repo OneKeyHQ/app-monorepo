@@ -101,7 +101,7 @@ export function usePerpsNativeChartLiquidationMap(
   const theme = useTheme();
   const themeName = useThemeName();
   const guideColor = theme.text.val;
-  const noDataColor = theme.textSubdued.val;
+  const noteColor = theme.textSubdued.val;
   const activeInstrument = useActivePerpsChartInstrument();
   const { coin, mode } = target ?? activeInstrument;
   const isOffered = mode === 'perp' && !!coin;
@@ -362,18 +362,22 @@ export function usePerpsNativeChartLiquidationMap(
       // A rail on the left keeps its strip while the map is on its way: the
       // candles beside it stay in place when the map arrives.
       const isLeftRail = settings.layout === 'rail' && settings.side === 'left';
+      const emptyNote = {
+        backgroundColor,
+        color: noteColor,
+        text: intl.formatMessage({
+          id: hasNoData
+            ? ETranslations.perp_liquidation_map_no_data__desc
+            : ETranslations.perp_liquidation_map_none_in_view__desc,
+        }),
+      };
       if (hasNoData || (isEnabled && isLeftRail && groups.length === 0)) {
-        const text = intl.formatMessage({
-          id: ETranslations.perp_liquidation_map_no_data__desc,
-        });
         return [
           {
             id,
             type: 'liquidationMap',
             props: {
-              emptyNote: hasNoData
-                ? { backgroundColor, color: noDataColor, text }
-                : undefined,
+              emptyNote: hasNoData ? emptyNote : undefined,
               groups,
               // No strip for a market without a map.
               layout: hasNoMarket ? undefined : settings.layout,
@@ -404,6 +408,7 @@ export function usePerpsNativeChartLiquidationMap(
                     : undefined,
               }
             : undefined,
+          emptyNote,
           groupIndex:
             groupIndex !== undefined && groupIndex >= 0
               ? groupIndex
@@ -468,7 +473,7 @@ export function usePerpsNativeChartLiquidationMap(
       intl,
       isEnabled,
       longColor,
-      noDataColor,
+      noteColor,
       settings.changes,
       settings.cumulative,
       settings.cumulativeStyle,

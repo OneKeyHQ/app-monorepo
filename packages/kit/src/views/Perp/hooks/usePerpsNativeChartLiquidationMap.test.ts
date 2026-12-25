@@ -355,7 +355,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     rerender(BTC);
     const drawn = findMap(result.current.chartComponents)?.props;
     expect(drawn?.groups).toEqual(getPerpLiquidationMapBucketGroups(MAP));
-    expect(drawn?.emptyNote).toBeUndefined();
+    expect(drawn?.emptyNote?.text).toBe('No liquidation levels in view');
   });
 
   it('asks for the previous snapshot only when change marks are on', () => {

@@ -490,6 +490,25 @@ describe('when the web chart is settled', () => {
     expect(onLiquidationMapHover).not.toHaveBeenCalled();
   });
 
+  it('follows the pointer for a map that can say none of its levels is in view', async () => {
+    const emptyNote = { text: '-', color: 'gray', backgroundColor: 'white' };
+    const props = { emptyNote, longColor: '', shortColor: '' };
+    const groups = [{ buckets: [] }];
+    const onLiquidationMapHover = jest.fn();
+    const { getByTestId } = await renderChart({
+      testID: 'chart',
+      chartComponents: [
+        { id: 'map', type: 'liquidationMap', props: { ...props, groups } },
+      ],
+      onLiquidationMapHover,
+    });
+    fireEvent.pointerMove(getByTestId('chart-price-axis-interaction'));
+    act(() => jest.advanceTimersByTime(32));
+    expect(onLiquidationMapHover).toHaveBeenLastCalledWith(
+      expect.objectContaining({ componentId: 'map' }),
+    );
+  });
+
   // OK-70096: over the map, the button covers its bars and its total.
   it.each([
     { layout: 'dock', yAxis: false, right: 400 },

@@ -4390,6 +4390,7 @@
   "perp_liquidation_map_more_longs__desc": "多头为空头的 {ratio} 倍",
   "perp_liquidation_map_more_shorts__desc": "空头为多头的 {ratio} 倍",
   "perp_liquidation_map_no_data__desc": "暂无清算数据",
+  "perp_liquidation_map_none_in_view__desc": "当前画面内没有清算价位",
   "perp_liquidation_map_notional__title": "名义价值",
   "perp_liquidation_map_only_longs__desc": "仅有多头",
   "perp_liquidation_map_only_shorts__desc": "仅有空头",

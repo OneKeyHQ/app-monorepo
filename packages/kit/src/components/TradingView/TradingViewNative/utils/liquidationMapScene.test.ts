@@ -1001,6 +1001,7 @@ describe('TradingViewNative liquidation map scene', () => {
       ({ layout, side, x, y }) => {
         const { paintOf, scene } = buildNote('No data', { layout, side });
         const top = PANE_BOTTOM + y;
+        const [box, text] = scene.plotCommands;
         expect(scene).toEqual({
           axisCommands: [],
           coveredRects: [],
@@ -1011,9 +1012,9 @@ describe('TradingViewNative liquidation map scene', () => {
             expect.objectContaining({ height: 15, width: 50, x, y: top }),
             expect.objectContaining({ text: 'No data', x: x + 4, y: top + 11 }),
           ],
+          plotTotals: [{ commands: [text], limitY: PANE_TOP, rect: box }],
           stripCommands: layout === 'rail' ? [] : undefined,
         });
-        const [, text] = scene.plotCommands;
         expect(paintOf(text)).toEqual({ color: '#999999', opacity: 1 });
       },
     );
@@ -1035,6 +1036,116 @@ describe('TradingViewNative liquidation map scene', () => {
         const { scene } = buildNote('No data', { side: 'left' }, control);
         expect(scene.plotCommands[0]).toMatchObject({ y: PANE_BOTTOM - 18 });
       }
+    });
+
+    it('moves up off lines and their labels, not off candles and marks', () => {
+      const all = { width: PLOT_WIDTH, x: PLOT_LEFT };
+      const rect = (y: number, height: number) => ({
+        ...all,
+        height,
+        y: PANE_BOTTOM + y,
+      });
+      const clear = (
+        lines: ReturnType<typeof rect>[],
+        others: typeof lines = [],
+      ) => {
+        const { scene } = buildNote('No data', { side: 'right' });
+        clearTradingViewNativeLiquidationMapTotals({
+          getCandles: () => others,
+          lines,
+          marks: [...lines, ...others],
+          totals: scene.plotTotals,
+        });
+        const [box, text] = scene.plotCommands.flatMap((command) =>
+          'y' in command ? [command.y - PANE_BOTTOM] : [],
+        );
+        // As one.
+        expect(text).toBe(box + 11);
+        return box;
+      };
+      expect(clear([])).toBe(-18);
+      expect(clear([], [rect(-30, 20)])).toBe(-18);
+      // 15 high and 3 over the line, or over the next one where it reaches it.
+      expect(clear([rect(-10, 8)])).toBe(-28);
+      expect(clear([rect(-10, 8)], [rect(-30, 20)])).toBe(-28);
+      expect(clear([rect(-10, 8), rect(-40, 20)])).toBe(-58);
+      // Beside it, and where they leave no room in the pane.
+      expect(clear([{ ...rect(-10, 8), width: 20 }])).toBe(-18);
+      expect(clear([rect(-PRICE_CHART_HEIGHT, 190)])).toBe(-18);
+    });
+  });
+
+  describe('with levels, none of them in view', () => {
+    const buildLevel = (
+      level: { priceLow: number; priceHigh: number },
+      props: Partial<IMapProps> = {},
+      canvasWidth = CANVAS_WIDTH,
+    ) => {
+      const { scene } = buildScene(
+        [
+          createMap([{ ...level, notionalUsd: 1000, side: 'short' }], {
+            backgroundColor: '#ffffff',
+            cumulative: { longLabel: 'L', shortLabel: 'S', style: 'line' },
+            emptyNote: { backgroundColor: '#fff', color: '#999', text: 'None' },
+            guideColor: '#111111',
+            ...props,
+          }),
+        ],
+        undefined,
+        { canvasWidth, cornerControl: { ...CORNER, top: PANE_BOTTOM - 10 } },
+      );
+      const texts = [
+        ...scene.plotCommands,
+        ...scene.axisCommands,
+        ...scene.overlayCommands,
+        ...(scene.stripCommands ?? []),
+      ].flatMap((command) =>
+        command.kind === 'text' ? [[command.text, command.x, command.y]] : [],
+      );
+      return { scene, texts };
+    };
+
+    it.each([
+      { layout: 'dock', side: 'right', x: LABEL_RIGHT - 32 },
+      { layout: 'axis', side: 'left', x: LABEL_RIGHT - 32 },
+      { layout: 'ribbons', side: 'right', x: LABEL_RIGHT - 32 },
+      { layout: 'rail', side: 'right', x: LABEL_RIGHT - 32 },
+      // Without a price axis the rail covers the end of the plot.
+      { layout: 'rail', side: 'right', x: LABEL_RIGHT - 64 - 32, axis: 0 },
+      // Over the control in the corner.
+      { layout: 'dock', side: 'left', x: PLOT_LEFT },
+      { layout: 'ribbons', side: 'left', x: PLOT_LEFT },
+      { layout: 'rail', side: 'left', x: PLOT_LEFT },
+    ] as const)(
+      'says so in place of the bars and the totals ($layout, $side, $x)',
+      ({ layout, side, x, ...others }) => {
+        const { scene, texts } = buildLevel(
+          { priceLow: 210, priceHigh: 220 },
+          { layout, side },
+          'axis' in others ? PRICE_AXIS_X : undefined,
+        );
+        const y = PANE_BOTTOM - (x === PLOT_LEFT ? 28 : 18);
+        expect(texts).toEqual([['None', x + 4, y + 11]]);
+        expect(scene.plotCommands).toContainEqual(
+          expect.objectContaining({ height: 15, width: 32, x, y }),
+        );
+      },
+    );
+
+    it.each([
+      ['a bar', 155, 160],
+      ['the end of a bar without a total', 199, 210],
+      ['a row of pixels', 199.5, 199.6],
+      ['a bar the price is past', 130, 140],
+    ])('says nothing beside %s', (_, priceLow, priceHigh) => {
+      const { scene, texts } = buildLevel({ priceLow, priceHigh });
+      expect(scene.plotCommands).toContainEqual(
+        expect.objectContaining({
+          customPaintId: expect.stringContaining(':short') as string,
+          kind: 'rect',
+        }),
+      );
+      expect(texts.map(([text]) => text)).not.toContain('None');
     });
   });
 

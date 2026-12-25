@@ -1056,6 +1056,116 @@ describe('TradingViewNative shared chart scene', () => {
       expect(byTrade.liquidationMapHover?.referencePrice).toBe(101);
       expect(isShortFaded(byTrade)).toBe(false);
     });
+
+    describe.each([
+      ['no level in view', [{ notionalUsd: 1, priceHigh: 210, priceLow: 200 }]],
+      ['no data', []],
+    ])('that has %s', (_, levels) => {
+      const layout = buildWithMap().layout!;
+      const bottom =
+        TRADING_VIEW_NATIVE_CHART_TOP_PADDING + layout.priceChartHeight;
+      const build = (
+        side: 'left' | 'right',
+        lines: { offset: number; variant?: 'order'; y: number }[] = [],
+        viewport?: { offset: number; zoomScale: number },
+      ) => {
+        const { commands, referenceLineRects } = buildWithMap(
+          {
+            emptyNote: { backgroundColor: '#fff', color: '#999', text: 'None' },
+            groups: levels.map((level) => ({
+              buckets: [{ ...level, side: 'short' }],
+            })),
+            side,
+          },
+          undefined,
+          undefined,
+          101,
+          viewport,
+          lines.map(({ offset, variant, y }, index) => ({
+            id: `line-${index}`,
+            type: 'referenceLine',
+            props: {
+              anchor: {
+                type: 'price',
+                price: getTradingViewNativePriceAtY({ ...layout, y })!,
+              },
+              color: '#111',
+              interactive: false,
+              label: {
+                backgroundColor: '#fff',
+                color: '#111',
+                offset,
+                variant,
+              },
+              style: 'dashed',
+              title: 'Line',
+            },
+          })),
+        );
+        const [note] = commands.flatMap((command) =>
+          command.kind === 'rect' &&
+          command.customPaintId === 'liquidationMap:map:emptyBackground'
+            ? [command]
+            : [],
+        );
+        return { commands, note, rects: referenceLineRects! };
+      };
+
+      it.each(['left', 'right'] as const)(
+        'keeps its text off lines and their labels (%s)',
+        (side) => {
+          const rest = build(side).note;
+          expect(rest.y).toBe(bottom - 18);
+          const order = { variant: 'order' as const, up: 0 };
+          for (const lines of [
+            [{ ...order, offset: 10 }],
+            [{ ...order, offset: rest.x - 5 }],
+            // A position.
+            [{ offset: 16, up: 0 }],
+            // Labels that push each other away from their lines.
+            [
+              { ...order, offset: 10 },
+              { ...order, offset: 10, up: 6 },
+            ],
+          ]) {
+            const tops: number[] = [];
+            for (let y = bottom - 60; y <= bottom; y += 1) {
+              const { note, rects } = build(
+                side,
+                lines.map(({ up, ...line }) => ({ ...line, y: y - up })),
+              );
+              expect(rects).toHaveLength(lines.length * 2);
+              for (const rect of rects) {
+                expect(
+                  rect.x >= note.x + note.width ||
+                    rect.x + rect.width <= note.x ||
+                    rect.y >= note.y + note.height ||
+                    rect.y + rect.height <= note.y,
+                ).toBe(true);
+              }
+              tops.push(note.y);
+            }
+            // One step up, and then down along with what is on its place.
+            expect(tops[0]).toBe(rest.y);
+            expect(
+              tops.filter((top, index) => top < tops[index - 1]),
+            ).toHaveLength(1);
+          }
+        },
+      );
+
+      it('keeps its text in place under candles and the label of the lowest price', () => {
+        const { commands, note } = build('left', [], {
+          offset: -240,
+          zoomScale: 1,
+        });
+        // The label is 11 high, its middle at the end of the pane.
+        expect(commands).toContainEqual(
+          expect.objectContaining({ font: 'legend', text: '97.00', x: 24.5 }),
+        );
+        expect(note).toMatchObject({ width: 32, x: 0, y: bottom - 18 });
+      });
+    });
   });
 
   it('renders active overlays and includes Bollinger bands in auto scale', () => {

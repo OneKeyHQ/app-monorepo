@@ -325,7 +325,7 @@ export interface ITradingViewNativeLiquidationMapComponent {
     backgroundColor?: string;
     /** Marks ranges that grew, shrank or appeared since the previous snapshot. */
     showChanges?: boolean;
-    /** Said on the map's side of the plot while `groups` has nothing to draw. */
+    /** Said on the map's side of the plot while no level of it is in view. */
     emptyNote?: { text: string; color: string; backgroundColor: string };
   };
 }
