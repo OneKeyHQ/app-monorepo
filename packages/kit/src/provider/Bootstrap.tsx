@@ -11,8 +11,8 @@ import {
   Image,
   SizableText,
   YStack,
-  getDialogInstances,
   getFormInstances,
+  isAnyDialogOpen,
   rootNavigationRef,
   useShortcuts,
   willTabFocusTransition,
@@ -158,10 +158,9 @@ async function getPerpTabRoute() {
     : ETabRoutes.Perp;
 }
 
-const useDesktopEvents = platformEnv.isDesktop
+export const useDesktopEvents = platformEnv.isDesktop
   ? () => {
       const formInstances = getFormInstances();
-      const dialogInstances = getDialogInstances();
       const intl = useIntl();
       const navigation = useAppNavigation();
       const onLock = useOnLockCallback();
@@ -256,7 +255,7 @@ const useDesktopEvents = platformEnv.isDesktop
 
           const allModalRoutes = getAllModalRoutes();
 
-          if (!allModalRoutes || dialogInstances.length !== 0) {
+          if (!allModalRoutes || isAnyDialogOpen()) {
             return;
           }
 
@@ -292,7 +291,7 @@ const useDesktopEvents = platformEnv.isDesktop
             navigateAction?.();
           }, 100);
         },
-        [intl, formInstances, dialogInstances],
+        [intl, formInstances],
       );
 
       useEffect(() => {
@@ -397,6 +396,9 @@ const useDesktopEvents = platformEnv.isDesktop
             });
             break;
           case EShortcutEvents.NewTab2:
+            if (isAnyDialogOpen()) {
+              break;
+            }
             if (platformEnv.isDesktop) {
               navigation.switchTab(ETabRoutes.MultiTabBrowser);
               void timerUtils.wait(50).then(() => {
