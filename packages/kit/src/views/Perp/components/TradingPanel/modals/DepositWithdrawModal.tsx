@@ -87,11 +87,10 @@ import {
   MIN_WITHDRAW_AMOUNT,
   USDC_TOKEN_INFO,
   USDC_WITHDRAW_DESTINATIONS,
-  WITHDRAW_FEE,
+  USDC_WITHDRAW_GAS_RESERVE,
   getUsdcWithdrawDestination,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type {
-  IUsdcWithdrawDestinationConfig,
   IUsdcWithdrawDestinationId,
   IUsdcWithdrawFeeQuote,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
@@ -132,7 +131,8 @@ import {
   usePerpsDepositQuoteAmount,
 } from './usePerpsAmountInput';
 import { useUsdcWithdrawRouting } from './useUsdcWithdrawRouting';
-import { formatUsdcWithdrawFeeText } from './withdrawFeeDisplayUtils';
+import { useWithdrawRetry } from './useWithdrawRetry';
+import { getWithdrawFeeState } from './withdrawFeeDisplayUtils';
 
 import type { RouteProp } from '@react-navigation/native';
 import type { IntlShape } from 'react-intl';
@@ -146,39 +146,12 @@ const PERP_DESKTOP_DEPOSIT_AMOUNT_INPUT_BLOCK_HEIGHT = 220;
 const PERP_ANDROID_DEPOSIT_AMOUNT_INPUT_BLOCK_HEIGHT = 176;
 const PERP_DESKTOP_DEPOSIT_SELECT_TOKEN_LIST_HEIGHT = 430;
 const PERP_NATIVE_DEPOSIT_WITHDRAW_ESTIMATED_CONTENT_HEIGHT = 300;
-const WITHDRAW_QUOTE_REFRESH_INTERVAL_MS = 30_000;
 const LIFI_FALLBACK_LOGO = require('@onekeyhq/kit/assets/perps/lifi-logo.png');
 
-function getWithdrawFeeKey(
-  destination: IUsdcWithdrawDestinationConfig,
-  route: 'bridge' | 'cctp' | undefined,
-) {
-  if (destination.transferType === 'hyperEvm') {
-    return destination.id;
-  }
-  return route ? `${destination.id}:${route}` : undefined;
-}
-
-// Quotes survive the modal unmounting: the fee of a destination does not depend
-// on anything in the form, and refetching it on every open blanks the row.
-const withdrawFeeQuoteCache: Record<string, IUsdcWithdrawFeeQuote> = {};
-
-function isSameWithdrawFeeQuote(
-  a: IUsdcWithdrawFeeQuote | undefined,
-  b: IUsdcWithdrawFeeQuote,
-) {
-  return (
-    a?.components.length === b.components.length &&
-    a.components.every((component, index) => {
-      const next = b.components[index];
-      return (
-        component.kind === next.kind &&
-        component.amount === next.amount &&
-        component.isEstimate === next.isEstimate
-      );
-    })
-  );
-}
+// Public CCTP fees only. The background service scopes reserves by address.
+const withdrawFeeQuoteCache: Partial<
+  Record<IUsdcWithdrawDestinationId, IUsdcWithdrawFeeQuote>
+> = {};
 
 function hasPositivePerpsDepositTokenAmount(tokenAmount?: string) {
   if (!tokenAmount) {
@@ -399,19 +372,18 @@ function DepositWithdrawContent({
   }, [setAmount]);
   const {
     withdrawRoute,
+    isWithdrawRouteReady,
+    hasWithdrawRouteFetchFailed,
     withdrawDestinationId,
     withdrawDestinations,
+    setRouteResult,
     refreshWithdrawRoute,
+    retryWithdrawRoute,
   } = useUsdcWithdrawRouting({
     enabled: selectedAction === 'withdraw',
     isSubmitting,
     onRoutingChange: resetWithdrawAmount,
   });
-  // Seeded from the module cache so reopening the form does not blank the row
-  // again; the effects below refresh it on every open.
-  const [withdrawFeeQuotes, setWithdrawFeeQuotes] = useState<
-    Record<string, IUsdcWithdrawFeeQuote>
-  >(() => ({ ...withdrawFeeQuoteCache }));
   const [desktopDepositPage, setDesktopDepositPage] = useState<
     'form' | 'selectToken'
   >('form');
@@ -422,35 +394,49 @@ function DepositWithdrawContent({
       USDC_WITHDRAW_DESTINATIONS[3],
     [withdrawDestinationId],
   );
-  const requestedWithdrawFeeKeysRef = useRef<Set<string>>(new Set());
-  const storeWithdrawFeeQuote = useCallback(
-    (key: string, quote: IUsdcWithdrawFeeQuote) => {
-      withdrawFeeQuoteCache[key] = quote;
-      setWithdrawFeeQuotes((current) =>
-        isSameWithdrawFeeQuote(current[key], quote)
-          ? current
-          : { ...current, [key]: quote },
-      );
+  const needsCctpFee =
+    selectedAction === 'withdraw' &&
+    selectedWithdrawDestination.transferType === 'cctp' &&
+    withdrawRoute === 'cctp';
+  const {
+    result: feeResult,
+    run: refreshWithdrawFee,
+    setResult: setFeeResult,
+  } = usePromiseResult(
+    async () => {
+      if (!needsCctpFee) return undefined;
+      const quote = await backgroundApiProxy.serviceHyperliquidExchange
+        .getUsdcWithdrawFee({ destinationId: withdrawDestinationId })
+        .catch(() => undefined);
+      return { destinationId: withdrawDestinationId, quote };
     },
-    [],
+    [needsCctpFee, withdrawDestinationId],
+    {
+      revalidateOnFocus: true,
+      revalidateOnReconnect: true,
+      overrideIsFocused: (focused) => focused && needsCctpFee,
+    },
   );
-  const withdrawFeeKey = getWithdrawFeeKey(
-    selectedWithdrawDestination,
-    withdrawRoute,
-  );
-  const withdrawFeeQuote = withdrawFeeKey
-    ? withdrawFeeQuotes[withdrawFeeKey]
-    : undefined;
-  const cctpFeeComponent = withdrawFeeQuote?.components.find(
-    (component) => component.kind === 'cctpForwarding',
-  );
+  const currentFee =
+    needsCctpFee && feeResult?.destinationId === withdrawDestinationId
+      ? feeResult
+      : undefined;
+  useEffect(() => {
+    if (
+      currentFee?.quote &&
+      !currentFee.quote.components.some((item) => item.isEstimate)
+    ) {
+      withdrawFeeQuoteCache[currentFee.destinationId] = currentFee.quote;
+    }
+  }, [currentFee]);
   const shouldReserveWithdrawGas =
     selectedWithdrawDestination.transferType === 'hyperEvm' ||
     withdrawRoute === 'cctp';
   const needsWithdrawReserve =
     selectedAction === 'withdraw' && shouldReserveWithdrawGas;
   const {
-    result: withdrawReserve,
+    result: reserveResult,
+    setResult: setReserveResult,
     isLoading: isCheckingWithdrawReserve,
     run: refreshWithdrawReserve,
   } = usePromiseResult(
@@ -462,11 +448,14 @@ function DepositWithdrawContent({
       ) {
         return undefined;
       }
-      return backgroundApiProxy.serviceHyperliquidExchange.getUsdcWithdrawReserve(
-        {
-          userAccountId: selectedAccount.accountId,
-        },
-      );
+      const reserve = await backgroundApiProxy.serviceHyperliquidExchange
+        .getUsdcWithdrawReserve({ userAccountId: selectedAccount.accountId })
+        .catch(() => undefined);
+      return {
+        accountId: selectedAccount.accountId,
+        address: selectedAccount.accountAddress.toLowerCase(),
+        reserve,
+      };
     },
     [
       needsWithdrawReserve,
@@ -481,8 +470,14 @@ function DepositWithdrawContent({
       revalidateOnReconnect: true,
     },
   );
+  const currentReserve =
+    reserveResult?.accountId === selectedAccount.accountId &&
+    reserveResult?.address === selectedAccount.accountAddress?.toLowerCase()
+      ? reserveResult
+      : undefined;
+  const withdrawReserve = currentReserve?.reserve;
   const hasWithdrawAccountChanged =
-    needsWithdrawReserve &&
+    selectedAction === 'withdraw' &&
     (activeAccount.accountId !== selectedAccount.accountId ||
       activeAccount.accountAddress?.toLowerCase() !==
         selectedAccount.accountAddress?.toLowerCase());
@@ -493,29 +488,30 @@ function DepositWithdrawContent({
       selectedAccount.accountAddress?.toLowerCase()
       ? withdrawReserve
       : undefined;
-  const isWithdrawReserveReady =
-    !needsWithdrawReserve || Boolean(matchedWithdrawReserve);
+  const {
+    feeText: withdrawFeeText,
+    ready: feeReady,
+    cctpFee,
+    feeConfirmed,
+  } = getWithdrawFeeState({
+    destination: selectedWithdrawDestination,
+    route: withdrawRoute,
+    routeReady: isWithdrawRouteReady,
+    quote: currentFee?.quote,
+    cachedQuote: withdrawFeeQuoteCache[withdrawDestinationId],
+    reserve: matchedWithdrawReserve,
+  });
+  const isWithdrawDestinationReady = feeReady && !hasWithdrawAccountChanged;
   const hasWithdrawReserveFetchFailed =
     needsWithdrawReserve &&
+    Boolean(currentReserve) &&
     !hasWithdrawAccountChanged &&
     isCheckingWithdrawReserve === false &&
-    !matchedWithdrawReserve;
-  // Gated on the confirmed quote, never the preview: submitting against a fee the
-  // row never showed would take the difference out of the principal.
-  const isWithdrawFeeQuoteComplete =
-    Boolean(withdrawFeeQuote) &&
-    withdrawFeeQuote?.components.every((component) =>
-      Boolean(component.amount),
-    );
-  const isWithdrawDestinationReady =
-    selectedAction !== 'withdraw' ||
-    (isWithdrawReserveReady &&
-      isWithdrawFeeQuoteComplete &&
-      (selectedWithdrawDestination.transferType === 'hyperEvm' ||
-        withdrawRoute === 'cctp' ||
-        (withdrawRoute === 'bridge' &&
-          selectedWithdrawDestination.transferType === 'cctp' &&
-          selectedWithdrawDestination.supportsLegacyBridge)));
+    (!matchedWithdrawReserve || matchedWithdrawReserve.isEstimate);
+  const routeFailed =
+    selectedWithdrawDestination.transferType === 'cctp' &&
+    hasWithdrawRouteFetchFailed;
+  const feeFailed = Boolean(currentFee && !feeConfirmed);
   const cachedDepositTokens = useMemo(
     () => getPerpsDepositTokenDisplayList(tokens),
     [tokens],
@@ -1044,7 +1040,9 @@ function DepositWithdrawContent({
 
   const maximumWithdrawAmountBN = useMemo(() => {
     const maximum = shouldReserveWithdrawGas
-      ? availableBalanceBN.minus(matchedWithdrawReserve?.reserve ?? 0)
+      ? availableBalanceBN.minus(
+          matchedWithdrawReserve?.reserve ?? USDC_WITHDRAW_GAS_RESERVE,
+        )
       : availableBalanceBN;
     return BigNumber.maximum(maximum, 0).decimalPlaces(
       USDC_TOKEN_INFO.decimals,
@@ -1071,14 +1069,12 @@ function DepositWithdrawContent({
 
   const minimumWithdrawAmountBN = useMemo(() => {
     const configuredMinimum = new BigNumber(MIN_WITHDRAW_AMOUNT);
-    if (!cctpFeeComponent?.amount) {
+    if (!cctpFee) {
       return configuredMinimum;
     }
-    const amountAboveFee = new BigNumber(cctpFeeComponent.amount).plus(
-      '0.000001',
-    );
+    const amountAboveFee = new BigNumber(cctpFee).plus('0.000001');
     return BigNumber.maximum(configuredMinimum, amountAboveFee);
-  }, [cctpFeeComponent?.amount]);
+  }, [cctpFee]);
   const minimumWithdrawAmountText = minimumWithdrawAmountBN.toFixed();
 
   const isValidAmount = useMemo(() => {
@@ -1500,7 +1496,7 @@ function DepositWithdrawContent({
       !isValidAmount ||
       !selectedAccount.accountAddress ||
       !checkAccountSupport ||
-      !isWithdrawDestinationReady
+      (selectedAction === 'withdraw' && !isWithdrawDestinationReady)
     )
       return;
 
@@ -1639,8 +1635,10 @@ function DepositWithdrawContent({
             selectedWithdrawDestination.transferType === 'cctp'
               ? withdrawRoute
               : undefined,
-          expectedCctpFee:
-            withdrawRoute === 'cctp' ? cctpFeeComponent?.amount : undefined,
+          expectedCctpFee: cctpFee,
+          expectedReserve: needsWithdrawReserve
+            ? matchedWithdrawReserve?.reserve
+            : undefined,
         });
         withdrawalSubmitted = true;
         void backgroundApiProxy.serviceHyperliquidSubscription.enableLedgerUpdatesSubscription();
@@ -1655,8 +1653,14 @@ function DepositWithdrawContent({
         logDirectDepositFailure('build', getPerpDepositErrorCode(error));
       }
       if (selectedAction === 'withdraw') {
-        void refreshWithdrawReserve();
+        // Re-enable the form only after recovery. Routing runs again when
+        // isSubmitting clears, so it can pick up a changed server policy.
+        setRouteResult(undefined);
+        setFeeResult(undefined);
+        setReserveResult(undefined);
         void refreshWithdrawRoute();
+        void refreshWithdrawReserve();
+        void refreshWithdrawFee();
       }
       console.error(`[DepositWithdrawModal.${selectedAction}] Failed:`, error);
       throw error;
@@ -1682,7 +1686,7 @@ function DepositWithdrawContent({
     isArbitrumUsdcToken,
     normalizeTxConfirm,
     amount,
-    cctpFeeComponent?.amount,
+    cctpFee,
     selectedWithdrawDestination.transferType,
     withdrawDestinationId,
     withdrawRoute,
@@ -1693,8 +1697,14 @@ function DepositWithdrawContent({
     withdraw,
     isDepositQuotePendingDebounce,
     shouldRefreshDepositQuote,
+    setRouteResult,
+    setFeeResult,
+    setReserveResult,
     refreshWithdrawRoute,
     refreshWithdrawReserve,
+    refreshWithdrawFee,
+    needsWithdrawReserve,
+    matchedWithdrawReserve?.reserve,
   ]);
 
   const nativeInputProps = platformEnv.isNativeIOS
@@ -1740,7 +1750,35 @@ function DepositWithdrawContent({
     };
   }, [selectedAccount.accountId]);
 
+  const { showRetry, isRetrying, retry } = useWithdrawRetry({
+    scopeKey: [
+      selectedAccount.accountId,
+      selectedAccount.accountAddress?.toLowerCase(),
+      withdrawDestinationId,
+      withdrawRoute,
+    ].join(':'),
+    routeReady: isWithdrawRouteReady,
+    enabled:
+      selectedAction === 'withdraw' &&
+      checkAccountSupport &&
+      !hasWithdrawAccountChanged &&
+      !isSubmitting,
+    ready: isWithdrawDestinationReady,
+    errorMessage: intl.formatMessage({
+      id: ETranslations.global_unknown_error_retry_message,
+    }),
+    routeFailed,
+    retryRoute: retryWithdrawRoute,
+    retryFee: feeFailed ? refreshWithdrawFee : undefined,
+    retryReserve: hasWithdrawReserveFetchFailed
+      ? refreshWithdrawReserve
+      : undefined,
+  });
+
   const buttonText = useMemo(() => {
+    if (showRetry) {
+      return intl.formatMessage({ id: ETranslations.global_retry });
+    }
     if (selectedAction === 'withdraw' && !checkAccountSupport) {
       return intl.formatMessage({
         id: ETranslations.tx_confirm_watch_only_cant_sign__title,
@@ -1791,6 +1829,7 @@ function DepositWithdrawContent({
   }, [
     checkAccountSupport,
     isInsufficientBalance,
+    showRetry,
     intl,
     multipleStepText,
     shouldApprove,
@@ -2264,12 +2303,8 @@ function DepositWithdrawContent({
       withdrawDestinations.map((destination) => ({
         label: destination.name,
         value: destination.id,
-        disabled:
-          destination.transferType === 'cctp' &&
-          withdrawRoute !== 'cctp' &&
-          !destination.supportsLegacyBridge,
       })),
-    [withdrawDestinations, withdrawRoute],
+    [withdrawDestinations],
   );
 
   const handleWithdrawDestinationChange = useCallback(
@@ -2284,122 +2319,35 @@ function DepositWithdrawContent({
     [setPerpsCustomSettings, withdrawDestinations],
   );
 
-  // Quote every destination up front. The rail only changes server-side, so this
-  // runs once per form open and lets a switch land on a confirmed number instead
-  // of the estimate that used to blink in and out of the row.
+  // Warm the other networks only after confirming CCTP. The selected fee
+  // and the account reserve already started in parallel with the route lookup.
+  const prefetchedWithdrawFees = useRef(false);
   useEffect(() => {
-    if (selectedAction !== 'withdraw' || !withdrawRoute) {
+    if (
+      selectedAction !== 'withdraw' ||
+      !isWithdrawRouteReady ||
+      !needsCctpFee ||
+      prefetchedWithdrawFees.current
+    )
       return;
-    }
-    let cancelled = false;
-    withdrawDestinations.forEach((destination) => {
-      const key = getWithdrawFeeKey(destination, withdrawRoute);
-      if (!key || requestedWithdrawFeeKeysRef.current.has(key)) {
-        return;
-      }
-      // The legacy bridge quote is local and only Arbitrum can use it, so the
-      // main effect handles that pairing rather than an RPC round trip.
-      if (destination.transferType === 'cctp' && withdrawRoute === 'bridge') {
-        return;
-      }
-      requestedWithdrawFeeKeysRef.current.add(key);
-      void backgroundApiProxy.serviceHyperliquidExchange
-        .getUsdcWithdrawFee({ destinationId: destination.id })
-        .then((quote) => {
-          if (!cancelled) {
-            storeWithdrawFeeQuote(key, quote);
-          }
-        })
-        .catch(() => {
-          requestedWithdrawFeeKeysRef.current.delete(key);
-        });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    selectedAction,
-    withdrawDestinations,
-    withdrawRoute,
-    storeWithdrawFeeQuote,
-  ]);
-
-  useEffect(() => {
-    if (selectedAction !== 'withdraw') {
-      return;
-    }
-    if (!withdrawFeeKey) {
-      return;
-    }
-    let cancelled = false;
-    const loadWithdrawFee = () => {
+    prefetchedWithdrawFees.current = true;
+    for (const destination of withdrawDestinations) {
       if (
-        selectedWithdrawDestination.transferType === 'cctp' &&
-        withdrawRoute === 'bridge'
+        destination.transferType === 'cctp' &&
+        destination.id !== withdrawDestinationId
       ) {
-        if (selectedWithdrawDestination.supportsLegacyBridge) {
-          storeWithdrawFeeQuote(withdrawFeeKey, {
-            components: [
-              {
-                kind: 'legacyBridge',
-                amount: WITHDRAW_FEE.toString(),
-                token: 'USDC',
-                debitedFrom: 'withdrawAmount',
-                isEstimate: false,
-              },
-            ],
-            quotedAt: Date.now(),
-          });
-        }
-        return;
+        void backgroundApiProxy.serviceHyperliquidExchange
+          .getUsdcWithdrawFee({ destinationId: destination.id })
+          .catch(() => undefined);
       }
-      void backgroundApiProxy.serviceHyperliquidExchange
-        .getUsdcWithdrawFee({ destinationId: withdrawDestinationId })
-        .then((feeQuote) => {
-          if (!cancelled) {
-            storeWithdrawFeeQuote(withdrawFeeKey, feeQuote);
-          }
-        })
-        .catch((error) => {
-          console.error(
-            '[DepositWithdrawModal] Failed to resolve withdraw fee:',
-            error,
-          );
-        });
-    };
-    loadWithdrawFee();
-    const refreshInterval = setInterval(
-      loadWithdrawFee,
-      WITHDRAW_QUOTE_REFRESH_INTERVAL_MS,
-    );
-    return () => {
-      cancelled = true;
-      clearInterval(refreshInterval);
-    };
+    }
   }, [
     selectedAction,
-    selectedWithdrawDestination,
-    storeWithdrawFeeQuote,
+    isWithdrawRouteReady,
+    needsCctpFee,
+    withdrawDestinations,
     withdrawDestinationId,
-    withdrawFeeKey,
-    withdrawRoute,
   ]);
-
-  const withdrawFeeText = useMemo(
-    () =>
-      formatUsdcWithdrawFeeText({
-        feeQuote: withdrawFeeQuote,
-        reserve: matchedWithdrawReserve?.reserve,
-        includeReserve: needsWithdrawReserve,
-        isReserveEstimate: matchedWithdrawReserve?.isEstimate,
-      }),
-    [
-      needsWithdrawReserve,
-      withdrawFeeQuote,
-      matchedWithdrawReserve?.reserve,
-      matchedWithdrawReserve?.isEstimate,
-    ],
-  );
 
   const withdrawSubmitDisabled =
     !checkAccountSupport ||
@@ -2407,6 +2355,9 @@ function DepositWithdrawContent({
     isSubmitting ||
     shouldShowWithdrawableSkeleton ||
     !isWithdrawDestinationReady;
+
+  const withdrawCtaDisabled = showRetry ? isRetrying : withdrawSubmitDisabled;
+  const onWithdrawPress = showRetry ? retry : handleConfirm;
 
   const withdrawFeeHintTrigger = useMemo(
     () => (
@@ -2677,13 +2628,9 @@ function DepositWithdrawContent({
   const withdrawFeeLine = (
     <XStack alignItems="center" gap="$1.5">
       {withdrawFeeHint}
-      {withdrawFeeText !== undefined ? (
-        <SizableText size="$bodyMdMedium" color="$text">
-          {withdrawFeeText}
-        </SizableText>
-      ) : (
-        <Skeleton h="$4" w="$12" borderRadius="$1" />
-      )}
+      <SizableText size="$bodyMdMedium" color="$text">
+        {withdrawFeeText}
+      </SizableText>
     </XStack>
   );
   // What the slot holds instead of the plain button: an amount the wallet
@@ -2805,11 +2752,12 @@ function DepositWithdrawContent({
     );
     const cta = (
       <Button
+        key={showRetry ? 'retry' : 'confirm'}
         testID="perp-native-amount-cta"
         size="large"
         variant="primary"
         disabled={ctaDisabled}
-        loading={isSubmitting}
+        loading={isSubmitting || isRetrying}
         onPress={onCtaPress}
       >
         {nativeAmountCtaLabel}
@@ -3066,19 +3014,15 @@ function DepositWithdrawContent({
                 gap="$2.5"
               >
                 {withdrawFeeHint}
-                {withdrawFeeText !== undefined ? (
-                  <SizableText
-                    size="$bodyLgMedium"
-                    color="$text"
-                    textAlign="right"
-                    numberOfLines={1}
-                    flexShrink={1}
-                  >
-                    {withdrawFeeText}
-                  </SizableText>
-                ) : (
-                  <Skeleton h="$4" w="$16" borderRadius="$1" />
-                )}
+                <SizableText
+                  size="$bodyLgMedium"
+                  color="$text"
+                  textAlign="right"
+                  numberOfLines={1}
+                  flexShrink={1}
+                >
+                  {withdrawFeeText}
+                </SizableText>
               </XStack>
             </>
           )}
@@ -3092,33 +3036,16 @@ function DepositWithdrawContent({
           </SizableText>
         ) : null}
 
-        {hasWithdrawReserveFetchFailed ? (
-          <XStack alignItems="center" gap="$2">
-            <SizableText size="$bodySm" color="$textCritical" flex={1}>
-              {intl.formatMessage({
-                id: ETranslations.global_unknown_error_retry_message,
-              })}
-            </SizableText>
-            <Button
-              testID="perp-withdraw-reserve-retry"
-              size="small"
-              variant="tertiary"
-              onPress={() => void refreshWithdrawReserve()}
-            >
-              {intl.formatMessage({ id: ETranslations.global_retry })}
-            </Button>
-          </XStack>
-        ) : null}
-
         {!shouldUseNativeAmountKeypad ? (
           <YStack pt="$1">
             <Button
+              key={showRetry ? 'retry' : 'confirm'}
               testID="perp-btn"
               variant="primary"
               size={dialogButtonSize}
-              disabled={withdrawSubmitDisabled}
-              loading={isSubmitting}
-              onPress={handleConfirm}
+              disabled={withdrawCtaDisabled}
+              loading={isSubmitting || isRetrying}
+              onPress={onWithdrawPress}
             >
               {buttonText}
             </Button>
@@ -3127,11 +3054,11 @@ function DepositWithdrawContent({
 
         {shouldUseNativeAmountKeypad
           ? renderAmountKeypad({
-              showAction: amountBN.gt(0),
-              ctaDisabled: withdrawSubmitDisabled,
-              onCtaPress: handleConfirm,
+              showAction: showRetry || amountBN.gt(0),
+              ctaDisabled: withdrawCtaDisabled,
+              onCtaPress: onWithdrawPress,
               shortcutsDisabled: !isWithdrawDestinationReady || isSubmitting,
-              slotAction: withdrawSlotAction,
+              slotAction: showRetry ? undefined : withdrawSlotAction,
             })
           : null}
       </YStack>
@@ -3333,9 +3260,7 @@ function DepositWithdrawContent({
                     gap="$1"
                   >
                     <Select
-                      key={`perp-withdraw-destination-${
-                        withdrawRoute ?? 'loading'
-                      }-${withdrawDestinations.length}`}
+                      key={`perp-withdraw-destination-${withdrawRoute}-${withdrawDestinations.length}`}
                       testID="perp-withdraw-destination-select"
                       items={withdrawDestinationItems}
                       value={withdrawDestinationId}
