@@ -147,7 +147,7 @@ const Chevron = ({
 );
 
 // As high as the composer below (46) to the touch, the usual 38 beside a mouse.
-// Little room at the sides, so that "Tentar novamente" is one line at 375.
+// Little room at the sides, so that a long "Retry" stays on one line at 375.
 const ACTION_STYLE = {
   px: '$1.5',
   py: '$2.5',
