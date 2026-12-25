@@ -21,7 +21,9 @@ const AVATAR_SIZE = 32;
 // share of the title line.
 const KEPT_NAME_MAX_WIDTH_RATIO = 0.7;
 
-export function recipientBlockieVisual(address: string): LeadingVisual {
+export function recipientBlockieVisual(
+  address: string,
+): Extract<LeadingVisual, { kind: 'account' }> {
   const seed = address.replaceAll(':', '').toLowerCase();
   return {
     kind: 'account',
@@ -34,6 +36,45 @@ export function recipientBlockieVisual(address: string): LeadingVisual {
           contentFit: 'contain',
         }
       : undefined,
+  };
+}
+
+// The account avatar with its wallet at the corner, as the JS rows draw it.
+// A wallet drawn as an icon (a hidden wallet's lock) has no picture, and a
+// badge shows its fallback icon only in place of a picture that failed to
+// load, so here the badge names that icon as its own.
+export function recipientWalletBadgeVisual({
+  address,
+  walletVisual,
+  badgeBackground,
+}: {
+  address: string;
+  walletVisual: LeadingVisual | undefined;
+  badgeBackground: string;
+}): LeadingVisual {
+  const blockie = recipientBlockieVisual(address);
+  if (walletVisual?.kind !== 'wallet') return blockie;
+  const { image, fallbackIcon, fallbackText } = walletVisual;
+  const ownIcon = !image && !fallbackText ? fallbackIcon : undefined;
+  return {
+    ...blockie,
+    overlays: [
+      ...(walletVisual.overlays?.filter(
+        (overlay) => overlay.position === 'topLeft',
+      ) ?? []),
+      {
+        position: 'bottomRight',
+        size: 20,
+        padding: 2,
+        offset: 6,
+        backgroundColor: badgeBackground,
+        image,
+        fallbackIcon,
+        text: fallbackText,
+        name: ownIcon?.name,
+        tintColor: ownIcon?.tintColor,
+      },
+    ],
   };
 }
 
