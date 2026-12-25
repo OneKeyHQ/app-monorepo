@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { createStore } from 'jotai';
 
+import { useBackHandler } from '@onekeyhq/components';
 import {
   ProviderJotaiContextDiscovery,
   browserDataReadyAtom,
@@ -33,6 +34,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 type IWebViewMockProps = {
   nativeInjectedJavaScriptBeforeContentLoaded: string;
   onLoadStart: (event: object) => void;
+  onMessage: (event: object) => void;
   onWebViewRef: (ref: object) => void;
 };
 let mockWebView: IWebViewMockProps;
@@ -41,6 +43,7 @@ const runInPage = (script: string) => {
   (new Function(script) as () => void)();
 };
 const mockInjectJavaScript = jest.fn(runInPage);
+const mockGoBack = jest.fn();
 // Stands for a web view that has not loaded anything yet.
 jest.mock(
   '@onekeyhq/kit/src/components/WebView',
@@ -49,7 +52,10 @@ jest.mock(
     useEffect(
       () =>
         props.onWebViewRef({
-          innerRef: { injectJavaScript: mockInjectJavaScript },
+          innerRef: {
+            goBack: mockGoBack,
+            injectJavaScript: mockInjectJavaScript,
+          },
         }),
       [props],
     );
@@ -58,6 +64,7 @@ jest.mock(
 );
 jest.mock('@onekeyhq/kit/src/components/WebView/translateBridge', () => ({
   notifyTabNavigation: jest.fn(),
+  tryDispatchTranslateMessage: jest.fn(),
 }));
 jest.mock('@onekeyhq/kit/src/routes/config/deeplink', () => ({}));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -120,6 +127,50 @@ describe('a saved web tab that opens in a new web view', () => {
     expect(openSavedTab()).toEqual(
       expect.objectContaining({ canGoBack: true, canGoForward: true }),
     );
+  });
+});
+
+// A back can change only a frame of the page. Android's web view does not
+// report that, but it says with every message if there is a page to go back to.
+describe('a message of the page after a back', () => {
+  const message = (data: string, canGoBack: boolean) =>
+    act(() =>
+      mockWebView.onMessage({
+        nativeEvent: { data, canGoBack, url: 'https://dapp.example/' },
+      }),
+    );
+
+  it('tells the tab on Android what the web view says', () => {
+    const tab = openSavedTab();
+    message('', true);
+    expect(tab.canGoBack).toBe(true);
+
+    message('', false);
+    expect(tab.canGoBack).toBe(false);
+  });
+
+  it('does not count with a text of its own', () => {
+    const tab = openSavedTab();
+    message('{"canGoBack":true}', true);
+    message('true', true);
+    expect(tab.canGoBack).toBe(false);
+  });
+
+  it('changes nothing on iOS', () => {
+    Object.assign(platformEnv, { isNativeAndroid: false, isNativeIOS: true });
+    const tab = openSavedTab();
+    message('', false);
+    expect(tab.canGoBack).toBe(true);
+  });
+
+  it('is asked for by the back handler of the page', () => {
+    openSavedTab();
+    mockGoBack.mockClear();
+    const onBack = jest.mocked(useBackHandler).mock.lastCall?.[0];
+
+    expect(onBack?.()).toBe(true);
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+    expect(mockInjectJavaScript).toHaveBeenCalledTimes(1);
   });
 });
 

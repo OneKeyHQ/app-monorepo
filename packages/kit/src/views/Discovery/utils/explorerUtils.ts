@@ -26,6 +26,16 @@ export function getWebviewWrapperRef(id?: string) {
   return ref ?? null;
 }
 
+// Android's web view does not report a back that changes only a frame. Every
+// message says if there is a page to go back to. The wallet drops an empty one.
+const ASK_FOR_ANSWER = `try { ReactNativeWebView.postMessage('') } catch (e) {}`;
+
+export function goBackInTab(id: string) {
+  const webView = webviewRefs[id]?.innerRef as WebView | undefined;
+  webView?.goBack();
+  if (platformEnv.isNativeAndroid) webView?.injectJavaScript(ASK_FOR_ANSWER);
+}
+
 export function formatHiddenHttpsUrl(url?: string) {
   return {
     isHttpsUrl: url && /^https/i.test(url),

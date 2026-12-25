@@ -24,7 +24,11 @@ import {
   BITREFILL_BRIDGE_SCRIPT,
   isBitrefillEmbedUrl,
 } from '../../utils/bitrefillUtils';
-import { getWebviewWrapperRef, webviewRefs } from '../../utils/explorerUtils';
+import {
+  getWebviewWrapperRef,
+  goBackInTab,
+  webviewRefs,
+} from '../../utils/explorerUtils';
 import { JUST_LEND_MOBILE_PROVIDER_SCRIPT } from '../../utils/justLendMobileConnect';
 import {
   PAGE_THEME_COLOR_SCRIPT,
@@ -241,6 +245,11 @@ function WebContent({
 
   const handleMessage = useCallback(
     (event: WebViewMessageEvent) => {
+      // The answer to `goBackInTab`. A page can send an empty message too, so
+      // only what the web view itself says counts.
+      if (platformEnv.isNativeAndroid && !event.nativeEvent.data) {
+        setWebTabData({ id, canGoBack: event.nativeEvent.canGoBack });
+      }
       if (
         tryDispatchPageThemeMessage(
           id,
@@ -252,13 +261,13 @@ function WebContent({
       }
       tryDispatchTranslateMessage(id, event.nativeEvent.data);
     },
-    [id],
+    [id, setWebTabData],
   );
 
   useBackHandler(
     useCallback(() => {
       if (isCurrent && webviewRefs[id] && canGoBack && id !== homeTab.id) {
-        (webviewRefs[id]?.innerRef as ReactNativeWebview)?.goBack();
+        goBackInTab(id);
         return true;
       }
       return false;
