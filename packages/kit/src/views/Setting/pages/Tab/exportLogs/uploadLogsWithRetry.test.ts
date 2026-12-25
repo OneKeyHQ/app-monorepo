@@ -1,8 +1,9 @@
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import { LOG_ARCHIVE_LOAD_ERROR_NAME } from '@onekeyhq/shared/src/logger/logArchiveLoadError';
 import { ELogUploadStage } from '@onekeyhq/shared/src/logger/types';
 import type { ILogDigest } from '@onekeyhq/shared/src/logger/types';
 
-import { LogUploadError } from './logUploadUtils';
+import { LogUploadError, isLogArchiveLoadError } from './logUploadUtils';
 import {
   isLogUploadRateLimitError,
   uploadLogsWithRetry,
@@ -167,6 +168,26 @@ describe('uploadLogsWithRetry progress', () => {
     await expect(done).rejects.toThrow('Log upload cancelled');
     expect(mockTokenApi.requestUploadToken).not.toHaveBeenCalled();
     expect(mockUploads).toHaveLength(0);
+  });
+
+  it('does not start over when the archive code cannot be loaded', async () => {
+    const onProgress = jest.fn();
+    const collectDigest = jest.fn(async () => {
+      throw Object.assign(new Error('Loading chunk 1 failed'), {
+        name: LOG_ARCHIVE_LOAD_ERROR_NAME,
+      });
+    });
+    let caught: unknown;
+    try {
+      await uploadLogsWithRetry({ state: {}, collectDigest, onProgress });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(isLogArchiveLoadError(caught)).toBe(true);
+    expect(collectDigest).toHaveBeenCalledTimes(1);
+    expect(onProgress).not.toHaveBeenCalled();
+    expect(mockTokenApi.requestUploadToken).not.toHaveBeenCalled();
   });
 
   it('keeps a plain 12001 payload recognizable as a rate limit', async () => {

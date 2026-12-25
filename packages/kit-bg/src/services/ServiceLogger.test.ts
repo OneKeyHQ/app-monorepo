@@ -37,6 +37,17 @@ jest.mock('@onekeyhq/shared/src/logger/utils', () => ({
   },
 }));
 
+// Loading the archive code on web looks for a request that still hangs.
+beforeAll(() => {
+  (globalThis as { document?: unknown }).document = {
+    querySelector: () => null,
+  };
+});
+
+afterAll(() => {
+  delete (globalThis as { document?: unknown }).document;
+});
+
 function createInMemoryLogDatabase(): IBrowserLogDatabase & {
   lines: string[];
   closedWithClear?: boolean;
@@ -119,6 +130,116 @@ describe('ServiceLogger export redaction', () => {
     }
 
     expect(await exportText(service)).toContain(redacted);
+  });
+});
+
+describe('ServiceLogger archive code on web', () => {
+  type IArchiveModule = typeof import('./logger/createLogArchive');
+  const actual = jest.requireActual<IArchiveModule>(
+    './logger/createLogArchive',
+  );
+  // Each import waits here, like a request without an answer.
+  let imports: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  const createLogArchive = jest.fn(actual.createLogArchive);
+
+  const createService = async () => {
+    const service = new ServiceLogger({ backgroundApi: {} });
+    const store = new BrowserLogStore(createInMemoryLogDatabase());
+    (service as unknown as { persistentLogs: BrowserLogStore }).persistentLogs =
+      store;
+    await service.addMsg('a line\r\n');
+    return { service, store };
+  };
+  const importsStarted = async (count: number) => {
+    for (let i = 0; i < 50 && imports.length < count; i += 1)
+      await jest.advanceTimersByTimeAsync(0);
+    expect(imports).toHaveLength(count);
+  };
+
+  beforeEach(() => {
+    imports = [];
+    createLogArchive.mockClear();
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    jest.replaceProperty(platformEnv, 'isWeb', true);
+    jest.doMock('./logger/createLogArchive', () => ({
+      __esModule: true,
+      // Awaited by each import, so that each one can be left without an answer.
+      // oxlint-disable-next-line unicorn/no-thenable
+      then: (
+        resolve: (module: unknown) => void,
+        reject: (error: Error) => void,
+      ) => {
+        imports.push({ resolve: () => resolve({ createLogArchive }), reject });
+      },
+    }));
+  });
+
+  afterEach(() => {
+    jest.dontMock('./logger/createLogArchive');
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('fails after 30 seconds, ignores the late load and loads again', async () => {
+    const { service, store } = await createService();
+    const snapshot = jest.spyOn(store, 'snapshot');
+    const failed = jest.fn();
+    const first = service.beginLogExport().catch(failed);
+    await importsStarted(1);
+    await jest.advanceTimersByTimeAsync(29_999);
+    expect(failed).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    await first;
+    expect(failed.mock.calls[0][0]).toMatchObject({
+      name: 'LogArchiveLoadError',
+    });
+
+    imports[0].resolve();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(createLogArchive).not.toHaveBeenCalled();
+
+    const second = service.beginLogExport();
+    await importsStarted(2);
+    imports[1].resolve();
+    expect((await second).sizeBytes).toBeGreaterThan(0);
+  });
+
+  it('does not count the time to collect the logs', async () => {
+    const { service, store } = await createService();
+    let finish: (logs: Blob) => void = () => undefined;
+    const snapshot = jest.spyOn(store, 'snapshot').mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const exporting = service.beginLogExport();
+    await importsStarted(1);
+    imports[0].resolve();
+    while (!snapshot.mock.calls.length) await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(60_000);
+    finish(new Blob(['a line\r\n']));
+    expect((await exporting).sizeBytes).toBeGreaterThan(0);
+  });
+
+  it('exports nothing when it is cancelled before the code arrives', async () => {
+    const { service } = await createService();
+    const exporting = service.beginLogExport().catch((error: Error) => error);
+    await importsStarted(1);
+    service.beginResetAttempt();
+    imports[0].resolve();
+    expect(await exporting).toMatchObject({ message: 'Log export cancelled' });
+  });
+
+  it('names a failed load', async () => {
+    const { service } = await createService();
+    const exporting = service.beginLogExport().catch((error: Error) => error);
+    await importsStarted(1);
+    imports[0].reject(new OneKeyLocalError('Loading chunk 1 failed'));
+    expect(await exporting).toMatchObject({
+      name: 'LogArchiveLoadError',
+      message: 'Loading chunk 1 failed',
+    });
   });
 });
 

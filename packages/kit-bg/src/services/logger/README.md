@@ -65,6 +65,12 @@ at startup, to redact long messages. If the module cannot be loaded, the export
 fails; logs never leave without redaction. The extension background is built
 without async chunks, so there the module is already in the background bundle.
 
+On web the load has 30 seconds, including the retries of the bundler; collecting
+and compressing the logs does not count. A failed load is not tried again on its
+own. When a request still hangs, a new export requests the code again from a new
+address, because the bundler would only hand out the hanging load. A load that
+finishes late is not used by the export that gave up on it.
+
 After releasing the read queue, the background builds a standard ZIP containing
 OneKeyLogs.txt using streaming fflate ZipDeflate at level 1. Each 64 KiB Blob read
 await yields between compression inputs, allowing new writes to proceed. There

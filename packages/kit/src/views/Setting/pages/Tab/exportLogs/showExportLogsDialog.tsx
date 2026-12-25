@@ -34,7 +34,10 @@ import type {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { downloadLogDigest } from './downloadLogDigest';
-import { formatManualExportToastMessage } from './logUploadUtils';
+import {
+  formatManualExportToastMessage,
+  isLogArchiveLoadError,
+} from './logUploadUtils';
 import {
   resolveLogUploadError,
   uploadLogsWithRetry,
@@ -172,7 +175,7 @@ function UploadLogsDialogContent({
             id: ETranslations.settings_logs_uploaded_successfully,
           }),
         });
-      } catch (_error) {
+      } catch (error) {
         // On the lock screen manual export is unavailable (file save / share
         // sheet cannot be presented above the lock overlay), so skip the
         // export fallback and surface a terminal error instead. (OK-56874)
@@ -182,6 +185,12 @@ function UploadLogsDialogContent({
           );
           setDialogStage('final_error');
           setErrorMessage(undefined);
+          return;
+        }
+        // An export needs the same code, and would wait for it all over again.
+        if (isLogArchiveLoadError(error)) {
+          setDialogStage('final_error');
+          setErrorMessage(resolveLogUploadError(error).message);
           return;
         }
         // Upload failed after retries - fallback to export
