@@ -25,7 +25,7 @@ const PIN_PR_BASE_BRANCH = 'x';
 const PIN_PR_BRANCH_PREFIX = 'ota-base-manifest';
 const OPEN_PR_PAGE_SIZE = 100;
 const MAX_OPEN_PR_PAGES = 50;
-const GITHUB_REPO_RE = /^[^/\s]+\/[^/\s]+$/;
+const GITHUB_REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
 const PINNED_MANIFEST_PATH_RE =
   /^\.github\/ota-base-manifests\/v\d+\.\d+\.\d+-(?:ios|android|desktop)\.json$/;
@@ -325,7 +325,10 @@ function syncPinnedManifestPr({
   execFileSyncImpl = execFileSync,
 }) {
   const expectedRepo = String(repo || '').trim();
-  if (!GITHUB_REPO_RE.test(expectedRepo)) {
+  if (
+    !GITHUB_REPO_RE.test(expectedRepo) ||
+    expectedRepo.split('/').some((seg) => seg === '.' || seg === '..')
+  ) {
     throw new Error(`Invalid GitHub repository "${String(repo)}"`);
   }
   const normalizedBase = String(baseBranch || '').trim();

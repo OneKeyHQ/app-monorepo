@@ -1,4 +1,4 @@
-/* cspell:words oras */
+/* cspell:words oras eocd */
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -14,6 +14,8 @@ const {
   archiveMobileBase,
   checkApprovalStillCurrent,
   computeDesktopRendererPackageSha256,
+  encodePaxPathRecord,
+  extractMobileBaseMetadataFromArchive,
   resolveApprovalTargets,
   resolveCodeownersForPath,
   validateDesktopReleaseApprovalRecord,
@@ -2759,41 +2761,51 @@ test('checkApprovalStillCurrent detects current, superseded, and deleted approva
   // checkApprovalStillCurrent on release/6.9.0 MUST report superseded (conflictBranch: 'x').
   const liveA = { ...liveB, desktopReleaseRunId: '10001' };
   const releaseSha = '7'.repeat(40);
-  const makeCrossBranchGh = (xFileObj) => (_cmd, args) => {
-    const endpoint = args[1];
-    if (endpoint === `repos/${repo}/branches/release%2F6.9.0`) {
-      return JSON.stringify({ protected: true, commit: { sha: releaseSha } });
-    }
-    if (endpoint === `repos/${repo}/branches/x`) {
-      return JSON.stringify({ protected: true, commit: { sha: branchSha } });
-    }
-    if (
-      endpoint === `repos/${repo}/contents/${approvalPath}?ref=${releaseSha}`
-    ) {
-      return JSON.stringify({
-        type: 'file',
-        encoding: 'base64',
-        content: Buffer.from(JSON.stringify(liveA), 'utf8').toString('base64'),
-      });
-    }
-    if (
-      endpoint === `repos/${repo}/contents/${approvalPath}?ref=${branchSha}`
-    ) {
-      if (!xFileObj) {
-        const err = new Error('gh: Not Found (HTTP 404)');
-        err.stderr = 'gh: Not Found (HTTP 404)';
-        throw err;
+  const makeCrossBranchGh =
+    (xFileObj, xPathCommits = []) =>
+    (_cmd, args) => {
+      const endpoint = args[1];
+      if (endpoint === `repos/${repo}/branches/release%2F6.9.0`) {
+        return JSON.stringify({ protected: true, commit: { sha: releaseSha } });
       }
-      return JSON.stringify({
-        type: 'file',
-        encoding: 'base64',
-        content: Buffer.from(JSON.stringify(xFileObj), 'utf8').toString(
-          'base64',
-        ),
-      });
-    }
-    throw new Error(`Unexpected endpoint: ${endpoint}`);
-  };
+      if (endpoint === `repos/${repo}/branches/x`) {
+        return JSON.stringify({ protected: true, commit: { sha: branchSha } });
+      }
+      if (
+        endpoint === `repos/${repo}/contents/${approvalPath}?ref=${releaseSha}`
+      ) {
+        return JSON.stringify({
+          type: 'file',
+          encoding: 'base64',
+          content: Buffer.from(JSON.stringify(liveA), 'utf8').toString(
+            'base64',
+          ),
+        });
+      }
+      if (
+        endpoint === `repos/${repo}/contents/${approvalPath}?ref=${branchSha}`
+      ) {
+        if (!xFileObj) {
+          const err = new Error('gh: Not Found (HTTP 404)');
+          err.stderr = 'gh: Not Found (HTTP 404)';
+          throw err;
+        }
+        return JSON.stringify({
+          type: 'file',
+          encoding: 'base64',
+          content: Buffer.from(JSON.stringify(xFileObj), 'utf8').toString(
+            'base64',
+          ),
+        });
+      }
+      if (
+        endpoint ===
+        `repos/${repo}/commits?sha=${branchSha}&path=${encodeURIComponent(approvalPath)}&per_page=1`
+      ) {
+        return JSON.stringify(xPathCommits);
+      }
+      throw new Error(`Unexpected endpoint: ${endpoint}`);
+    };
 
   const crossConflict = checkApprovalStillCurrent({
     repo,
@@ -2808,16 +2820,35 @@ test('checkApprovalStillCurrent detects current, superseded, and deleted approva
   assert.equal(crossConflict.conflictBranch, 'x');
   assert.match(crossConflict.reason, /canonical branch "x".*10001 -> 20002/);
 
-  // When canonical x does NOT have the approval file yet (404), release/6.9.0 stays current.
+  // When canonical x has NEVER had the approval file (404 + empty commit history), release/6.9.0 stays current.
   const crossNoXFile = checkApprovalStillCurrent({
     repo,
     ref: 'refs/heads/release/6.9.0',
     approvalRecordPath: approvalPath,
     expectedRunId: '10001',
     expectedSourceCommit: VALID_COMMIT,
-    execFileSyncImpl: makeCrossBranchGh(null),
+    execFileSyncImpl: makeCrossBranchGh(null, []),
   });
   assert.equal(crossNoXFile.current, true);
+
+  // When canonical x previously had the approval file and DELETED/REVOKED it (404 + commit history on x),
+  // release/6.9.0 MUST be blocked so revoked approvals cannot be published from a stale release branch!
+  const crossRevokedOnX = checkApprovalStillCurrent({
+    repo,
+    ref: 'refs/heads/release/6.9.0',
+    approvalRecordPath: approvalPath,
+    expectedRunId: '10001',
+    expectedSourceCommit: VALID_COMMIT,
+    execFileSyncImpl: makeCrossBranchGh(null, [{ sha: '6'.repeat(40) }]),
+  });
+  assert.equal(crossRevokedOnX.current, false);
+  assert.equal(crossRevokedOnX.superseded, true);
+  assert.equal(crossRevokedOnX.deleted, true);
+  assert.equal(crossRevokedOnX.conflictBranch, 'x');
+  assert.match(
+    crossRevokedOnX.reason,
+    /deleted\/revoked on canonical branch "x"/,
+  );
 });
 
 test('live mobile/desktop archival and tip verify-approval enforce canonical x artifact digest before pushing to GHCR', () =>
@@ -3071,4 +3102,227 @@ test('live mobile/desktop archival and tip verify-approval enforce canonical x a
       0,
       'desktop GHCR push must never run when canonical x specifies a different rendererPackageSha256',
     );
+  }));
+
+function buildStoredZip(entries) {
+  const zlibMod = require('node:zlib');
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+
+  for (const { name, data, mode = 0o10_0644 } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const dataBuf = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
+    const crc = zlibMod.crc32(dataBuf) >>> 0;
+
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04_03_4b_50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0x08_00, 6);
+    lfh.writeUInt16LE(0, 8);
+    lfh.writeUInt32LE(crc, 14);
+    lfh.writeUInt32LE(dataBuf.length, 18);
+    lfh.writeUInt32LE(dataBuf.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    lfh.writeUInt16LE(0, 28);
+    localParts.push(lfh, nameBuf, dataBuf);
+
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02_01_4b_50, 0);
+    cd.writeUInt16LE(0x03_1e, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(0x08_00, 8);
+    cd.writeUInt16LE(0, 10);
+    cd.writeUInt32LE(crc, 16);
+    cd.writeUInt32LE(dataBuf.length, 20);
+    cd.writeUInt32LE(dataBuf.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt16LE(0, 30);
+    cd.writeUInt16LE(0, 32);
+    cd.writeUInt32LE((mode << 16) >>> 0, 38);
+    cd.writeUInt32LE(offset, 42);
+    cdParts.push(cd, nameBuf);
+
+    offset += lfh.length + nameBuf.length + dataBuf.length;
+  }
+
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06_05_4b_50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+test('archive-ota-base-bundle security hardening: blocks .android-res traversal, PAX newline injection, GITHUB_REPO_RE injection, unzip wildcard/flag injection, and bounds curl downloads', () =>
+  withTempDir((tmpDir) => {
+    // 1. encodePaxPathRecord rejects newlines, CR, NUL, and empty string
+    for (const badPath of [
+      '',
+      'safe.txt\n20 linkpath=/etc/passwd',
+      'safe\r.txt',
+      'safe\0.txt',
+    ]) {
+      assert.throws(
+        () => encodePaxPathRecord(badPath),
+        /Invalid PAX path record/,
+      );
+    }
+
+    // 2. GITHUB_REPO_RE rejects query/fragment/traversal across all 3 functions
+    for (const badRepo of [
+      'OneKeyHQ/app-monorepo?ref=evil',
+      'OneKeyHQ/app-monorepo#frag',
+      '../evil',
+      'OneKeyHQ/..',
+    ]) {
+      assert.throws(
+        () =>
+          checkApprovalStillCurrent({
+            repo: badRepo,
+            ref: 'refs/heads/x',
+            approvalRecordPath: '.github/ota-base-approvals/v6.9.0-ios.json',
+            execFileSyncImpl: () => {
+              throw new Error('must not call gh');
+            },
+          }),
+        /Invalid GitHub repository/,
+      );
+      assert.throws(
+        () =>
+          verifyMobileApprovalProvenance({
+            repo: badRepo,
+            ref: 'refs/heads/x',
+            headSha: VALID_COMMIT,
+            sourceCommit: VALID_COMMIT,
+            approvalRecordPath: '.github/ota-base-approvals/v6.9.0-ios.json',
+            execFileSyncImpl: () => {
+              throw new Error('must not call gh');
+            },
+          }),
+        /Invalid GitHub repository/,
+      );
+      assert.throws(
+        () =>
+          verifyDesktopReleaseRun({
+            runId: '12345',
+            sourceCommit: VALID_COMMIT,
+            repo: badRepo,
+            execFileSyncImpl: () => {
+              throw new Error('must not call gh');
+            },
+          }),
+        /Invalid GitHub repository/,
+      );
+    }
+
+    // 3. .android-res path traversal inside crafted AAB is rejected before any write
+    const evilAabPath = path.join(tmpDir, 'evil-traversal.aab');
+    fs.writeFileSync(
+      evilAabPath,
+      buildStoredZip([
+        { name: 'base/assets/index.android.bundle', data: 'android-main' },
+        { name: 'base/res/drawable-nodpi/../../escaped.png', data: 'pwn-png' },
+      ]),
+    );
+    assert.throws(
+      () =>
+        archiveMobileBase({
+          platform: 'android',
+          appVersion: '6.9.0',
+          buildId: 'eas-android-trav',
+          sourceCommit: VALID_COMMIT,
+          artifactPath: evilAabPath,
+          easBuildRecord: makeEasRecord({
+            id: 'eas-android-trav',
+            platform: 'ANDROID',
+          }),
+          dryRun: true,
+        }),
+      /path traversal|unsafe path/i,
+    );
+
+    // 4. iOS IPA with wildcard/flag entry names extracts exact bytes without glob/flag injection,
+    //    and ignores backslash/traversal entries
+    const wildcardIpaPath = path.join(tmpDir, 'wildcard.ipa');
+    fs.writeFileSync(
+      wildcardIpaPath,
+      buildStoredZip([
+        { name: 'Payload/OneKey.app/main.jsbundle', data: 'main-hbc' },
+        { name: 'Payload/OneKey.app/assets/icon*.png', data: 'STAR-ONLY' },
+        { name: 'Payload/OneKey.app/assets/icon1.png', data: 'ONE-ONLY' },
+        { name: 'Payload/OneKey.app/assets/-x', data: 'DASH-X' },
+        {
+          name: 'Payload/OneKey.app/assets/a\\..\\evil.png',
+          data: 'BACKSLASH-IGNORED',
+        },
+      ]),
+    );
+    const stageDir = path.join(tmpDir, 'stage-ios');
+    fs.mkdirSync(stageDir, { recursive: true });
+    const meta = extractMobileBaseMetadataFromArchive({
+      platform: 'ios',
+      archivePath: wildcardIpaPath,
+      stageBundleDir: stageDir,
+    });
+    assert.equal(
+      meta['assets/assets/icon*.png'],
+      crypto.createHash('sha256').update('STAR-ONLY').digest('hex'),
+    );
+    assert.equal(
+      meta['assets/assets/-x'],
+      crypto.createHash('sha256').update('DASH-X').digest('hex'),
+    );
+    assert.equal('assets/assets/a\\..\\evil.png' in meta, false);
+
+    // 4b. Symlink entry inside IPA is rejected fail-closed
+    const symlinkIpaPath = path.join(tmpDir, 'symlink.ipa');
+    fs.writeFileSync(
+      symlinkIpaPath,
+      buildStoredZip([
+        {
+          name: 'Payload/OneKey.app/main.jsbundle',
+          data: '/etc/passwd',
+          mode: 0o12_0777,
+        },
+      ]),
+    );
+    assert.throws(
+      () =>
+        extractMobileBaseMetadataFromArchive({
+          platform: 'ios',
+          archivePath: symlinkIpaPath,
+        }),
+      /Refusing symbolic link ZIP entry/,
+    );
+
+    // 5. curl EAS download enforces --connect-timeout, --max-time, and --max-filesize
+    const validIpaPath = createZipFromFiles(
+      tmpDir,
+      path.join(tmpDir, 'dl.ipa'),
+      {
+        'Payload/OneKeyWallet.app/main.jsbundle': 'ios-main-hbc',
+      },
+    );
+    let capturedCurlArgs = null;
+    archiveMobileBase({
+      platform: 'ios',
+      appVersion: '6.9.0',
+      buildId: 'eas-build-store-001',
+      sourceCommit: VALID_COMMIT,
+      easBuildRecord: makeEasRecord(),
+      dryRun: true,
+      execFileSyncImpl: (cmd, args) => {
+        assert.equal(cmd, 'curl');
+        capturedCurlArgs = args;
+        const outIdx = args.indexOf('--output');
+        fs.copyFileSync(validIpaPath, args[outIdx + 1]);
+        return '';
+      },
+    });
+    assert.ok(capturedCurlArgs.includes('--connect-timeout'));
+    assert.ok(capturedCurlArgs.includes('--max-time'));
+    assert.ok(capturedCurlArgs.includes('--max-filesize'));
   }));

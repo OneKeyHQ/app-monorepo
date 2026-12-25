@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* eslint-disable onekey/no-raw-error */
-/* cspell:ignore aapt xhdpi mdpi hdpi xxhdpi xxxhdpi nodpi anydpi uncrunched udev onekeyd icns BSDIFF BSDIFFZ Bsdiff bsdiff cand newhash oldhash */
+/* cspell:ignore aapt xhdpi mdpi hdpi xxhdpi xxxhdpi nodpi anydpi uncrunched udev onekeyd icns BSDIFF BSDIFFZ Bsdiff bsdiff cand newhash oldhash eocd EOCD */
 
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
@@ -152,6 +152,8 @@ function assertSafeRelativePath(relPath, label) {
   }
   if (
     relPath.includes('\0') ||
+    relPath.includes('\r') ||
+    relPath.includes('\n') ||
     relPath.includes('\\') ||
     path.isAbsolute(relPath)
   ) {
@@ -176,6 +178,8 @@ function assertSafeSourceHintPath(relPath, label) {
   }
   if (
     relPath.includes('\0') ||
+    relPath.includes('\r') ||
+    relPath.includes('\n') ||
     relPath.includes('\\') ||
     path.isAbsolute(relPath)
   ) {
@@ -193,6 +197,8 @@ function assertSafePatchRelativePath(relPath, label) {
     typeof relPath !== 'string' ||
     !relPath.startsWith(`${PATCHES_DIR_NAME}/`) ||
     relPath.includes('\0') ||
+    relPath.includes('\r') ||
+    relPath.includes('\n') ||
     relPath.includes('\\') ||
     path.isAbsolute(relPath)
   ) {
@@ -207,6 +213,359 @@ function assertSafePatchRelativePath(relPath, label) {
     throw new Error(`${label} contains an invalid patchPath: ${relPath}`);
   }
   return relPath;
+}
+
+function assertSafeArchiveSubpath(relPath, label) {
+  if (typeof relPath !== 'string' || relPath.length === 0) {
+    throw new Error(`${label} contains an empty path`);
+  }
+  if (
+    relPath.includes('\0') ||
+    relPath.includes('\r') ||
+    relPath.includes('\n') ||
+    relPath.includes('\\') ||
+    path.isAbsolute(relPath)
+  ) {
+    throw new Error(`${label} contains an unsafe path: ${relPath}`);
+  }
+  const segments = relPath.split('/');
+  if (segments.some((seg) => seg.length === 0 || seg === '.' || seg === '..')) {
+    throw new Error(`${label} contains a path traversal entry: ${relPath}`);
+  }
+  return relPath;
+}
+
+const MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES = 256 * 1024 * 1024;
+const ZIP_EOCD_SIG = 0x06_05_4b_50;
+const ZIP64_LOCATOR_SIG = 0x07_06_4b_50;
+const ZIP64_EOCD_SIG = 0x06_06_4b_50;
+const ZIP_CD_SIG = 0x02_01_4b_50;
+const ZIP_LFH_SIG = 0x04_03_4b_50;
+
+function readExactSlice(fd, offset, length) {
+  const buf = Buffer.allocUnsafe(length);
+  let totalRead = 0;
+  while (totalRead < length) {
+    const bytesRead = fs.readSync(
+      fd,
+      buf,
+      totalRead,
+      length - totalRead,
+      offset + totalRead,
+    );
+    if (bytesRead <= 0) {
+      throw new Error(
+        `Unexpected EOF reading ZIP archive at offset ${offset + totalRead}`,
+      );
+    }
+    totalRead += bytesRead;
+  }
+  return buf;
+}
+
+function openZipArchive(archivePath) {
+  const stat = fs.statSync(archivePath, { throwIfNoEntry: false });
+  if (!stat || !stat.isFile()) {
+    throw new Error(`ZIP archive not found: ${archivePath}`);
+  }
+  const fileSize = stat.size;
+  if (fileSize < 22) {
+    throw new Error(`Invalid or truncated ZIP archive: ${archivePath}`);
+  }
+  const fd = fs.openSync(archivePath, 'r');
+  try {
+    const tailLen = Math.min(fileSize, 22 + 65_535);
+    const tailOffset = fileSize - tailLen;
+    const tailBuf = readExactSlice(fd, tailOffset, tailLen);
+    let eocdPos = -1;
+    for (let i = tailLen - 22; i >= 0; i -= 1) {
+      if (tailBuf.readUInt32LE(i) === ZIP_EOCD_SIG) {
+        const commentLen = tailBuf.readUInt16LE(i + 20);
+        if (i + 22 + commentLen === tailLen) {
+          eocdPos = i;
+          break;
+        }
+      }
+    }
+    if (eocdPos < 0) {
+      throw new Error(
+        `Unable to locate ZIP End of Central Directory: ${archivePath}`,
+      );
+    }
+
+    const diskNumber = tailBuf.readUInt16LE(eocdPos + 4);
+    const cdDiskNumber = tailBuf.readUInt16LE(eocdPos + 6);
+    let totalEntries = tailBuf.readUInt16LE(eocdPos + 10);
+    let cdSize = tailBuf.readUInt32LE(eocdPos + 12);
+    let cdOffset = tailBuf.readUInt32LE(eocdPos + 16);
+
+    if (
+      (diskNumber !== 0 && diskNumber !== 0xff_ff) ||
+      (cdDiskNumber !== 0 && cdDiskNumber !== 0xff_ff)
+    ) {
+      throw new Error(
+        `Multi-disk ZIP archives are not supported: ${archivePath}`,
+      );
+    }
+
+    const eocdFileOffset = tailOffset + eocdPos;
+    if (
+      totalEntries === 0xff_ff ||
+      cdSize === 0xff_ff_ff_ff ||
+      cdOffset === 0xff_ff_ff_ff
+    ) {
+      if (eocdFileOffset < 20) {
+        throw new Error(`Truncated ZIP64 locator in ${archivePath}`);
+      }
+      const locator = readExactSlice(fd, eocdFileOffset - 20, 20);
+      if (locator.readUInt32LE(0) !== ZIP64_LOCATOR_SIG) {
+        throw new Error(`Invalid ZIP64 locator signature in ${archivePath}`);
+      }
+      const zip64EocdOffsetBig = locator.readBigUInt64LE(8);
+      if (zip64EocdOffsetBig > BigInt(fileSize - 56)) {
+        throw new Error(`Invalid ZIP64 EOCD offset in ${archivePath}`);
+      }
+      const zip64Eocd = readExactSlice(fd, Number(zip64EocdOffsetBig), 56);
+      if (zip64Eocd.readUInt32LE(0) !== ZIP64_EOCD_SIG) {
+        throw new Error(`Invalid ZIP64 EOCD signature in ${archivePath}`);
+      }
+      const z64Entries = zip64Eocd.readBigUInt64LE(32);
+      const z64CdSize = zip64Eocd.readBigUInt64LE(40);
+      const z64CdOffset = zip64Eocd.readBigUInt64LE(48);
+      if (
+        z64Entries > BigInt(Number.MAX_SAFE_INTEGER) ||
+        z64CdSize > BigInt(Number.MAX_SAFE_INTEGER) ||
+        z64CdOffset > BigInt(Number.MAX_SAFE_INTEGER)
+      ) {
+        throw new Error(
+          `ZIP64 metadata exceeds safe integer range: ${archivePath}`,
+        );
+      }
+      totalEntries = Number(z64Entries);
+      cdSize = Number(z64CdSize);
+      cdOffset = Number(z64CdOffset);
+    }
+
+    if (cdOffset < 0 || cdSize < 0 || cdOffset + cdSize > fileSize) {
+      throw new Error(`ZIP Central Directory out of bounds in ${archivePath}`);
+    }
+
+    const cdBuf = readExactSlice(fd, cdOffset, cdSize);
+    const entryMap = new Map();
+    const duplicateEntries = new Set();
+    const fileEntryNames = [];
+    let pos = 0;
+
+    for (let idx = 0; idx < totalEntries; idx += 1) {
+      if (pos + 46 > cdBuf.length || cdBuf.readUInt32LE(pos) !== ZIP_CD_SIG) {
+        throw new Error(
+          `Corrupt ZIP Central Directory entry ${idx} in ${archivePath}`,
+        );
+      }
+      const versionMadeBy = cdBuf.readUInt16LE(pos + 4);
+      const flags = cdBuf.readUInt16LE(pos + 8);
+      const method = cdBuf.readUInt16LE(pos + 10);
+      const crc32 = cdBuf.readUInt32LE(pos + 16);
+      let compressedSize = cdBuf.readUInt32LE(pos + 20);
+      let uncompressedSize = cdBuf.readUInt32LE(pos + 24);
+      const nameLen = cdBuf.readUInt16LE(pos + 28);
+      const extraLen = cdBuf.readUInt16LE(pos + 30);
+      const commentLen = cdBuf.readUInt16LE(pos + 32);
+      const externalAttr = cdBuf.readUInt32LE(pos + 38);
+      let localHeaderOffset = cdBuf.readUInt32LE(pos + 42);
+
+      const nameStart = pos + 46;
+      const extraStart = nameStart + nameLen;
+      const nextPos = extraStart + extraLen + commentLen;
+      if (nextPos > cdBuf.length) {
+        throw new Error(
+          `Truncated ZIP Central Directory entry ${idx} in ${archivePath}`,
+        );
+      }
+
+      const name = cdBuf.subarray(nameStart, extraStart).toString('utf8');
+
+      if (
+        uncompressedSize === 0xff_ff_ff_ff ||
+        compressedSize === 0xff_ff_ff_ff ||
+        localHeaderOffset === 0xff_ff_ff_ff
+      ) {
+        let ePos = extraStart;
+        const extraEnd = extraStart + extraLen;
+        while (ePos + 4 <= extraEnd) {
+          const headerId = cdBuf.readUInt16LE(ePos);
+          const dataSize = cdBuf.readUInt16LE(ePos + 2);
+          ePos += 4;
+          if (ePos + dataSize > extraEnd) break;
+          if (headerId === 0x00_01) {
+            let zPos = ePos;
+            const zEnd = ePos + dataSize;
+            if (uncompressedSize === 0xff_ff_ff_ff && zPos + 8 <= zEnd) {
+              uncompressedSize = Number(cdBuf.readBigUInt64LE(zPos));
+              zPos += 8;
+            }
+            if (compressedSize === 0xff_ff_ff_ff && zPos + 8 <= zEnd) {
+              compressedSize = Number(cdBuf.readBigUInt64LE(zPos));
+              zPos += 8;
+            }
+            if (localHeaderOffset === 0xff_ff_ff_ff && zPos + 8 <= zEnd) {
+              localHeaderOffset = Number(cdBuf.readBigUInt64LE(zPos));
+            }
+            break;
+          }
+          ePos += dataSize;
+        }
+      }
+
+      const hostOs = versionMadeBy >> 8;
+      const unixType = (externalAttr >>> 16) & 0o17_0000;
+      const isSymlink = hostOs === 3 && unixType === 0o12_0000;
+      const isDirectory =
+        name.endsWith('/') || (hostOs === 3 && unixType === 0o04_0000);
+
+      if (!isDirectory) {
+        if (entryMap.has(name)) {
+          duplicateEntries.add(name);
+        } else {
+          entryMap.set(name, {
+            name,
+            flags,
+            method,
+            crc32,
+            compressedSize,
+            uncompressedSize,
+            localHeaderOffset,
+            isSymlink,
+            isDirectory,
+          });
+          fileEntryNames.push(name);
+        }
+      }
+      pos = nextPos;
+    }
+
+    let closed = false;
+    const close = () => {
+      if (!closed) {
+        closed = true;
+        fs.closeSync(fd);
+      }
+    };
+
+    const readEntry = (
+      entryName,
+      { maxUncompressedBytes = MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES } = {},
+    ) => {
+      if (closed) {
+        throw new Error(`ZIP archive already closed: ${archivePath}`);
+      }
+      if (duplicateEntries.has(entryName)) {
+        throw new Error(`Duplicate ZIP entry "${entryName}" in ${archivePath}`);
+      }
+      const meta = entryMap.get(entryName);
+      if (!meta) return null;
+      if (meta.isSymlink) {
+        throw new Error(
+          `Refusing symbolic link ZIP entry "${entryName}" in ${archivePath}`,
+        );
+      }
+      if ((meta.flags & 0x01) !== 0) {
+        throw new Error(
+          `Encrypted ZIP entry "${entryName}" is not supported in ${archivePath}`,
+        );
+      }
+      if (
+        !Number.isSafeInteger(meta.uncompressedSize) ||
+        meta.uncompressedSize < 0 ||
+        meta.uncompressedSize > maxUncompressedBytes
+      ) {
+        throw new Error(
+          `ZIP entry "${entryName}" exceeds max uncompressed size (${meta.uncompressedSize} > ${maxUncompressedBytes})`,
+        );
+      }
+      if (meta.localHeaderOffset + 30 > fileSize) {
+        throw new Error(
+          `ZIP local header out of bounds for "${entryName}" in ${archivePath}`,
+        );
+      }
+      const lfh = readExactSlice(fd, meta.localHeaderOffset, 30);
+      if (lfh.readUInt32LE(0) !== ZIP_LFH_SIG) {
+        throw new Error(
+          `Invalid ZIP local header signature for "${entryName}" in ${archivePath}`,
+        );
+      }
+      const lfhNameLen = lfh.readUInt16LE(26);
+      const lfhExtraLen = lfh.readUInt16LE(28);
+      const dataOffset = meta.localHeaderOffset + 30 + lfhNameLen + lfhExtraLen;
+      if (
+        !Number.isSafeInteger(meta.compressedSize) ||
+        meta.compressedSize < 0 ||
+        dataOffset + meta.compressedSize > fileSize
+      ) {
+        throw new Error(
+          `ZIP entry data out of bounds for "${entryName}" in ${archivePath}`,
+        );
+      }
+      const compressed =
+        meta.compressedSize > 0
+          ? readExactSlice(fd, dataOffset, meta.compressedSize)
+          : Buffer.alloc(0);
+
+      let data;
+      if (meta.method === 0) {
+        if (compressed.length !== meta.uncompressedSize) {
+          throw new Error(
+            `ZIP stored entry size mismatch for "${entryName}" in ${archivePath}`,
+          );
+        }
+        data = compressed;
+      } else if (meta.method === 8) {
+        data = zlib.inflateRawSync(compressed, {
+          maxOutputLength: maxUncompressedBytes,
+        });
+        if (data.length !== meta.uncompressedSize) {
+          throw new Error(
+            `ZIP deflated entry size mismatch for "${entryName}" in ${archivePath}`,
+          );
+        }
+      } else {
+        throw new Error(
+          `Unsupported ZIP compression method ${meta.method} for "${entryName}" in ${archivePath}`,
+        );
+      }
+
+      if (typeof zlib.crc32 === 'function') {
+        const actualCrc = zlib.crc32(data) >>> 0;
+        if (actualCrc !== meta.crc32 >>> 0) {
+          throw new Error(
+            `ZIP CRC-32 mismatch for "${entryName}" in ${archivePath}`,
+          );
+        }
+      }
+      return data;
+    };
+
+    return {
+      archivePath,
+      entryNames: fileEntryNames,
+      hasEntry: (name) => entryMap.has(name),
+      getEntryMeta: (name) => entryMap.get(name) || null,
+      readEntry,
+      close,
+    };
+  } catch (error) {
+    fs.closeSync(fd);
+    throw error;
+  }
+}
+
+function withZipArchive(archivePath, fn) {
+  const zip = openZipArchive(archivePath);
+  try {
+    return fn(zip);
+  } finally {
+    zip.close();
+  }
 }
 
 function normalizeHashedBundlePath(relPath) {
@@ -333,101 +692,100 @@ function isAndroidEntrySplitSafe(physicalPath, density, isAab, logicalPath) {
   return false;
 }
 
-function extractAndroidStaticAssetIndex({
-  archivePath,
-  aapt2DumpText = '',
-  execFileSyncImpl = execFileSync,
-}) {
+function extractAndroidStaticAssetIndex({ archivePath, aapt2DumpText = '' }) {
   if (!fs.existsSync(archivePath) || !fs.statSync(archivePath).isFile()) {
     throw new Error(`Android artifact not found: ${archivePath}`);
   }
-  const entries = execFileSyncImpl('unzip', ['-Z1', archivePath], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.endsWith('/'));
+  return withZipArchive(archivePath, (zip) => {
+    const entries = zip.entryNames;
+    const isAab = entries.some((entry) => entry.startsWith('base/'));
+    const aapt2Map = parseAapt2ResourcesDump(aapt2DumpText);
+    const bySha256 = {};
+    const exactByLogicalPath = new Map();
+    const normalizedByLogicalPath = new Map();
 
-  const isAab = entries.some((entry) => entry.startsWith('base/'));
-  const aapt2Map = parseAapt2ResourcesDump(aapt2DumpText);
-  const bySha256 = {};
-  const exactByLogicalPath = new Map();
-  const normalizedByLogicalPath = new Map();
-
-  for (const entryName of entries) {
-    let physicalPath = entryName;
-    if (isAab) {
-      physicalPath = entryName.startsWith('base/')
-        ? entryName.slice('base/'.length)
-        : '';
-    }
-    if (
-      physicalPath &&
-      (physicalPath.startsWith('res/') || physicalPath.startsWith('assets/'))
-    ) {
-      const bytes = execFileSyncImpl('unzip', ['-p', archivePath, entryName], {
-        maxBuffer: 256 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      const sha256 = sha256Buffer(bytes);
-      const { density, logicalPath, normalizedLogicalPath } =
-        classifyAndroidPhysicalEntry(physicalPath, aapt2Map.get(physicalPath));
-      const splitSafe = isAndroidEntrySplitSafe(
-        physicalPath,
-        density,
-        isAab,
-        normalizedLogicalPath || logicalPath,
-      );
-      const record = {
-        physicalPath,
-        archiveEntry: entryName,
-        size: bytes.length,
-        density,
-        splitSafe,
-        ...(logicalPath ? { logicalPath } : {}),
-        ...(normalizedLogicalPath ? { normalizedLogicalPath } : {}),
-      };
-      if (!bySha256[sha256]) bySha256[sha256] = [];
-      bySha256[sha256].push(record);
-      const recordWithSha = { ...record, sha256 };
-      if (logicalPath) {
-        if (!exactByLogicalPath.has(logicalPath)) {
-          exactByLogicalPath.set(logicalPath, []);
-        }
-        exactByLogicalPath.get(logicalPath).push(recordWithSha);
+    for (const entryName of entries) {
+      let physicalPath = entryName;
+      if (isAab) {
+        physicalPath = entryName.startsWith('base/')
+          ? entryName.slice('base/'.length)
+          : '';
       }
-      if (normalizedLogicalPath) {
-        if (!normalizedByLogicalPath.has(normalizedLogicalPath)) {
-          normalizedByLogicalPath.set(normalizedLogicalPath, []);
+      if (
+        physicalPath &&
+        (physicalPath.startsWith('res/') || physicalPath.startsWith('assets/'))
+      ) {
+        assertSafeArchiveSubpath(
+          physicalPath,
+          `Android archive entry (${entryName})`,
+        );
+        const bytes = zip.readEntry(entryName);
+        if (!bytes) {
+          throw new Error(`Unable to read Android archive entry: ${entryName}`);
         }
-        normalizedByLogicalPath.get(normalizedLogicalPath).push(recordWithSha);
+        const sha256 = sha256Buffer(bytes);
+        const { density, logicalPath, normalizedLogicalPath } =
+          classifyAndroidPhysicalEntry(
+            physicalPath,
+            aapt2Map.get(physicalPath),
+          );
+        const splitSafe = isAndroidEntrySplitSafe(
+          physicalPath,
+          density,
+          isAab,
+          normalizedLogicalPath || logicalPath,
+        );
+        const record = {
+          physicalPath,
+          archiveEntry: entryName,
+          size: bytes.length,
+          density,
+          splitSafe,
+          ...(logicalPath ? { logicalPath } : {}),
+          ...(normalizedLogicalPath ? { normalizedLogicalPath } : {}),
+        };
+        if (!bySha256[sha256]) bySha256[sha256] = [];
+        bySha256[sha256].push(record);
+        const recordWithSha = { ...record, sha256 };
+        if (logicalPath) {
+          if (!exactByLogicalPath.has(logicalPath)) {
+            exactByLogicalPath.set(logicalPath, []);
+          }
+          exactByLogicalPath.get(logicalPath).push(recordWithSha);
+        }
+        if (normalizedLogicalPath) {
+          if (!normalizedByLogicalPath.has(normalizedLogicalPath)) {
+            normalizedByLogicalPath.set(normalizedLogicalPath, []);
+          }
+          normalizedByLogicalPath
+            .get(normalizedLogicalPath)
+            .push(recordWithSha);
+        }
       }
     }
-  }
 
-  // Exact match wins; normalized (leading-underscore stripped Metro path) is used
-  // ONLY when there is no exact match and the normalized match is unambiguous (length === 1).
-  const byLogicalPath = {};
-  for (const [key, list] of exactByLogicalPath.entries()) {
-    if (list.length === 1) {
-      byLogicalPath[key] = list[0];
+    // Exact match wins; normalized (leading-underscore stripped Metro path) is used
+    // ONLY when there is no exact match and the normalized match is unambiguous (length === 1).
+    const byLogicalPath = {};
+    for (const [key, list] of exactByLogicalPath.entries()) {
+      if (list.length === 1) {
+        byLogicalPath[key] = list[0];
+      }
     }
-  }
-  for (const [key, list] of normalizedByLogicalPath.entries()) {
-    if (!exactByLogicalPath.has(key) && list.length === 1) {
-      byLogicalPath[key] = list[0];
+    for (const [key, list] of normalizedByLogicalPath.entries()) {
+      if (!exactByLogicalPath.has(key) && list.length === 1) {
+        byLogicalPath[key] = list[0];
+      }
     }
-  }
 
-  return {
-    schemaVersion: 1,
-    platform: 'android',
-    archiveType: isAab ? 'aab' : 'apk',
-    bySha256: sortObjectKeys(bySha256),
-    byLogicalPath: sortObjectKeys(byLogicalPath),
-  };
+    return {
+      schemaVersion: 1,
+      platform: 'android',
+      archiveType: isAab ? 'aab' : 'apk',
+      bySha256: sortObjectKeys(bySha256),
+      byLogicalPath: sortObjectKeys(byLogicalPath),
+    };
+  });
 }
 
 function validateFullMetadataSpec(metadata, appType, label = 'metadata.json') {
@@ -733,7 +1091,17 @@ function extractFileHashes(metadata, label) {
   return files;
 }
 
+function isRegularNonSymlinkFile(filePath) {
+  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  return Boolean(st && !st.isSymbolicLink() && st.isFile());
+}
+
 function resolveContainedPath(baseDir, relPath) {
+  if (typeof relPath !== 'string' || relPath.includes('\0')) {
+    throw new Error(
+      `Invalid relative path inside ${baseDir}: ${String(relPath)}`,
+    );
+  }
   const resolvedBase = path.resolve(baseDir);
   const resolvedTarget = path.resolve(resolvedBase, relPath);
   if (
@@ -741,6 +1109,36 @@ function resolveContainedPath(baseDir, relPath) {
     !resolvedTarget.startsWith(`${resolvedBase}${path.sep}`)
   ) {
     throw new Error(`Path escapes base directory ${resolvedBase}: ${relPath}`);
+  }
+  if (fs.existsSync(resolvedBase)) {
+    const realBase = fs.realpathSync(resolvedBase);
+    const relativeToBase = path.relative(resolvedBase, resolvedTarget);
+    if (relativeToBase) {
+      let cur = resolvedBase;
+      let deepestExisting = resolvedBase;
+      for (const seg of relativeToBase.split(path.sep)) {
+        cur = path.join(cur, seg);
+        const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+        if (!st) {
+          break;
+        }
+        if (st.isSymbolicLink()) {
+          throw new Error(
+            `Symlink not allowed inside base directory ${resolvedBase}: ${relPath}`,
+          );
+        }
+        deepestExisting = cur;
+      }
+      const realExisting = fs.realpathSync(deepestExisting);
+      if (
+        realExisting !== realBase &&
+        !realExisting.startsWith(`${realBase}${path.sep}`)
+      ) {
+        throw new Error(
+          `Resolved path escapes base directory ${resolvedBase}: ${relPath}`,
+        );
+      }
+    }
   }
   return resolvedTarget;
 }
@@ -798,19 +1196,13 @@ function readJsonMetadata(filePath, label) {
   return { rawBuffer, parsed };
 }
 
-function createArtifactReader(appType, archivePath, execFileSyncImpl) {
+function createArtifactReader(appType, archivePath) {
   if (!archivePath) return null;
   if (!fs.existsSync(archivePath) || !fs.statSync(archivePath).isFile()) {
     throw new Error(`Base artifact not found: ${archivePath}`);
   }
-  const entries = execFileSyncImpl('unzip', ['-Z1', archivePath], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.endsWith('/'));
+  const zip = openZipArchive(archivePath);
+  const entries = zip.entryNames;
   const entrySet = new Set(entries);
   const isAab =
     appType === 'android' && entries.some((e) => e.startsWith('base/'));
@@ -823,10 +1215,7 @@ function createArtifactReader(appType, archivePath, execFileSyncImpl) {
 
   const readArchiveEntry = (entryName) => {
     if (!entrySet.has(entryName)) return null;
-    return execFileSyncImpl('unzip', ['-p', archivePath, entryName], {
-      maxBuffer: 256 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    return zip.readEntry(entryName);
   };
 
   const readByLogicalPath = (relPath) => {
@@ -852,7 +1241,13 @@ function createArtifactReader(appType, archivePath, execFileSyncImpl) {
     return null;
   };
 
-  return { isAab, entrySet, readArchiveEntry, readByLogicalPath };
+  return {
+    isAab,
+    entrySet,
+    readArchiveEntry,
+    readByLogicalPath,
+    close: zip.close,
+  };
 }
 
 function generateOtaDiffBundle(options) {
@@ -935,441 +1330,460 @@ function generateOtaDiffBundle(options) {
     ? path.resolve(options.baseBundleDir)
     : '';
   const artifactReader = options.baseArtifactPath
-    ? createArtifactReader(
-        appType,
-        path.resolve(options.baseArtifactPath),
-        execFileSyncImpl,
-      )
+    ? createArtifactReader(appType, path.resolve(options.baseArtifactPath))
     : null;
-  const aapt2DumpText =
-    options.aapt2DumpPath && fs.existsSync(options.aapt2DumpPath)
-      ? fs.readFileSync(options.aapt2DumpPath, 'utf8')
-      : '';
-  let baseAssetIndex = null;
-  if (options.baseAssetIndexPath && fs.existsSync(options.baseAssetIndexPath)) {
-    baseAssetIndex = JSON.parse(
-      fs.readFileSync(options.baseAssetIndexPath, 'utf8'),
-    );
-  } else if (appType === 'android' && options.baseArtifactPath) {
-    baseAssetIndex = extractAndroidStaticAssetIndex({
-      archivePath: path.resolve(options.baseArtifactPath),
-      aapt2DumpText,
-      execFileSyncImpl,
-    });
-  }
-
-  const allowDensitySplitReuse =
-    options.allowDensitySplitReuse === true ||
-    baseAssetIndex?.archiveType === 'apk';
-  const canUseAndroidIndexEntry = (entry) =>
-    Boolean(entry && (entry.splitSafe || allowDensitySplitReuse));
-
-  // Build unique normalized-path index for hashed JS/CSS chunks in baseFiles
-  const normalizedBaseCandidates = new Map();
-  for (const baseRelPath of Object.keys(baseFiles)) {
+  try {
+    const aapt2DumpText =
+      options.aapt2DumpPath && fs.existsSync(options.aapt2DumpPath)
+        ? fs.readFileSync(options.aapt2DumpPath, 'utf8')
+        : '';
+    let baseAssetIndex = null;
     if (
-      !Object.prototype.hasOwnProperty.call(targetFiles, baseRelPath) &&
-      !isBuiltinNonPreservedFile(appType, baseRelPath)
+      options.baseAssetIndexPath &&
+      fs.existsSync(options.baseAssetIndexPath)
     ) {
-      const norm = normalizeHashedBundlePath(baseRelPath);
-      if (norm) {
-        if (!normalizedBaseCandidates.has(norm)) {
-          normalizedBaseCandidates.set(norm, []);
+      baseAssetIndex = JSON.parse(
+        fs.readFileSync(options.baseAssetIndexPath, 'utf8'),
+      );
+    } else if (appType === 'android' && options.baseArtifactPath) {
+      baseAssetIndex = extractAndroidStaticAssetIndex({
+        archivePath: path.resolve(options.baseArtifactPath),
+        aapt2DumpText,
+      });
+    }
+
+    const allowDensitySplitReuse =
+      options.allowDensitySplitReuse === true ||
+      baseAssetIndex?.archiveType === 'apk';
+    const canUseAndroidIndexEntry = (entry) =>
+      Boolean(entry && (entry.splitSafe || allowDensitySplitReuse));
+
+    // Build unique normalized-path index for hashed JS/CSS chunks in baseFiles
+    const normalizedBaseCandidates = new Map();
+    for (const baseRelPath of Object.keys(baseFiles)) {
+      if (
+        !Object.prototype.hasOwnProperty.call(targetFiles, baseRelPath) &&
+        !isBuiltinNonPreservedFile(appType, baseRelPath)
+      ) {
+        const norm = normalizeHashedBundlePath(baseRelPath);
+        if (norm) {
+          if (!normalizedBaseCandidates.has(norm)) {
+            normalizedBaseCandidates.set(norm, []);
+          }
+          normalizedBaseCandidates.get(norm).push(baseRelPath);
         }
-        normalizedBaseCandidates.get(norm).push(baseRelPath);
       }
     }
-  }
 
-  const readBaseSourceForPatch = (relPath) => {
-    const tryFromDir = (candidateRel) => {
-      if (!baseBundleDir) return null;
-      const diskCandidates = [
-        candidateRel,
-        ...resolveBuiltinCandidateRelPaths(appType, candidateRel),
-      ];
-      if (appType === 'android' && candidateRel === 'main.jsbundle.hbc') {
-        diskCandidates.push('assets/index.android.bundle');
+    const readBaseSourceForPatch = (relPath) => {
+      const tryFromDir = (candidateRel) => {
+        if (!baseBundleDir) return null;
+        const diskCandidates = [
+          candidateRel,
+          ...resolveBuiltinCandidateRelPaths(appType, candidateRel),
+        ];
+        if (appType === 'android' && candidateRel === 'main.jsbundle.hbc') {
+          diskCandidates.push('assets/index.android.bundle');
+        }
+        for (const diskRel of new Set(diskCandidates)) {
+          const candidatePath = resolveTargetFilePath(
+            baseBundleDir,
+            appType,
+            diskRel,
+          );
+          if (isRegularNonSymlinkFile(candidatePath)) {
+            return {
+              basePath: candidateRel,
+              bytes: fs.readFileSync(candidatePath),
+              baseSourcePaths: [],
+            };
+          }
+        }
+        return null;
+      };
+
+      const tryFromArtifact = (candidateRel) => {
+        if (!artifactReader) return null;
+        const found = artifactReader.readByLogicalPath(candidateRel);
+        if (!found) return null;
+        return {
+          basePath: candidateRel,
+          bytes: found.bytes,
+          baseSourcePaths: found.sourcePath ? [found.sourcePath] : [],
+        };
+      };
+
+      // 1. Exact path match for normal preserved files
+      if (
+        Object.prototype.hasOwnProperty.call(baseFiles, relPath) &&
+        (options.allowNonPreservedInReuse === true ||
+          !isBuiltinNonPreservedFile(appType, relPath))
+      ) {
+        const exact = tryFromDir(relPath) || tryFromArtifact(relPath);
+        if (exact) return exact;
       }
-      for (const diskRel of new Set(diskCandidates)) {
-        const candidatePath = resolveTargetFilePath(
-          baseBundleDir,
-          appType,
-          diskRel,
-        );
-        if (
-          fs.existsSync(candidatePath) &&
-          fs.statSync(candidatePath).isFile()
-        ) {
-          return {
-            basePath: candidateRel,
-            bytes: fs.readFileSync(candidatePath),
-            baseSourcePaths: [],
-          };
+
+      // 2. Android safely matched changed PNG from baseAssetIndex + (baseBundleDir/.android-res or baseArtifactPath)
+      if (
+        appType === 'android' &&
+        relPath.toLowerCase().endsWith('.png') &&
+        baseAssetIndex?.byLogicalPath?.[relPath]
+      ) {
+        const entry = baseAssetIndex.byLogicalPath[relPath];
+        if (canUseAndroidIndexEntry(entry)) {
+          let bytes = null;
+          if (baseBundleDir && entry.physicalPath) {
+            const stagedPng = resolveContainedPath(
+              path.join(baseBundleDir, '.android-res'),
+              entry.physicalPath,
+            );
+            if (isRegularNonSymlinkFile(stagedPng)) {
+              bytes = fs.readFileSync(stagedPng);
+            }
+          }
+          if (!bytes && artifactReader && entry.archiveEntry) {
+            bytes = artifactReader.readArchiveEntry(entry.archiveEntry);
+          }
+          if (bytes && sha256Buffer(bytes) === entry.sha256) {
+            return {
+              basePath: relPath,
+              bytes,
+              baseSourcePaths: [entry.physicalPath],
+            };
+          }
         }
       }
+
+      // 3. Unique normalized hashed-chunk match (e.g. chunk.oldhash.js -> chunk.newhash.js)
+      const norm = normalizeHashedBundlePath(relPath);
+      if (norm) {
+        const matches = normalizedBaseCandidates.get(norm);
+        if (matches && matches.length === 1) {
+          const baseRel = matches[0];
+          const matched = tryFromDir(baseRel) || tryFromArtifact(baseRel);
+          if (matched) return matched;
+        }
+      }
+
       return null;
     };
 
-    const tryFromArtifact = (candidateRel) => {
-      if (!artifactReader) return null;
-      const found = artifactReader.readByLogicalPath(candidateRel);
-      if (!found) return null;
-      return {
-        basePath: candidateRel,
-        bytes: found.bytes,
-        baseSourcePaths: found.sourcePath ? [found.sourcePath] : [],
-      };
-    };
+    const changedFiles = {};
+    const reusedFiles = {};
+    const reuseSources = {};
+    const patchedFiles = {};
+    const patchPayloads = new Map();
+    const deletedFiles = [];
 
-    // 1. Exact path match for normal preserved files
-    if (
-      Object.prototype.hasOwnProperty.call(baseFiles, relPath) &&
-      (options.allowNonPreservedInReuse === true ||
-        !isBuiltinNonPreservedFile(appType, relPath))
-    ) {
-      const exact = tryFromDir(relPath) || tryFromArtifact(relPath);
-      if (exact) return exact;
-    }
+    let patchCounter = 0;
+    for (const relPath of Object.keys(targetFiles).toSorted()) {
+      const targetHash = targetFiles[relPath];
+      const canReuseFromBuiltin =
+        options.allowNonPreservedInReuse === true ||
+        !isBuiltinNonPreservedFile(appType, relPath);
+      const normalizedBaseHash = Object.prototype.hasOwnProperty.call(
+        baseFiles,
+        relPath,
+      )
+        ? String(baseFiles[relPath]).toLowerCase()
+        : undefined;
 
-    // 2. Android safely matched changed PNG from baseAssetIndex + (baseBundleDir/.android-res or baseArtifactPath)
-    if (
-      appType === 'android' &&
-      relPath.toLowerCase().endsWith('.png') &&
-      baseAssetIndex?.byLogicalPath?.[relPath]
-    ) {
-      const entry = baseAssetIndex.byLogicalPath[relPath];
-      if (canUseAndroidIndexEntry(entry)) {
-        let bytes = null;
-        if (baseBundleDir && entry.physicalPath) {
-          const stagedPng = resolveContainedPath(
-            path.join(baseBundleDir, '.android-res'),
-            entry.physicalPath,
+      if (canReuseFromBuiltin && normalizedBaseHash === targetHash) {
+        reusedFiles[relPath] = targetHash;
+      } else {
+        // Android static-asset content-hash reuse (recovers AAPT2-renamed raw/drawable assets)
+        const validAndroidReuse =
+          appType === 'android' &&
+          isBuiltinNonPreservedFile('android', relPath) &&
+          baseAssetIndex?.bySha256?.[targetHash]
+            ? baseAssetIndex.bySha256[targetHash].filter(
+                canUseAndroidIndexEntry,
+              )
+            : [];
+        if (validAndroidReuse.length > 0) {
+          reusedFiles[relPath] = targetHash;
+          reuseSources[relPath] = [
+            ...new Set(validAndroidReuse.map((m) => m.physicalPath)),
+          ].slice(0, MAX_SOURCE_PATH_HINTS);
+        } else {
+          const srcPath = resolveTargetFilePath(
+            targetBundleDir,
+            appType,
+            relPath,
           );
-          if (fs.existsSync(stagedPng) && fs.statSync(stagedPng).isFile()) {
-            bytes = fs.readFileSync(stagedPng);
+          if (!isRegularNonSymlinkFile(srcPath)) {
+            throw new Error(
+              `Missing changed file for ${appType} diff bundle: ${srcPath}`,
+            );
+          }
+          const targetBytes = fs.readFileSync(srcPath);
+          const actualHash = hashBufferWithAlgorithm(
+            targetBytes,
+            hashAlgorithm,
+          ).toLowerCase();
+          if (actualHash !== targetHash) {
+            throw new Error(
+              `Hash mismatch for changed file "${relPath}" in ${appType} diff bundle: expected ${targetHash}, got ${actualHash}`,
+            );
+          }
+
+          let patched = false;
+          if (
+            options.disableBsdiff !== true &&
+            targetBytes.length <= MAX_PATCH_OUTPUT_BYTES
+          ) {
+            const baseSource = readBaseSourceForPatch(relPath);
+            if (
+              baseSource &&
+              baseSource.bytes.length <= MAX_PATCH_INPUT_BYTES &&
+              !baseSource.bytes.equals(targetBytes)
+            ) {
+              const patchBytes = createBsdiffZ1Patch(
+                baseSource.bytes,
+                targetBytes,
+              );
+              const compressedFullLen = zlib.deflateRawSync(targetBytes, {
+                level: 6,
+              }).length;
+              if (
+                patchBytes.length <= MAX_PATCH_FILE_BYTES &&
+                patchBytes.length + MIN_PATCH_SAVINGS_BYTES < compressedFullLen
+              ) {
+                const roundtrip = applyBsdiffZ1Patch(
+                  baseSource.bytes,
+                  patchBytes,
+                  {
+                    expectedNewSize: targetBytes.length,
+                  },
+                );
+                if (!roundtrip.equals(targetBytes)) {
+                  throw new Error(
+                    `BSDIFFZ1 roundtrip verification failed for "${relPath}"`,
+                  );
+                }
+                const patchPath = `${PATCHES_DIR_NAME}/p${String(patchCounter).padStart(4, '0')}.bsdiff`;
+                patchCounter += 1;
+                patchedFiles[relPath] = {
+                  hash: targetHash,
+                  basePath: baseSource.basePath,
+                  baseSha256: sha256Buffer(baseSource.bytes),
+                  baseSize: baseSource.bytes.length,
+                  ...(baseSource.baseSourcePaths.length > 0
+                    ? {
+                        baseSourcePaths: baseSource.baseSourcePaths.slice(
+                          0,
+                          MAX_SOURCE_PATH_HINTS,
+                        ),
+                      }
+                    : {}),
+                  patchPath,
+                  patchSha256: sha256Buffer(patchBytes),
+                  patchSize: patchBytes.length,
+                  targetSize: targetBytes.length,
+                };
+                patchPayloads.set(patchPath, patchBytes);
+                patched = true;
+              }
+            }
+          }
+
+          if (!patched) {
+            changedFiles[relPath] = targetHash;
           }
         }
-        if (!bytes && artifactReader && entry.archiveEntry) {
-          bytes = artifactReader.readArchiveEntry(entry.archiveEntry);
-        }
-        if (bytes && sha256Buffer(bytes) === entry.sha256) {
-          return {
-            basePath: relPath,
-            bytes,
-            baseSourcePaths: [entry.physicalPath],
-          };
-        }
       }
     }
 
-    // 3. Unique normalized hashed-chunk match (e.g. chunk.oldhash.js -> chunk.newhash.js)
-    const norm = normalizeHashedBundlePath(relPath);
-    if (norm) {
-      const matches = normalizedBaseCandidates.get(norm);
-      if (matches && matches.length === 1) {
-        const baseRel = matches[0];
-        const matched = tryFromDir(baseRel) || tryFromArtifact(baseRel);
-        if (matched) return matched;
+    for (const relPath of Object.keys(baseFiles)) {
+      if (!Object.prototype.hasOwnProperty.call(targetFiles, relPath)) {
+        deletedFiles.push(relPath);
       }
     }
 
-    return null;
-  };
+    const sortedChangedFiles = sortObjectKeys(changedFiles);
+    const sortedReusedFiles = sortObjectKeys(reusedFiles);
+    const sortedReuseSources = sortObjectKeys(reuseSources);
+    const sortedPatchedFiles = sortObjectKeys(patchedFiles);
+    const sortedDeletedFiles = deletedFiles.toSorted();
 
-  const changedFiles = {};
-  const reusedFiles = {};
-  const reuseSources = {};
-  const patchedFiles = {};
-  const patchPayloads = new Map();
-  const deletedFiles = [];
+    const diffManifest = {
+      schemaVersion: 1,
+      patchAlgorithm: PATCH_ALGORITHM_BSDIFF_ZLIB_1,
+      appType,
+      appVersion,
+      baseAppVersion,
+      baseMetadataSha256,
+      targetBundleVersion: bundleVersion,
+      targetMetadataSha256,
+      hashAlgorithm,
+      changedFiles: sortedChangedFiles,
+      reusedFiles: sortedReusedFiles,
+      ...(Object.keys(sortedReuseSources).length > 0
+        ? { reuseSources: sortedReuseSources }
+        : {}),
+      patchedFiles: sortedPatchedFiles,
+      deletedFiles: sortedDeletedFiles,
+    };
 
-  let patchCounter = 0;
-  for (const relPath of Object.keys(targetFiles).toSorted()) {
-    const targetHash = targetFiles[relPath];
-    const canReuseFromBuiltin =
-      options.allowNonPreservedInReuse === true ||
-      !isBuiltinNonPreservedFile(appType, relPath);
-    const normalizedBaseHash = Object.prototype.hasOwnProperty.call(
-      baseFiles,
-      relPath,
-    )
-      ? String(baseFiles[relPath]).toLowerCase()
-      : undefined;
+    validateDiffManifestSpec(diffManifest, {
+      appType,
+      appVersion,
+      bundleVersion,
+      targetMetadata,
+      targetMetadataSha256,
+    });
 
-    if (canReuseFromBuiltin && normalizedBaseHash === targetHash) {
-      reusedFiles[relPath] = targetHash;
-    } else {
-      // Android static-asset content-hash reuse (recovers AAPT2-renamed raw/drawable assets)
-      const validAndroidReuse =
-        appType === 'android' &&
-        isBuiltinNonPreservedFile('android', relPath) &&
-        baseAssetIndex?.bySha256?.[targetHash]
-          ? baseAssetIndex.bySha256[targetHash].filter(canUseAndroidIndexEntry)
-          : [];
-      if (validAndroidReuse.length > 0) {
-        reusedFiles[relPath] = targetHash;
-        reuseSources[relPath] = [
-          ...new Set(validAndroidReuse.map((m) => m.physicalPath)),
-        ].slice(0, MAX_SOURCE_PATH_HINTS);
-      } else {
+    const diffManifestBuffer = Buffer.from(
+      deterministicStringify(diffManifest, 2),
+      'utf8',
+    );
+
+    const resolvedOutputZipPath = path.resolve(outputZipPath);
+    const stagingDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'ota-diff-bundle-'),
+    );
+    const deterministicDate = new Date('2020-01-01T00:00:00.000Z');
+
+    try {
+      fs.writeFileSync(
+        path.join(stagingDir, 'diff-manifest.json'),
+        diffManifestBuffer,
+      );
+      fs.writeFileSync(path.join(stagingDir, 'metadata.json'), targetRawBuffer);
+
+      for (const relPath of Object.keys(sortedChangedFiles)) {
         const srcPath = resolveTargetFilePath(
           targetBundleDir,
           appType,
           relPath,
         );
-        if (!fs.existsSync(srcPath) || !fs.statSync(srcPath).isFile()) {
-          throw new Error(
-            `Missing changed file for ${appType} diff bundle: ${srcPath}`,
-          );
-        }
-        const targetBytes = fs.readFileSync(srcPath);
-        const actualHash = hashBufferWithAlgorithm(
-          targetBytes,
-          hashAlgorithm,
-        ).toLowerCase();
-        if (actualHash !== targetHash) {
-          throw new Error(
-            `Hash mismatch for changed file "${relPath}" in ${appType} diff bundle: expected ${targetHash}, got ${actualHash}`,
-          );
-        }
+        const destPath = resolveStagingFilePath(stagingDir, appType, relPath);
+        fs.mkdirSync(path.dirname(destPath), { recursive: true });
+        fs.copyFileSync(srcPath, destPath);
+      }
 
-        let patched = false;
-        if (
-          options.disableBsdiff !== true &&
-          targetBytes.length <= MAX_PATCH_OUTPUT_BYTES
-        ) {
-          const baseSource = readBaseSourceForPatch(relPath);
-          if (
-            baseSource &&
-            baseSource.bytes.length <= MAX_PATCH_INPUT_BYTES &&
-            !baseSource.bytes.equals(targetBytes)
-          ) {
-            const patchBytes = createBsdiffZ1Patch(
-              baseSource.bytes,
-              targetBytes,
+      for (const [patchPath, patchBytes] of patchPayloads.entries()) {
+        const destPatchPath = resolveContainedPath(stagingDir, patchPath);
+        fs.mkdirSync(path.dirname(destPatchPath), { recursive: true });
+        fs.writeFileSync(destPatchPath, patchBytes);
+      }
+
+      const stagedEntries = [];
+      const stagedDirs = [];
+      const collectEntries = (dirRelPath) => {
+        const absDir = dirRelPath
+          ? path.join(stagingDir, dirRelPath)
+          : stagingDir;
+        const children = fs.readdirSync(absDir, { withFileTypes: true });
+        for (const child of children) {
+          const relEntry = dirRelPath
+            ? `${dirRelPath}/${child.name}`
+            : child.name;
+          if (child.isSymbolicLink()) {
+            throw new Error(
+              `Refusing symlink in diff bundle staging: ${relEntry}`,
             );
-            const compressedFullLen = zlib.deflateRawSync(targetBytes, {
-              level: 6,
-            }).length;
-            if (
-              patchBytes.length <= MAX_PATCH_FILE_BYTES &&
-              patchBytes.length + MIN_PATCH_SAVINGS_BYTES < compressedFullLen
-            ) {
-              const roundtrip = applyBsdiffZ1Patch(
-                baseSource.bytes,
-                patchBytes,
-                {
-                  expectedNewSize: targetBytes.length,
-                },
-              );
-              if (!roundtrip.equals(targetBytes)) {
-                throw new Error(
-                  `BSDIFFZ1 roundtrip verification failed for "${relPath}"`,
-                );
-              }
-              const patchPath = `${PATCHES_DIR_NAME}/p${String(patchCounter).padStart(4, '0')}.bsdiff`;
-              patchCounter += 1;
-              patchedFiles[relPath] = {
-                hash: targetHash,
-                basePath: baseSource.basePath,
-                baseSha256: sha256Buffer(baseSource.bytes),
-                baseSize: baseSource.bytes.length,
-                ...(baseSource.baseSourcePaths.length > 0
-                  ? {
-                      baseSourcePaths: baseSource.baseSourcePaths.slice(
-                        0,
-                        MAX_SOURCE_PATH_HINTS,
-                      ),
-                    }
-                  : {}),
-                patchPath,
-                patchSha256: sha256Buffer(patchBytes),
-                patchSize: patchBytes.length,
-                targetSize: targetBytes.length,
-              };
-              patchPayloads.set(patchPath, patchBytes);
-              patched = true;
-            }
+          }
+          const absEntry = path.join(stagingDir, relEntry);
+          if (child.isDirectory()) {
+            stagedEntries.push(`${relEntry}/`);
+            stagedDirs.push(absEntry);
+            collectEntries(relEntry);
+          } else if (child.isFile()) {
+            fs.chmodSync(absEntry, 0o644);
+            fs.utimesSync(absEntry, deterministicDate, deterministicDate);
+            stagedEntries.push(relEntry);
           }
         }
-
-        if (!patched) {
-          changedFiles[relPath] = targetHash;
+      };
+      collectEntries('');
+      for (let i = stagedDirs.length - 1; i >= 0; i -= 1) {
+        fs.chmodSync(stagedDirs[i], 0o755);
+        fs.utimesSync(stagedDirs[i], deterministicDate, deterministicDate);
+      }
+      const canonicalEntries = stagedEntries.toSorted();
+      for (const entry of canonicalEntries) {
+        if (
+          entry.includes('\n') ||
+          entry.includes('\r') ||
+          entry.includes('\0')
+        ) {
+          throw new Error(
+            `Refusing unsafe zip entry path with control character: ${JSON.stringify(entry)}`,
+          );
         }
       }
-    }
-  }
 
-  for (const relPath of Object.keys(baseFiles)) {
-    if (!Object.prototype.hasOwnProperty.call(targetFiles, relPath)) {
-      deletedFiles.push(relPath);
-    }
-  }
+      fs.mkdirSync(path.dirname(resolvedOutputZipPath), { recursive: true });
+      fs.rmSync(resolvedOutputZipPath, { force: true });
 
-  const sortedChangedFiles = sortObjectKeys(changedFiles);
-  const sortedReusedFiles = sortObjectKeys(reusedFiles);
-  const sortedReuseSources = sortObjectKeys(reuseSources);
-  const sortedPatchedFiles = sortObjectKeys(patchedFiles);
-  const sortedDeletedFiles = deletedFiles.toSorted();
-
-  const diffManifest = {
-    schemaVersion: 1,
-    patchAlgorithm: PATCH_ALGORITHM_BSDIFF_ZLIB_1,
-    appType,
-    appVersion,
-    baseAppVersion,
-    baseMetadataSha256,
-    targetBundleVersion: bundleVersion,
-    targetMetadataSha256,
-    hashAlgorithm,
-    changedFiles: sortedChangedFiles,
-    reusedFiles: sortedReusedFiles,
-    ...(Object.keys(sortedReuseSources).length > 0
-      ? { reuseSources: sortedReuseSources }
-      : {}),
-    patchedFiles: sortedPatchedFiles,
-    deletedFiles: sortedDeletedFiles,
-  };
-
-  validateDiffManifestSpec(diffManifest, {
-    appType,
-    appVersion,
-    bundleVersion,
-    targetMetadata,
-    targetMetadataSha256,
-  });
-
-  const diffManifestBuffer = Buffer.from(
-    deterministicStringify(diffManifest, 2),
-    'utf8',
-  );
-
-  const resolvedOutputZipPath = path.resolve(outputZipPath);
-  const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-diff-bundle-'));
-  const deterministicDate = new Date('2020-01-01T00:00:00.000Z');
-
-  try {
-    fs.writeFileSync(
-      path.join(stagingDir, 'diff-manifest.json'),
-      diffManifestBuffer,
-    );
-    fs.writeFileSync(path.join(stagingDir, 'metadata.json'), targetRawBuffer);
-
-    for (const relPath of Object.keys(sortedChangedFiles)) {
-      const srcPath = resolveTargetFilePath(targetBundleDir, appType, relPath);
-      const destPath = resolveStagingFilePath(stagingDir, appType, relPath);
-      fs.mkdirSync(path.dirname(destPath), { recursive: true });
-      fs.copyFileSync(srcPath, destPath);
+      // Pass entry paths via stdin (-@) so filenames starting with '-' cannot be parsed as zip flags
+      // and large bundles never hit OS ARG_MAX / E2BIG limits.
+      // Store .bsdiff patches uncompressed (-n .bsdiff) since BSDIFFZ1 streams are already zlib-9 compressed.
+      const zipArgs =
+        patchPayloads.size > 0
+          ? ['-X', '-q', '-n', '.bsdiff', resolvedOutputZipPath, '-@']
+          : ['-X', '-q', resolvedOutputZipPath, '-@'];
+      execFileSyncImpl('zip', zipArgs, {
+        cwd: stagingDir,
+        input: `${canonicalEntries.join('\n')}\n`,
+        stdio: ['pipe', 'inherit', 'inherit'],
+        env: { ...process.env, TZ: 'UTC' },
+      });
+    } finally {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
     }
 
-    for (const [patchPath, patchBytes] of patchPayloads.entries()) {
-      const destPatchPath = resolveContainedPath(stagingDir, patchPath);
-      fs.mkdirSync(path.dirname(destPatchPath), { recursive: true });
-      fs.writeFileSync(destPatchPath, patchBytes);
-    }
-
-    const stagedEntries = [];
-    const stagedDirs = [];
-    const collectEntries = (dirRelPath) => {
-      const absDir = dirRelPath
-        ? path.join(stagingDir, dirRelPath)
-        : stagingDir;
-      const children = fs.readdirSync(absDir, { withFileTypes: true });
-      for (const child of children) {
-        const relEntry = dirRelPath
-          ? `${dirRelPath}/${child.name}`
-          : child.name;
-        const absEntry = path.join(stagingDir, relEntry);
-        if (child.isDirectory()) {
-          stagedEntries.push(`${relEntry}/`);
-          stagedDirs.push(absEntry);
-          collectEntries(relEntry);
-        } else {
-          fs.chmodSync(absEntry, 0o644);
-          fs.utimesSync(absEntry, deterministicDate, deterministicDate);
-          stagedEntries.push(relEntry);
-        }
-      }
-    };
-    collectEntries('');
-    for (let i = stagedDirs.length - 1; i >= 0; i -= 1) {
-      fs.chmodSync(stagedDirs[i], 0o755);
-      fs.utimesSync(stagedDirs[i], deterministicDate, deterministicDate);
-    }
-    const canonicalEntries = stagedEntries.toSorted();
-
-    fs.mkdirSync(path.dirname(resolvedOutputZipPath), { recursive: true });
-    fs.rmSync(resolvedOutputZipPath, { force: true });
-
-    // Store .bsdiff patches uncompressed (-n .bsdiff) since BSDIFFZ1 streams are already zlib-9 compressed.
-    const zipArgs =
-      patchPayloads.size > 0
-        ? [
-            '-X',
-            '-q',
-            '-n',
-            '.bsdiff',
-            resolvedOutputZipPath,
-            ...canonicalEntries,
-          ]
-        : ['-X', '-q', resolvedOutputZipPath, ...canonicalEntries];
-    execFileSyncImpl('zip', zipArgs, {
-      cwd: stagingDir,
-      stdio: 'inherit',
-      env: { ...process.env, TZ: 'UTC' },
+    const zipBuffer = fs.readFileSync(resolvedOutputZipPath);
+    const diffZipInfo = buildFileInfo({
+      fileName: path.basename(resolvedOutputZipPath),
+      buffer: zipBuffer,
+      appType,
+      appVersion,
+      buildNumber,
+      bundleVersion,
+      generatedAt,
     });
+
+    const diffManifestInfo = buildFileInfo({
+      fileName: 'diff-manifest.json',
+      buffer: diffManifestBuffer,
+      appType,
+      appVersion,
+      buildNumber,
+      bundleVersion,
+      generatedAt,
+    });
+
+    fs.mkdirSync(path.dirname(outputDiffZipInfoPath), { recursive: true });
+    fs.writeFileSync(
+      outputDiffZipInfoPath,
+      deterministicStringify(diffZipInfo, 2),
+    );
+
+    fs.mkdirSync(path.dirname(outputDiffManifestInfoPath), { recursive: true });
+    fs.writeFileSync(
+      outputDiffManifestInfoPath,
+      deterministicStringify(diffManifestInfo, 2),
+    );
+
+    if (outputDiffManifestPath) {
+      fs.mkdirSync(path.dirname(outputDiffManifestPath), { recursive: true });
+      fs.writeFileSync(outputDiffManifestPath, diffManifestBuffer);
+    }
+
+    return {
+      diffManifest,
+      diffZipInfo,
+      diffManifestInfo,
+      outputZipPath: resolvedOutputZipPath,
+      outputDiffZipInfoPath,
+      outputDiffManifestInfoPath,
+      outputDiffManifestPath,
+    };
   } finally {
-    fs.rmSync(stagingDir, { recursive: true, force: true });
+    artifactReader?.close();
   }
-
-  const zipBuffer = fs.readFileSync(resolvedOutputZipPath);
-  const diffZipInfo = buildFileInfo({
-    fileName: path.basename(resolvedOutputZipPath),
-    buffer: zipBuffer,
-    appType,
-    appVersion,
-    buildNumber,
-    bundleVersion,
-    generatedAt,
-  });
-
-  const diffManifestInfo = buildFileInfo({
-    fileName: 'diff-manifest.json',
-    buffer: diffManifestBuffer,
-    appType,
-    appVersion,
-    buildNumber,
-    bundleVersion,
-    generatedAt,
-  });
-
-  fs.mkdirSync(path.dirname(outputDiffZipInfoPath), { recursive: true });
-  fs.writeFileSync(
-    outputDiffZipInfoPath,
-    deterministicStringify(diffZipInfo, 2),
-  );
-
-  fs.mkdirSync(path.dirname(outputDiffManifestInfoPath), { recursive: true });
-  fs.writeFileSync(
-    outputDiffManifestInfoPath,
-    deterministicStringify(diffManifestInfo, 2),
-  );
-
-  if (outputDiffManifestPath) {
-    fs.mkdirSync(path.dirname(outputDiffManifestPath), { recursive: true });
-    fs.writeFileSync(outputDiffManifestPath, diffManifestBuffer);
-  }
-
-  return {
-    diffManifest,
-    diffZipInfo,
-    diffManifestInfo,
-    outputZipPath: resolvedOutputZipPath,
-    outputDiffZipInfoPath,
-    outputDiffManifestInfoPath,
-    outputDiffManifestPath,
-  };
 }
 
 function parseCliArgs(argv) {
@@ -1575,10 +1989,7 @@ function reconstructFromDiffBundle({
       appType,
       relPath,
     );
-    if (
-      !fs.existsSync(stagedFilePath) ||
-      !fs.statSync(stagedFilePath).isFile()
-    ) {
+    if (!isRegularNonSymlinkFile(stagedFilePath)) {
       throw new Error(`Missing changed file in diff archive: ${relPath}`);
     }
     const actualHash = hashFileWithAlgorithm(stagedFilePath, hashAlgorithm);
@@ -1596,7 +2007,7 @@ function reconstructFromDiffBundle({
 
     for (const otaDir of candidateOtaDirs) {
       const candidatePath = resolveTargetFilePath(otaDir, appType, relPath);
-      if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) {
+      if (isRegularNonSymlinkFile(candidatePath)) {
         const candidateHash = hashFileWithAlgorithm(
           candidatePath,
           hashAlgorithm,
@@ -1617,10 +2028,7 @@ function reconstructFromDiffBundle({
       for (const rootDir of builtinRoots) {
         for (const candidateRel of candidateRelPaths) {
           const candidatePath = resolveContainedPath(rootDir, candidateRel);
-          if (
-            fs.existsSync(candidatePath) &&
-            fs.statSync(candidatePath).isFile()
-          ) {
+          if (isRegularNonSymlinkFile(candidatePath)) {
             const candidateHash = hashFileWithAlgorithm(
               candidatePath,
               hashAlgorithm,
@@ -1658,10 +2066,7 @@ function reconstructFromDiffBundle({
       diffExtractedDir,
       entry.patchPath,
     );
-    if (
-      !fs.existsSync(stagedPatchPath) ||
-      !fs.statSync(stagedPatchPath).isFile()
-    ) {
+    if (!isRegularNonSymlinkFile(stagedPatchPath)) {
       throw new Error(`Missing patch file in diff archive: ${entry.patchPath}`);
     }
     const patchBytes = fs.readFileSync(stagedPatchPath);
@@ -1678,10 +2083,7 @@ function reconstructFromDiffBundle({
     for (const otaDir of candidateOtaDirs) {
       for (const cand of baseRelCandidates) {
         const candidatePath = resolveTargetFilePath(otaDir, appType, cand);
-        if (
-          fs.existsSync(candidatePath) &&
-          fs.statSync(candidatePath).isFile()
-        ) {
+        if (isRegularNonSymlinkFile(candidatePath)) {
           const buf = fs.readFileSync(candidatePath);
           if (
             buf.length === entry.baseSize &&
@@ -1703,10 +2105,7 @@ function reconstructFromDiffBundle({
       for (const rootDir of builtinRoots) {
         for (const candidateRel of candidateRelPaths) {
           const candidatePath = resolveContainedPath(rootDir, candidateRel);
-          if (
-            fs.existsSync(candidatePath) &&
-            fs.statSync(candidatePath).isFile()
-          ) {
+          if (isRegularNonSymlinkFile(candidatePath)) {
             const buf = fs.readFileSync(candidatePath);
             if (
               buf.length === entry.baseSize &&
@@ -1817,18 +2216,24 @@ module.exports = {
   PATCH_ALGORITHM_BSDIFF_ZLIB_1,
   RESERVED_METADATA_KEYS,
   SUPPORTED_APP_TYPES,
+  assertSafeArchiveSubpath,
+  assertSafeRelativePath,
   buildFileInfo,
+  createArtifactReader,
   deterministicStringify,
   extractAndroidStaticAssetIndex,
   extractFileHashes,
   generateOtaDiffBundle,
   isBuiltinNonPreservedFile,
   normalizeHashedBundlePath,
+  openZipArchive,
   parseAapt2ResourcesDump,
   parseCliArgs,
   reconstructFromDiffBundle,
   resolveBuiltinCandidateRelPaths,
+  resolveContainedPath,
   sha256Buffer,
   validateDiffManifestSpec,
   validateFullMetadataSpec,
+  withZipArchive,
 };

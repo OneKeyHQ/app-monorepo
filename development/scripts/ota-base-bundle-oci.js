@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /* eslint-disable onekey/no-raw-error */
-/* cspell:words opencontainers oras */
+/* cspell:words opencontainers oras typeflag ustar longname */
 
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const zlib = require('zlib');
 
 const OCI_REGISTRY = 'ghcr.io';
 const OCI_REPOSITORY = 'onekeyhq/ota-base-bundle';
@@ -17,7 +18,12 @@ const SUPPORTED_PLATFORMS = Object.freeze(['desktop', 'ios', 'android']);
 const SHA256_DIGEST_RE = /^sha256:[0-9a-f]{64}$/i;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
-const GITHUB_REPO_RE = /^[^/\s]+\/[^/\s]+$/;
+const GITHUB_REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const OCI_REGISTRY_RE =
+  /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?$/;
+const OCI_REPOSITORY_RE =
+  /^[A-Za-z0-9]+(?:(?:[._]|__|-+)[A-Za-z0-9]+)*(?:\/[A-Za-z0-9]+(?:(?:[._]|__|-+)[A-Za-z0-9]+)*)*$/;
+const OCI_TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const TRUSTED_PIN_REFS = new Set(['x', 'refs/heads/x']);
 const STABLE_SEMVER_RE = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -93,6 +99,47 @@ function getPinnedManifestRecordPath({ appVersion, platform }) {
   return `${PINNED_MANIFESTS_DIR}/v${validVersion}-${validPlatform}.json`;
 }
 
+function assertValidOciRegistry(registry) {
+  if (typeof registry !== 'string' || registry.trim().length === 0) {
+    throw new Error('registry must be a non-empty string');
+  }
+  const trimmed = registry.trim();
+  if (
+    trimmed.startsWith('-') ||
+    trimmed.includes('..') ||
+    !OCI_REGISTRY_RE.test(trimmed)
+  ) {
+    throw new Error(`Invalid OCI registry "${registry}"`);
+  }
+  return trimmed;
+}
+
+function assertValidOciRepository(repository) {
+  if (typeof repository !== 'string' || repository.trim().length === 0) {
+    throw new Error('repository must be a non-empty string');
+  }
+  const trimmed = repository.trim();
+  if (
+    trimmed.startsWith('-') ||
+    trimmed.includes('..') ||
+    !OCI_REPOSITORY_RE.test(trimmed)
+  ) {
+    throw new Error(`Invalid OCI repository "${repository}"`);
+  }
+  return trimmed;
+}
+
+function assertValidOciTag(tag) {
+  if (typeof tag !== 'string' || tag.trim().length === 0) {
+    throw new Error('tag must be a non-empty string');
+  }
+  const trimmed = tag.trim();
+  if (trimmed.startsWith('-') || !OCI_TAG_RE.test(trimmed)) {
+    throw new Error(`Invalid OCI tag "${tag}"`);
+  }
+  return trimmed;
+}
+
 function getOciReference({
   appVersion,
   platform,
@@ -100,14 +147,12 @@ function getOciReference({
   repository = OCI_REPOSITORY,
   tag = '',
 }) {
-  if (typeof registry !== 'string' || registry.trim().length === 0) {
-    throw new Error('registry must be a non-empty string');
-  }
-  if (typeof repository !== 'string' || repository.trim().length === 0) {
-    throw new Error('repository must be a non-empty string');
-  }
-  const resolvedTag = tag || getOciTag({ appVersion, platform });
-  return `${registry.trim()}/${repository.trim()}:${resolvedTag}`;
+  const validRegistry = assertValidOciRegistry(registry);
+  const validRepository = assertValidOciRepository(repository);
+  const resolvedTag = tag
+    ? assertValidOciTag(tag)
+    : getOciTag({ appVersion, platform });
+  return `${validRegistry}/${validRepository}:${resolvedTag}`;
 }
 
 function assertValidDigest(digest) {
@@ -124,13 +169,9 @@ function getOciDigestReference({
   registry = OCI_REGISTRY,
   repository = OCI_REPOSITORY,
 }) {
-  if (typeof registry !== 'string' || registry.trim().length === 0) {
-    throw new Error('registry must be a non-empty string');
-  }
-  if (typeof repository !== 'string' || repository.trim().length === 0) {
-    throw new Error('repository must be a non-empty string');
-  }
-  return `${registry.trim()}/${repository.trim()}@${assertValidDigest(digest)}`;
+  const validRegistry = assertValidOciRegistry(registry);
+  const validRepository = assertValidOciRepository(repository);
+  return `${validRegistry}/${validRepository}@${assertValidDigest(digest)}`;
 }
 
 function parseOrasDigest(output) {
@@ -173,6 +214,8 @@ function isManifestNotFoundError(error) {
 
 const MAX_BASE_BUNDLE_ARCHIVE_BYTES = 512 * 1024 * 1024;
 const MAX_BASE_BUNDLE_TAR_ENTRIES = 8192;
+const MAX_TAR_METADATA_HEADER_BYTES = 64 * 1024;
+const TAR_BLOCK_SIZE = 512;
 
 function sha256File(filePath) {
   return crypto
@@ -181,82 +224,468 @@ function sha256File(filePath) {
     .digest('hex');
 }
 
+function isZeroTarBlock(buf, offset) {
+  for (let i = 0; i < TAR_BLOCK_SIZE; i += 1) {
+    if (buf[offset + i] !== 0) return false;
+  }
+  return true;
+}
+
+function readTarAsciiString(buf, offset, length) {
+  let end = offset;
+  const max = offset + length;
+  while (end < max && buf[end] !== 0) {
+    end += 1;
+  }
+  return buf.subarray(offset, end).toString('utf8');
+}
+
+function parseTarOctalOrBase256(buf, offset, length) {
+  const first = buf[offset];
+  if ((first & 0x80) !== 0) {
+    // GNU/POSIX base-256 non-negative big-endian integer
+    if ((first & 0x40) !== 0) {
+      throw new Error('Negative base-256 numeric field in tar header');
+    }
+    let val = BigInt(first & 0x7f);
+    for (let i = 1; i < length; i += 1) {
+      val = (val << 8n) | BigInt(buf[offset + i]);
+    }
+    if (val > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error('Tar header numeric field exceeds safe integer range');
+    }
+    return Number(val);
+  }
+  const raw = readTarAsciiString(buf, offset, length).trim();
+  if (!raw) return 0;
+  if (!/^[0-7]+$/.test(raw)) {
+    throw new Error(`Invalid octal value in tar header: "${raw}"`);
+  }
+  const parsed = Number.parseInt(raw, 8);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new Error(`Out-of-range octal value in tar header: "${raw}"`);
+  }
+  return parsed;
+}
+
+function verifyTarHeaderChecksum(buf, offset) {
+  const storedRaw = readTarAsciiString(buf, offset + 148, 8).trim();
+  if (!/^[0-7]+$/.test(storedRaw)) {
+    return false;
+  }
+  const stored = Number.parseInt(storedRaw, 8);
+  let unsignedSum = 0;
+  let signedSum = 0;
+  for (let i = 0; i < TAR_BLOCK_SIZE; i += 1) {
+    const byte = i >= 148 && i < 156 ? 0x20 : buf[offset + i];
+    unsignedSum += byte;
+    signedSum += byte > 127 ? byte - 256 : byte;
+  }
+  return stored === unsignedSum || stored === signedSum;
+}
+
+function parsePaxRecords(paxBuf, { isGlobal = false, maxBytes } = {}) {
+  const result = {};
+  let pos = 0;
+  while (pos < paxBuf.length) {
+    const spaceIdx = paxBuf.indexOf(0x20, pos);
+    if (spaceIdx <= pos) {
+      throw new Error('Malformed PAX header record: missing length delimiter');
+    }
+    const lenStr = paxBuf.subarray(pos, spaceIdx).toString('ascii');
+    if (!/^[1-9]\d*$/.test(lenStr)) {
+      throw new Error(`Malformed PAX header record length: "${lenStr}"`);
+    }
+    const recLen = Number(lenStr);
+    if (
+      !Number.isSafeInteger(recLen) ||
+      recLen <= spaceIdx - pos + 1 ||
+      pos + recLen > paxBuf.length
+    ) {
+      throw new Error(`Out-of-bounds PAX header record length: ${recLen}`);
+    }
+    if (paxBuf[pos + recLen - 1] !== 0x0a) {
+      throw new Error('Malformed PAX header record: missing trailing newline');
+    }
+    const body = paxBuf
+      .subarray(spaceIdx + 1, pos + recLen - 1)
+      .toString('utf8');
+    const eqIdx = body.indexOf('=');
+    if (eqIdx <= 0) {
+      throw new Error('Malformed PAX header record: missing key=value pair');
+    }
+    const key = body.slice(0, eqIdx);
+    const value = body.slice(eqIdx + 1);
+    if (key === 'linkpath') {
+      throw new Error('Refusing linkpath in PAX tar header');
+    }
+    if (key === 'path') {
+      if (isGlobal) {
+        throw new Error('Refusing path in global PAX tar header');
+      }
+      if (
+        !value ||
+        value.includes('\n') ||
+        value.includes('\r') ||
+        value.includes('\0')
+      ) {
+        throw new Error(
+          `Unsafe PAX path record in tar header: ${JSON.stringify(value)}`,
+        );
+      }
+      result.path = value;
+    } else if (key === 'size') {
+      if (isGlobal) {
+        throw new Error('Refusing size in global PAX tar header');
+      }
+      if (!/^\d+$/.test(value)) {
+        throw new Error(`Invalid PAX size record in tar header: "${value}"`);
+      }
+      const parsedSize = Number(value);
+      if (
+        !Number.isSafeInteger(parsedSize) ||
+        parsedSize < 0 ||
+        (maxBytes !== undefined && parsedSize > maxBytes)
+      ) {
+        throw new Error(
+          `Out-of-range PAX size record in tar header: "${value}"`,
+        );
+      }
+      result.size = parsedSize;
+    }
+    pos += recLen;
+  }
+  return result;
+}
+
+function normalizeSafeTarEntryPath(rawEntryPath, isDirectory) {
+  if (typeof rawEntryPath !== 'string' || rawEntryPath.length === 0) {
+    throw new Error('Empty entry path in base-bundle.tar.gz');
+  }
+  if (
+    rawEntryPath.includes('\0') ||
+    rawEntryPath.includes('\r') ||
+    rawEntryPath.includes('\n') ||
+    rawEntryPath.includes('\\') ||
+    rawEntryPath.startsWith('/')
+  ) {
+    throw new Error(`Unsafe entry path in base-bundle.tar.gz: ${rawEntryPath}`);
+  }
+  if (!isDirectory && rawEntryPath.endsWith('/')) {
+    throw new Error(`Unsafe entry path in base-bundle.tar.gz: ${rawEntryPath}`);
+  }
+  let cleaned = isDirectory ? rawEntryPath.replace(/\/+$/, '') : rawEntryPath;
+  while (cleaned.startsWith('./')) {
+    cleaned = cleaned.slice(2);
+  }
+  if (cleaned === '' || cleaned === '.') {
+    if (isDirectory) {
+      return '';
+    }
+    throw new Error(`Unsafe entry path in base-bundle.tar.gz: ${rawEntryPath}`);
+  }
+  const segments = cleaned.split('/');
+  if (segments.some((seg) => seg.length === 0 || seg === '.' || seg === '..')) {
+    throw new Error(`Unsafe entry path in base-bundle.tar.gz: ${rawEntryPath}`);
+  }
+  return cleaned;
+}
+
+function parseAndValidateTarBuffer(
+  tarBuf,
+  {
+    maxEntries = MAX_BASE_BUNDLE_TAR_ENTRIES,
+    maxUncompressedBytes = MAX_BASE_BUNDLE_ARCHIVE_BYTES,
+  } = {},
+) {
+  if (tarBuf.length === 0 || tarBuf.length % TAR_BLOCK_SIZE !== 0) {
+    throw new Error(
+      `Invalid tar stream size (${tarBuf.length} bytes, expected positive multiple of 512)`,
+    );
+  }
+
+  const entries = [];
+  const seenFiles = new Set();
+  let entryCount = 0;
+  let fileCount = 0;
+  let totalFileBytes = 0;
+  let pendingPax = null;
+  let pendingGnuLongName = null;
+  let offset = 0;
+
+  while (offset < tarBuf.length) {
+    if (isZeroTarBlock(tarBuf, offset)) {
+      // End-of-archive marker; verify remaining bytes are zero padding only.
+      for (let i = offset + TAR_BLOCK_SIZE; i < tarBuf.length; i += 1) {
+        if (tarBuf[i] !== 0) {
+          throw new Error(
+            'Unexpected non-zero trailing data after tar EOF marker',
+          );
+        }
+      }
+      break;
+    }
+    if (offset + TAR_BLOCK_SIZE > tarBuf.length) {
+      throw new Error('Truncated tar header block');
+    }
+    if (!verifyTarHeaderChecksum(tarBuf, offset)) {
+      throw new Error('Invalid tar header checksum');
+    }
+
+    const typeByte = tarBuf[offset + 156];
+    const typeflag = String.fromCharCode(typeByte);
+    const headerSize = parseTarOctalOrBase256(tarBuf, offset + 124, 12);
+    const dataStart = offset + TAR_BLOCK_SIZE;
+
+    if (typeflag === 'x' || typeflag === 'g') {
+      const isGlobal = typeflag === 'g';
+      if (!isGlobal && pendingPax !== null) {
+        throw new Error('Unexpected consecutive PAX headers in tar archive');
+      }
+      if (headerSize > MAX_TAR_METADATA_HEADER_BYTES) {
+        throw new Error(
+          `Oversized PAX header in tar archive (${headerSize} bytes)`,
+        );
+      }
+      const paddedSize =
+        Math.ceil(headerSize / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
+      if (dataStart + paddedSize > tarBuf.length) {
+        throw new Error('Truncated PAX header payload in tar archive');
+      }
+      const parsedPax = parsePaxRecords(
+        tarBuf.subarray(dataStart, dataStart + headerSize),
+        { isGlobal, maxBytes: maxUncompressedBytes },
+      );
+      if (!isGlobal) {
+        pendingPax = parsedPax;
+      }
+      offset = dataStart + paddedSize;
+    } else if (typeflag === 'L') {
+      if (pendingGnuLongName !== null) {
+        throw new Error(
+          'Unexpected consecutive GNU longname headers in tar archive',
+        );
+      }
+      if (headerSize === 0 || headerSize > MAX_TAR_METADATA_HEADER_BYTES) {
+        throw new Error(
+          `Invalid GNU longname header size in tar archive (${headerSize} bytes)`,
+        );
+      }
+      const paddedSize =
+        Math.ceil(headerSize / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
+      if (dataStart + paddedSize > tarBuf.length) {
+        throw new Error('Truncated GNU longname payload in tar archive');
+      }
+      const rawLong = tarBuf
+        .subarray(dataStart, dataStart + headerSize)
+        .toString('utf8')
+        .replace(/\0+$/, '');
+      if (
+        !rawLong ||
+        rawLong.includes('\0') ||
+        rawLong.includes('\r') ||
+        rawLong.includes('\n')
+      ) {
+        throw new Error('Unsafe GNU longname entry in tar archive');
+      }
+      pendingGnuLongName = rawLong;
+      offset = dataStart + paddedSize;
+    } else if (typeflag === '0' || typeByte === 0 || typeflag === '5') {
+      const isDirectory = typeflag === '5';
+      entryCount += 1;
+      if (entryCount > maxEntries) {
+        throw new Error(
+          `Invalid base-bundle.tar.gz entry count (exceeds ${maxEntries})`,
+        );
+      }
+      const entrySize =
+        pendingPax?.size !== undefined ? pendingPax.size : headerSize;
+      if (entrySize < 0 || entrySize > maxUncompressedBytes) {
+        throw new Error(
+          `Oversized entry in base-bundle.tar.gz (${entrySize} bytes)`,
+        );
+      }
+      if (isDirectory && entrySize !== 0) {
+        throw new Error(
+          `Invalid non-zero size (${entrySize}) for directory entry in base-bundle.tar.gz`,
+        );
+      }
+      const paddedSize = Math.ceil(entrySize / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
+      if (dataStart + paddedSize > tarBuf.length) {
+        throw new Error('Truncated file entry payload in base-bundle.tar.gz');
+      }
+
+      const rawName = readTarAsciiString(tarBuf, offset, 100);
+      const magic = tarBuf
+        .subarray(offset + 257, offset + 263)
+        .toString('ascii');
+      const rawPrefix =
+        magic === 'ustar\0'
+          ? readTarAsciiString(tarBuf, offset + 345, 155)
+          : '';
+      const ustarPath = rawPrefix ? `${rawPrefix}/${rawName}` : rawName;
+      let rawEntryPath = ustarPath;
+      if (pendingPax?.path !== undefined) {
+        rawEntryPath = pendingPax.path;
+      } else if (pendingGnuLongName !== null) {
+        rawEntryPath = pendingGnuLongName;
+      }
+      pendingPax = null;
+      pendingGnuLongName = null;
+
+      const cleaned = normalizeSafeTarEntryPath(rawEntryPath, isDirectory);
+      if (isDirectory) {
+        if (cleaned) {
+          entries.push({ type: 'dir', relPath: cleaned });
+        }
+      } else {
+        if (seenFiles.has(cleaned)) {
+          throw new Error(
+            `Duplicate file entry in base-bundle.tar.gz: ${cleaned}`,
+          );
+        }
+        seenFiles.add(cleaned);
+        fileCount += 1;
+        totalFileBytes += entrySize;
+        if (totalFileBytes > maxUncompressedBytes) {
+          throw new Error(
+            `base-bundle.tar.gz uncompressed payload exceeds ${maxUncompressedBytes} bytes`,
+          );
+        }
+        entries.push({
+          type: 'file',
+          relPath: cleaned,
+          data: tarBuf.subarray(dataStart, dataStart + entrySize),
+        });
+      }
+      offset = dataStart + paddedSize;
+    } else {
+      throw new Error(
+        `Refusing non-regular entry in base-bundle.tar.gz (typeflag=${JSON.stringify(typeflag)})`,
+      );
+    }
+  }
+
+  if (pendingPax !== null || pendingGnuLongName !== null) {
+    throw new Error('Orphaned extended tar header without target entry');
+  }
+  if (entryCount === 0 || fileCount === 0) {
+    throw new Error(`Invalid base-bundle.tar.gz entry count (${entryCount})`);
+  }
+
+  return entries;
+}
+
 function validateAndExtractBaseBundleTar({
   archivePath,
   extractDir,
   validPlatform,
   parsedMetadata,
+  maxUncompressedBytes = MAX_BASE_BUNDLE_ARCHIVE_BYTES,
+  maxEntries = MAX_BASE_BUNDLE_TAR_ENTRIES,
 }) {
   const stat = fs.lstatSync(archivePath, { throwIfNoEntry: false });
   if (
-    !stat?.isFile() ||
+    !stat ||
+    stat.isSymbolicLink() ||
+    !stat.isFile() ||
     stat.size <= 0 ||
-    stat.size > MAX_BASE_BUNDLE_ARCHIVE_BYTES
+    stat.size > maxUncompressedBytes
   ) {
     return { valid: false, reason: 'Invalid or oversized base-bundle.tar.gz' };
   }
-  let listing = '';
+
+  let tarBuf;
   try {
-    listing = String(
-      execFileSync('tar', ['-tvzf', archivePath], {
-        encoding: 'utf8',
-        maxBuffer: 32 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }) || '',
-    );
+    const compressedBytes = fs.readFileSync(archivePath);
+    tarBuf = zlib.gunzipSync(compressedBytes, {
+      maxOutputLength: maxUncompressedBytes,
+    });
   } catch (error) {
     return {
       valid: false,
-      reason: `Failed to inspect base-bundle.tar.gz: ${formatExecError(error)}`,
+      reason: `Failed to decompress base-bundle.tar.gz: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
-  const lines = listing
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  if (lines.length === 0 || lines.length > MAX_BASE_BUNDLE_TAR_ENTRIES) {
+
+  let parsedEntries;
+  try {
+    parsedEntries = parseAndValidateTarBuffer(tarBuf, {
+      maxEntries,
+      maxUncompressedBytes,
+    });
+  } catch (error) {
     return {
       valid: false,
-      reason: `Invalid base-bundle.tar.gz entry count (${lines.length})`,
+      reason: error instanceof Error ? error.message : String(error),
     };
-  }
-  for (const line of lines) {
-    const modeChar = line[0];
-    if (modeChar !== '-' && modeChar !== 'd') {
-      return {
-        valid: false,
-        reason: `Refusing non-regular entry in base-bundle.tar.gz: ${line}`,
-      };
-    }
-    const nameMatch =
-      line.match(/^(?:\S+\s+){8}(.+)$/) || line.match(/^(?:\S+\s+){5}(.+)$/);
-    const rawEntryPath = nameMatch ? nameMatch[1].trim() : '';
-    const cleaned = rawEntryPath.replace(/^\.\//, '');
-    if (
-      cleaned.startsWith('/') ||
-      cleaned.includes('\\') ||
-      cleaned.includes('\0') ||
-      cleaned.split('/').includes('..')
-    ) {
-      return {
-        valid: false,
-        reason: `Unsafe entry path in base-bundle.tar.gz: ${rawEntryPath}`,
-      };
-    }
   }
 
   fs.rmSync(extractDir, { recursive: true, force: true });
   fs.mkdirSync(extractDir, { recursive: true });
+  const realExtractDir = fs.realpathSync(extractDir);
+
+  const ensureSafeDirComponents = (segments) => {
+    let cur = realExtractDir;
+    for (const seg of segments) {
+      cur = path.join(cur, seg);
+      const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+      if (st) {
+        if (st.isSymbolicLink() || !st.isDirectory()) {
+          throw new Error(
+            `Unsafe non-directory or symlink path during tar extraction: ${cur}`,
+          );
+        }
+      } else {
+        fs.mkdirSync(cur, { mode: 0o755 });
+        const createdSt = fs.lstatSync(cur);
+        if (createdSt.isSymbolicLink() || !createdSt.isDirectory()) {
+          throw new Error(`Failed to verify extracted directory: ${cur}`);
+        }
+      }
+    }
+    return cur;
+  };
+
   try {
-    execFileSync('tar', ['-xzf', archivePath, '-C', extractDir], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    for (const entry of parsedEntries) {
+      const targetPath = path.resolve(realExtractDir, entry.relPath);
+      if (!targetPath.startsWith(`${realExtractDir}${path.sep}`)) {
+        throw new Error(
+          `Unsafe entry path in base-bundle.tar.gz: ${entry.relPath}`,
+        );
+      }
+      const segments = entry.relPath.split('/');
+      if (entry.type === 'dir') {
+        ensureSafeDirComponents(segments);
+      } else {
+        ensureSafeDirComponents(segments.slice(0, -1));
+        const existing = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+        if (existing) {
+          throw new Error(
+            `Target path already exists during tar extraction: ${entry.relPath}`,
+          );
+        }
+        fs.writeFileSync(targetPath, entry.data, { mode: 0o644 });
+        const writtenSt = fs.lstatSync(targetPath);
+        if (writtenSt.isSymbolicLink() || !writtenSt.isFile()) {
+          throw new Error(
+            `Extracted file is not a regular non-symlink file: ${entry.relPath}`,
+          );
+        }
+        const realTarget = fs.realpathSync(targetPath);
+        if (!realTarget.startsWith(`${realExtractDir}${path.sep}`)) {
+          throw new Error(
+            `Extracted file escaped extractDir: ${entry.relPath}`,
+          );
+        }
+      }
+    }
   } catch (error) {
     fs.rmSync(extractDir, { recursive: true, force: true });
     return {
       valid: false,
-      reason: `Failed to extract base-bundle.tar.gz: ${formatExecError(error)}`,
+      reason: `Failed to extract base-bundle.tar.gz: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
 
@@ -269,23 +698,41 @@ function validateAndExtractBaseBundleTar({
     'storageSchemaVersion',
   ]);
   const contentRoot =
-    validPlatform === 'desktop' ? path.join(extractDir, 'build') : extractDir;
+    validPlatform === 'desktop'
+      ? path.join(realExtractDir, 'build')
+      : realExtractDir;
   const resolvedRoot = path.resolve(contentRoot);
 
   for (const [key, expectedHash] of Object.entries(parsedMetadata)) {
     if (!reservedKeys.has(key)) {
+      if (
+        typeof key !== 'string' ||
+        key.length === 0 ||
+        key.includes('\0') ||
+        key.includes('\\') ||
+        key.startsWith('/') ||
+        key.split('/').some((seg) => !seg || seg === '.' || seg === '..')
+      ) {
+        fs.rmSync(extractDir, { recursive: true, force: true });
+        return { valid: false, reason: `Unsafe metadata key: ${key}` };
+      }
       const filePath = path.resolve(resolvedRoot, key);
       if (!filePath.startsWith(`${resolvedRoot}${path.sep}`)) {
         fs.rmSync(extractDir, { recursive: true, force: true });
         return { valid: false, reason: `Unsafe metadata key: ${key}` };
       }
       const fstat = fs.lstatSync(filePath, { throwIfNoEntry: false });
-      if (!fstat?.isFile()) {
+      if (!fstat || fstat.isSymbolicLink() || !fstat.isFile()) {
         fs.rmSync(extractDir, { recursive: true, force: true });
         return {
           valid: false,
           reason: `base-bundle.tar.gz missing metadata file: ${key}`,
         };
+      }
+      const realFile = fs.realpathSync(filePath);
+      if (!realFile.startsWith(`${resolvedRoot}${path.sep}`)) {
+        fs.rmSync(extractDir, { recursive: true, force: true });
+        return { valid: false, reason: `Unsafe metadata key: ${key}` };
       }
       const actualHash = crypto
         .createHash(hashAlg)
@@ -323,8 +770,8 @@ function validatePinnedBaseRecord(
   }
   const validPlatform = assertValidPlatform(platform);
   const validVersion = assertValidAppVersion(appVersion);
-  const expectedRegistry = String(registry || '').trim();
-  const expectedRepository = String(repository || '').trim();
+  const expectedRegistry = assertValidOciRegistry(registry);
+  const expectedRepository = assertValidOciRepository(repository);
 
   if (
     String(rawRecord.appVersion || '')
@@ -404,6 +851,38 @@ function validatePinnedBaseRecord(
   if (!SHA256_HEX_RE.test(packageSha256)) {
     throw new Error('Pinned OTA base record has invalid packageSha256');
   }
+  let hermesBytecodeVersion;
+  if (
+    rawRecord.hermesBytecodeVersion !== undefined &&
+    rawRecord.hermesBytecodeVersion !== null &&
+    rawRecord.hermesBytecodeVersion !== ''
+  ) {
+    const rawHbc = rawRecord.hermesBytecodeVersion;
+    let hbcNum = NaN;
+    if (typeof rawHbc === 'number') {
+      hbcNum = rawHbc;
+    } else if (typeof rawHbc === 'string' && /^\d+$/.test(rawHbc.trim())) {
+      hbcNum = Number(rawHbc.trim());
+    }
+    if (!Number.isSafeInteger(hbcNum) || hbcNum <= 0) {
+      throw new Error(
+        `Pinned OTA base record has invalid hermesBytecodeVersion: ${String(rawHbc)}`,
+      );
+    }
+    hermesBytecodeVersion = hbcNum;
+  }
+  let hermesReleaseVersion = '';
+  if (
+    rawRecord.hermesReleaseVersion !== undefined &&
+    rawRecord.hermesReleaseVersion !== null
+  ) {
+    if (typeof rawRecord.hermesReleaseVersion !== 'string') {
+      throw new Error(
+        'Pinned OTA base record has invalid hermesReleaseVersion',
+      );
+    }
+    hermesReleaseVersion = rawRecord.hermesReleaseVersion.trim();
+  }
   return {
     schemaVersion: 1,
     appVersion: validVersion,
@@ -423,6 +902,8 @@ function validatePinnedBaseRecord(
     ...(rawRecord.profile ? { profile: String(rawRecord.profile).trim() } : {}),
     ...(rawRecord.project ? { project: String(rawRecord.project).trim() } : {}),
     packageSha256,
+    ...(hermesBytecodeVersion !== undefined ? { hermesBytecodeVersion } : {}),
+    ...(hermesReleaseVersion ? { hermesReleaseVersion } : {}),
   };
 }
 
@@ -436,7 +917,10 @@ function fetchTrustedPinnedBaseRecord({
   execFileSyncImpl = execFileSync,
 }) {
   const expectedRepo = String(repo || '').trim();
-  if (!GITHUB_REPO_RE.test(expectedRepo)) {
+  if (
+    !GITHUB_REPO_RE.test(expectedRepo) ||
+    expectedRepo.split('/').some((seg) => seg === '.' || seg === '..')
+  ) {
     throw new Error(`Invalid GitHub repository "${String(repo)}"`);
   }
   const normalizedRef = String(trustedRef || '').trim();
@@ -549,7 +1033,6 @@ function validatePulledBaseFiles({
   validVersion,
   validPlatform,
   expectedPinnedRecord = null,
-  execFileSyncImpl = execFileSync,
 }) {
   const metadataPath = path.join(resolvedOutputDir, 'base-metadata.json');
   const releasePath = path.join(resolvedOutputDir, 'base-release.json');
@@ -557,16 +1040,23 @@ function validatePulledBaseFiles({
   const assetIndexPath = path.join(resolvedOutputDir, 'base-asset-index.json');
   const baseBundleDir = path.join(resolvedOutputDir, 'base-bundle');
   const invalidate = (reason) => {
-    fs.rmSync(metadataPath, { force: true });
-    fs.rmSync(archivePath, { force: true });
-    fs.rmSync(baseBundleDir, { recursive: true, force: true });
+    if (fs.existsSync(resolvedOutputDir)) {
+      for (const entry of fs.readdirSync(resolvedOutputDir)) {
+        fs.rmSync(path.join(resolvedOutputDir, entry), {
+          recursive: true,
+          force: true,
+        });
+      }
+    }
     return { valid: false, reason };
   };
 
+  const metadataStat = fs.lstatSync(metadataPath, { throwIfNoEntry: false });
   if (
-    !fs.existsSync(metadataPath) ||
-    !fs.statSync(metadataPath).isFile() ||
-    fs.statSync(metadataPath).size === 0
+    !metadataStat ||
+    metadataStat.isSymbolicLink() ||
+    !metadataStat.isFile() ||
+    metadataStat.size === 0
   ) {
     return invalidate(
       'Pulled OTA base manifest is missing or has empty base-metadata.json',
@@ -594,7 +1084,8 @@ function validatePulledBaseFiles({
     .update(metadataBytes)
     .digest('hex');
 
-  if (!fs.existsSync(releasePath) || !fs.statSync(releasePath).isFile()) {
+  const releaseStat = fs.lstatSync(releasePath, { throwIfNoEntry: false });
+  if (!releaseStat || releaseStat.isSymbolicLink() || !releaseStat.isFile()) {
     return invalidate(
       'Missing base-release.json provenance record in pulled OTA base manifest',
     );
@@ -640,10 +1131,12 @@ function validatePulledBaseFiles({
       'base-release.json missing valid baseBundleSha256 for whitelisted base bundle archive',
     );
   }
+  const archiveStat = fs.lstatSync(archivePath, { throwIfNoEntry: false });
   if (
-    !fs.existsSync(archivePath) ||
-    !fs.statSync(archivePath).isFile() ||
-    fs.statSync(archivePath).size === 0
+    !archiveStat ||
+    archiveStat.isSymbolicLink() ||
+    !archiveStat.isFile() ||
+    archiveStat.size === 0
   ) {
     return invalidate('Pulled OTA base manifest is missing base-bundle.tar.gz');
   }
@@ -654,10 +1147,17 @@ function validatePulledBaseFiles({
     );
   }
 
-  const hasAssetIndex =
-    fs.existsSync(assetIndexPath) &&
-    fs.statSync(assetIndexPath).isFile() &&
-    fs.statSync(assetIndexPath).size > 0;
+  const assetIndexStat = fs.lstatSync(assetIndexPath, {
+    throwIfNoEntry: false,
+  });
+  if (assetIndexStat?.isSymbolicLink()) {
+    return invalidate(
+      'Pulled base-asset-index.json must not be a symbolic link',
+    );
+  }
+  const hasAssetIndex = Boolean(
+    assetIndexStat && assetIndexStat.isFile() && assetIndexStat.size > 0,
+  );
   let actualAssetIndexSha256 = '';
   if (hasAssetIndex) {
     actualAssetIndexSha256 = sha256File(assetIndexPath);
@@ -718,6 +1218,56 @@ function validatePulledBaseFiles({
         `Pulled base-release.json packageSha256 mismatch against pinned record: expected ${expectedPinnedRecord.packageSha256}, got ${String(baseRelease.packageSha256 || '')}`,
       );
     }
+    if (
+      expectedPinnedRecord.buildNumber &&
+      String(baseRelease.buildNumber || '').trim() !==
+        expectedPinnedRecord.buildNumber
+    ) {
+      return invalidate(
+        `Pulled base-release.json buildNumber mismatch against pinned record: expected ${expectedPinnedRecord.buildNumber}, got ${String(baseRelease.buildNumber || '')}`,
+      );
+    }
+    if (
+      expectedPinnedRecord.profile &&
+      String(baseRelease.profile || '').trim() !== expectedPinnedRecord.profile
+    ) {
+      return invalidate(
+        `Pulled base-release.json profile mismatch against pinned record: expected ${expectedPinnedRecord.profile}, got ${String(baseRelease.profile || '')}`,
+      );
+    }
+    if (
+      expectedPinnedRecord.project &&
+      String(baseRelease.project || '')
+        .trim()
+        .toLowerCase() !== expectedPinnedRecord.project.toLowerCase()
+    ) {
+      return invalidate(
+        `Pulled base-release.json project mismatch against pinned record: expected ${expectedPinnedRecord.project}, got ${String(baseRelease.project || '')}`,
+      );
+    }
+    if (expectedPinnedRecord.hermesBytecodeVersion !== undefined) {
+      const rawHbc = baseRelease.hermesBytecodeVersion;
+      let actualHbc = null;
+      if (typeof rawHbc === 'number') {
+        actualHbc = rawHbc;
+      } else if (typeof rawHbc === 'string' && /^\d+$/.test(rawHbc.trim())) {
+        actualHbc = Number(rawHbc.trim());
+      }
+      if (actualHbc !== expectedPinnedRecord.hermesBytecodeVersion) {
+        return invalidate(
+          `Pulled base-release.json hermesBytecodeVersion mismatch against pinned record: expected ${expectedPinnedRecord.hermesBytecodeVersion}, got ${String(baseRelease.hermesBytecodeVersion ?? '')}`,
+        );
+      }
+    }
+    if (
+      expectedPinnedRecord.hermesReleaseVersion &&
+      String(baseRelease.hermesReleaseVersion || '').trim() !==
+        expectedPinnedRecord.hermesReleaseVersion
+    ) {
+      return invalidate(
+        `Pulled base-release.json hermesReleaseVersion mismatch against pinned record: expected ${expectedPinnedRecord.hermesReleaseVersion}, got ${String(baseRelease.hermesReleaseVersion || '')}`,
+      );
+    }
   }
 
   const extracted = validateAndExtractBaseBundleTar({
@@ -725,7 +1275,6 @@ function validatePulledBaseFiles({
     extractDir: baseBundleDir,
     validPlatform,
     parsedMetadata,
-    execFileSyncImpl,
   });
   if (!extracted.valid) {
     return invalidate(extracted.reason);
@@ -1532,5 +2081,7 @@ module.exports = {
   pushBaseManifest,
   resolveOrasReference,
   runCli,
+  validateAndExtractBaseBundleTar,
   validatePinnedBaseRecord,
+  validatePulledBaseFiles,
 };

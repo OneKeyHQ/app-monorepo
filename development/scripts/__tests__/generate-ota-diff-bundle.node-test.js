@@ -10,7 +10,10 @@ const { test } = require('node:test');
 const {
   HASH_ALGORITHMS,
   RESERVED_METADATA_KEYS,
+  createArtifactReader,
+  extractAndroidStaticAssetIndex,
   generateOtaDiffBundle,
+  reconstructFromDiffBundle,
 } = require('../generate-ota-diff-bundle');
 
 const SCRIPT_PATH = path.resolve(__dirname, '../generate-ota-diff-bundle.js');
@@ -690,4 +693,238 @@ test('forces Android assets/raw/* and assets/drawable*/* (including non-PNG and 
         );
       }
     }
+  }));
+
+test('generateOtaDiffBundle uses zip -@ stdin list so dash-prefixed filenames like -TT cannot inject Info-ZIP flags', () =>
+  withTempDir((tmpDir) => {
+    const baseMetadataPath = path.join(tmpDir, 'base.json');
+    const targetBundleDir = path.join(tmpDir, 'dist');
+    const dashContent = Buffer.from('dash-prefixed-file-content');
+    const normalContent = Buffer.from('normal-file-content');
+
+    writeTestFile(baseMetadataPath, JSON.stringify({}, null, 2));
+    writeTestFile(path.join(targetBundleDir, '-TT'), dashContent);
+    writeTestFile(path.join(targetBundleDir, 'normal.js'), normalContent);
+    writeTestFile(
+      path.join(targetBundleDir, 'metadata.json'),
+      JSON.stringify(
+        {
+          '-TT': hashData(dashContent, 'sha256'),
+          'normal.js': hashData(normalContent, 'sha256'),
+        },
+        null,
+        2,
+      ),
+    );
+
+    let capturedZipArgs = null;
+    let capturedZipInput = null;
+    const outputZipPath = path.join(tmpDir, 'out/dash-diff.zip');
+    const result = generateOtaDiffBundle({
+      appType: 'ios',
+      appVersion: '6.9.0',
+      buildNumber: '1',
+      bundleVersion: '100',
+      baseMetadataPath,
+      targetBundleDir,
+      outputZipPath,
+      outputDiffZipInfoPath: path.join(tmpDir, 'out/dash.zip.info'),
+      outputDiffManifestInfoPath: path.join(tmpDir, 'out/dash-manifest.info'),
+      execFileSyncImpl: (cmd, args, opts) => {
+        if (cmd === 'zip') {
+          capturedZipArgs = args;
+          capturedZipInput = opts.input;
+        }
+        return execFileSync(cmd, args, opts);
+      },
+    });
+
+    assert.ok(capturedZipArgs.includes('-@'));
+    assert.equal(
+      capturedZipArgs.includes('-TT'),
+      false,
+      '-TT must never be passed as a zip CLI argument',
+    );
+    assert.match(String(capturedZipInput), /(?:^|\n)-TT\n/);
+    assert.ok('-TT' in result.diffManifest.changedFiles);
+    assert.deepEqual(listZipEntries(outputZipPath), [
+      '-TT',
+      'diff-manifest.json',
+      'metadata.json',
+      'normal.js',
+    ]);
+  }));
+
+test('extractAndroidStaticAssetIndex and createArtifactReader read wildcard/flag-named ZIP entries safely without glob expansion or flag injection', () =>
+  withTempDir((tmpDir) => {
+    const stageDir = path.join(tmpDir, 'apk-stage');
+    const entries = {
+      'res/raw/a1b.txt': 'ONE',
+      'res/raw/a*b.txt': 'STAR',
+      'res/raw/a?b.txt': 'QMARK',
+      'res/raw/a[0]b.txt': 'BRACK',
+      'res/raw/a0b.txt': 'ZERO',
+      'assets/-x': 'DASH_X',
+      'assets/-d': 'DASH_D',
+      'assets/index.android.bundle': 'main-bundle',
+    };
+    for (const [rel, content] of Object.entries(entries)) {
+      writeTestFile(path.join(stageDir, rel), content);
+    }
+    const apkPath = path.join(tmpDir, 'test.apk');
+    execFileSync('zip', ['-X', '-q', apkPath, '-@'], {
+      cwd: stageDir,
+      input: `${Object.keys(entries).toSorted().join('\n')}\n`,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const index = extractAndroidStaticAssetIndex({ archivePath: apkPath });
+    assert.equal(
+      index.byLogicalPath['assets/raw/a*b.txt'].sha256,
+      hashData('STAR', 'sha256'),
+      'a*b.txt must hash ONLY its own bytes, never glob-concatenated files',
+    );
+    assert.equal(
+      index.byLogicalPath['assets/raw/a?b.txt'].sha256,
+      hashData('QMARK', 'sha256'),
+    );
+    assert.equal(
+      index.byLogicalPath['assets/raw/a[0]b.txt'].sha256,
+      hashData('BRACK', 'sha256'),
+    );
+
+    const reader = createArtifactReader('android', apkPath);
+    try {
+      assert.equal(
+        reader.readArchiveEntry('res/raw/a*b.txt').toString(),
+        'STAR',
+      );
+      assert.equal(reader.readArchiveEntry('assets/-x').toString(), 'DASH_X');
+      assert.equal(reader.readArchiveEntry('assets/-d').toString(), 'DASH_D');
+    } finally {
+      reader.close();
+    }
+  }));
+
+test('generateOtaDiffBundle and reconstructFromDiffBundle reject symlinks inside targetBundleDir, baseBundleDir, and builtinDir', () =>
+  withTempDir((tmpDir) => {
+    const outsideSecret = path.join(tmpDir, 'outside-secret.txt');
+    writeTestFile(outsideSecret, 'TOP-SECRET');
+
+    // 1. Symlink inside targetBundleDir
+    const baseMetaPath = path.join(tmpDir, 'base.json');
+    writeTestFile(baseMetaPath, JSON.stringify({}, null, 2));
+    const targetDir = path.join(tmpDir, 'target');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.symlinkSync(outsideSecret, path.join(targetDir, 'leak.js'));
+    writeTestFile(
+      path.join(targetDir, 'metadata.json'),
+      JSON.stringify({ 'leak.js': hashData('TOP-SECRET', 'sha256') }, null, 2),
+    );
+    assert.throws(
+      () =>
+        generateOtaDiffBundle({
+          appType: 'ios',
+          appVersion: '6.9.0',
+          buildNumber: '1',
+          bundleVersion: '100',
+          baseMetadataPath: baseMetaPath,
+          targetBundleDir: targetDir,
+          outputZipPath: path.join(tmpDir, 'out/leak.zip'),
+          outputDiffZipInfoPath: path.join(tmpDir, 'out/leak.zip.info'),
+          outputDiffManifestInfoPath: path.join(
+            tmpDir,
+            'out/leak-manifest.info',
+          ),
+        }),
+      /Symlink not allowed/,
+    );
+
+    // 2. Symlink inside baseBundleDir (when resolving base source for patch)
+    const bigBase = 'base-content-'.repeat(200);
+    const bigTarget = `${bigBase}patched-tail`;
+    const baseMeta2 = path.join(tmpDir, 'base2.json');
+    writeTestFile(
+      baseMeta2,
+      JSON.stringify(
+        { 'main.jsbundle.hbc': hashData(bigBase, 'sha256') },
+        null,
+        2,
+      ),
+    );
+    const baseBundleDir = path.join(tmpDir, 'base-bundle');
+    fs.mkdirSync(baseBundleDir, { recursive: true });
+    fs.symlinkSync(
+      outsideSecret,
+      path.join(baseBundleDir, 'main.jsbundle.hbc'),
+    );
+    const targetDir2 = path.join(tmpDir, 'target2');
+    writeTestFile(path.join(targetDir2, 'main.jsbundle.hbc'), bigTarget);
+    writeTestFile(
+      path.join(targetDir2, 'metadata.json'),
+      JSON.stringify(
+        { 'main.jsbundle.hbc': hashData(bigTarget, 'sha256') },
+        null,
+        2,
+      ),
+    );
+    assert.throws(
+      () =>
+        generateOtaDiffBundle({
+          appType: 'ios',
+          appVersion: '6.9.0',
+          buildNumber: '1',
+          bundleVersion: '100',
+          baseMetadataPath: baseMeta2,
+          baseBundleDir,
+          targetBundleDir: targetDir2,
+          outputZipPath: path.join(tmpDir, 'out/base-sym.zip'),
+          outputDiffZipInfoPath: path.join(tmpDir, 'out/base-sym.zip.info'),
+          outputDiffManifestInfoPath: path.join(
+            tmpDir,
+            'out/base-sym-manifest.info',
+          ),
+        }),
+      /Symlink not allowed/,
+    );
+
+    // 3. Symlink inside builtinDir during reconstructFromDiffBundle
+    const reusedHash = hashData('TOP-SECRET', 'sha256');
+    const meta3 = { 'common.bundle': reusedHash };
+    const meta3Raw = Buffer.from(JSON.stringify(meta3, null, 2), 'utf8');
+    const diffDir = path.join(tmpDir, 'diff-extracted');
+    writeTestFile(path.join(diffDir, 'metadata.json'), meta3Raw);
+    writeTestFile(
+      path.join(diffDir, 'diff-manifest.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        patchAlgorithm: 'bsdiff-zlib-1',
+        appType: 'ios',
+        appVersion: '6.9.0',
+        baseAppVersion: '6.9.0',
+        baseMetadataSha256: hashData(meta3Raw, 'sha256'),
+        targetBundleVersion: '100',
+        targetMetadataSha256: hashData(meta3Raw, 'sha256'),
+        hashAlgorithm: 'sha256',
+        changedFiles: {},
+        reusedFiles: { 'common.bundle': reusedHash },
+        patchedFiles: {},
+        deletedFiles: [],
+      }),
+    );
+    const builtinDir = path.join(tmpDir, 'builtin');
+    fs.mkdirSync(builtinDir, { recursive: true });
+    fs.symlinkSync(outsideSecret, path.join(builtinDir, 'common.bundle'));
+    assert.throws(
+      () =>
+        reconstructFromDiffBundle({
+          appType: 'ios',
+          appVersion: '6.9.0',
+          bundleVersion: '100',
+          diffExtractedDir: diffDir,
+          outputDir: path.join(tmpDir, 'reconstructed'),
+          builtinDir,
+        }),
+      /Symlink not allowed/,
+    );
   }));
