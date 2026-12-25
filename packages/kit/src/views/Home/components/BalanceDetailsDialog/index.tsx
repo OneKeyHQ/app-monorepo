@@ -72,20 +72,25 @@ function getZcashPoolAmounts({
   state?: ILocalWalletAccountState;
   total?: string;
 }): { public?: string; private?: string; privacyOff?: boolean } {
+  // Total can include private funds. Showing Public alone would reveal
+  // the private amount by subtraction while the account state is untrusted.
+  if (
+    !state ||
+    state.pendingOperation ||
+    state.privacyDisabled ||
+    state.identityMismatch
+  ) {
+    return {};
+  }
   const readAmount = (kind: ILocalWalletPoolDescriptor['kind']) => {
     const key = pools.find((pool) => pool.kind === kind)?.key;
     return balance?.pools.find((pool) => pool.key === key)?.totalParsed;
   };
   const publicAmount = readAmount('public');
   const privateAmount = readAmount('private');
-  const canReadState =
-    state &&
-    !state.pendingOperation &&
-    !state.privacyDisabled &&
-    !state.identityMismatch;
   const overviewTotal = new BigNumber(total ?? '');
   const hasTotal = overviewTotal.isFinite() && overviewTotal.gte(0);
-  if (canReadState && !state.enabled && !state.paused) {
+  if (!state.enabled && !state.paused) {
     // The public-only overview is fresher than the transparent cache. A
     // private read here means the two snapshots straddle a state change.
     return {
@@ -119,10 +124,7 @@ function getZcashPoolAmounts({
   }
   return {
     public: hasPublic && pub.lte(overviewTotal) ? publicAmount : undefined,
-    private:
-      canReadState && hasPrivate && priv.lte(overviewTotal)
-        ? privateAmount
-        : undefined,
+    private: hasPrivate && priv.lte(overviewTotal) ? privateAmount : undefined,
   };
 }
 

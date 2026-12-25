@@ -456,27 +456,52 @@ describe('ZEC balance details', () => {
     expect(screen.getByText('Privacy off')).toBeTruthy();
   });
 
-  it('keeps the public row when the account state cannot be read', async () => {
-    mockReadState.mockRejectedValue(new Error('state unavailable'));
-    openDialog();
-    await screen.findByText('0.03684283 ZEC');
-    expect(screen.getByText('Private').parentElement?.textContent).toBe(
-      'Private—',
-    );
-    expect(screen.queryByText('0.1 ZEC')).toBeNull();
-  });
-
   it.each([
+    { pendingOperation: 'enable' },
     { pendingOperation: 'disable' },
     { privacyDisabled: true },
     { identityMismatch: true },
-  ])('does not reveal a private amount for %o', async (guard) => {
-    mockReadState.mockResolvedValue({ enabled: true, paused: false, ...guard });
+  ])(
+    'hides both amounts so Total minus Public cannot reveal Private for %o',
+    async (guard) => {
+      mockReadState.mockResolvedValue({
+        enabled: true,
+        paused: false,
+        ...guard,
+      });
+      openDialog();
+      expect(await screen.findAllByText('0.13684283 ZEC')).toHaveLength(2);
+      expect(await screen.findAllByText('—')).toHaveLength(2);
+      expect(screen.queryByText('0.03684283 ZEC')).toBeNull();
+      expect(screen.queryByText('0.1 ZEC')).toBeNull();
+    },
+  );
+
+  it('hides both pool amounts when the state read fails and restores them on a trusted refresh', async () => {
+    mockReadState.mockRejectedValueOnce(new Error('state unavailable'));
     openDialog();
-    await screen.findByText('0.03684283 ZEC');
-    expect(screen.getByText('Private').parentElement?.textContent).toBe(
-      'Private—',
-    );
+    expect(await screen.findAllByText('0.13684283 ZEC')).toHaveLength(2);
+    expect(await screen.findAllByText('—')).toHaveLength(2);
+    expect(screen.queryByText('0.03684283 ZEC')).toBeNull();
+    expect(screen.queryByText('0.1 ZEC')).toBeNull();
+
+    await act(async () => {
+      appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, {
+        networkId: 'zec--0',
+        accountId: 'account-1',
+      });
+    });
+    expect(screen.getByText('0.03684283 ZEC')).toBeTruthy();
+    expect(screen.getByText('0.1 ZEC')).toBeTruthy();
+  });
+
+  it('withholds the public fallback if both the overview and account state are unavailable', async () => {
+    mockFetchDetails.mockRejectedValue(new Error('zcash: balance unavailable'));
+    mockReadBalance.mockResolvedValue({ pools: [publicPool] });
+    mockReadState.mockRejectedValue(new Error('state unavailable'));
+    openDialog();
+    expect(await screen.findAllByText('—')).toHaveLength(2);
+    expect(screen.queryByText('0.03684283 ZEC')).toBeNull();
   });
 
   it('does not mix pool values with an inconsistent overview', async () => {
