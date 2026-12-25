@@ -43,10 +43,10 @@ import {
   shortenRecipientAddress,
 } from './recipientListAddressUtils';
 import {
-  recipientBlockieVisual,
   recipientIdentityRow,
   recipientSnapshot,
   recipientWalletAccountTitle,
+  recipientWalletBadgeVisual,
   useRecipientNativeListTheme,
 } from './recipientNativeList';
 import {
@@ -656,36 +656,18 @@ function RecentRecipients(props: IRecentRecipientsProps) {
               accountName: item.accountName,
               keepWalletName: !!item.keepWalletName,
             });
-          const blockie = recipientBlockieVisual(item.address);
-          const walletVisual = item.wallet
-            ? accountSelectorWalletVisualV2({
-                wallet: item.wallet,
-                badgeBackground: nativeListTheme.rowBackground,
-                connectionColor: nativeListTheme.accent,
-                theme: nativeListTheme,
-              })
-            : undefined;
-          const leading =
-            walletVisual?.kind === 'wallet'
-              ? {
-                  ...blockie,
-                  overlays: [
-                    ...(walletVisual.overlays?.filter(
-                      (overlay) => overlay.position === 'topLeft',
-                    ) ?? []),
-                    {
-                      position: 'bottomRight' as const,
-                      size: 20,
-                      padding: 2,
-                      offset: 6,
-                      backgroundColor: nativeListTheme.rowBackground,
-                      image: walletVisual.image,
-                      fallbackIcon: walletVisual.fallbackIcon,
-                      text: walletVisual.fallbackText,
-                    },
-                  ],
-                }
-              : blockie;
+          const leading = recipientWalletBadgeVisual({
+            address: item.address,
+            walletVisual: item.wallet
+              ? accountSelectorWalletVisualV2({
+                  wallet: item.wallet,
+                  badgeBackground: nativeListTheme.rowBackground,
+                  connectionColor: nativeListTheme.accent,
+                  theme: nativeListTheme,
+                })
+              : undefined,
+            badgeBackground: nativeListTheme.rowBackground,
+          });
           return recipientIdentityRow({
             key: `${index}-${item.address}`,
             testID: `recent-item-${item.address}`,

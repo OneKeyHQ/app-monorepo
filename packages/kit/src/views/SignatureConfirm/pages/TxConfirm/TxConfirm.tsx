@@ -153,6 +153,7 @@ import {
   buildWalletSendPreviewModel,
   combineSignatureConfirmPageModels,
   getWalletSendPreview,
+  keepWalletSendPrice,
   keepWalletSendTokenImage,
 } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
@@ -640,7 +641,10 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     });
     const model = combineSignatureConfirmPageModels(models);
     return walletSendKnown && model
-      ? keepWalletSendTokenImage(model, walletSendKnown.tokenInfo)
+      ? keepWalletSendPrice(
+          keepWalletSendTokenImage(model, walletSendKnown.tokenInfo),
+          walletSendKnown,
+        )
       : model;
   }, [
     contractDisplayAddress,

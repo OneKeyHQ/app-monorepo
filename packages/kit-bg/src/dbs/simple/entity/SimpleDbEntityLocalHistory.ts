@@ -50,6 +50,24 @@ function sanitizeLocalHistoryTxs({
   );
 }
 
+// Ids ended at the owner until they gained a trailing row key. A row cached
+// under the old id is cached again under the current id when the server next
+// returns its transaction, and the two are never matched afterwards, so the
+// transaction is listed twice once the server stops returning it. Keeps the
+// row with the current id.
+function dropRowsSupersededByCurrentId(txs: IAccountHistoryTx[]) {
+  return txs.filter((tx) => {
+    const { networkId, txid, xpub, owner } = tx.decodedTx;
+    if (tx.id !== `${networkId}_${txid}_${xpub || owner}`) {
+      return true;
+    }
+    return !txs.some(
+      (other) =>
+        other.decodedTx.txid === txid && other.id.startsWith(`${tx.id}_`),
+    );
+  });
+}
+
 function getStoredLocalHistoryNetworkId({
   key,
   txs,
@@ -85,10 +103,12 @@ function clearLocalHistoryDisplayStatus(
     confirmedTxs: Object.fromEntries(
       Object.entries(data.confirmedTxs ?? {}).map(([key, txs]) => [
         key,
-        sanitizeLocalHistoryTxs({
-          networkId: getStoredLocalHistoryNetworkId({ key, txs }),
-          txs,
-        }),
+        dropRowsSupersededByCurrentId(
+          sanitizeLocalHistoryTxs({
+            networkId: getStoredLocalHistoryNetworkId({ key, txs }),
+            txs,
+          }),
+        ),
       ]),
     ),
   };
@@ -404,6 +424,7 @@ export class SimpleDbEntityLocalHistory extends SimpleDbEntityBase<ILocalHistory
         ],
         (tx) => tx.id,
       ).filter((tx) => tx.decodedTx.status !== EDecodedTxStatus.Pending);
+      finalConfirmedTxs = dropRowsSupersededByCurrentId(finalConfirmedTxs);
     }
 
     return this.setRawData({
@@ -560,6 +581,7 @@ export class SimpleDbEntityLocalHistory extends SimpleDbEntityBase<ILocalHistory
           ],
           (tx) => tx.id,
         );
+        finalConfirmedTxs = dropRowsSupersededByCurrentId(finalConfirmedTxs);
         if (confirmedTxsToRemove && !isEmpty(confirmedTxsToRemove)) {
           finalConfirmedTxs = finalConfirmedTxs.filter(
             (tx) => !confirmedTxsToRemove.find((item) => item.id === tx.id),

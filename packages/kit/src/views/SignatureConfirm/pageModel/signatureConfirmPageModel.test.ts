@@ -10,6 +10,7 @@ import {
 import type {
   IDisplayComponent,
   IDisplayComponentApprove,
+  IDisplayComponentInternalAssets,
   IDisplayComponentSimulation,
   IDisplayComponentToken,
   ISignatureConfirmDisplay,
@@ -25,6 +26,7 @@ import {
   findAddressTags,
   getLeadLines,
   getWalletSendPreview,
+  keepWalletSendPrice,
   keepWalletSendTokenImage,
 } from './signatureConfirmPageModel';
 
@@ -1419,6 +1421,126 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(keepWalletSendTokenImage(other, formToken)).toBe(other);
     const contract = read(token('0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2'));
     expect(keepWalletSendTokenImage(contract, formToken)).toBe(contract);
+  });
+
+  it("keeps the worth the wallet send's form showed where the app reads the request itself", () => {
+    // A network the parse request shows nothing for: the app's own decoder reads the send, and its line names no price.
+    const formToken = {
+      address: '',
+      decimals: 7,
+      isNative: true,
+      logoURI: 'coin.png',
+      name: 'Stellar',
+      symbol: 'XLM',
+    };
+    const known = { tokenInfo: formToken, price: '0.25' };
+    const preview = buildWalletSendPreviewModel({
+      networkId: 'stellar--mainnet',
+      tokenInfo: formToken,
+      amount: '4',
+      toAddress: OTHER,
+      price: known.price,
+    });
+    const read = (
+      asset: ISignatureConfirmPageAsset,
+    ): ISignatureConfirmPageModel => ({
+      ...preview,
+      hero: [{ kind: 'asset', asset }],
+    });
+    const priceOf = (model: ISignatureConfirmPageModel) => {
+      const line = model.hero[0];
+      if (line.kind !== 'asset') return undefined;
+      if (line.asset.type === EParseTxComponentType.InternalAssets) {
+        return line.asset.price;
+      }
+      if (line.asset.type === EParseTxComponentType.Token) {
+        return line.asset.token.price;
+      }
+      return undefined;
+    };
+    const internal = (
+      overrides?: Partial<IDisplayComponentInternalAssets>,
+    ): ISignatureConfirmPageAsset => ({
+      type: EParseTxComponentType.InternalAssets,
+      label: '',
+      name: 'Stellar',
+      icon: 'coin.png',
+      symbol: 'XLM',
+      amount: '',
+      amountParsed: '4',
+      transferDirection: ETransferDirection.Out,
+      tokenIdOnNetwork: '',
+      isNative: true,
+      ...overrides,
+    });
+    // The preview showed the worth; the read line goes on showing it.
+    expect(priceOf(preview)).toBe(0.25);
+    expect(priceOf(keepWalletSendPrice(read(internal()), known))).toBe('0.25');
+    // A chain's own coin can be named by its denomination, and a decoder can leave out which token it read.
+    expect(
+      priceOf(
+        keepWalletSendPrice(
+          read(internal({ tokenIdOnNetwork: 'basecoin' })),
+          known,
+        ),
+      ),
+    ).toBe('0.25');
+    expect(
+      priceOf(
+        keepWalletSendPrice(
+          read(internal({ tokenIdOnNetwork: undefined, isNative: undefined })),
+          known,
+        ),
+      ),
+    ).toBe('0.25');
+
+    // A token is the form's only at the form's address.
+    const formIssued = {
+      ...formToken,
+      address: 'USDC:GFORMISSUER',
+      isNative: false,
+      symbol: 'USDC',
+    };
+    const knownIssued = { tokenInfo: formIssued, price: '1' };
+    const issued = (tokenIdOnNetwork: string) =>
+      read(internal({ symbol: 'USDC', isNative: false, tokenIdOnNetwork }));
+    expect(
+      priceOf(keepWalletSendPrice(issued(formIssued.address), knownIssued)),
+    ).toBe('1');
+    const lookalike = issued('USDC:GOTHERISSUER');
+    expect(keepWalletSendPrice(lookalike, knownIssued)).toBe(lookalike);
+
+    // Nothing else takes the form's price: another asset, the coin beside a token of its symbol, an NFT.
+    const other = read(internal({ symbol: 'AQUA', isNative: false }));
+    expect(keepWalletSendPrice(other, known)).toBe(other);
+    const coin = read(internal({ symbol: 'USDC', isNative: true }));
+    expect(keepWalletSendPrice(coin, knownIssued)).toBe(coin);
+    const nft = read(internal({ isNFT: true }));
+    expect(keepWalletSendPrice(nft, known)).toBe(nft);
+    // A form that knew no price has none to keep.
+    const unpriced = read(internal());
+    for (const price of [undefined, '', '0', 'NaN']) {
+      expect(
+        keepWalletSendPrice(unpriced, { tokenInfo: formToken, price }),
+      ).toBe(unpriced);
+    }
+    // A line the parse request read keeps what that request says of its price, with or without one.
+    const parsed = read({
+      type: EParseTxComponentType.Token,
+      label: '',
+      token: {
+        info: formToken,
+        balance: '0',
+        balanceParsed: '0',
+        fiatValue: '0',
+        price: 0,
+      },
+      amount: '4',
+      amountParsed: '4',
+      networkId: 'stellar--mainnet',
+      showNetwork: false,
+    });
+    expect(keepWalletSendPrice(parsed, known)).toBe(parsed);
   });
 
   it('leads a speed-up with the pending send, and a cancel with the send it stops', () => {

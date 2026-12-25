@@ -1478,6 +1478,53 @@ export function keepWalletSendTokenImage(
   return isChanged ? { ...model, hero } : model;
 }
 
+// The wallet's own send keeps the price its form knew where the app reads the request itself (a network the parse
+// request shows nothing for): that line names no price, so the worth the preview showed would go out as the request is
+// read. Only the form's token takes it: the decoder's line says which token it is, where it knows. A line the parse
+// request read keeps what that request says of its price.
+export function keepWalletSendPrice(
+  model: ISignatureConfirmPageModel,
+  { tokenInfo, price }: { tokenInfo: IToken; price?: string },
+): ISignatureConfirmPageModel {
+  if (!price || !new BigNumber(price).gt(0)) {
+    return model;
+  }
+  const isFormToken = (asset: IDisplayComponentInternalAssets) => {
+    if (
+      asset.isNFT ||
+      asset.symbol.toLowerCase() !== tokenInfo.symbol.toLowerCase()
+    ) {
+      return false;
+    }
+    if (
+      asset.isNative !== undefined &&
+      asset.isNative !== Boolean(tokenInfo.isNative)
+    ) {
+      return false;
+    }
+    // A chain's own coin has no one address to go by (none, or its denomination).
+    return (
+      Boolean(tokenInfo.isNative) ||
+      !asset.tokenIdOnNetwork ||
+      asset.tokenIdOnNetwork.toLowerCase() === tokenInfo.address.toLowerCase()
+    );
+  };
+  let isChanged = false;
+  const hero = model.hero.map((line) => {
+    if (
+      line.kind !== 'asset' ||
+      line.asset.type !== EParseTxComponentType.InternalAssets ||
+      line.asset.price !== undefined ||
+      !isFormToken(line.asset)
+    ) {
+      return line;
+    }
+    isChanged = true;
+    return { ...line, asset: { ...line.asset, price } };
+  });
+  return isChanged ? { ...model, hero } : model;
+}
+
 // The wallet's own send while its request is still being read: what the form knew — the amount, the network, the
 // account and the recipient — shows at once, and the fee fills in place (S1.3). The read page takes over in place, its
 // tags joining the recipient.
