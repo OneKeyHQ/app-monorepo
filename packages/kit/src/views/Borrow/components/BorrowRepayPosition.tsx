@@ -243,12 +243,18 @@ function createCollateralSelectPopoverContent({
   };
 }
 
+function hasRemainingCollateralContent(
+  data: IBorrowTransactionConfirmation['remainingCollateral'],
+): data is NonNullable<IBorrowTransactionConfirmation['remainingCollateral']> {
+  return Boolean(data?.title?.text && data?.description?.text);
+}
+
 function RemainingCollateralInfo({
   data,
 }: {
   data: NonNullable<IBorrowTransactionConfirmation['remainingCollateral']>;
 }) {
-  if (!data.title?.text || !data.description?.text) {
+  if (!hasRemainingCollateralContent(data)) {
     return null;
   }
 
@@ -1276,13 +1282,17 @@ function RepayWithCollateralForm({
               />
             ) : null}
 
-            {transactionConfirmation?.remainingCollateral ? (
-              <>
-                <Divider />
-                <RemainingCollateralInfo
-                  data={transactionConfirmation.remainingCollateral}
-                />
-              </>
+            {transactionConfirmation?.healthFactor ||
+            transactionConfirmation?.myBorrow ? (
+              <Divider />
+            ) : null}
+
+            {hasRemainingCollateralContent(
+              transactionConfirmation?.remainingCollateral,
+            ) ? (
+              <RemainingCollateralInfo
+                data={transactionConfirmation.remainingCollateral}
+              />
             ) : null}
 
             <BorrowInfoItem

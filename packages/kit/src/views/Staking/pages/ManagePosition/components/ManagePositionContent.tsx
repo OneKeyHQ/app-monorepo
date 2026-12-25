@@ -177,11 +177,13 @@ export const ManageSectionShell = ({
   hidesTabLine,
   rewardTokens,
   initialAmount,
+  showApyDetail,
 }: {
   type: EManagePositionType;
   // The amount the form will open with: the Earn window's own, typed in
   // the last protocol's form
   initialAmount?: string;
+  showApyDetail?: boolean;
   // The tokens the offer's rewards come in, as last read: the result holds a
   // line for each, as the form will
   rewardTokens?: string[];
@@ -524,7 +526,11 @@ export const ManageSectionShell = ({
           />
         ) : null}
         {!hasProtocolSwitch && borrowAction && !isEarnDepositForm ? (
-          <BorrowInfoSectionSkeleton action={borrowAction} />
+          <BorrowInfoSectionSkeleton
+            action={borrowAction}
+            amountValue={initialAmount ?? ''}
+            showApyDetail={showApyDetail}
+          />
         ) : null}
 
         {/* The loading form's button where the loaded form's will be: under
@@ -1170,6 +1176,7 @@ export function ManagePositionContent({
         hasProtocolSwitch={Boolean(stakeProtocolSwitchConfig)}
         isInModalContext={isInModalContext}
         initialAmount={initialAmount}
+        showApyDetail={showApyDetail}
       />
     );
   }
