@@ -89,6 +89,9 @@ const mockAccountHooks = {
   },
 };
 
+const mockPreloadWithdrawal = jest
+  .fn<Promise<void>, [{ accountAddress?: string }]>()
+  .mockResolvedValue(undefined);
 const mockRootListeners = new Set<() => void>();
 const mockRouterCallbacks = new Set<(root: unknown) => void>();
 const mockAppStateListeners = new Set<(state: string) => void>();
@@ -169,6 +172,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
           mockPrepareSymbol();
           return { claimed: false, instrumentTarget: target };
         },
+      },
+      serviceHyperliquidExchange: {
+        preloadUsdcWithdrawal: (params: { accountAddress?: string }) =>
+          mockPreloadWithdrawal(params),
       },
       serviceHyperliquidSubscription: {
         enableSubscriptionsHandler: call('enable'),
@@ -317,6 +324,7 @@ beforeEach(() => {
     walletAccount: 'a',
     perpsAccount: 'a',
   });
+  mockPreloadWithdrawal.mockClear();
   mockPrepareSymbol.mockClear();
   mockSwitchInstrument.mockReset().mockResolvedValue(true);
   mockChangeAccount.mockReset().mockImplementation(async ({ accountId }) => {
@@ -330,6 +338,35 @@ afterEach(() => {
 });
 
 describe('the live data of Perps', () => {
+  it('warms withdrawals on Perps focus without blocking the trading session', async () => {
+    render(<PerpsGlobalEffects />);
+    await takeCalls();
+    expect(mockPreloadWithdrawal).not.toHaveBeenCalled();
+    mockPreloadWithdrawal.mockRejectedValueOnce(new Error('offline'));
+    expect(await show(ETabRoutes.Perp)).toEqual(STARTED);
+    expect(mockPreloadWithdrawal).toHaveBeenCalledTimes(1);
+    expect(mockPreloadWithdrawal).toHaveBeenCalledWith({
+      accountAddress: '0xa',
+    });
+    await show(ETabRoutes.Home);
+    await show(ETabRoutes.Home, PAIR);
+    expect(mockPreloadWithdrawal).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for a connected account before warming withdrawals on the active tab', async () => {
+    update({ walletAccount: '', perpsAccount: '' });
+    render(<PerpsGlobalEffects />);
+    await show(ETabRoutes.Perp);
+    expect(mockPreloadWithdrawal).not.toHaveBeenCalled();
+
+    act(() => update({ walletAccount: 'b', perpsAccount: 'b' }));
+    await takeCalls();
+    expect(mockPreloadWithdrawal).toHaveBeenCalledTimes(1);
+    expect(mockPreloadWithdrawal).toHaveBeenCalledWith({
+      accountAddress: '0xb',
+    });
+  });
+
   it('runs while a pair is open over another tab', async () => {
     render(<PerpsGlobalEffects />);
     expect(await takeCalls()).toEqual(['disable']);
@@ -455,6 +492,7 @@ describe('the account of Perps', () => {
       return { accountAddress: `0x${accountId ?? ''}` };
     });
     act(() => update({ walletAccount: 'b' }));
+    mockPreloadWithdrawal.mockClear();
     await show(ETabRoutes.Home, PAIR);
     render(<PairPage />);
     expect(mockChangeAccount).toHaveBeenLastCalledWith(
@@ -462,8 +500,12 @@ describe('the account of Perps', () => {
     );
     // Until then nothing of the former account shows, nor can be traded.
     expect(shown).toEqual({ canSubmit: false, positions: [] });
+    expect(mockPreloadWithdrawal).not.toHaveBeenCalled();
 
     await act(async () => selection.resolve());
     expect(shown).toEqual({ canSubmit: true, positions: ['position of b'] });
+    expect(mockPreloadWithdrawal).toHaveBeenLastCalledWith({
+      accountAddress: '0xb',
+    });
   });
 });

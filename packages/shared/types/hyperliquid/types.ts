@@ -181,6 +181,7 @@ export interface IWithdrawParams extends IPerpsTradeAnalyticsContext {
   destinationId: IUsdcWithdrawDestinationId;
   expectedRoute?: 'bridge' | 'cctp';
   expectedCctpFee?: string;
+  expectedReserve?: string;
 }
 
 export interface ILeverageUpdateRequest {

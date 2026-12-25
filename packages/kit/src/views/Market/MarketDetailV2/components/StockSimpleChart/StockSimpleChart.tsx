@@ -38,8 +38,12 @@ import {
   applyStockSimpleChartClosingPrice,
   buildStockSimpleChartAssetKey,
   buildStockSimpleChartScopeKey,
+  canAutoFallbackStockSimpleChartRange,
   fetchStockSimpleChartPoints,
   getStockSimpleChartActiveSessionWindow,
+  getStockSimpleChartFallbackBucketSeconds,
+  getTokenSimpleChartExcludedAllFallbackIntervals,
+  getTokenSimpleChartFallbackRanges,
   hasStockSimpleChartSessions,
   isStockSimpleChartListingPaused,
   isStockSimpleChartRangeLive,
@@ -104,6 +108,7 @@ const STOCK_SIMPLE_CHART_SESSION_POLLING_MS = 5 * 60 * 1000;
 type IStockSimpleChartProps = {
   active?: boolean;
   initialHeight?: number;
+  maxLineHeight?: number;
   coinGeckoId?: string;
   marketAssetId?: string;
   range: IStockSimpleChartRange;
@@ -115,6 +120,13 @@ type IStockSimpleChartProps = {
   priceScaleFormat?: 'stock' | 'full';
   onPriceUpdate?: (price: number | undefined) => void;
   onRangeChange?: (change: IStockSimpleChartRangeChange | undefined) => void;
+  // Invoked when a DEX token's initial range returns empty and auto-fallbacks
+  // to another range with data, so the toolbar selection stays in sync.
+  onRangeFallback?: (range: IStockSimpleChartRange) => void;
+  // False when the parent already holds an explicit user range selection for
+  // this visit (e.g. after switching Simple -> Pro -> Simple), so remounting
+  // keeps an empty manual range instead of auto-falling back.
+  allowAutoFallback?: boolean;
   // Native only: once the first frame with a line is drawn, at `shownAt`.
   // `isKeptData`: it was loaded by an earlier open and shows until this open's
   // response arrives.
@@ -145,7 +157,9 @@ export function StockSimpleChart(props: IStockSimpleChartProps) {
 // Entry adapters own the asset identity; the chart never reads another page's atoms.
 export function StockSimpleChartContent({
   active = true,
+  allowAutoFallback = true,
   initialHeight = STOCK_SIMPLE_CHART_INITIAL_HEIGHT,
+  maxLineHeight,
   coinGeckoId,
   marketAssetId,
   range,
@@ -155,6 +169,7 @@ export function StockSimpleChartContent({
   priceScaleFormat,
   onPriceUpdate,
   onRangeChange,
+  onRangeFallback,
   onChartShown,
   requestError = false,
   onRequestRetry,
@@ -174,7 +189,7 @@ export function StockSimpleChartContent({
   isNative: boolean;
   networkId: string;
   tokenAddress: string;
-  tokenDetail?: IMarketTokenDetail;
+  tokenDetail?: Pick<IMarketTokenDetail, 'price' | 'stock'>;
   stockDetail?: IMarketStockPublicDetail | null;
   stockId?: string;
 }) {
@@ -271,10 +286,39 @@ export function StockSimpleChartContent({
   const lastLoadedRef = useRef<IStockSimpleChartSeries | undefined>(
     initialSeries,
   );
-  // A late response from a scope the user already left must not overwrite the
-  // fallback that belongs to the current one.
-  const scopeKeyRef = useRef(scopeKey);
-  scopeKeyRef.current = scopeKey;
+  // A late response from a scope the user already left, or a route that became
+  // inactive, must not overwrite the fallback or trigger a stale range jump.
+  const requestScopeRef = useRef({
+    active,
+    allowAutoFallback,
+    onRangeFallback,
+    scopeKey,
+    seq: 0,
+  });
+  if (
+    requestScopeRef.current.scopeKey !== scopeKey ||
+    (requestScopeRef.current.active && !active)
+  ) {
+    stockSimpleChartRequestSeq += 1;
+    requestScopeRef.current.seq = stockSimpleChartRequestSeq;
+  }
+  requestScopeRef.current.active = active;
+  requestScopeRef.current.allowAutoFallback = allowAutoFallback;
+  requestScopeRef.current.onRangeFallback = onRangeFallback;
+  requestScopeRef.current.scopeKey = scopeKey;
+  // Auto-fallback only runs once per asset's initial load so manual range
+  // clicks on empty ranges keep their empty state instead of jumping away.
+  const autoFallbackAttemptedAssetKeyRef = useRef<string | undefined>(
+    undefined,
+  );
+  const initialRangeForAssetRef = useRef<
+    { assetKey: string; range: IStockSimpleChartRange } | undefined
+  >(undefined);
+  if (initialRangeForAssetRef.current?.assetKey !== assetKey) {
+    initialRangeForAssetRef.current = { assetKey, range: requestRange };
+  } else if (initialRangeForAssetRef.current.range !== requestRange) {
+    autoFallbackAttemptedAssetKeyRef.current = assetKey;
+  }
   // Two refreshes of the same scope can overlap, and the later one can answer
   // first. Ordering the writes keeps an older series from being restored by the
   // paced polls that read this fallback.
@@ -305,7 +349,8 @@ export function StockSimpleChartContent({
       }
       if (retained) lastLoadedRef.current = retained;
       const cached =
-        retained?.key === scopeKey && retained.data.length > 0
+        retained?.key === scopeKey &&
+        (retained.data.length > 0 || requestRange === 'All')
           ? retained
           : undefined;
       // A retained Desktop/Web route keeps this chart mounted after another
@@ -329,8 +374,10 @@ export function StockSimpleChartContent({
 
       stockSimpleChartRequestSeq += 1;
       const seq = stockSimpleChartRequestSeq;
+      requestScopeRef.current.seq = seq;
       // One polling interval serves every range, so the per-range pace is
-      // enforced here. A scope change skips this and reloads immediately.
+      // enforced here (including empty All probes to prevent 30s probe storms).
+      // A scope change skips this and reloads immediately.
       if (cached && Date.now() - cached.loadedAt < minRefreshMs) {
         return {
           data: cached.data,
@@ -348,6 +395,12 @@ export function StockSimpleChartContent({
         });
       }
 
+      const isCurrentRequest = () =>
+        requestScopeRef.current.seq === seq &&
+        requestScopeRef.current.active &&
+        requestScopeRef.current.scopeKey === scopeKey &&
+        isMountedRef.current;
+
       try {
         const data = await fetchStockSimpleChartPoints({
           coinGeckoId: requestCoinGeckoId,
@@ -362,10 +415,134 @@ export function StockSimpleChartContent({
           tokenAddress: requestTokenAddress,
         });
 
+        if (!isCurrentRequest()) {
+          return {
+            data,
+            loadedAt: Date.now(),
+            ...stateScope,
+            status: 'success',
+          };
+        }
+
+        if (data.length > 0) {
+          autoFallbackAttemptedAssetKeyRef.current = assetKey;
+        }
+
+        const canAutoFallback =
+          requestScopeRef.current.allowAutoFallback &&
+          Boolean(requestScopeRef.current.onRangeFallback) &&
+          canAutoFallbackStockSimpleChartRange({
+            coinGeckoId: requestCoinGeckoId,
+            marketAssetId: requestMarketAssetId,
+            networkId: requestNetworkId,
+            priceMode: requestPriceMode,
+            tokenAddress: requestTokenAddress,
+          }) &&
+          autoFallbackAttemptedAssetKeyRef.current !== assetKey;
+
+        if (data.length === 0 && canAutoFallback) {
+          const fallbackRanges =
+            getTokenSimpleChartFallbackRanges(requestRange);
+          const probedRanges: IStockSimpleChartRange[] = [requestRange];
+          let fallbackError: unknown;
+          for (const fallbackRange of fallbackRanges) {
+            if (
+              !isCurrentRequest() ||
+              !requestScopeRef.current.allowAutoFallback
+            ) {
+              break;
+            }
+            const excludeAllFallbackIntervals =
+              fallbackRange === 'All' && !requestCoinGeckoId
+                ? getTokenSimpleChartExcludedAllFallbackIntervals(probedRanges)
+                : undefined;
+            let fallbackData: IMarketTokenChart = [];
+            try {
+              fallbackData = await fetchStockSimpleChartPoints({
+                coinGeckoId: requestCoinGeckoId,
+                excludeAllFallbackIntervals,
+                isNative: requestIsNative,
+                marketAssetId: requestMarketAssetId,
+                networkId: requestNetworkId,
+                priceMode: requestPriceMode,
+                range: fallbackRange,
+                session: requestSession,
+                sessionsSupported: requestSessionsSupported,
+                stockId: requestStockId,
+                tokenAddress: requestTokenAddress,
+              });
+              probedRanges.push(fallbackRange);
+            } catch (error) {
+              fallbackError ??= error;
+              fallbackData = [];
+            }
+            if (
+              !isCurrentRequest() ||
+              !requestScopeRef.current.allowAutoFallback
+            ) {
+              break;
+            }
+            if (fallbackData.length > 0) {
+              autoFallbackAttemptedAssetKeyRef.current = assetKey;
+              const fallbackScopeKey = buildStockSimpleChartScopeKey({
+                coinGeckoId: requestCoinGeckoId,
+                marketAssetId: requestMarketAssetId,
+                networkId: requestNetworkId,
+                priceMode: requestPriceMode,
+                range: fallbackRange,
+                session: requestSession,
+                sessionsSupported: requestSessionsSupported,
+                stockId: requestStockId,
+                tokenAddress: requestTokenAddress,
+              });
+              const fallbackRemountCacheKey =
+                buildStockSimpleChartSeriesCacheKey({
+                  isNative: requestIsNative,
+                  scopeKey: fallbackScopeKey,
+                });
+              const fallbackLoadedAt = Date.now();
+              const fallbackSeries: IStockSimpleChartSeries = {
+                key: fallbackScopeKey,
+                data: fallbackData,
+                loadedAt: fallbackLoadedAt,
+                seq,
+              };
+              lastLoadedRef.current = fallbackSeries;
+              if (
+                retainOnRemount &&
+                isMountedRef.current &&
+                (stockSimpleChartSeriesCache.get(fallbackRemountCacheKey)
+                  ?.requestedSeq ?? 0) <= seq
+              ) {
+                stockSimpleChartSeriesCache.set(fallbackRemountCacheKey, {
+                  requestedSeq: seq,
+                  series: fallbackSeries,
+                });
+              }
+              requestScopeRef.current.onRangeFallback?.(fallbackRange);
+              return {
+                data: fallbackData,
+                loadedAt: fallbackLoadedAt,
+                ...stateScope,
+                range: fallbackRange,
+                scopeKey: fallbackScopeKey,
+                status: 'success',
+              };
+            }
+          }
+          if (isCurrentRequest() && requestScopeRef.current.allowAutoFallback) {
+            if (fallbackError !== undefined) {
+              throw fallbackError;
+            }
+            autoFallbackAttemptedAssetKeyRef.current = assetKey;
+          }
+        }
+
         const loadedAt = Date.now();
         if (
+          isCurrentRequest() &&
           shouldStoreStockSimpleChartSeries({
-            currentScopeKey: scopeKeyRef.current,
+            currentScopeKey: requestScopeRef.current.scopeKey,
             requestScopeKey: scopeKey,
             requestSeq: seq,
             storedSeq: lastLoadedRef.current?.seq,
@@ -487,12 +664,13 @@ export function StockSimpleChartContent({
   const displayedSessionsSupported = isRetainingRange
     ? (displayedChartState.sessionsSupported ?? requestSessionsSupported)
     : requestSessionsSupported;
-  const intervalSeconds = resolveStockSimpleChartBucketSeconds({
-    coinGeckoId: requestCoinGeckoId,
-    marketAssetId: requestMarketAssetId,
-    priceMode: requestPriceMode,
-    range: displayedRange,
-  });
+  const intervalSeconds =
+    resolveStockSimpleChartBucketSeconds({
+      coinGeckoId: requestCoinGeckoId,
+      marketAssetId: requestMarketAssetId,
+      priceMode: requestPriceMode,
+      range: displayedRange,
+    }) ?? getStockSimpleChartFallbackBucketSeconds(displayedChartState.data);
   const marketSession = stockDetail?.marketStatus?.session;
   const nowSeconds = Math.floor(Date.now() / 1000);
   const rawActiveSessionWindow = getStockSimpleChartActiveSessionWindow({
@@ -905,6 +1083,7 @@ export function StockSimpleChartContent({
           testID="stock-simple-chart-content"
           data={chartPlaceholder ? EMPTY_CHART_POINTS : chartData}
           height={chartHeight}
+          maxLineHeight={maxLineHeight}
           pulseLastPoint={pulseLastPoint}
           previousClose={chartPlaceholder ? undefined : previousClose}
           timeSpanEnd={chartPlaceholder ? undefined : timeSpanEnd}

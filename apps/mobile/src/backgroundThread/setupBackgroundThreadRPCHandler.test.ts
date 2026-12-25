@@ -306,6 +306,48 @@ describe('background thread RPC handler', () => {
     expect(getResponse('1')).toEqual(fallbackResponse);
   });
 
+  it('names the errors of a call and of its answer in the log', async () => {
+    const { setBackgroundThreadRequestExecutor } =
+      await import('./setupBackgroundThreadRPCHandler');
+    const error = Object.assign(new Error('CALL-TEXT'), {
+      className: 'OneKeyLocalError',
+      code: -99_999,
+    });
+    setBackgroundThreadRequestExecutor(() => Promise.reject(error));
+    mockNativeLoggerWrite.mockClear();
+    mockSharedRPCWrite.mockClear();
+
+    dispatchServiceRequest('call-failure', 'serviceSend.signTransaction', []);
+    mockInboundMessageHandler?.(
+      'onekey:bg:req:bridge-failure',
+      JSON.stringify({
+        type: 'bridge-call',
+        payload: { scope: 'nostr', data: { params: 'CALL-TEXT' } },
+      }),
+    );
+    await flushRequest();
+    mockSharedRPCWrite.mockImplementationOnce(() => {
+      throw new RangeError('CALL-TEXT');
+    });
+    dispatchServiceRequest('answer-failure', 'serviceSend.signTransaction', []);
+    await flushRequest();
+
+    expect(getResponse('call-failure')).toMatchObject({
+      ok: false,
+      error: { message: 'CALL-TEXT' },
+    });
+    const lines = mockNativeLoggerWrite.mock.calls
+      .filter(([level]) => level === 'error')
+      .map(([, line]) => String(line).replace(/elapsedMs=\d+/, 'elapsedMs=0'));
+    const failed = 'elapsedMs=0, message=OneKeyLocalError:-99999';
+    expect(lines).toEqual([
+      `[BgRPC] error callId=call-failure, request=service-call:serviceSend.signTransaction, ${failed}`,
+      `[BgRPC] error callId=bridge-failure, request=bridge-call:nostr, ${failed}`,
+      `[BgRPC] error callId=answer-failure, request=service-call:serviceSend.signTransaction, ${failed}`,
+      '[BgRPC] write-fail callId=answer-failure, request=service-call:serviceSend.signTransaction, error=RangeError',
+    ]);
+  });
+
   it.each([
     'serviceNotification.handleColdStartByNotification',
     'serviceNotification.getPendingNotificationClick',

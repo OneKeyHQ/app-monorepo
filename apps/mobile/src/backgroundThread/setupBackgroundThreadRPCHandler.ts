@@ -7,7 +7,10 @@ import {
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { XMR_SYNC_WATCHDOG_MS } from '@onekeyhq/shared/src/config/xmr';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import {
+  getErrorLabel,
+  toPlainErrorObject,
+} from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -160,7 +163,7 @@ function getBackgroundThreadErrorMessage(
     return 'notification-rpc-failure';
   }
   try {
-    return (error as Error)?.message || 'unknown';
+    return getErrorLabel(error);
   } catch {
     return 'unreadable error';
   }

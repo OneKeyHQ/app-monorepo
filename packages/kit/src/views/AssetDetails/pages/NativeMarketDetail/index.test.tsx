@@ -70,15 +70,23 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: mockCurrencyInfo }],
   useCurrencyPersistAtom: () => [{ currencyMap: mockCurrencyMap }],
   useSettingsValuePersistAtom: () => [{ hideValue: false }],
+  EJotaiContextStoreNames: { marketWatchListV2: 'marketWatchListV2' },
 }));
 jest.mock('../../../Market/components/MarketTokenIcon', () => ({
   MarketTokenIcon: () => null,
 }));
-jest.mock('../../../Market/components/PriceChangePercentage', () => ({
-  PriceChangePercentage: () => null,
+jest.mock('../../../Market/MarketWatchListProviderMirrorV2', () => ({
+  MarketWatchListProviderMirrorV2: ({ children }: PropsWithChildren) => (
+    <>{children}</>
+  ),
 }));
-jest.mock('../../../Market/components/TokenPriceChart', () => ({
-  TokenPriceChart: () => null,
+jest.mock('../../components/AssetMarketSimpleChart', () => ({
+  AssetMarketPriceChange: () => null,
+  AssetMarketSimpleChart: () => null,
+}));
+jest.mock('../../components/ViewInMarketButton', () => ({
+  buildCoinMarketDetailTarget: () => ({}),
+  ViewInMarketButton: () => null,
 }));
 
 const token: IMarketTokenDetail = {

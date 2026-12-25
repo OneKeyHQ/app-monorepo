@@ -44,10 +44,13 @@ interface IUseMarketTokenListParams {
   category?: string;
   timeRange?: IMarketTimeRangeValue;
   pollingInterval?: number;
+  isTabActive?: boolean;
 }
 
 const MARKET_TOKEN_LIST_COLD_CACHE_FALLBACK_MAX_AGE_MS =
   timerUtils.getTimeDurationMs({ minute: 5 });
+const MARKET_TOKEN_LIST_REVALIDATE_FORCE_REMOTE_MIN_INTERVAL_MS =
+  timerUtils.getTimeDurationMs({ seconds: 3 });
 
 type IMarketTokenListCacheEntry = {
   data: IMarketTokenListResponseWithSource;
@@ -223,6 +226,50 @@ function dedupeMarketTokens(items: IMarketToken[]) {
   });
 }
 
+function mergeRefreshedFirstPageTokens({
+  prevData,
+  transformed,
+  firstPageRowCount,
+  preserveInitialRanking,
+  preservePaginatedTail,
+}: {
+  prevData: IMarketToken[];
+  transformed: IMarketToken[];
+  firstPageRowCount: number;
+  preserveInitialRanking: boolean;
+  preservePaginatedTail: boolean;
+}) {
+  if (preserveInitialRanking && transformed.length > 0) {
+    const nextByKey = new Map(
+      transformed.map((item) => [marketTokenKey(item), item]),
+    );
+    return {
+      rows: prevData.map((item) => nextByKey.get(marketTokenKey(item)) ?? item),
+      preservedTail: false,
+    };
+  }
+
+  if (preservePaginatedTail && prevData.length > firstPageRowCount) {
+    const transformedKeys = new Set(
+      transformed.map((item) => marketTokenKey(item)),
+    );
+    const tailRows = prevData
+      .slice(firstPageRowCount)
+      .filter((item) => !transformedKeys.has(marketTokenKey(item)));
+    if (tailRows.length > 0) {
+      return {
+        rows: [...transformed, ...tailRows],
+        preservedTail: true,
+      };
+    }
+  }
+
+  return {
+    rows: transformed,
+    preservedTail: false,
+  };
+}
+
 function refreshMarketTokenNetworkLogos({
   data,
   networkId,
@@ -266,6 +313,7 @@ export function useMarketTokenList({
   category,
   timeRange,
   pollingInterval = timerUtils.getTimeDurationMs({ seconds: 60 }),
+  isTabActive,
 }: IUseMarketTokenListParams) {
   const initialSortBy = useApiDefaultSort
     ? undefined
@@ -295,6 +343,7 @@ export function useMarketTokenList({
   const [isNetworkSwitching, setIsNetworkSwitching] = useState(false);
   const [errorQueryKey, setErrorQueryKey] = useState<string>();
   const forceRemoteFirstPageRef = useRef(false);
+  const lastRemoteFirstPageFetchAtRef = useRef(0);
   const firstPageRequestSequenceRef = useRef(0);
   const loadMoreRequestRef = useRef<object | undefined>(undefined);
   const [hasReachedEnd, setHasReachedEnd] = useState(false);
@@ -481,8 +530,15 @@ export function useMarketTokenList({
         (bypassWebSeedOnceRef.current ||
           hasTrustedMarketTokenListCacheRef.current);
       bypassWebSeedOnceRef.current = false;
+      const isSameQueryRevalidation =
+        remoteFirstPageLoadedQueryKeyRef.current === requestQueryKey &&
+        lastRemoteFirstPageFetchAtRef.current > 0 &&
+        Date.now() - lastRemoteFirstPageFetchAtRef.current >=
+          MARKET_TOKEN_LIST_REVALIDATE_FORCE_REMOTE_MIN_INTERVAL_MS;
       const forceRemote =
-        shouldBypassWebSeed || forceRemoteFirstPageRef.current;
+        shouldBypassWebSeed ||
+        forceRemoteFirstPageRef.current ||
+        isSameQueryRevalidation;
       forceRemoteFirstPageRef.current = false;
       let response: IMarketTokenListResponseWithSource;
       try {
@@ -557,10 +613,12 @@ export function useMarketTokenList({
         !responseWithSource.__fromColdCacheFallback &&
         Array.isArray(responseWithSource.list)
       ) {
+        const fetchedAt = Date.now();
+        lastRemoteFirstPageFetchAtRef.current = fetchedAt;
         pendingRemoteFirstPageLoadedQueryKeyRef.current = requestQueryKey;
         trustedMarketTokenListFallbackRef.current = {
           data: nextResult,
-          updatedAt: Date.now(),
+          updatedAt: fetchedAt,
         };
         latestAuthoritativeFirstPageResultRef.current = {
           queryKey: requestQueryKey,
@@ -590,7 +648,12 @@ export function useMarketTokenList({
       timeFrame,
     ],
     {
-      checkIsFocused: !platformEnv.isWeb,
+      checkIsFocused: !platformEnv.isWeb || isTabActive !== undefined,
+      overrideIsFocused:
+        isTabActive === undefined
+          ? undefined
+          : (focused) =>
+              platformEnv.isWeb ? isTabActive : focused && isTabActive,
       // Native pages can mount before the default network is initialized.
       // usePromiseResult captures watchLoading when its runner is created.
       watchLoading: platformEnv.isNative || hasNetworkId,
@@ -626,6 +689,16 @@ export function useMarketTokenList({
     }),
     queryKey: currentQueryKey,
   }));
+  const paginationStateRef = useRef({
+    currentPage,
+    firstPageRowCount: transformedDataState.data.length,
+    shouldResetOnNextApiResult: false,
+    queryKey: transformedDataState.queryKey,
+    data: transformedDataState.data,
+  });
+  paginationStateRef.current.currentPage = currentPage;
+  paginationStateRef.current.queryKey = transformedDataState.queryKey;
+  paginationStateRef.current.data = transformedDataState.data;
   const hasCurrentQueryState =
     transformedDataState.queryKey === currentQueryKey;
   const hasCurrentQueryData =
@@ -797,26 +870,62 @@ export function useMarketTokenList({
     });
 
     // Update only rows whose visible fields changed so Table row memoization can
-    // survive seed -> remote refresh and polling updates.
+    // survive seed -> remote refresh and polling updates. When a paginated list
+    // receives an automatic first-page refresh (e.g. tab switch or focus
+    // revalidation), keep already-loaded pages 2..N (never displaced page-1
+    // rows) so `loadedPageCount` does not inflate and skip unloaded pages.
+    const paginationSnapshot = paginationStateRef.current;
+    const shouldResetPagination = paginationSnapshot.shouldResetOnNextApiResult;
+    paginationSnapshot.shouldResetOnNextApiResult = false;
+    const prevFirstPageRowCount = paginationSnapshot.firstPageRowCount;
+    const preserveInitialRanking =
+      apiResult === preservedInitialRankingResultRef.current;
+    const preservePaginatedTail =
+      !shouldResetPagination && paginationSnapshot.currentPage > 1;
+    const previewMerged =
+      paginationSnapshot.queryKey === currentQueryKey
+        ? mergeRefreshedFirstPageTokens({
+            prevData: paginationSnapshot.data,
+            transformed,
+            firstPageRowCount: prevFirstPageRowCount,
+            preserveInitialRanking,
+            preservePaginatedTail,
+          })
+        : { rows: transformed, preservedTail: false };
+
+    paginationSnapshot.firstPageRowCount = transformed.length;
+
     setTransformedDataState((prev) => {
-      const nextByKey =
-        apiResult === preservedInitialRankingResultRef.current &&
-        prev.queryKey === currentQueryKey
-          ? new Map(transformed.map((item) => [marketTokenKey(item), item]))
-          : undefined;
-      const next = nextByKey?.size
-        ? prev.data.map((item) => nextByKey.get(marketTokenKey(item)) ?? item)
-        : transformed;
+      const isSameQuery = prev.queryKey === currentQueryKey;
+      const merged = isSameQuery
+        ? mergeRefreshedFirstPageTokens({
+            prevData: prev.data,
+            transformed,
+            firstPageRowCount: prevFirstPageRowCount,
+            preserveInitialRanking,
+            preservePaginatedTail,
+          })
+        : { rows: transformed, preservedTail: false };
       return {
         data: reuseStableMarketTokenRows({
-          prev: prev.queryKey === currentQueryKey ? prev.data : [],
-          next,
+          prev: isSameQuery ? prev.data : [],
+          next: merged.rows,
         }),
         queryKey: currentQueryKey,
       };
     });
-    setCurrentPage(1);
-    setHasReachedEnd(false);
+    const nextTotal = apiResult.total || 0;
+    const isAuthoritativeRefresh =
+      !apiResult.__fromSeed && !apiResult.__fromColdCacheFallback;
+    if (!previewMerged.preservedTail) {
+      setCurrentPage(1);
+      setHasReachedEnd(false);
+    } else if (
+      isAuthoritativeRefresh &&
+      nextTotal > previewMerged.rows.length
+    ) {
+      setHasReachedEnd(false);
+    }
     setIsLoadMoreError(false);
 
     // Track network loading analytics
@@ -1049,6 +1158,7 @@ export function useMarketTokenList({
   const refetch = useCallback(() => {
     // A user refresh or Retry must reach the server even if a cached request failed.
     forceRemoteFirstPageRef.current = true;
+    paginationStateRef.current.shouldResetOnNextApiResult = true;
     return fetchMarketTokenList();
   }, [fetchMarketTokenList]);
 

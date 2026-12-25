@@ -62,6 +62,7 @@ function createState({
       displayRotation: null,
       experimentalFeatures: null,
       wallpaperPath: null,
+      themeGuid: null,
       brightness: null,
       animationEnabled: null,
       tapToWake: null,

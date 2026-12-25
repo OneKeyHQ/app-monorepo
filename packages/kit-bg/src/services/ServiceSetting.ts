@@ -1171,6 +1171,23 @@ class ServiceSetting extends ServiceBase {
       ...prev,
       enableDesktopBluetooth: value,
     }));
+    if (platformEnv.isSupportDesktopBle)
+      await this.getDesktopBluetoothAvailability();
+  }
+
+  @backgroundMethod()
+  public async getDesktopBluetoothAvailability() {
+    const { getDesktopBluetoothAvailability } =
+      await import('./ServiceHardware/adapters/BaseAdapter');
+    const reason = await getDesktopBluetoothAvailability();
+    if (
+      platformEnv.isSupportDesktopBle &&
+      !reason &&
+      !(await desktopBluetoothAtom.get()).isRequestedPermission
+    ) {
+      await desktopBluetoothAtom.set({ isRequestedPermission: true });
+    }
+    return reason;
   }
 
   @backgroundMethod()

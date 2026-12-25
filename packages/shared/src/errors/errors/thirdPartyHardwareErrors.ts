@@ -60,6 +60,7 @@ export class ThirdPartyHardwareError extends OneKeyHardwareError {
 }
 
 export enum EThirdPartyDevicePermissionDeniedReason {
+  bluetoothDisabledInApp = 'bluetoothDisabledInApp',
   bluetoothTurnedOff = 'bluetoothTurnedOff',
   permissionDenied = 'permissionDenied',
 }
@@ -276,6 +277,12 @@ function resolvePermissionDeniedKey(props?: {
 }) {
   if (isKeystoneVendor(props?.vendor)) {
     return ETranslations.device_grant_usb_access;
+  }
+  if (
+    props?.reason ===
+    EThirdPartyDevicePermissionDeniedReason.bluetoothDisabledInApp
+  ) {
+    return ETranslations.bluetooth_enable_in_app_settings;
   }
   if (
     props?.reason === EThirdPartyDevicePermissionDeniedReason.bluetoothTurnedOff

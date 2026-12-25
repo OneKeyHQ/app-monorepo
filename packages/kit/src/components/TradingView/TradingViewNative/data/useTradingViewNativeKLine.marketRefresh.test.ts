@@ -202,7 +202,7 @@ async function renderChartWithoutData() {
   });
   expect(result.current.dataState.status).toBe('loading');
   await advance(10_000);
-  expect(result.current.dataState.status).toBe('error');
+  expect(result.current.dataState.status).toBe('empty');
   fetchMarketTokenKline.mockClear();
   statuses.length = 0;
   return { fetchMarketTokenKline, result, statuses };
@@ -441,7 +441,7 @@ describe('TradingViewNative K-line of a Market chart without a realtime feed', (
     await advance(REFRESH_INTERVAL);
     expect(fetchMarketTokenKline).toHaveBeenCalledTimes(1);
     expect(statuses).not.toContain('loading');
-    expect(result.current.dataState.status).toBe('error');
+    expect(result.current.dataState.status).toBe('empty');
 
     // The user's own Retry does show that it loads.
     act(() => result.current.handleRetry());
@@ -458,7 +458,7 @@ describe('TradingViewNative K-line of a Market chart without a realtime feed', (
     await advance(5999);
     expect(fetchMarketTokenKline).toHaveBeenCalledTimes(2);
     expect(statuses).not.toContain('loading');
-    expect(result.current.dataState.status).toBe('error');
+    expect(result.current.dataState.status).toBe('empty');
 
     fetchMarketTokenKline.mockResolvedValue(
       buildCandles([[CURRENT_CANDLE, 101]]),

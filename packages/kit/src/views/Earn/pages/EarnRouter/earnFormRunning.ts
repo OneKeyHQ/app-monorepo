@@ -33,6 +33,21 @@ export function useEarnFormRunningState() {
   return { isRunning: runs > 0, begin };
 }
 
+export type IEarnServerOrderDepositReceipt = {
+  target?: string;
+  targetLogoURI?: string;
+  provider?: string;
+};
+
+export type IEarnServerOrderDepositHost = {
+  portfolioLabel: string;
+  getReceipt?: () => IEarnServerOrderDepositReceipt;
+  onPortfolio: (provider?: string) => void;
+};
+
+export const EarnServerOrderDepositContext =
+  createContext<IEarnServerOrderDepositHost | null>(null);
+
 // A form's side: running while `isRunning`, and no longer once it unmounts
 export function useReportEarnFormRunning(isRunning: boolean) {
   const begin = useContext(EarnFormRunningContext);

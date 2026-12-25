@@ -11,26 +11,21 @@ import type {
   ICctpWithdrawDestinationConfig,
   IUsdcWithdrawDestinationConfig,
   IUsdcWithdrawDestinationId,
-  IUsdcWithdrawFeeComponent,
   IUsdcWithdrawFeeQuote,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
+import { createWithdrawQuoteCache } from './withdrawQuoteCache';
+
 const CORE_DEPOSIT_WALLET_ADDRESS =
   '0x6B9E773128f453f5c2C60935Ee2DE2CBc5390A24';
 const CCTP_WITHDRAW_FEE_SELECTOR = 'e26f7d23';
-const CCTP_WITHDRAW_FEE_CACHE_TTL_MS = 5 * 60 * 1000;
 const USDC_DECIMALS = 6;
 
 export type IHyperEvmRpcCall = (
   method: string,
   params: unknown[],
 ) => Promise<unknown>;
-
-interface ICctpWithdrawFeeCacheEntry {
-  fee: number;
-  fetchedAt: number;
-}
 
 export interface ICctpWithdrawDestinationActionFields {
   config: ICctpWithdrawDestinationConfig;
@@ -41,14 +36,7 @@ export interface ICctpWithdrawDestinationActionFields {
   data: IHex;
 }
 
-const cachedFees = new Map<
-  IUsdcWithdrawDestinationId,
-  ICctpWithdrawFeeCacheEntry
->();
-const inFlightFeeRequests = new Map<
-  IUsdcWithdrawDestinationId,
-  Promise<IUsdcWithdrawFeeComponent>
->();
+const fees = createWithdrawQuoteCache<IUsdcWithdrawDestinationId, number>();
 
 export function requireUsdcWithdrawDestination(
   destinationId: string,
@@ -95,121 +83,66 @@ async function fetchCctpWithdrawFee(
   return parseWithdrawFee(result);
 }
 
-async function getCctpWithdrawFee(
+async function readWithdrawFee(
   destinationId: IUsdcWithdrawDestinationId,
   rpcCall: IHyperEvmRpcCall,
-): Promise<IUsdcWithdrawFeeComponent> {
+  live: boolean,
+): Promise<IUsdcWithdrawFeeQuote> {
   const config = requireUsdcWithdrawDestination(destinationId);
-  if (config.transferType !== 'cctp') {
-    throw new OneKeyLocalError(
-      `Destination does not have a CCTP fee: ${destinationId}`,
+  if (config.transferType === 'hyperEvm') {
+    return {
+      components: [
+        {
+          kind: 'hyperEvmGas',
+          amount: USDC_WITHDRAW_GAS_RESERVE.toString(),
+          token: 'USDC',
+          debitedFrom: 'spotHypeOrSourceUsdc',
+          isEstimate: true,
+          displayAsLessThan: true,
+        },
+      ],
+      quotedAt: Date.now(),
+    };
+  }
+  let fee: number;
+  let isEstimate = false;
+  try {
+    fee = await fees.read(
+      destinationId,
+      () => fetchCctpWithdrawFee(config, rpcCall),
+      live,
     );
+  } catch (error) {
+    if (live) throw error;
+    fee = config.fallbackFee;
+    isEstimate = true;
   }
-  const cached = cachedFees.get(destinationId);
-  const now = Date.now();
-  if (cached && now - cached.fetchedAt < CCTP_WITHDRAW_FEE_CACHE_TTL_MS) {
-    return {
-      kind: 'cctpForwarding',
-      amount: cached.fee.toString(),
-      token: 'USDC',
-      debitedFrom: 'withdrawAmount',
-      isEstimate: false,
-    };
-  }
-
-  const inFlight = inFlightFeeRequests.get(destinationId);
-  if (inFlight) {
-    return inFlight;
-  }
-
-  const request = fetchCctpWithdrawFee(config, rpcCall)
-    .then((fee) => {
-      cachedFees.set(destinationId, { fee, fetchedAt: Date.now() });
-      return {
-        kind: 'cctpForwarding' as const,
-        amount: fee.toString(),
-        token: 'USDC' as const,
-        debitedFrom: 'withdrawAmount' as const,
-        isEstimate: false,
-      };
-    })
-    .catch(() => ({
-      kind: 'cctpForwarding' as const,
-      amount: config.fallbackFee.toString(),
-      token: 'USDC' as const,
-      debitedFrom: 'withdrawAmount' as const,
-      isEstimate: true,
-    }))
-    .finally(() => {
-      inFlightFeeRequests.delete(destinationId);
-    });
-  inFlightFeeRequests.set(destinationId, request);
-  return request;
-}
-
-export async function getUsdcWithdrawFee(
-  destinationId: IUsdcWithdrawDestinationId,
-  rpcCall: IHyperEvmRpcCall,
-): Promise<IUsdcWithdrawFeeQuote> {
-  const config = requireUsdcWithdrawDestination(destinationId);
-  if (config.transferType === 'hyperEvm') {
-    return {
-      components: [
-        {
-          kind: 'hyperEvmGas',
-          amount: USDC_WITHDRAW_GAS_RESERVE.toString(),
-          token: 'USDC',
-          debitedFrom: 'spotHypeOrSourceUsdc',
-          isEstimate: true,
-          displayAsLessThan: true,
-        },
-      ],
-      quotedAt: Date.now(),
-    };
-  }
-  const cctpFee = await getCctpWithdrawFee(destinationId, rpcCall);
-  return {
-    components: [cctpFee],
-    quotedAt: Date.now(),
-  };
-}
-
-// The contract can update per-domain fees, so submission must not quote a cached
-// or fallback value.
-export async function getLiveUsdcWithdrawFee(
-  destinationId: IUsdcWithdrawDestinationId,
-  rpcCall: IHyperEvmRpcCall,
-): Promise<IUsdcWithdrawFeeQuote> {
-  const config = requireUsdcWithdrawDestination(destinationId);
-  if (config.transferType === 'hyperEvm') {
-    return {
-      components: [
-        {
-          kind: 'hyperEvmGas',
-          amount: USDC_WITHDRAW_GAS_RESERVE.toString(),
-          token: 'USDC',
-          debitedFrom: 'spotHypeOrSourceUsdc',
-          isEstimate: true,
-          displayAsLessThan: true,
-        },
-      ],
-      quotedAt: Date.now(),
-    };
-  }
-  const cctpFee = await fetchCctpWithdrawFee(config, rpcCall);
-  cachedFees.set(destinationId, { fee: cctpFee, fetchedAt: Date.now() });
   return {
     components: [
       {
         kind: 'cctpForwarding',
-        amount: cctpFee.toString(),
+        amount: fee.toString(),
         token: 'USDC',
         debitedFrom: 'withdrawAmount',
-        isEstimate: false,
+        isEstimate,
       },
     ],
     quotedAt: Date.now(),
   };
+}
+
+export function getUsdcWithdrawFee(
+  destinationId: IUsdcWithdrawDestinationId,
+  rpcCall: IHyperEvmRpcCall,
+) {
+  return readWithdrawFee(destinationId, rpcCall, false);
+}
+
+export function getLiveUsdcWithdrawFee(
+  destinationId: IUsdcWithdrawDestinationId,
+  rpcCall: IHyperEvmRpcCall,
+) {
+  return readWithdrawFee(destinationId, rpcCall, true);
 }
 
 export function buildCctpWithdrawDestination({
@@ -237,6 +170,5 @@ export function buildCctpWithdrawDestination({
 }
 
 export function clearUsdcWithdrawFeeCacheForTest() {
-  cachedFees.clear();
-  inFlightFeeRequests.clear();
+  fees.clear();
 }
