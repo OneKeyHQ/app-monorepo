@@ -173,6 +173,7 @@ const dragEvent = {
 
 beforeEach(() => {
   Object.assign(platformEnv, {
+    isDesktop: false,
     isNative: false,
     isNativeAndroid: false,
     isNativeIOS: false,
@@ -375,6 +376,7 @@ describe('MorphOverlay wall', () => {
   });
 
   it('holds the desktop shortcuts back for exactly as long as it stands', () => {
+    Object.assign(platformEnv, { isDesktop: true });
     const extra = { modal: true };
     const { view, setPose } = setup(extra);
     const expectWall = (stands: boolean) => {

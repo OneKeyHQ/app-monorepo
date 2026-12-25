@@ -1078,7 +1078,10 @@ export function MorphOverlay<T>({
   const ownsFocus = !platformEnv.isNative && blocking && pose !== 'hidden';
   // The wall below is not in the overlay store, where shortcuts look for one.
   useLayoutEffect(
-    () => (ownsFocus ? shortcutBlocker.acquire() : undefined),
+    () =>
+      platformEnv.isDesktop && ownsFocus
+        ? shortcutBlocker.acquire()
+        : undefined,
     [ownsFocus],
   );
   // The capsule's close button rides outside the measured row, so the

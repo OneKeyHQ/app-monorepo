@@ -162,6 +162,12 @@ jest.mock('../views/Discovery/utils/explorerUtils', () => ({
   },
 }));
 jest.mock('../utils/onboardingEntryGate', () => ({}));
+// Jest looks for the plain file, the desktop app for this one.
+jest.mock(
+  './runShortcut',
+  () => jest.requireActual<object>('./runShortcut.desktop'),
+  { virtual: true },
+);
 
 // What else Bootstrap and the web Perps page load, none of it for a shortcut.
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({}));
