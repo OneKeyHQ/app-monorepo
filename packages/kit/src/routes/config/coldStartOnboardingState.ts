@@ -29,6 +29,8 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { isFreshInstallSync } from '@onekeyhq/shared/src/utils/freshInstallDetector';
 import { readWalletPresenceHintSync } from '@onekeyhq/shared/src/utils/walletPresenceHintUtils';
 
+import { IS_FIND_MY_TEST_BUILD } from '../../views/Setting/pages/Pro2BleFirmwareSwitch/findMyTestBuild';
+
 import { isSupportedColdStartDeepLinkUrl } from './deeplink';
 
 import type { InitialState } from '@react-navigation/native';
@@ -210,7 +212,8 @@ export function useNativeColdStart(hasLaunchNotification: boolean) {
 
       const hint = readWalletPresenceHintSync();
       const opensOnboarding =
-        hint === 'no_wallet' || (hint === undefined && isFreshInstallSync());
+        !IS_FIND_MY_TEST_BUILD &&
+        (hint === 'no_wallet' || (hint === undefined && isFreshInstallSync()));
       launchResolved.current = true;
       dispatch({
         type: 'entry-resolved',
