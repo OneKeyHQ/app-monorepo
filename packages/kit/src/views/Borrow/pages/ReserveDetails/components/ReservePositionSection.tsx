@@ -96,7 +96,7 @@ function FiatText({
 }: {
   balance: IBorrowBalance;
   currency: string;
-  size: '$bodyLgMedium' | '$bodyMd' | '$bodySm';
+  size: '$bodyLgMedium' | '$bodyMd' | '$bodyMdMedium' | '$bodySm';
   color: '$text' | '$textSubdued';
 }) {
   if (!balance.fiatValue) {
@@ -148,7 +148,7 @@ function PortfolioLink({ onPress }: { onPress: () => void }) {
 }
 
 type ICellProps =
-  | { p: '$3'; width: '25%'; minWidth: 0 }
+  | { p: '$3'; width: '33.33%'; minWidth: 0 }
   | { flex: 1; minWidth: 0 };
 
 /**
@@ -227,7 +227,7 @@ function PositionCells({
   const intl = useIntl();
   const currencyInfo = useCurrency();
   const cellProps: ICellProps = isWide
-    ? { p: '$3', width: '25%', minWidth: 0 }
+    ? { p: '$3', width: '33.33%', minWidth: 0 }
     : { flex: 1, minWidth: 0 };
   const label = (id: ETranslations) => (
     <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
@@ -299,7 +299,10 @@ function PositionCells({
 // (positionTableLayout), so a holding reads the same on every page: the
 // token, the amount and the value from the same x, and its way out as the
 // row's last cell (12-11)
-const COLUMN = positionTableColumns({ hasActions: true });
+const COLUMN = positionTableColumns({
+  hasActions: true,
+  isUnderFigures: true,
+});
 
 function WideHolding({
   title,
@@ -330,7 +333,6 @@ function WideHolding({
         {...COLUMN.inset}
         gap={PROTOCOL_TABLE_COLUMN_GAP}
         ai="center"
-        bg="$bgSubdued"
       >
         <XStack {...COLUMN.first}>{strip(title)}</XStack>
         <XStack {...COLUMN.second}>
@@ -382,7 +384,7 @@ function WideHolding({
           <FiatText
             balance={row.balance}
             currency={currencyInfo.symbol}
-            size="$bodyMd"
+            size="$bodyMdMedium"
             color="$text"
           />
         </XStack>
@@ -496,7 +498,9 @@ export function ReservePositionSection({
             totalEarned={totalEarned}
           />
         </XStack>
-        <YStack mt="$6" gap="$2">
+        {/* The rows' own inset sits outside the page's edges, so their text
+            starts and ends with the title's */}
+        <YStack mt="$6" gap="$2" mx="$-2">
           {supplied ? (
             <WideHolding
               title={suppliedTitle}

@@ -25,6 +25,22 @@ describe('the holding tables columns', () => {
     expect(withButtons.first.width).toBe(240);
   });
 
+  it("starts a detail page's amounts under the second of its figures", () => {
+    const { first, second, value, inset } = positionTableColumns({
+      hasActions: true,
+      isUnderFigures: true,
+    });
+    // The figures: three columns over the page's width and $3 past each edge.
+    // The gap after the first column makes up the rest
+    expect(first.width).toBe('calc((100% + 24px) / 3 - 20px)');
+    const inMyPortfolio = positionTableColumns({ hasActions: true });
+    expect({ second, value, inset }).toEqual({
+      second: inMyPortfolio.second,
+      value: inMyPortfolio.value,
+      inset: inMyPortfolio.inset,
+    });
+  });
+
   it('keeps the chevron room of the total above it, never less than the row inset', () => {
     expect(positionTableColumns({ hasActions: true }).inset).toEqual({
       pl: 8,
