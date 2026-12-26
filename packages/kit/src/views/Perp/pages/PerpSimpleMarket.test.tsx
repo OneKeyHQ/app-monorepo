@@ -316,9 +316,9 @@ const mocks = {
       }) => {
         startDismissingClose = params.onCloseStart;
         closeContent = params.renderContent;
-        dismissClose = params.onClose;
+        dismissClose = jest.fn(params.onClose);
         return {
-          close: params.onClose,
+          close: dismissClose,
           isExist: () => true,
         };
       },
@@ -498,12 +498,6 @@ const mocks = {
       failed: false,
       isSwitching: false,
       retry: jest.fn(),
-    }),
-  },
-  '../hooks/usePerpsAccountScopedActivePositions': {
-    usePerpsAccountScopedPositionsState: () => ({
-      activePositions: positions,
-      accountAddress: positionOwner,
     }),
   },
   '../hooks/usePerpsAssetCtx': {
@@ -1810,6 +1804,18 @@ it('does not show a new short stop on a retained long when orders arrive first',
   }
 });
 
+const closeForm = (loading: boolean) => (
+  <AccountRefresh.Provider value={loading}>
+    {closeContent}
+  </AccountRefresh.Provider>
+);
+
+function openEasyCloseForm() {
+  const market = render(<PerpSimpleMarket />);
+  fireEvent.click(market.getByTestId('perps-simple-close-position'));
+  return render(closeForm(false));
+}
+
 const closeFormChanges = [
   'wallet change',
   'HD account change',
@@ -1824,14 +1830,7 @@ it.each(closeFormChanges)(
     positions = [positionItem];
     if (change === 'HD account change') selectedIndexedId = 'indexed-a';
     try {
-      const market = render(<PerpSimpleMarket />);
-      fireEvent.click(market.getByTestId('perps-simple-close-position'));
-      const modal = (loading: boolean) => (
-        <AccountRefresh.Provider value={loading}>
-          {closeContent}
-        </AccountRefresh.Provider>
-      );
-      const dialog = render(modal(false));
+      const dialog = openEasyCloseForm();
       expect(dialog.getByTestId('perp-processed-value-btn')).toBeTruthy();
       if (change === 'wallet change') externalAddress = 'account-b';
       if (change === 'HD account change') selectedIndexedId = 'indexed-b';
@@ -1849,8 +1848,8 @@ it.each(closeFormChanges)(
           },
         ];
       }
-      dialog.rerender(modal(true));
-      expect(dialog.queryByTestId('perp-processed-value-btn')).toBeNull();
+      dialog.rerender(closeForm(true));
+      expect(dismissClose).toHaveBeenCalled();
     } finally {
       dismissClose?.();
       externalAddress = undefined;
@@ -1863,24 +1862,17 @@ it.each(closeFormChanges)(
 it('only sends a limit close once the same wallet is ready again', async () => {
   positions = [positionItem];
   try {
-    const market = render(<PerpSimpleMarket />);
-    fireEvent.click(market.getByTestId('perps-simple-close-position'));
-    const content = (loading: boolean) => (
-      <AccountRefresh.Provider value={loading}>
-        {closeContent}
-      </AccountRefresh.Provider>
-    );
-    const dialog = render(content(false));
+    const dialog = openEasyCloseForm();
     fireEvent.click(dialog.getByText(ETranslations.perp_trade_market));
     getOrderSigner.mockReturnValue({ accountId: externalId, mode: 'main' });
     getMarketOrderReferencePrice.mockClear();
     dispatchClose.mockClear();
     const confirm = () =>
       pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
-    dialog.rerender(content(true));
+    dialog.rerender(closeForm(true));
     await act(async () => confirm());
     expect(dispatchClose).not.toHaveBeenCalled();
-    dialog.rerender(content(false));
+    dialog.rerender(closeForm(false));
     await act(async () => confirm());
     expect(dispatchClose).toHaveBeenCalledWith(
       [expect.objectContaining({ limitPx: '50000' })],
@@ -1899,9 +1891,7 @@ it.each(['dismissal start', 'unmount', 'background'])(
     const price = Promise.withResolvers<string>();
     positions = [positionItem];
     try {
-      const view = render(<PerpSimpleMarket />);
-      fireEvent.click(view.getByTestId('perps-simple-close-position'));
-      const dialog = render(<>{closeContent}</>);
+      const dialog = openEasyCloseForm();
       getOrderSigner.mockReturnValue({ accountId: externalId, mode: 'main' });
       getMarketOrderReferencePrice.mockReturnValueOnce(price.promise);
       dispatchClose.mockClear();
@@ -2015,25 +2005,18 @@ it.each(['Easy', 'Pro'] as const)(
         });
       }
       pressClose(view);
-      const content = (loading: boolean) => (
-        <AccountRefresh.Provider value={loading}>
-          {closeContent}
-        </AccountRefresh.Provider>
-      );
-      const dialog = render(content(mode === 'Easy'));
+      const dialog = render(closeForm(mode === 'Easy'));
       expect(dialog.getByTestId('dialog-body').dataset.hasKeypadAction).toBe(
         String(mode === 'Pro'),
       );
       const confirm = () =>
         pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
       getMarketOrderReferencePrice.mockClear();
-      dialog.rerender(content(true));
-      expect(
-        dialog.getByTestId('perp-processed-value-btn').hasAttribute('disabled'),
-      ).toBe(true);
+      dialog.rerender(closeForm(true));
+      expect(dismissClose).not.toHaveBeenCalled();
       await act(async () => confirm());
       expect(getMarketOrderReferencePrice).not.toHaveBeenCalled();
-      dialog.rerender(content(false));
+      dialog.rerender(closeForm(false));
       getOrderSigner.mockReturnValue(undefined);
       await act(async () => confirm());
       expect(getMarketOrderReferencePrice).not.toHaveBeenCalled();
@@ -2045,14 +2028,14 @@ it.each(['Easy', 'Pro'] as const)(
       act(() => {
         void confirm();
       });
-      dialog.rerender(content(true));
+      dialog.rerender(closeForm(true));
       await act(async () => price.resolve('50000'));
       expect(dispatchClose).not.toHaveBeenCalled();
       expect(showError).toHaveBeenLastCalledWith({
         title: ETranslations.perp_close_position_title,
         message: ETranslations.perp_status_failed,
       });
-      dialog.rerender(content(false));
+      dialog.rerender(closeForm(false));
       await exchange.setup({
         userAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         userAccountId: externalId,

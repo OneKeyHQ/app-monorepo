@@ -262,22 +262,16 @@ function PerpPositionsList({
 
   // Keep each row on the same positions snapshot that decided list emptiness.
   const mockedPositions = useMemo<IPositionRowItem[]>(() => {
-    if (!isMobile || !filterByCurrentToken || !activeAsset?.coin) {
-      return scopedActivePositions.map((activePosition, index) => ({
-        index,
-        activePosition,
-        accountAddress: liveAccountAddress,
-        assetId: positionSymbolMetaMap?.[activePosition.position.coin]?.assetId,
-      }));
-    }
-    return scopedActivePositions
-      .map((activePosition, originalIndex) => ({
-        index: originalIndex,
-        activePosition,
-        accountAddress: liveAccountAddress,
-        assetId: positionSymbolMetaMap?.[activePosition.position.coin]?.assetId,
-      }))
-      .filter((item) => item.activePosition.position.coin === activeAsset.coin);
+    const rows = scopedActivePositions.map((activePosition, index) => ({
+      index,
+      activePosition,
+      accountAddress: liveAccountAddress,
+      assetId: positionSymbolMetaMap?.[activePosition.position.coin]?.assetId,
+    }));
+    const coin = activeAsset?.coin;
+    return isMobile && filterByCurrentToken && coin
+      ? rows.filter((item) => item.activePosition.position.coin === coin)
+      : rows;
   }, [
     scopedActivePositions,
     liveAccountAddress,

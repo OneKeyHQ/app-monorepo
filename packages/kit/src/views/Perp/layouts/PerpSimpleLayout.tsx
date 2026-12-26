@@ -887,7 +887,11 @@ function PerpSimpleLayoutContent() {
                             <SimpleHomeOrderRow
                               key={order.oid}
                               {...getSimpleOrderSummary(order)}
-                              accountAddress={accountScopedAddress}
+                              accountAddress={
+                                !positionOwner && leverageByCoin.has(order.coin)
+                                  ? null
+                                  : accountScopedAddress
+                              }
                               leverage={
                                 positionOwner
                                   ? leverageByCoin.get(order.coin)

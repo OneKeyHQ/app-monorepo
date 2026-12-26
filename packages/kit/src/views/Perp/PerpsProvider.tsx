@@ -14,18 +14,16 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { normalizePerpsAccountAddress } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import {
   ProviderJotaiContextHyperliquid,
   beginPerpsPositionSession,
   emptyPerpsPositions,
   getPerpsPositionSession,
-  isCurrentPerpsPositionSession,
   perpsActivePositionAtom,
   perpsResumePositionsAtom,
 } from '../../states/jotai/contexts/hyperliquid/atoms';
-
-import { isPerpsAccountAddressMatched } from './utils/accountScopedData';
 
 export function usePerpsContextStoreInitData() {
   const data = useMemo(
@@ -45,11 +43,11 @@ export const PerpsRootProvider = memo(() => {
     let backgrounded = false;
     const resume = perpsResumePositionsAtom();
     const account = perpsActiveAccountAtom.atom();
-    const owns = (address: string | undefined) =>
-      isPerpsAccountAddressMatched({
-        activeAccountAddress: jotaiDefaultStore.get(account).accountAddress,
-        dataAccountAddress: address,
-      });
+    const owns = (address: string) =>
+      Boolean(address) &&
+      normalizePerpsAccountAddress(
+        jotaiDefaultStore.get(account).accountAddress,
+      ) === normalizePerpsAccountAddress(address);
     // Home can select a wallet directly via the background service. Forget A
     // even if B switches back to A before another position frame arrives.
     const unsubscribe = jotaiDefaultStore.sub(account, () => {
@@ -61,10 +59,7 @@ export const PerpsRootProvider = memo(() => {
       // Read the store before invalidating it. A close or reversal may not
       // have rendered yet. Repeated backgrounding can span a single refresh.
       const live = store.get(perpsActivePositionAtom());
-      if (
-        live.accountAddress &&
-        isCurrentPerpsPositionSession(live.positionSession)
-      ) {
+      if (live.accountAddress) {
         store.set(
           resume,
           owns(live.accountAddress)

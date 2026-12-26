@@ -152,7 +152,11 @@ export function SimpleMarketPortfolio({
                   <SimpleOrderSummary
                     key={order.oid}
                     {...getSimpleOrderSummary(order)}
-                    accountAddress={accountAddress}
+                    accountAddress={
+                      !hasLiveOwner && position?.position.coin === order.coin
+                        ? null
+                        : accountAddress
+                    }
                     leverage={
                       hasLiveOwner
                         ? position?.position.leverage.value

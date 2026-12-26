@@ -68,8 +68,6 @@ import { usePositionDialogGuard } from './hooks/usePositionDialogGuard';
 import {
   buildPositionTpslScopeKey,
   buildPositionTpslSubmission,
-  captureInitialPositionTpslScopeKey,
-  getPositionTpslScopeChangeErrorTitle,
   hasPositionTpslSubmission,
   selectPositionTpslOrders,
 } from './utils/positionTpslSnapshot';
@@ -343,10 +341,7 @@ const SetTpslForm = memo(
       ],
     );
     const initialScopeKeyRef = useRef('');
-    initialScopeKeyRef.current = captureInitialPositionTpslScopeKey(
-      initialScopeKeyRef.current,
-      currentScopeKey,
-    );
+    initialScopeKeyRef.current ||= currentScopeKey;
     const latestScopeKeyRef = useRef(currentScopeKey);
     latestScopeKeyRef.current = currentScopeKey;
 
@@ -553,15 +548,12 @@ const SetTpslForm = memo(
           });
           return;
         }
-        const scopeChangeErrorTitle = getPositionTpslScopeChangeErrorTitle({
-          initialScopeKey: initialScopeKeyRef.current,
-          currentScopeKey: latestScopeKeyRef.current,
-          errorTitle: intl.formatMessage({
-            id: ETranslations.position_changed_review_submit_again__msg,
-          }),
-        });
-        if (scopeChangeErrorTitle) {
-          Toast.error({ title: scopeChangeErrorTitle });
+        if (initialScopeKeyRef.current !== latestScopeKeyRef.current) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.position_changed_review_submit_again__msg,
+            }),
+          });
           return;
         }
         const submission = buildPositionTpslSubmission({
@@ -659,7 +651,7 @@ const SetTpslForm = memo(
           size={dialogButtonSize}
           variant="primary"
           onPress={handleSubmit}
-          disabled={!ready || !isValidForm || isSubmitting}
+          disabled={!isValidForm || isSubmitting}
           loading={isSubmitting}
         >
           {intl.formatMessage({
@@ -963,9 +955,6 @@ export function showSetTpslDialog({
     ),
     contentContainerProps: PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
     showFooter: false,
-    onClose: () => {
-      void dialogInstance.close();
-    },
   });
 
   return dialogInstance;

@@ -18,13 +18,12 @@ import {
 // For position lists and counts only. A retained row never supplies the
 // account address required to open a trading action.
 export function usePerpsDisplayPositions() {
-  const cachedAddress = usePerpsAccountScopedCacheAddress();
+  const accountScopedAddress = usePerpsAccountScopedCacheAddress();
   const { isAccountSelectionPending, isAccountSelectionResolved } =
     usePerpsAccountSelectionState();
   // A completed, unsupported wallet lookup must not wait for a position
   // frame at the cached address. None will be requested for this wallet.
   const unavailable = !isAccountSelectionPending && !isAccountSelectionResolved;
-  const accountScopedAddress = unavailable ? null : cachedAddress;
   const [live] = usePerpsActivePositionAtom();
   const [resume] = usePerpsResumePositionsAtom();
   const liveAccountAddress = isPerpsAccountAddressMatched({

@@ -17,53 +17,58 @@ import {
 function usePerpsAccountIdentity() {
   const [activeAccount] = usePerpsActiveAccountAtom();
   const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
-  const selectedId =
-    selectedWalletAccount.indexedAccount?.id ??
-    selectedWalletAccount.account?.id;
+  const { account, indexedAccount, ready } = selectedWalletAccount;
+  const selectedId = indexedAccount?.id ?? account?.id;
   // A failed HD lookup can keep the indexed ID even when no address exists.
   const isAccountUnavailable = Boolean(
     selectedId && activeAccount.unavailableForAccountId === selectedId,
   );
-  return { activeAccount, selectedWalletAccount, isAccountUnavailable };
+  // A connected wallet can change addresses without changing its account id.
+  const isExternal = Boolean(
+    account?.id && accountUtils.isExternalAccount({ accountId: account.id }),
+  );
+  const addressMatches =
+    !isExternal ||
+    isPerpsAccountAddressMatched({
+      activeAccountAddress: activeAccount.accountAddress,
+      dataAccountAddress: account?.address,
+    });
+  const isAccountSelectionMatched =
+    !isAccountUnavailable &&
+    addressMatches &&
+    isPerpsAccountSelectionResolved({
+      selectedWalletReady: ready,
+      selectAccountLoading: false,
+      selectedAccountId: account?.id,
+      selectedIndexedAccountId: indexedAccount?.id,
+      activeAccountId: activeAccount.accountId,
+      activeIndexedAccountId: activeAccount.indexedAccountId,
+    });
+  return {
+    selectedWalletAccount,
+    activeAddress: addressMatches ? activeAccount.accountAddress : null,
+    isExternal,
+    isAccountUnavailable,
+    isAccountSelectionMatched,
+  };
 }
 
 export function usePerpsAccountScopedCacheAddress() {
-  const { activeAccount, selectedWalletAccount, isAccountUnavailable } =
-    usePerpsAccountIdentity();
+  const {
+    selectedWalletAccount,
+    activeAddress,
+    isExternal,
+    isAccountUnavailable,
+    isAccountSelectionMatched,
+  } = usePerpsAccountIdentity();
   const [displaySnapshot] = usePerpsAccountDisplaySnapshotAtom();
 
   return useMemo(() => {
     if (!selectedWalletAccount.ready || isAccountUnavailable) {
       return null;
     }
-
-    if (
-      selectedWalletAccount.account?.id &&
-      accountUtils.isExternalAccount({
-        accountId: selectedWalletAccount.account.id,
-      })
-    ) {
-      // A connected wallet can change addresses without changing its account id.
-      return isPerpsAccountAddressMatched({
-        activeAccountAddress: activeAccount.accountAddress,
-        dataAccountAddress: selectedWalletAccount.account.address,
-      })
-        ? activeAccount.accountAddress
-        : null;
-    }
-
-    if (
-      activeAccount.accountAddress &&
-      isPerpsAccountSelectionResolved({
-        selectedWalletReady: selectedWalletAccount.ready,
-        selectAccountLoading: false,
-        selectedAccountId: selectedWalletAccount.account?.id,
-        selectedIndexedAccountId: selectedWalletAccount.indexedAccount?.id,
-        activeAccountId: activeAccount.accountId,
-        activeIndexedAccountId: activeAccount.indexedAccountId,
-      })
-    ) {
-      return activeAccount.accountAddress;
+    if (isExternal || (activeAddress && isAccountSelectionMatched)) {
+      return activeAddress;
     }
 
     return (
@@ -75,13 +80,12 @@ export function usePerpsAccountScopedCacheAddress() {
       })?.account.accountAddress ?? null
     );
   }, [
-    activeAccount.accountAddress,
-    activeAccount.accountId,
-    activeAccount.indexedAccountId,
+    activeAddress,
     displaySnapshot,
+    isAccountSelectionMatched,
     isAccountUnavailable,
+    isExternal,
     selectedWalletAccount.account?.id,
-    selectedWalletAccount.account?.address,
     selectedWalletAccount.deriveType,
     selectedWalletAccount.indexedAccount?.id,
     selectedWalletAccount.ready,
@@ -89,27 +93,13 @@ export function usePerpsAccountScopedCacheAddress() {
 }
 
 export function usePerpsAccountSelectionState() {
-  const { activeAccount, selectedWalletAccount, isAccountUnavailable } =
-    usePerpsAccountIdentity();
+  const {
+    selectedWalletAccount,
+    isAccountUnavailable,
+    isAccountSelectionMatched,
+  } = usePerpsAccountIdentity();
   const [{ selectAccountLoading }] = usePerpsAccountLoadingInfoAtom();
-  const selectedAccount = selectedWalletAccount.account;
   // A refresh of the same wallet suspends actions without changing ownership.
-  const isAccountSelectionMatched =
-    !isAccountUnavailable &&
-    isPerpsAccountSelectionResolved({
-      selectedWalletReady: selectedWalletAccount.ready,
-      selectAccountLoading: false,
-      selectedAccountId: selectedAccount?.id,
-      selectedIndexedAccountId: selectedWalletAccount.indexedAccount?.id,
-      activeAccountId: activeAccount.accountId,
-      activeIndexedAccountId: activeAccount.indexedAccountId,
-    }) &&
-    (!selectedAccount?.id ||
-      !accountUtils.isExternalAccount({ accountId: selectedAccount.id }) ||
-      isPerpsAccountAddressMatched({
-        activeAccountAddress: activeAccount.accountAddress,
-        dataAccountAddress: selectedAccount.address,
-      }));
   const isAccountSelectionResolved =
     isAccountSelectionMatched && !selectAccountLoading;
   const isAccountSelectionPending =

@@ -116,14 +116,14 @@ const ClosePositionForm = memo(
       [position.szi],
     );
 
-    const {
-      position: currentPosition,
-      ready,
-      canSubmit,
-    } = usePositionDialogGuard(position.coin, expectedAccountAddress, {
-      isClosing,
-      expectedSize: position.szi,
-    });
+    const { position: currentPosition, canSubmit } = usePositionDialogGuard(
+      position.coin,
+      expectedAccountAddress,
+      {
+        isClosing,
+        expectedSize: position.szi,
+      },
+    );
 
     const [formData, setFormData] = useState<IClosePositionFormData>({
       type,
@@ -539,7 +539,7 @@ const ClosePositionForm = memo(
           size={dialogButtonSize}
           variant="primary"
           onPress={handleSubmit}
-          disabled={!ready || !isFormValid || isSubmitting}
+          disabled={!isFormValid || isSubmitting}
           loading={
             isSubmitting ||
             (formData.type === 'market' &&

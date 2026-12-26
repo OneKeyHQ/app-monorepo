@@ -1162,63 +1162,6 @@ const PositionRowMobileFunding = memo(
 );
 PositionRowMobileFunding.displayName = 'PositionRowMobileFunding';
 
-const PositionRowMobileTPSL = memo(({ coin }: { coin: string }) => {
-  const intl = useIntl();
-  const currentAssetOpenOrders = usePerpsAccountScopedOpenOrdersByCoin(coin);
-  const tpslInfo = useMemo(() => {
-    const emptyPrice = '--';
-    let tpPrice = emptyPrice;
-    let slPrice = emptyPrice;
-    // Mobile only displays price, doesn't need showOrder logic
-    currentAssetOpenOrders.forEach((order) => {
-      if (order.isPositionTpsl) {
-        // Same shared classifier as desktop so 'Trigger'-form position TP/SL
-        // is recognized instead of showing --/--.
-        const kind = getTpSlKind(order);
-        if (kind === 'tp') {
-          tpPrice = order.triggerPx;
-        } else if (kind === 'sl') {
-          slPrice = order.triggerPx;
-        }
-      }
-    });
-
-    return {
-      tpsl: `${formatLocalizedNumberString(
-        tpPrice,
-      )}/${formatLocalizedNumberString(slPrice)}`,
-    };
-  }, [currentAssetOpenOrders]);
-
-  return (
-    <YStack
-      gap="$1"
-      flexGrow={0.65}
-      flexBasis={0}
-      minWidth={0}
-      alignItems="flex-start"
-      position="relative"
-    >
-      <SizableText size="$bodySm" color="$textSubdued">
-        {intl.formatMessage({
-          id: ETranslations.perp_position_tp_sl,
-        })}
-      </SizableText>
-      <SizableText
-        size="$bodyMdMedium"
-        flexShrink={1}
-        minWidth={0}
-        numberOfLines={platformEnv.isNative ? 1 : 2}
-        adjustsFontSizeToFit
-        minimumFontScale={0.7}
-      >
-        {tpslInfo.tpsl}
-      </SizableText>
-    </YStack>
-  );
-});
-PositionRowMobileTPSL.displayName = 'PositionRowMobileTPSL';
-
 const PositionRowMobileMarkPrice = memo(({ coin }: { coin: string }) => {
   const intl = useIntl();
   const { midFormattedByDecimals } = usePerpsMidPrice({

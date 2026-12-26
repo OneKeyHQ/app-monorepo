@@ -2,10 +2,10 @@ import { useCallback, useLayoutEffect, useRef } from 'react';
 
 import BigNumber from 'bignumber.js';
 
+import { usePerpsActivePositionAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 
-import { usePerpsAccountScopedPositionsState } from '../../../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAccountSelectionState } from '../../../hooks/usePerpsAccountScopedCacheAddress';
 import { isPerpsAccountAddressMatched } from '../../../utils/accountScopedData';
 
@@ -21,8 +21,7 @@ export function usePositionDialogGuard(
   const [account] = usePerpsActiveAccountAtom();
   const { isAccountSelectionMatched, isAccountSelectionResolved } =
     usePerpsAccountSelectionState();
-  const { accountAddress, activePositions } =
-    usePerpsAccountScopedPositionsState();
+  const [{ accountAddress, activePositions }] = usePerpsActivePositionAtom();
   const current = activePositions.find(
     (item) => item.position.coin === coin,
   )?.position;
