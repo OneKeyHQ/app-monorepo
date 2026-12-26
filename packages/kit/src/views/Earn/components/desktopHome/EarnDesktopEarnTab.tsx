@@ -249,7 +249,7 @@ function CatalogTvl({
   ) : (
     <Currency
       sourceCurrency={currency}
-      formatter="value"
+      formatter="marketCap"
       size="$bodyLg"
       color="$textSubdued"
       numberOfLines={1}
@@ -1023,12 +1023,19 @@ function TokenOffers({
                 </XStack>
                 <WalletColumn column={OFFER_DEPOSITED_COLUMN} />
                 <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
-                  <EarnText
-                    size="$bodyLg"
-                    color="$textSubdued"
-                    numberOfLines={1}
-                    text={item.tvl}
-                  />
+                  {row.catalog ? (
+                    <CatalogTvl
+                      currency={row.catalog.currency}
+                      value={item.provider.totalFiatValue || undefined}
+                    />
+                  ) : (
+                    <EarnText
+                      size="$bodyLg"
+                      color="$textSubdued"
+                      numberOfLines={1}
+                      text={item.tvl}
+                    />
+                  )}
                 </Stack>
                 <Stack {...COLUMNS.apr}>
                   <AprText
