@@ -888,7 +888,11 @@ function PerpSimpleLayoutContent() {
                               key={order.oid}
                               {...getSimpleOrderSummary(order)}
                               accountAddress={accountScopedAddress}
-                              leverage={leverageByCoin.get(order.coin)}
+                              leverage={
+                                positionOwner
+                                  ? leverageByCoin.get(order.coin)
+                                  : undefined
+                              }
                               hideValue={hideValue}
                               onOpen={open}
                             />

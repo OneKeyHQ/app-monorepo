@@ -1402,6 +1402,9 @@ it('shows only position TP/SL on the card and only ordinary limits in open order
       `${ETranslations.perp_open_orders_title}1`,
     );
     fireEvent.click(view.getByTestId(tab));
+    expect(view.getByTestId('perps-simple-order-BTC').textContent).toContain(
+      '40x',
+    );
     expect(view.getAllByTestId(/perps-simple-close-order-/)).toHaveLength(1);
     fireEvent.click(view.getByTestId('perps-simple-close-order-6'));
     expect(cancelMarketOrder).toHaveBeenCalledWith(limit);
@@ -1629,6 +1632,11 @@ it('does not mount market orders instead of a position during a resume', () => {
         .getByTestId('perps-simple-position-share-BTC')
         .hasAttribute('disabled'),
     ).toBe(true);
+    fireEvent.click(view.getByTestId('perps-simple-market-orders-tab'));
+    expect(
+      view.getByTestId('perps-simple-order-BTC').textContent,
+    ).not.toContain('31x');
+    fireEvent.click(view.getByTestId('perps-simple-market-positions-tab'));
     publishPositions([]);
     view.rerender(<PerpSimpleMarket />);
     expect(view.getByTestId('perps-simple-close-order-1')).toBeTruthy();

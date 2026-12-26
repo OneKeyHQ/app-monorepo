@@ -907,7 +907,18 @@ it('shows the matching position leverage on open orders for the same contract', 
     expect(
       view.getByTestId('perps-simple-order-xyz:ETH').textContent,
     ).not.toContain('7x');
+
+    resumePositions = { owner: 'account-a', positions: activePositions };
+    positionOwner = undefined;
+    activePositions = [];
+    view.rerender(<PerpSimpleLayout />);
+    expect(
+      view.getByTestId('perps-simple-order-ETH').textContent,
+    ).not.toContain('7x');
   } finally {
+    resumePositions = undefined;
+    positionOwner = 'account-a';
+    activePositions = [position];
     ordinaryOrders = [order];
   }
 });

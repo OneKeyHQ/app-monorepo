@@ -87,6 +87,10 @@ export function SimpleMarketPortfolio({
     handleCancelOrder,
     handleChaseOrderPress,
   } = useOpenOrderActions(accountAddress, 'simple');
+  const hasLiveOwner = isPerpsAccountAddressMatched({
+    activeAccountAddress: accountAddress,
+    dataAccountAddress: positionAccountAddress,
+  });
   // Orders can refresh before positions after a reversal. Only show triggers
   // that reduce the displayed position.
   const closingSide = new BigNumber(position?.position.szi ?? '0').gt(0)
@@ -94,11 +98,7 @@ export function SimpleMarketPortfolio({
     : 'B';
   const tpslOrders =
     position?.position.coin === coin &&
-    (!positionAccountAddress ||
-      isPerpsAccountAddressMatched({
-        activeAccountAddress: accountAddress,
-        dataAccountAddress: positionAccountAddress,
-      }))
+    (!positionAccountAddress || hasLiveOwner)
       ? selectPositionTpslOrders(
           scopedOrders.filter((order) => order.side === closingSide),
           coin,
@@ -153,7 +153,11 @@ export function SimpleMarketPortfolio({
                     key={order.oid}
                     {...getSimpleOrderSummary(order)}
                     accountAddress={accountAddress}
-                    leverage={position?.position.leverage.value}
+                    leverage={
+                      hasLiveOwner
+                        ? position?.position.leverage.value
+                        : undefined
+                    }
                     details={[
                       detail(
                         ETranslations.perp_position_mobile_fill,
