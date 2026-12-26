@@ -15,6 +15,7 @@ import {
   KatanaVbUSDC,
   PlasmaNetworkId,
 } from '../../src/consts/addresses';
+import platformEnv from '../../src/platformEnv';
 import { EEarnProviderEnum } from '../earn';
 import { ESwapTabSwitchType } from '../swap/types';
 
@@ -256,6 +257,11 @@ export function getEarnProviderDisplayName(provider?: string): string {
   const known = normalizeToEarnProvider(provider);
   if (known === EEarnProviderEnum.USDai) {
     return 'USD.AI';
+  }
+  // Its own spelling, as the server's positions have it. The phone keeps
+  // today's names until its redesign
+  if (known === EEarnProviderEnum.EtherFi && !platformEnv.isNative) {
+    return 'ether.fi';
   }
   if (known) {
     return known;

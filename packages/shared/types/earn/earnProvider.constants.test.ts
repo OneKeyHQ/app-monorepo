@@ -1,8 +1,10 @@
 import { getNetworkIdsMap } from '../../src/config/networkIds';
 import { EthereumUSDC, KatanaVbUSDC } from '../../src/consts/addresses';
+import platformEnv from '../../src/platformEnv';
 import { ESwapTabSwitchType } from '../swap/types';
 
 import {
+  getEarnProviderDisplayName,
   getImportFromToken,
   isSupportStaking,
   normalizeToEarnProvider,
@@ -72,5 +74,22 @@ describe('Unitas Earn provider constants (OK-61790)', () => {
     expect(normalizeToEarnSymbol('xaut')).toBe('XAUt');
     expect(normalizeToEarnSymbol('XAUT')).toBe('XAUt');
     expect(isSupportStaking('XAUt')).toBe(true);
+  });
+});
+
+// OK-70460
+describe('ether.fi display name', () => {
+  afterEach(() => {
+    platformEnv.isNative = false;
+  });
+
+  it('is spelled as the protocol spells it, in any case the server sends', () => {
+    expect(getEarnProviderDisplayName('etherfi')).toBe('ether.fi');
+    expect(getEarnProviderDisplayName('EtherFi')).toBe('ether.fi');
+  });
+
+  it("keeps today's spelling on the phone", () => {
+    platformEnv.isNative = true;
+    expect(getEarnProviderDisplayName('etherfi')).toBe('EtherFi');
   });
 });

@@ -12,6 +12,7 @@ import type {
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
+import { getMarketOfferLabels } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
 import { canEarnHoldingPayFor } from '../../protocols';
@@ -214,7 +215,7 @@ function asDesktopOffer(
       offer: {
         key: offer.offerId,
         market,
-        marketLabel: offer.marketName,
+        ...getMarketOfferLabels(market),
         reserveAddress: offer.reserveAddress,
         symbol,
         logoURI: token.logoURI ?? asset.logoURI,

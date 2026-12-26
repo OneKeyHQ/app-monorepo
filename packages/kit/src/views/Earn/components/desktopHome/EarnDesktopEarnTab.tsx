@@ -1159,6 +1159,15 @@ function TokenOffers({
                     <SizableText size="$bodyLgMedium" numberOfLines={1}>
                       {lending.marketLabel}
                     </SizableText>
+                    {lending.marketPair ? (
+                      <SizableText
+                        size="$bodySm"
+                        color="$textSubdued"
+                        numberOfLines={1}
+                      >
+                        {lending.marketPair}
+                      </SizableText>
+                    ) : null}
                   </YStack>
                 </XStack>
                 <WalletColumn column={OFFER_DEPOSITED_COLUMN}>

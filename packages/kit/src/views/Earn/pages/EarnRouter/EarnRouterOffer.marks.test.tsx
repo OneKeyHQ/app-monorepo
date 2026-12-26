@@ -11,6 +11,9 @@ import { projectCatalog } from '../../components/desktopHome/desktopCatalog';
 import {
   OfferBadges,
   getOfferMarkItems,
+  getOfferName,
+  getOfferSubtitle,
+  getOfferTarget,
   getOfferTvl,
   getOfferWaitLabel,
   hasOfferBadges,
@@ -269,6 +272,51 @@ describe("the marks' words, listed by a tap on the phone (P417, P494)", () => {
     // The phone design's Offers page draws it (P493)
     expect(hasOfferMarks(waiting, true)).toBe(true);
   });
+});
+
+// OK-70460
+it("names a market's offer after its protocol, a Morpho market's pair under it", () => {
+  const { offers } = projectCatalog(
+    {
+      assetId: 'usdc',
+      symbol: 'USDC',
+      category: 'stable',
+      productType: 'flexible',
+      logoURI: '',
+      rateRange: null,
+      tvlFiatValue: null,
+      offers: [
+        ['morpho-market', 'WETH / USDC · 86%'],
+        ['aave', 'Aave Core Instance'],
+      ].map(([provider, marketName]) => ({
+        kind: 'lending',
+        provider,
+        marketName,
+        networkId: 'evm--1',
+        marketAddress: '0x1',
+        reserveAddress: '0x2',
+        offerId: provider,
+        logoURI: '',
+        rate: null,
+        token: { address: '0x2', decimals: 6 },
+        tvlFiatValue: null,
+        actions: ['supply'],
+        withdrawal: [],
+      })),
+    },
+    new Map(),
+    'usd',
+  );
+  expect(
+    offers.map((offer) => [
+      getOfferName(offer),
+      getOfferSubtitle(offer, intl),
+      getOfferTarget(offer),
+    ]),
+  ).toEqual([
+    ['Morpho', 'WETH / USDC 86%', 'Morpho WETH / USDC 86%'],
+    ['Aave Core', undefined, 'Aave Core'],
+  ]);
 });
 
 it('uses the desktop catalog for the requested network, including its currency and queued wait beside instant withdrawal', async () => {
