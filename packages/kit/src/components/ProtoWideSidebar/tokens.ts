@@ -1,0 +1,182 @@
+// PROTO(wide-sidebar) — the values of the desktop's look, once (12-25). With them: head.ts (the height of the window's
+// rows) and shadows.ts. Our own CSS has them as --ws-…; shadcn's components get theirs through shadcn-trial/build.mjs, so run
+// that after a change here. desktop-70/check-tokens.mjs finds a value written anywhere else.
+// No imports: build.mjs and the check read this file as it is.
+
+// Corners. shadcn's components keep shadcn's own steps (its 0.625rem and what it works out from it).
+export const SHADCN_RADIUS = {
+  sm: 6,
+  md: 8,
+  lg: 10,
+  xl: 14,
+  '2xl': 18,
+  '3xl': 22,
+  '4xl': 26,
+} as const;
+
+// Our own controls take what shadcn gives the same thing (12-25: its defaults everywhere, then one by one from there).
+//   md        a button of 24 or 28, a row of the sidebar or of a menu, a tab of the browser
+//   lg        a button of 32 or more, a page's main one too; a field
+//   in-field  a button of 24 in a field
+// What shadcn has no counterpart of:
+//   picture   an account's or a wallet's picture
+//   favicon   a site's icon
+//   round     a count, a dot, a picture that is a circle
+export const RADIUS = {
+  md: SHADCN_RADIUS.md,
+  lg: SHADCN_RADIUS.lg,
+  'in-field': SHADCN_RADIUS.lg - 3,
+  picture: 4,
+  favicon: 3,
+  round: 999,
+} as const;
+
+// Text is the app's own SizableText: these sizes, by these names. Nothing sets a size by hand but a name being typed in its
+// row (14) and the count on the bell (9).
+export const TEXT = {
+  $bodySm: 12,
+  $bodyMd: 14,
+  $bodyMdMedium: 14,
+  $bodyLgMedium: 16,
+  $headingMd: 16,
+} as const;
+export const TEXT_BY_HAND = [14, 9] as const;
+
+// Space inside and between things. Anything else lines something up with something: it is one of LEFT below, or the check
+// has its reason.
+export const SPACE = [0, 1, 2, 4, 6, 8, 10, 12, 16, 20, 24] as const;
+
+// Where a page's bar starts, from its left edge. A button starts 7 before a text would, so its icon stands about where the
+// text does. With the sidebar hidden both go past the window's own buttons and the toggle.
+export const LEFT = {
+  text: 20,
+  tool: 13,
+  'text-hidden': 141,
+  'tool-hidden': 127,
+  toggle: 87,
+} as const;
+
+// Motion. What answers the pointer or the keyboard has none; only what comes, goes or moves does.
+//   out    comes in or slides by itself
+//   move   the sidebar and what follows its edge
+//   panel  the panel beside the page
+// A fade is the plain ease-out.
+export const EASE = {
+  out: 'cubic-bezier(0.23, 1, 0.32, 1)',
+  move: 'cubic-bezier(0.645, 0.045, 0.355, 1)',
+  panel: 'cubic-bezier(0.32, 0.72, 0, 1)',
+} as const;
+export const MS = {
+  fade: 150,
+  slide: 150,
+  // A tab going to or from the pinned ones, which may be the whole row.
+  'slide-far': 200,
+  'sidebar-show': 240,
+  'sidebar-hide': 190,
+  // The sidebar's buttons, gone before its edge gets to them.
+  'tools-hide': 90,
+  // The sidebar floating over the page.
+  'float-show': 120,
+  'float-hide': 80,
+  'panel-show': 250,
+  'panel-hide': 200,
+  // The light along the address: one step of it, and its leaving once the page is there.
+  load: 400,
+  'load-hide': 250,
+  'load-rest': 200,
+  // Before the sidebar's edge lights up under the pointer.
+  'edge-wait': 100,
+} as const;
+
+// How small a button gets while it is pressed: felt more than seen.
+export const PRESS = 0.97;
+
+// What lies over what.
+export const LAYER = {
+  cover: 11,
+  sidebar: 12,
+  tools: 13,
+} as const;
+
+// Fills by what they are for, each made of the app's own colors; text and icons use the app's names as they are.
+//   page      the page, and what floats in its color
+//   line      a hairline
+//   hover     under the pointer
+//   selected  the open one of a list; also anything pressed or whose menu is open, and a button under the pointer in
+//             something already lit
+//   field     what is typed in; in-field, a button in it that has no fill of its own
+//   raised    what stands up from where it sits; on a dark page a shadow is lost, so it is lighter there instead
+//   solid-text  the app's text color lets what is under it through; as a background (shadcn's tooltip) it has to be solid
+// Selected and pressed are the app's 6% (12-21). Hover is halfway between --neutral2 and that (4.2%): --neutral2 alone (2.4%)
+// was hard to see on the glass (12-23).
+type IThemed = string | { light: string; dark: string };
+export const FILL: Record<string, IThemed> = {
+  page: 'var(--bgApp)',
+  line: 'var(--borderSubdued)',
+  hover: 'color-mix(in srgb, var(--neutral2), var(--neutral3))',
+  selected: 'var(--bgHover)',
+  field: 'var(--neutral3)',
+  'field-hover': 'color-mix(in srgb, var(--neutral3), var(--neutral4))',
+  'field-pressed': 'var(--neutral4)',
+  'in-field-hover': 'var(--neutral3)',
+  'in-field-pressed': 'var(--neutral4)',
+  raised: { light: 'var(--bg)', dark: 'var(--neutral5)' },
+  // Two layers in light, so these go on background, not on background-color.
+  'raised-hover': {
+    light: 'linear-gradient(var(--neutral2), var(--neutral2)), var(--bg)',
+    dark: 'var(--neutral6)',
+  },
+  'raised-pressed': {
+    light: 'linear-gradient(var(--neutral3), var(--neutral3)), var(--bg)',
+    dark: 'var(--neutral7)',
+  },
+  'solid-text': { light: '#202020', dark: '#eee' },
+};
+// The layer over the sidebar's glass in dark: r, g, b.
+export const GLASS = '37, 37, 37';
+
+// shadcn's names for its colors, each with the app's.
+export const SHADCN_COLOR = {
+  background: 'var(--bgApp)',
+  foreground: 'var(--ws-solid-text)',
+  card: 'var(--bg)',
+  'card-foreground': 'var(--text)',
+  popover: 'var(--bg)',
+  'popover-foreground': 'var(--text)',
+  primary: 'var(--bgPrimary)',
+  'primary-foreground': 'var(--textInverse)',
+  secondary: 'var(--bgStrong)',
+  'secondary-foreground': 'var(--text)',
+  muted: 'var(--bgStrong)',
+  'muted-foreground': 'var(--textSubdued)',
+  accent: 'var(--bgHover)',
+  'accent-foreground': 'var(--text)',
+  destructive: 'var(--textCritical)',
+  success: 'var(--textSuccess)',
+  border: 'var(--borderSubdued)',
+  input: 'var(--border)',
+  ring: 'var(--iconSubdued)',
+} as const;
+
+const list = (prefix: string, values: object, unit = '') =>
+  Object.entries(values)
+    .map(([name, value]) => `--ws-${prefix}-${name}: ${value}${unit};`)
+    .join(' ');
+
+export const ROOT_VARS = [
+  list('radius', RADIUS, 'px'),
+  list('left', LEFT, 'px'),
+  list('ease', EASE),
+  list('ms', MS, 'ms'),
+  list('layer', LAYER),
+  `--ws-press: ${PRESS};`,
+].join(' ');
+
+// On the theme's own element, as the app's colors are.
+export const fillVars = (theme: 'light' | 'dark') =>
+  Object.entries(FILL)
+    .map(
+      ([name, value]) =>
+        `--ws-${name}: ${typeof value === 'string' ? value : value[theme]};`,
+    )
+    .join(' ');
