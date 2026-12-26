@@ -1162,14 +1162,17 @@ describe('UniversalWithdraw share approval continuation', () => {
     const screen = render(
       <UniversalWithdraw
         {...props}
+        offerSwitch={<div>Selected protocol</div>}
         approveTarget={undefined}
         initialAmount={undefined}
       />,
     );
     const input = screen.getByLabelText('amount');
     fireEvent.change(input, { target: { value: '2.1' } });
+    const error = screen.getByText(ETranslations.earn_insufficient_balance);
     expect(
-      screen.getByText(ETranslations.earn_insufficient_balance),
+      error.compareDocumentPosition(screen.getByText('Selected protocol')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     const button = screen.getByRole('button', { name: 'global.withdraw' });
     expect(button.hasAttribute('disabled')).toBe(true);
