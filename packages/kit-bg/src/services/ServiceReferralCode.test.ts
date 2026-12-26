@@ -107,9 +107,10 @@ function createService() {
     simpleDb: {
       referralCode: {
         isCreationRecordsMigrationDone: jest.fn(),
-        setCreationRecordsMigrationDone: jest.fn(),
-        getWalletCreationRecordTimestamp: jest.fn(),
-        setWalletCreationRecordTimestamp: jest.fn(),
+        isExistingCreationRecordsAdded: jest.fn(async () => false),
+        setWalletCreationTimes: jest.fn(),
+        getDueCreationTimes: jest.fn(async () => ({})),
+        setReportedCreationTimes: jest.fn(),
         getWalletReferralCode: jest.fn(),
         setWalletReferralCode: jest.fn(),
       },
@@ -117,7 +118,14 @@ function createService() {
     serviceAccount: {
       getNetworkAccount: jest.fn(async () => ({ address: '0xcurrent' })),
       getWallets: jest.fn(),
-      getDevice: jest.fn(),
+      getWallet: jest.fn(async ({ walletId }: { walletId: string }) => ({
+        id: walletId,
+      })),
+      // Ledger Live account #1 of a wallet.
+      getDbAccountIdFromIndexedAccountId: jest.fn(
+        async ({ indexedAccountId }: { indexedAccountId: string }) =>
+          `${indexedAccountId.split('--')[0]}--m/44'/60'/0'/0/0--LedgerLive`,
+      ),
       getDBAccountSafe: jest.fn(
         async ({ accountId }: { accountId: string }) => ({
           id: accountId,
@@ -910,90 +918,414 @@ describe('ServiceReferralCode Swap rebate API', () => {
   });
 });
 
-describe('ServiceReferralCode migration', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
+describe('ServiceReferralCode wallet creation records', () => {
+  const CREATED_AT = '2026-04-01T00:00:00.000Z';
+  const hd = createWallet('hd-1');
+  const ledger = createWallet('hw-ledger', {
+    type: 'hw',
+    associatedDevice: 'device-ledger',
+    associatedDeviceInfo: {
+      vendor: 'ledger',
+      createdAt: Date.parse('2026-03-01T00:00:00.000Z'),
+    },
+  });
+  const trezorHidden = createWallet('hw-trezor-hidden', {
+    type: 'hw',
+    passphraseState: 'secret',
+    associatedDeviceInfo: { vendor: 'trezor' },
   });
 
-  test('keeps migration retryable when there are no wallets yet', async () => {
-    const { service, backgroundApi } = createService();
-
-    backgroundApi.simpleDb.referralCode.isCreationRecordsMigrationDone.mockResolvedValue(
-      false,
+  // Runs against the real simpleDb entity, so what is due is checked end to end.
+  function setup({
+    wallets = [hd, ledger],
+    withoutAddress = [],
+    stored = {},
+  }: {
+    wallets?: ReturnType<typeof createWallet>[];
+    withoutAddress?: string[];
+    stored?: Partial<IReferralCodeData>;
+  } = {}) {
+    const { service, getStored } = createReferralCache({
+      myReferralCode: '',
+      walletCreationRecordTimestamps: Object.fromEntries(
+        wallets.map((w) => [w.id, CREATED_AT]),
+      ),
+      ...stored,
+    });
+    const { serviceAccount } = service.backgroundApi as any;
+    serviceAccount.getWallets.mockResolvedValue({ wallets });
+    const missing = new Set(withoutAddress);
+    (service.getReferralCodeWalletInfo as jest.Mock).mockImplementation(
+      async ({ walletId }: { walletId: string }) =>
+        missing.has(walletId)
+          ? null
+          : { walletId, address: `0x${walletId}`, networkId: 'evm--1' },
     );
-    backgroundApi.serviceAccount.getWallets.mockResolvedValue({
-      wallets: [],
+    return {
+      service,
+      serviceAccount,
+      send: service.recordWalletCreation as jest.Mock,
+      addAddress: (walletId: string) => missing.delete(walletId),
+      due: async () =>
+        Object.keys(
+          await service.backgroundApi.simpleDb.referralCode.getDueCreationTimes(),
+        ),
+      getStored,
+    };
+  }
+  const recordOf = (walletId: string, walletCreatedAt = CREATED_AT) => ({
+    address: `0x${walletId}`,
+    networkId: 'evm--1',
+    walletCreatedAt,
+  });
+
+  test('stays open while there are no wallets yet', async () => {
+    const { service, send, getStored } = setup({ wallets: [] });
+
+    await service.migrateCreationRecordsIfNeeded();
+
+    expect(send).not.toHaveBeenCalled();
+    expect(getStored()?.existingCreationRecordsAdded).toBeUndefined();
+  });
+
+  test('sends every existing wallet once', async () => {
+    const { service, send, due } = setup();
+
+    await service.migrateCreationRecordsIfNeeded();
+    await service.migrateCreationRecordsIfNeeded();
+
+    expect(send.mock.calls).toEqual([
+      [[recordOf('hd-1'), recordOf('hw-ledger')]],
+    ]);
+    expect(await due()).toEqual([]);
+  });
+
+  // The previous version finished its migration, then a Ledger was added: its
+  // record was never sent. The other wallets' records were.
+  test('sends only third-party wallets after an upgrade with a finished migration', async () => {
+    const { service, send } = setup({
+      stored: { creationRecordsMigrationDone: true },
+    });
+
+    await service.migrateCreationRecordsIfNeeded();
+    await service.migrateCreationRecordsIfNeeded();
+
+    expect(send.mock.calls).toEqual([[[recordOf('hw-ledger')]]]);
+  });
+
+  // The other wallets are not sent again each launch while a Ledger waits.
+  test('keeps a wallet without an EVM address due until it has one', async () => {
+    const { service, send, due, addAddress } = setup({
+      withoutAddress: ['hw-ledger'],
+    });
+
+    await service.migrateCreationRecordsIfNeeded();
+    expect(send.mock.calls).toEqual([[[recordOf('hd-1')]]]);
+    expect(await due()).toEqual(['hw-ledger']);
+
+    addAddress('hw-ledger');
+    await service.migrateCreationRecordsIfNeeded();
+    expect(send).toHaveBeenLastCalledWith([recordOf('hw-ledger')]);
+    expect(await due()).toEqual([]);
+  });
+
+  // The bind dialog opens after an address was added elsewhere, while the
+  // startup run still waits for the server.
+  test('sends what is due without waiting for a run in flight', async () => {
+    const { service, send, due, addAddress } = setup({
+      withoutAddress: ['hw-ledger'],
+    });
+    let finishStartup: () => void = () => {};
+    let startupSending: () => void = () => {};
+    const isStartupSending = new Promise<void>((resolve) => {
+      startupSending = resolve;
+    });
+    send.mockImplementationOnce(() => {
+      startupSending();
+      return new Promise<void>((resolve) => {
+        finishStartup = resolve;
+      });
+    });
+
+    const startup = service.migrateCreationRecordsIfNeeded();
+    await isStartupSending;
+    addAddress('hw-ledger');
+    await service.migrateCreationRecordsIfNeeded();
+
+    expect(send).toHaveBeenLastCalledWith([
+      recordOf('hd-1'),
+      recordOf('hw-ledger'),
+    ]);
+    expect(await due()).toEqual([]);
+
+    finishStartup();
+    await startup;
+    expect(await due()).toEqual([]);
+  });
+
+  // The bind dialog opens while a startup run is failing.
+  test('adds the existing wallets even if the run in flight could not', async () => {
+    const { service, serviceAccount, send } = setup({ wallets: [ledger] });
+    serviceAccount.getWallets.mockRejectedValueOnce(new OneKeyLocalError('db'));
+
+    await Promise.all([
+      service.migrateCreationRecordsIfNeeded(),
+      service.migrateCreationRecordsIfNeeded(),
+    ]);
+
+    expect(send.mock.calls).toEqual([[[recordOf('hw-ledger')]]]);
+  });
+
+  // Setup stores the real time while a launch is still sending an older one.
+  test('keeps a wallet due if its creation time changed while sending', async () => {
+    const { service, send, due } = setup({ wallets: [hd] });
+    const now = '2026-05-01T00:00:00.000Z';
+    send.mockImplementationOnce(async () => {
+      await service.cacheWalletCreationRecordTimestamp({
+        walletId: 'hd-1',
+        walletCreatedAt: now,
+      });
+    });
+
+    await service.migrateCreationRecordsIfNeeded();
+    expect(await due()).toEqual(['hd-1']);
+
+    await service.migrateCreationRecordsIfNeeded();
+    expect(send).toHaveBeenLastCalledWith([recordOf('hd-1', now)]);
+    expect(await due()).toEqual([]);
+  });
+
+  // Still being set up, hidden after a downgrade, or removed: a launch that
+  // does not find it must not forget it.
+  test('sends a wallet that was not listed for a while once it is again', async () => {
+    const { service, serviceAccount, send, due } = setup({
+      wallets: [ledger, trezorHidden],
+      stored: {
+        existingCreationRecordsAdded: true,
+        reportedCreationTimes: { 'hw-ledger': '', 'hw-trezor-hidden': '' },
+      },
+    });
+    serviceAccount.getWallets.mockResolvedValueOnce({ wallets: [hd] });
+    await service.migrateCreationRecordsIfNeeded();
+    expect(send).not.toHaveBeenCalled();
+
+    await service.migrateCreationRecordsIfNeeded();
+    expect(send.mock.calls).toEqual([[[recordOf('hw-ledger')]]]);
+    expect(await due()).toEqual(['hw-trezor-hidden']);
+  });
+
+  // Setup reports a wallet added anew with the current time. A standard wallet
+  // removed and added back to a kept device has the same id: it keeps its time.
+  test.each([
+    ['takes the new time of a wallet that was set up', undefined, false],
+    ['keeps the time of a standard wallet added back', true, true],
+    ['takes the new time if there is none to keep', true, false],
+  ])('%s', async (_, keepExisting, isKept) => {
+    const { service, send } = setup({
+      wallets: [ledger],
+      stored: {
+        existingCreationRecordsAdded: true,
+        ...(keepExisting && !isKept
+          ? { walletCreationRecordTimestamps: {} }
+          : {}),
+      },
+    });
+    const now = '2026-05-01T00:00:00.000Z';
+
+    await service.cacheWalletCreationRecordTimestamp({
+      walletId: 'hw-ledger',
+      walletCreatedAt: now,
+      keepExisting,
+    });
+    await service.migrateCreationRecordsIfNeeded();
+
+    expect(send.mock.calls).toEqual([
+      [[recordOf('hw-ledger', isKept ? CREATED_AT : now)]],
+    ]);
+  });
+
+  // Any vendor: once the migration is done, only what is due is retried.
+  test('retries a new wallet whose record could not be sent', async () => {
+    const { service, send, due } = setup({
+      wallets: [hd],
+      stored: {
+        existingCreationRecordsAdded: true,
+        walletCreationRecordTimestamps: {},
+      },
+    });
+    send.mockRejectedValueOnce(new OneKeyLocalError('offline'));
+
+    await service.cacheWalletCreationRecordTimestamp({
+      walletId: 'hd-1',
+      walletCreatedAt: '2026-05-01T00:00:00.000Z',
+    });
+    await expect(
+      service.recordPendingWalletCreations({ walletId: 'hd-1' }),
+    ).rejects.toThrow('offline');
+    expect(await due()).toEqual(['hd-1']);
+
+    await service.migrateCreationRecordsIfNeeded();
+    expect(send).toHaveBeenLastCalledWith([
+      recordOf('hd-1', '2026-05-01T00:00:00.000Z'),
+    ]);
+    expect(await due()).toEqual([]);
+  });
+
+  test.each([
+    [
+      'the wallet list',
+      ({ serviceAccount }: ReturnType<typeof setup>) =>
+        serviceAccount.getWallets.mockRejectedValueOnce(
+          new OneKeyLocalError('db'),
+        ),
+    ],
+    [
+      'the account',
+      ({ service }: ReturnType<typeof setup>) =>
+        (service.getReferralCodeWalletInfo as jest.Mock).mockRejectedValueOnce(
+          new OneKeyLocalError('db'),
+        ),
+    ],
+  ])('keeps a requested wallet due when %s cannot be read', async (_, fail) => {
+    const context = setup({
+      wallets: [ledger],
+      stored: {
+        existingCreationRecordsAdded: true,
+        reportedCreationTimes: { 'hw-ledger': '' },
+      },
+    });
+    fail(context);
+
+    await context.service
+      .recordPendingWalletCreations({ walletId: 'hw-ledger' })
+      .catch(() => undefined);
+
+    expect(context.send).not.toHaveBeenCalled();
+    expect(await context.due()).toEqual(['hw-ledger']);
+  });
+
+  test('sends only the requested wallet', async () => {
+    const { service, send, due } = setup({
+      stored: {
+        existingCreationRecordsAdded: true,
+        reportedCreationTimes: { 'hd-1': '', 'hw-ledger': '' },
+      },
+    });
+
+    await service.recordPendingWalletCreations({ walletId: 'hw-ledger' });
+
+    expect(send.mock.calls).toEqual([[[recordOf('hw-ledger')]]]);
+    expect(await due()).toEqual(['hd-1']);
+  });
+
+  // Production resolves with the code, development rejects in the interceptor.
+  // The server's text may hold an address: kept out of logged errors.
+  test.each([
+    [
+      'the code',
+      (post: jest.Mock) =>
+        post.mockResolvedValueOnce({ data: { code: 500, message: '0xabc' } }),
+    ],
+    [
+      'an error',
+      (post: jest.Mock) =>
+        post.mockRejectedValueOnce(new OneKeyLocalError('0xabc')),
+    ],
+  ])('keeps a record the server rejected with %s', async (_, reject) => {
+    const { service, send, due } = setup({
+      stored: {
+        existingCreationRecordsAdded: true,
+        reportedCreationTimes: { 'hw-ledger': '' },
+      },
+    });
+    send.mockRestore();
+    const post = jest.fn().mockResolvedValue({ data: { code: 0 } });
+    reject(post);
+    jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
+
+    await expect(
+      service.recordPendingWalletCreations({ walletId: 'hw-ledger' }),
+    ).rejects.toThrow(/^Wallet creation records were not accepted$/);
+    expect(await due()).toEqual(['hw-ledger']);
+
+    await service.migrateCreationRecordsIfNeeded();
+    expect(post).toHaveBeenLastCalledWith(
+      '/rebate/v1/wallet/creation-records',
+      { items: [recordOf('hw-ledger')] },
+      expect.anything(),
+    );
+    expect(await due()).toEqual([]);
+  });
+
+  test('uses when the device was added if no creation time was cached', async () => {
+    const { service, send, getStored } = setup({
+      wallets: [ledger],
+      stored: { walletCreationRecordTimestamps: {} },
     });
 
     await service.migrateCreationRecordsIfNeeded();
 
-    expect(service.recordWalletCreation).not.toHaveBeenCalled();
-    expect(
-      backgroundApi.simpleDb.referralCode.setCreationRecordsMigrationDone,
-    ).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledWith([
+      recordOf('hw-ledger', '2026-03-01T00:00:00.000Z'),
+    ]);
+    expect(getStored()?.walletCreationRecordTimestamps).toEqual({
+      'hw-ledger': '2026-03-01T00:00:00.000Z',
+    });
   });
 
-  test('reuses the cached walletCreatedAt when backfilling migration records', async () => {
-    const { service, backgroundApi } = createService();
-
-    backgroundApi.simpleDb.referralCode.isCreationRecordsMigrationDone.mockResolvedValue(
-      false,
-    );
-    backgroundApi.simpleDb.referralCode.getWalletCreationRecordTimestamp.mockResolvedValue(
-      '2026-04-01T00:00:00.000Z',
-    );
-    backgroundApi.serviceAccount.getWallets.mockResolvedValue({
-      wallets: [createWallet('hd-1')],
+  // Setup stores the real time while a launch or dialog reads the wallets.
+  test('keeps the time stored by setup while the wallets are read', async () => {
+    const { service, serviceAccount, send, getStored } = setup({
+      wallets: [ledger],
+      stored: { walletCreationRecordTimestamps: {} },
+    });
+    serviceAccount.getWallets.mockImplementationOnce(async () => {
+      await service.cacheWalletCreationRecordTimestamp({
+        walletId: 'hw-ledger',
+        walletCreatedAt: CREATED_AT,
+      });
+      return { wallets: [ledger] };
     });
 
-    await (service as any)._doMigrateCreationRecords();
+    await service.migrateCreationRecordsIfNeeded();
 
-    expect(service.recordWalletCreation).toHaveBeenCalledWith([
-      {
-        address: '0xabc',
-        networkId: 'evm--1',
-        walletCreatedAt: '2026-04-01T00:00:00.000Z',
+    expect(send.mock.calls).toEqual([[[recordOf('hw-ledger')]]]);
+    expect(getStored()?.walletCreationRecordTimestamps).toEqual({
+      'hw-ledger': CREATED_AT,
+    });
+  });
+
+  // Only the setup of a new wallet gives a time: no guess for the others.
+  test('does not send a wallet that was never given a creation time', async () => {
+    const { service, send } = setup({
+      stored: {
+        existingCreationRecordsAdded: true,
+        walletCreationRecordTimestamps: {},
       },
-    ]);
-    expect(
-      backgroundApi.simpleDb.referralCode.setWalletCreationRecordTimestamp,
-    ).not.toHaveBeenCalled();
-    expect(
-      backgroundApi.simpleDb.referralCode.setCreationRecordsMigrationDone,
-    ).toHaveBeenCalledTimes(1);
+    });
+
+    await service.migrateCreationRecordsIfNeeded();
+
+    expect(send).not.toHaveBeenCalled();
   });
 
   test('caches a conservative legacy timestamp when no local creation time exists', async () => {
-    const { service, backgroundApi } = createService();
     const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1_710_000_000_000);
-
-    backgroundApi.simpleDb.referralCode.isCreationRecordsMigrationDone.mockResolvedValue(
-      false,
-    );
-    backgroundApi.simpleDb.referralCode.getWalletCreationRecordTimestamp.mockResolvedValue(
-      undefined,
-    );
-    backgroundApi.serviceAccount.getWallets.mockResolvedValue({
-      wallets: [createWallet('hd-1')],
+    const { service, send, getStored } = setup({
+      wallets: [hd],
+      stored: { walletCreationRecordTimestamps: {} },
     });
 
-    await (service as any)._doMigrateCreationRecords();
+    await service.migrateCreationRecordsIfNeeded();
 
     const expectedWalletCreatedAt = buildLegacyWalletCreatedAtFallback({
       now: 1_710_000_000_000,
     });
-    expect(
-      backgroundApi.simpleDb.referralCode.setWalletCreationRecordTimestamp,
-    ).toHaveBeenCalledWith({
-      walletId: 'hd-1',
-      walletCreatedAt: expectedWalletCreatedAt,
+    expect(getStored()?.walletCreationRecordTimestamps).toEqual({
+      'hd-1': expectedWalletCreatedAt,
     });
-    expect(service.recordWalletCreation).toHaveBeenCalledWith([
-      {
-        address: '0xabc',
-        networkId: 'evm--1',
-        walletCreatedAt: expectedWalletCreatedAt,
-      },
+    expect(send).toHaveBeenCalledWith([
+      recordOf('hd-1', expectedWalletCreatedAt),
     ]);
 
     nowSpy.mockRestore();
@@ -1996,5 +2328,119 @@ describe('ServiceReferralCode prize claim API', () => {
       headers: undefined,
       params: undefined,
     });
+  });
+});
+
+describe('ServiceReferralCode.getReferralCodeWalletInfo for third-party hardware', () => {
+  function createLookupService(wallet: Record<string, unknown>) {
+    const { service, backgroundApi } = createService();
+    (service.getReferralCodeWalletInfo as jest.Mock).mockRestore();
+    backgroundApi.serviceAccount.getWallet = jest.fn(async () => wallet);
+    backgroundApi.serviceAccount.getAccount = jest.fn(async () => ({
+      address: '0xledger',
+    }));
+    backgroundApi.serviceHardware.isBtcOnlyWallet = jest.fn(async () => true);
+    return { service, backgroundApi };
+  }
+
+  it.each(['ledger', 'trezor', 'keystone'])(
+    'binds a %s wallet with its first EVM address',
+    async (vendor) => {
+      const { service, backgroundApi } = createLookupService({
+        id: `hw-${vendor}`,
+        associatedDeviceInfo: { vendor },
+      });
+
+      await expect(
+        service.getReferralCodeWalletInfo({ walletId: `hw-${vendor}` }),
+      ).resolves.toEqual({
+        walletId: `hw-${vendor}`,
+        networkId: 'evm--1',
+        accountId: `hw-${vendor}--m/44'/60'/0'/0/0`,
+        address: '0xledger',
+      });
+      // BTC-only third-party firmware has no EVM address and is skipped below,
+      // instead of binding a BTC address the same seed could bind again.
+      expect(
+        backgroundApi.serviceHardware.isBtcOnlyWallet,
+      ).not.toHaveBeenCalled();
+    },
+  );
+
+  // Ledger Live account #1 has the same path and address under another id.
+  it('falls back to a Ledger Live account #1', async () => {
+    const { service, backgroundApi } = createLookupService({
+      id: 'hw-ledger',
+      associatedDeviceInfo: { vendor: 'ledger' },
+    });
+    const ledgerLiveId = "hw-ledger--m/44'/60'/0'/0/0--LedgerLive";
+    backgroundApi.serviceAccount.getAccount.mockImplementation(
+      async ({ accountId }: { accountId: string }) => {
+        if (accountId !== ledgerLiveId) {
+          return Promise.reject(new OneKeyLocalError('Account not found'));
+        }
+        return { address: '0xledger' };
+      },
+    );
+
+    await expect(
+      service.getReferralCodeWalletInfo({ walletId: 'hw-ledger' }),
+    ).resolves.toEqual({
+      walletId: 'hw-ledger',
+      networkId: 'evm--1',
+      accountId: ledgerLiveId,
+      address: '0xledger',
+    });
+    expect(
+      backgroundApi.serviceAccount.getDbAccountIdFromIndexedAccountId,
+    ).toHaveBeenCalledWith({
+      indexedAccountId: 'hw-ledger--0',
+      networkId: 'evm--1',
+      deriveType: 'ledgerLive',
+    });
+  });
+
+  it('returns null for a third-party wallet without an EVM account', async () => {
+    const { service, backgroundApi } = createLookupService({
+      id: 'hw-ledger',
+      associatedDeviceInfo: { vendor: 'ledger' },
+    });
+    backgroundApi.serviceAccount.getAccount.mockRejectedValue(
+      new Error('account not found'),
+    );
+
+    await expect(
+      service.getReferralCodeWalletInfo({ walletId: 'hw-ledger' }),
+    ).resolves.toBeNull();
+  });
+
+  // Unchanged for OneKey: its BTC-only firmware still binds the first Taproot.
+  it('keeps the first Taproot address for a OneKey BTC-only wallet', async () => {
+    const { service, backgroundApi } = createLookupService({ id: 'hw-onekey' });
+
+    await expect(
+      service.getReferralCodeWalletInfo({ walletId: 'hw-onekey' }),
+    ).resolves.toEqual({
+      walletId: 'hw-onekey',
+      networkId: 'btc--0',
+      accountId: "hw-onekey--m/86'/0'/0'",
+      address: '0xledger',
+    });
+    expect(backgroundApi.serviceHardware.isBtcOnlyWallet).toHaveBeenCalledWith({
+      walletId: 'hw-onekey',
+    });
+  });
+
+  it('returns null for a Trezor hidden wallet', async () => {
+    const { service, backgroundApi } = createLookupService({
+      id: 'hw-trezor-hidden',
+      passphraseState: 'secret',
+      associatedDeviceInfo: { vendor: 'trezor' },
+    });
+
+    await expect(
+      service.getReferralCodeWalletInfo({ walletId: 'hw-trezor-hidden' }),
+    ).resolves.toBeNull();
+    expect(backgroundApi.serviceAccount.getAccount).not.toHaveBeenCalled();
   });
 });

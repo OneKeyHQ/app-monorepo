@@ -1262,13 +1262,6 @@ function FinalizeWalletSetupPage({
     const createdWallet = createdWalletRef.current;
     if (!createdWallet) return;
 
-    // Single round-trip shared by the record-write below and the bind-status
-    // prefetch — both want the same { address, networkId } for this wallet.
-    const walletInfoPromise =
-      backgroundApiProxy.serviceReferralCode.getReferralCodeWalletInfo({
-        walletId: createdWallet.id,
-      });
-
     // Best-effort record write. Startup migration retries from the cached
     // creation timestamp if this fails (network down, backend hiccup, etc.).
     void (async () => {
@@ -1280,16 +1273,9 @@ function FinalizeWalletSetupPage({
             walletCreatedAt,
           },
         );
-        const info = await walletInfoPromise;
-        if (info) {
-          await backgroundApiProxy.serviceReferralCode.recordWalletCreation([
-            {
-              address: info.address,
-              networkId: info.networkId,
-              walletCreatedAt,
-            },
-          ]);
-        }
+        await backgroundApiProxy.serviceReferralCode.recordPendingWalletCreations(
+          { walletId: createdWallet.id },
+        );
       } catch {
         // Best-effort; startup migration will retry.
       }
@@ -1299,7 +1285,10 @@ function FinalizeWalletSetupPage({
     // By the time they finish the success animation, this is usually done.
     referralCheckPromiseRef.current = (async () => {
       try {
-        const info = await walletInfoPromise;
+        const info =
+          await backgroundApiProxy.serviceReferralCode.getReferralCodeWalletInfo(
+            { walletId: createdWallet.id },
+          );
         if (!info) return undefined;
         return await backgroundApiProxy.serviceReferralCode.checkWalletBindStatus(
           {

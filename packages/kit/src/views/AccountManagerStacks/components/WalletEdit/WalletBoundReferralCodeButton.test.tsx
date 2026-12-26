@@ -8,7 +8,14 @@ import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDis
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { WalletBoundReferralCodeButton } from './WalletBoundReferralCodeButton';
+import {
+  WalletBoundReferralCodeButton,
+  buildButtonState,
+} from './WalletBoundReferralCodeButton';
+
+const mockButtonState = {
+  current: { displayStatus: 'bind', shouldBound: true },
+};
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -25,10 +32,12 @@ jest.mock('@onekeyhq/components', () => {
         onPress,
         onClose,
         disabled,
+        extra,
       }: {
         onPress: (close: () => void | Promise<void>) => Promise<void>;
         onClose: () => void | Promise<void>;
         disabled: boolean;
+        extra?: ReactNode;
       }) => (
         <button
           type="button"
@@ -38,10 +47,16 @@ jest.mock('@onekeyhq/components', () => {
           }}
         >
           Invite code
+          {extra}
         </button>
       ),
       SkeletonItem: () => null,
     },
+    Badge: Object.assign(
+      ({ children }: { children?: ReactNode }) => <>{children}</>,
+      { Text: ({ children }: { children?: ReactNode }) => <>{children}</> },
+    ),
+    XStack: ({ children }: { children?: ReactNode }) => <>{children}</>,
   };
 });
 
@@ -57,7 +72,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus', () => ({
 
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: () => ({
-    result: { displayStatus: 'bind', shouldBound: true },
+    result: mockButtonState.current,
     run: jest.fn(),
     isLoading: false,
   }),
@@ -89,6 +104,7 @@ const wasNative = platformEnv.isNative;
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
+  mockButtonState.current = { displayStatus: 'bind', shouldBound: true };
   platformEnv.isNative = false;
   jest.mocked(useBotWalletDeactivatedStatus).mockReturnValue({
     isBotWallet: false,
@@ -227,4 +243,31 @@ it('closes the menu before showing the deactivated bot wallet toast', async () =
   });
   expect(showBotWalletDisabledToast).toHaveBeenCalledWith('referral');
   expect(openDialog).not.toHaveBeenCalled();
+});
+
+// A third-party wallet without an EVM address opens the dialog too; the dialog
+// explains it and offers to add the address.
+it('opens the bind dialog for a wallet without an EVM address', async () => {
+  mockButtonState.current = buildButtonState({ displayStatus: 'noAddress' });
+  expect(mockButtonState.current.shouldBound).toBe(true);
+  const openDialog = jest.fn();
+  render(
+    <WalletBoundReferralCodeButton
+      wallet={wallet}
+      onClose={jest.fn()}
+      bindWalletInviteCode={openDialog}
+    />,
+  );
+
+  expect(screen.getByRole('button').textContent).toContain('wallet.no_address');
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button'));
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(150);
+  });
+  expect(openDialog).toHaveBeenCalledWith({
+    wallet,
+    onSuccess: expect.any(Function),
+  });
 });

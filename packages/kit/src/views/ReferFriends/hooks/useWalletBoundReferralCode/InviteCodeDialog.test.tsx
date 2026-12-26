@@ -5,7 +5,7 @@
 
 import type { ReactNode } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 
@@ -20,6 +20,7 @@ type ISelectItem = {
 };
 
 type ISelectProps = {
+  onChange?: (value: string) => void;
   items: ISelectItem[];
   value?: string;
 };
@@ -28,6 +29,7 @@ type IFooterProps = {
   confirmButtonProps?: {
     disabled?: boolean;
   };
+  onConfirm?: (params: { preventClose?: () => void }) => Promise<void>;
 };
 
 const mockForm = {
@@ -45,6 +47,13 @@ const mockInviteCodeDialogBag = globalThis as typeof globalThis & {
     fetchReturn: {
       walletsWithStatus: IWalletWithReferralBindStatus[] | undefined;
       isLoading: boolean;
+      refreshWalletsWithStatus?: (config?: {
+        alwaysSetState?: boolean;
+      }) => Promise<void>;
+    };
+    noEvmAddressHintProps?: {
+      wallet: IDBWallet;
+      onCreated: () => Promise<unknown>;
     };
     selectProps?: ISelectProps;
     footerProps?: IFooterProps;
@@ -157,8 +166,14 @@ jest.mock('./useFetchWalletsWithBoundStatus', () => ({
   useFetchWalletsWithBoundStatus: () => getMockBag().fetchReturn,
 }));
 
-jest.mock('./useGetReferralCodeWalletInfo', () => ({
-  useGetReferralCodeWalletInfo: () => jest.fn(async () => null),
+jest.mock('./NoEvmAddressHint', () => ({
+  NoEvmAddressHint: (props: {
+    wallet: IDBWallet;
+    onCreated: () => Promise<unknown>;
+  }) => {
+    getMockBag().noEvmAddressHintProps = props;
+    return <div data-testid="no-evm-address-hint" />;
+  },
 }));
 
 function createWalletInfo(wallet: IDBWallet): IReferralCodeWalletInfo {
@@ -182,6 +197,8 @@ function createWallet(id: string, name = id): IDBWallet {
 describe('InviteCodeDialog', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockForm.getValues.mockImplementation(((name?: string) =>
+      name ? '' : { referralCode: '' }) as never);
     mockInviteCodeDialogBag.__inviteCodeDialog = {
       fetchReturn: {
         walletsWithStatus: [],
@@ -265,6 +282,92 @@ describe('InviteCodeDialog', () => {
     expect(getMockBag().selectProps).toBeUndefined();
   });
 
+  // A Ledger with only Bitcoin is not past the 14-day window: keep the form
+  // and say it needs an EVM address instead of the "not applicable" empty state.
+  it('keeps the form for a wallet that only needs an EVM address', () => {
+    const ledger = createWallet('hw-ledger', 'Ledger');
+    const refreshWalletsWithStatus = jest.fn(async () => {});
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        { wallet: ledger, isBound: false, status: 'noAddress' },
+      ],
+      refreshWalletsWithStatus,
+    };
+
+    render(<InviteCodeDialog confirmBindReferralCode={jest.fn()} />);
+
+    expect(screen.queryByTestId('all-unavailable')).toBeNull();
+    expect(getMockBag().selectProps?.value).toBe('hw-ledger');
+    expect(getMockBag().selectProps?.items).toEqual([
+      expect.objectContaining({
+        value: 'hw-ledger',
+        description: 'referral_perks_no_evm__title',
+        // Selectable, so its "add the address" line can be reached.
+        disabled: false,
+      }),
+    ]);
+    expect(screen.getByTestId('no-evm-address-hint')).toBeTruthy();
+    expect(getMockBag().noEvmAddressHintProps?.wallet).toBe(ledger);
+    // Each field keeps its label: "Bind to" and "Code".
+    expect(screen.getByText('referral.apply_referral_code_code')).toBeTruthy();
+    expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
+
+    // Adding the address re-reads the list, so the wallet can bind.
+    void getMockBag().noEvmAddressHintProps?.onCreated();
+    expect(refreshWalletsWithStatus).toHaveBeenCalledWith({
+      alwaysSetState: true,
+    });
+  });
+
+  // Opened from the wallet menu on a wallet that only needs an address: once
+  // it is added, Apply signs with the account the list was re-read for.
+  it('binds with the new EVM account once the address was added', async () => {
+    const ledger = createWallet('hw-ledger', 'Ledger');
+    const confirmBindReferralCode = jest.fn(async () => {});
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        { wallet: ledger, isBound: false, status: 'noAddress' },
+      ],
+    };
+    const { rerender } = render(
+      <InviteCodeDialog
+        wallet={ledger}
+        confirmBindReferralCode={confirmBindReferralCode}
+      />,
+    );
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        {
+          wallet: ledger,
+          walletInfo: createWalletInfo(ledger),
+          isBound: false,
+          bindable: true,
+          status: 'bindable',
+        },
+      ],
+    };
+    rerender(
+      <InviteCodeDialog
+        wallet={ledger}
+        confirmBindReferralCode={confirmBindReferralCode}
+      />,
+    );
+    expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(false);
+
+    mockForm.getValues.mockImplementation(((name?: string) =>
+      name ? 'CODE42' : { referralCode: 'CODE42' }) as never);
+    await getMockBag().footerProps?.onConfirm?.({});
+    expect(confirmBindReferralCode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        referralCode: 'CODE42',
+        walletInfo: createWalletInfo(ledger),
+      }),
+    );
+  });
+
   it.each([
     ['the active wallet when it can still bind', 'hd-active', 'hd-active'],
     ['the first bindable wallet otherwise', 'hd-bound', 'hd-first'],
@@ -304,5 +407,198 @@ describe('InviteCodeDialog', () => {
     );
 
     expect(getMockBag().selectProps?.value).toBe(expected);
+  });
+
+  // Perks opens the dialog on the active wallet: one that only needs an
+  // address stays selected, not swapped for another wallet that can bind.
+  it('keeps a preferred wallet that only needs an EVM address', () => {
+    const ledger = createWallet('hw-ledger', 'Ledger');
+    const hd = createWallet('hd-1', 'HD');
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        {
+          wallet: hd,
+          walletInfo: createWalletInfo(hd),
+          isBound: false,
+          bindable: true,
+          status: 'bindable',
+        },
+        { wallet: ledger, isBound: false, status: 'noAddress' },
+      ],
+    };
+
+    render(
+      <InviteCodeDialog
+        preferredWalletId="hw-ledger"
+        confirmBindReferralCode={jest.fn()}
+      />,
+    );
+
+    expect(getMockBag().selectProps?.value).toBe('hw-ledger');
+    expect(getMockBag().noEvmAddressHintProps?.wallet).toBe(ledger);
+    expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
+  });
+
+  // The wallet the dialog opened with is no longer in the list (e.g. a Bot
+  // Wallet deactivated by sync): nothing may sign in its place.
+  it('does not sign when the selected wallet left the list', async () => {
+    const bot = createWallet('hd-bot', 'Bot');
+    const other = createWallet('hd-other', 'Other');
+    const confirmBindReferralCode = jest.fn(async () => {});
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        {
+          wallet: other,
+          walletInfo: createWalletInfo(other),
+          isBound: false,
+          bindable: true,
+          status: 'bindable',
+        },
+      ],
+    };
+
+    render(
+      <InviteCodeDialog
+        wallet={bot}
+        confirmBindReferralCode={confirmBindReferralCode}
+      />,
+    );
+
+    expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
+    mockForm.getValues.mockImplementation(((name?: string) =>
+      name ? 'CODE42' : { referralCode: 'CODE42' }) as never);
+    const preventClose = jest.fn();
+    await getMockBag().footerProps?.onConfirm?.({ preventClose });
+    expect(confirmBindReferralCode).not.toHaveBeenCalled();
+    expect(preventClose).toHaveBeenCalled();
+  });
+
+  // Apply signs with the account of the row picked right now.
+  it('signs with the selected bindable row', async () => {
+    const hd = createWallet('hd-1', 'HD');
+    const ledger = createWallet('hw-ledger', 'Ledger');
+    const confirmBindReferralCode = jest.fn(async () => {});
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        {
+          wallet: hd,
+          walletInfo: createWalletInfo(hd),
+          isBound: false,
+          bindable: true,
+          status: 'bindable',
+        },
+        {
+          wallet: ledger,
+          walletInfo: createWalletInfo(ledger),
+          isBound: false,
+          bindable: true,
+          status: 'bindable',
+        },
+      ],
+    };
+
+    render(
+      <InviteCodeDialog
+        wallet={ledger}
+        confirmBindReferralCode={confirmBindReferralCode}
+      />,
+    );
+
+    mockForm.getValues.mockImplementation(((name?: string) =>
+      name ? 'CODE42' : { referralCode: 'CODE42' }) as never);
+    await getMockBag().footerProps?.onConfirm?.({});
+    expect(confirmBindReferralCode).toHaveBeenCalledWith(
+      expect.objectContaining({ walletInfo: createWalletInfo(ledger) }),
+    );
+  });
+
+  // The address just added turns out to be bound already (same seed bound
+  // elsewhere): the dialog stays on that wallet, not on another that can bind.
+  it('stays on the wallet whose address was just added', async () => {
+    const ledger = createWallet('hw-ledger', 'Ledger');
+    const hd = createWallet('hd-1', 'HD');
+    const hdRow = {
+      wallet: hd,
+      walletInfo: createWalletInfo(hd),
+      isBound: false,
+      bindable: true,
+      status: 'bindable' as const,
+    };
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        hdRow,
+        { wallet: ledger, isBound: false, status: 'noAddress' },
+      ],
+      refreshWalletsWithStatus: jest.fn(async () => {}),
+    };
+    const { rerender } = render(
+      <InviteCodeDialog
+        preferredWalletId="hw-ledger"
+        confirmBindReferralCode={jest.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await getMockBag().noEvmAddressHintProps?.onCreated();
+    });
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        hdRow,
+        {
+          wallet: ledger,
+          walletInfo: createWalletInfo(ledger),
+          isBound: true,
+          status: 'bound',
+        },
+      ],
+    };
+    rerender(
+      <InviteCodeDialog
+        preferredWalletId="hw-ledger"
+        confirmBindReferralCode={jest.fn()}
+      />,
+    );
+
+    expect(getMockBag().selectProps?.value).toBe('hw-ledger');
+    expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
+  });
+
+  it('keeps the wallet picked while another one got its address', async () => {
+    const ledger = createWallet('hw-ledger', 'Ledger');
+    const hd = createWallet('hd-1', 'HD');
+    const refreshWalletsWithStatus = jest.fn(async () => {});
+    getMockBag().fetchReturn = {
+      isLoading: false,
+      walletsWithStatus: [
+        {
+          wallet: hd,
+          walletInfo: createWalletInfo(hd),
+          isBound: false,
+          bindable: true,
+          status: 'bindable',
+        },
+        { wallet: ledger, isBound: false, status: 'noAddress' },
+      ],
+      refreshWalletsWithStatus,
+    };
+    render(
+      <InviteCodeDialog wallet={ledger} confirmBindReferralCode={jest.fn()} />,
+    );
+    const onCreated = getMockBag().noEvmAddressHintProps?.onCreated;
+    act(() => {
+      getMockBag().selectProps?.onChange?.('hd-1');
+    });
+
+    await act(async () => {
+      await onCreated?.();
+    });
+
+    expect(getMockBag().selectProps?.value).toBe('hd-1');
+    expect(refreshWalletsWithStatus).toHaveBeenCalledTimes(1);
   });
 });

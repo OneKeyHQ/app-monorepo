@@ -116,7 +116,6 @@ import { settingsPersistAtom } from '../states/jotai/atoms/settings';
 
 import ServiceBase from './ServiceBase';
 
-import type { IDBWallet } from '../dbs/local/types';
 import type { IWalletReferralCode } from '../dbs/simple/entity/SimpleDbEntityReferralCode';
 
 // The invite dialog waits for these before showing who invited the user, so
@@ -219,8 +218,6 @@ class ServiceReferralCode extends ServiceBase {
       max: 2,
     },
   );
-
-  private _migrationPromise: Promise<void> | null = null;
 
   constructor({ backgroundApi }: { backgroundApi: any }) {
     super({ backgroundApi });
@@ -1344,29 +1341,38 @@ class ServiceReferralCode extends ServiceBase {
       return;
     }
     const client = await this.getClient(EServiceEndpointEnum.Rebate);
-    // Best-effort background write; the startup migration retries from the
-    // cached creation timestamp on failure.
-    await client.post(
-      '/rebate/v1/wallet/creation-records',
-      { items },
-      SILENT_IN_PROD,
-    );
+    // The interceptor checks the response code in development only, see
+    // SILENT_IN_PROD: without the check here, a rejected record would count as
+    // sent. The server's message stays out of the error either way: it may
+    // hold an address, and errors reach the logs.
+    const response = await client
+      .post<{ code: number }>(
+        '/rebate/v1/wallet/creation-records',
+        { items },
+        SILENT_IN_PROD,
+      )
+      .catch(() => undefined);
+    if (response?.data?.code !== 0) {
+      throw new OneKeyLocalError('Wallet creation records were not accepted');
+    }
   }
 
   @backgroundMethod()
   async cacheWalletCreationRecordTimestamp({
     walletId,
     walletCreatedAt,
+    keepExisting,
   }: {
     walletId: string;
     walletCreatedAt: string;
+    // Keeps the time already stored for this wallet id, if any.
+    keepExisting?: boolean;
   }) {
-    return this.backgroundApi.simpleDb.referralCode.setWalletCreationRecordTimestamp(
-      {
-        walletId,
-        walletCreatedAt,
-      },
-    );
+    // Due until the server has it, see recordPendingWalletCreations.
+    await this.backgroundApi.simpleDb.referralCode.setWalletCreationTimes({
+      times: { [walletId]: walletCreatedAt },
+      keepExisting,
+    });
   }
 
   @backgroundMethodForDev()
@@ -1531,19 +1537,20 @@ class ServiceReferralCode extends ServiceBase {
       if (accountUtils.isHwHiddenWallet({ wallet })) {
         return null;
       }
-      // Referral binding is a OneKey-specific feature. Third-party hardware
-      // (Ledger / Trezor) hides the ActionList entry in WalletEditButton via
-      // `isThirdPartyVendorWallet`; mirror that here so the onboarding
-      // invite-code dialog also skips these wallets.
-      if (getVendorProfile(wallet?.associatedDeviceInfo?.vendor).isThirdParty) {
-        return null;
-      }
     } catch {
       return null;
     }
 
+    // Third-party hardware (Ledger, Trezor, Keystone) binds only with its
+    // first EVM address, so the same seed is bound once across vendors.
+    // Without one (BTC-only firmware, no Ethereum app) the lookup below
+    // returns null and the onboarding invite-code dialog is skipped.
+    const isThirdParty = getVendorProfile(
+      wallet?.associatedDeviceInfo?.vendor,
+    ).isThirdParty;
     const isBtcOnlyWallet =
-      await this.backgroundApi.serviceHardware.isBtcOnlyWallet({ walletId });
+      !isThirdParty &&
+      (await this.backgroundApi.serviceHardware.isBtcOnlyWallet({ walletId }));
 
     if (isBtcOnlyWallet) {
       const accountId = `${walletId}--${FIRST_BTC_TAPROOT_ADDRESS_PATH}`;
@@ -1562,134 +1569,148 @@ class ServiceReferralCode extends ServiceBase {
       }
     }
 
-    const accountId = `${walletId}--${FIRST_EVM_ADDRESS_PATH}`;
-    try {
-      const networkId = getNetworkIdsMap().eth;
-      const account = await this.backgroundApi.serviceAccount.getAccount({
-        accountId,
-        networkId,
-      });
-      if (!account) {
+    const networkId = getNetworkIdsMap().eth;
+    const readAccount = async (accountId: string) => {
+      try {
+        const account = await this.backgroundApi.serviceAccount.getAccount({
+          accountId,
+          networkId,
+        });
+        return account
+          ? { walletId, networkId, accountId, address: account.address }
+          : null;
+      } catch {
         return null;
       }
-      return { walletId, networkId, accountId, address: account.address };
+    };
+    const standardInfo = await readAccount(
+      `${walletId}--${FIRST_EVM_ADDRESS_PATH}`,
+    );
+    if (standardInfo || !isThirdParty) {
+      return standardInfo;
+    }
+    // Ledger Live account #1 has the same path and address under its own id.
+    try {
+      return await readAccount(
+        await this.backgroundApi.serviceAccount.getDbAccountIdFromIndexedAccountId(
+          {
+            indexedAccountId: accountUtils.buildIndexedAccountId({
+              walletId,
+              index: 0,
+            }),
+            networkId,
+            deriveType: 'ledgerLive',
+          },
+        ),
+      );
     } catch {
       return null;
     }
   }
 
+  // Runs may overlap: each sends what is due by then, and the same record sent
+  // twice changes nothing. Waiting for another run could mean its timeout.
   @backgroundMethod()
   async migrateCreationRecordsIfNeeded() {
-    if (this._migrationPromise) {
-      return this._migrationPromise;
-    }
-    this._migrationPromise = this._doMigrateCreationRecords().finally(() => {
-      this._migrationPromise = null;
-    });
-    return this._migrationPromise;
-  }
-
-  private async resolveWalletCreatedAtForMigration({
-    wallet,
-  }: {
-    wallet: IDBWallet;
-  }) {
-    const cachedWalletCreatedAt =
-      await this.backgroundApi.simpleDb.referralCode.getWalletCreationRecordTimestamp(
-        {
-          walletId: wallet.id,
-        },
-      );
-    if (cachedWalletCreatedAt) {
-      return cachedWalletCreatedAt;
-    }
-
-    let deviceCreatedAt: number | undefined;
-    if (wallet.associatedDevice) {
-      try {
-        const device = await this.backgroundApi.serviceAccount.getDevice({
-          dbDeviceId: wallet.associatedDevice,
-        });
-        deviceCreatedAt = device?.createdAt;
-      } catch {
-        deviceCreatedAt = undefined;
-      }
-    }
-
-    const walletCreatedAt = resolveWalletCreatedAtForCreationRecord({
-      deviceCreatedAt,
-    });
-    await this.backgroundApi.simpleDb.referralCode.setWalletCreationRecordTimestamp(
-      {
-        walletId: wallet.id,
-        walletCreatedAt,
-      },
-    );
-    return walletCreatedAt;
-  }
-
-  private async _doMigrateCreationRecords() {
     try {
-      const isDone =
-        await this.backgroundApi.simpleDb.referralCode.isCreationRecordsMigrationDone();
-      if (isDone) {
-        return;
-      }
+      await this.addExistingWalletCreations();
+      await this.recordPendingWalletCreations();
+    } catch {
+      // What was not sent stays due for the next launch.
+    }
+  }
 
-      const { wallets } = await this.backgroundApi.serviceAccount.getWallets({
-        nestedHiddenWallets: false,
-      });
+  private async getCreationRecordWallets() {
+    const { wallets } = await this.backgroundApi.serviceAccount.getWallets({
+      nestedHiddenWallets: false,
+    });
+    return wallets.filter(
+      (w) =>
+        (accountUtils.isHdWallet({ walletId: w.id }) ||
+          accountUtils.isHwWallet({ walletId: w.id })) &&
+        !w.isMocked &&
+        !accountUtils.isHwHiddenWallet({ wallet: w }),
+    );
+  }
 
-      const validWallets = wallets.filter(
-        (w) =>
-          (accountUtils.isHdWallet({ walletId: w.id }) ||
-            accountUtils.isHwWallet({ walletId: w.id })) &&
-          !w.isMocked &&
-          !accountUtils.isHwHiddenWallet({ wallet: w }),
-      );
+  // Runs once per install, for the wallets from before `reportedCreationTimes`.
+  private async addExistingWalletCreations() {
+    const { referralCode } = this.backgroundApi.simpleDb;
+    if (await referralCode.isExistingCreationRecordsAdded()) {
+      return;
+    }
+    const wallets = await this.getCreationRecordWallets();
+    if (wallets.length === 0) {
+      return;
+    }
+    // An earlier version that finished its migration sent every record except
+    // those of third-party wallets, which could not take a code yet.
+    const isMigrationDone = await referralCode.isCreationRecordsMigrationDone();
+    await referralCode.setWalletCreationTimes({
+      times: Object.fromEntries(
+        wallets
+          .filter(
+            (w) =>
+              !isMigrationDone ||
+              getVendorProfile(w.associatedDeviceInfo?.vendor).isThirdParty,
+          )
+          .map((w) => [
+            w.id,
+            resolveWalletCreatedAtForCreationRecord({
+              deviceCreatedAt: w.associatedDeviceInfo?.createdAt,
+            }),
+          ]),
+      ),
+      keepExisting: true,
+      isExistingWallets: true,
+    });
+  }
 
-      if (validWallets.length === 0) {
-        return;
-      }
+  /**
+   * Sends the wallet creation records that are due. One without its first
+   * address yet, or whose read or request failed, stays due and is tried again
+   * on the next launch. With `walletId`, sends that wallet's alone.
+   */
+  @backgroundMethod()
+  async recordPendingWalletCreations({ walletId }: { walletId?: string } = {}) {
+    const { referralCode } = this.backgroundApi.simpleDb;
+    const dueTimes = await referralCode.getDueCreationTimes();
+    const isDue = (id: string) =>
+      Boolean(dueTimes[id]) && (!walletId || id === walletId);
+    if (!Object.keys(dueTimes).some(isDue)) {
+      return;
+    }
 
-      const items: IWalletCreationRecordItem[] = [];
-      let unresolvedWalletCount = 0;
-      for (const w of validWallets) {
+    const records: { walletId: string; item: IWalletCreationRecordItem }[] = [];
+    for (const { id } of await this.getCreationRecordWallets()) {
+      if (isDue(id)) {
         try {
           const walletInfo = await this.getReferralCodeWalletInfo({
-            walletId: w.id,
+            walletId: id,
           });
           if (walletInfo) {
-            const walletCreatedAt =
-              await this.resolveWalletCreatedAtForMigration({
-                wallet: w,
-              });
-            items.push({
-              address: walletInfo.address,
-              networkId: walletInfo.networkId,
-              walletCreatedAt,
+            records.push({
+              walletId: id,
+              item: {
+                address: walletInfo.address,
+                networkId: walletInfo.networkId,
+                walletCreatedAt: dueTimes[id],
+              },
             });
-          } else {
-            unresolvedWalletCount += 1;
           }
         } catch {
-          unresolvedWalletCount += 1;
+          // Unreadable for now: stays due.
         }
       }
+    }
 
-      // Batch in chunks of 100
-      for (let i = 0; i < items.length; i += 100) {
-        const chunk = items.slice(i, i + 100);
-        await this.recordWalletCreation(chunk);
-      }
-
-      if (unresolvedWalletCount > 0) {
-        return;
-      }
-
-      await this.backgroundApi.simpleDb.referralCode.setCreationRecordsMigrationDone();
-    } catch {
-      // Keep migration retryable on the next launch.
+    // Batch in chunks of 100
+    for (let i = 0; i < records.length; i += 100) {
+      const chunk = records.slice(i, i + 100);
+      await this.recordWalletCreation(chunk.map(({ item }) => item));
+      await referralCode.setReportedCreationTimes(
+        Object.fromEntries(chunk.map(({ walletId: id }) => [id, dueTimes[id]])),
+      );
     }
   }
 

@@ -3,7 +3,10 @@ import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { getAcceptInviteViewState } from './getAcceptInviteViewState';
 
 import type { IReferralCodeWalletInfo } from '../../hooks/useWalletBoundReferralCode/types';
-import type { IWalletWithReferralBindStatus } from '../../hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus';
+import type {
+  IWalletWithCheckedBindStatus,
+  IWalletWithReferralBindStatus,
+} from '../../hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus';
 
 function walletInfo(id: string): IReferralCodeWalletInfo {
   return {
@@ -18,13 +21,21 @@ function walletInfo(id: string): IReferralCodeWalletInfo {
 
 function wallet(
   id: string,
-  status: IWalletWithReferralBindStatus['status'],
-): IWalletWithReferralBindStatus {
+  status: IWalletWithCheckedBindStatus['status'],
+): IWalletWithCheckedBindStatus {
   return {
     wallet: { id, name: id } as IDBWallet,
     walletInfo: walletInfo(id),
     isBound: status === 'bound',
     status,
+  };
+}
+
+function noAddressWallet(id: string): IWalletWithReferralBindStatus {
+  return {
+    wallet: { id, name: id } as IDBWallet,
+    isBound: false,
+    status: 'noAddress',
   };
 }
 
@@ -69,6 +80,22 @@ describe('getAcceptInviteViewState', () => {
         ...base,
         validity: 'unknown',
         walletsWithStatus: [wallet('a', 'bindable')],
+      }),
+    ).toEqual(ready('a'));
+  });
+
+  // A Ledger with only Bitcoin has no EVM address: not a failed read.
+  it('treats a wallet without an EVM address as not eligible', () => {
+    expect(
+      getAcceptInviteViewState({
+        ...base,
+        walletsWithStatus: [noAddressWallet('ledger')],
+      }),
+    ).toEqual({ kind: 'notApplicable' });
+    expect(
+      getAcceptInviteViewState({
+        ...base,
+        walletsWithStatus: [noAddressWallet('ledger'), wallet('a', 'bindable')],
       }),
     ).toEqual(ready('a'));
   });

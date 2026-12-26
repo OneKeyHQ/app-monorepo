@@ -27665,6 +27665,7 @@
     "packages/kit/src/views/ReferFriends/hooks/useScrollViewLoadMore.ts": 22743,
     "packages/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/AllWalletsBoundEmpty.tsx": 13795,
     "packages/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/InviteCodeDialog.tsx": 689,
+    "packages/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/NoEvmAddressHint.tsx": 6714,
     "packages/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/NoWalletEmpty.tsx": 7792,
     "packages/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/index.ts": 4260,
     "packages/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/referralBindStatusUtils.ts": 7641,

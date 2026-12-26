@@ -194,7 +194,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceReferralCode: {
       getReferralCodeWalletInfo: jest.fn(),
       cacheWalletCreationRecordTimestamp: jest.fn(),
-      recordWalletCreation: jest.fn(),
+      recordPendingWalletCreations: jest.fn(),
       checkWalletBindStatus: jest.fn(),
     },
   },
