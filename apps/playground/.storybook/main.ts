@@ -4,7 +4,13 @@ import { execFileSync } from 'node:child_process';
 import path, { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  NATIVE_ASSET_REGISTRY,
+  WEB_ASSET_REGISTRY,
+} from '../../../development/module-resolver/web-asset-registry.js';
+
 import type { StorybookConfig } from '@storybook/react-native-web-vite';
+import type { PluginBuild } from 'esbuild';
 
 // Sidebar "Open in editor" is served by launch-editor inside this dev-server
 // process. Its lookup order is LAUNCH_EDITOR -> running-editor process scan ->
@@ -89,6 +95,10 @@ const ONEKEY_ALIASES: { find: RegExp; replacement: string }[] = [
     replacement: path.join(ICON_ASSETS_DIR, 'assetUrls.ts'),
   },
   { find: /^react-native$/, replacement: 'react-native-web' },
+  {
+    find: new RegExp(`^${NATIVE_ASSET_REGISTRY}$`),
+    replacement: WEB_ASSET_REGISTRY,
+  },
   // react-native/Libraries/* -> react-native-web internals ($ exact match)
   ...RNW_LIBRARIES_REMAPS.map(([id, rnwPath]) => ({
     find: new RegExp(`^${id}$`),
@@ -300,6 +310,10 @@ const config: StorybookConfig = {
           // and its deep `react-native/Libraries/WebSocket/WebSocketInterceptor`
           // import crashes the esbuild pre-bundle scan. Keep it out of optimize.
           '@rozenite/network-activity-plugin',
+          // Pre-bundling resolves #onekey-icon-assets to the SDK's empty table
+          // before Vite can apply the app alias for icon and icon/dom.
+          '@onekeyfe/react-native-image/icon',
+          '@onekeyfe/react-native-image/icon/dom',
           // Raw TS-source package (`main: ./src/index.tsx`). esbuild pre-bundling
           // mangles its `export enum` named export into a default-only interop
           // ("does not provide an export named 'default'"), which breaks Input.
@@ -308,6 +322,22 @@ const config: StorybookConfig = {
           '@onekeyfe/react-native-text-input',
         ],
         esbuildOptions: {
+          // The dependency scan follows native-only sound and type-only
+          // Expo imports that have no JS exports on the web.
+          plugins: [
+            {
+              name: 'playground-web-imports',
+              setup(build: Pick<PluginBuild, 'onLoad'>) {
+                build.onLoad(
+                  {
+                    filter:
+                      /[\\/](expo-modules-core[\\/]build[\\/]ts-declarations[\\/]global|react-native-svg[\\/]lib[\\/]module[\\/]fabric[\\/]NativeSvgSoundModule)\.js$/,
+                  },
+                  () => ({ contents: 'export default {};' }),
+                );
+              },
+            },
+          ],
           resolveExtensions: ESBUILD_EXTENSIONS,
           mainFields: MAIN_FIELDS,
           loader: { '.js': 'jsx' },
@@ -319,12 +349,6 @@ const config: StorybookConfig = {
         assetsInlineLimit: (filePath: string) =>
           filePath.startsWith(ICON_ASSETS_DIR) ? false : undefined,
       },
-      server: {
-        fs: {
-          // @react-aria aliases point at node_modules TS source; allow it.
-          allow: [REPO_ROOT],
-        },
-      },
     });
 
     // Hard overrides AFTER merge — the RNW-vite framework re-adds `react-native`
@@ -333,6 +357,25 @@ const config: StorybookConfig = {
     // resolution deterministically here. (mergeConfig returns a plain record;
     // pin it back to the input config type so these writes stay type-checked.)
     const typedMerged = merged as typeof viteConfig;
+    // Override the builder's workspace-wide access instead of appending to it.
+    typedMerged.server = {
+      ...typedMerged.server,
+      host: '127.0.0.1',
+      // Keep Vite's default host checks even if the builder allows all hosts.
+      allowedHosts: [],
+      fs: {
+        ...typedMerged.server?.fs,
+        strict: true,
+        allow: [
+          fromRoot('apps/playground'),
+          fromRoot('packages/components'),
+          fromRoot('packages/shared'),
+          fromRoot('node_modules'),
+          fromRoot('development/module-resolver'),
+          ICON_ASSETS_DIR,
+        ],
+      },
+    };
     const resolve = typedMerged.resolve ?? {};
     resolve.mainFields = MAIN_FIELDS;
     resolve.conditions = (resolve.conditions ?? []).filter(
