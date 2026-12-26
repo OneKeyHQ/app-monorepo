@@ -66,7 +66,7 @@ export type IEarnPositionCardHandlers = {
    */
   onRedeem?: (
     target: IEarnPositionManageTarget,
-    options: { byOrder: boolean },
+    options: { byOrder: boolean; tokenImageUri?: string },
   ) => void | Promise<void>;
   /** reads ahead what that withdrawal opens on */
   onWarmRedeem?: (target: IEarnPositionManageTarget) => void;
@@ -299,7 +299,17 @@ export function useHoldingRedeem(
   return {
     label: intl.formatMessage({ id: labelId }),
     disabled: source.earn.redeem?.disabled,
-    onPress: () => onRedeem(source.earn.manage, { byOrder }),
+    onPress: () => {
+      const { manage } = source.earn;
+      const deposit = source.assets.find(
+        (asset) =>
+          asset.category === 'deposit' && asset.symbol === manage.symbol,
+      );
+      return onRedeem(manage, {
+        byOrder,
+        tokenImageUri: deposit?.meta?.logoUrl,
+      });
+    },
     // What the manage page opens on is read ahead; an order-picking
     // withdrawal opens its own list instead
     onWarm:
