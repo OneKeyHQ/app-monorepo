@@ -4029,8 +4029,8 @@ function EarnLoanRouterPage() {
     () => scopeAssetSelectTokens(borrowTokens, scopeNetworkId),
     [borrowTokens, scopeNetworkId],
   );
-  // Each half in the steps' word, so the bar reads as the press runs, with
-  // the network both picks are on
+  // Each half under what its token is to the loan on the desktop (OK-70467),
+  // in the steps' word on the phone, with the network both picks are on
   const pickRow = (
     <LoanPickBar
       // The phone design's title too (P430)
@@ -4039,7 +4039,9 @@ function EarnLoanRouterPage() {
         locked: isLocked,
         loading: pendingPick === 'supply' && !catalogError && !wallet.hasError,
         testID: 'earn-loan-collateral-pick',
-        caption: supplyWord,
+        caption: isEarnDesktopDesign
+          ? intl.formatMessage({ id: ETranslations.defi_collateral })
+          : supplyWord,
         pick: collateralPick,
         tokens: supplyTokensShown,
         purpose: 'loanSupply',

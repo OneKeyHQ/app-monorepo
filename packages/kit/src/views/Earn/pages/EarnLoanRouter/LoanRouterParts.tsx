@@ -1567,15 +1567,20 @@ export function LoanPickNetwork({
   onSelect: (networkId?: string) => void;
 }) {
   return (
-    <EarnHeaderNetworkMenu
-      testID="earn-loan-pick-network"
-      disabled={disabled}
-      locked={locked}
-      selectedId={network?.id}
-      selected={network}
-      networks={networks}
-      onSelect={onSelect}
-    />
+    // Unnamed, as in the deposit window (OK-70467), and level with the picks'
+    // tokens: their roles take the 16 px line over them
+    <Stack mt="$4">
+      <EarnHeaderNetworkMenu
+        testID="earn-loan-pick-network"
+        showLabel={false}
+        disabled={disabled}
+        locked={locked}
+        selectedId={network?.id}
+        selected={network}
+        networks={networks}
+        onSelect={onSelect}
+      />
+    </Stack>
   );
 }
 
