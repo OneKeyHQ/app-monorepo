@@ -18,6 +18,8 @@ import {
   useMedia,
   useTheme,
 } from '@onekeyhq/components';
+import { useApyChartColors } from '@onekeyhq/kit/src/components/LightweightChart/hooks/useApyChartColors';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
@@ -41,11 +43,12 @@ import { useArrivalTime } from './useArrivalTime';
 import type { IPendlePtConvergenceChartProps } from './shared';
 import type { LayoutChangeEvent } from 'react-native';
 
-// The APY chart above uses the same green (#008347D6 line, fading fill).
-const LINE_COLOR = '#008347';
-const LINE_OPACITY = 0.84;
+// The phone's APY chart above uses the same green (#008347D6 line, fading
+// fill); on the desktop design both take the rate charts' own
+const PHONE_LINE_COLOR = '#008347';
+const PHONE_LINE_OPACITY = 0.84;
 const FILL_OPACITY = 0.22;
-const ON_LINE_COLOR = '#FFFFFF';
+const WHITE = '#FFFFFF';
 const PHONE_HEIGHT = 196;
 const WIDE_HEIGHT = 236;
 // Room above the plot for the redemption value over its dot.
@@ -139,6 +142,12 @@ export function PendlePtConvergenceChart({
   const intl = useIntl();
   const theme = useTheme();
   const { gtMd } = useMedia();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const { supply } = useApyChartColors();
+  const solidColor = isEarnDesktopDesign ? supply.solid : PHONE_LINE_COLOR;
+  const lineProps = isEarnDesktopDesign
+    ? { stroke: supply.line }
+    : { stroke: PHONE_LINE_COLOR, strokeOpacity: PHONE_LINE_OPACITY };
   const height = gtMd ? WIDE_HEIGHT : PHONE_HEIGHT;
   const gradientId = `ptChartFill${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const { currentRate, targetRate, remainingDays, accountingSymbol } = chart;
@@ -447,10 +456,10 @@ export function PendlePtConvergenceChart({
               <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                 <Stop
                   offset="0"
-                  stopColor={LINE_COLOR}
+                  stopColor={solidColor}
                   stopOpacity={FILL_OPACITY}
                 />
-                <Stop offset="1" stopColor={LINE_COLOR} stopOpacity={0} />
+                <Stop offset="1" stopColor={solidColor} stopOpacity={0} />
               </LinearGradient>
             </Defs>
             <Line
@@ -486,8 +495,7 @@ export function PendlePtConvergenceChart({
               <Path
                 d={paths.past}
                 fill="none"
-                stroke={LINE_COLOR}
-                strokeOpacity={LINE_OPACITY}
+                {...lineProps}
                 strokeWidth={2}
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -496,8 +504,7 @@ export function PendlePtConvergenceChart({
             <Path
               d={paths.future}
               fill="none"
-              stroke={LINE_COLOR}
-              strokeOpacity={LINE_OPACITY}
+              {...lineProps}
               strokeWidth={2}
               strokeDasharray="4 5"
               strokeLinecap="round"
@@ -507,14 +514,14 @@ export function PendlePtConvergenceChart({
               cy={endY}
               r={4}
               fill={ringColor}
-              stroke={LINE_COLOR}
+              stroke={solidColor}
               strokeWidth={2}
             />
             <Circle
               cx={todayX}
               cy={todayY}
               r={5}
-              fill={LINE_COLOR}
+              fill={solidColor}
               stroke={ringColor}
               strokeWidth={2}
             />
@@ -532,8 +539,8 @@ export function PendlePtConvergenceChart({
                   cx={card.x}
                   cy={card.y}
                   r={5}
-                  fill={ON_LINE_COLOR}
-                  stroke={LINE_COLOR}
+                  fill={WHITE}
+                  stroke={solidColor}
                   strokeWidth={2.5}
                 />
               </>
@@ -555,12 +562,16 @@ export function PendlePtConvergenceChart({
             px={BADGE_PADDING_X}
             py={BADGE_PADDING_Y}
             borderRadius={4}
-            bg={LINE_COLOR}
+            bg={solidColor}
             opacity={isBadgeCovered ? 0 : 1}
             pointerEvents="none"
             onLayout={measure('badge')}
           >
-            <SizableText size="$bodySm" color={ON_LINE_COLOR} numberOfLines={1}>
+            <SizableText
+              size="$bodySm"
+              color={isEarnDesktopDesign ? '$textInverse' : WHITE}
+              numberOfLines={1}
+            >
               {currentText}
             </SizableText>
           </Stack>

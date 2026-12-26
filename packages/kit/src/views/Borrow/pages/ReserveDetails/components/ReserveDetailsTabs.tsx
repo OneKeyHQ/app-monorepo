@@ -8,13 +8,13 @@ import { XStack, YStack } from '@onekeyhq/components';
 import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
 import type { IAppPagerChange } from '@onekeyhq/kit/src/components/AppPager/types';
 import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
+import { useApyChartColors } from '@onekeyhq/kit/src/components/LightweightChart/hooks/useApyChartColors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IBorrowReserveSide } from '@onekeyhq/shared/src/routes';
 import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
 
 import {
-  useApyChartColors,
   useApyLabels,
   useBorrowApyHistory,
   useBorrowBadges,
