@@ -225,7 +225,6 @@ function SectionStrip({
       py="$2"
       mt={isFirst ? '$0' : '$2'}
       ai="center"
-      bg="$bgSubdued"
       gap={PROTOCOL_TABLE_COLUMN_GAP}
     >
       <XStack {...columns.first} ai="center" gap="$2">
@@ -423,7 +422,7 @@ function LendingRewardsTableSection({
 
 /**
  * A holding's panels as the wallet DeFi Portfolio's sectioned table: a
- * subdued header strip per panel (its title, Amount, Value), then a line
+ * header line per panel (its title, Amount, Value), then a line
  * per token, the row's own action beside its name (demo 11-03) and no room
  * held for rows
  * without one. The effective deposit hangs under the deposit rows'
@@ -434,6 +433,7 @@ export function HoldingSectionsTable({
   position,
   redeem,
   endInset,
+  isUnderFigures,
   hasLendingRewards = false,
   reveal,
 }: {
@@ -441,6 +441,8 @@ export function HoldingSectionsTable({
   redeem?: IEarnHoldingRedeem;
   /** the room kept at the right: the chevron after the total above it */
   endInset?: number;
+  /** the detail page's table, under the figures of its holding */
+  isUnderFigures?: boolean;
   /** a lending market's card: its rewards as the last panel */
   hasLendingRewards?: boolean;
   /**
@@ -488,6 +490,7 @@ export function HoldingSectionsTable({
         ),
       ),
     endInset,
+    isUnderFigures,
   });
   return (
     <YStack>
