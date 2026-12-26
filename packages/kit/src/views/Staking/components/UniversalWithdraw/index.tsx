@@ -212,6 +212,7 @@ type IUniversalWithdrawProps = {
   initialAmount?: string;
   /** Stands in the amount box's place: a whole-stake withdrawal lists its stakes there (D397) */
   amountSlot?: ReactNode;
+  preserveSubmittedAmount?: boolean;
   tokenImageUri?: string;
   tokenSymbol?: string;
   requestSymbol?: string;
@@ -382,6 +383,7 @@ export function UniversalWithdraw({
   providerName,
   initialAmount,
   amountSlot,
+  preserveSubmittedAmount,
   minAmount = '0',
   decimals,
   protocolVault,
@@ -1864,15 +1866,27 @@ export function UniversalWithdraw({
     [networkId],
   ).result;
 
+  // Whole-stake order withdrawals (no editable amount box, or a disabled fixed
+  // order input) pass preserveSubmittedAmount so closing the wallet
+  // confirmation without signing returns to the picked stake ready to retry
+  // (OK-70089)
+  const keepsSubmittedAmount = Boolean(preserveSubmittedAmount);
+
   const resetAmount = useCallback(() => {
-    setAmountValue(isCancelWithdrawal ? '0' : '');
-    setCheckoutAmountMessage('');
-    setCheckAmountAlerts([]);
+    if (!keepsSubmittedAmount) {
+      setAmountValue(isCancelWithdrawal ? '0' : '');
+      setCheckoutAmountMessage('');
+      setCheckAmountAlerts([]);
+      withdrawAllRef.current = false;
+      setIsWithdrawAll(false);
+    } else if (initialAmount !== undefined) {
+      setAmountValue(isCancelWithdrawal ? '0' : initialAmount);
+      withdrawAllRef.current = false;
+      setIsWithdrawAll(false);
+    }
     setIgnoreAllowanceCheck(false);
     setPendingEthenaCooldownUnstake(false);
-    withdrawAllRef.current = false;
-    setIsWithdrawAll(false);
-  }, [isCancelWithdrawal]);
+  }, [initialAmount, isCancelWithdrawal, keepsSubmittedAmount]);
 
   const handleSelectWithdrawPath = useCallback(
     (index: number) => {

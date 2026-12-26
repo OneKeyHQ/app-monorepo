@@ -284,13 +284,11 @@ jest.mock('@onekeyhq/shared/src/utils/numberUtils', () => ({
   >('@onekeyhq/shared/src/utils/numberUtils'),
   numberFormat: (value: string) => value,
 }));
-jest.mock('@onekeyhq/shared/src/utils/tokenRebaseUtils', () => ({
-  __esModule: true,
-  default: {
-    isScalingBalanceMultiplier: () => false,
-    equalBalanceMultipliers: () => true,
-  },
-}));
+jest.mock('@onekeyhq/shared/src/utils/tokenRebaseUtils', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/shared/src/utils/tokenRebaseUtils')
+  >('@onekeyhq/shared/src/utils/tokenRebaseUtils'),
+);
 jest.mock(
   '../../../Borrow/components/ManagePosition/modules/InfoDisplaySection/EarnLendingSummary',
   () => ({
@@ -1648,11 +1646,21 @@ describe.each([
     });
 
     it.each([
-      { output: 'native coin', networkId: 'evm--1', isNativeOutput: true },
-      { output: 'non-EVM token', networkId: 'sol--101', isNativeOutput: false },
+      {
+        output: 'native coin',
+        networkId: 'evm--1',
+        isNativeOutput: true,
+        balanceMultiplier: undefined,
+      },
+      {
+        output: 'scaled token',
+        networkId: 'evm--1',
+        isNativeOutput: false,
+        balanceMultiplier: '1.5',
+      },
     ])(
       'blocks a swap into a $output before quoting while keeping its record recoverable',
-      async ({ networkId, isNativeOutput }) => {
+      async ({ networkId, isNativeOutput, balanceMultiplier }) => {
         const draw = () => (
           <EarnRouterSwapDepositForm
             {...props}
@@ -1661,6 +1669,7 @@ describe.each([
               ...depositToken,
               address: isNativeOutput ? '' : depositToken.address,
               isNative: isNativeOutput,
+              balanceMultiplier,
             }}
             summaryRequest={summary}
           />
@@ -1688,6 +1697,83 @@ describe.each([
         expect(mockQuote).not.toHaveBeenCalled();
       },
     );
+
+    it('runs a non-EVM contract deposit (Solana Kamino) in two steps through Swap while keeping a historical record recoverable (OK-69814)', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '2.41' } as IFetchQuoteResult);
+      const solPayToken: ComponentProps<
+        typeof EarnRouterSwapDepositForm
+      >['payToken'] = {
+        ...payToken,
+        key: 'sol--101|SOL',
+        networkId: 'sol--101',
+        amount: '0.2649',
+        fiatValueUsd: '16.34',
+        priceUsd: '61.68',
+        token: {
+          ...payToken.token,
+          $key: 'sol--101|SOL',
+          networkId: 'sol--101',
+          address: '',
+          symbol: 'SOL',
+          name: 'Solana',
+          decimals: 9,
+          isNative: true,
+        },
+      };
+      const usdgAddress = '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH';
+      const draw = () => (
+        <EarnRouterSwapDepositForm
+          {...props}
+          networkId="sol--101"
+          payToken={solPayToken}
+          depositToken={{
+            address: usdgAddress,
+            symbol: 'USDG',
+            decimals: 6,
+            priceUsd: '1',
+            isNative: false,
+          }}
+          initialAmount="0.03901829"
+          summaryRequest={{ ...sendable, symbol: 'USDG' }}
+        />
+      );
+      const view = render(draw());
+      await settleQuote();
+      const button = screen.getByTestId<HTMLButtonElement>(
+        'earn-router-swap-deposit',
+      );
+      expect(button.textContent).toBe('Deposit');
+      expect(button.disabled).toBe(false);
+      expect(amountLine()).toContain('2.41');
+      expect(screen.queryByTestId('alert')).toBeNull();
+      expect(mockQuote.mock.calls.at(-1)?.[0]).toMatchObject({
+        amount: '0.03901829',
+        standalone: true,
+        fromToken: { networkId: 'sol--101', isNative: true },
+        toToken: { networkId: 'sol--101', contractAddress: usdgAddress },
+      });
+      const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+      expect(ways?.transfer).toEqual({
+        source: solPayToken,
+        fromAmount: '0.03901829',
+      });
+      fireEvent.click(button);
+      expect(mockRunWays).toHaveBeenCalledTimes(1);
+      expect(mockReserveFunding).not.toHaveBeenCalled();
+
+      mockRetainedFunding = { status: 'submitted', txId: 'old-sol-swap' };
+      view.rerender(draw());
+      expect(button.textContent).toBe('global.refresh');
+      expect(button.disabled).toBe(false);
+      mockRetainedFunding = {
+        status: 'funded',
+        txId: 'old-sol-swap',
+        receivedAmount: '2.41',
+      };
+      view.rerender(draw());
+      expect(button.textContent).toBe('global.refresh');
+      expect(button.disabled).toBe(false);
+    });
 
     it('rechecks a recorded swap from the button, with no window', async () => {
       mockRetainedFunding = { status: 'submitted', txId: 'swap' };

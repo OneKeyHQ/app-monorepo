@@ -10,6 +10,7 @@ import {
   countLeadingZeroDecimals,
   numberFormat,
 } from '@onekeyhq/shared/src/utils/numberUtils';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { ICurrencyItem } from '@onekeyhq/shared/types';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 import type { IToken } from '@onekeyhq/shared/types/token';
@@ -127,8 +128,16 @@ export function getEarnWayEta(
 /** The address Swap history reports for the token: '' for a native coin. */
 export function getEarnWayTokenAddress(
   token: Pick<IToken, 'address' | 'isNative'>,
+  networkId?: string,
 ) {
-  return token.isNative ? '' : (token.address ?? '').toLowerCase();
+  if (token.isNative) return '';
+  const raw = token.address ?? '';
+  return networkId
+    ? (normalizeTokenContractAddress({
+        networkId,
+        contractAddress: raw,
+      }) ?? '')
+    : raw.toLowerCase();
 }
 
 export type IEarnWaysSupport = {
@@ -265,7 +274,7 @@ export function buildEarnWays({
   };
 
   const best: { bridge?: IEarnWayCandidate; swap?: IEarnWayCandidate } = {};
-  const needTokenAddress = getEarnWayTokenAddress(needToken);
+  const needTokenAddress = getEarnWayTokenAddress(needToken, needNetworkId);
   (sources ?? []).forEach((source) => {
     const amount = toPositive(source.amount);
     if (!amount) return;
@@ -273,7 +282,8 @@ export function buildEarnWays({
     // The short token itself is what is short, not a way to it
     if (
       sameNetwork &&
-      getEarnWayTokenAddress(source.token) === needTokenAddress
+      getEarnWayTokenAddress(source.token, source.networkId) ===
+        needTokenAddress
     )
       return;
     // The same coin elsewhere is bridged; on the short network another
@@ -376,13 +386,16 @@ export function buildEarnResumedWays({
   sources: IEarnWaySource[] | undefined;
 }): { way: IEarnWay; ways: IEarnWay[] } {
   const { fromToken, fromAmount } = order.baseInfo;
-  const fromAddress = getEarnWayTokenAddress({
-    address: fromToken.contractAddress,
-    isNative: fromToken.isNative,
-  });
+  const fromAddress = getEarnWayTokenAddress(
+    {
+      address: fromToken.contractAddress,
+      isNative: fromToken.isNative,
+    },
+    fromToken.networkId,
+  );
   const isFrom = (source: IEarnWaySource) =>
     source.networkId === fromToken.networkId &&
-    getEarnWayTokenAddress(source.token) === fromAddress;
+    getEarnWayTokenAddress(source.token, source.networkId) === fromAddress;
   const listed = ways.find((way) => way.source && isFrom(way.source));
   if (listed) return { way: listed, ways };
   const source: IEarnWaySource = sources?.find(isFrom) ?? {

@@ -149,11 +149,14 @@ export function verifyUSDaiSwap({
 
   const data = readUSDaiCall(encodedTx, owner, ROUTER);
   const { name, args } = decodeSwap(data);
-  const [, integrator, , receiver, minAmountOut, swaps] = args;
+  // LI.FI stopped writing plaintext `_integrator` into EVM calldata after
+  // 2026-12-16 (attribution moved to `transactionId`), so `_integrator` may be
+  // empty while Diamond router, receiver, minAmountOut, target asset, and USDC
+  // debit checks remain enforced.
+  const [, , , receiver, minAmountOut, swaps] = args;
   const output = new BigNumber(String(minAmountOut));
   const slippage = getUSDaiSwapSlippage(quote, build.slippage);
   if (
-    integrator !== 'onekey' ||
     !isAddress(receiver, owner) ||
     output.lt(minimum) ||
     output.lt(minimumOutput(quote, decimals, slippage)) ||

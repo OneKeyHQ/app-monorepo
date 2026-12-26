@@ -47,7 +47,8 @@ jest.mock('@onekeyhq/components', () => {
     Notice: ({ title }: { title?: string }) =>
       React.createElement('div', null, title),
     Dialog: {},
-    Divider: Box,
+    Divider: () =>
+      React.createElement('hr', { 'data-testid': 'repay-divider' }),
     Icon: Box,
     IconButton: Box,
     Image: Box,
@@ -236,10 +237,12 @@ jest.mock('./ManagePosition/hooks/useTokenSelector', () => ({
 }));
 jest.mock(
   './ManagePosition/modules/InfoDisplaySection/HealthFactorInfo',
-  () => ({ HealthFactorInfo: () => null }),
+  () => ({
+    HealthFactorInfo: () => <div data-testid="collateral-repay-health" />,
+  }),
 );
 jest.mock('./ManagePosition/modules/InfoDisplaySection/PositionInfo', () => ({
-  PositionInfo: () => null,
+  PositionInfo: () => <div data-testid="collateral-repay-my-borrow" />,
 }));
 
 function deferred<T>() {
@@ -674,5 +677,63 @@ describe('the keypad under the amount', () => {
     expect(amount().dataset.inAppKeypad).toBeUndefined();
     fireEvent.focus(amount());
     expect(keypad()).toBeNull();
+  });
+
+  it('separates primary position rows from secondary rows even when remainingCollateral is empty, and avoids leading dividers without position rows', async () => {
+    mockQuote.mockResolvedValue({ swapIn: '', fillPrice: '' });
+    mockConfirmation.mockResolvedValue({
+      remainingCollateral: {
+        title: { text: '' },
+        description: { text: '' },
+      },
+    });
+
+    renderCollateralRepay(false);
+    fireEvent.change(amount(), { target: { value: '0.5' } });
+    await waitFor(() => expect(mockConfirmation).toHaveBeenCalled());
+    // Only Slippage Tolerance is visible (no quoteSummary, no position rows, empty remainingCollateral)
+    expect(screen.queryAllByTestId('repay-divider')).toHaveLength(0);
+
+    mockConfirmation.mockResolvedValue({
+      remainingCollateral: {
+        title: { text: 'Remaining Collateral' },
+        description: { text: '8 BTC' },
+      },
+    });
+    fireEvent.change(amount(), { target: { value: '1' } });
+    await waitFor(() =>
+      expect(screen.getByText('Remaining Collateral')).toBeTruthy(),
+    );
+    // Still no primary position rows above secondary rows -> no leading divider
+    expect(screen.queryAllByTestId('repay-divider')).toHaveLength(0);
+
+    mockConfirmation.mockResolvedValue({
+      myBorrow: {
+        current: { title: { text: '10 USDC' } },
+      },
+      remainingCollateral: {
+        title: { text: '' },
+        description: { text: '' },
+      },
+    });
+    fireEvent.change(amount(), { target: { value: '1.5' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('collateral-repay-my-borrow')).toBeTruthy(),
+    );
+    // Primary myBorrow row + secondary Slippage Tolerance row -> exactly one divider between them
+    expect(screen.getAllByTestId('repay-divider')).toHaveLength(1);
+
+    mockConfirmation.mockResolvedValue({
+      myBorrow: {
+        current: { title: { text: '10 USDC' } },
+      },
+      remainingCollateral: {
+        title: { text: 'Remaining Collateral' },
+        description: { text: '7 BTC' },
+      },
+    });
+    fireEvent.change(amount(), { target: { value: '2' } });
+    await waitFor(() => expect(screen.getByText('7 BTC')).toBeTruthy());
+    expect(screen.getAllByTestId('repay-divider')).toHaveLength(1);
   });
 });

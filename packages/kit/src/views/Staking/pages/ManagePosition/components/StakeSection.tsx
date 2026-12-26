@@ -487,6 +487,8 @@ const StakeSectionContent = ({
     acrossNetworks: isPayAcrossNetworks,
     zapInputs: payZapInputs,
     supportsSwapFunding: !protocolExecutesStake,
+    supportsStandaloneSwap:
+      isEarnDesktopDesignPlatform() || isPayAcrossNetworks,
   });
   // Where the deposit's own token is the only one that pays (a protocol that
   // runs the stake itself; on one network, a swap whose output the form
@@ -648,6 +650,7 @@ const StakeSectionContent = ({
             (item) => item.token.symbol.toLowerCase() === preferSymbol,
           ),
           preferSymbol,
+          pay.funding,
         ) ?? preferred
       );
     }
@@ -675,6 +678,7 @@ const StakeSectionContent = ({
     isPayAcrossNetworks,
     isUSDai,
     pay.defaultToken,
+    pay.funding,
     pay.heldTokens,
     pay.tokens,
     accountId,
@@ -3029,6 +3033,7 @@ const StakeSectionContent = ({
           address: depositTokenToBuy.address,
           decimals: depositTokenToBuy.decimals,
           isNative: depositTokenToBuy.isNative,
+          balanceMultiplier: heldSwapToken?.token.balanceMultiplier,
           inputDecimals: protocolInfo?.protocolInputDecimals,
         }}
         onOpenPayWith={handleOpenPayWith}

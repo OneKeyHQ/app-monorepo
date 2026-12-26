@@ -339,6 +339,105 @@ it('reads the exact WETH wallet balance separately from the native ETH balance',
   );
 });
 
+it('reads Aave native gateway balance and supplied ETH position for a WETH directory route', async () => {
+  const wethAddress = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+  const wethCollateral = {
+    ...route.collateral,
+    address: wethAddress,
+    reserveAddress: wethAddress,
+    symbol: 'WETH',
+    decimals: 18,
+  };
+  mockGetReserves.mockResolvedValueOnce({
+    supplied: {
+      assets: [
+        {
+          reserveAddress: '',
+          token: { address: '', symbol: 'ETH', decimals: 18 },
+          suppliedAmount: {
+            number: '0.00125',
+            amount: '0.001',
+            fiatValue: '4',
+          },
+          liquidationLtv: '83',
+          canBeCollateral: true,
+          usageAsCollateral: false,
+        },
+      ],
+    },
+    borrowed: { assets: [] },
+    borrow: { assets: [] },
+    supply: {
+      assets: [
+        {
+          reserveAddress: '',
+          token: { address: '', symbol: 'ETH', decimals: 18 },
+          walletBalance: { number: '0.5', amount: '0.5' },
+        },
+        {
+          reserveAddress: wethAddress,
+          token: { address: wethAddress, symbol: 'WETH', decimals: 18 },
+          walletBalance: { amount: '0' },
+        },
+      ],
+    },
+  });
+  const position = await readLoanRoutePosition({
+    route: { ...route, collateral: wethCollateral },
+    networkAccountId: 'account',
+  });
+  expect(position).toMatchObject({
+    collateralSupplied: '0.00125',
+    collateralOff: true,
+    walletBalance: '0',
+    wrappedWalletBalance: { address: '', amount: '0.5' },
+  });
+  expect(
+    hasLoanSupplySettled({
+      before: '0',
+      amount: '0.00125',
+      current: position?.collateralSupplied,
+    }),
+  ).toBe(true);
+
+  // Non-Aave providers do not alias native ETH supplied rows onto WETH routes
+  mockGetReserves.mockResolvedValueOnce({
+    supplied: {
+      assets: [
+        {
+          reserveAddress: '',
+          token: { address: '', symbol: 'ETH', decimals: 18 },
+          suppliedAmount: { number: '0.00125', amount: '0.001' },
+        },
+      ],
+    },
+    borrowed: { assets: [] },
+    borrow: { assets: [] },
+    supply: {
+      assets: [
+        {
+          reserveAddress: '',
+          token: { address: '', symbol: 'ETH', decimals: 18 },
+          walletBalance: { amount: '0.5' },
+        },
+      ],
+    },
+  });
+  await expect(
+    readLoanRoutePosition({
+      route: {
+        ...route,
+        market: { ...route.market, provider: 'morpho' },
+        collateral: wethCollateral,
+      },
+      networkAccountId: 'account',
+    }),
+  ).resolves.toMatchObject({
+    collateralSupplied: '0',
+    wrappedWalletBalance: undefined,
+  });
+});
+
 it('reads the raw supplied number, not the amount rounded for display', async () => {
   mockGetReserves.mockResolvedValueOnce({
     supplied: {

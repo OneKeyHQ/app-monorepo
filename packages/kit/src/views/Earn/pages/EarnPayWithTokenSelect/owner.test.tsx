@@ -33,6 +33,9 @@ let mockNetworkId = 'evm--1';
 let mockLpFilterShown = false;
 let mockShowLpTokensOnly = false;
 let mockPayTokenAddresses: string[] | undefined;
+let mockVerifiedBalance: { address: string; amount: string } | undefined;
+let mockCurrencyId = 'usd';
+let mockCurrencyMap: Record<string, { value: string }> = {};
 const mockListeners = new Set<() => void>();
 const mockBlurListeners = new Set<() => void>();
 const mockScreenNavigation = {
@@ -200,6 +203,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
       accountIdByNetwork: { 'evm--8453': 'external--wc--test--0' },
       externalOwner: mockOwner,
       payTokenAddresses: mockPayTokenAddresses,
+      verifiedBalance: mockVerifiedBalance,
       onSelect: mockOnSelect,
     },
   }),
@@ -221,8 +225,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   EJotaiContextStoreNames: { swap: 'swap' },
   // The phone design's phase, read by the picker since P451-P454
   useDevSettingsPersistAtom: () => [{ enabled: false }],
-  useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],
-  useCurrencyPersistAtom: () => [{ currencyMap: {} }],
+  useSettingsPersistAtom: () => [
+    { currencyInfo: { id: mockCurrencyId, symbol: '$' } },
+  ],
+  useCurrencyPersistAtom: () => [{ currencyMap: mockCurrencyMap }],
   useTokenSelectorFilterPersistAtom: () => [
     { swapShowLpTokensOnly: mockShowLpTokensOnly },
     jest.fn(),
@@ -370,6 +376,9 @@ beforeEach(() => {
   mockLpFilterShown = false;
   mockShowLpTokensOnly = false;
   mockPayTokenAddresses = undefined;
+  mockVerifiedBalance = undefined;
+  mockCurrencyId = 'usd';
+  mockCurrencyMap = {};
   mockListeners.clear();
   mockBlurListeners.clear();
   mockOnSelect.mockReset();
@@ -799,5 +808,99 @@ describe('search text that is 32-byte hex', () => {
       expect(screen.queryByTestId('contract-lookup')).toBeNull();
       expect(askedKeywords()).not.toContain(contract);
     });
+  });
+
+  it('applies verifiedBalance with empty address only to the native token on the deposit network', async () => {
+    mockVerifiedBalance = { address: '', amount: '0.75' };
+    const nativeEth: ISwapToken = {
+      networkId: 'evm--1',
+      contractAddress: '',
+      isNative: true,
+      symbol: 'ETH',
+      decimals: 18,
+      price: '2000',
+      balanceParsed: '0.1',
+      fiatValue: '200',
+    };
+    const emptyContractErc20: ISwapToken = {
+      networkId: 'evm--1',
+      contractAddress: '',
+      isNative: false,
+      symbol: 'BAD',
+      decimals: 18,
+      price: '10',
+      balanceParsed: '5',
+      fiatValue: '50',
+    };
+    mockReadTokens.mockResolvedValue([
+      nativeEth,
+      mockToken,
+      emptyContractErc20,
+    ]);
+    mockVerifyOwner.mockResolvedValue(true);
+
+    render(<EarnPayWithTokenSelectPage />);
+    const buttons = await screen.findAllByTestId('picker-token');
+    expect(buttons.map((item) => item.textContent)).toEqual([
+      'ETH',
+      'USDC',
+      'BAD',
+    ]);
+
+    fireEvent.click(buttons[0]);
+    await waitFor(() =>
+      expect(mockOnSelect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          symbol: 'ETH',
+          balanceParsed: '0.75',
+          fiatValue: '1500',
+        }),
+      ),
+    );
+
+    mockOnSelect.mockClear();
+    fireEvent.click(buttons[2]);
+    await waitFor(() =>
+      expect(mockOnSelect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          symbol: 'BAD',
+          balanceParsed: '5',
+          fiatValue: '50',
+        }),
+      ),
+    );
+  });
+
+  it('preserves non-USD converted fiatValue when re-applying verifiedBalance on already-converted rows', async () => {
+    mockVerifiedBalance = { address: '', amount: '0.75' };
+    mockCurrencyId = 'cny';
+    mockCurrencyMap = { usd: { value: '1' }, cny: { value: '7' } };
+    const convertedNativeEth: ISwapToken = {
+      networkId: 'evm--1',
+      contractAddress: '',
+      isNative: true,
+      symbol: 'ETH',
+      decimals: 18,
+      price: '2000',
+      balanceParsed: '0.1',
+      fiatValue: '1400',
+      currency: 'cny',
+    };
+    mockReadTokens.mockResolvedValue([convertedNativeEth]);
+    mockVerifyOwner.mockResolvedValue(true);
+
+    render(<EarnPayWithTokenSelectPage />);
+    const button = await screen.findByTestId('picker-token');
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(mockOnSelect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          symbol: 'ETH',
+          balanceParsed: '0.75',
+          fiatValue: '10500',
+          currency: 'cny',
+        }),
+      ),
+    );
   });
 });

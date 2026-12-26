@@ -121,6 +121,7 @@ export async function sendEarnTransfer({
     amount,
     account,
     toAccount,
+    standalone: true,
   });
   if (!isCurrent()) return false;
   onQuote?.(quote);
