@@ -27,6 +27,7 @@ import {
   NeedOneKeyBridgeUpgrade,
   OneKeyLocalError,
   UseDesktopToUpdateFirmware,
+  UserCancelFromOutside,
 } from '@onekeyhq/shared/src/errors';
 import {
   DeviceNotSame,
@@ -119,6 +120,7 @@ import type {
 import type { IFirmwareUpdateRuntimeHost } from './FirmwareUpdateRuntime';
 import type { IFirmwareUpdateTraceInputMode } from './FirmwareUpdateTrace';
 import type { IDBDevice } from '../../dbs/local/types';
+import type { IOneKeyHardwareOperationLease } from '../ServiceHardwareUI/HardwareProcessingManager';
 import type {
   IPromiseContainerCallbackCreate,
   IPromiseContainerReject,
@@ -556,17 +558,22 @@ class ServiceFirmwareUpdate extends ServiceBase {
     allowEmptyConnectId,
     forceProtocolDetection,
     hardwareTransportType,
+    oneKeyOperationLease,
   }: {
     connectId: string | undefined;
     allowEmptyConnectId?: boolean | undefined;
     forceProtocolDetection?: boolean;
     hardwareTransportType?: EHardwareTransportType;
+    oneKeyOperationLease?: IOneKeyHardwareOperationLease;
   }) {
     let state: DeviceState | undefined;
     let features: IOneKeyDeviceFeatures | undefined;
     let error: IOneKeyError | undefined;
     let isBootloaderMode = false;
     try {
+      if (oneKeyOperationLease?.signal?.aborted) {
+        throw new UserCancelFromOutside();
+      }
       state = await this.backgroundApi.serviceHardware.getDeviceState({
         connectId,
         params: {
@@ -584,6 +591,7 @@ class ServiceFirmwareUpdate extends ServiceBase {
         silentMode: true,
         hardwareCallContext: EHardwareCallContext.BACKGROUND_TASK,
         hardwareTransportType,
+        ...(oneKeyOperationLease ? { oneKeyOperationLease } : {}),
       });
       features = projectLegacyDeviceFeaturesFromState(state);
       isBootloaderMode = await deviceUtils.isBootloaderModeByFeatures({
@@ -777,9 +785,22 @@ class ServiceFirmwareUpdate extends ServiceBase {
       bleConnectId: dbDevice?.bleConnectId,
     };
     const detectConnectId = detectIdentity.connectId;
+    if (
+      await this.backgroundApi.serviceHardwareUI.isFirmwareUpdateRunning?.()
+    ) {
+      return {
+        status: 'busy',
+        retryAfterMs: FIRMWARE_UPDATE_DETECT_BUSY_RETRY_DELAY,
+      };
+    }
     const exclusiveResult = await this.backgroundApi.serviceHardwareUI
       .tryRunExclusiveOneKeyOperation(
-        async (): Promise<IDetectActiveAccountFirmwareUpdatesResult> => {
+        async (lease): Promise<IDetectActiveAccountFirmwareUpdatesResult> => {
+          const isPreempted = () => Boolean(lease?.signal?.aborted);
+          const busyResult: IDetectActiveAccountFirmwareUpdatesResult = {
+            status: 'busy',
+            retryAfterMs: FIRMWARE_UPDATE_DETECT_BUSY_RETRY_DELAY,
+          };
           const showBootloaderUpdateModal = () => {
             appEventBus.emit(
               EAppEventBusNames.ShowFirmwareUpdateFromBootloaderMode,
@@ -788,6 +809,12 @@ class ServiceFirmwareUpdate extends ServiceBase {
               },
             );
           };
+          if (
+            isPreempted() ||
+            (await this.backgroundApi.serviceHardwareUI.isFirmwareUpdateRunning?.())
+          ) {
+            return busyResult;
+          }
           if (!this.detectMap.shouldDetect({ connectId: detectConnectId })) {
             return {
               status: 'throttled',
@@ -810,11 +837,34 @@ class ServiceFirmwareUpdate extends ServiceBase {
               hardwareCallContext: EHardwareCallContext.BACKGROUND_TASK,
               connectId,
             });
+          if (isPreempted()) {
+            return busyResult;
+          }
 
-          const { isBootloaderMode, features, error } =
-            await this.checkDeviceIsBootloaderMode({
-              connectId: compatibleConnectId || connectId,
+          const targetConnectId = compatibleConnectId || connectId;
+          const onAbort = () => {
+            void this.backgroundApi.serviceHardware.cancel({
+              connectId: targetConnectId,
+              oneKeyOperationLease: lease,
             });
+          };
+          let isBootloaderMode = false;
+          let features: IOneKeyDeviceFeatures | undefined;
+          let error: IOneKeyError | undefined;
+          lease?.signal?.addEventListener('abort', onAbort, { once: true });
+          try {
+            ({ isBootloaderMode, features, error } =
+              await this.checkDeviceIsBootloaderMode({
+                connectId: targetConnectId,
+                oneKeyOperationLease: lease,
+              }));
+          } finally {
+            lease?.signal?.removeEventListener('abort', onAbort);
+          }
+
+          if (isPreempted() || error instanceof UserCancelFromOutside) {
+            return busyResult;
+          }
 
           serviceHardwareUtils.hardwareLog(
             'checkFirmwareUpdateStatus',
@@ -837,6 +887,9 @@ class ServiceFirmwareUpdate extends ServiceBase {
           }
 
           if (isBootloaderMode) {
+            if (isPreempted()) {
+              return busyResult;
+            }
             showBootloaderUpdateModal();
             this.detectMap.updateLastDetectAt({
               connectId: detectConnectId,
@@ -845,29 +898,54 @@ class ServiceFirmwareUpdate extends ServiceBase {
             const firmwareType = await deviceUtils.getFirmwareType({
               features,
             });
-            const releaseInfo = await this.baseCheckAllFirmwareRelease({
-              connectId: compatibleConnectId || connectId,
-              firmwareType,
-              skipChangeTransportType: true,
-              retryCount: 0,
-              silentMode: true,
-              forceFirmwareManifestRefresh: false,
-            });
+            if (isPreempted()) {
+              return busyResult;
+            }
+            let releaseInfo: Awaited<
+              ReturnType<ServiceFirmwareUpdate['baseCheckAllFirmwareRelease']>
+            >;
+            lease?.signal?.addEventListener('abort', onAbort, { once: true });
+            try {
+              releaseInfo = await this.baseCheckAllFirmwareRelease({
+                connectId: targetConnectId,
+                firmwareType,
+                skipChangeTransportType: true,
+                retryCount: 0,
+                silentMode: true,
+                forceFirmwareManifestRefresh: false,
+              });
+            } catch (releaseError) {
+              if (
+                isPreempted() ||
+                releaseError instanceof UserCancelFromOutside
+              ) {
+                return busyResult;
+              }
+              throw releaseError;
+            } finally {
+              lease?.signal?.removeEventListener('abort', onAbort);
+            }
+            if (isPreempted()) {
+              return busyResult;
+            }
             const firmware = await this.checkFirmwareRelease({
-              connectId: compatibleConnectId || connectId,
+              connectId: targetConnectId,
               features,
               firmwareReleasePayload:
                 releaseInfo.firmware as unknown as IFirmwareReleasePayload,
               saveUpdateInfo: false,
             });
             const ble = await this.checkBLEFirmwareRelease({
-              connectId: compatibleConnectId || connectId,
+              connectId: targetConnectId,
               features,
               bleReleasePayload:
                 releaseInfo.ble as unknown as IBleFirmwareReleasePayload,
               currentVersion: releaseInfo.currentVersions?.ble,
               saveUpdateInfo: false,
             });
+            if (isPreempted()) {
+              return busyResult;
+            }
             const targetsToUpdate = buildPro2TargetsToUpdate({
               sdkTargets: releaseInfo.targetsToUpdate,
             });
@@ -892,6 +970,7 @@ class ServiceFirmwareUpdate extends ServiceBase {
         {
           deviceKey:
             dbDevice?.id || dbDevice?.deviceId || dbDevice?.uuid || connectId,
+          priority: 'background',
         },
       )
       .catch((error: unknown) => {

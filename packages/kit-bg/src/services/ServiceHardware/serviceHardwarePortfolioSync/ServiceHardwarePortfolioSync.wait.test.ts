@@ -4604,4 +4604,33 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
       oneKeyOperationLease: lease,
     });
   });
+
+  test('skips silent portfolio upload while firmware update workflow is running', async () => {
+    const {
+      getDeviceState,
+      service,
+      serviceInternals,
+      uploadPortfolioPackage,
+    } = prepareHardwareSync({
+      busyResults: [false],
+      hardwareTransportType: EHardwareTransportType.WEBUSB,
+    });
+    (
+      service as unknown as {
+        backgroundApi: {
+          serviceHardwareUI: { isFirmwareUpdateRunning: jest.Mock };
+        };
+      }
+    ).backgroundApi.serviceHardwareUI.isFirmwareUpdateRunning = jest
+      .fn()
+      .mockResolvedValue(true);
+
+    await serviceInternals.syncSettledPortfolio(buildHardwarePayload());
+
+    expect(getDeviceState).not.toHaveBeenCalled();
+    expect(uploadPortfolioPackage).not.toHaveBeenCalled();
+    expect((service as unknown as { lastResult: unknown }).lastResult).toEqual(
+      expect.objectContaining({ status: 'hardware-busy' }),
+    );
+  });
 });

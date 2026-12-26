@@ -2264,15 +2264,19 @@ class ServiceHardware extends ServiceBase {
 
   @backgroundMethod()
   async resetHardwareSDK() {
-    await this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(() =>
-      this.sdkInstanceMutex.runExclusive(async () => {
-        this.resetHardwareUiEventQueue();
-        this.clearTrackedConnectedDevices();
-        this.registeredEvents = false;
-        await resetHardwareSDKInstance();
-        this.activeHardwareSDKInstance = undefined;
-        this.activeHardwareTransportType = undefined;
-      }),
+    await this.backgroundApi.serviceHardwareUI.assertNotFirmwareUpdating();
+    await this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
+      async () => {
+        await this.backgroundApi.serviceHardwareUI.assertNotFirmwareUpdating();
+        return this.sdkInstanceMutex.runExclusive(async () => {
+          this.resetHardwareUiEventQueue();
+          this.clearTrackedConnectedDevices();
+          this.registeredEvents = false;
+          await resetHardwareSDKInstance();
+          this.activeHardwareSDKInstance = undefined;
+          this.activeHardwareTransportType = undefined;
+        });
+      },
     );
   }
 
@@ -4589,6 +4593,7 @@ class ServiceHardware extends ServiceBase {
     throwError,
     withUserInteraction,
     vendor,
+    oneKeyOperationLease,
   }: {
     connectId: string | undefined | null;
     deviceId: string | undefined | null;
@@ -4596,6 +4601,7 @@ class ServiceHardware extends ServiceBase {
     throwError: boolean;
     withUserInteraction: boolean;
     vendor?: EHardwareVendor;
+    oneKeyOperationLease?: IOneKeyHardwareOperationLease;
   }): Promise<string | undefined> {
     if (!connectId && !(vendor === EHardwareVendor.trezor && deviceId)) {
       return;
@@ -4642,6 +4648,9 @@ class ServiceHardware extends ServiceBase {
       await this.waitForLegacyHardwareCallBoundary(compatibleConnectId);
       const result = await this.convertHardwareResponse(
         () => {
+          if (oneKeyOperationLease?.signal?.aborted) {
+            throw new UserCancelFromOutside();
+          }
           return hardwareSDK.btcGetPublicKey(
             compatibleConnectId,
             deviceId || '',
@@ -4747,8 +4756,10 @@ class ServiceHardware extends ServiceBase {
   }: {
     transportType: EHardwareTransportType;
   }) {
+    await this.backgroundApi.serviceHardwareUI.assertNotFirmwareUpdating();
     return this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
       async () => {
+        await this.backgroundApi.serviceHardwareUI.assertNotFirmwareUpdating();
         try {
           if (platformEnv.isExtensionBackgroundServiceWorker) {
             return await this.sdkInstanceMutex.runExclusive(async () => {

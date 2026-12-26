@@ -165,6 +165,25 @@ class ServiceHardwareUI extends ServiceBase {
 
   private firmwareUpdateExclusiveDepth = 0;
 
+  async isFirmwareUpdateRunning() {
+    return (
+      this.firmwareUpdateExclusiveDepth > 0 ||
+      (await firmwareUpdateWorkflowRunningAtom.get())
+    );
+  }
+
+  async assertNotFirmwareUpdating() {
+    if (await this.isFirmwareUpdateRunning()) {
+      throw new OneKeyLocalError({
+        message: appLocale.intl.formatMessage({
+          id: ETranslations.feedback_hardware_is_busy,
+        }),
+        key: ETranslations.feedback_hardware_is_busy,
+        autoToast: false,
+      });
+    }
+  }
+
   constructor({ backgroundApi }: { backgroundApi: any }) {
     super({ backgroundApi });
     // This service caches `connectId -> IDBDevice` for hardware interaction dialogs.
@@ -1354,18 +1373,8 @@ class ServiceHardwareUI extends ServiceBase {
       !isThirdPartyVendor &&
       supportsPortfolioSync;
     let desktopInteractionGeneration: number | undefined;
-    if (
-      !params.allowDuringFirmwareUpdate &&
-      (this.firmwareUpdateExclusiveDepth > 0 ||
-        (await firmwareUpdateWorkflowRunningAtom.get()))
-    ) {
-      throw new OneKeyLocalError({
-        message: appLocale.intl.formatMessage({
-          id: ETranslations.feedback_hardware_is_busy,
-        }),
-        key: ETranslations.feedback_hardware_is_busy,
-        autoToast: false,
-      });
+    if (!params.allowDuringFirmwareUpdate) {
+      await this.assertNotFirmwareUpdating();
     }
     if (isThirdPartyVendor) {
       return this.withHardwareProcessingInternal(() => fn(undefined), params);

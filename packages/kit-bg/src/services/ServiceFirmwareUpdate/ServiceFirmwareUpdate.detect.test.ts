@@ -1081,6 +1081,7 @@ describe('ServiceFirmwareUpdate.detectActiveAccountFirmwareUpdates', () => {
       expect.any(Function),
       {
         deviceKey: 'db-device-1',
+        priority: 'background',
       },
     );
     expect(getCompatibleConnectId).not.toHaveBeenCalled();
@@ -1276,6 +1277,7 @@ describe('ServiceFirmwareUpdate.detectActiveAccountFirmwareUpdates', () => {
       expect.any(Function),
       {
         deviceKey: 'db-device-1',
+        priority: 'background',
       },
     );
     expect(getCompatibleConnectId).not.toHaveBeenCalled();
@@ -1457,6 +1459,111 @@ describe('ServiceFirmwareUpdate.detectActiveAccountFirmwareUpdates', () => {
     expect(
       service.detectMap.detectMapCache.ONEKEY_USB_ID?.lastDetectAt,
     ).toBeUndefined();
+  });
+
+  test('skips auto-detect as busy while firmware update workflow is running', async () => {
+    const tryRunExclusiveOneKeyOperation = jest.fn();
+    const service = new ServiceFirmwareUpdate({
+      backgroundApi: {
+        serviceHardware: {
+          getCompatibleConnectId: jest.fn(),
+        },
+        serviceHardwareUI: {
+          isFirmwareUpdateRunning: jest.fn().mockResolvedValue(true),
+          tryRunExclusiveOneKeyOperation,
+        },
+        serviceFirmwareUpdate: {
+          showAutoUpdateCheckDebugToast: jest.fn(),
+        },
+      } as unknown as IBackgroundApi,
+    });
+
+    await expect(
+      service.detectActiveAccountFirmwareUpdates({
+        connectId: 'ONEKEY_USB_ID',
+      }),
+    ).resolves.toEqual({ status: 'busy', retryAfterMs: 5000 });
+    expect(tryRunExclusiveOneKeyOperation).not.toHaveBeenCalled();
+  });
+
+  test('uses background priority and returns busy when preempted during bootloader check', async () => {
+    const controller = new AbortController();
+    const lease: IOneKeyHardwareOperationLease = {
+      deviceKey: 'db-1',
+      owner: Symbol('detect-bg'),
+      priority: 'background',
+      signal: controller.signal,
+    };
+    const cancel = jest.fn().mockResolvedValue(undefined);
+    const tryRunExclusiveOneKeyOperation = jest.fn(
+      async (
+        operation: (
+          activeLease: IOneKeyHardwareOperationLease,
+        ) => Promise<unknown>,
+      ) => ({
+        acquired: true as const,
+        result: await operation(lease),
+      }),
+    );
+    mockedLocalDb.getDeviceByQuery.mockResolvedValue({
+      id: 'db-1',
+      vendor: EHardwareVendor.onekey,
+      connectId: 'ONEKEY_USB_ID',
+    } as IDBDevice);
+    const service = new ServiceFirmwareUpdate({
+      backgroundApi: {
+        serviceHardware: {
+          cancel,
+          getCompatibleConnectId: jest.fn().mockResolvedValue('ONEKEY_USB_ID'),
+        },
+        serviceHardwareUI: {
+          isFirmwareUpdateRunning: jest.fn().mockResolvedValue(false),
+          tryRunExclusiveOneKeyOperation,
+        },
+        serviceFirmwareUpdate: {
+          showAutoUpdateCheckDebugToast: jest.fn(),
+        },
+      } as unknown as IBackgroundApi,
+    });
+    service.detectMap.firstDetectAt =
+      Date.now() - timerUtils.getTimeDurationMs({ minute: 2 });
+    let resolveCheck!: () => void;
+    let markCheckStarted!: () => void;
+    const checkStarted = new Promise<void>((resolve) => {
+      markCheckStarted = resolve;
+    });
+    jest.spyOn(service, 'checkDeviceIsBootloaderMode').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          markCheckStarted();
+          resolveCheck = () =>
+            resolve({
+              isBootloaderMode: false,
+              state: undefined,
+              features: {} as IOneKeyDeviceFeatures,
+              error: undefined,
+            });
+        }),
+    );
+    const releaseSpy = jest.spyOn(service, 'baseCheckAllFirmwareRelease');
+
+    const task = service.detectActiveAccountFirmwareUpdates({
+      connectId: 'ONEKEY_USB_ID',
+    });
+    await checkStarted;
+    controller.abort();
+    resolveCheck();
+
+    await expect(task).resolves.toEqual({ status: 'busy', retryAfterMs: 5000 });
+    expect(tryRunExclusiveOneKeyOperation).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ priority: 'background' }),
+    );
+    expect(cancel).toHaveBeenCalledWith({
+      connectId: 'ONEKEY_USB_ID',
+      oneKeyOperationLease: lease,
+    });
+    expect(releaseSpy).not.toHaveBeenCalled();
   });
 });
 

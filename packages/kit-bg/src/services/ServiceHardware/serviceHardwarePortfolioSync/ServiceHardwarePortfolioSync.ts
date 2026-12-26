@@ -2799,6 +2799,25 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
           desktopBleExecution.generation,
         );
       }
+      if (
+        syncMode === 'silent' &&
+        (await this.backgroundApi.serviceHardwareUI.isFirmwareUpdateRunning?.())
+      ) {
+        this.releaseInFlightReservation({
+          contentHash: artifacts.contentHash,
+          generation,
+          targetKey,
+        });
+        return this.setLastResult(
+          this.buildResultBase({
+            artifacts,
+            eventPayload,
+            serverSubmit,
+            status: 'hardware-busy',
+            updatedAt,
+          }),
+        );
+      }
       const onAbort = () => {
         void this.backgroundApi.serviceHardware.cancel({
           connectId: hardwareConnectId,
