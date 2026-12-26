@@ -242,8 +242,9 @@ function NetworkFilterPill({
       testID={testID}
       bg="$bgStrong"
       borderRadius="$full"
-      // The segmented track's 2 pt inset (the canvases' .seg)
-      p="$0.5"
+      // 32 px with its 24 px segments, as tall as the pills and the search
+      // it shares a row with
+      p="$1"
       gap="$1"
       ai="center"
       flexShrink={0}
@@ -280,8 +281,8 @@ function NetworkFilterPill({
               p="$1"
             >
               <Image
-                width={17}
-                height={17}
+                width={16}
+                height={16}
                 borderRadius="$full"
                 source={{ uri: network.logoURI }}
               />
