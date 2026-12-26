@@ -14,7 +14,6 @@ import { createLazySdkLoader } from '@onekeyhq/shared/src/utils/lazySdkLoader';
 
 import {
   CHART_HEIGHT,
-  INTEREST_RATE_CHART_COLORS,
   InterestRateModelLegend,
   InterestRateModelTooltip,
   calculatePopoverPosition,
@@ -23,6 +22,7 @@ import {
   normalizeApyToPercent,
   normalizeUtilization,
   parseUtilizationRatio,
+  useInterestRateChartColors,
   useInterestRateModelLabels,
 } from './InterestRateModelChartShared';
 
@@ -59,6 +59,8 @@ export function InterestRateModelChart({
   const supplySeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
   const borrowSeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
   const theme = useTheme();
+  const { supply: supplyColors, borrow: borrowColors } =
+    useInterestRateChartColors();
 
   const [hoverData, setHoverData] = useState<IHoverData | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(0);
@@ -135,23 +137,13 @@ export function InterestRateModelChart({
   );
 
   const supplyTheme = useMemo(
-    () =>
-      createTheme(
-        INTEREST_RATE_CHART_COLORS.supply.line,
-        INTEREST_RATE_CHART_COLORS.supply.top,
-        INTEREST_RATE_CHART_COLORS.supply.bottom,
-      ),
-    [createTheme],
+    () => createTheme(supplyColors.line, supplyColors.top, supplyColors.bottom),
+    [createTheme, supplyColors],
   );
 
   const borrowTheme = useMemo(
-    () =>
-      createTheme(
-        INTEREST_RATE_CHART_COLORS.borrow.line,
-        INTEREST_RATE_CHART_COLORS.borrow.top,
-        INTEREST_RATE_CHART_COLORS.borrow.bottom,
-      ),
-    [createTheme],
+    () => createTheme(borrowColors.line, borrowColors.top, borrowColors.bottom),
+    [createTheme, borrowColors],
   );
 
   // Convert curve data to LightweightChart format
