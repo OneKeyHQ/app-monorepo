@@ -3,7 +3,6 @@ import * as Linking from 'expo-linking';
 import { isString } from 'lodash';
 
 import type { IDesktopOpenUrlEventData } from '@onekeyhq/desktop/app/app';
-import { perpsCommonConfigPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import type { IEOneKeyDeepLinkParams } from '@onekeyhq/shared/src/consts/deeplinkConsts';
 import {
@@ -49,6 +48,7 @@ import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { reportInstallAttribution } from '../../../components/LastActivityTracker/installAttribution';
+import { getSessionPerpTabConfig } from '../../../hooks/usePerpTabConfig';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
 import { EarnNavigation } from '../../../views/Earn/earnUtils';
 import { urlAccountNavigation } from '../../../views/Home/pages/urlAccount/urlAccountUtils';
@@ -335,16 +335,13 @@ function parseOneKeyAppLinkTarget({
 }
 
 async function getPerpsAppLinkTabRoute() {
-  const { perpConfigCommon, perpConfigLoaded } =
-    await perpsCommonConfigPersistAtom.get();
-  // Mirrors usePerpTabConfig: the persisted disablePerp default only takes
-  // effect after the remote config has actually loaded.
-  if ((perpConfigLoaded ?? false) && perpConfigCommon?.disablePerp) {
+  // Same session snapshot as the tab bar, so a link never targets a tab
+  // that is hidden in this launch.
+  const { disablePerp, usePerpWeb } = await getSessionPerpTabConfig();
+  if (disablePerp) {
     return undefined;
   }
-  return perpConfigCommon?.usePerpWeb
-    ? ETabRoutes.WebviewPerpTrade
-    : ETabRoutes.Perp;
+  return usePerpWeb ? ETabRoutes.WebviewPerpTrade : ETabRoutes.Perp;
 }
 
 async function processOneKeyAppUniversalLink(
