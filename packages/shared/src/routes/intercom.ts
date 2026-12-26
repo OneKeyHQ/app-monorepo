@@ -2,6 +2,9 @@ export type IIntercomSupportRoute = {
   userId: string | null;
   requestId?: string;
   conversationId?: string;
+  // Something to send that the page asks about (supportContextStore).
+  // Only this id is in the route, never the contents.
+  composeId?: string;
 };
 
 export enum EIntercomRoutes {

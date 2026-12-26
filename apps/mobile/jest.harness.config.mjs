@@ -58,6 +58,7 @@ export default {
     'packages/kit/src/provider/SplashProvider\\.test\\.ts',
     'packages/kit/src/states/jotai/contexts/earn/actions\\.test\\.tsx',
     'packages/kit/src/views/Discovery/hooks/useSearchModalData\\.test\\.tsx',
+    'packages/kit/src/views/Intercom/client/supportContextStore\\.test\\.tsx',
     'packages/kit/src/views/Market/MarketDetailV2/components/InformationTabs/components/TransactionsHistory/hooks/useTransactionsWebSocket\\.test\\.ts',
     'packages/kit/src/views/Market/MarketDetailV2/components/SwapPanel/MarketSwapReviewDialog\\.test\\.tsx',
     'packages/kit/src/views/Market/MarketDetailV2/components/SwapPanel/MarketSwapReviewInitializer\\.test\\.tsx',

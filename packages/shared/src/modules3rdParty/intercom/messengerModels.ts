@@ -334,6 +334,7 @@ export function parseIntercomConversation(
     read: data.read === true,
     updatedAt: number(data.updated_at) || parts.at(-1)?.createdAt || 0,
     parts,
+    closed: data.state === 'state_closed',
     repliesBlocked: data.prevent_end_user_replies === true,
     canReply:
       data.prevent_end_user_replies !== true &&
@@ -417,6 +418,7 @@ export function parseIntercomOpen(value: unknown): IIntercomOpen {
   };
 }
 
+export const INTERCOM_MESSAGE_MAX_LENGTH = 10_000;
 export function intercomMessageBlocks(text: string): IIntercomBlock[] {
   // The Messenger accepts HTML in paragraph blocks; user text must remain literal.
   return [

@@ -1,6 +1,9 @@
+import type { ISupportContextInput } from '@onekeyhq/shared/src/modules3rdParty/intercom/supportContext';
+
 export type IShowIntercomParams = {
   requestId?: string;
   conversationId?: string;
+  context?: ISupportContextInput;
 };
 
 export function createIntercomOpenGuard(onError: (error: unknown) => void) {
@@ -38,7 +41,9 @@ export function createIntercomOpenGuard(onError: (error: unknown) => void) {
         }
       }
       const targeted = !!params?.conversationId;
-      const key = params?.requestId ?? '';
+      const key = params?.context
+        ? `context:${params.context.key}`
+        : (params?.requestId ?? '');
       if (targeted) {
         // A late ordinary open must not replace a notification's conversation.
         current.conversationRevision += 1;

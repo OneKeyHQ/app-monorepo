@@ -9,10 +9,12 @@ import {
 } from 'react';
 import type { ReactElement, Ref } from 'react';
 
+import { useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 import { FlatList, View } from 'react-native';
 
 import {
+  ActionList,
   Button,
   IconButton,
   Image,
@@ -23,10 +25,14 @@ import {
   TextArea,
   XStack,
   YStack,
+  runAfterActionListClose,
 } from '@onekeyhq/components';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { intercomMessageBlocks } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerModels';
+import {
+  INTERCOM_MESSAGE_MAX_LENGTH,
+  intercomMessageBlocks,
+} from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerModels';
 import type {
   IIntercomBlock,
   IIntercomConversation,
@@ -34,9 +40,17 @@ import type {
   IIntercomPart,
   IIntercomImage as IPickedImage,
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
+import {
+  parseSupportContextPart,
+  supportContextToText,
+} from '@onekeyhq/shared/src/modules3rdParty/intercom/supportContext';
 import { uploadIntercomImage } from '@onekeyhq/shared/src/modules3rdParty/intercom/upload';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type { IIntercomSupportRoute } from '@onekeyhq/shared/src/routes/intercom';
+import type {
+  EIntercomRoutes,
+  IIntercomParamList,
+  IIntercomSupportRoute,
+} from '@onekeyhq/shared/src/routes/intercom';
 import { formatRelativeDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
   getKeyboardEventKey,
@@ -45,8 +59,16 @@ import {
 import type { IImeKeyboardEventLike } from '@onekeyhq/shared/src/utils/imeUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
+import {
+  finishLocatingSupportContext,
+  leaveSupportContext,
+  restoreSupportContext,
+  updateSupportContext,
+  useSupportContext,
+} from '../client/supportContextStore';
 import { MessagePart, MessagePartSkeleton } from '../components/MessagePart';
 import { SupportAvatars } from '../components/SupportAvatar';
+import { SupportContextRequest } from '../components/SupportContextCard';
 import { SupportError } from '../components/SupportError';
 import { SupportPageHeader } from '../components/SupportPageHeader';
 import {
@@ -60,6 +82,7 @@ import { useSupportResource } from '../hooks/useSupportResource';
 import { cleanSupportImage, pickSupportImage } from '../utils/pickSupportImage';
 
 import type { ISupportSessionProps } from '../components/SupportSessionBoundary';
+import type { RouteProp } from '@react-navigation/native';
 import type { TextInputInstance } from 'react-native';
 
 type IOutgoing = {
@@ -69,8 +92,12 @@ type IOutgoing = {
   image?: IPickedImage;
   blocks?: IIntercomBlock[];
   quickReply?: { partId: string; replyId: string };
+  // The card of this page (supportContextStore), which shows its own state.
+  contextId?: string;
   status: 'sending' | 'failed';
 };
+
+type ISentMessage = Pick<IOutgoing, 'id' | 'createdAt'>;
 
 // Stands in for an existing thread, which has bubbles from both sides.
 const MESSAGE_PLACEHOLDERS = [
@@ -79,12 +106,34 @@ const MESSAGE_PLACEHOLDERS = [
   { isAdmin: true, width: 260 },
 ];
 
+const hasMessage = (conversation: IIntercomConversation, id: string) =>
+  conversation.parts.some((part) => part.clientId === id);
+
+// Seconds. The official Messenger, too, starts anew after a closed one.
+const ONGOING_PERIOD = 7 * 24 * 60 * 60;
+
+// The conversation that something from a page goes on with, if there is one.
+async function findOngoingConversation(session: IIntercomMessengerSession) {
+  const since = Date.now() / 1000 - ONGOING_PERIOD;
+  const { conversations } = await session.listConversations();
+  const [latest] = conversations
+    .filter(
+      ({ canReply, closed, updatedAt }) =>
+        canReply && !closed && updatedAt > since,
+    )
+    .toSorted((a, b) => b.updatedAt - a.updatedAt);
+  // The inbox has only the last message.
+  return latest && session.getConversation(latest.id);
+}
+
+// The conversation that any of these messages created without telling us.
 async function findCreatedConversation(
   session: IIntercomMessengerSession,
-  outgoing: IOutgoing,
+  messages: ISentMessage[],
 ) {
   const matches = (conversation: IIntercomConversation) =>
-    conversation.parts.some((part) => part.clientId === outgoing.id);
+    messages.some(({ id }) => hasMessage(conversation, id));
+  const since = Math.min(...messages.map(({ createdAt }) => createdAt ?? 0));
   let inbox = await session.listConversations();
   const visited = new Set<string>();
   for (;;) {
@@ -92,10 +141,7 @@ async function findCreatedConversation(
       if (matches(conversation)) return conversation;
       // The inbox may contain only the latest admin reply. Fetch recent threads
       // to find the original client UUID without ever replaying the write.
-      if (
-        !conversation.updatedAt ||
-        conversation.updatedAt >= (outgoing.createdAt ?? 0)
-      ) {
+      if (!conversation.updatedAt || conversation.updatedAt >= since) {
         const full = await session.getConversation(conversation.id);
         if (matches(full)) return full;
       }
@@ -105,8 +151,7 @@ async function findCreatedConversation(
       (inbox.conversations.length > 0 &&
         inbox.conversations.every(
           (conversation) =>
-            conversation.updatedAt > 0 &&
-            conversation.updatedAt < (outgoing.createdAt ?? 0),
+            conversation.updatedAt > 0 && conversation.updatedAt < since,
         ))
     )
       return undefined;
@@ -139,7 +184,6 @@ const INTRO_CENTERED_STYLE = {
   justifyContent: 'center' as const,
   paddingBottom: 64,
 };
-const MESSAGE_MAX_LENGTH = 10_000;
 
 type IComposerKeyEvent = IImeKeyboardEventLike & {
   shiftKey?: boolean;
@@ -159,6 +203,7 @@ function SupportComposer({
   failed,
   onPickImage,
   onRemoveImage,
+  contextAction,
   onSend,
 }: {
   ref: Ref<ISupportComposerHandle>;
@@ -171,6 +216,8 @@ function SupportComposer({
   failed: boolean;
   onPickImage: () => Promise<void>;
   onRemoveImage: () => void;
+  // Brings back the card that the user closed.
+  contextAction?: { label: string; onPress: () => void };
   // True when the message was taken and the draft can be cleared.
   onSend: (text: string) => boolean;
 }) {
@@ -234,6 +281,30 @@ function SupportComposer({
   });
   const addImageLabel = intl.formatMessage({ id: ETranslations.global_add });
   const sendLabel = intl.formatMessage({ id: ETranslations.global_send });
+  const addButton = (
+    <IconButton
+      testID="support-add-image"
+      icon="PlusLargeOutline"
+      accessibilityLabel={addImageLabel}
+      aria-label={addImageLabel}
+      // A filled disc like the send button, so both ends of the field
+      // read as the same 32 dp control.
+      variant="secondary"
+      m={0}
+      width={COMPOSER_BUTTON}
+      height={COMPOSER_BUTTON}
+      p={0}
+      iconSize="$4.5"
+      disabled={busy || !editable}
+      onPress={
+        contextAction
+          ? undefined
+          : () => {
+              void onPickImage();
+            }
+      }
+    />
+  );
   return (
     // Same side margin as the messages above it.
     <YStack px="$4" pb="$3" pt="$2" bg="$bgApp">
@@ -292,24 +363,42 @@ function SupportComposer({
         {/* One row while short; the field grows upward and the buttons stay
             on its last line. */}
         <XStack alignItems="flex-end" p="$1.5" gap="$1">
-          <IconButton
-            testID="support-add-image"
-            icon="PlusLargeOutline"
-            accessibilityLabel={addImageLabel}
-            aria-label={addImageLabel}
-            // A filled disc like the send button, so both ends of the field
-            // read as the same 32 dp control.
-            variant="secondary"
-            m={0}
-            width={COMPOSER_BUTTON}
-            height={COMPOSER_BUTTON}
-            p={0}
-            iconSize="$4.5"
-            disabled={busy || !editable}
-            onPress={() => {
-              void onPickImage();
-            }}
-          />
+          {contextAction ? (
+            <ActionList
+              title={addImageLabel}
+              placement="top-start"
+              disabled={busy || !editable}
+              items={[
+                {
+                  testID: 'support-add-photo',
+                  icon: 'ImageMountainsOutline',
+                  label: intl.formatMessage({
+                    id: ETranslations.scan_select_a_photo,
+                  }),
+                  onPress: (close) => {
+                    // The photo library cannot open over a closing sheet, and a
+                    // browser opens its picker only within the press.
+                    if (platformEnv.isNative)
+                      return runAfterActionListClose(close, onPickImage);
+                    close();
+                    void onPickImage();
+                  },
+                },
+                {
+                  testID: 'support-add-context',
+                  icon: 'FileTextOutline',
+                  label: contextAction.label,
+                  onPress: (close) => {
+                    close();
+                    contextAction.onPress();
+                  },
+                },
+              ]}
+              renderTrigger={addButton}
+            />
+          ) : (
+            addButton
+          )}
           <TextArea
             ref={input}
             testID="support-message-input"
@@ -349,7 +438,7 @@ function SupportComposer({
             // limit. Android's length filter would cut the restored text
             // without telling `draft`, so the field holds what it is given and
             // only stops it from growing further.
-            maxLength={Math.max(MESSAGE_MAX_LENGTH, draft.length)}
+            maxLength={Math.max(INTERCOM_MESSAGE_MAX_LENGTH, draft.length)}
             value={draft}
             onChangeText={setDraft}
             {...keyboardProps}
@@ -394,17 +483,26 @@ function SupportConversationContent({
   const navigation = useSupportNavigation();
   const isPrime = useSupportIsPrime();
   const [conversationId, setConversationId] = useState(route.conversationId);
+  const supportContext = useSupportContext(route.composeId);
+  // Opened with something to send. A page that was there before and is handed
+  // something stays with the conversation it has, a new one too.
+  const [joinsOngoing] = useState(
+    !!supportContext && !supportContext.attempted && !conversationId,
+  );
   const load = useCallback(async () => {
     if (!session) throw new OneKeyLocalError('Support session is unavailable');
     if (conversationId) {
       const conversation = await session.getConversation(conversationId);
       return { conversation, open: undefined };
     }
-    return {
-      conversation: undefined,
-      open: await session.getOpen(),
-    };
-  }, [session, conversationId]);
+    const [open, conversation] = await Promise.all([
+      session.getOpen(),
+      joinsOngoing ? findOngoingConversation(session) : undefined,
+    ]);
+    return conversation
+      ? { conversation, open: undefined }
+      : { conversation, open };
+  }, [session, conversationId, joinsOngoing]);
   const resource = useSupportResource(load, active, !!conversationId);
   const refreshConversation = resource.refresh;
   // Placeholders cover only the first answer; later retries keep the screen.
@@ -446,19 +544,44 @@ function SupportConversationContent({
       setCreatedConversation(conversation);
       setConfirmed(conversation.parts);
       setConversationId(conversation.id);
-      setPending(undefined);
+      // Found by another message, it may still miss this one.
+      setPending((previous) =>
+        previous && !hasMessage(conversation, previous.id)
+          ? previous
+          : undefined,
+      );
       onCreated(conversation.id);
       navigation.setParams({ conversationId: conversation.id });
     },
     [navigation, onCreated],
   );
+  const ongoing = resource.data?.conversation;
+  useEffect(() => {
+    if (!conversationId && ongoing) acceptConversation(ongoing);
+  }, [acceptConversation, conversationId, ongoing]);
+  // Messages that may have created a conversation without telling us. The card
+  // leaves the composer free meanwhile, and another card may take its place.
+  const [lostCards, setLostCards] = useState<ISentMessage[]>([]);
+  const unresolved = useMemo(() => {
+    const messages = [...lostCards];
+    if (pending?.status === 'failed') messages.push(pending);
+    if (supportContext?.attempted)
+      messages.push({
+        id: supportContext.clientId,
+        createdAt: supportContext.createdAt,
+      });
+    return messages;
+  }, [lostCards, pending, supportContext]);
   const recoverCreation = useCallback(async () => {
-    if (!session || !pending) return undefined;
-    return findCreatedConversation(session, pending);
-  }, [session, pending]);
+    if (!session) return undefined;
+    return findCreatedConversation(session, unresolved);
+  }, [session, unresolved]);
   const recovery = useSupportResource(
     recoverCreation,
-    active && !conversationId && pending?.status === 'failed',
+    active &&
+      !conversationId &&
+      pending?.status !== 'sending' &&
+      unresolved.length > 0,
     true,
   );
   useEffect(() => {
@@ -486,10 +609,17 @@ function SupportConversationContent({
   }, [current, open, confirmed]);
   // Nothing to follow before the first message: following would scroll the
   // centered greeting off screen when the keyboard shrinks the thread.
-  const { scrollProps, followLatest } = useSupportAutoScroll(
-    list,
-    active && (parts.length > 0 || !!pending),
-  );
+  // The card has its buttons at the end, so it is followed like a message.
+  const contextStatus =
+    supportContext?.status === 'dismissed' || supportContext?.status === 'sent'
+      ? undefined
+      : supportContext?.status;
+  const { scrollProps, followLatest, stopFollowing, locate } =
+    useSupportAutoScroll(
+      list,
+      active && (parts.length > 0 || !!pending || !!contextStatus),
+      !parts.length,
+    );
   useEffect(() => {
     setPending((previous) =>
       previous && parts.some((part) => part.clientId === previous.id)
@@ -497,6 +627,35 @@ function SupportConversationContent({
         : previous,
     );
   }, [parts]);
+  // The message is what tells that it was sent, however that came to light:
+  // also before the app was started again, when only its text tells.
+  const contextIndex = useMemo(() => {
+    if (!supportContext) return -1;
+    const { attempted, clientId, text } = supportContext;
+    return parts.findIndex((part) => {
+      if (part.clientId === clientId) return true;
+      const context = attempted ? undefined : parseSupportContextPart(part);
+      return !!context && supportContextToText(context) === text;
+    });
+  }, [parts, supportContext]);
+  const contextPart = parts[contextIndex];
+  useEffect(() => {
+    if (supportContext && contextPart && conversationId)
+      updateSupportContext(supportContext.id, {
+        status: 'sent',
+        conversationId,
+        locate: contextPart.clientId !== supportContext.clientId,
+      });
+  }, [supportContext, contextPart, conversationId]);
+  const locateId =
+    supportContext?.locate && contextPart ? supportContext.id : undefined;
+  useEffect(() => {
+    if (!locateId) return;
+    locate(contextIndex);
+    finishLocatingSupportContext(locateId);
+  }, [contextIndex, locate, locateId]);
+  // The card may still be on its way from a page that was closed since.
+  const busy = !!pending || contextStatus === 'sending';
   const canReply =
     active && (current?.canReply ?? open?.canWriteMessage ?? false);
   const repliesBlocked = current?.repliesBlocked ?? false;
@@ -549,29 +708,59 @@ function SupportConversationContent({
       // A closed conversation rejects quick replies as well as typed ones.
       if (outgoing.quickReply && repliesBlocked) return;
       sending.current = true;
+      // One that was just found is on the screen before the page has its id.
+      const currentId = conversationId ?? ongoing?.id;
       let prepared: IOutgoing = {
         ...outgoing,
         createdAt: outgoing.createdAt ?? Math.floor(Date.now() / 1000),
       };
       setPending({ ...prepared, status: 'sending' });
+      if (prepared.contextId)
+        updateSupportContext(prepared.contextId, {
+          status: 'sending',
+          attempted: true,
+          createdAt: prepared.createdAt,
+          conversationId: currentId,
+        });
+      // Whoever goes on without the card finds it behind the add button.
+      else if (supportContext && contextStatus)
+        updateSupportContext(supportContext.id, { status: 'dismissed' });
+      const markContextSent = (id: string) => {
+        if (prepared.contextId)
+          updateSupportContext(prepared.contextId, {
+            status: 'sent',
+            conversationId: id,
+          });
+      };
       followLatest();
       try {
         await session.assertCurrent();
         if (!alive.current) return;
-        if (outgoing.status === 'failed') {
-          const accepted = conversationId
-            ? await session.getConversation(conversationId)
-            : await findCreatedConversation(session, outgoing);
-          if (accepted?.parts.some((part) => part.clientId === outgoing.id)) {
-            if (alive.current) {
-              if (conversationId) {
-                setConfirmed(accepted.parts);
-                setPending(undefined);
-              } else acceptConversation(accepted);
-            }
-            return;
-          }
-          if (!alive.current) return;
+        let targetId = currentId;
+        // Whether this message, or the card before it, already went through.
+        const accepted =
+          targetId && outgoing.status === 'failed'
+            ? await session.getConversation(targetId)
+            : undefined;
+        const created =
+          !targetId && unresolved.length
+            ? await findCreatedConversation(session, unresolved)
+            : undefined;
+        if (!alive.current) return;
+        if (created) {
+          acceptConversation(created);
+          targetId = created.id;
+          if (prepared.contextId)
+            updateSupportContext(prepared.contextId, {
+              conversationId: created.id,
+            });
+        }
+        const existing = accepted ?? created;
+        if (existing && hasMessage(existing, prepared.id)) {
+          markContextSent(existing.id);
+          setConfirmed(existing.parts);
+          setPending(undefined);
+          return;
         }
         let blocks =
           prepared.blocks ??
@@ -595,15 +784,17 @@ function SupportConversationContent({
           createdAt: prepared.createdAt,
           blocks,
         };
-        if (conversationId) {
-          const part = prepared.quickReply
-            ? await session.quickReply(conversationId, {
+        if (targetId) {
+          // A suggestion of a new conversation has no part to reply to.
+          const part = prepared.quickReply?.partId
+            ? await session.quickReply(targetId, {
                 clientId: prepared.id,
                 partId: prepared.quickReply.partId,
                 replyId: prepared.quickReply.replyId,
                 text: prepared.text,
               })
-            : await session.reply(conversationId, message);
+            : await session.reply(targetId, message);
+          markContextSent(targetId);
           if (alive.current) setConfirmed((previous) => [...previous, part]);
         } else {
           if (!open)
@@ -613,6 +804,7 @@ function SupportConversationContent({
             open,
             quickReplyId: prepared.quickReply?.replyId,
           });
+          markContextSent(conversation.id);
           acceptConversation(conversation);
         }
         if (alive.current) {
@@ -622,28 +814,39 @@ function SupportConversationContent({
         }
       } catch {
         if (alive.current) {
+          if (prepared.contextId && !currentId)
+            setLostCards((previous) => [...previous, prepared]);
           // A poll may already have acknowledged this UUID while the original
           // request was timing out. Never resurrect its failed placeholder.
-          setPending((previous) =>
-            previous?.id === prepared.id
-              ? { ...prepared, status: 'failed' }
-              : previous,
-          );
+          setPending((previous) => {
+            if (previous?.id !== prepared.id) return previous;
+            // The card shows its own failure.
+            return prepared.contextId
+              ? undefined
+              : { ...prepared, status: 'failed' };
+          });
           void refreshConversation();
         }
       } finally {
         sending.current = false;
+        // However it ended, also after the page closed or the app locked.
+        if (prepared.contextId)
+          updateSupportContext(prepared.contextId, { status: 'failed' });
       }
     },
     [
       active,
       session,
       conversationId,
+      ongoing,
+      unresolved,
       open,
       acceptConversation,
       refreshConversation,
       followLatest,
       repliesBlocked,
+      supportContext,
+      contextStatus,
     ],
   );
   const pickImage = useCallback(async () => {
@@ -665,14 +868,65 @@ function SupportConversationContent({
   }, []);
   const sendDraft = useCallback(
     (text: string) => {
-      if ((!text.trim() && !image) || !canReply || pending || sending.current)
+      if ((!text.trim() && !image) || !canReply || busy || sending.current)
         return false;
       setImage(undefined);
       void send({ id: generateUUID(), text, image, status: 'sending' });
       return true;
     },
-    [image, canReply, pending, send],
+    [image, canReply, busy, send],
   );
+  const allowContext = () => {
+    if (!supportContext || !canReply || busy) return;
+    void send({
+      id: supportContext.clientId,
+      contextId: supportContext.id,
+      createdAt: supportContext.createdAt,
+      text: supportContext.text,
+      status: supportContext.attempted ? 'failed' : 'sending',
+    });
+  };
+  const contextRequest =
+    supportContext &&
+    contextStatus &&
+    !contextPart &&
+    (current || !initialLoading)
+      ? { ...supportContext, status: contextStatus }
+      : undefined;
+  const contextRequestId = contextRequest?.id;
+  useEffect(() => {
+    if (contextRequestId) followLatest();
+  }, [contextRequestId, followLatest]);
+  // The conversation that is open takes no message any more: find another one.
+  const needsConversation =
+    repliesBlocked && contextRequest?.status === 'waiting';
+  useEffect(() => {
+    if (needsConversation) navigation.setParams({ conversationId: undefined });
+  }, [navigation, needsConversation]);
+  const contextAction =
+    supportContext?.status === 'dismissed'
+      ? {
+          label: intl.formatMessage({
+            id: ETranslations.support_context_send_details__action,
+          }),
+          onPress: () => {
+            restoreSupportContext(supportContext.id);
+            followLatest();
+          },
+        }
+      : undefined;
+  const contextCard = contextRequest ? (
+    <SupportContextRequest
+      context={contextRequest.context}
+      status={contextRequest.status}
+      disabled={!canReply || busy}
+      onExpand={stopFollowing}
+      onAllow={allowContext}
+      onDecline={() =>
+        updateSupportContext(contextRequest.id, { status: 'dismissed' })
+      }
+    />
+  ) : null;
   const removeImage = useCallback(() => setImage(undefined), []);
   const footer = (
     <YStack gap="$3" py="$3">
@@ -685,7 +939,7 @@ function SupportConversationContent({
             <Button
               key={suggestion.id}
               testID={`support-suggestion-${suggestion.id}`}
-              disabled={!active || !!pending}
+              disabled={!active || busy}
               onPress={() => {
                 void send({
                   id: generateUUID(),
@@ -708,7 +962,7 @@ function SupportConversationContent({
         />
       ) : null}
       {sessionError ? <SupportError retry={sessionError} /> : null}
-      {pending ? (
+      {pending && !pending.contextId ? (
         <YStack
           alignSelf="flex-end"
           maxWidth="90%"
@@ -771,6 +1025,7 @@ function SupportConversationContent({
           )}
         </YStack>
       ) : null}
+      {contextCard}
     </YStack>
   );
   let emptyState: ReactElement | undefined;
@@ -824,7 +1079,7 @@ function SupportConversationContent({
                   alignItems="center"
                   gap="$4"
                   pt="$4"
-                  pb="$8"
+                  pb={contextRequest ? '$3' : '$8'}
                   px="$4"
                 >
                   {open?.header.avatars.length ? (
@@ -863,11 +1118,20 @@ function SupportConversationContent({
               paddingTop: 24,
               paddingBottom: 8,
               flexGrow: 1,
+              // The greeting and the card under it read as one group.
+              justifyContent:
+                contextRequest &&
+                !parts.length &&
+                (!pending || pending.contextId)
+                  ? 'center'
+                  : undefined,
             }}
             // Until the first message the greeting sits in the middle of the
             // empty thread, a little above center.
             ListHeaderComponentStyle={
-              parts.length || pending ? undefined : INTRO_CENTERED_STYLE
+              parts.length || pending || contextRequest
+                ? undefined
+                : INTRO_CENTERED_STYLE
             }
             keyboardShouldPersistTaps="handled"
             {...scrollProps}
@@ -903,7 +1167,8 @@ function SupportConversationContent({
                     part={item}
                     firstInGroup={!isSameGroup(previous)}
                     lastInGroup={!isSameGroup(next)}
-                    disabled={!!pending || !active}
+                    disabled={busy || !active}
+                    onExpand={stopFollowing}
                     onFormSubmit={async (partId, identifier, value) => {
                       if (!session || !conversationId) return false;
                       await session.submitForm(conversationId, {
@@ -936,12 +1201,13 @@ function SupportConversationContent({
             <SupportComposer
               ref={composer}
               editable={canReply}
-              busy={!!pending}
+              busy={busy}
               placeholder={current?.placeholder || open?.composerPlaceholder}
               image={image}
               failed={actionFailed}
               onPickImage={pickImage}
               onRemoveImage={removeImage}
+              contextAction={contextAction}
               onSend={sendDraft}
             />
           </Page.Footer>
@@ -979,6 +1245,16 @@ function SupportConversationRoute(props: ISupportSessionProps) {
 }
 
 export default function SupportConversation() {
+  // Here, and not inside the session, which starts anew after an app lock.
+  const { composeId } =
+    useRoute<RouteProp<IIntercomParamList, EIntercomRoutes.Conversation>>()
+      .params;
+  useEffect(
+    () => () => {
+      if (composeId) leaveSupportContext(composeId);
+    },
+    [composeId],
+  );
   return (
     <SupportSessionBoundary>
       {(props) => <SupportConversationRoute {...props} />}

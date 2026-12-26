@@ -56,7 +56,10 @@ import {
   formatPrice,
 } from '../../components/Headless/DetailRow';
 import { FeeRow } from '../../components/Headless/FeeRow';
-import { formatHeadlessBuyOrderTime } from '../../components/Headless/orderFormat';
+import {
+  formatHeadlessBuyOrderTime,
+  getHeadlessBuyOrderSupportContext,
+} from '../../components/Headless/orderFormat';
 import {
   OrderStatusBadge,
   getHeadlessBuyOrderStatusLabelId,
@@ -152,7 +155,7 @@ function HeadlessBuyOrderDetailPage() {
     }
   }, [copyText, order, transactionId]);
 
-  // Contact support carries the order id along: copy it, then open Intercom.
+  // Contact support offers to send this order along.
   const contactSupport = useCallback(() => {
     if (!order) {
       return;
@@ -161,9 +164,10 @@ function HeadlessBuyOrderDetailPage() {
       transactionId,
       status: order.status,
     });
-    copyText(transactionId);
-    void showIntercom();
-  }, [order, transactionId, copyText]);
+    void showIntercom({
+      context: getHeadlessBuyOrderSupportContext(intl, order),
+    });
+  }, [intl, order, transactionId]);
 
   const openTxHash = useCallback(() => {
     if (!order?.transactionHash) {

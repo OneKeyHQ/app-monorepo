@@ -35,6 +35,10 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IIntercomSupportRoute } from '@onekeyhq/shared/src/routes/intercom';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
+import {
+  clearSupportContexts,
+  openSupportContext,
+} from '../client/supportContextStore';
 import { MessagePart } from '../components/MessagePart';
 import { cleanSupportImage, pickSupportImage } from '../utils/pickSupportImage';
 
@@ -150,6 +154,9 @@ jest.mock('@onekeyhq/shared/src/locale', () => ({
     global_home: 'Home',
     global_close: 'Close',
     global_search: 'Search',
+    support_context_decline__action: 'Don’t send',
+    support_context_buy_order__title: 'Buy order',
+    support_context_send_details__action: 'Send details',
     global_no_data: 'No data',
     global_refresh: 'Refresh',
     support_collaboration__action: 'Collaboration in the app language',
@@ -470,6 +477,19 @@ jest.mock('@onekeyhq/components', () => {
     </button>
   );
   return {
+    ActionList: ({
+      items,
+    }: {
+      items: { testID: string; onPress: (close: () => void) => void }[];
+    }) =>
+      items.map(({ testID, onPress }) => (
+        <Button
+          key={testID}
+          testID={testID}
+          onPress={() => onPress(() => undefined)}
+        />
+      )),
+    Divider: () => null,
     useSafeAreaInsets: () => ({ top: 24, bottom: 0 }),
     useTheme: () => ({
       bg: { val: '#ffffff' },
@@ -905,6 +925,7 @@ beforeEach(() => {
   mockUnread = 0;
   mockPrime = { isLoggedIn: false };
   mockSearchComposing = false;
+  clearSupportContexts();
   mockLiveSession = undefined;
   mockResponses.clear();
   mockRoute.name = 'IntercomConversation';
@@ -1969,6 +1990,364 @@ it('recovers an accepted new conversation after losing its response without repl
   expect(
     mockRequest.mock.calls.filter(([path]) => path === 'messages'),
   ).toHaveLength(1);
+});
+
+describe('page information', () => {
+  // Support as a server: a message is stored even when its answer is lost.
+  const mockServer = () => {
+    const threads = new Map<string, Record<string, unknown>[]>();
+    const state = new Map<string, Record<string, unknown>>();
+    const server = { threads, state, lose: false, writes: 0 };
+    const store = (id: string, message?: Record<string, unknown>) => {
+      server.writes += 1;
+      const stored = {
+        id: `part-${server.writes}`,
+        created_at: Math.floor(Date.now() / 1000),
+        client_assigned_uuid: message?.client_assigned_uuid,
+        body: message?.blocks,
+      };
+      threads.set(id, [...(threads.get(id) ?? []), stored]);
+      if (server.lose) throw new OneKeyLocalError('response lost');
+      return stored;
+    };
+    const read = (id: string) => ({
+      ...conversation,
+      id,
+      updated_at: Math.floor(Date.now() / 1000) + 10,
+      ...state.get(id),
+      conversation_parts: threads.get(id),
+    });
+    const original = mockRequest.getMockImplementation();
+    mockRequest.mockImplementation(async (path, parameters) => {
+      if (path === 'messages') {
+        const id = String(50 + threads.size);
+        store(id, parameters);
+        return read(id);
+      }
+      if (path === 'conversations')
+        return { conversations: [...threads.keys()].map(read) };
+      const [, id, action] = path.split('/');
+      if (threads.has(id))
+        return action === 'reply' ? store(id, parameters) : read(id);
+      return original?.(path, parameters);
+    });
+    return server;
+  };
+  const openCard = (orderId = '01J', status = '') => {
+    mockRoute.params = {
+      userId: null,
+      ...openSupportContext(
+        {
+          key: `buy:${orderId}`,
+          title: 'buyOrder',
+          description: `Order ${orderId}`,
+          fields: [
+            { name: 'status', value: status },
+            { name: 'orderId', value: orderId },
+          ],
+        },
+        '6.9.0',
+      ),
+    };
+    return render(<SupportScreen />);
+  };
+  const addThread = (
+    server: ReturnType<typeof mockServer>,
+    id: string,
+    state: Record<string, unknown> = {},
+  ) => {
+    server.threads.set(id, [{ ...part, id: `first-${id}` }]);
+    server.state.set(id, state);
+  };
+
+  it('sends nothing until the user agrees, then sends it once', async () => {
+    const server = mockServer();
+    openCard();
+    const allow = await screen.findByTestId('support-context-allow');
+    expect(server.writes).toBe(0);
+    fireEvent.click(allow);
+    fireEvent.click(allow);
+    await screen.findByTestId('support-context-message');
+    expect(screen.queryByTestId('support-context-request')).toBeNull();
+    expect(server.writes).toBe(1);
+  });
+
+  it('lists a long status in full, behind the line that opens the details', async () => {
+    mockServer();
+    const status = 'Execution reverted '.repeat(20).trim();
+    openCard('01J', status);
+    const toggle = await screen.findByTestId('support-context-toggle');
+    expect(screen.queryByText(status)).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByText(status)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('support-context-allow'));
+    await screen.findByTestId('support-context-message');
+    fireEvent.click(screen.getByTestId('support-context-toggle'));
+    expect(screen.getByText(status)).toBeTruthy();
+  });
+
+  it('closes on request and comes back from the add button', async () => {
+    const server = mockServer();
+    openCard();
+    fireEvent.click(await screen.findByTestId('support-context-decline'));
+    expect(screen.queryByTestId('support-context-request')).toBeNull();
+    fireEvent.click(screen.getByTestId('support-add-context'));
+    expect(screen.getByTestId('support-context-request')).toBeTruthy();
+    expect(server.writes).toBe(0);
+  });
+
+  it('puts a typed message into the conversation that an unanswered card created', async () => {
+    const server = mockServer();
+    server.lose = true;
+    openCard();
+    fireEvent.click(await screen.findByTestId('support-context-allow'));
+    // The answer is lost and the first lookup misses it too.
+    const answer = mockRequest.getMockImplementation();
+    mockRequest.mockImplementation(async (path, parameters) => {
+      if (path === 'conversations') throw new OneKeyLocalError('offline');
+      return answer?.(path, parameters);
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByTestId<HTMLButtonElement>('support-context-allow').disabled,
+      ).toBe(false),
+    );
+    server.lose = false;
+    // Without an answer about the card, no other conversation may start.
+    await enterMessage('Are you there?');
+    await screen.findByTestId('support-retry-send');
+    expect(server.writes).toBe(1);
+    mockRequest.mockImplementation(async (path, parameters) =>
+      answer?.(path, parameters),
+    );
+    fireEvent.click(screen.getByTestId('support-retry-send'));
+    await screen.findByTestId('support-context-message');
+    await waitFor(() => expect(server.writes).toBe(2));
+    expect([...server.threads.values()].map((parts) => parts.length)).toEqual([
+      2,
+    ]);
+    await waitFor(() =>
+      expect(screen.queryByTestId('support-pending-message')).toBeNull(),
+    );
+    expect(screen.getAllByText('Are you there?')).toHaveLength(1);
+  });
+
+  it('looks for the message before a retry sends it again', async () => {
+    const server = mockServer();
+    const answer = mockRequest.getMockImplementation();
+    let offline = false;
+    mockRequest.mockImplementation(async (path, parameters) => {
+      if (path === 'conversations' && offline)
+        throw new OneKeyLocalError('offline');
+      return answer?.(path, parameters);
+    });
+    server.lose = true;
+    openCard();
+    const allow = await screen.findByTestId('support-context-allow');
+    offline = true;
+    fireEvent.click(allow);
+    const retry = await screen.findByText('Retry');
+    server.lose = false;
+    offline = false;
+    fireEvent.click(retry);
+    await screen.findByTestId('support-context-message');
+    expect(server.writes).toBe(1);
+  });
+
+  const WEEK_AGO = Math.floor(Date.now() / 1000) - 7 * 24 * 60 * 60 - 60;
+
+  it('goes on in the latest conversation that is still open', async () => {
+    const server = mockServer();
+    addThread(server, '60', { updated_at: WEEK_AGO + 120 });
+    addThread(server, '61');
+    addThread(server, '62', { state: 'state_closed' });
+    openCard();
+    const allow = await screen.findByTestId('support-context-allow');
+    // Below what was said before, with no greeting of a new conversation.
+    screen.getByTestId('support-message-first-61');
+    expect(screen.queryByTestId('support-chat-intro')).toBeNull();
+    await waitFor(() =>
+      expect(mockSetParams).toHaveBeenCalledWith({ conversationId: '61' }),
+    );
+    expect(server.writes).toBe(0);
+    fireEvent.click(allow);
+    fireEvent.click(allow);
+    await screen.findByTestId('support-context-message');
+    expect(server.threads.get('61')).toHaveLength(2);
+    expect(server.writes).toBe(1);
+  });
+
+  it.each([
+    ['closed', { state: 'state_closed' }],
+    ['a week old', { updated_at: WEEK_AGO }],
+    ['not taking replies', { prevent_end_user_replies: true }],
+  ])('starts a new conversation when the last one is %s', async (_, state) => {
+    const server = mockServer();
+    addThread(server, '60', state);
+    openCard();
+    fireEvent.click(await screen.findByTestId('support-context-allow'));
+    await screen.findByTestId('support-context-message');
+    expect(server.threads.get('60')).toHaveLength(1);
+    expect(server.threads.size).toBe(2);
+  });
+
+  it('sends it once into an ongoing conversation although the answer is lost', async () => {
+    const server = mockServer();
+    addThread(server, '60');
+    const answer = mockRequest.getMockImplementation();
+    let offline = false;
+    mockRequest.mockImplementation(async (path, parameters) => {
+      if (path === 'conversations/60' && offline)
+        throw new OneKeyLocalError('offline');
+      return answer?.(path, parameters);
+    });
+    server.lose = true;
+    openCard();
+    const allow = await screen.findByTestId('support-context-allow');
+    await waitFor(() =>
+      expect(mockSetParams).toHaveBeenCalledWith({ conversationId: '60' }),
+    );
+    offline = true;
+    fireEvent.click(allow);
+    await waitFor(() =>
+      expect(screen.getByTestId('support-context-allow').textContent).toBe(
+        'Retry',
+      ),
+    );
+    server.lose = false;
+    offline = false;
+    fireEvent.click(screen.getByTestId('support-context-allow'));
+    await screen.findByTestId('support-context-message');
+    expect(server.writes).toBe(1);
+    expect(server.threads.size).toBe(1);
+  });
+
+  it('puts the card away when the user types on, and brings it back', async () => {
+    const server = mockServer();
+    addThread(server, '60');
+    openCard();
+    await screen.findByTestId('support-context-request');
+    await enterMessage('Something else');
+    expect(screen.queryByTestId('support-context-request')).toBeNull();
+    await waitFor(() => expect(server.writes).toBe(1));
+    fireEvent.click(await screen.findByTestId('support-add-context'));
+    fireEvent.click(screen.getByTestId('support-context-allow'));
+    await screen.findByTestId('support-context-message');
+    expect(server.threads.get('60')).toHaveLength(3);
+  });
+
+  it('shows two orders of one conversation as two messages', async () => {
+    const server = mockServer();
+    const view = openCard();
+    fireEvent.click(await screen.findByTestId('support-context-allow'));
+    await screen.findByTestId('support-context-message');
+    view.unmount();
+    openCard('02K');
+    fireEvent.click(await screen.findByTestId('support-context-allow'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('support-context-message')).toHaveLength(2),
+    );
+    screen.getByText('Order 01J');
+    screen.getByText('Order 02K');
+    expect(server.threads.size).toBe(1);
+  });
+
+  it('shows where it was sent instead of asking again, also after a restart', async () => {
+    const server = mockServer();
+    const view = openCard();
+    fireEvent.click(await screen.findByTestId('support-context-allow'));
+    await screen.findByTestId('support-context-message');
+    view.unmount();
+    for (const restart of [false, true]) {
+      if (restart) clearSupportContexts();
+      const again = openCard();
+      await screen.findByTestId('support-context-message');
+      expect(screen.queryByTestId('support-context-request')).toBeNull();
+      again.unmount();
+    }
+    expect(server.writes).toBe(1);
+  });
+
+  it('keeps the draft of an open page that is handed something', async () => {
+    const server = mockServer();
+    addThread(server, '60');
+    mockRoute.params = { userId: null };
+    const view = render(<SupportScreen />);
+    const input = await screen.findByTestId<HTMLTextAreaElement>(
+      'support-message-input',
+    );
+    await waitFor(() => expect(input.disabled).toBe(false));
+    fireEvent.change(input, { target: { value: 'half a sentence' } });
+    mockRoute.params = {
+      userId: null,
+      ...openSupportContext(
+        { key: 'buy:1', title: 'buyOrder', fields: [] },
+        '6.9.0',
+      ),
+    };
+    view.rerender(<SupportScreen />);
+    await screen.findByTestId('support-context-request');
+    expect(input.value).toBe('half a sentence');
+    // The user had started a new conversation and stays in it.
+    expect(mockSetParams).not.toHaveBeenCalled();
+  });
+
+  it('does not follow a lost card into its conversation once that is closed', async () => {
+    const server = mockServer();
+    server.lose = true;
+    const view = openCard();
+    fireEvent.click(await screen.findByTestId('support-context-allow'));
+    await waitFor(() => expect(server.writes).toBe(1));
+    view.unmount();
+    server.lose = false;
+    server.state.set('50', { prevent_end_user_replies: true });
+    mockSetParams.mockClear();
+    openCard('02K');
+    fireEvent.click(await screen.findByTestId('support-context-allow'));
+    await screen.findByText('Order 02K');
+    await waitFor(() => expect(server.threads.size).toBe(2));
+    expect(mockSetParams).not.toHaveBeenCalledWith({ conversationId: '50' });
+  });
+
+  it('finds the conversation of a card that was accepted while the app was locked', async () => {
+    const server = mockServer();
+    const answer = mockRequest.getMockImplementation();
+    const gate = deferred<void>();
+    mockRequest.mockImplementation(async (path, parameters) => {
+      const result = await answer?.(path, parameters);
+      if (path === 'messages') await gate.promise;
+      return result;
+    });
+    const view = openCard();
+    fireEvent.click(await screen.findByTestId('support-context-allow'));
+    await waitFor(() => expect(server.writes).toBe(1));
+    mockLocked = true;
+    view.rerender(<SupportScreen />);
+    await act(async () => gate.resolve());
+    mockLocked = false;
+    view.rerender(<SupportScreen />);
+    await screen.findByTestId('support-context-message');
+    expect(server.writes).toBe(1);
+  });
+
+  it('still asks after the app was locked, and forgets a closed page', async () => {
+    mockServer();
+    const view = openCard();
+    await screen.findByTestId('support-context-request');
+    mockLocked = true;
+    view.rerender(<SupportScreen />);
+    expect(screen.queryByTestId('support-context-request')).toBeNull();
+    mockLocked = false;
+    view.rerender(<SupportScreen />);
+    await screen.findByTestId('support-context-request');
+    view.unmount();
+    render(<SupportScreen />);
+    await screen.findByTestId('support-message-input');
+    await waitFor(() =>
+      expect(screen.queryByTestId('support-chat-skeleton')).toBeNull(),
+    );
+    expect(screen.queryByTestId('support-context-request')).toBeNull();
+  });
 });
 
 it.each(['cursor', 'page'] as const)(
