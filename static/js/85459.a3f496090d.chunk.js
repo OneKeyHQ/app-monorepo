@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[85459],{626398(e,t,r){r.r(t);var a=r(346528),s=r(922876);r.d(t,{},{default:async(e,t)=>{let r=t?.deeplinkResult;if(r?.data?.hostname===a.oO.preview_featured_changelog){let e=r.data.urlParamList?.version;return{type:s.Wb.FEATURED_CHANGELOG_PREVIEW,data:{version:"string"==typeof e?e.trim():void 0}}}return null}})}}]);
+//# sourceMappingURL=85459.a3f496090d.chunk.js.map

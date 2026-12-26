@@ -1,0 +1,273 @@
+{
+  "schema": 1,
+  "version": "e63213527e59b29124bd0aca90608ce59fa0a354-2026122601",
+  "appVersion": "6.9.0",
+  "bundleVersion": "31088086",
+  "buildNumber": "2026122601",
+  "commit": "e63213527e59b29124bd0aca90608ce59fa0a354",
+  "buildTime": 1798313871081,
+  "publicUrl": "https://app.onekeytest.com/",
+  "htmlUrl": "/index.html",
+  "generatedAt": "2026-12-26T19:37:51.081Z",
+  "critical": [
+    {
+      "url": "https://app.onekeytest.com/release-meta.js?v=1a6a24c50169de71",
+      "as": "script",
+      "integrity": "sha384-KaoNwna927ru4QuPZab3OHl1h6+ve3cxKJwMAlkLdggYe+Z8KL4lS8irEXgr1CGK",
+      "crossOrigin": "anonymous",
+      "size": 248
+    },
+    {
+      "url": "https://app.onekeytest.com/runtime.b103cf50b7.bundle.js",
+      "as": "script",
+      "integrity": "sha384-tT51REvS965m27bvj1q7U7IC25sDNFSu/VJ9d4Hnjwd5DQPTBJYpKseqD2bMQzuK",
+      "crossOrigin": "anonymous",
+      "size": 138583
+    },
+    {
+      "url": "https://app.onekeytest.com/vendor-react.09d95bb9.42f0f70fcb.bundle.js",
+      "as": "script",
+      "integrity": "sha384-CP0p5or5+eihDQ4PkQEmDzurwXMhzk66PdJSM8+g2VlS4uuW4CIKkilRHIjBmOhg",
+      "crossOrigin": "anonymous",
+      "size": 262115
+    },
+    {
+      "url": "https://app.onekeytest.com/vendor-react.1.375bb8b648.bundle.js",
+      "as": "script",
+      "integrity": "sha384-lFIfGqCCAczYu/4r4zO3k4Y+nBWzCKB2txz/5laofwOpf0wcfKPYqSblfX/+Fkfg",
+      "crossOrigin": "anonymous",
+      "size": 21264
+    },
+    {
+      "url": "https://app.onekeytest.com/vendor-lodash.23e3715307.bundle.js",
+      "as": "script",
+      "integrity": "sha384-MN7uZQvKwoUbnt6zhg8rdBQ6B56v2fyNYgBcFswzKVHmdqk2oFNWX4Qu2++p9pYR",
+      "crossOrigin": "anonymous",
+      "size": 40383
+    },
+    {
+      "url": "https://app.onekeytest.com/vendor-network.2ba3597f16.bundle.js",
+      "as": "script",
+      "integrity": "sha384-ec7jOl8WXUi6Px84jN5vMqZU6ia9vFSLMascAeIFa7dIcfnvsyJO4ek2mypxI6BB",
+      "crossOrigin": "anonymous",
+      "size": 110203
+    },
+    {
+      "url": "https://app.onekeytest.com/shared-ui-primitives.83a27dcba6.bundle.js",
+      "as": "script",
+      "integrity": "sha384-gcwUqS6ImZkx/dLMGJ/HXtxyT7k8/bOSFgm/W0vX0q7JrkmJp6inWc10aBaaMe/e",
+      "crossOrigin": "anonymous",
+      "size": 36912
+    },
+    {
+      "url": "https://app.onekeytest.com/vendor-date-fns.1b2e3bcbe4.bundle.js",
+      "as": "script",
+      "integrity": "sha384-hK+N27kY48r+I0qjGvNunBc+nWGKRbQ45C40tcpAHqGdaAlviSKqZCImxF3HFx6c",
+      "crossOrigin": "anonymous",
+      "size": 199459
+    },
+    {
+      "url": "https://app.onekeytest.com/54497.17269325f7.bundle.js",
+      "as": "script",
+      "integrity": "sha384-k7axCv7AQfGkZfKnYHQFLeCU6tsiAtO3ymmgFFlxvYvM+D3wAyX5FZXQe6FXGdBN",
+      "crossOrigin": "anonymous",
+      "size": 81092
+    },
+    {
+      "url": "https://app.onekeytest.com/73492.10f9e139c0.bundle.js",
+      "as": "script",
+      "integrity": "sha384-KKQGggHc6DisPQOizX9eP9hrhT2yAMFZThYCc6oF6oGdy8P3S7wwyKOwJg880Ugv",
+      "crossOrigin": "anonymous",
+      "size": 262915
+    },
+    {
+      "url": "https://app.onekeytest.com/94316.27f4d3062b.bundle.js",
+      "as": "script",
+      "integrity": "sha384-pAcuPqFMBMQUu06qvEygVSj42h1DdWCQ1dTxxwObDRvNMKwDCJs3BHwSyCv+mwee",
+      "crossOrigin": "anonymous",
+      "size": 271280
+    },
+    {
+      "url": "https://app.onekeytest.com/25161.e00deb0225.bundle.js",
+      "as": "script",
+      "integrity": "sha384-eB+C4uRzkQrOFPqhcaednajUe7K7p3hcLz3LGKu/Br5JK8KjlOJDBr22P2SY0QP2",
+      "crossOrigin": "anonymous",
+      "size": 147729
+    },
+    {
+      "url": "https://app.onekeytest.com/98610.a6895b01d7.bundle.js",
+      "as": "script",
+      "integrity": "sha384-YnH7ie5fcNIpuhIIgnLOxLU7m6G/svG5zJQ3UyKFKHO8MI25XrGP01Xyo77YykjZ",
+      "crossOrigin": "anonymous",
+      "size": 256106
+    },
+    {
+      "url": "https://app.onekeytest.com/25290.01b4cf9e19.bundle.js",
+      "as": "script",
+      "integrity": "sha384-L594BxxQdE2TPB9NBgTDj7dNrsHmgPv/22J4vw9fdAK/tkScpv4FTqZk0CloUASb",
+      "crossOrigin": "anonymous",
+      "size": 85895
+    },
+    {
+      "url": "https://app.onekeytest.com/30968.715a6284a4.bundle.js",
+      "as": "script",
+      "integrity": "sha384-CEISCUdnyMvhXhQXJQ6oL2a83dgVIdbOBmbjxm9B4kzsdCioyGaHsBO50j5GtY7a",
+      "crossOrigin": "anonymous",
+      "size": 274528
+    },
+    {
+      "url": "https://app.onekeytest.com/97410.104c6ed53c.bundle.js",
+      "as": "script",
+      "integrity": "sha384-eHjtYAOQ7sCuAR/NAdoXEMZH68BayAXgaZGsOoIAnLO9wwgP4TfrIyGV2hHKPK6U",
+      "crossOrigin": "anonymous",
+      "size": 288131
+    },
+    {
+      "url": "https://app.onekeytest.com/60561.2694ea4980.bundle.js",
+      "as": "script",
+      "integrity": "sha384-K7YWS7wbphHQGj6uuu9ABnvDIBKLP8QjwD2XTAbzdvlkB8wyLRyLNTKM7bhnNPDB",
+      "crossOrigin": "anonymous",
+      "size": 56792
+    },
+    {
+      "url": "https://app.onekeytest.com/49324.6658983346.bundle.js",
+      "as": "script",
+      "integrity": "sha384-2+AUaT0Bk4x7T2xz+y1pqLHphpHzFwR+O8BeQUEMFzgXI6iKi10a7jjnmJzPs2rb",
+      "crossOrigin": "anonymous",
+      "size": 63216
+    },
+    {
+      "url": "https://app.onekeytest.com/2683.c53f1f7d81.bundle.js",
+      "as": "script",
+      "integrity": "sha384-1Gmle9JtOGnVkQKSv//oP1qJgechPJxnKPBXGCnyOTPcIHmTVFRHlZpHnpqYIv1l",
+      "crossOrigin": "anonymous",
+      "size": 159627
+    },
+    {
+      "url": "https://app.onekeytest.com/78208.1eaa2aeee6.bundle.js",
+      "as": "script",
+      "integrity": "sha384-/rxlLIw/Zlb2jUzm/nHsV+4dFKFJa+fp/kFPEJuaUtGjmSluz8LWTDoTQfJA/Gus",
+      "crossOrigin": "anonymous",
+      "size": 150930
+    },
+    {
+      "url": "https://app.onekeytest.com/30415.e9149cf553.bundle.js",
+      "as": "script",
+      "integrity": "sha384-yv7FAqsl7cRDgK0krH8fFYd8ntZ5Wo+JRPfd2fL2zbDv2rsplj5yUCy8LYs/89Ck",
+      "crossOrigin": "anonymous",
+      "size": 190020
+    },
+    {
+      "url": "https://app.onekeytest.com/44670.9ab7dfedb0.bundle.js",
+      "as": "script",
+      "integrity": "sha384-iT7chaks57qLUouLhModQ6eFaAZ+YWQtuPzBrW+SyITPld4K+vUoORM+zJ1DSyNo",
+      "crossOrigin": "anonymous",
+      "size": 138065
+    },
+    {
+      "url": "https://app.onekeytest.com/81606.b52ef62917.bundle.js",
+      "as": "script",
+      "integrity": "sha384-sIPdtl+X/oOrX+3e6v96uTs/jeOX18BaXou2Q2TW2dKjY/JyDo8wCqCUr7FH5cbi",
+      "crossOrigin": "anonymous",
+      "size": 67300
+    },
+    {
+      "url": "https://app.onekeytest.com/main.0.0df758df8f.bundle.js",
+      "as": "script",
+      "integrity": "sha384-6KZcjkxPqRmQVpsxnOg1iDYB8BUGmuF4m8AnIxYdCx/ZdfmXbXm52OrZjXlbfcpE",
+      "crossOrigin": "anonymous",
+      "size": 270491
+    },
+    {
+      "url": "https://app.onekeytest.com/main.1.e82d6a3bee.bundle.js",
+      "as": "script",
+      "integrity": "sha384-3ZSbK8h2NzsBQcq5rJ1bY4IX0LzXD1Hg8ghY2y6nzKbW9zhchXOmDRErJMF+skcI",
+      "crossOrigin": "anonymous",
+      "size": 244143
+    },
+    {
+      "url": "https://app.onekeytest.com/main.2.c0761e9d52.bundle.js",
+      "as": "script",
+      "integrity": "sha384-6etdxRpWyI5FPAO3bBMYLW2vTXKtjXC07ewLT3ziSRTozwE8c+u6M1VybADqRd1w",
+      "crossOrigin": "anonymous",
+      "size": 213604
+    },
+    {
+      "url": "https://app.onekeytest.com/main.4.7958bbb96a.bundle.js",
+      "as": "script",
+      "integrity": "sha384-ogF7AwlqqfGSAZIHu3BrhVXxkP+66VbNi0vAW7YxP4lCQVgSiQaYexdwAb8F6JJ9",
+      "crossOrigin": "anonymous",
+      "size": 126847
+    },
+    {
+      "url": "https://app.onekeytest.com/main.5.25e4846b96.bundle.js",
+      "as": "script",
+      "integrity": "sha384-kMzT/bPonVg2NM3eMj48M2myMMifQMwhFNdNg+kOcxHWPkfTfkd51z2PW8M4/NHe",
+      "crossOrigin": "anonymous",
+      "size": 252755
+    },
+    {
+      "url": "https://app.onekeytest.com/main.6.e5888ed784.bundle.js",
+      "as": "script",
+      "integrity": "sha384-t4gMe0BOsICjMGVy8T1bNI5n+sItHNjWQmYJibs00GLMa/o+3Y/VXx9+fz7u8MbB",
+      "crossOrigin": "anonymous",
+      "size": 241998
+    },
+    {
+      "url": "https://app.onekeytest.com/main.7.74447b201a.bundle.js",
+      "as": "script",
+      "integrity": "sha384-/0k0KMBNRus2mRcHgoOva7tBKqeAlURrFF9xCavtsS5mguOhu8KGR9IHWZodHPIf",
+      "crossOrigin": "anonymous",
+      "size": 190460
+    },
+    {
+      "url": "https://app.onekeytest.com/main.8.4ecfb3b31c.bundle.js",
+      "as": "script",
+      "integrity": "sha384-68WMtRf7fK5peFRfXEMRsHoKqCWed/wdOaq3402cdLnAKTL/lPNOKeJyQVoXkXJa",
+      "crossOrigin": "anonymous",
+      "size": 225421
+    },
+    {
+      "url": "https://app.onekeytest.com/main.9.cfd2c47e4a.bundle.js",
+      "as": "script",
+      "integrity": "sha384-bVmQoW1ekXAIpcTk+UQJ65y/e0Ag0hUX06iPt1G89eOZMB7cuuZtHNBXzV9Pb9CN",
+      "crossOrigin": "anonymous",
+      "size": 154587
+    },
+    {
+      "url": "https://app.onekeytest.com/main.10.80acd28913.bundle.js",
+      "as": "script",
+      "integrity": "sha384-RorVKJroDHBbGwrjffXUywNDF7M8lU9UCY6BquV5BU0H4WWjMbVFeEXgB8Z0+Ddf",
+      "crossOrigin": "anonymous",
+      "size": 57315
+    },
+    {
+      "url": "https://app.onekeytest.com/main.11.e91b962391.bundle.js",
+      "as": "script",
+      "integrity": "sha384-w2QOhdDhEKLy1CQMpXF5v3UiRJbP52PNyAm+xF1zs5DYqkv9JW9a9mebwmcePUUj",
+      "crossOrigin": "anonymous",
+      "size": 85678
+    },
+    {
+      "url": "https://app.onekeytest.com/main.12.452eb474cc.bundle.js",
+      "as": "script",
+      "integrity": "sha384-EsKQxo/YNgQYRobDPD6BkoX9E9hUR4QGgsivZtGtPIxJcStGa+uAjQRKkWBI4ZYX",
+      "crossOrigin": "anonymous",
+      "size": 223859
+    },
+    {
+      "url": "https://app.onekeytest.com/main.13.cf2770055b.bundle.js",
+      "as": "script",
+      "integrity": "sha384-ltY5Ks+0+LgiYC5cSL8tl0YXHwzfJCmFs/ScnHkEFqa0R3O0fAnYkYzeHmnM+hJa",
+      "crossOrigin": "anonymous",
+      "size": 81600
+    },
+    {
+      "url": "https://app.onekeytest.com/main.3.85dd42595e.css",
+      "as": "style",
+      "integrity": "sha384-+SLD5yH709H9JvKc2q1S8AVj1hmWIQVKWU4DLhqFr4VnY5E6+RieDvBYzdVwMbMy",
+      "crossOrigin": "anonymous",
+      "size": 21981
+    }
+  ]
+}

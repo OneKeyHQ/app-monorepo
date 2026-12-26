@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[25913],{126240(e,t,a){var s=a(595838);let c=class SimpleDbEntityDeviceWarranty extends s.t{constructor(...e){super(...e),this.entityName="deviceWarranty",this.enableCache=!1}async getRecord(e){return(await this.getRawData())?.devices?.[e]}async updateRecord(e,t){let a=await this.setRawData(a=>({devices:{...a?.devices,[e]:t(a?.devices?.[e])}}));return a?.devices[e]}};a.d(t,{},{SimpleDbEntityDeviceWarranty:c})}}]);
+//# sourceMappingURL=25913.f4763c34d6.chunk.js.map

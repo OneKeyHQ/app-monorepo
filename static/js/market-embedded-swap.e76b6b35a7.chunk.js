@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[96603],{331362(e,r,a){function normalizeSearchText(e){return e.trim().toLowerCase().replaceAll("_","-").normalize("NFD").replace(/[\u0300-\u036f]/g,"")}a.d(r,{},{F:normalizeSearchText})}}]);
+//# sourceMappingURL=market-embedded-swap.e76b6b35a7.chunk.js.map

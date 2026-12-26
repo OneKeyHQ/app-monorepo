@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[35196],{527479(a,e,t){t.r(e);var r=t(361047),u=t(922876);t.d(e,{},{default:async(a,e)=>{let t=e?.urlResult;if(t?.data?.urlParamList){let a=t?.data?.origin;if([r.rq,r.$U,r.km].includes(a)&&t?.data?.pathname==="/modal/update/preview")return{type:u.Wb.UPDATE_PREVIEW,data:{}}}return null}})}}]);
+//# sourceMappingURL=35196.8c9f7a5214.chunk.js.map

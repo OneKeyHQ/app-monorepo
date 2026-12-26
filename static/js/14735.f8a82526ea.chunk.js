@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[14735],{793362(e,s,t){var a=t(595838);let l=class SimpleDbEntityLegacyWalletNames extends a.t{constructor(...e){super(...e),this.entityName="legacyWalletNames",this.enableCache=!1}};t.d(s,{},{SimpleDbEntityLegacyWalletNames:l})}}]);
+//# sourceMappingURL=14735.f8a82526ea.chunk.js.map
