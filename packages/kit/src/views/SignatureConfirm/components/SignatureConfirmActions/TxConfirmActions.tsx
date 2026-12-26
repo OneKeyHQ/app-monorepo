@@ -1279,6 +1279,11 @@ function TxConfirmActions(props: IProps) {
               id: ETranslations.feedback_transaction_submitted,
             }),
         icon: isFeeSponsored ? 'GiftSolid' : undefined,
+        // The background says it as well when it cannot tell whether this page
+        // is still open. The same id leaves one message.
+        toastId: newUnsignedTxs[0].perpsDepositInfo
+          ? result[0].signedTx.txid
+          : undefined,
       });
 
       const signedTx = result[0].signedTx;

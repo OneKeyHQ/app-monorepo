@@ -116,6 +116,7 @@ export enum EAtomNames {
   perpTokenSelectorTabsAtom = 'perpTokenSelectorTabsAtom',
   perpTokenFavoritesPersistAtom = 'perpTokenFavoritesPersistAtom',
   perpsDepositOrderAtom = 'perpsDepositOrderAtom',
+  perpsDepositSendingAtom = 'perpsDepositSendingAtom',
   perpsUnifoldActiveRecipientAtom = 'perpsUnifoldActiveRecipientAtom',
   perpsUnifoldDepositTrackingAtom = 'perpsUnifoldDepositTrackingAtom',
   perpsLastUsedLeverageAtom = 'perpsLastUsedLeverageAtom',

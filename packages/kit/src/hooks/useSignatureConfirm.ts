@@ -17,6 +17,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
   IApproveInfo,
+  IPerpsDepositInfo,
   ITransferInfo,
   ITransferPayload,
   IWrappedInfo,
@@ -82,6 +83,7 @@ type IBuildUnsignedTxParams = {
   wrappedInfo?: IWrappedInfo;
   swapInfo?: ISwapTxInfo;
   stakingInfo?: IStakingInfo;
+  perpsDepositInfo?: IPerpsDepositInfo;
   onSuccess?: (data: ISendTxOnSuccessData[]) => void;
   onLateBroadcastAccepted?: (
     fact: IBroadcastAcceptedFact,

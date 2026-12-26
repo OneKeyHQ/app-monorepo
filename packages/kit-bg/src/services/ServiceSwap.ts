@@ -18,7 +18,10 @@ import {
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { XMR_DECIMALS } from '@onekeyhq/shared/src/config/xmr';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
-import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
+import {
+  PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS,
+  PERPS_NETWORK_ID,
+} from '@onekeyhq/shared/src/consts/perp';
 import {
   IMPL_BCH,
   IMPL_BTC,
@@ -72,6 +75,7 @@ import {
   buildSwapLiveActivitySnapshot,
   getSwapLiveActivityOrderKey,
 } from '@onekeyhq/shared/src/utils/liveActivityUtils';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
@@ -135,7 +139,10 @@ import {
   checkWrappedTokenPair,
   equalTokenNoCaseSensitive,
 } from '@onekeyhq/shared/src/utils/tokenUtils';
-import type { IServerNetwork } from '@onekeyhq/shared/types';
+import {
+  EXT_UI_TO_BG_PORT_NAME,
+  type IServerNetwork,
+} from '@onekeyhq/shared/types';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import {
   HYPERLIQUID_DEPOSIT_ADDRESS,
@@ -226,6 +233,7 @@ import {
   filterSwapHistoryPendingList,
   inAppNotificationAtom,
   perpsDepositOrderAtom,
+  perpsDepositSendingAtom,
   settingsAtom,
   settingsPersistAtom,
   swapLimitOrdersLoadingAtom,
@@ -297,7 +305,11 @@ import {
 import type { IAllNetworkAccountInfo } from './ServiceAllNetwork/ServiceAllNetwork';
 import type { ISwapTwapStaticInput } from './swapTwap/swapTwapContract';
 import type { IStockFundingNetworkHoldings } from './utils/swapStockFundingUtils';
-import type { IApproveInfo } from '../vaults/types';
+import type {
+  IPerpsDepositOrderAtom,
+  IPerpsDepositSending,
+} from '../states/jotai/atoms';
+import type { IApproveInfo, IPerpsDepositInfo } from '../vaults/types';
 
 const SWAP_REFERRAL_LOOKUP_TIMEOUT_MS = 3000;
 const SWAP_TOKEN_SEARCH_CANCELLATION_TTL_MS = 5 * 60 * 1000;
@@ -8281,6 +8293,136 @@ export default class ServiceSwap extends ServiceBase {
       }
     } catch (e) {
       console.error(e);
+    }
+  }
+
+  // The step and the kind of the error only, nothing about the deposit.
+  private logPerpDepositError(step: 'note' | 'order', error: unknown) {
+    defaultLogger.app.error.log(
+      `[perp-deposit] step=${step} outcome=failed error=${
+        error instanceof Error ? error.name : typeof error
+      }`,
+    );
+  }
+
+  // Runs the sending of a Perps deposit. Its form can be closed before it ends,
+  // so what keeps a second deposit from being started meanwhile, and what is
+  // left of this one afterwards, is kept here.
+  async withPerpDeposit<T extends { txid: string }>({
+    deposit,
+    pageSignal,
+    submit,
+  }: {
+    deposit: IPerpsDepositInfo;
+    // Aborted when the confirm page is left. Not set without a confirm page.
+    pageSignal?: AbortSignal;
+    submit: () => Promise<T>;
+  }): Promise<T> {
+    // A write that fails must not stop a deposit, nor report a sent one as
+    // failed.
+    const updateSending = (
+      update: (prev: IPerpsDepositSending[]) => IPerpsDepositSending[],
+    ) =>
+      perpsDepositSendingAtom
+        .set(update)
+        .catch((e) => this.logPerpDepositError('note', e));
+    const ports = this.backgroundApi.bridgeExtBg?.ports ?? {};
+    const windowPortIds = Object.keys(ports).filter(
+      (portId) => ports[portId].name === EXT_UI_TO_BG_PORT_NAME,
+    );
+    const id = generateUUID();
+    const receiverAddress = deposit.receiverAddress.toLowerCase();
+    // The forms of the account are locked meanwhile, but not a confirm page that
+    // is already open in another extension window.
+    let isOtherInFlight = false;
+    await updateSending((prev) => {
+      isOtherInFlight = prev.some(
+        (item) =>
+          item.receiverAddress === receiverAddress &&
+          Math.abs(Date.now() - item.startedAt) <
+            PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS,
+      );
+      return isOtherInFlight
+        ? prev
+        : [...prev, { id, receiverAddress, startedAt: Date.now() }];
+    });
+    if (isOtherInFlight) {
+      throw new OneKeyLocalError({
+        message: appLocale.intl.formatMessage({
+          id: ETranslations.perp_unifold_deposit_processing__title,
+        }),
+        autoToast: true,
+      });
+    }
+    try {
+      const result = await submit();
+      // A closed extension window takes its confirm page with it unnoticed.
+      const isWindowClosed = windowPortIds.some((portId) => !ports[portId]);
+      await this.followPerpDeposit({
+        deposit,
+        txId: result.txid,
+        pageSignal: isWindowClosed ? undefined : pageSignal,
+      });
+      return result;
+    } finally {
+      await updateSending((prev) => prev.filter((item) => item.id !== id));
+    }
+  }
+
+  // Says that a deposit was sent when no confirm page does, and adds its order.
+  // Never throws: the deposit is on its way.
+  async followPerpDeposit({
+    deposit,
+    txId,
+    pageSignal,
+  }: {
+    deposit: IPerpsDepositInfo;
+    txId: string;
+    pageSignal?: AbortSignal;
+  }) {
+    try {
+      const { orders } = await perpsDepositOrderAtom.get();
+      if (orders.some((item) => item.fromTxId === txId)) {
+        return;
+      }
+      const showSentToast = () => {
+        void this.backgroundApi.serviceApp.showToast({
+          method: 'success',
+          title: appLocale.intl.formatMessage({
+            id: ETranslations.feedback_transaction_submitted,
+          }),
+          message: appLocale.intl.formatMessage(
+            {
+              id: ETranslations.perp_toast_deposit_success_eta_one_minute__msg,
+            },
+            {
+              amount: new BigNumber(deposit.fromAmount).toFixed(),
+              token: deposit.token.symbol,
+            },
+          ),
+          // Toasts without an id are told apart by their title.
+          toastId: txId,
+        });
+      };
+      if (pageSignal && !pageSignal.aborted) {
+        // The page can still be left before it gets to say it.
+        pageSignal.addEventListener('abort', showSentToast, { once: true });
+      } else {
+        showSentToast();
+      }
+      const order: IPerpsDepositOrderAtom = {
+        ...omit(deposit, ['receiverAddress', 'fromAmount']),
+        fromTxId: txId,
+        status: ESwapTxHistoryStatus.PENDING,
+        time: Date.now(),
+      };
+      await perpsDepositOrderAtom.set((prev) => ({
+        ...prev,
+        orders: [...prev.orders, order],
+      }));
+      void this.perpDepositOrderFetchLoop(order);
+    } catch (e) {
+      this.logPerpDepositError('order', e);
     }
   }
 

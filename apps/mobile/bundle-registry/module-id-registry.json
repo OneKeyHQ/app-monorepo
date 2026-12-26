@@ -27273,6 +27273,7 @@
     "packages/kit/src/views/Perp/hooks/usePerpsChartOrderMenu.ts": 7685,
     "packages/kit/src/views/Perp/hooks/usePerpsChartPanelInstrument.ts": 20661,
     "packages/kit/src/views/Perp/hooks/usePerpsCrossAvailableAfterMaintenance.ts": 3637,
+    "packages/kit/src/views/Perp/hooks/usePerpsDepositInFlight.ts": 14724,
     "packages/kit/src/views/Perp/hooks/usePerpsFavorites.ts": 18670,
     "packages/kit/src/views/Perp/hooks/usePerpsLogo.tsx": 10240,
     "packages/kit/src/views/Perp/hooks/usePerpsMarketDataFreshness.ts": 16410,

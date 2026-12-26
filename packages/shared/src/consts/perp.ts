@@ -93,6 +93,13 @@ export const DISABLE_PERPS_WALLET_BIND = false;
 export const PERPS_CONFIG_FETCH_MAX_RETRIES = 3;
 export const PERPS_CONFIG_FETCH_RETRY_INTERVAL_MS = 3000;
 
+// How long a deposit that is still being prepared or sent can keep the next one
+// out, so that a request nobody ever answers does not do it for good. Longer
+// than the 15 minutes after which WalletConnect ends a request by itself.
+export const PERPS_DEPOSIT_IN_FLIGHT_LIMIT_MS = timerUtils.getTimeDurationMs({
+  minute: 20,
+});
+
 // Product-configured fixed fee for Unifold conversion routes. Keep the value
 // outside the UI until the supported-assets response exposes a per-route fee.
 export const UNIFOLD_THIRD_PARTY_CONVERSION_FEE_PERCENT = 0.25;
