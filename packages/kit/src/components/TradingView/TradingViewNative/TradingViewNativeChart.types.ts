@@ -20,6 +20,7 @@ import type {
   ITradingViewNativeInitialRightOffset,
   ITradingViewNativeLiquidationMapHover,
   ITradingViewNativePriceSelection,
+  ITradingViewNativeProps,
   ITradingViewNativeReferenceLineAction,
 } from './types';
 import type { ITradingViewNativeCompareRenderSeries } from './utils/chartCompare';
@@ -76,6 +77,7 @@ export interface ITradingViewNativeChartProps {
   onLiquidationMapHover?: (
     hover: ITradingViewNativeLiquidationMapHover | null,
   ) => void;
+  onPriceRangeDrawn?: ITradingViewNativeProps['onPriceRangeDrawn'];
   chartSettings: ITradingViewNativeChartSettings;
   chartType: ITradingViewNativeChartType;
   chartPictureVersion: number;

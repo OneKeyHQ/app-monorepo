@@ -828,6 +828,18 @@ describe('extendPerpLiquidationMapTradedRange', () => {
     expect(extend(range, [], [100])).toBe(range);
   });
 
+  it('counts the whole candle of the minute the snapshot was taken in', () => {
+    const candles = [candle(-1, 130, 70), candle(0, 102, 99)];
+    expect(
+      extendPerpLiquidationMapTradedRange({
+        asOf: asOf + 59_000,
+        candles,
+        prices: [],
+        range,
+      }),
+    ).toMatchObject({ high: 102, low: 99 });
+  });
+
   it('counts what the candle of the snapshot gained since it was first seen', () => {
     // Its high and low may be from before the snapshot.
     const first = extend(range, [candle(-24, 105, 98)]);

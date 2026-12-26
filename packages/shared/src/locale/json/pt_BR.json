@@ -4390,6 +4390,7 @@
   "perp_liquidation_map_more_longs__desc": "{ratio}× mais long",
   "perp_liquidation_map_more_shorts__desc": "{ratio}× mais short",
   "perp_liquidation_map_no_data__desc": "Dados de liquidação indisponíveis",
+  "perp_liquidation_map_none_in_view__desc": "Sem níveis de liquidação na tela",
   "perp_liquidation_map_notional__title": "Nocional",
   "perp_liquidation_map_only_longs__desc": "Só long",
   "perp_liquidation_map_only_shorts__desc": "Só short",
