@@ -3354,7 +3354,7 @@ function EarnLoanRouterPage() {
           <HeightTransition duration={POSITION_FOLD_MS} hide={!isPositionOpen}>
             <YStack
               pt={isWindowColumns ? '$2' : '$3'}
-              gap="$3"
+              gap={isWindowColumns ? '$2' : '$3'}
               aria-hidden={!isPositionOpen}
             >
               <EarnFormRow
@@ -4932,7 +4932,7 @@ function EarnLoanRouterPage() {
           over the foot: what an amount brings comes over it, so it stays
           where it is (OK-70465) */}
         {isBeside ? (
-          <YStack flex={1} jc="flex-end" gap="$3" mt="$-2">
+          <YStack flex={1} jc="flex-end" gap="$3" mt="$-1">
             {liquidation}
             {details}
           </YStack>
