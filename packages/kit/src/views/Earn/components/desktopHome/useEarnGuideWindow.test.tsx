@@ -32,6 +32,7 @@ const mockPayParams = jest.fn<void, [unknown]>();
 const mockWaysParams = jest.fn<void, [IUseEarnWaysParams]>();
 const mockScopeParams = jest.fn<void, [unknown]>();
 let mockGuide: IEarnGuide;
+let mockIsDesktop = false;
 let mockKeyboard = false;
 let mockSelectorCurrent = true;
 let mockFeeWays: IEarnWaysState;
@@ -64,6 +65,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNative: false },
+}));
+jest.mock('../../hooks/useEarnLayout', () => ({
+  useIsEarnDesktopDesign: () => mockIsDesktop,
 }));
 jest.mock('../../earnUtils', () => ({
   EarnNavigation: {
@@ -171,6 +175,7 @@ beforeEach(() => {
   mockOpenWindowCard.mockImplementation(() => mockRelease);
   mockPopToHome.mockResolvedValue(undefined);
   mockGuide = guideAt('deposit');
+  mockIsDesktop = false;
   mockKeyboard = false;
   mockSelectorCurrent = true;
   mockFeeWays = ways();
@@ -360,6 +365,31 @@ it('closes only the card with its X, and keeps it off the button under the keybo
   const { result } = renderWindow();
   expect(result.current.footerSlot?.card).toBeUndefined();
   expect(result.current.footerSlot?.ways).toBe(mockFeeWays);
+});
+
+// OK-70234: the form tops up the coin it deposits before the fee's
+it('gives the button back to the form with the closed card on the desktop', () => {
+  mockIsDesktop = true;
+  mockGuide = guideAt('fee');
+  mockFeeWays = ways({
+    active: true,
+    button: { label: 'Top up ETH', loading: false, disabled: false },
+  });
+  const { result, rerender } = renderWindow();
+  expect(result.current.footerAction?.text).toBe('Top up ETH');
+  act(() => result.current.footerSlot?.card?.onClose());
+  expect(result.current.footerAction).toBeUndefined();
+  expect(result.current.footerSlot).toBeUndefined();
+  // Nothing in the wallet pays: the next step's card runs its own again
+  mockGuide = guideAt('deposit');
+  mockPay = { ...mockPay, heldTokens: [] };
+  mockUsdcWays = ways({
+    purpose: 'balance',
+    active: true,
+    button: { label: 'Top up USDC', loading: false, disabled: false },
+  });
+  rerender({ isGuide: true, isGuideOffer: true });
+  expect(result.current.footerAction?.text).toBe('Top up USDC');
 });
 
 // OK-70031: Android reports no keyboard for the form's in-app keypad

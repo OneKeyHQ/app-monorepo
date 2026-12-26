@@ -336,3 +336,17 @@ it('stays open when the swap is closed without a broadcast', async () => {
   rerender();
   expect(mockPopStack).not.toHaveBeenCalled();
 });
+
+// OK-70234: an Earn form opens Swap itself, and reports what it sent
+it("closes once the opener's own swap is broadcast", () => {
+  const { result, rerender } = renderHook(() =>
+    useReceiveStockTopUpSwap(undefined, mockShowError),
+  );
+  mockIsFocused = false;
+  rerender();
+  act(() => result.current.onSwapBroadcast());
+  expect(mockPopStack).not.toHaveBeenCalled();
+  mockIsFocused = true;
+  rerender();
+  expect(mockPopStack).toHaveBeenCalledTimes(1);
+});

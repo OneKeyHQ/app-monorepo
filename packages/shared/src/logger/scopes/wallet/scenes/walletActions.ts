@@ -195,7 +195,7 @@ export class WalletActionsScene extends BaseScene {
     tokenAddress,
     walletType,
   }: {
-    source: 'swap' | 'perp';
+    source: 'swap' | 'perp' | 'earn';
     swapType?: 'twap';
     entry?: ITwapTopUpEntry;
     networkId: string;

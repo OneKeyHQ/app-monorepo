@@ -25,7 +25,8 @@ const RISK_CONFIRM_NAVIGATE_DELAY_MS = 100;
  * The swap finds its own source once open, so the page just asks ahead.
  *
  * Once that swap is broadcast it closes itself, and this page follows as soon
- * as it is back in front, which returns the user to the buy they came from.
+ * as it is back in front, which returns the user to the buy they came from. An
+ * opener that runs its own swap (Earn) reports it with `onSwapBroadcast`.
  */
 export function useReceiveStockTopUpSwap(
   request: IReceiveStockTopUpParams | undefined,
@@ -80,14 +81,13 @@ export function useReceiveStockTopUpSwap(
     navigation.popStack();
   }, [isFocused, isSwapBroadcast, navigation]);
 
+  const onSwapBroadcast = useCallback(() => setIsSwapBroadcast(true), []);
+
   const onPress = useCallback(() => {
     if (!request) return;
     const openSwap = (topUp: IReceiveStockTopUpParams) => {
       navigation.pushModal(
-        ...buildSwapStockTopUpRoute({
-          request: topUp,
-          onSwapBroadcast: () => setIsSwapBroadcast(true),
-        }),
+        ...buildSwapStockTopUpRoute({ request: topUp, onSwapBroadcast }),
       );
     };
     // Only TWAP supplies a buy token. Stock top-ups already use the selected pay token.
@@ -155,7 +155,15 @@ export function useReceiveStockTopUpSwap(
       });
     };
     void checkDestination().catch(fail);
-  }, [checkRiskToken, clearAttempt, isFocused, navigation, onError, request]);
+  }, [
+    checkRiskToken,
+    clearAttempt,
+    isFocused,
+    navigation,
+    onError,
+    onSwapBroadcast,
+    request,
+  ]);
 
-  return { onPress, isLoading };
+  return { onPress, isLoading, onSwapBroadcast };
 }

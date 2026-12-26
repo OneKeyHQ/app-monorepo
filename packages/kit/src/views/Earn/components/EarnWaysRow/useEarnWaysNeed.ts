@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { isEarnWayShort } from './earnWays.utils';
+import { isEarnWayNeedShort } from './earnWays.utils';
 
 import type { IEarnWayNeed, IEarnWayPurpose } from './earnWays.types';
 
@@ -18,7 +18,9 @@ export function useEarnWaysNeed({
   feeNeed: IEarnWayNeed | undefined;
   isFeeShort: boolean;
 }) {
-  const isBalanceShort = isEarnWayShort(balanceNeed?.amount);
+  const isBalanceShort = Boolean(
+    balanceNeed && isEarnWayNeedShort(balanceNeed),
+  );
   let shortPurpose: IEarnWayPurpose | undefined;
   if (isBalanceShort) shortPurpose = 'balance';
   else if (isFeeShort) shortPurpose = 'fee';

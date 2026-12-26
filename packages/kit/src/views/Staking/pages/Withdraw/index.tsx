@@ -13,6 +13,7 @@ import {
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { EarnProviderMirror } from '@onekeyhq/kit/src/views/Earn/EarnProviderMirror';
 import {
   getEarnAnalyticsLayout,
   useIsEarnDesktopDesign,
@@ -20,6 +21,7 @@ import {
 import { isEarnDoneWindowFrame } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouterModalSize';
 import { EarnWithdrawDone } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnWithdrawDone';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms/jotaiContextStoreMap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IModalStakingParamList } from '@onekeyhq/shared/src/routes';
@@ -590,9 +592,11 @@ export default function WithdrawPageWithProvider() {
       }}
       enabledNum={[0]}
     >
-      <DiscoveryBrowserProviderMirror>
-        <WithdrawPage />
-      </DiscoveryBrowserProviderMirror>
+      <EarnProviderMirror storeName={EJotaiContextStoreNames.earn}>
+        <DiscoveryBrowserProviderMirror>
+          <WithdrawPage />
+        </DiscoveryBrowserProviderMirror>
+      </EarnProviderMirror>
     </AccountSelectorProviderMirror>
   );
 }

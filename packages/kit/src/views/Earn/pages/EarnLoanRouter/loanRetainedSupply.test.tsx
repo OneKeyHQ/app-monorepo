@@ -180,6 +180,7 @@ type IMockWays = {
 const mockWaysRun = jest.fn(async () => {});
 let mockWays: IMockWays = { visible: false, active: false, run: mockWaysRun };
 const mockWaysParams = jest.fn();
+const mockPromiseDeps = jest.fn<void, [unknown[]]>();
 let mockFeeShort = false;
 const mockRoute = {
   key: 'route',
@@ -411,7 +412,10 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
   }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
-  usePromiseResult: () => ({ result: undefined }),
+  usePromiseResult: (_run: unknown, deps: unknown[]) => {
+    mockPromiseDeps(deps);
+    return { result: undefined };
+  },
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/earn', () => ({
   useEarnAtom: () => [{ availableAssetsByType: {} }],
@@ -479,7 +483,7 @@ jest.mock('../../components/EarnWaysRow', () => {
     buildEarnTransferNeed: utils.buildEarnTransferNeed,
     getEarnWaysSecondaryAction: (ways: IMockWays) => ways.secondary,
     isEarnTransferSent: () => false,
-    isEarnWayShort: utils.isEarnWayShort,
+    isEarnWayNeedShort: utils.isEarnWayNeedShort,
     shouldEstimateEarnFee: utils.shouldEstimateEarnFee,
     showEarnErrorToast: jest.fn(),
     useEarnWays: (params: unknown) => {
@@ -493,6 +497,9 @@ jest.mock('../../components/EarnWaysRow', () => {
       refresh: jest.fn(),
     }),
     useEarnFeeShortReason: () => (mockFeeShort ? 'Not enough ETH' : undefined),
+    EarnFeeShortReason: ({ children }: { children?: ReactNode }) => (
+      <div data-testid="earn-fee-short-reason">{children}</div>
+    ),
     EarnWaysRow: ({
       ways,
       compact,
@@ -1088,6 +1095,7 @@ beforeEach(() => {
   mockWays = { visible: false, active: false, run: mockWaysRun };
   mockWaysRun.mockClear();
   mockWaysParams.mockClear();
+  mockPromiseDeps.mockClear();
   mockFeeShort = false;
   mockPayWith.isSwapping = false;
   mockPayWith.isBridging = false;
@@ -2447,6 +2455,94 @@ it('says a fee the account cannot pay on the fee line, and holds the button', ()
   expect(screen.queryByTestId('earn-ways-row')).toBeNull();
   expect(mockWaysParams.mock.lastCall?.[0]).toMatchObject({ purpose: 'fee' });
   expect(screen.getByTestId<HTMLButtonElement>('submit').disabled).toBe(true);
+});
+
+// OK-70234: the desktop's button names the coin, so the line says only why
+it('says a fee the account cannot pay in one line over the button on the desktop', () => {
+  mockDesktopDesign = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockFeeShort = true;
+  mockWays = {
+    visible: false,
+    active: true,
+    button: { label: 'Top up ETH', loading: false, disabled: false },
+    run: mockWaysRun,
+  };
+  render(<EarnLoanRouter />);
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '1' },
+  });
+  expect(screen.getByTestId('earn-fee-short-reason').textContent).toBe(
+    'Not enough ETH',
+  );
+  expect(screen.queryByTestId('earn-ways-row-compact')).toBeNull();
+  const submit = screen.getByTestId<HTMLButtonElement>('submit');
+  expect(submit.textContent).toBe('Top up ETH');
+  fireEvent.click(submit);
+  expect(mockWaysRun).toHaveBeenCalledTimes(1);
+});
+
+// A native coin's reserve has the empty address (OK-70234)
+it('prices the fee of a native collateral, which the same coin pays', () => {
+  mockRun.fundedSupplyAmount = undefined;
+  Object.assign(mockRoute.collateral, { address: '', reserveAddress: '' });
+  try {
+    render(<EarnLoanRouter />);
+    fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+      target: { value: '1' },
+    });
+    expect(mockPromiseDeps).toHaveBeenCalledWith([
+      {
+        networkId: 'evm--1',
+        provider: 'aave',
+        marketAddress: '0xmarket',
+        reserveAddress: '',
+        accountId: 'account',
+        action: 'supply',
+        amount: '1',
+      },
+    ]);
+  } finally {
+    Object.assign(mockRoute.collateral, {
+      address: '0xeth',
+      reserveAddress: '0xeth',
+    });
+  }
+});
+
+// With a position there may be nothing to supply: a loan alone goes on
+// (OK-70234)
+it('asks for the collateral at once on the desktop, with none held and no position', () => {
+  mockDesktopDesign = true;
+  mockRun.fundedSupplyAmount = undefined;
+  mockFacts = {
+    ...mockFacts,
+    walletBalance: '0',
+    collateralValue: 0,
+    debtValue: 0,
+  };
+  const view = render(<EarnLoanRouter />);
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '' },
+  });
+  expect(mockWaysParams.mock.lastCall?.[0]).toMatchObject({
+    enabled: true,
+    purpose: 'balance',
+    need: {
+      amount: '0',
+      held: '0',
+      open: true,
+      networkId: 'evm--1',
+      token: expect.objectContaining({ symbol: 'ETH' }),
+    },
+  });
+  mockFacts = { ...mockFacts, collateralValue: 1000 };
+  view.rerender(<EarnLoanRouter />);
+  expect(mockWaysParams.mock.lastCall?.[0]).toMatchObject({ need: undefined });
+  mockFacts = { ...mockFacts, collateralValue: 0 };
+  mockDesktopDesign = false;
+  view.rerender(<EarnLoanRouter />);
+  expect(mockWaysParams.mock.lastCall?.[0]).toMatchObject({ need: undefined });
 });
 
 // Native keeps its own forms for this

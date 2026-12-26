@@ -4,7 +4,13 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 /** What is short: the coin that pays the fee, or the amount's token. */
 export type IEarnWayPurpose = 'fee' | 'balance';
 
-export type IEarnWayKind = 'bridge' | 'swap' | 'card' | 'receive';
+export type IEarnWayKind =
+  | 'bridge'
+  | 'swap'
+  | 'card'
+  | 'receive'
+  /** The desktop's one way in: the Receive window (OK-70234) */
+  | 'topUp';
 
 /** The token the form needs more of, and where the account needs it. */
 export type IEarnWayNeed = {
@@ -18,8 +24,8 @@ export type IEarnWayNeed = {
   amount: string;
   /**
    * The coin itself is missing, in no set amount (the Earn guide with nothing
-   * to pay with, D124): short until the account holds some, with only the
-   * ways in from outside, their labels naming no amount
+   * to pay with, D124; on the desktop a balance of zero before an amount is
+   * typed): short until the account holds some, its labels naming no amount
    */
   open?: boolean;
   /** What the account holds there now, in display units, when known. */
@@ -41,7 +47,7 @@ export type IEarnWaySource = {
 };
 
 export type IEarnWay = {
-  /** 'card', 'receive', or the kind and the source's key. */
+  /** 'card', 'receive', 'topUp', or the kind and the source's key. */
   key: string;
   kind: IEarnWayKind;
   /** The held balance a bridge or swap spends. */
@@ -54,7 +60,7 @@ export type IEarnWaysPhase =
   | 'idle'
   /** A bridge or swap runs: the row is locked and the button waits. */
   | 'funding'
-  /** Card or Another wallet was opened; balances are polled, nothing locks. */
+  /** Card, Another wallet or the Receive window was opened; balances are polled, nothing locks. */
   | 'watching'
   /** The balance landed: the button says so, briefly. */
   | 'added';
@@ -86,7 +92,7 @@ export type IEarnWaysState = {
   locked: boolean;
   /** While a bridge or swap runs; the fee row shows it (EarnWaysFundingValue). */
   funding: IEarnWaysFunding | undefined;
-  /** The row has ways to show. */
+  /** The row has ways to show; never where the button opens the Receive window. */
   visible: boolean;
   /** The form's button belongs to the ways: show `button` and call run(). */
   active: boolean;

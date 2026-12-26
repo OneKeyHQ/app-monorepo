@@ -50,6 +50,8 @@ import type {
 } from '@onekeyhq/shared/types/swap/types';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
+
 import { showEarnErrorToast } from './earnErrorToast';
 import {
   buildEarnTransferKey,
@@ -67,6 +69,7 @@ import {
   getEarnWayTokenAddress,
   isEarnWayNeedShort,
 } from './earnWays.utils';
+import { useEarnWaysWalletSources } from './useEarnWaysWalletSources';
 
 import type {
   IEarnWay,
@@ -93,6 +96,12 @@ const ADDED_MS = 1600;
 const LONG_PENDING_MS = SWAP_HISTORY_LONG_PENDING_WARNING_THRESHOLD_MS;
 
 const isOwnWay = (kind: IEarnWayKind) => kind === 'bridge' || kind === 'swap';
+
+// The desktop's button opens the Receive window, as Swap's top up does: it
+// buys, receives, and swaps where the wallet's own balances cover the need
+const TOP_UP_WAY: IEarnWay = { key: 'topUp', kind: 'topUp' };
+const TOP_UP_WAYS: IEarnWay[] = [TOP_UP_WAY];
+const NO_WAYS: IEarnWay[] = [];
 
 type IEarnWayRun = {
   kind: IEarnWayKind;
@@ -310,7 +319,10 @@ export type IUseEarnWaysParams = {
   /** What is short; pass it whenever the target is known, amount '0' when nothing is */
   need: IEarnWayNeed | undefined;
   purpose: IEarnWayPurpose;
-  /** The wallet's balances elsewhere, e.g. Pay with's list across networks */
+  /**
+   * The wallet's balances elsewhere, e.g. Pay with's list across networks;
+   * the desktop reads them itself where a form has no such list
+   */
   sources?: IEarnWaySource[];
   /** Reads the balances behind `need` again; polled while a way runs */
   refresh?: () => unknown;
@@ -352,12 +364,13 @@ export type IEarnWaysSendTransfer = (
  * the row opens the Swap modal (never a combined order) and locks the row
  * until Swap history and the balance say it is over; a whole payment is sent
  * from the form where it can be; Card and Another wallet open their page and
- * keep polling the balance without locking anything.
+ * keep polling the balance without locking anything. The desktop has no row:
+ * its button tops the coin up in the Receive window, which offers the swap.
  */
 export function useEarnWays({
   need,
   purpose,
-  sources,
+  sources: formSources,
   refresh,
   isCurrent,
   verifyCurrent,
@@ -412,6 +425,15 @@ export function useEarnWays({
     !(isBotWallet && isBotWalletDeactivated),
   );
   const isShort = Boolean(canUseWallet && need && isEarnWayNeedShort(need));
+
+  const isDesktopDesign = useIsEarnDesktopDesign();
+  // A whole payment pays from Pay with's own token: nothing to top up
+  const isTopUp = isDesktopDesign && !transfer;
+  const walletSources = useEarnWaysWalletSources({
+    need,
+    enabled: isTopUp && isShort && !formSources,
+  });
+  const sources = isTopUp ? (formSources ?? walletSources) : formSources;
 
   const sourceNetworkIds = (sources ?? [])
     .map((source) => source.networkId)
@@ -494,7 +516,7 @@ export function useEarnWays({
   // The form's own send is out with the wallet: its answer ends the run, not
   // the focus coming back from the confirmation
   const isSendingRef = useRef(false);
-  const ways = useMemo(() => {
+  const listedWays = useMemo(() => {
     if (!isShort || !currentAvailability) return [];
     if (transferSource && transferAmount !== undefined)
       return buildEarnTransferWays({
@@ -514,16 +536,23 @@ export function useEarnWays({
     transferAmount,
     transferSource,
   ]);
+  let ways = listedWays;
+  if (isTopUp) ways = isShort ? TOP_UP_WAYS : NO_WAYS;
+  // The wallet's own balance the Receive window's swap row spends
+  const topUpSwapWay = isTopUp
+    ? listedWays.find((way) => isOwnWay(way.kind))
+    : undefined;
 
   const [run, setRun] = useState<IEarnWayRun>();
   const fundingRun = run && isOwnWay(run.kind) ? run : undefined;
 
   // A bridge or swap is followed for the need it started for, not for the
   // need on screen, which can drop out for a while (a fee estimated again,
-  // the amount cleared) while the order is still on its way.
+  // the amount cleared) while the order is still on its way. One started from
+  // the Receive window is for the need that window was opened for.
   let activeFundingAddress: string | null = null;
-  if (fundingRun) {
-    activeFundingAddress = fundingRun.tokenAddress;
+  if (run) {
+    activeFundingAddress = run.tokenAddress;
   } else if (need) {
     activeFundingAddress = getEarnWayTokenAddress(need.token);
   }
@@ -537,9 +566,9 @@ export function useEarnWays({
     markFundingBroadcasted,
     disarmFunding,
   } = useEModeFundingTx({
-    networkId: fundingRun?.networkId ?? needNetworkId ?? '',
-    accountId: fundingRun?.accountId ?? needAccountId ?? '',
-    activeStepKey: fundingRun?.needKey ?? needKey,
+    networkId: run?.networkId ?? needNetworkId ?? '',
+    accountId: run?.accountId ?? needAccountId ?? '',
+    activeStepKey: run?.needKey ?? needKey,
     activeFundingAddress,
   });
   const armFundingRef = useRef(armFunding);
@@ -724,26 +753,36 @@ export function useEarnWays({
     ways,
   ]);
 
-  // Back from Swap without a broadcast: the user cancelled.
+  // Back from Swap without a broadcast: the user cancelled. Swap opened from
+  // the Receive window leaves that window's other rows to watch for.
   useEffect(() => {
     if (
-      fundingRun &&
-      !isSendingRef.current &&
-      !fundingRun.resumedOrderKey &&
-      !fundingRun.settleUntil &&
-      shouldDisarmFundingIntentOnFocus({
+      !fundingRun ||
+      isSendingRef.current ||
+      fundingRun.resumedOrderKey ||
+      fundingRun.settleUntil ||
+      !shouldDisarmFundingIntentOnFocus({
         isFocused,
         previousIsFocused,
         fundingTxKey,
         fundingBroadcasted,
       })
     )
-      stopRun();
+      return;
+    stopRun();
+    if (isTopUp)
+      setRun({
+        ...fundingRun,
+        kind: TOP_UP_WAY.kind,
+        way: TOP_UP_WAY,
+        ways: TOP_UP_WAYS,
+      });
   }, [
     fundingBroadcasted,
     fundingRun,
     fundingTxKey,
     isFocused,
+    isTopUp,
     previousIsFocused,
     stopRun,
   ]);
@@ -894,6 +933,11 @@ export function useEarnWays({
           { id: ETranslations.dexmarket_buy_token_default },
           { TokenName: target.token.symbol },
         );
+      case 'topUp':
+        return intl.formatMessage(
+          { id: ETranslations.swap_top_up_token__action },
+          { token: target.token.symbol },
+        );
       default:
         return intl.formatMessage(
           { id: ETranslations.receive_token__title },
@@ -948,8 +992,8 @@ export function useEarnWays({
       ? { key: receiveWay.key, label: getActionLabel(receiveWay, need) }
       : undefined;
 
-  const latest = useRef({ picked, ways, need, needKey, locked });
-  latest.current = { picked, ways, need, needKey, locked };
+  const latest = useRef({ picked, ways, need, needKey, locked, topUpSwapWay });
+  latest.current = { picked, ways, need, needKey, locked, topUpSwapWay };
   const runningRef = useRef(false);
 
   const openOwnWay = useCallback(
@@ -958,6 +1002,7 @@ export function useEarnWays({
       target: IEarnWayNeed,
       wayNeedKey: string,
       rowWays: IEarnWay[],
+      onSwapBroadcast?: () => void,
     ) => {
       const { source } = way;
       if (!source) return;
@@ -1007,6 +1052,7 @@ export function useEarnWays({
             startHeld: target.held,
           });
         markFundingBroadcasted();
+        onSwapBroadcast?.();
       };
       // The whole payment goes from the form itself: the wallet confirms
       // it there, and its answer ends the run where nothing was sent (12-11)
@@ -1108,6 +1154,38 @@ export function useEarnWays({
             },
           });
           if (!opened || !isFormCurrent()) return;
+        } else if (way.kind === 'topUp') {
+          const { topUpSwapWay: swapWay } = latest.current;
+          navigation.pushModal(EModalRoutes.ReceiveModal, {
+            screen: EModalReceiveRoutes.ReceiveSelector,
+            params: {
+              networkId: target.networkId,
+              accountId: target.accountId,
+              walletId: target.walletId,
+              indexedAccountId: target.indexedAccountId,
+              token: target.token,
+              preserveAccountForNetwork: true,
+              openSwap: swapWay
+                ? ({ onSwapBroadcast }) =>
+                    openOwnWay(
+                      swapWay,
+                      target,
+                      wayNeedKey,
+                      rowWays,
+                      onSwapBroadcast,
+                    )
+                : undefined,
+              onClose: callRefresh,
+              showDoneButton: true,
+            },
+          });
+          defaultLogger.wallet.walletActions.buyOnLowBalance({
+            source: 'earn',
+            networkId: target.networkId,
+            tokenSymbol: target.token.symbol,
+            tokenAddress: target.token.address,
+            walletType: activeAccount.wallet?.type ?? '',
+          });
         } else {
           navigation.pushModal(EModalRoutes.ReceiveModal, {
             screen: EModalReceiveRoutes.ReceiveToken,
@@ -1150,6 +1228,7 @@ export function useEarnWays({
     },
     [
       activeAccount.wallet?.type,
+      callRefresh,
       intl,
       isSoftwareWalletOnlyUser,
       navigation,
@@ -1180,7 +1259,7 @@ export function useEarnWays({
     phase,
     locked,
     funding,
-    visible: phase !== 'added' && shownWays.length > 0,
+    visible: !isTopUp && phase !== 'added' && shownWays.length > 0,
     active: phase === 'added' || phase === 'funding' || shownWays.length > 0,
     button,
     run: runPicked,

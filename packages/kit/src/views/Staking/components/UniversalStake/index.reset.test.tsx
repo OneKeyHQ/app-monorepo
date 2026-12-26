@@ -106,7 +106,11 @@ const mockWaysState: {
   run: jest.fn(),
 };
 // What the form last asked the ways for
-const mockWaysParams: { pairOutsideWays?: boolean } = {};
+type IMockWaysParams = {
+  pairOutsideWays?: boolean;
+  need?: { amount: string; held?: string; open?: boolean };
+};
+const mockWaysParams: IMockWaysParams = {};
 const mockFeeShortfall = { isFeeShort: false, refresh: jest.fn() };
 jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
   ...jest.requireActual<
@@ -121,8 +125,8 @@ jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
   EarnWaysRow: () => <div data-testid="earn-ways-row" />,
   useEarnFeeShortReason: () => 'fee-short-reason',
   useEarnFeeShortfall: () => mockFeeShortfall,
-  useEarnWays: (params: { pairOutsideWays?: boolean }) => {
-    mockWaysParams.pairOutsideWays = params.pairOutsideWays;
+  useEarnWays: ({ pairOutsideWays, need }: IMockWaysParams) => {
+    Object.assign(mockWaysParams, { pairOutsideWays, need });
     return mockWaysState;
   },
   // As the row's own does: the second button runs its way by key
@@ -7694,6 +7698,38 @@ describe('EtherFi USDT approval reset', () => {
       });
     }
   });
+
+  // OK-70234: on the desktop a balance of zero is short before an amount is
+  // typed, once it has been read
+  it.each([
+    { layout: 'the desktop', wide: true, verified: true, opens: true },
+    { layout: 'the desktop', wide: true, verified: false, opens: false },
+    { layout: 'a phone width', wide: false, verified: true, opens: false },
+  ])(
+    'asks for a token the wallet holds none of at once on $layout: $opens (balance read: $verified)',
+    ({ wide, verified, opens }) => {
+      mockEarnLayout.wide = wide;
+      mockEarnPhoneSheet = !wide;
+      try {
+        render(
+          <UniversalStake
+            {...props}
+            balance="0"
+            currentAllowance="10"
+            isBalanceVerified={verified}
+          />,
+        );
+        expect(mockWaysParams.need).toEqual(
+          opens
+            ? expect.objectContaining({ amount: '0', held: '0', open: true })
+            : undefined,
+        );
+      } finally {
+        mockEarnLayout.wide = true;
+        mockEarnPhoneSheet = false;
+      }
+    },
+  );
 
   it.each([
     { where: 'the window', isInModalContext: true },

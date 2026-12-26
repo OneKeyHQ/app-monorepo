@@ -5455,9 +5455,19 @@ export function UniversalStake({
             walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
             amount: isPositiveAmount ? amountValue : '0',
             balance,
+            opensAtZero: isEarnDesktopDesign && isBalanceVerified,
           })
         : undefined,
-    [accountId, amountValue, balance, isPositiveAmount, networkId, stakeToken],
+    [
+      accountId,
+      amountValue,
+      balance,
+      isBalanceVerified,
+      isEarnDesktopDesign,
+      isPositiveAmount,
+      networkId,
+      stakeToken,
+    ],
   );
   const wayPick = useEarnWaysNeed({
     balanceNeed,

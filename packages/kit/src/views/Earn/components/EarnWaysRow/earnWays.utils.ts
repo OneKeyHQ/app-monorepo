@@ -94,16 +94,22 @@ export function isSameEarnWayCoin(
 export function buildEarnBalanceNeed({
   amount,
   balance,
+  opensAtZero,
   ...target
-}: Omit<IEarnWayNeed, 'amount' | 'held'> & {
+}: Omit<IEarnWayNeed, 'amount' | 'held' | 'open'> & {
   /** The typed amount, in display units */
   amount: string | undefined;
   /** The paying account's balance of the token, in display units */
   balance: string | undefined;
+  /** With nothing held the token is missing before an amount is typed */
+  opensAtZero?: boolean;
 }): IEarnWayNeed | undefined {
   const typed = new BigNumber(amount ?? '');
   const held = new BigNumber(balance ?? '');
-  if (!typed.isFinite() || !held.isFinite()) return undefined;
+  if (!held.isFinite()) return undefined;
+  if (opensAtZero && held.lte(0) && !toPositive(amount))
+    return { ...target, amount: '0', held: held.toFixed(), open: true };
+  if (!typed.isFinite()) return undefined;
   const missing = typed.minus(held);
   return {
     ...target,
@@ -166,7 +172,8 @@ function isBetterCandidate(
  * balances first (the same coin on another network is bridged, another coin
  * is swapped), then Card and Another wallet. At most one bridge and one swap:
  * the largest balance of the same coin, and another coin on the short network
- * before one elsewhere, the largest first.
+ * before one elsewhere, the largest first. An open need takes a balance of any
+ * size, and its ways name no amount.
  */
 export function buildEarnWays({
   need,
@@ -181,17 +188,12 @@ export function buildEarnWays({
   support: IEarnWaysSupport;
   margin?: number;
 }): IEarnWay[] {
-  if (need?.open) {
-    // Nothing held can pay: only the ways in from outside
-    const outside: IEarnWay[] = [];
-    if (support.canBuy) outside.push({ key: 'card', kind: 'card' });
-    if (support.canReceive) outside.push({ key: 'receive', kind: 'receive' });
-    return outside;
-  }
-  const needAmount = toPositive(need?.amount);
-  if (!need || !needAmount) return [];
+  if (!need) return [];
   const { networkId: needNetworkId, token: needToken } = need;
-  const target = needAmount.times(1 + margin);
+  const target = need.open
+    ? undefined
+    : toPositive(need.amount)?.times(1 + margin);
+  if (!need.open && !target) return [];
   const needPrice = toPositive(need.priceUsd);
   const held = new BigNumber(need.held ?? '');
   const holdsSome = held.isFinite() && held.gt(0);
@@ -201,7 +203,7 @@ export function buildEarnWays({
     amount: BigNumber,
   ): IEarnWayCandidate | undefined => {
     if (
-      amount.lt(target) ||
+      (target && amount.lt(target)) ||
       !support.canBridge(source.networkId, needNetworkId)
     )
       return undefined;
@@ -214,7 +216,9 @@ export function buildEarnWays({
       const value = price ? amount.times(price) : undefined;
       if (
         !value ||
-        value.lt(target.times(needPrice).times(EARN_WAYS_BRIDGE_MIN_VALUE))
+        value.lt(
+          (target ?? amount).times(needPrice).times(EARN_WAYS_BRIDGE_MIN_VALUE),
+        )
       )
         return undefined;
       size = value;
@@ -226,10 +230,12 @@ export function buildEarnWays({
         key: `bridge:${source.key}`,
         kind: 'bridge',
         source,
-        fromAmount: clampToBalance(
-          ceilEarnWayAmount(target, source.token.decimals),
-          amount,
-        ),
+        fromAmount:
+          target &&
+          clampToBalance(
+            ceilEarnWayAmount(target, source.token.decimals),
+            amount,
+          ),
       },
     };
   };
@@ -239,16 +245,16 @@ export function buildEarnWays({
     amount: BigNumber,
   ): IEarnWayCandidate | undefined => {
     const price = toPositive(source.priceUsd);
-    if (!needPrice || !price) return undefined;
+    if (!price || (target && !needPrice)) return undefined;
     const value = amount.times(price);
-    const needValue = target.times(needPrice);
+    const needValue = needPrice && target?.times(needPrice);
     const sameNetwork = source.networkId === needNetworkId;
     const canRun = sameNetwork
       ? // A swap on the short network pays its own fee there, in the very
         // coin that is short when the fee is what is short.
         support.canSwapOn(needNetworkId) && (purpose !== 'fee' || holdsSome)
       : support.canBridge(source.networkId, needNetworkId);
-    if (value.lt(needValue) || !canRun) return undefined;
+    if ((needValue && value.lt(needValue)) || !canRun) return undefined;
     return {
       sameNetwork,
       size: value,
@@ -256,10 +262,12 @@ export function buildEarnWays({
         key: `swap:${source.key}`,
         kind: 'swap',
         source,
-        fromAmount: clampToBalance(
-          ceilEarnWayAmount(needValue.div(price), source.token.decimals),
-          amount,
-        ),
+        fromAmount:
+          needValue &&
+          clampToBalance(
+            ceilEarnWayAmount(needValue.div(price), source.token.decimals),
+            amount,
+          ),
       },
     };
   };

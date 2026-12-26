@@ -237,6 +237,17 @@ export function ActionFooter({
       (amountDecimals !== null && amountDecimals <= state.decimals)) &&
     state.token?.symbol,
   );
+  // On the desktop a wallet with none of the token is short before an amount
+  // is typed: for a supply, and for a repay while there is debt
+  const opensAtZero = Boolean(
+    canUseWays &&
+    isDesktopDesign &&
+    !amount.gt(0) &&
+    (action === 'supply' ||
+      (action === 'repay' && new BigNumber(state.debtBalance ?? '').gt(0))) &&
+    state.token?.symbol,
+  );
+  const canTopUp = canFundAmount || opensAtZero;
   const isExternal = isEarnOwnerGuardedAccount(state.accountId);
   // What is short counts only from a balance read for this account and
   // network (an external wallet's: while the owner it was read for holds)
@@ -251,7 +262,7 @@ export function ActionFooter({
       ? state.balance
       : undefined;
   const externalFunds = useExternalFundsBalance({
-    enabled: isExternal && canFundAmount,
+    enabled: isExternal && canTopUp,
     accountId: isExternal ? state.accountId : undefined,
     verifiedBalance: readBalance,
     ownerCapability,
@@ -259,7 +270,7 @@ export function ActionFooter({
   const verifiedBalance = isExternal ? externalFunds.balance : readBalance;
   const balanceNeed = useMemo(
     () =>
-      canFundAmount && state.token && verifiedBalance !== undefined
+      canTopUp && state.token && verifiedBalance !== undefined
         ? buildEarnBalanceNeed({
             token: state.token,
             networkId: state.networkId,
@@ -270,11 +281,13 @@ export function ActionFooter({
             indexedAccountId: state.tokenInfo?.indexedAccountId,
             amount: amountValue,
             balance: verifiedBalance,
+            opensAtZero,
           })
         : undefined,
     [
       amountValue,
-      canFundAmount,
+      canTopUp,
+      opensAtZero,
       state.accountId,
       state.networkId,
       state.token,

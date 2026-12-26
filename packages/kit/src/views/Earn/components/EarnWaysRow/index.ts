@@ -20,7 +20,7 @@ export {
   computeEarnFeeShortfall,
   formatEarnWayAmount,
   getEarnWayEta,
-  isEarnWayShort,
+  isEarnWayNeedShort,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
   showsEarnFeeRow,

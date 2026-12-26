@@ -81,6 +81,10 @@ export type IModalReceiveParamList = {
         preserveAccountForNetwork?: boolean;
         showSwapEntry?: boolean;
         stockTopUp?: IReceiveStockTopUpParams;
+        // The opener's own swap into the token (an Earn form's short
+        // balance), offered as the same row. The page closes once the swap
+        // is broadcast.
+        openSwap?: (options: { onSwapBroadcast: () => void }) => void;
         onClose?: () => void;
         // Forwarded to the receive QR page so it can close the whole modal.
         showDoneButton?: boolean;

@@ -15,7 +15,16 @@ import type { IManagePositionContextValue } from '../types';
 let mockGtMd = false;
 
 jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+  useIntl: () => ({
+    formatMessage: ({ id }: { id: string }, values?: { short?: string }) =>
+      values?.short ? `${id} ${values.short}` : id,
+  }),
+}));
+jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
+  formatEarnWayAmount: jest.requireActual<
+    typeof import('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/earnWays.utils')
+  >('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/earnWays.utils')
+    .formatEarnWayAmount,
 }));
 
 // The real rule on a mocked width: each row sets the platform and the width,
@@ -42,7 +51,7 @@ jest.mock('@onekeyhq/components', () => {
     return <div data-testid={testID}>{children}</div>;
   }
   return {
-    Notice: Container,
+    Notice: ({ title }: { title?: string }) => <div role="alert">{title}</div>,
     NoticeGroup: Container,
     HeightTransition: Container,
     SizableText: Container,
@@ -64,6 +73,9 @@ let mockInAppKeypad: boolean | undefined;
 
 jest.mock('@onekeyhq/kit/src/components/EarnAlertContent', () => ({
   EarnText: () => null,
+  getCheckAmountAlertProps: ({ title }: { title?: { text: string } }) => ({
+    title: title?.text,
+  }),
 }));
 
 jest.mock(
@@ -299,4 +311,72 @@ it("draws the amount on the form's in-app keypad", () => {
   expect(
     within(screen.getByTestId('keypad-box')).getByRole('textbox'),
   ).toBeTruthy();
+});
+
+// OK-70234: the desktop's button tops up what is short, so the box says how
+// much, in place of the server's "Insufficient balance"
+describe('an amount over what the wallet holds', () => {
+  const INSUFFICIENT = 'Insufficient balance';
+  const loanContext = (state: Record<string, unknown>) =>
+    ({
+      ...earnErrorContext,
+      state: {
+        action: 'repay',
+        amountValue: '120.5',
+        balance: '100',
+        debtBalance: '300',
+        token: { symbol: 'DAI', decimals: 18, address: '0xdai' },
+        isDisabled: false,
+        isInsufficientBalance: true,
+        ...state,
+      },
+      actionResult: {
+        isCheckAmountMessageError: true,
+        checkAmountMessage: INSUFFICIENT,
+        checkAmountAlerts: [
+          { title: { text: INSUFFICIENT } },
+          { title: { text: 'Paused market' } },
+        ],
+      },
+    }) as unknown as IManagePositionContextValue;
+  const renderLoan = (value: IManagePositionContextValue) =>
+    render(
+      <ManagePositionContext.Provider value={value}>
+        <AmountInputSection />
+      </ManagePositionContext.Provider>,
+    );
+  const notices = () =>
+    screen.getAllByRole('alert').map((notice) => notice.textContent);
+
+  it.each(['repay', 'supply'])(
+    'says once how much a %s is short of on the desktop',
+    (action) => {
+      mockGtMd = true;
+      renderLoan(loanContext({ action }));
+      expect(screen.getByTestId('earn-amount-error').textContent).toBe(
+        'defi_emode_amount_short__desc 20.5 DAI',
+      );
+      expect(notices()).toEqual(['Paused market']);
+    },
+  );
+
+  // No top-up pays more than the debt
+  it("keeps the server's words for a repay over the debt", () => {
+    mockGtMd = true;
+    renderLoan(loanContext({ amountValue: '301' }));
+    expect(screen.queryByTestId('earn-amount-error')).toBeNull();
+    expect(notices()).toEqual([INSUFFICIENT, INSUFFICIENT, 'Paused market']);
+  });
+
+  it("keeps the server's words on the phone, and for a withdrawal", () => {
+    platformEnv.isNative = true;
+    const phone = renderLoan(loanContext({}));
+    expect(screen.queryByTestId('earn-amount-error')).toBeNull();
+    expect(notices()).toEqual([INSUFFICIENT, INSUFFICIENT, 'Paused market']);
+    phone.unmount();
+    platformEnv.isNative = initialIsNative;
+    mockGtMd = true;
+    renderLoan(loanContext({ action: 'withdraw' }));
+    expect(screen.queryByTestId('earn-amount-error')).toBeNull();
+  });
 });

@@ -2545,6 +2545,42 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
     expect(mockPrepareSwap).not.toHaveBeenCalled();
   });
 
+  // OK-70234: the button names the coin before an amount is typed
+  it('asks for a token the wallet holds none of at once, on the desktop alone', async () => {
+    const none = [{ ...payToken, amount: '0', fiatValueUsd: '0' }];
+    const view = render(
+      <EarnRouterSwapDepositForm
+        {...props}
+        initialAmount=""
+        summaryRequest={sendable}
+        payToken={none[0]}
+        payTokens={none}
+      />,
+    );
+    await flushQuote();
+    expect(lastWays()).toMatchObject({
+      purpose: 'balance',
+      need: { amount: '0', held: '0', open: true },
+    });
+    view.unmount();
+    mockIsDesktopDesign = false;
+    try {
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          initialAmount=""
+          summaryRequest={sendable}
+          payToken={none[0]}
+          payTokens={none}
+        />,
+      );
+      await flushQuote();
+      expect(lastWays()?.need?.open).toBeUndefined();
+    } finally {
+      mockIsDesktopDesign = true;
+    }
+  });
+
   it('gives Receive the second button beside Buy where nothing held covers the amount (12-10)', async () => {
     mockWaysSecondary = { key: 'receive', label: 'Receive PAY' };
     mockQuote.mockResolvedValue({ toAmount: '12' } as IFetchQuoteResult);

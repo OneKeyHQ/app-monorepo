@@ -14,6 +14,8 @@ import {
 import { getCheckAmountAlertProps } from '@onekeyhq/kit/src/components/EarnAlertContent';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
+import { formatEarnWayAmount } from '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import {
   StakingAmountInput,
   useEarnAmountBoxCarry,
@@ -40,6 +42,7 @@ export function AmountInputSection({
   const intl = useIntl();
   const navigation = useAppNavigation();
   const { handleOpenWebSite } = useBrowserAction().current;
+  const isDesktopDesign = useIsEarnDesktopDesign();
 
   const {
     action,
@@ -47,6 +50,8 @@ export function AmountInputSection({
     amountValue,
     balance,
     maxBalance,
+    debtBalance,
+    token,
     isDisabled,
     isInsufficientBalance,
     currentValue,
@@ -158,13 +163,30 @@ export function AmountInputSection({
     [currentValue, currencySymbol, isEarnForm],
   );
 
+  // On the desktop a supply, and a repay up to the debt, says how much the
+  // wallet is short of; the button tops it up
+  const amount = new BigNumber(amountValue);
+  const spendsWallet =
+    isDesktopDesign && (action === 'supply' || action === 'repay');
+  const isShort = Boolean(
+    spendsWallet &&
+    isInsufficientBalance &&
+    (action === 'supply' || amount.lte(debtBalance ?? '')),
+  );
   // The Earn forms say what is wrong with the amount in one red line under
-  // the box: the server's check, else more than the balance
+  // the box: how much is missing, the server's check, else more than the
+  // balance
+  const hasErrorLine = isEarnForm || spendsWallet;
   let amountErrorText: string | undefined;
-  if (isEarnForm && new BigNumber(amountValue).gt(0)) {
-    if (isCheckAmountMessageError) {
+  if (hasErrorLine && amount.gt(0)) {
+    if (isShort && token) {
+      amountErrorText = intl.formatMessage(
+        { id: ETranslations.defi_emode_amount_short__desc },
+        { short: formatEarnWayAmount(amount.minus(balance), token) },
+      );
+    } else if (isEarnForm && isCheckAmountMessageError) {
       amountErrorText = checkAmountMessage;
-    } else if (isInsufficientBalance) {
+    } else if (isEarnForm && isInsufficientBalance) {
       amountErrorText = intl.formatMessage({
         id: ETranslations.earn_insufficient_balance,
       });
@@ -174,12 +196,22 @@ export function AmountInputSection({
   // A warning that says what the red line already says (the server's own
   // check of the balance) would say it twice, and push the form down as it
   // comes in a moment later
-  const lineText = amountErrorText?.trim().toLowerCase();
-  const shownAlerts = lineText
+  const saidTexts = new Set(
+    [
+      amountErrorText,
+      ...(isShort
+        ? [
+            checkAmountMessage,
+            intl.formatMessage({ id: ETranslations.earn_insufficient_balance }),
+          ]
+        : []),
+    ].map((text) => text?.trim().toLowerCase()),
+  );
+  const shownAlerts = amountErrorText
     ? checkAmountAlerts.filter(
         (alert) =>
           ![alert.title?.text, alert.text?.text, alert.description?.text].some(
-            (text) => text?.trim().toLowerCase() === lineText,
+            (text) => text && saidTexts.has(text.trim().toLowerCase()),
           ),
       )
     : checkAmountAlerts;
@@ -239,7 +271,7 @@ export function AmountInputSection({
   return (
     // With a card under the box, the section spaces as the deposit forms do
     <YStack gap={afterInput ? '$4' : '$3'}>
-      {isEarnForm ? (
+      {hasErrorLine ? (
         <YStack>
           {amountBox}
           {!afterInput ? amountErrorLine : null}
@@ -250,12 +282,12 @@ export function AmountInputSection({
       {afterInput}
       {/* Under the protocol row or the offers, so they stay in place as
           the error comes and goes */}
-      {isEarnForm && afterInput ? (
+      {hasErrorLine && afterInput ? (
         <YStack mt="$-4">{amountErrorLine}</YStack>
       ) : null}
 
       <NoticeGroup>
-        {isCheckAmountMessageError && !isEarnForm ? (
+        {isCheckAmountMessageError && !isEarnForm && !amountErrorText ? (
           <Notice type="critical" announce title={checkAmountMessage} />
         ) : null}
 

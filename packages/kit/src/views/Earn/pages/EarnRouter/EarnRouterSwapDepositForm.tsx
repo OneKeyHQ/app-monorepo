@@ -2067,6 +2067,7 @@ export function EarnRouterSwapDepositForm({
           priceUsd: payToken.priceUsd,
           amount: hasAmount ? amount : '0',
           balance: payToken.amount,
+          opensAtZero: isWide,
         })
       : undefined;
   }, [
@@ -2077,6 +2078,7 @@ export function EarnRouterSwapDepositForm({
     depositToken.priceUsd,
     hasAmount,
     isTransfer,
+    isWide,
     landedBalance,
     landingToken,
     networkId,

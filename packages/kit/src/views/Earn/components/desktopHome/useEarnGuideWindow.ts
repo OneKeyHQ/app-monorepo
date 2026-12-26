@@ -9,6 +9,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnNavigation } from '../../earnUtils';
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import { usePayTokens } from '../../pages/EarnRouter/EarnRouterPayWith';
 import { useEarnWays } from '../EarnWaysRow/useEarnWays';
 
@@ -51,7 +52,9 @@ export type IEarnGuideWindow = {
  * current step's card on the window's own controls. Its fee step and a
  * wallet with nothing to pay with run their ways from the window's button
  * (D121, D124); the deposit step points at the button (D123); the last step
- * at the strip (D172). X closes only the card (D129)
+ * at the strip (D172). X closes only the card (D129); on the desktop the
+ * button goes back to the form with it, which tops up the coin it deposits
+ * before the fee's
  */
 export function useEarnGuideWindow({
   isGuide,
@@ -68,6 +71,7 @@ export function useEarnGuideWindow({
 }): IEarnGuideWindow {
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const isDesktopDesign = useIsEarnDesktopDesign();
   const isKeyboardShown = useIsKeyboardOrKeypadShown();
   const guide = useEarnGuide();
   const { activeAccount } = useActiveAccount({ num: 0 });
@@ -141,7 +145,9 @@ export function useEarnGuideWindow({
   // The fee step's ways own the button until ETH lands, then say so before
   // it turns into Deposit (D176, P503)
   let buttonWays: IEarnWaysState | undefined;
-  if (isOn && (step === 'fee' || feeWays.phase === 'added')) {
+  if (isDesktopDesign && isClosed) {
+    buttonWays = undefined;
+  } else if (isOn && (step === 'fee' || feeWays.phase === 'added')) {
     buttonWays = feeWays;
   } else if (hasNothingToPay) {
     buttonWays = usdcWays;

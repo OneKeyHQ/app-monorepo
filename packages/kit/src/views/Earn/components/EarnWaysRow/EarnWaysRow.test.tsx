@@ -24,19 +24,14 @@ type IMockOption = {
   testID?: string;
   accessibilityLabel?: string;
   disabled?: boolean;
-  itemStyleProps?: { w?: number; opacity?: number; hoverStyle?: object };
+  itemStyleProps?: { w?: number; opacity?: number };
 };
-
-let mockDesktopDesign = true;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }, values?: Record<string, string>) =>
       values ? `${id} ${JSON.stringify(values)}` : id,
   }),
-}));
-jest.mock('../../hooks/useEarnLayout', () => ({
-  useIsEarnDesktopDesign: () => mockDesktopDesign,
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({
   Token: ({ networkId, symbol }: { networkId: string; symbol: string }) => (
@@ -58,19 +53,6 @@ jest.mock('@onekeyhq/components', () => {
       <span>{children}</span>
     ),
     Icon: ({ name }: { name: string }) => <i data-icon={name} />,
-    Tooltip: ({
-      renderTrigger,
-      renderContent,
-      triggerAsChild,
-    }: {
-      renderTrigger: ReactNode;
-      renderContent: string;
-      triggerAsChild?: boolean;
-    }) => (
-      <div data-tip={renderContent} data-as-child={triggerAsChild}>
-        {renderTrigger}
-      </div>
-    ),
     SegmentControl: ({
       value,
       options,
@@ -94,7 +76,6 @@ jest.mock('@onekeyhq/components', () => {
             aria-disabled={Boolean(option.disabled)}
             data-mark={option.itemStyleProps?.w}
             data-opacity={option.itemStyleProps?.opacity}
-            data-hover={option.itemStyleProps?.hoverStyle ? 'on' : undefined}
             onClick={() => onChange(option.value)}
           >
             {option.label({ active: option.value === value, hovered: false })}
@@ -160,7 +141,6 @@ function makeState(patch: Partial<IEarnWaysState> = {}): IEarnWaysState {
 }
 
 beforeEach(() => {
-  mockDesktopDesign = true;
   pick.mockReset();
 });
 
@@ -181,9 +161,9 @@ it('spells out the pick and shows the other ways as named marks', () => {
     (id) => screen.getByTestId(id),
   );
   expect(marks.map((mark) => mark.getAttribute('data-mark'))).toEqual([
-    '40',
-    '40',
-    '40',
+    '48',
+    '48',
+    '48',
   ]);
   expect(marks.map((mark) => mark.textContent)).toEqual(['', '', '']);
   expect(marks.map((mark) => mark.getAttribute('aria-label'))).toEqual([
@@ -191,24 +171,14 @@ it('spells out the pick and shows the other ways as named marks', () => {
     'global_buy_crypto',
     'global.receive',
   ]);
-  // Each mark names itself across its whole face and lights up on hover;
-  // the pick does neither
-  const tip = screen.getByTestId('earn-way-card').querySelector('[data-tip]');
-  expect(tip?.getAttribute('data-tip')).toBe('global_buy_crypto');
-  expect(tip?.getAttribute('data-as-child')).toBe('true');
-  expect(marks.map((mark) => mark.getAttribute('data-hover'))).toEqual([
-    'on',
-    'on',
-    'on',
-  ]);
-  expect(picked.getAttribute('data-hover')).toBeNull();
-  expect(picked.querySelector('[data-tip]')).toBeNull();
+  expect(
+    marks[1].querySelector('[data-icon="CreditCardOutline"]'),
+  ).toBeTruthy();
   fireEvent.click(screen.getByTestId('earn-way-card'));
   expect(pick).toHaveBeenCalledWith('card');
 });
 
-it('spells out both of two ways on the phone track', () => {
-  mockDesktopDesign = false;
+it('spells out both of two ways', () => {
   const ways = [card, receive];
   render(<EarnWaysRow ways={makeState({ ways, picked: card })} />);
   expect(screen.getByTestId('earn-way-card').textContent).toBe(
@@ -222,37 +192,13 @@ it('spells out both of two ways on the phone track', () => {
       .getByTestId('earn-way-card')
       .parentElement?.getAttribute('data-size'),
   ).toBe('large');
-  // Touch has no hover
-  expect(
-    screen.getByTestId('earn-way-receive').getAttribute('data-hover'),
-  ).toBeNull();
-});
-
-it('gives the unpicked of two desktop ways the hover background', () => {
-  render(<EarnWaysRow ways={makeState({ ways: [card, receive] })} />);
-  expect(
-    screen.getByTestId('earn-way-receive').getAttribute('data-hover'),
-  ).toBe('on');
-  expect(
-    screen.getByTestId('earn-way-card').getAttribute('data-hover'),
-  ).toBeNull();
-});
-
-it('shows phone marks as bare icons, without hover labels', () => {
-  mockDesktopDesign = false;
-  render(<EarnWaysRow ways={makeState()} />);
-  const mark = screen.getByTestId('earn-way-card');
-  expect(mark.getAttribute('data-mark')).toBe('48');
-  expect(mark.querySelector('[data-tip]')).toBeNull();
-  expect(mark.querySelector('[data-icon="CreditCardOutline"]')).toBeTruthy();
-  expect(mark.getAttribute('aria-label')).toBe('global_buy_crypto');
 });
 
 it('shows marks only after the red reason in the compact row', () => {
   render(<EarnWaysRow compact reason="Not enough ETH" ways={makeState()} />);
   expect(screen.getByText('Not enough ETH')).toBeTruthy();
   expect(screen.getByTestId('earn-way-bridge').getAttribute('data-mark')).toBe(
-    '40',
+    '48',
   );
   expect(screen.getByTestId('earn-way-bridge').textContent).toBe('');
 });
@@ -319,9 +265,6 @@ it('locks the other ways while one runs', () => {
   expect(
     screen.getByTestId('earn-way-bridge').getAttribute('data-opacity'),
   ).toBeNull();
-  // A locked row has no hover: no background, no label
-  expect(swapMark.getAttribute('data-hover')).toBeNull();
-  expect(swapMark.querySelector('[data-tip]')).toBeNull();
   expect(swapMark.querySelector('[data-token]')).toBeTruthy();
 });
 

@@ -1245,6 +1245,14 @@ it.each([
     expected: false,
   },
   { name: 'pay-with selection missing', payWith: true, expected: false },
+  // Nothing in the wallet pays, so the form stands at its own token's 0
+  // (OK-70234)
+  {
+    name: 'an empty wallet under pay-with',
+    payWith: true,
+    balanceParsed: '0',
+    expected: true,
+  },
   {
     name: 'matching pay-with token',
     payWith: true,

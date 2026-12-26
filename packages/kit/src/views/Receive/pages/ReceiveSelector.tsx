@@ -151,6 +151,7 @@ function ReceiveSelectorContent() {
     onClose,
     showSwapEntry,
     stockTopUp,
+    openSwap,
     showDoneButton,
   } = route.params ?? {};
   const showReceiveError = useCallback(() => {
@@ -161,8 +162,11 @@ function ReceiveSelectorContent() {
   const {
     onPress: handleStockTopUpSwapPress,
     isLoading: isStockTopUpSwapLoading,
+    onSwapBroadcast,
   } = useReceiveStockTopUpSwap(stockTopUp, showReceiveError);
-  const hasExtraOption = Boolean(showSwapEntry || stockTopUp);
+  const topUpSymbol =
+    stockTopUp?.payToken.symbol ?? (openSwap ? token?.symbol : undefined);
+  const hasExtraOption = Boolean(showSwapEntry || topUpSymbol);
 
   // Exchanges cannot withdraw to Lightning invoices, so the
   // "receive from exchange" section is hidden on Lightning networks
@@ -683,19 +687,23 @@ function ReceiveSelectorContent() {
               />
             )}
           />
-          {stockTopUp ? (
+          {topUpSymbol ? (
             <ReceiveOptions
               testID={ReceiveTestIDs.StockTopUpSwapOption}
               icon="SwitchHorOutline"
               title={intl.formatMessage(
                 { id: ETranslations.receive_swap_to_token__title },
-                { token: stockTopUp.payToken.symbol },
+                { token: topUpSymbol },
               )}
               subtitle={intl.formatMessage({
                 id: ETranslations.receive_swap_use_other_tokens__desc,
               })}
               loading={isStockTopUpSwapLoading}
-              onPress={handleStockTopUpSwapPress}
+              onPress={
+                openSwap
+                  ? () => openSwap({ onSwapBroadcast })
+                  : handleStockTopUpSwapPress
+              }
             />
           ) : null}
           {showSwapEntry && token?.networkId ? (

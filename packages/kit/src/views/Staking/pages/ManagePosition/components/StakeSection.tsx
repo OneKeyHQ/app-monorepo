@@ -2708,6 +2708,49 @@ const StakeSectionContent = ({
     ],
   );
 
+  // The form's balance is one read for this account: the picked asset's, from
+  // the assets' own list, or the page token's
+  const isPickedAssetBalanceRead =
+    stakeAssetPolicy.selection !== 'fixed' &&
+    isVerifiedEarnBalance(activeStakeAsset?.balanceParsed);
+  const isTokenBalanceRead = Boolean(
+    stakeAssetPolicy.selection === 'fixed' &&
+    !activeStakeAsset &&
+    tokenInfo?.balanceVerified &&
+    isVerifiedEarnBalance(tokenInfo.balanceParsed) &&
+    tokenInfo.accountId === accountId &&
+    tokenInfo.networkId === networkId &&
+    tokenInfo.token.networkId === networkId &&
+    (tokenInfo.token.isNative ||
+      normalizeEarnPayTokenAddress({
+        networkId,
+        address: tokenInfo.token.address,
+      })) &&
+    protocolInfo?.earnAccount?.accountId === accountId &&
+    protocolInfo.earnAccount.networkId === networkId &&
+    protocolInfo.earnAccount.accountAddress &&
+    (!canPayWith ||
+      // Nothing in the wallet pays, so Pay with has no token: the form's own
+      // stands at 0
+      (!payToken && new BigNumber(tokenInfo.balanceParsed).isZero()) ||
+      (payToken &&
+        !isSwapPath &&
+        payToken.networkId === networkId &&
+        payToken.accountId === accountId &&
+        Boolean(payToken.token.isNative) ===
+          Boolean(tokenInfo.token.isNative) &&
+        (tokenInfo.token.isNative ||
+          normalizeEarnPayTokenAddress({
+            networkId,
+            address: payToken.token.address,
+          }) ===
+            normalizeEarnPayTokenAddress({
+              networkId,
+              address: tokenInfo.token.address,
+            })) &&
+        (!pay.isExternalOwner || pay.owner?.isCurrent()))),
+  );
+
   // If no required data, render placeholder to maintain layout. With Pay
   // with it also waits for the wallet, so the form doesn't change kind once
   // the token it starts on is known; and where the form buys with one of
@@ -3152,41 +3195,10 @@ const StakeSectionContent = ({
         balance={handoffBalance ?? effectiveStakeTokenInfo?.balanceParsed ?? ''}
         isBalanceVerified={Boolean(
           isEarnDesktopDesignPlatform() &&
-          stakeAssetPolicy.selection === 'fixed' &&
-          !activeStakeAsset &&
           handoffBalance === undefined &&
           !isWaitingForStakeAsset &&
           !isStakeAssetRefreshing &&
-          tokenInfo?.balanceVerified &&
-          isVerifiedEarnBalance(tokenInfo.balanceParsed) &&
-          tokenInfo.accountId === accountId &&
-          tokenInfo.networkId === networkId &&
-          tokenInfo.token.networkId === networkId &&
-          (tokenInfo.token.isNative ||
-            normalizeEarnPayTokenAddress({
-              networkId,
-              address: tokenInfo.token.address,
-            })) &&
-          protocolInfo?.earnAccount?.accountId === accountId &&
-          protocolInfo.earnAccount.networkId === networkId &&
-          protocolInfo.earnAccount.accountAddress &&
-          (!canPayWith ||
-            (payToken &&
-              !isSwapPath &&
-              payToken.networkId === networkId &&
-              payToken.accountId === accountId &&
-              Boolean(payToken.token.isNative) ===
-                Boolean(tokenInfo.token.isNative) &&
-              (tokenInfo.token.isNative ||
-                normalizeEarnPayTokenAddress({
-                  networkId,
-                  address: payToken.token.address,
-                }) ===
-                  normalizeEarnPayTokenAddress({
-                    networkId,
-                    address: tokenInfo.token.address,
-                  })) &&
-              (!pay.isExternalOwner || pay.owner?.isCurrent()))) &&
+          (isPickedAssetBalanceRead || isTokenBalanceRead) &&
           (!isExternalForm || formOwnerCapability?.isCurrent()),
         )}
         initialAmount={inputStartAmount}

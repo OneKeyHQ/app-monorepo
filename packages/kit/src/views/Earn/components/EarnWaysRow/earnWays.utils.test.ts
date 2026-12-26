@@ -81,30 +81,71 @@ describe('buildEarnWays', () => {
     ).toEqual([]);
   });
 
-  it('offers only the ways in from outside for an open need: nothing held pays (D124)', () => {
-    const open: IEarnWayNeed = {
-      ...need,
-      token: usdc,
-      networkId: 'evm--8453',
-      amount: '0',
-      held: '0',
-      open: true,
-    };
+  const openNeed: IEarnWayNeed = {
+    ...need,
+    token: usdc,
+    networkId: 'evm--8453',
+    amount: '0',
+    held: '0',
+    priceUsd: '1',
+    open: true,
+  };
+
+  it('offers only the ways in from outside for an open need where nothing held pays (D124)', () => {
     const ways = buildEarnWays({
-      need: open,
+      need: openNeed,
       purpose: 'balance',
-      sources: [source('eth-base', 'evm--8453', eth, '0.0123', '3000')],
+      sources: undefined,
       support: everything,
     });
     expect(ways.map((way) => way.key)).toEqual(['card', 'receive']);
     expect(
       buildEarnWays({
-        need: open,
+        need: openNeed,
         purpose: 'balance',
         sources: [],
         support: { ...everything, canBuy: false },
       }).map((way) => way.key),
     ).toEqual(['receive']);
+  });
+
+  it('spends the largest balances for an open need, whatever their size, naming no amount (OK-70234)', () => {
+    const ways = buildEarnWays({
+      need: openNeed,
+      purpose: 'balance',
+      sources: [
+        source('usdc-op', 'evm--10', usdc, '0.2', '1'),
+        source('usdc-arb', 'evm--42161', usdc, '4', '1'),
+        source('eth-arb', 'evm--42161', eth, '2', '3000'),
+        source('eth-base', 'evm--8453', eth, '0.0001', '3000'),
+        source('unpriced', 'evm--10', { ...usdc, symbol: 'X' }, '1000', '0'),
+      ],
+      support: everything,
+    });
+    // The network the coin is short on comes before a larger balance elsewhere
+    expect(ways.map((way) => [way.key, way.fromAmount])).toEqual([
+      ['bridge:usdc-arb', undefined],
+      ['swap:eth-base', undefined],
+      ['card', undefined],
+      ['receive', undefined],
+    ]);
+    // With a price to go by, a coin merely named like it is no way in
+    expect(
+      buildEarnWays({
+        need: openNeed,
+        purpose: 'balance',
+        sources: [
+          source(
+            'named-usdc-arb',
+            'evm--42161',
+            { ...usdc, address: '0xNAMED' },
+            '500',
+            '0.01',
+          ),
+        ],
+        support: everything,
+      }).map((way) => way.key),
+    ).toEqual(['card', 'receive']);
   });
 
   it('lists own balances first: a bridge of the same coin, a swap of another, then Card and Another wallet', () => {
@@ -399,6 +440,51 @@ describe('buildEarnBalanceNeed', () => {
     expect(
       buildEarnBalanceNeed({ ...payer, amount: '15', balance: '15' })?.amount,
     ).toBe('0');
+  });
+
+  it.each([undefined, '', '0'])(
+    'is open with nothing held before an amount is typed (%s), where the form asks for it (OK-70234)',
+    (amount) => {
+      expect(
+        buildEarnBalanceNeed({
+          ...payer,
+          amount,
+          balance: '0',
+          opensAtZero: true,
+        }),
+      ).toEqual({ ...payer, amount: '0', held: '0', open: true });
+      expect(
+        buildEarnBalanceNeed({ ...payer, amount, balance: '0' })?.open,
+      ).toBeUndefined();
+    },
+  );
+
+  it('names the amount once one is typed, and is not open while any is held (OK-70234)', () => {
+    expect(
+      buildEarnBalanceNeed({
+        ...payer,
+        amount: '20',
+        balance: '0',
+        opensAtZero: true,
+      }),
+    ).toEqual({ ...payer, amount: '20', held: '0' });
+    expect(
+      buildEarnBalanceNeed({
+        ...payer,
+        amount: '0',
+        balance: '0.5',
+        opensAtZero: true,
+      }),
+    ).toEqual({ ...payer, amount: '0', held: '0.5' });
+    // A balance not read yet is not zero
+    expect(
+      buildEarnBalanceNeed({
+        ...payer,
+        amount: '',
+        balance: undefined,
+        opensAtZero: true,
+      }),
+    ).toBeUndefined();
   });
 
   it('cannot tell without an amount or a balance', () => {

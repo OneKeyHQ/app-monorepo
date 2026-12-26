@@ -48,6 +48,14 @@ it('serves the balance first, then the fee, and keeps the side it last served', 
   expect(result.current).toEqual({ purpose: 'fee', need: undefined });
 });
 
+it('serves a coin the wallet holds none of before the fee, with no amount typed (OK-70234)', () => {
+  const none = { ...balanceNeed, amount: '0', held: '0', open: true };
+  const { result } = renderHook(() =>
+    useEarnWaysNeed({ balanceNeed: none, feeNeed, isFeeShort: true }),
+  );
+  expect(result.current).toEqual({ purpose: 'balance', need: none });
+});
+
 it('starts on the fee while nothing is short', () => {
   const { result } = renderHook(() =>
     useEarnWaysNeed({

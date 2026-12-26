@@ -29,6 +29,13 @@ const mockGetNetworksByIds = jest.fn<
   [unknown]
 >();
 const mockWorkflowDiagnostic = jest.fn<void, [unknown, unknown?]>();
+const mockBuyOnLowBalance = jest.fn<void, [unknown]>();
+const mockWalletSources = jest.fn<
+  IEarnWaySource[],
+  [{ need: IEarnWayNeed | undefined; enabled: boolean }]
+>();
+// The phone design's row, unless a test says otherwise
+let mockIsDesktop = false;
 const mockPending: { swapHistoryPendingList: unknown[] } = {
   swapHistoryPendingList: [],
 };
@@ -39,6 +46,15 @@ jest.mock('react-intl', () => ({
     formatMessage: ({ id }: { id: string }, values?: Record<string, string>) =>
       values ? `${id} ${JSON.stringify(values)}` : id,
   }),
+}));
+jest.mock('../../hooks/useEarnLayout', () => ({
+  useIsEarnDesktopDesign: () => mockIsDesktop,
+}));
+jest.mock('./useEarnWaysWalletSources', () => ({
+  useEarnWaysWalletSources: (params: {
+    need: IEarnWayNeed | undefined;
+    enabled: boolean;
+  }) => mockWalletSources(params),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({
   pushModal: mockPush,
@@ -96,7 +112,12 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
-    wallet: { walletActions: { actionTrade: jest.fn() } },
+    wallet: {
+      walletActions: {
+        actionTrade: jest.fn(),
+        buyOnLowBalance: (params: unknown) => mockBuyOnLowBalance(params),
+      },
+    },
     staking: {
       page: {
         workflowDiagnostic: (payload: unknown, error?: unknown) =>
@@ -150,6 +171,7 @@ const sources: IEarnWaySource[] = [
     priceUsd: '1',
   },
 ];
+const noSources: IEarnWaySource[] = [];
 const refresh = jest.fn();
 
 function props(patch: Partial<IUseEarnWaysParams> = {}): IUseEarnWaysParams {
@@ -195,6 +217,9 @@ function getSwapParams() {
 }
 
 beforeEach(() => {
+  mockIsDesktop = false;
+  mockWalletSources.mockReset().mockReturnValue(noSources);
+  mockBuyOnLowBalance.mockReset();
   mockFocused = true;
   mockPending.swapHistoryPendingList = [];
   mockPush.mockReset();
@@ -1089,6 +1114,7 @@ it('opens Receive naming no amount for a coin the wallet holds none of (D124)', 
   const { result } = renderWays({
     need: heldNoneNeed,
     purpose: 'balance',
+    sources: undefined,
     pairOutsideWays: true,
   });
   await waitFor(() => expect(result.current.visible).toBe(true));
@@ -1108,6 +1134,7 @@ it('runs Buy from the main button where Buy and Receive are the only ways (12-10
   const { result } = renderWays({
     need: heldNoneNeed,
     purpose: 'balance',
+    sources: undefined,
     pairOutsideWays: true,
   });
   await waitFor(() => expect(result.current.visible).toBe(true));
@@ -1127,6 +1154,7 @@ it('keeps Receive beside Buy while what Buy opened is watched', async () => {
   const { result } = renderWays({
     need: heldNoneNeed,
     purpose: 'balance',
+    sources: undefined,
     pairOutsideWays: true,
   });
   await waitFor(() => expect(result.current.visible).toBe(true));
@@ -1203,6 +1231,7 @@ it('brings in a coin the wallet holds none of from outside, named by its symbol 
   const { result, rerender } = renderWays({
     need: heldNoneNeed,
     purpose: 'balance',
+    sources: undefined,
     pairOutsideWays: true,
   });
   await waitFor(() => expect(result.current.visible).toBe(true));
@@ -1230,6 +1259,7 @@ it('brings in a coin the wallet holds none of from outside, named by its symbol 
     props({
       need: { ...heldNoneNeed, held: '5' },
       purpose: 'balance',
+      sources: undefined,
       pairOutsideWays: true,
     }),
   );
@@ -1240,7 +1270,11 @@ it('brings in a coin the wallet holds none of from outside, named by its symbol 
 });
 
 it('keeps Buy and Receive in the row where the form draws one button (12-10)', async () => {
-  const { result } = renderWays({ need: heldNoneNeed, purpose: 'balance' });
+  const { result } = renderWays({
+    need: heldNoneNeed,
+    purpose: 'balance',
+    sources: undefined,
+  });
   await waitFor(() => expect(result.current.visible).toBe(true));
   expect(result.current.secondary).toBeUndefined();
   expect(result.current.buttonsOnly).toBe(false);
@@ -1389,3 +1423,211 @@ it.each([
     }
   },
 );
+
+describe("the desktop's one button, which opens the Receive window (OK-70234)", () => {
+  const topUpEth = {
+    label: 'swap_top_up_token__action {"token":"ETH"}',
+    loading: false,
+    disabled: false,
+  };
+  const checksIn = (result: { current: ReturnType<typeof useEarnWays> }) =>
+    waitFor(() =>
+      expect(result.current.networkNames['evm--8453']).toBe('Base'),
+    );
+  const getReceiveParams = () => {
+    const [, { params }] = mockPush.mock.calls[0];
+    return params as {
+      openSwap?: (options: { onSwapBroadcast: () => void }) => void;
+      onClose: () => void;
+    };
+  };
+
+  beforeEach(() => {
+    mockIsDesktop = true;
+  });
+
+  it('names the short coin at once, with no row and no second button', async () => {
+    const { result } = renderWays({ pairOutsideWays: true });
+    // Before any capability check is in
+    expect(result.current.button).toEqual(topUpEth);
+    expect(result.current.active).toBe(true);
+    expect(result.current.visible).toBe(false);
+    await checksIn(result);
+    expect(result.current.button).toEqual(topUpEth);
+    expect(result.current.visible).toBe(false);
+    expect(result.current.secondary).toBeUndefined();
+  });
+
+  it("tops up a coin the wallet holds none of, by the wallet's other balances", async () => {
+    const { result } = renderWays({
+      need: heldNoneNeed,
+      purpose: 'balance',
+      pairOutsideWays: true,
+    });
+    await checksIn(result);
+    expect(result.current.button?.label).toBe(
+      'swap_top_up_token__action {"token":"USDC"}',
+    );
+    await act(async () => {
+      await result.current.run();
+    });
+    act(() => getReceiveParams().openSwap?.({ onSwapBroadcast: jest.fn() }));
+    // How much is the user's to say: no amount goes along
+    expect(mockPush).toHaveBeenLastCalledWith(
+      'SwapModal',
+      expect.objectContaining({
+        params: expect.objectContaining({ fromAmount: undefined }),
+      }),
+    );
+  });
+
+  it('opens the Receive window for the coin on its network, and watches the balance', async () => {
+    const { result, rerender } = renderWays();
+    await checksIn(result);
+    await act(async () => {
+      await result.current.run();
+    });
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith('ReceiveModal', {
+      screen: 'ReceiveSelector',
+      params: {
+        networkId: 'evm--42161',
+        accountId: 'account-a',
+        walletId: 'hd-1',
+        indexedAccountId: 'indexed-a',
+        token: eth,
+        preserveAccountForNetwork: true,
+        openSwap: expect.any(Function),
+        onClose: expect.any(Function),
+        showDoneButton: true,
+      },
+    });
+    expect(mockBuyOnLowBalance).toHaveBeenCalledWith({
+      source: 'earn',
+      networkId: 'evm--42161',
+      tokenSymbol: 'ETH',
+      tokenAddress: '',
+      walletType: 'hd',
+    });
+    expect(result.current.phase).toBe('watching');
+    // The button opens it again
+    expect(result.current.button).toEqual(topUpEth);
+    // Closed: the balance is read at once
+    refresh.mockClear();
+    await act(async () => getReceiveParams().onClose());
+    expect(refresh).toHaveBeenCalledTimes(1);
+    rerender(props({ need: { ...need, amount: '0', held: '0.0012' } }));
+    expect(result.current.phase).toBe('added');
+  });
+
+  it('offers no swap where none of the balances covers the coin', async () => {
+    const { result } = renderWays({ sources: noSources });
+    await checksIn(result);
+    await act(async () => {
+      await result.current.run();
+    });
+    expect(getReceiveParams().openSwap).toBeUndefined();
+    // A form's own list is all it goes by
+    expect(mockWalletSources).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+  });
+
+  it("swaps from the window's row, closes it once Swap sends, and lands the coin", async () => {
+    const { result, rerender } = renderWays();
+    await checksIn(result);
+    await act(async () => {
+      await result.current.run();
+    });
+    const onSwapBroadcast = jest.fn();
+    act(() => getReceiveParams().openSwap?.({ onSwapBroadcast }));
+    expect(mockPush).toHaveBeenCalledTimes(2);
+    const [route, { params }] = mockPush.mock.calls[1];
+    expect(route).toBe('SwapModal');
+    expect(params).toMatchObject({
+      importFromToken: { networkId: 'evm--8453', symbol: 'ETH' },
+      importToToken: { networkId: 'evm--42161', symbol: 'ETH' },
+      fromAmount: '0.00102',
+      swapTabSwitchType: 'bridge',
+      closeModalAfterSwapBroadcast: true,
+    });
+    expect(result.current.phase).toBe('funding');
+    mockFocused = false;
+    rerender(props());
+    act(() => (params.onSwapBroadcast as () => void)());
+    expect(onSwapBroadcast).toHaveBeenCalledTimes(1);
+    mockFocused = true;
+    rerender(props());
+    expect(result.current.phase).toBe('funding');
+    expect(result.current.button).toEqual({
+      label: 'global.processing',
+      loading: true,
+      disabled: true,
+    });
+    rerender(props({ need: { ...need, amount: '0', held: '0.0012' } }));
+    expect(result.current.phase).toBe('added');
+  });
+
+  it('goes on watching when Swap closes with nothing sent, and opens it again', async () => {
+    const { result, rerender } = renderWays();
+    await checksIn(result);
+    await act(async () => {
+      await result.current.run();
+    });
+    const openSwap = () =>
+      act(() => getReceiveParams().openSwap?.({ onSwapBroadcast: jest.fn() }));
+    openSwap();
+    mockFocused = false;
+    rerender(props());
+    mockFocused = true;
+    rerender(props());
+    expect(result.current.phase).toBe('watching');
+    expect(result.current.button).toEqual(topUpEth);
+    openSwap();
+    expect(mockPush).toHaveBeenCalledTimes(3);
+    expect(result.current.phase).toBe('funding');
+  });
+
+  it("reads the wallet's balances itself where the form lists none, while the coin is short", async () => {
+    mockWalletSources.mockReturnValue(sources);
+    const { result, rerender } = renderWays({
+      need: { ...need, amount: '0' },
+      sources: undefined,
+    });
+    await act(async () => {});
+    expect(mockWalletSources).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+    expect(result.current.button).toBeUndefined();
+    rerender(props({ sources: undefined }));
+    expect(mockWalletSources).toHaveBeenLastCalledWith({ need, enabled: true });
+    await checksIn(result);
+    await act(async () => {
+      await result.current.run();
+    });
+    expect(getReceiveParams().openSwap).toEqual(expect.any(Function));
+  });
+
+  it("leaves a whole payment to Pay with's own way", async () => {
+    const { result } = renderWays({
+      need: { ...need, amount: '0.0081', held: '0.5' },
+      purpose: 'balance',
+      sources: [sources[0]],
+      transfer: { source: sources[0], fromAmount: '0.0081' },
+    });
+    await waitFor(() => expect(result.current.active).toBe(true));
+    expect(result.current.ways.map((way) => way.key)).toEqual([
+      'bridge:eth-base',
+    ]);
+    expect(result.current.button?.label).toBe(
+      'defi_emode_get_symbol__action {"symbol":"0.0081 ETH"}',
+    );
+  });
+
+  it('offers a watch-only wallet nothing', async () => {
+    const { result } = renderWays({ need: { ...need, walletId: 'watching' } });
+    await act(async () => {});
+    expect(result.current.active).toBe(false);
+    expect(result.current.button).toBeUndefined();
+  });
+});

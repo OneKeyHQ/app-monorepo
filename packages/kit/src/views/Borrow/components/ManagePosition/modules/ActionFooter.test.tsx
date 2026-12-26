@@ -68,7 +68,11 @@ const mockResult = {
   estimateFeeResp: undefined as { feeFiatValue: string } | undefined,
   feePayerAddress: '0xpayer' as string | undefined,
 };
-type IMockWayNeed = { amount: string; token: { symbol: string } };
+type IMockWayNeed = {
+  amount: string;
+  open?: boolean;
+  token: { symbol: string };
+};
 type IMockWaysParams = {
   need?: IMockWayNeed;
   purpose: string;
@@ -292,6 +296,7 @@ beforeEach(() => {
   mockState.isEarnForm = true;
   mockState.isDisabled = false;
   mockState.balance = '10';
+  mockState.debtBalance = '2';
   mockState.token.isNative = false;
   mockState.tokenInfo.balanceParsed = '10';
   mockState.tokenInfo.balanceVerified = true;
@@ -375,6 +380,35 @@ it('counts a repay shortfall only within the debt and the verified balance', () 
     view.getByRole('button', { name: 'Supply' }).hasAttribute('disabled'),
   ).toBe(true);
 });
+
+// OK-70234: with none of the token held, the button tops it up at once
+it.each([
+  { action: 'supply', debt: '0', opens: true },
+  { action: 'repay', debt: '2', opens: true },
+  { action: 'repay', debt: '0', opens: false },
+  { action: 'withdraw', debt: '2', opens: false },
+  { action: 'supply', debt: '0', isPhone: true, opens: false },
+])(
+  'counts a $action short before an amount is typed: $opens (debt $debt, phone $isPhone)',
+  ({ action, debt, isPhone, opens }) => {
+    Object.assign(platformEnv, isPhone ? NATIVE : WEB);
+    mockEarnPhoneSheet = Boolean(isPhone);
+    Object.assign(mockState, {
+      action,
+      amountValue: '',
+      balance: '0',
+      debtBalance: debt,
+      isEarnForm: false,
+    });
+    mockState.tokenInfo.balanceParsed = '0';
+    renderModalFooter();
+    expect(lastWays()?.need).toEqual(
+      opens
+        ? expect.objectContaining({ amount: '0', held: '0', open: true })
+        : undefined,
+    );
+  },
+);
 
 it.each(DESKTOP_DESIGN_PLATFORMS)(
   'hands the button to the ways for a verified Earn supply shortfall on %s',

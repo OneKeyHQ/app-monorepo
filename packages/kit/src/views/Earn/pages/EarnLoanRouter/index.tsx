@@ -117,12 +117,13 @@ import {
   useEarnDesktopWalletHoldings,
 } from '../../components/desktopHome/useEarnDesktopHomeData';
 import {
+  EarnFeeShortReason,
   EarnWaysRow,
   buildEarnBalanceNeed,
   buildEarnTransferNeed,
   getEarnWaysSecondaryAction,
   isEarnTransferSent,
-  isEarnWayShort,
+  isEarnWayNeedShort,
   shouldEstimateEarnFee,
   showEarnErrorToast,
   useEarnFeeShortReason,
@@ -4326,9 +4327,12 @@ function EarnLoanRouterPage() {
     isSameSymbol(payToken.token.symbol, principalToken.symbol)
       ? payToken.priceUsd
       : undefined;
+  // On the desktop, with none of it in the wallet and no position to borrow
+  // against, the collateral is missing before an amount is typed
+  const opensAtZero = isEarnDesktopDesign && !hasPosition;
   const canFundPrincipal =
     canUseWays &&
-    hasCollateral &&
+    (hasCollateral || opensAtZero) &&
     (!isSwapping ||
       (payWith.isLoaded &&
         !payWith.hasError &&
@@ -4465,6 +4469,7 @@ function EarnLoanRouterPage() {
             priceUsd: principalPriceUsd,
             amount: collateralAmount,
             balance: boxBalance,
+            opensAtZero,
           })
         : undefined,
     [
@@ -4473,6 +4478,7 @@ function EarnLoanRouterPage() {
       canFundPrincipal,
       collateralAmount,
       indexedOwnerId,
+      opensAtZero,
       principalAccountId,
       principalPriceUsd,
       principalToken,
@@ -4481,7 +4487,9 @@ function EarnLoanRouterPage() {
   // Where Pay with itself is short, the ways bring that in first, on its own
   // network (P443)
   const balanceNeed = isTransfer ? landingNeed : principalNeed;
-  const isBalanceShort = isEarnWayShort(balanceNeed?.amount);
+  const isBalanceShort = Boolean(
+    balanceNeed && isEarnWayNeedShort(balanceNeed),
+  );
   // The press's first step on the market's network: the supply, or the
   // loan alone. A swap before it is the swap's own confirm to price
   const feeAction: 'supply' | 'borrow' = hasCollateral ? 'supply' : 'borrow';
@@ -4510,7 +4518,8 @@ function EarnLoanRouterPage() {
       feeNetworkId &&
       feeProvider &&
       feeMarketAddress &&
-      feeReserve &&
+      // A native coin's reserve has the empty address
+      feeReserve !== undefined &&
       feeAccountId
         ? {
             networkId: feeNetworkId,
@@ -4666,7 +4675,14 @@ function EarnLoanRouterPage() {
   if (canUseWays && isBalanceShort && !isTransfer) {
     waysRow = <EarnWaysRow ways={ways} {...waysRowPadding} />;
   } else if (isFeeShort) {
-    waysRow = (
+    waysRow = isEarnDesktopDesign ? (
+      // In one column the footer has no side padding of its own either
+      <Stack {...waysRowPadding} px="$5" pt="$3">
+        <EarnFeeShortReason px={figurePadding}>
+          {feeShortReason}
+        </EarnFeeShortReason>
+      </Stack>
+    ) : (
       <EarnWaysRow
         ways={ways}
         compact

@@ -8,14 +8,12 @@ import {
   SegmentControl,
   SizableText,
   Stack,
-  Tooltip,
   XStack,
 } from '@onekeyhq/components';
 import type {
   ISegmentControlItemStyleProps,
   ISegmentControlLabelState,
   ISegmentControlOption,
-  ISegmentControlSize,
   ISizableTextProps,
   IXStackProps,
 } from '@onekeyhq/components';
@@ -23,30 +21,19 @@ import { Token } from '@onekeyhq/kit/src/components/Token';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
-import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
-
 import { getEarnWayEta } from './earnWays.utils';
 
 import type { IEarnWay, IEarnWaysState } from './earnWays.types';
 import type { IEarnFeeShortfall } from './useEarnFeeShortfall';
 
-// A mark is the way's icon alone: 40 px on the desktop track, 48 on touch.
-// The desktop mark has no padding, so its hover label covers all of it.
-const MARK_STYLE: Record<ISegmentControlSize, ISegmentControlItemStyleProps> = {
-  medium: {
-    flexGrow: 0,
-    flexShrink: 0,
-    flexBasis: 'auto',
-    w: 40,
-    px: 0,
-    py: 0,
-    ai: 'center',
-    jc: 'center',
-  },
-  large: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', w: 48, px: 0 },
+// A mark is the way's icon alone, at touch size.
+const MARK_STYLE: ISegmentControlItemStyleProps = {
+  flexGrow: 0,
+  flexShrink: 0,
+  flexBasis: 'auto',
+  w: 48,
+  px: 0,
 };
-// The floating SegmentControl has no hover background of its own.
-const HOVER_STYLE = { bg: '$bgHover' } as const;
 // While a bridge or swap runs the other ways sit at 40%, a little dimmer than
 // a disabled segment.
 const LOCKED_OPACITY = 0.4;
@@ -142,18 +129,16 @@ export function EarnWaysFundingValue({
 
 function EarnWayIcon({
   way,
-  size,
   active,
 }: {
   way: IEarnWay;
-  size: ISegmentControlSize;
   /** Picked or hovered */
   active: boolean;
 }) {
   if (way.source) {
     return (
       <Token
-        size={size === 'large' ? 'sm' : 'xs'}
+        size="sm"
         tokenImageUri={way.source.token.logoURI}
         networkId={way.source.networkId}
         showNetworkIcon
@@ -164,7 +149,7 @@ function EarnWayIcon({
   return (
     <Icon
       name={way.kind === 'card' ? 'CreditCardOutline' : 'DownloadOutline'}
-      size={size === 'large' ? '$6' : '$5'}
+      size="$6"
       color={active ? '$icon' : '$iconSubdued'}
     />
   );
@@ -205,10 +190,11 @@ export type IEarnFormSecondaryAction = {
 };
 
 /**
- * One SegmentControl over the form's button. The picked way spells out its
+ * The phone design's SegmentControl over the form's button (the desktop's
+ * button opens the Receive window instead). The picked way spells out its
  * name (and, for a balance the wallet holds, what is there); the others are
- * marks that name themselves on hover on desktop. Two ways spell both. A
- * press moves the pick, and the button, from useEarnWays, runs it.
+ * marks. Two ways spell both. A press moves the pick, and the button, from
+ * useEarnWays, runs it.
  */
 export function EarnWaysRow({
   ways: state,
@@ -218,8 +204,6 @@ export function EarnWaysRow({
   ...rest
 }: IEarnWaysRowProps) {
   const intl = useIntl();
-  const isDesktopDesign = useIsEarnDesktopDesign();
-  const size: ISegmentControlSize = isDesktopDesign ? 'medium' : 'large';
   const { ways, picked, locked, networkNames, pick } = state;
   const pickedKey = picked?.key;
   let mode: 'compact' | 'all' | 'picked' = 'picked';
@@ -259,26 +243,8 @@ export function EarnWaysRow({
           active,
           hovered,
         }: ISegmentControlLabelState): ReactElement => {
-          const icon = (
-            <EarnWayIcon way={way} size={size} active={active || hovered} />
-          );
-          if (!spelled) {
-            // Only a desktop mark names itself on hover, and a locked row has
-            // no hover at all.
-            if (size !== 'medium' || isHeldBack) return icon;
-            return (
-              <Tooltip
-                triggerAsChild
-                renderTrigger={
-                  <Stack alignSelf="stretch" flex={1} ai="center" jc="center">
-                    {icon}
-                  </Stack>
-                }
-                renderContent={fullName}
-                placement="top"
-              />
-            );
-          }
+          const icon = <EarnWayIcon way={way} active={active || hovered} />;
+          if (!spelled) return icon;
           return (
             <XStack
               ai="center"
@@ -309,8 +275,6 @@ export function EarnWaysRow({
             </XStack>
           );
         };
-        // The pick is not pressable, so it has no hover either.
-        const canHover = size === 'medium' && !isPicked && !isHeldBack;
         return {
           value: way.key,
           label,
@@ -318,13 +282,12 @@ export function EarnWaysRow({
           accessibilityLabel: fullName,
           disabled: isHeldBack,
           itemStyleProps: {
-            ...(spelled ? undefined : MARK_STYLE[size]),
-            ...(canHover && { hoverStyle: HOVER_STYLE }),
+            ...(spelled ? undefined : MARK_STYLE),
             ...(isHeldBack && { opacity: LOCKED_OPACITY }),
           },
         };
       }),
-    [intl, locked, mode, networkNames, pickedKey, size, ways],
+    [intl, locked, mode, networkNames, pickedKey, ways],
   );
   const handleChange = useCallback(
     (value: string | number) => pick(String(value)),
@@ -346,7 +309,7 @@ export function EarnWaysRow({
       options={options}
       onChange={handleChange}
       fullWidth={!compact}
-      size={size}
+      size="large"
       exposePressedState
     />
   );
