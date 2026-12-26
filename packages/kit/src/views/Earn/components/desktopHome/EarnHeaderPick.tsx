@@ -136,8 +136,8 @@ export function EarnHeaderPickRow({
 /**
  * The header's right side over the offers' column: what the offers are for
  * (the asset, where the window has a name of its own at the left) and the
- * network they are from at the column's left edge, as the home's lists keep
- * their filters over them, and the window's own controls (History) at its
+ * network they are from over the rows' logos, as the home's lists keep their
+ * filters over them, and the window's own controls (History) at the column's
  * right
  */
 export function EarnHeaderOffersSide({
@@ -154,7 +154,7 @@ export function EarnHeaderOffersSide({
 }) {
   return (
     <XStack w={width} ai="center" jc="space-between" gap="$3">
-      <XStack ml="$-2" ai="center" gap="$3" minWidth={0} flexShrink={1}>
+      <XStack ml="$1" ai="center" gap="$3" minWidth={0} flexShrink={1}>
         {asset}
         {network}
       </XStack>

@@ -8,7 +8,6 @@ import {
   ImpactFeedbackStyle,
   Page,
   Stack,
-  XStack,
   YStack,
 } from '@onekeyhq/components';
 import type { IButtonProps, IXStackProps } from '@onekeyhq/components';
@@ -24,11 +23,20 @@ import { EarnFooterFade } from './EarnFooterFade';
 import { EARN_BUTTON_LOOK_TRANSITION } from './UniversalStake/EarnFormSummary';
 
 /**
- * A number reserves the side column's width in the modal footer.
+ * Where the form's button stands: the modal's footer, the form's own end, the
+ * foot of a window with one fixed size, or the foot of the form's column in a
+ * window with a list beside it (EarnWindowFormColumn)
  */
 export const EarnFormActionPlacementContext = createContext<
-  'footer' | 'inline' | 'fixed' | number
+  'footer' | 'inline' | 'fixed' | 'column'
 >('footer');
+
+/**
+ * What stands over the button in the form's column: the position there and
+ * the way to its pages. What typing brings to the foot (the fee) comes over
+ * it, so an amount never moves it; the steps come under it with the press
+ */
+export const EarnFormFootStripContext = createContext<ReactNode>(undefined);
 
 export function useIsEarnActionInline(isInModalContext: boolean) {
   const placement = useContext(EarnFormActionPlacementContext);
@@ -144,7 +152,8 @@ export function EarnFormFooter({
   const maxContentWidth = useContext(EarnPhoneContentWidthContext);
   // The Earn guide's step card and ways row at the button (D121 to D124)
   const guideSlot = useContext(EarnGuideFooterSlotContext);
-  const isWide = typeof placement === 'number';
+  const isColumn = placement === 'column';
+  const strip = useContext(EarnFormFootStripContext);
   // Every form's button eases between its looks, the loading form's too:
   // the footer that follows it reuses the same button, which must not take
   // on an animation it didn't start with
@@ -202,23 +211,23 @@ export function EarnFormFooter({
   }
   // The button 12 px over the window's edge (D200, D400: at 578 of 640)
   const footerPaddingBottom =
-    isWide || placement === 'fixed' ? '$3' : undefined;
+    isColumn || placement === 'fixed' ? '$3' : undefined;
   const action = (
     <Page.FooterActions
       pb={footerPaddingBottom}
       onConfirmText={confirmText}
-      cancelButton={renderSecondary(isWide ? { minHeight: 50 } : undefined)}
+      cancelButton={renderSecondary(isColumn ? { minHeight: 50 } : undefined)}
       buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
       confirmButtonProps={{
         ...buttonProps,
         size: 'large',
-        ...(isWide ? { minHeight: 50 } : undefined),
+        ...(isColumn ? { minHeight: 50 } : undefined),
       }}
     />
   );
   const content = (
     <YStack bg="$bgApp">
-      {guideSlot?.card && !isWide ? (
+      {guideSlot?.card && !isColumn ? (
         <YStack px="$5" pt="$3">
           <EarnPhoneGuideCard {...guideSlot.card} arrow="down" fill />
         </YStack>
@@ -227,6 +236,11 @@ export function EarnFormFooter({
         <EarnWaysRow ways={guideSlot.ways} px="$5" pt="$3" />
       ) : null}
       {extraContent}
+      {isColumn && strip ? (
+        <Stack px="$5" pt="$3">
+          {strip}
+        </Stack>
+      ) : null}
       <FooterPath progress={progress} animate={animateProgress}>
         {(path) => (
           <Stack px="$5" pt="$5">
@@ -256,25 +270,21 @@ export function EarnFormFooter({
     </EarnFooterFade>
   );
   let footer = actions;
-  if (isWide) {
+  if (isColumn) {
     footer = (
-      <XStack>
-        <YStack flex={1} minWidth={0}>
-          {actions}
-        </YStack>
-        <Stack w={placement} flexShrink={0} position="relative">
-          {/* Beside the button, over the offers' column, pointing at it */}
-          {guideSlot?.card ? (
-            <Stack position="absolute" left="$3" bottom="$3" zIndex={1}>
-              <EarnPhoneGuideCard
-                {...guideSlot.card}
-                arrow="left"
-                arrowOffset={GUIDE_ARROW_BOTTOM}
-              />
-            </Stack>
-          ) : null}
-        </Stack>
-      </XStack>
+      <YStack>
+        {actions}
+        {/* Beside the button, over the offers' column, pointing at it */}
+        {guideSlot?.card ? (
+          <Stack position="absolute" left="100%" ml="$3" bottom="$3">
+            <EarnPhoneGuideCard
+              {...guideSlot.card}
+              arrow="left"
+              arrowOffset={GUIDE_ARROW_BOTTOM}
+            />
+          </Stack>
+        ) : null}
+      </YStack>
     );
   } else if (maxContentWidth) {
     footer = (

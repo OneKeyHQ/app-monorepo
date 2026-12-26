@@ -35,7 +35,16 @@ import { ProtocolImage } from '../../../Staking/components/ProtocolDisplayShared
 import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from '../../components/desktopHome/earnDesktopColorEase';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
-import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
+import {
+  EARN_PICK_ROW_GAP,
+  EarnPickCheck,
+  EarnProtocolLogo,
+  useEarnPickRow,
+} from '../../components/desktopHome/EarnDesktopPickRow';
+import {
+  EarnDesktopSurfaceProvider,
+  buildKeyboardPressProps,
+} from '../../components/desktopHome/earnDesktopPressable';
 import { EarnHeaderNetworkMenu } from '../../components/desktopHome/EarnHeaderNetworkMenu';
 import {
   EarnHeaderPickArrow,
@@ -216,10 +225,11 @@ export function pickUsableLoanItem<T extends ILoanRouteItem>(
   );
 }
 
-// Under the market's name, past its logo
-const FIGURES_INDENT = '$12';
-// Past the pair's two logos instead, comparing a kind of token: 58 + 12
-const PAIR_FIGURES_INDENT = 70;
+// Under the market's name, past its logo and 12 px: the desktop's logo is 32,
+// as in every list there, the phone's 36
+const FIGURES_INDENT = { desktop: 44, phone: 48 } as const;
+// Past the pair's two logos instead, comparing a kind of token
+const PAIR_FIGURES_INDENT = { desktop: 66, phone: 70 } as const;
 const CHECK_SIZE = '$6';
 // The line under the figures that says why a market can't take the loan,
 // and the card's gap above it
@@ -313,8 +323,15 @@ function PairOnMarketImage({
   ringColor: IColorTokens;
   hoverRingColor?: IColorTokens;
 }) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
   return (
-    <Stack position="relative" flexShrink={0}>
+    <Stack
+      position="relative"
+      flexShrink={0}
+      // The rings stand outside the row's own edge, so the logos and the name
+      // line up with the rows of one logo
+      m={isDesktopDesign ? '$-0.5' : undefined}
+    >
       <EarnAssetLogos
         logos={[route.collateral.logoURI ?? '', route.borrow.logoURI ?? '']}
         size="md"
@@ -361,19 +378,32 @@ export function LoanMarketCell({
   hoverRingColor?: IColorTokens;
 }) {
   const intl = useIntl();
+  const isDesktopDesign = useIsEarnDesktopDesign();
+  // On the desktop the market's logo carries its network, as in every list
+  // there; a pair's logos have the market on their corner, so the network
+  // stays after the name
+  const isNetworkOnLogo = isDesktopDesign && !pairLabel;
+  let logo = <ProtocolImage logoURI={route.market.logoURI} />;
+  if (pairLabel) {
+    logo = (
+      <PairOnMarketImage
+        route={route}
+        ringColor={ringColor}
+        hoverRingColor={hoverRingColor}
+      />
+    );
+  } else if (isNetworkOnLogo) {
+    logo = (
+      <EarnProtocolLogo
+        logoURI={route.market.logoURI}
+        networkId={route.market.networkId}
+        networkName={route.market.network.name}
+      />
+    );
+  }
   return (
     <XStack ai="center" gap="$3" minWidth={0} flex={1}>
-      {pairLabel ? (
-        <PairOnMarketImage
-          route={route}
-          ringColor={ringColor}
-          hoverRingColor={hoverRingColor}
-        />
-      ) : (
-        // The network is a mark after the name: the logo keeps to the
-        // market
-        <ProtocolImage logoURI={route.market.logoURI} />
-      )}
+      {logo}
       <YStack flex={1} minWidth={0}>
         {/* The market, then its network and what comes before the supply
             (a swap, a bridge) as marks, as on the Earn window's cards */}
@@ -387,10 +417,12 @@ export function LoanMarketCell({
             {route.marketLabel}
           </SizableText>
           <XStack ai="center" gap="$1" flexShrink={0}>
-            <OfferMark
-              label={route.market.network.name}
-              imageUri={route.market.network.logoURI}
-            />
+            {isNetworkOnLogo ? null : (
+              <OfferMark
+                label={route.market.network.name}
+                imageUri={route.market.network.logoURI}
+              />
+            )}
             {payPath ? (
               <OfferMark
                 testID={`earn-loan-route-${payPath}-${route.key}`}
@@ -454,22 +486,32 @@ function RouteCheck({
   );
 }
 
+// The desktop's rows keep their figures in thirds, two of them where the
+// limit is left out; the phone's cards share their width among them
+const DESKTOP_ROW_PADDING = { px: '$3', pt: '$4', pb: '$3' } as const;
+const FIGURE_COLUMN = {
+  desktop: { w: '33.33%' },
+  phone: { flex: 1 },
+} as const;
+
 // A figure the table had a column for, its name over it.
 function RouteFigure({
   label,
   value,
   color,
   isLoading,
-  compact,
 }: {
   label: string;
   value: string;
   color?: IColorTokens;
   isLoading?: boolean;
-  compact?: boolean;
 }) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
   return (
-    <YStack flex={1} minWidth={0} maxWidth={compact ? 97 : undefined}>
+    <YStack
+      {...FIGURE_COLUMN[isDesktopDesign ? 'desktop' : 'phone']}
+      minWidth={0}
+    >
       <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
         {label}
       </SizableText>
@@ -502,7 +544,7 @@ function RouteReasonLine({
   color?: string;
   isReserved: boolean;
   // Under the market's name
-  indent: number | '$12';
+  indent: number;
   testID: string;
 }) {
   const noteColor = useLoanToneColors().note;
@@ -555,6 +597,34 @@ function RouteReasonLine({
 // that come take the place it held
 function RouteRowSkeleton() {
   const isDesktopDesign = useIsEarnDesktopDesign();
+  if (isDesktopDesign) {
+    return (
+      <YStack gap="$3" {...DESKTOP_ROW_PADDING} aria-hidden>
+        <XStack h="$9" ai="center" gap="$3">
+          <Skeleton w={32} h={32} radius={8} />
+          <Stack flex={1} minWidth={0}>
+            <Skeleton w={96} h={12} radius={6} />
+          </Stack>
+          <Skeleton w={56} h={12} radius={6} />
+          <EarnPickCheck isPicked={false} />
+        </XStack>
+        <XStack pl={FIGURES_INDENT.desktop}>
+          {[0, 1, 2].map((index) => (
+            <YStack
+              key={index}
+              {...FIGURE_COLUMN.desktop}
+              h={36}
+              gap="$2"
+              pt="$1"
+            >
+              <Skeleton w={56} h={8} radius={6} />
+              <Skeleton w={48} h={10} radius={6} />
+            </YStack>
+          ))}
+        </XStack>
+      </YStack>
+    );
+  }
   // The card it stands in for has one shape at every width
   if (isEarnDesktopDesignPlatform()) {
     return (
@@ -579,7 +649,7 @@ function RouteRowSkeleton() {
           </YStack>
           <Stack w={CHECK_SIZE} h={CHECK_SIZE} flexShrink={0} />
         </XStack>
-        <XStack pl={FIGURES_INDENT} pr="$9" gap="$3">
+        <XStack pl={FIGURES_INDENT.phone} pr="$9" gap="$3">
           {[0, 1, 2].map((index) => (
             <YStack key={index} flex={1} minWidth={0} gap="$2" pt="$1">
               <Skeleton w={56} h={8} radius={6} />
@@ -588,7 +658,7 @@ function RouteRowSkeleton() {
           ))}
         </XStack>
         {/* The reason line's room, where the card has the line (P) */}
-        {isDesktopDesign ? null : <Stack h={REASON_LINE_HEIGHT} />}
+        <Stack h={REASON_LINE_HEIGHT} />
       </YStack>
     );
   }
@@ -617,7 +687,7 @@ function RouteRowSkeleton() {
         </YStack>
         <Stack w={CHECK_SIZE} h={CHECK_SIZE} flexShrink={0} />
       </XStack>
-      <XStack pl={FIGURES_INDENT} pr="$9" gap="$3">
+      <XStack pl={FIGURES_INDENT.phone} pr="$9" gap="$3">
         {[0, 1, 2].map((index) => (
           <YStack key={index} flex={1} minWidth={0}>
             <Skeleton.BodySm w={56} />
@@ -643,20 +713,35 @@ function RouteRowFailed({
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const isDesktopPlatform = isEarnDesktopDesignPlatform();
+  const isDesktopDesign = useIsEarnDesktopDesign();
+  const indent = FIGURES_INDENT[isDesktopDesign ? 'desktop' : 'phone'];
+  const look = isDesktopDesign
+    ? DESKTOP_ROW_PADDING
+    : ({
+        px: '$4',
+        // As the card: the D card's 16 px, the P card's 12 px and its border
+        py: isDesktopPlatform ? '$4' : 13,
+        bg: '$bgSubdued',
+      } as const);
   return (
     <YStack
       testID={`earn-loan-route-failed-${buildBorrowMarketKey(market)}`}
       gap="$3"
-      px="$4"
-      // As the card: the D card's 16 px, the P card's 12 px and its border
-      py={isDesktopPlatform ? '$4' : 13}
-      bg="$bgSubdued"
+      {...look}
       borderRadius="$3"
       borderCurve="continuous"
     >
-      <XStack ai="center" gap="$3" minHeight={42}>
+      <XStack ai="center" gap="$3" minHeight={isDesktopDesign ? '$9' : 42}>
         <XStack ai="center" gap="$3" minWidth={0} flex={1}>
-          <ProtocolImage logoURI={market.logoURI} />
+          {isDesktopDesign ? (
+            <EarnProtocolLogo
+              logoURI={market.logoURI}
+              networkId={market.networkId}
+              networkName={market.network.name}
+            />
+          ) : (
+            <ProtocolImage logoURI={market.logoURI} />
+          )}
           <XStack
             ai="center"
             columnGap="$2"
@@ -672,27 +757,44 @@ function RouteRowFailed({
             >
               {getBorrowMarketLabel(market)}
             </SizableText>
-            <OfferMark
-              label={market.network.name}
-              imageUri={market.network.logoURI}
-            />
+            {isDesktopDesign ? null : (
+              <OfferMark
+                label={market.network.name}
+                imageUri={market.network.logoURI}
+              />
+            )}
           </XStack>
         </XStack>
         <YStack ai="flex-end" gap="$2" aria-hidden>
           <EarnEmptyPlaceholder width={56} />
           <EarnEmptyPlaceholder width={48} height={8} />
         </YStack>
-        <Stack w={CHECK_SIZE} h={CHECK_SIZE} flexShrink={0} />
+        {isDesktopDesign ? (
+          <EarnPickCheck isPicked={false} />
+        ) : (
+          <Stack w={CHECK_SIZE} h={CHECK_SIZE} flexShrink={0} />
+        )}
       </XStack>
-      <XStack pl={FIGURES_INDENT} pr="$9" gap="$3" aria-hidden>
+      <XStack
+        pl={indent}
+        pr={isDesktopDesign ? undefined : '$9'}
+        gap={isDesktopDesign ? undefined : '$3'}
+        aria-hidden
+      >
         {[0, 1, 2].map((index) => (
-          <YStack key={index} flex={1} minWidth={0} gap="$2" pt="$1">
+          <YStack
+            key={index}
+            {...FIGURE_COLUMN[isDesktopDesign ? 'desktop' : 'phone']}
+            minWidth={0}
+            gap="$2"
+            pt="$1"
+          >
             <EarnEmptyPlaceholder width={56} height={8} />
             <EarnEmptyPlaceholder width={48} height={10} />
           </YStack>
         ))}
       </XStack>
-      <YStack pl={FIGURES_INDENT}>
+      <YStack pl={indent}>
         <EarnAccountMarketsError
           testID="earn-loan-router-reserves-retry"
           title={earnCopy.loadFailed}
@@ -861,29 +963,57 @@ function RouteRow({
   const isOpen = isSelected && isSettled;
   // Until every market's figures are in, nothing can be picked: one that
   // looks open may turn out not to lend the token
-  const pressProps =
-    isBlocked || !isSettled
-      ? {}
-      : {
-          role: 'radio' as const,
-          'aria-checked': isSelected,
-          cursor: 'pointer',
-          hoverStyle: isSelected ? undefined : { bg: '$bgHover' },
-          pressStyle: { bg: '$bgActive' },
-          onPress: select,
-          ...buildKeyboardPressProps(select, 2),
-        };
+  const isPressable = !isBlocked && isSettled;
   const textColor = isBlocked ? '$textDisabled' : undefined;
   // A change of account can unlock this very market. Keep the check on it.
   const isLit = isOpen && !(isBlocked && block?.kind === 'borrowable');
+  const pickRow = useEarnPickRow({ isPicked: isLit, isPressable });
   // As in the deposit window, only usable picks are white on light.
   let cardColor: IColorTokens = '$bgSubdued';
   if (isLit) cardColor = isLight && !needsAccount ? '$bg' : '$bgActive';
-  const compactFigures = needsAccount && isDesktopDesign;
+  // The desktop lists its markets as flat rows, as the deposit window its
+  // offers; the phone as cards in the app's active border
+  const look = isDesktopDesign
+    ? ({
+        ...DESKTOP_ROW_PADDING,
+        bg: pickRow.bg,
+        ...pickRow.handlers,
+      } as const)
+    : ({
+        px: '$4',
+        // The border's own width comes off the padding
+        py: 13,
+        bg: cardColor,
+        borderWidth: 1,
+        borderColor: isLit ? '$borderActive' : '$transparent',
+        // The logos' rings follow its color as it is hovered
+        group: true,
+        ...(isPressable
+          ? {
+              hoverStyle: isSelected ? undefined : { bg: '$bgHover' },
+              pressStyle: { bg: '$bgActive' },
+            }
+          : undefined),
+      } as const);
+  const pressProps = isPressable
+    ? {
+        role: 'radio' as const,
+        'aria-checked': isSelected,
+        cursor: 'pointer',
+        onPress: select,
+        // Inside a row, whose column ends at its edge
+        ...buildKeyboardPressProps(select, isDesktopDesign ? -2 : 2),
+      }
+    : undefined;
+  // A market the plan can't use has no check, but one that waits on another
+  // account keeps it
+  const hasCheck = !isBlocked || (needsAccount && isSelected);
   // A kind of token on a side: the pair's logos lead, the figures and the
   // reason line start under the market's name past them
   const isPair = Boolean(item.pairLabel);
-  const indent = isPair ? PAIR_FIGURES_INDENT : FIGURES_INDENT;
+  const indent = (isPair ? PAIR_FIGURES_INDENT : FIGURES_INDENT)[
+    isDesktopDesign ? 'desktop' : 'phone'
+  ];
   // Show the plan's own Net APY, or its annual amount without positive net value.
   const yearly = metrics.netApy === undefined ? metrics.annualNet : undefined;
   // Why the market can't take the loan. An exceeded limit is said by the
@@ -902,14 +1032,14 @@ function RouteRow({
   // 42 px as the canvas's card top, its lines centred in it; marks that
   // wrap on a narrow card may grow it
   const topRow = (
-    <XStack ai="center" gap="$3" minHeight={compactFigures ? '$9' : 42}>
+    <XStack ai="center" gap="$3" minHeight={isDesktopDesign ? '$9' : 42}>
       <LoanMarketCell
         route={route}
         pairLabel={item.pairLabel}
         payPath={item.payPath}
-        ringColor={cardColor}
+        ringColor={isDesktopDesign ? pickRow.surface : cardColor}
         hoverRingColor={
-          isSelected || isBlocked || !isSettled ? undefined : '$bgHover'
+          isDesktopDesign || isSelected || !isPressable ? undefined : '$bgHover'
         }
       />
       {/* What the plan makes here, named under it */}
@@ -931,29 +1061,23 @@ function RouteRow({
           </SizableText>
         ) : null}
       </YStack>
-      <RouteCheck
-        isSelected={isSelected}
-        isBlocked={isBlocked && !(needsAccount && isSelected)}
-        isWaiting={!isSettled}
-      />
+      {isDesktopDesign ? (
+        <EarnPickCheck isPicked={isOpen && hasCheck} />
+      ) : (
+        <RouteCheck
+          isSelected={isSelected}
+          isBlocked={!hasCheck}
+          isWaiting={!isSettled}
+        />
+      )}
     </XStack>
   );
-  return (
+  const row = (
     <YStack
       ref={nodeRef}
       testID={`earn-loan-route-${route.key}`}
       gap="$3"
-      px="$4"
-      // The border's own width comes off the padding
-      py={compactFigures ? 15 : 13}
-      // Nothing to pick where the market doesn't lend the token at all, and
-      // nothing picked while the figures load
-      bg={cardColor}
-      // The picked card as the Earn window's: the app's active border
-      borderWidth={1}
-      borderColor={isLit ? '$borderActive' : '$transparent'}
-      // The logos' rings follow its color as it is hovered
-      group
+      {...look}
       borderRadius="$3"
       borderCurve="continuous"
       userSelect="none"
@@ -975,18 +1099,20 @@ function RouteRow({
       ) : (
         topRow
       )}
-      <XStack pl={indent} pr="$9" gap={compactFigures ? 0 : '$3'}>
+      <XStack
+        pl={indent}
+        pr={isDesktopDesign ? undefined : '$9'}
+        gap={isDesktopDesign ? undefined : '$3'}
+      >
         <RouteFigure
           label={intl.formatMessage({ id: ETranslations.defi_supply_apy })}
           value={formatLoanPercent(route.collateral.supplyApy)}
           color={textColor}
-          compact={compactFigures}
         />
         <RouteFigure
           label={intl.formatMessage({ id: ETranslations.defi_borrow_apy })}
           value={formatLoanPercent(route.borrow.borrowApy)}
           color={textColor}
-          compact={compactFigures}
         />
         {/* The limit the form and the reasons go by */}
         {needsAccount ? null : (
@@ -1050,6 +1176,13 @@ function RouteRow({
       ) : null}
     </YStack>
   );
+  return isDesktopDesign ? (
+    <EarnDesktopSurfaceProvider value={pickRow.surface}>
+      {row}
+    </EarnDesktopSurfaceProvider>
+  ) : (
+    row
+  );
 }
 
 /**
@@ -1084,6 +1217,7 @@ export function LoanRouteList({
   onRetryFailed?: () => Promise<void>;
 }) {
   const intl = useIntl();
+  const listGap = useIsEarnDesktopDesign() ? EARN_PICK_ROW_GAP : '$2';
   const reduceMotion = useReducedMotion();
   // Cards that change places (the figures in, a drag let go, a market
   // picked) slide from where they showed to their new places. Where they
@@ -1153,7 +1287,7 @@ export function LoanRouteList({
   };
   if (isLoading && !items.length) {
     return (
-      <YStack gap="$2">
+      <YStack gap={listGap}>
         {[0, 1, 2].map((index) => (
           <RouteRowSkeleton key={index} />
         ))}
@@ -1172,7 +1306,7 @@ export function LoanRouteList({
   // Where only a failed market could have offered the pair, its card says
   // so: "no market" would not be true
   if (!items.length && failedCards.length) {
-    return <YStack gap="$2">{failedCards}</YStack>;
+    return <YStack gap={listGap}>{failedCards}</YStack>;
   }
   if (!items.length) {
     return (
@@ -1194,7 +1328,7 @@ export function LoanRouteList({
       testID="earn-loan-routes"
       role="radiogroup"
       aria-label={intl.formatMessage({ id: ETranslations.global_market })}
-      gap="$2"
+      gap={listGap}
     >
       {items.map((item) => (
         <RouteRow
@@ -1212,7 +1346,7 @@ export function LoanRouteList({
   );
   // A failed card can't be picked: it stands after the group, not in it
   return failedCards.length ? (
-    <YStack gap="$2">
+    <YStack gap={listGap}>
       {list}
       {failedCards}
     </YStack>

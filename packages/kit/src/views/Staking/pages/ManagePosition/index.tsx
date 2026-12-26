@@ -1317,10 +1317,12 @@ const ManagePositionPage = () => {
               (isRouter && networkAssets.incompleteCatalogNetworks)) &&
             networkAssets.hasCatalogError &&
             networkAssets.retryCatalog ? (
-              <EarnAccountMarketsError
-                onRetry={networkAssets.retryCatalog}
-                testID="earn-asset-catalog-retry"
-              />
+              <YStack px="$5">
+                <EarnAccountMarketsError
+                  onRetry={networkAssets.retryCatalog}
+                  testID="earn-asset-catalog-retry"
+                />
+              </YStack>
             ) : null}
             <EarnFormActionPlacementContext.Provider
               value={isFixedDesktopWindow ? 'fixed' : 'footer'}

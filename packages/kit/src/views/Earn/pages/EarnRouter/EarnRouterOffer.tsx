@@ -516,32 +516,57 @@ export function OfferBadges({ offer }: { offer: IEarnDesktopHoldOffer }) {
 // the card's grey (4.57 there), where the theme's comes to 4.0
 const PICKED_SUCCESS_TEXT_LIGHT = '#1C764E';
 
+const onPickedGrey = <T extends { color?: string }>(label: T): T =>
+  label.color === '$textSuccess'
+    ? { ...label, color: PICKED_SUCCESS_TEXT_LIGHT }
+    : label;
+
+// A list's row writes the rate as its name, the unit as the line under it; a
+// card and the row over a form, a step larger
+const LIST_ROW_RATE = {
+  size: '$bodyLgMedium',
+  suffixSize: '$bodyMd',
+  suffixColor: '$textSubdued',
+} as const;
+const RATE = { size: '$headingLg' } as const;
+
 // The rate as a protocol row writes it: with its unit, and struck through
 // when the protocol no longer pays it
 function OfferSwitchRate({
   offer,
   isOnPicked = false,
+  isListRow = false,
 }: {
   offer: IEarnDesktopHoldOffer;
   // On a picked card's lighter grey
   isOnPicked?: boolean;
+  isListRow?: boolean;
 }) {
   const isLight = useThemeVariant() === 'light';
+  const isOnGrey = isOnPicked && isLight;
+  const look = isListRow ? LIST_ROW_RATE : RATE;
   if (offer.catalogOffer) {
-    const { aprInfo, rate } = offer.catalogOffer;
+    const { rate } = offer.catalogOffer;
+    let { aprInfo } = offer.catalogOffer;
+    if (aprInfo && isOnGrey) {
+      aprInfo = {
+        ...aprInfo,
+        normal: aprInfo.normal && onPickedGrey(aprInfo.normal),
+        highlight: aprInfo.highlight && onPickedGrey(aprInfo.highlight),
+      };
+    }
     if (rate?.kind === 'points') {
       const label = aprInfo?.highlight ?? aprInfo?.normal;
       return (
-        <SizableText size="$headingLg" color={label?.color}>
+        <SizableText size={look.size} color={label?.color}>
           {label?.text ?? rate.value}
         </SizableText>
       );
     }
-    if (!aprInfo && !rate)
-      return <SizableText size="$headingLg">—</SizableText>;
+    if (!aprInfo && !rate) return <SizableText size={look.size}>—</SizableText>;
     return (
       <AprText
-        size="$headingLg"
+        {...look}
         asset={{
           aprInfo,
           aprWithoutFee: rate?.value ?? '',
@@ -553,8 +578,8 @@ function OfferSwitchRate({
   if (offer.kind === 'lending') {
     return (
       <EarnAprSuffixText
+        {...look}
         text={`${new BigNumber(offer.offer.apy).toFixed(2)}% APY`}
-        size="$headingLg"
       />
     );
   }
@@ -564,7 +589,7 @@ function OfferSwitchRate({
   }
   return display.textDecorationLine === 'line-through' ? (
     <SizableText
-      size="$headingLg"
+      size={look.size}
       color={display.color}
       textDecorationLine="line-through"
     >
@@ -572,10 +597,10 @@ function OfferSwitchRate({
     </SizableText>
   ) : (
     <EarnAprSuffixText
+      {...look}
       text={display.text}
-      size="$headingLg"
       color={
-        isOnPicked && isLight && display.color === '$textSuccess'
+        isOnGrey && display.color === '$textSuccess'
           ? PICKED_SUCCESS_TEXT_LIGHT
           : display.color
       }
@@ -587,7 +612,11 @@ function OfferSwitchRate({
 // cards, the guide's offer and the better rate after a withdrawal
 export function buildOfferRowProps(
   offer: IEarnDesktopHoldOffer,
-  { intl, isOnPicked }: { intl: IntlShape; isOnPicked?: boolean },
+  {
+    intl,
+    isOnPicked,
+    isListRow,
+  }: { intl: IntlShape; isOnPicked?: boolean; isListRow?: boolean },
 ) {
   const tvl = getOfferTvl(offer, intl);
   return {
@@ -595,7 +624,13 @@ export function buildOfferRowProps(
     name: getOfferName(offer),
     nameAccessory: <OfferBadges offer={offer} />,
     subtitle: getOfferSubtitle(offer, intl),
-    aprElement: <OfferSwitchRate offer={offer} isOnPicked={isOnPicked} />,
+    aprElement: (
+      <OfferSwitchRate
+        offer={offer}
+        isOnPicked={isOnPicked}
+        isListRow={isListRow}
+      />
+    ),
     tvlText: tvl || undefined,
   };
 }

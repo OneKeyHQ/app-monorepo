@@ -11,6 +11,7 @@ import { EarnPhoneContentWidthContext } from '../../Earn/pages/EarnRouter/phone/
 
 import {
   EarnFormActionPlacementContext,
+  EarnFormFootStripContext,
   EarnFormFooter,
 } from './EarnFormFooter';
 
@@ -161,6 +162,8 @@ const columnOf = (view: ReturnType<typeof render>) =>
     .getByRole('button', { name: 'Deposit' })
     .closest('[data-max-width="640"]');
 
+const strip = <i data-testid="strip" />;
+
 describe('EarnFormFooter', () => {
   // A wide native screen keeps the phone design's column (12-06 Q6): the
   // footer, outside the column, keeps to it as well
@@ -180,10 +183,40 @@ describe('EarnFormFooter', () => {
     expect(columnOf(view)).toBeNull();
   });
 
+  // Beside a list the form has a column of its own (OK-70465): what an amount
+  // brings comes over the strip and the steps come with the press, so the
+  // strip and the button keep one place
+  it.each([
+    { placement: 'column', ids: ['fee', 'strip', 'steps', 'Deposit'] },
+    { placement: 'footer', ids: ['fee', 'steps', 'Deposit'] },
+  ] as const)(
+    'orders what stands over the button ($placement)',
+    ({ placement, ids }) => {
+      const view = render(
+        <EarnFormFootStripContext.Provider value={strip}>
+          <EarnFormActionPlacementContext.Provider value={placement}>
+            <EarnFormFooter
+              isInModalContext
+              confirmText="Deposit"
+              confirmButtonProps={{}}
+              extraContent={<i data-testid="fee" />}
+              progress={<i data-testid="steps" />}
+            />
+          </EarnFormActionPlacementContext.Provider>
+        </EarnFormFootStripContext.Provider>,
+      );
+      expect(
+        Array.from(view.container.querySelectorAll('i, button')).map(
+          (node) => node.getAttribute('data-testid') ?? node.textContent,
+        ),
+      ).toEqual(ids);
+    },
+  );
+
   it("keeps the wide window's side column instead", () => {
     const view = render(
       <EarnPhoneContentWidthContext.Provider value={640}>
-        <EarnFormActionPlacementContext.Provider value={320}>
+        <EarnFormActionPlacementContext.Provider value="column">
           {footer}
         </EarnFormActionPlacementContext.Provider>
       </EarnPhoneContentWidthContext.Provider>,
@@ -255,7 +288,7 @@ describe("the guide's step at the button", () => {
   it("puts the card beside the wide window's button, pointing at it (D121)", () => {
     const view = render(
       withSlot(
-        <EarnFormActionPlacementContext.Provider value={320}>
+        <EarnFormActionPlacementContext.Provider value="column">
           {footer}
         </EarnFormActionPlacementContext.Provider>,
       ),
@@ -308,7 +341,7 @@ describe('a second button beside it (12-10)', () => {
 
   it("is as tall as the wide window's button", () => {
     const view = render(
-      <EarnFormActionPlacementContext.Provider value={320}>
+      <EarnFormActionPlacementContext.Provider value="column">
         {withSecond(true)}
       </EarnFormActionPlacementContext.Provider>,
     );

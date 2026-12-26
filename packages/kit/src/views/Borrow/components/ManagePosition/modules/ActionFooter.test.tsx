@@ -620,7 +620,7 @@ it.each(DESKTOP_DESIGN_PLATFORMS)(
     Object.assign(platformEnv, flags);
     mockResult.estimateFeeResp = { feeFiatValue: '0.5' };
     const view = render(
-      <EarnFormActionPlacementContext.Provider value={320}>
+      <EarnFormActionPlacementContext.Provider value="column">
         <ActionFooter isInModalContext />
       </EarnFormActionPlacementContext.Provider>,
     );

@@ -1962,7 +1962,7 @@ export function EarnRouterSwapDepositForm({
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
   // The fee of the step the button runs (the swap), as the window's supply
   // form shows its own over the button (D233)
-  const showsFeeRow = isWide && typeof formActionPlacement === 'number';
+  const showsFeeRow = isWide && formActionPlacement === 'column';
   const canUseWays =
     (isEarnDesktopDesignPlatform() || isPhoneSheet) &&
     isIdle &&

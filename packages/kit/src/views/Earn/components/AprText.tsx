@@ -15,6 +15,8 @@ export function AprText({
   asset,
   size = '$bodyLgMedium',
   hideSuffix = false,
+  suffixSize,
+  suffixColor,
 }: {
   asset: {
     aprInfo?: IEarnAvailableAsset['aprInfo'];
@@ -25,7 +27,11 @@ export function AprText({
   };
   size?: ComponentProps<typeof SizableText>['size'];
   hideSuffix?: boolean;
-}) {
+} & Pick<
+  ComponentProps<typeof EarnAprSuffixText>,
+  'suffixSize' | 'suffixColor'
+>) {
+  const suffixLook = { suffixSize, suffixColor };
   const {
     aprInfo,
     aprWithoutFee,
@@ -44,6 +50,7 @@ export function AprText({
       // Figma spec: APY/APR suffix renders one type-scale step below the value
       <EarnAprSuffixText
         size={size}
+        {...suffixLook}
         color={
           minAprInfo?.normal?.color ||
           maxAprInfo?.normal?.color ||
@@ -74,6 +81,7 @@ export function AprText({
           ) : null}
           <EarnAprSuffixText
             size={size}
+            {...suffixLook}
             color={highlight.color || '$textSuccess'}
             text={formatRewardText({
               text: highlight.text,
@@ -112,6 +120,7 @@ export function AprText({
         ) : null}
         <EarnAprSuffixText
           size={size}
+          {...suffixLook}
           color={highlight.color || '$textSuccess'}
           text={formatRewardText({
             text: highlight.text,
@@ -129,6 +138,7 @@ export function AprText({
     return (
       <EarnAprSuffixText
         size={size}
+        {...suffixLook}
         color={normal.color || '$text'}
         text={formatRewardText({
           text: normal.text,
@@ -162,6 +172,7 @@ export function AprText({
   return (
     <EarnAprSuffixText
       size={size}
+      {...suffixLook}
       text={
         hideSuffix ? aprWithoutFee : buildAprText(aprWithoutFee, rewardUnit)
       }

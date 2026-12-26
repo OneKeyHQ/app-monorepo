@@ -26,12 +26,15 @@ export function EarnAprSuffixText({
   size = '$bodyLgMedium',
   suffixSize,
   color = '$text',
+  suffixColor = color,
   fallbackUnit,
 }: {
   text: string;
   size?: ISizableTextSize;
   suffixSize?: ISizableTextSize;
   color?: ISizableTextColor;
+  /** The unit's color where it is quieter than the value's */
+  suffixColor?: ISizableTextColor;
   /** Fallback unit when the server copy has no APY/APR suffix (e.g. provider.rewardUnit) */
   fallbackUnit?: string;
 }) {
@@ -45,7 +48,7 @@ export function EarnAprSuffixText({
           <SizableText size={size} color={color} textAlign="right">
             {text}
           </SizableText>
-          <SizableText size={resolvedSuffixSize} color={color}>
+          <SizableText size={resolvedSuffixSize} color={suffixColor}>
             {fallbackUnit.toUpperCase()}
           </SizableText>
         </XStack>
@@ -63,7 +66,7 @@ export function EarnAprSuffixText({
       <SizableText size={size} color={color} textAlign="right">
         {value}
       </SizableText>
-      <SizableText size={resolvedSuffixSize} color={color}>
+      <SizableText size={resolvedSuffixSize} color={suffixColor}>
         {unit.toUpperCase()}
       </SizableText>
     </XStack>

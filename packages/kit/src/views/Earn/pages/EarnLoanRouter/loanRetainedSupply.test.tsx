@@ -509,6 +509,28 @@ jest.mock('../../components/EarnWaysRow', () => {
       ) : null,
   };
 });
+// The window's two columns: the form with its foot, and the markets' list
+jest.mock('../../components/desktopHome/EarnWindowColumns', () => ({
+  EarnWindowFormColumn: ({
+    strip,
+    children,
+  }: {
+    strip?: ReactNode;
+    children?: ReactNode;
+  }) => (
+    <>
+      {children}
+      <div data-testid="earn-loan-foot-strip">{strip}</div>
+    </>
+  ),
+  EarnWindowListColumn: ({
+    testID,
+    children,
+  }: {
+    testID: string;
+    children?: ReactNode;
+  }) => <div data-testid={testID}>{children}</div>,
+}));
 jest.mock('../../../Staking/components/EarnFormFooter', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
@@ -2961,16 +2983,10 @@ const overButtonIds = () => {
 const LIQUIDATION = 'earn-loan-liquidation';
 
 // The price that would liquidate the loan is the one figure to read before
-// the press: one row right over the button in every layout, and no longer
-// under Your position (12-10)
+// the press: one row right over the button, and no longer under Your position
+// (12-10)
 it.each([
   { layout: 'one column', isNative: false, gtLg: false, loansPhase: false },
-  {
-    layout: 'beside the markets',
-    isNative: false,
-    gtLg: true,
-    loansPhase: false,
-  },
   { layout: 'the phone panel', isNative: true, gtLg: false, loansPhase: true },
 ])(
   'puts the liquidation price right over the button ($layout)',
@@ -2989,6 +3005,26 @@ it.each([
     ).toBeNull();
   },
 );
+
+// Beside the markets the foot under the form keeps one height, so the price
+// ends the form with the position after it, where an amount that brings the
+// price moves neither the position nor the button (OK-70465)
+it('ends the form with the liquidation price and the position beside the markets', () => {
+  mockGtLg = true;
+  mockRun.fundedSupplyAmount = undefined;
+  render(<EarnLoanRouter />);
+  expect(overButtonIds()).toEqual([]);
+  const price = screen.getByTestId(LIQUIDATION);
+  const position = screen.getByTestId('earn-loan-position');
+  expect(position.contains(price)).toBe(false);
+  expect(
+    price.compareDocumentPosition(position) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    position.compareDocumentPosition(screen.getByTestId('submit')) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
 
 // A single pair's liquidation price holds only for that pair: a position
 // holding other assets gives none. With no position the plan's own stands

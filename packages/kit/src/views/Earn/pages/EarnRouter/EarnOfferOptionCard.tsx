@@ -13,6 +13,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { IColorTokens } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -34,6 +35,7 @@ import {
 import { EarnOfferMarksTarget } from './phone/EarnOfferMarksTarget';
 
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
+import type { IntlShape } from 'react-intl';
 
 // The Loans router draws its route marks with the same mark
 export { OfferMark };
@@ -41,18 +43,20 @@ export { OfferMark };
 // The account note sits on the active surface in both Earn windows.
 export const ACCOUNT_WARNING_LIGHT = '#5E4200D6';
 
-export const EARN_OFFER_OPTION_HEIGHT = 74;
+const EARN_OFFER_OPTION_HEIGHT = 74;
 // The card's padding over and under its row
 const CARD_PY = 14;
 
 // Comparing a kind of token, the token leads: its logo, the protocol's on
 // it where a network's would be
-function TokenOnProtocolImage({
+export function TokenOnProtocolImage({
   tokenLogoURI,
   protocolLogoURI,
+  ringColor = '$bgApp',
 }: {
   tokenLogoURI?: string;
   protocolLogoURI?: string;
+  ringColor?: IColorTokens;
 }) {
   return (
     <Stack
@@ -72,7 +76,7 @@ function TokenOnProtocolImage({
           bottom={-2}
           right={-2}
           p={1}
-          bg="$bgApp"
+          bg={ringColor}
           borderRadius="$1.5"
         >
           <Image
@@ -87,27 +91,7 @@ function TokenOnProtocolImage({
   );
 }
 
-// An offer as a choice, as the Swap page lists its routes: every option a
-// card in view, the one picked a lighter card with the app's active border
-// and a check. Green stays with what is earned and with health, so a pick
-// is told by the card, not by a color (11-11). Name and rate as the deposit
-// modal's rows write them, TVL under the rate
-export function EarnOfferOptionCard({
-  offer,
-  networkLogoURI,
-  isSelected = false,
-  accountWarning,
-  onSelect,
-  onHoverIn,
-  disabled = false,
-  token,
-  payRoute: fundingRoute,
-  networkName,
-  facts,
-  onOpen,
-  marksTapTarget = false,
-  testID,
-}: {
+export type IEarnOfferChoiceProps = {
   offer: IEarnDesktopHoldOffer;
   networkLogoURI?: string;
   isSelected?: boolean;
@@ -129,13 +113,113 @@ export function EarnOfferOptionCard({
   // Under the row while the card is picked: what tells the offer apart. It
   // unfolds as the card is picked and folds as another is
   facts?: ReactNode;
+  testID?: string;
+};
+
+const PAY_ROUTE_MARKS = {
+  bridge: { icon: 'BridgeOutline', tone: 'warning' },
+  swap: { icon: 'SwitchHorOutline', tone: 'info' },
+} as const;
+
+const getPayRouteLabel = (payRoute: 'swap' | 'bridge', intl: IntlShape) =>
+  intl.formatMessage({
+    id:
+      payRoute === 'bridge'
+        ? ETranslations.swap_page_bridge
+        : ETranslations.global_swap,
+  });
+
+// What an offer's choice is called, and the line under it
+export function getOfferChoiceText({
+  offer,
+  token,
+  name,
+  subtitle,
+  accountWarning,
+}: Pick<IEarnOfferChoiceProps, 'offer' | 'token' | 'accountWarning'> & {
+  name: string;
+  subtitle?: string;
+}) {
+  if (token) return { title: token.symbol, caption: getOfferTarget(offer) };
+  if (accountWarning && offer.kind === 'lending' && !subtitle) {
+    return { title: getBorrowMarketLabel({ name }), caption: subtitle };
+  }
+  return { title: name, caption: subtitle };
+}
+
+/**
+ * What sets an offer apart, as marks after its name: its network where its
+ * logo doesn't carry it, a fixed rate, a bonus, a wait to withdraw, and what
+ * comes before the deposit. Nothing where it has none
+ */
+export function OfferChoiceMarks({
+  offer,
+  networkName,
+  networkLogoURI,
+  payRoute,
+  withWait,
+  testID,
+}: Pick<
+  IEarnOfferChoiceProps,
+  'offer' | 'networkName' | 'networkLogoURI' | 'payRoute' | 'testID'
+> & { withWait?: boolean }) {
+  const intl = useIntl();
+  if (!networkName && !payRoute && !hasOfferMarks(offer, withWait)) return null;
+  return (
+    <XStack
+      testID={testID ? `${testID}-tags` : undefined}
+      ai="center"
+      gap="$1"
+      flexShrink={0}
+    >
+      {networkName && networkLogoURI ? (
+        <OfferMark label={networkName} imageUri={networkLogoURI} />
+      ) : null}
+      {networkName && !networkLogoURI ? (
+        <Badge badgeType="default" badgeSize="sm" flexShrink={0}>
+          <Badge.Text>{networkName}</Badge.Text>
+        </Badge>
+      ) : null}
+      <OfferMarks offer={offer} withWait={withWait} />
+      {payRoute ? (
+        <OfferMark
+          testID={`earn-offer-pay-route-${payRoute}`}
+          label={getPayRouteLabel(payRoute, intl)}
+          {...PAY_ROUTE_MARKS[payRoute]}
+        />
+      ) : null}
+    </XStack>
+  );
+}
+
+// An offer as a choice, as the Swap page lists its routes: every option a
+// card in view, the one picked a lighter card with the app's active border
+// and a check. Green stays with what is earned and with health, so a pick
+// is told by the card, not by a color (11-11). Name and rate as the deposit
+// modal's rows write them, TVL under the rate. The desktop design lists its
+// offers as rows instead (EarnOfferPickRow)
+export function EarnOfferOptionCard({
+  offer,
+  networkLogoURI,
+  isSelected = false,
+  accountWarning,
+  onSelect,
+  onHoverIn,
+  disabled = false,
+  token,
+  payRoute: fundingRoute,
+  networkName,
+  facts,
+  onOpen,
+  marksTapTarget = false,
+  testID,
+}: IEarnOfferChoiceProps & {
   // The phone design's form: the card of the offer it is on opens the
   // Offers page (P412) instead of being a choice
   onOpen?: (offer: IEarnDesktopHoldOffer) => void;
   // The phone design: the marks after the name are one tap target that
   // lists their words (P417), the wait's hourglass among them (P494)
   marksTapTarget?: boolean;
-  testID?: string;
 }) {
   const isLight = useThemeVariant() === 'light';
   const handlePress = useCallback(() => onSelect?.(offer), [offer, onSelect]);
@@ -153,56 +237,30 @@ export function EarnOfferOptionCard({
     offer,
     { intl, isOnPicked: isSelected },
   );
-  let title = name;
-  let caption = subtitle;
-  if (token) {
-    title = token.symbol;
-    caption = getOfferTarget(offer);
-  } else if (accountWarning && offer.kind === 'lending' && !caption) {
-    title = getBorrowMarketLabel({ name });
-  }
+  const { title, caption } = getOfferChoiceText({
+    offer,
+    token,
+    name,
+    subtitle,
+    accountWarning,
+  });
   const payRoute = accountWarning ? undefined : fundingRoute;
   const withWait = marksTapTarget || undefined;
   const hasTags = Boolean(
     networkName || payRoute || hasOfferMarks(offer, withWait),
   );
-  let payRouteLabel: string | undefined;
-  if (payRoute === 'bridge') {
-    payRouteLabel = intl.formatMessage({ id: ETranslations.swap_page_bridge });
-  } else if (payRoute === 'swap') {
-    payRouteLabel = intl.formatMessage({ id: ETranslations.global_swap });
-  }
-  const tags = hasTags ? (
-    <XStack
-      testID={testID ? `${testID}-tags` : undefined}
-      ai="center"
-      gap="$1"
-      flexShrink={0}
-    >
-      {/* The network, where the cards span networks */}
-      {networkName && networkLogoURI ? (
-        <OfferMark label={networkName} imageUri={networkLogoURI} />
-      ) : null}
-      {networkName && !networkLogoURI ? (
-        <Badge badgeType="default" badgeSize="sm" flexShrink={0}>
-          <Badge.Text>{networkName}</Badge.Text>
-        </Badge>
-      ) : null}
-      {/* A fixed rate, a bonus, a wait to withdraw */}
-      <OfferMarks offer={offer} withWait={withWait} />
-      {/* What comes before the deposit */}
-      {payRoute && payRouteLabel ? (
-        <OfferMark
-          testID={`earn-offer-pay-route-${payRoute}`}
-          label={payRouteLabel}
-          icon={payRoute === 'bridge' ? 'BridgeOutline' : 'SwitchHorOutline'}
-          tone={payRoute === 'bridge' ? 'warning' : 'info'}
-        />
-      ) : null}
-    </XStack>
-  ) : null;
+  const tags = (
+    <OfferChoiceMarks
+      offer={offer}
+      networkName={networkName}
+      networkLogoURI={networkLogoURI}
+      payRoute={payRoute}
+      withWait={withWait}
+      testID={testID}
+    />
+  );
   let tagsView = tags;
-  if (tags && marksTapTarget) {
+  if (hasTags && marksTapTarget) {
     tagsView = (
       <EarnOfferMarksTarget
         testID={testID ? `${testID}-marks` : undefined}
@@ -212,19 +270,12 @@ export function EarnOfferOptionCard({
             ? [{ key: 'network', label: networkName, imageUri: networkLogoURI }]
             : []),
           ...getOfferMarkItems(offer, intl, true),
-          ...(payRoute && payRouteLabel
+          ...(payRoute
             ? [
                 {
                   key: `pay-route-${payRoute}`,
-                  label: payRouteLabel,
-                  icon:
-                    payRoute === 'bridge'
-                      ? ('BridgeOutline' as const)
-                      : ('SwitchHorOutline' as const),
-                  tone:
-                    payRoute === 'bridge'
-                      ? ('warning' as const)
-                      : ('info' as const),
+                  label: getPayRouteLabel(payRoute, intl),
+                  ...PAY_ROUTE_MARKS[payRoute],
                 },
               ]
             : []),

@@ -56,6 +56,7 @@ import type { IEarnAssetContractMatch } from '@onekeyhq/shared/types/earn/earnAs
 import { swapNetworksCommonCountMD } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
+import { EarnPickCheck } from '../../components/desktopHome/EarnDesktopPickRow';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 
@@ -180,20 +181,6 @@ function RowFigure({
         <Stack h={SECOND_LINE_HEIGHT} />
       )}
     </YStack>
-  );
-}
-
-// The pick's check, its place kept on every row so the figures line up
-function RowCheck({ isSelected }: { isSelected: boolean }) {
-  return isSelected ? (
-    <Icon
-      name="CheckLargeOutline"
-      size="$5"
-      color="$iconActive"
-      flexShrink={0}
-    />
-  ) : (
-    <Stack w="$5" h="$5" flexShrink={0} />
   );
 }
 
@@ -390,7 +377,7 @@ function TokenRow({
         balance={token.balance}
         fiatValue={token.fiatValue}
       />
-      <RowCheck isSelected={isSelected} />
+      <EarnPickCheck isPicked={isSelected} />
       <TokenMenu token={token} isDesktopWide={isWide} />
     </ListItem>
   );
@@ -456,7 +443,7 @@ function ClassRow({
         fiatValue={row.fiatValue}
         isKind
       />
-      <RowCheck isSelected={isSelected} />
+      <EarnPickCheck isPicked={isSelected} />
       <MenuPlace isDesktopWide={isWide} />
     </ListItem>
   );

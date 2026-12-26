@@ -13,7 +13,6 @@ import {
   SizableText,
   Skeleton,
   Stack,
-  Tooltip,
   XStack,
   YStack,
   useMedia,
@@ -55,10 +54,10 @@ import {
   loanPairMatchesSearch,
   pickWalletLoanPairs,
 } from './earnDesktopLoans.utils';
+import { EarnProtocolLogo } from './EarnDesktopPickRow';
 import { EarnDesktopPillScroller } from './EarnDesktopPillScroller';
 import {
   EarnDesktopSurfaceProvider,
-  SurfaceToken,
   buildKeyboardPressProps,
 } from './earnDesktopPressable';
 import { EarnDesktopSearchEmpty } from './EarnDesktopSearchEmpty';
@@ -375,27 +374,13 @@ function MarketLogo({
   // The row under it: the ring around the network follows its color
   isHovered?: boolean;
 }) {
-  const logo = (
-    <Stack>
-      <SurfaceToken
-        size="md"
-        borderRadius="$2"
-        tokenImageUri={market.logoURI}
-        networkId={market.networkId}
-      />
-    </Stack>
-  );
   return (
     <EarnDesktopSurfaceProvider value={isHovered ? '$gray3' : '$bgApp'}>
-      {market.network?.name ? (
-        <Tooltip
-          placement="top"
-          renderContent={market.network.name}
-          renderTrigger={logo}
-        />
-      ) : (
-        logo
-      )}
+      <EarnProtocolLogo
+        logoURI={market.logoURI}
+        networkId={market.networkId}
+        networkName={market.network?.name}
+      />
     </EarnDesktopSurfaceProvider>
   );
 }

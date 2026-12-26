@@ -2447,7 +2447,7 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
   >('../../../Staking/components/EarnFormFooter');
   // The window's deposit modal: the footer beside its side column
   const inWindow = (node: ReactNode) => (
-    <EarnFormActionPlacementContext.Provider value={320}>
+    <EarnFormActionPlacementContext.Provider value="column">
       {node}
     </EarnFormActionPlacementContext.Provider>
   );

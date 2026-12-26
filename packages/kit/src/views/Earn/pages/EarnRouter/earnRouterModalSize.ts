@@ -13,7 +13,9 @@ export const EARN_OFFERS_MODAL_WIDTH = 920;
 export const EARN_DESKTOP_OFFERS_MODAL_WIDTH = 1040;
 // Includes the offers column's right padding.
 export const EARN_OFFER_ROUTES_COLUMN_WIDTH = 420;
-export const EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH = 400;
+// Its rows are flat with 12 px of their own at each side, so their content
+// starts where the window's name does from its left edge
+export const EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH = 412;
 // Content scrolls inside this fixed-height modal as the selection changes.
 // 700, as Pay with's picker and Swap's window are: the modal caps it at 90%
 // of a shorter screen

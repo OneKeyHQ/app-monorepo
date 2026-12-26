@@ -19,6 +19,7 @@ import {
   Icon,
   SizableText,
   Spinner,
+  Stack,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -75,6 +76,10 @@ import {
   sumPortfolioDeposits,
 } from '../../components/desktopHome/earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
+import {
+  EARN_PICK_ROW_GAP,
+  useEarnPickRow,
+} from '../../components/desktopHome/EarnDesktopPickRow';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import { isGuideVaultOffer } from '../../components/desktopHome/earnGuide.utils';
 import { useEarnGuideWindow } from '../../components/desktopHome/useEarnGuideWindow';
@@ -113,9 +118,10 @@ import {
 } from './earnFormRunning';
 import { EarnOfferFacts, warmEarnOfferFacts } from './EarnOfferFacts';
 import { EarnOfferOptionCard } from './EarnOfferOptionCard';
+import { EARN_OFFER_ROW_HEIGHT, EarnOfferPickRow } from './EarnOfferPickRow';
 import {
-  EarnOfferCardsSkeleton,
   EarnOfferFormSkeleton,
+  EarnOfferRowsSkeleton,
   EarnOffersBesideLayout,
 } from './EarnOffersBesideLayout';
 import { parseEarnProtocolOfferKey } from './earnRouter.utils';
@@ -233,7 +239,6 @@ function EarnOfferRoutes({
   tokenOf,
   payRouteOf,
   showsNetwork = false,
-  compactSpacing = false,
   disabled = false,
   footer,
   renderFacts,
@@ -247,7 +252,6 @@ function EarnOfferRoutes({
   networkLogoURI?: string;
   // The offers span networks (All Networks): each card names its own
   showsNetwork?: boolean;
-  compactSpacing?: boolean;
   // A card's facts, which show while it is the one picked
   renderFacts?: (
     offer: IEarnDesktopHoldOffer,
@@ -267,6 +271,8 @@ function EarnOfferRoutes({
   onHoverIn: (offer: IEarnDesktopHoldOffer) => void;
 }) {
   const intl = useIntl();
+  const isDesktopDesign = useIsEarnDesktopDesign();
+  const Choice = isDesktopDesign ? EarnOfferPickRow : EarnOfferOptionCard;
   // The card picked comes whole into view: one half under the column's edge
   // kept its frame cut off there (QA 108). The list scrolls in a browser
   // window alone, where the cards are elements
@@ -287,16 +293,16 @@ function EarnOfferRoutes({
     });
   }, [selectedKey]);
   return (
-    <YStack gap="$3">
+    <YStack gap={isDesktopDesign ? EARN_PICK_ROW_GAP : '$3'}>
       <YStack
         ref={listRef as never}
         testID="earn-offer-routes"
         role="radiogroup"
         aria-label={intl.formatMessage({ id: ETranslations.global_protocol })}
-        gap={compactSpacing ? '$2' : '$3'}
+        gap={isDesktopDesign ? EARN_PICK_ROW_GAP : '$3'}
       >
         {offers.map((offer) => (
-          <EarnOfferOptionCard
+          <Choice
             key={offer.key}
             testID={`earn-offer-${offer.key}`}
             offer={offer}
@@ -340,6 +346,24 @@ export function EarnClassHint({
 }) {
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
+  const isDesktopDesign = useIsEarnDesktopDesign();
+  const { surface, bg, handlers } = useEarnPickRow({
+    isPicked: false,
+    isPressable: isDesktopDesign && !disabled,
+  });
+  // On the desktop it ends the list as one more of its rows, its logos, name
+  // and rate on their lines
+  const look = isDesktopDesign
+    ? ({ px: '$3', minHeight: EARN_OFFER_ROW_HEIGHT, bg, ...handlers } as const)
+    : ({
+        px: '$4',
+        py: '$3',
+        borderWidth: 1,
+        borderColor: '$borderSubdued',
+        borderStyle: 'dashed',
+        hoverStyle: disabled ? undefined : { bg: '$bgHover' },
+        pressStyle: disabled ? undefined : { bg: '$bgActive' },
+      } as const);
   return (
     <XStack
       testID="earn-offer-class-hint"
@@ -348,21 +372,28 @@ export function EarnClassHint({
       group
       ai="center"
       gap="$3"
-      px="$4"
-      py="$3"
       borderRadius="$3"
       borderCurve="continuous"
-      borderWidth={1}
-      borderColor="$borderSubdued"
-      borderStyle="dashed"
       userSelect="none"
       cursor={disabled ? 'default' : 'pointer'}
-      hoverStyle={disabled ? undefined : { bg: '$bgHover' }}
-      pressStyle={disabled ? undefined : { bg: '$bgActive' }}
       onPress={disabled ? undefined : onPress}
-      {...(disabled ? undefined : buildKeyboardPressProps(onPress, 2))}
+      {...look}
+      {...(disabled
+        ? undefined
+        : buildKeyboardPressProps(onPress, isDesktopDesign ? -2 : 2))}
     >
-      <EarnAssetLogos logos={logos} size="xs" />
+      {isDesktopDesign ? (
+        <Stack w="$8" flexShrink={0}>
+          <EarnAssetLogos
+            logos={logos.slice(0, 2)}
+            size="xs"
+            ringColor={surface}
+            ml="$-0.5"
+          />
+        </Stack>
+      ) : (
+        <EarnAssetLogos logos={logos} size="xs" />
+      )}
       <SizableText size="$bodyMd" color="$textSubdued" flex={1} minWidth={0}>
         {copy.earnClassHint(label)}
       </SizableText>
@@ -1928,13 +1959,15 @@ function EarnOffersDepositContent({
       const face = isUnderForm
         ? buildOfferRowProps(offer, { intl })
         : undefined;
-      // The guide's last card under the picked offer's strip, not in the
+      // Beside the offers the strip stands at the form's foot, so the
+      // guide's last card comes over it, under it elsewhere. Not in the
       // phone's Offers page
+      const isAtFoot = isUnderForm && !isPhoneSheet;
       const guideCard =
         isSelected && guideStripCard && (isUnderForm || !isPhoneSheet) ? (
           <EarnPhoneGuideCard
             {...guideStripCard}
-            arrow="up"
+            arrow={isAtFoot ? 'down' : 'up'}
             fill={isPhoneSheet}
           />
         ) : null;
@@ -1974,8 +2007,9 @@ function EarnOffersDepositContent({
         );
       return guideCard ? (
         <YStack gap="$3">
+          {isAtFoot ? guideCard : null}
           {facts}
-          {guideCard}
+          {isAtFoot ? null : guideCard}
         </YStack>
       ) : (
         facts
@@ -2024,7 +2058,6 @@ function EarnOffersDepositContent({
       selectedKey={accountWarning && match ? match.key : selected?.key}
       accountWarning={accountWarning}
       networkLogoURI={network?.logoURI}
-      compactSpacing={isRoutesBeside}
       // Comparing a kind of token, each card names its own
       tokenOf={pickedClass ? tokenOf : undefined}
       payRouteOf={networkAssets ? payRouteOf : undefined}
@@ -2041,8 +2074,8 @@ function EarnOffersDepositContent({
           />
         ) : null
       }
-      // Beside the form, the picked offer's facts stand under the form's
-      // button: every card keeps one height, and a pick moves no card
+      // Beside the form, the picked offer's facts stand over the form's
+      // button: every row keeps one height, and a pick moves no row
       renderFacts={isRoutesBeside ? undefined : renderFacts}
       onSelect={handleRoutePick}
       onHoverIn={warmOffer}
@@ -2209,7 +2242,7 @@ function EarnOffersDepositContent({
         <EarnOffersBesideLayout
           header={pickRow}
           form={<EarnOfferFormSkeleton />}
-          column={<EarnOfferCardsSkeleton />}
+          column={<EarnOfferRowsSkeleton />}
         />
       );
     }

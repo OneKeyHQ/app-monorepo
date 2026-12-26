@@ -57,8 +57,13 @@ export function buildKeyboardPressProps(
  * The card color under a pressable surface as it is hovered and pressed. The
  * steps are opaque, so rings drawn in this color around icons stay hidden.
  */
-export function usePressableSurface(isPressable: boolean) {
-  const surfaces = useEarnDesktopSurfaces();
+export function usePressableSurface(
+  isPressable: boolean,
+  // A row on the page's own ground has steps of its own
+  ownSurfaces?: Record<'rest' | 'hover' | 'press', IEarnDesktopSurface>,
+) {
+  const cardSurfaces = useEarnDesktopSurfaces();
+  const surfaces = ownSurfaces ?? cardSurfaces;
   const [isHovered, setIsHovered] = useState(false);
   const [isPressed, setIsPressed] = useState(false);
   let surface = surfaces.rest;

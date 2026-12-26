@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 
 import { StrictMode, createContext, useContext } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import {
   act,
@@ -150,6 +150,7 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: Box,
     Skeleton: Box,
     Spinner: Box,
+    Stack: Box,
     XStack: ({
       children,
       testID,
@@ -185,7 +186,11 @@ jest.mock('@onekeyhq/components', () => {
       testID?: string;
     }) => <div data-testid={testID}>{children}</div>,
     useIsKeyboardShown: () => mockKeyboardShown,
-    useIsWebHorizontalLayout: () => !mockIsPhoneSheet,
+    useIsWebHorizontalLayout: () =>
+      !mockIsPhoneSheet &&
+      !jest.requireActual<typeof import('@onekeyhq/shared/src/platformEnv')>(
+        '@onekeyhq/shared/src/platformEnv',
+      ).default.isNative,
     useMedia: () => ({ gtLg: false }),
   };
 });
@@ -352,6 +357,10 @@ jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
 jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({
   buildKeyboardPressProps: () => ({}),
 }));
+jest.mock('../../components/desktopHome/EarnDesktopPickRow', () => ({
+  EARN_PICK_ROW_GAP: '$1',
+  useEarnPickRow: () => ({ surface: '$bgApp' }),
+}));
 jest.mock('../../earnUtils', () => ({
   EarnNavigation: {
     pushToEarnProtocolDetails: (...args: unknown[]) => {
@@ -395,27 +404,30 @@ jest.mock('./EarnOfferFacts', () => ({
 jest.mock('./useEarnOfferDeposit', () => ({
   useEarnOfferDeposit: () => undefined,
 }));
-jest.mock('./EarnOfferOptionCard', () => ({
-  EARN_OFFER_OPTION_HEIGHT: 64,
-  EarnOfferOptionCard: ({
-    offer,
-    onSelect,
-    onOpen,
-    facts,
-    payRoute,
-    disabled,
-    ...rest
-  }: {
-    offer: (typeof mockOffers)[number];
-    onSelect?: (offer: (typeof mockOffers)[number]) => void;
-    // The phone form's one card opens the Offers page
-    onOpen?: (offer: (typeof mockOffers)[number]) => void;
-    facts?: ReactNode;
-    payRoute?: string;
-    disabled?: boolean;
-  }) => (
+// An offer as a choice: a card on the phone, a row on the desktop
+function MockOfferChoice({
+  look,
+  offer,
+  onSelect,
+  onOpen,
+  facts,
+  payRoute,
+  disabled,
+  ...rest
+}: {
+  look: 'card' | 'row';
+  offer: (typeof mockOffers)[number];
+  onSelect?: (offer: (typeof mockOffers)[number]) => void;
+  // The phone form's one card opens the Offers page
+  onOpen?: (offer: (typeof mockOffers)[number]) => void;
+  facts?: ReactNode;
+  payRoute?: string;
+  disabled?: boolean;
+}) {
+  return (
     <div
       data-testid={`offer-card-${offer.key}`}
+      data-look={look}
       data-pay-route={payRoute}
       data-disabled={disabled ? 'true' : undefined}
       data-opens={onOpen ? 'true' : undefined}
@@ -430,6 +442,21 @@ jest.mock('./EarnOfferOptionCard', () => ({
       </button>
       {facts}
     </div>
+  );
+}
+type IMockOfferChoiceProps = Omit<
+  ComponentProps<typeof MockOfferChoice>,
+  'look'
+>;
+jest.mock('./EarnOfferOptionCard', () => ({
+  EarnOfferOptionCard: (props: IMockOfferChoiceProps) => (
+    <MockOfferChoice look="card" {...props} />
+  ),
+}));
+jest.mock('./EarnOfferPickRow', () => ({
+  EARN_OFFER_ROW_HEIGHT: 60,
+  EarnOfferPickRow: (props: IMockOfferChoiceProps) => (
+    <MockOfferChoice look="row" {...props} />
   ),
 }));
 jest.mock('./earnRouter.utils', () => ({
@@ -1874,6 +1901,20 @@ describe('the window while its form works (EARN-01, EARN-07, EARN-09, EARN-12, E
       view.rerender(draw(true));
       expect(screen.queryByTestId('earn-offer-first-choice')).toBeNull();
       expect(onOfferChange).toHaveBeenLastCalledWith(expected);
+    },
+  );
+
+  // Flat rows, as the token list opened from the window (OK-68932)
+  it.each([
+    { isNative: false, look: 'row' },
+    { isNative: true, look: 'card' },
+  ])(
+    'lists the offers each as a $look (native=$isNative)',
+    ({ isNative, look }) => {
+      platformEnv.isNative = isNative;
+      render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+      expect(screen.getByTestId('offer-card-a').dataset.look).toBe(look);
+      expect(screen.getByTestId('offer-card-b').dataset.look).toBe(look);
     },
   );
 

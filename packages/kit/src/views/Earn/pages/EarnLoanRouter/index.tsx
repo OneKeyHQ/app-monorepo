@@ -23,7 +23,6 @@ import {
   Icon,
   IconButton,
   Page,
-  ScrollView,
   SizableText,
   Skeleton,
   Stack,
@@ -86,7 +85,6 @@ import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/Di
 import {
   EARN_FULL_WIDTH_BUTTONS,
   EARN_HALF_BUTTON,
-  EarnFormActionPlacementContext,
   EarnFormFooter,
 } from '../../../Staking/components/EarnFormFooter';
 import { useEarnRiskWarningGate } from '../../../Staking/components/EarnRiskWarningDialog';
@@ -110,6 +108,10 @@ import {
   EarnHeaderOffersSide,
 } from '../../components/desktopHome/EarnHeaderPick';
 import { EarnLoanAssetLogos } from '../../components/desktopHome/EarnLoanAssetLogos';
+import {
+  EarnWindowFormColumn,
+  EarnWindowListColumn,
+} from '../../components/desktopHome/EarnWindowColumns';
 import {
   useEarnDesktopMarkets,
   useEarnDesktopWalletHoldings,
@@ -2832,7 +2834,12 @@ function EarnLoanRouterPage() {
   const ltvLabel =
     hasPosition && !isLtvChanging ? earnCopy.loanCurrentLtv : earnCopy.loanLtv;
   const ltvBlock = needsAccount ? null : (
-    <YStack testID="earn-loan-ltv" px={figurePadding} pt="$3" gap="$1">
+    <YStack
+      testID="earn-loan-ltv"
+      px={figurePadding}
+      pt={isWindowColumns ? '$2' : '$3'}
+      gap="$1"
+    >
       <XStack jc="space-between" ai="center">
         {/* What the bar's parts stand for is drawn behind the label, not
             written on the bar */}
@@ -2980,6 +2987,17 @@ function EarnLoanRouterPage() {
     () => setIsPositionOpen((open) => !open),
     [],
   );
+  // Beside the markets the column has room for them, but not under a
+  // liquidation price as well: they come into view as they open
+  const positionRef = useRef<unknown>(null);
+  useEffect(() => {
+    if (!isWindowColumns || !isPositionOpen) return undefined;
+    const timer = setTimeout(() => {
+      const position = positionRef.current as Partial<HTMLElement> | null;
+      position?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    }, POSITION_FOLD_MS);
+    return () => clearTimeout(timer);
+  }, [isPositionOpen, isWindowColumns]);
   const fadeInProps = reduceMotion
     ? undefined
     : {
@@ -3295,6 +3313,7 @@ function EarnLoanRouterPage() {
     hasPosition && selectedRoute && selectedFacts ? (
       // As close under the Net APY as its rows sit to each other
       <YStack
+        ref={positionRef as never}
         testID="earn-loan-position"
         px={figurePadding}
         gap="$3"
@@ -3333,7 +3352,11 @@ function EarnLoanRouterPage() {
             <PositionManageLink onPress={handleManagePosition} />
           </XStack>
           <HeightTransition duration={POSITION_FOLD_MS} hide={!isPositionOpen}>
-            <YStack pt="$3" gap="$3" aria-hidden={!isPositionOpen}>
+            <YStack
+              pt={isWindowColumns ? '$2' : '$3'}
+              gap="$3"
+              aria-hidden={!isPositionOpen}
+            >
               <EarnFormRow
                 testID="earn-loan-position-collateral"
                 label={intl.formatMessage({
@@ -4632,45 +4655,59 @@ function EarnLoanRouterPage() {
   ]);
   // Landed, until Pay with takes it: the button stays as added
   const isHandingOver = Boolean(landedAmount) && ways.phase !== 'added';
+  // Beside the markets the column's foot has no padding of its own
+  const waysRowPadding = isBeside
+    ? ({ px: '$5', pt: '$3' } as const)
+    : ({ pb: '$3' } as const);
   let waysRow: ReactNode = null;
   // The payment across runs from the button, the steps saying where it is
   if (canUseWays && isBalanceShort && !isTransfer) {
-    waysRow = <EarnWaysRow ways={ways} pb="$3" />;
+    waysRow = <EarnWaysRow ways={ways} {...waysRowPadding} />;
   } else if (isFeeShort) {
     waysRow = (
-      <EarnWaysRow ways={ways} compact reason={feeShortReason} pb="$3" />
+      <EarnWaysRow
+        ways={ways}
+        compact
+        reason={feeShortReason}
+        {...waysRowPadding}
+      />
     );
   }
   // The price that would liquidate the loan is the one figure to read before
-  // the press (12-10): one row right over the button, before the ways and
-  // the steps, in the figures' column whether the button ends the form or
-  // stands in the modal's footer
-  let liquidationOverButton: ReactNode = null;
-  if (liquidationRow && selectedRoute && !isFiguresLoading) {
-    liquidationOverButton = isBeside ? (
-      <YStack px={figurePadding} pb="$3" {...fadeInProps}>
+  // the press (12-10): one row over the ways and the button, in the figures'
+  // column. Beside the markets it ends the form instead, over the position
+  const liquidation =
+    liquidationRow && selectedRoute && !isFiguresLoading ? (
+      <YStack px={figurePadding} {...fadeInProps}>
         {liquidationRow}
       </YStack>
-    ) : (
-      <YStack px="$5" pt="$5" {...fadeInProps}>
-        <YStack px={figurePadding}>{liquidationRow}</YStack>
+    ) : null;
+  const footerExtra =
+    liquidation && !isBeside ? (
+      // A hidden ways row renders nothing, so the gap stands only over one
+      // that shows
+      <YStack gap="$3">
+        <YStack px="$5" pt="$5">
+          {liquidation}
+        </YStack>
+        {waysRow}
       </YStack>
+    ) : (
+      waysRow
     );
-  }
-  // A hidden ways row renders nothing, so the gap stands only over one
-  // that shows
-  const footerExtra = liquidationOverButton ? (
-    <YStack gap={isBeside ? undefined : '$3'}>
-      {liquidationOverButton}
-      {waysRow}
-    </YStack>
-  ) : (
-    waysRow
-  );
+  // The picked market's pages, over the button beside the markets
+  const marketLinks =
+    isBeside && selectedRoute && !isLocked ? (
+      <LoanMarketLinks
+        route={selectedRoute}
+        needsAccount={needsAccount}
+        onOpenReserve={handleOpenReserve}
+      />
+    ) : undefined;
 
-  // The button, as Swap's: under the form in a wide window, else the modal's
-  // footer. With no wallet the window still shows every market's rates, and
-  // the button connects one, as the deposit window's does (demo 10-29)
+  // The button, as Swap's, at the form's foot. With no wallet the window
+  // still shows every market's rates, and the button connects one, as the
+  // deposit window's does (demo 10-29)
   // The whole payment goes from the ways once all the press needs is in, its
   // quote among it, under the plan's words; while it is out or landing the
   // ways say where it is, and the button stays as added until Pay with takes
@@ -4871,7 +4908,7 @@ function EarnLoanRouterPage() {
     (isPhoneSheet ? (
       phoneForm
     ) : (
-      <YStack gap="$5">
+      <YStack gap={isBeside ? '$4' : '$5'} flex={isBeside ? 1 : undefined}>
         {/* The picks top the boxes' stack; beside the markets they stand in
           the window's header instead */}
         <YStack gap="$2">
@@ -4884,23 +4921,21 @@ function EarnLoanRouterPage() {
         {isMarketsUnderBoxes ? routeList : null}
         {/* In one column the markets come after what the amounts make, so
           typing or dragging shows its result without a scroll. Beside them
-          the button comes after the result and the account's position, so
-          the Health Factor it leaves is read before the press (demo 10-29) */}
+          the button keeps to the column's foot, under the result: the Health
+          Factor it leaves is read before the press (demo 10-29) */}
         {summary}
         {isBeside ? null : details}
         {isBeside ? notes : null}
-        {isBeside ? action : null}
-        {/* Beside the markets, what is read after the press is decided
-          stands under the button, which keeps its place: the position's
-          own rows, then the picked market's pages */}
-        {isBeside ? details : null}
-        {isBeside && selectedRoute && !isLocked ? (
-          <LoanMarketLinks
-            route={selectedRoute}
-            needsAccount={needsAccount}
-            onOpenReserve={handleOpenReserve}
-          />
+        {/* Beside the markets the account's position ends the form, right
+          over the foot: what an amount brings comes over it, so it stays
+          where it is (OK-70465) */}
+        {isBeside ? (
+          <YStack flex={1} jc="flex-end" gap="$3" mt="$-2">
+            {liquidation}
+            {details}
+          </YStack>
         ) : null}
+        {isBeside ? action : null}
         {isBeside || isMarketsUnderBoxes ? null : routeList}
         {isBeside ? null : notes}
       </YStack>
@@ -4999,30 +5034,14 @@ function EarnLoanRouterPage() {
             // the form and its button stay
             <YStack flex={1}>
               <XStack testID="earn-loan-router" flex={1} ai="stretch">
-                <ScrollView
-                  flex={1}
-                  minWidth={0}
-                  showsVerticalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  <EarnFormActionPlacementContext.Provider value="inline">
-                    <YStack px="$5" pt={needsAccount ? '$2.5' : '$2'} pb="$5">
-                      {form}
-                    </YStack>
-                  </EarnFormActionPlacementContext.Provider>
-                </ScrollView>
-                <ScrollView
-                  testID="earn-loan-routes-column"
-                  w={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH}
-                  // Its own width whatever the form's content asks for, as
-                  // the Earn window's column: a scroll view grows otherwise
-                  flexGrow={0}
-                  flexShrink={0}
-                >
-                  <YStack pt={needsAccount ? '$2.5' : '$2'} pb="$5" pr="$5">
-                    {routeList}
+                <EarnWindowFormColumn strip={marketLinks}>
+                  <YStack flex={1} px="$5" pt="$2.5">
+                    {form}
                   </YStack>
-                </ScrollView>
+                </EarnWindowFormColumn>
+                <EarnWindowListColumn testID="earn-loan-routes-column">
+                  {routeList}
+                </EarnWindowListColumn>
               </XStack>
             </YStack>
           ) : (

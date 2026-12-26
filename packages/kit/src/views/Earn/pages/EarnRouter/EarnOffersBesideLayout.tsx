@@ -1,26 +1,24 @@
 import type { ReactNode } from 'react';
 
-import {
-  Page,
-  ScrollView,
-  Skeleton,
-  XStack,
-  YStack,
-} from '@onekeyhq/components';
+import { Page, Skeleton, XStack, YStack } from '@onekeyhq/components';
 
+import { EarnFormFooter } from '../../../Staking/components/EarnFormFooter';
 import {
-  EarnFormActionPlacementContext,
-  EarnFormFooter,
-} from '../../../Staking/components/EarnFormFooter';
+  EARN_PICK_ROW_GAP,
+  EarnPickCheck,
+} from '../../components/desktopHome/EarnDesktopPickRow';
+import {
+  EarnWindowFormColumn,
+  EarnWindowListColumn,
+} from '../../components/desktopHome/EarnWindowColumns';
 
-import { EARN_OFFER_OPTION_HEIGHT } from './EarnOfferOptionCard';
-import { EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH } from './earnRouterModalSize';
+import { EARN_OFFER_ROW_HEIGHT } from './EarnOfferPickRow';
 
 // The form's place and the offers' column, as they will land, filling the
-// window's fixed size. Both start right under the header, the offers
-// level with the amount box. Each column scrolls by itself: the offers
-// move under the pointer while the form and its button, under it as on
-// Swap, stay
+// window's fixed size. Both start right under the header, the offers level
+// with the amount box, and end at the button's bottom edge. Each column
+// scrolls by itself: the offers move under the pointer while the form and its
+// button stay
 export function EarnOffersBesideLayout({
   header,
   form,
@@ -29,7 +27,7 @@ export function EarnOffersBesideLayout({
 }: {
   header?: ReactNode;
   form: ReactNode;
-  // The picked offer's facts, under the form
+  // The picked offer's facts, over the form's button
   facts?: ReactNode;
   column: ReactNode;
 }) {
@@ -37,35 +35,10 @@ export function EarnOffersBesideLayout({
     <YStack flex={1}>
       {header}
       <XStack flex={1} ai="stretch">
-        <ScrollView
-          flex={1}
-          minWidth={0}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
-          <EarnFormActionPlacementContext.Provider
-            value={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH}
-          >
-            {form}
-          </EarnFormActionPlacementContext.Provider>
-          {facts ? (
-            <YStack px="$5" pb="$5">
-              {facts}
-            </YStack>
-          ) : null}
-        </ScrollView>
-        <ScrollView
-          testID="earn-offer-routes-column"
-          w={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH}
-          flexGrow={0}
-          flexShrink={0}
-        >
-          {/* The form's own top space (10 px under the header, D200), so
-              the first offer meets the box */}
-          <YStack pt="$2.5" pb="$5" pr="$5">
-            {column}
-          </YStack>
-        </ScrollView>
+        <EarnWindowFormColumn strip={facts}>{form}</EarnWindowFormColumn>
+        <EarnWindowListColumn testID="earn-offer-routes-column">
+          {column}
+        </EarnWindowListColumn>
       </XStack>
     </YStack>
   );
@@ -97,10 +70,6 @@ export function EarnOfferFormSkeleton({
             <Skeleton w={76} h={12} />
           </XStack>
         </YStack>
-        <YStack mt={56} px={14}>
-          <Skeleton w={133} h={16} />
-          <Skeleton mt={8} w={96} h={32} />
-        </YStack>
       </YStack>
       {confirmText ? (
         <EarnFormFooter
@@ -113,45 +82,42 @@ export function EarnOfferFormSkeleton({
         />
       ) : (
         <Page.Footer>
-          <XStack aria-hidden>
-            {/* The form's button: 12 px over the window's edge (D207) */}
-            <YStack flex={1} px="$5" pt="$3" pb="$3">
-              <Skeleton w="100%" h={50} borderRadius={25} />
-            </YStack>
-            <YStack w={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH} flexShrink={0} />
-          </XStack>
+          {/* The offer's strip and the button under it, 12 px over the
+              window's edge, as the form's own foot has them (D207) */}
+          <YStack aria-hidden px="$5" pt="$3" pb="$3" gap="$5">
+            <Skeleton w="100%" h={60} borderRadius={12} />
+            <Skeleton w="100%" h={50} borderRadius={25} />
+          </YStack>
         </Page.Footer>
       )}
     </YStack>
   );
 }
 
-// The offers' column while they load
-export function EarnOfferCardsSkeleton() {
+// The offers' column while they load: rows where the offers' own will be
+export function EarnOfferRowsSkeleton() {
   return (
-    <YStack gap="$2">
-      {[0, 1, 2].map((index) => (
+    <YStack gap={EARN_PICK_ROW_GAP}>
+      {[0, 1, 2, 3, 4, 5].map((index) => (
         <XStack
           key={index}
           testID={`earn-offer-loading-card-${index}`}
           aria-hidden
-          h={EARN_OFFER_OPTION_HEIGHT}
-          w="100%"
-          px="$4"
+          h={EARN_OFFER_ROW_HEIGHT}
+          px="$3"
           gap="$3"
           ai="center"
-          bg="$bgSubdued"
-          borderRadius="$3"
         >
-          <Skeleton w={36} h={36} borderRadius={10} />
+          <Skeleton w={32} h={32} borderRadius={8} />
           <YStack flex={1} gap="$2" minWidth={0}>
-            <Skeleton w={120} maxWidth="100%" h={16} />
-            <Skeleton w={160} maxWidth="100%" h={12} />
+            <Skeleton w={96} maxWidth="100%" h={16} />
+            <Skeleton w={128} maxWidth="100%" h={12} />
           </YStack>
-          <YStack mr="$9" gap="$2" ai="flex-end" flexShrink={0}>
-            <Skeleton w={64} h={16} />
-            <Skeleton w={80} h={12} />
+          <YStack gap="$2" ai="flex-end" flexShrink={0}>
+            <Skeleton w={72} h={16} />
+            <Skeleton w={88} h={12} />
           </YStack>
+          <EarnPickCheck isPicked={false} />
         </XStack>
       ))}
     </YStack>

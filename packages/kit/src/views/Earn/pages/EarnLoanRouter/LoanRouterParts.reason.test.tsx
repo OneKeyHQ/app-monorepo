@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { buildBorrowMarketKey } from '@onekeyhq/shared/src/utils/borrowMarketKey';
@@ -112,8 +112,26 @@ jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
     loanNotLent: () => 'Not available',
   }),
 }));
+// A row's color at rest: the pointer's are the hook's own to test
 jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({
+  EarnDesktopSurfaceProvider: ({ children }: { children?: ReactNode }) =>
+    children,
+  SurfaceToken: () => null,
   buildKeyboardPressProps: () => ({}),
+  usePressableSurface: (
+    _isPressable: boolean,
+    ownSurfaces: { rest: string },
+  ) => ({ surface: ownSurfaces.rest, handlers: undefined }),
+}));
+jest.mock('../../components/desktopHome/EarnDesktopPickRow', () => ({
+  ...jest.requireActual<
+    typeof import('../../components/desktopHome/EarnDesktopPickRow')
+  >('../../components/desktopHome/EarnDesktopPickRow'),
+  EarnPickCheck: ({ isPicked }: { isPicked: boolean }) =>
+    isPicked ? <i data-testid="picked-check" /> : null,
+  EarnProtocolLogo: ({ networkName }: { networkName?: string }) => (
+    <i data-testid="network-on-logo">{networkName}</i>
+  ),
 }));
 jest.mock('../../components/desktopHome/EarnHeaderNetworkMenu', () => ({
   EarnHeaderNetworkMenu: () => null,
@@ -140,7 +158,9 @@ jest.mock('../EarnAssetSelect/earnAssetSelectNetworkParents', () => ({
   warmSwapNetworkParents: () => undefined,
 }));
 jest.mock('../EarnRouter/EarnOfferOptionCard', () => ({
-  OfferMark: () => null,
+  OfferMark: ({ label }: { label: string }) => (
+    <i data-testid="network-mark">{label}</i>
+  ),
 }));
 jest.mock('./loanToneColors', () => ({
   useLoanToneColors: () => ({
@@ -221,11 +241,23 @@ it('gives a market that can take the loan no reason anywhere', () => {
   expect(screen.queryByTestId('earn-loan-route-block-aave')).toBeNull();
 });
 
-// The picked card is the lit one, as the Earn window's: white inside the
-// app's active line in the light theme, where a darker gray read as switched
-// off (QA 12-10), a step up in the dark theme. The others keep the subdued
-// fill and no line
-describe('the picked card', () => {
+// Named where it is pointed at on the desktop, as in every list there
+it('puts the network on the logo on the desktop, after the name on the phone', () => {
+  const view = renderCard();
+  expect(screen.getByTestId('network-on-logo').textContent).toBe('Ethereum');
+  expect(screen.queryByTestId('network-mark')).toBeNull();
+  view.unmount();
+  mockDesktopDesign = false;
+  renderCard();
+  expect(screen.queryByTestId('network-on-logo')).toBeNull();
+  expect(screen.getByTestId('network-mark').textContent).toBe('Ethereum');
+});
+
+// The desktop lists the markets as flat rows, as the token list: the picked
+// one has a fill and a check, and the others nothing, so none of them reads
+// as switched off (OK-68932). The phone keeps cards: white inside the app's
+// active line in the light theme, a step up in the dark one
+describe('the picked market', () => {
   const spark = { ...route, key: 'spark' } as ILoanRoute;
   const renderPicked = ({
     isSettled = true,
@@ -252,40 +284,81 @@ describe('the picked card', () => {
       border: card.getAttribute('data-border'),
     };
   };
-  const UNLIT = { bg: '$bgSubdued', border: '$transparent' };
+  const hasCheck = (key: string) =>
+    Boolean(
+      within(screen.getByTestId(`earn-loan-route-${key}`)).queryByTestId(
+        'picked-check',
+      ),
+    );
 
-  it.each([
-    { theme: 'light', fill: '$bg' },
-    { theme: 'dark', fill: '$bgActive' },
-  ] as const)(
-    'fills it $fill inside the active line in the $theme theme',
-    ({ theme, fill }) => {
-      mockThemeVariant = theme;
+  describe('as a row on the desktop', () => {
+    const PICKED = { bg: '$gray4', border: null };
+    const FLAT = { bg: null, border: null };
+
+    it('has a fill and a check, the others neither', () => {
       renderPicked();
-      expect(lookOf('aave')).toEqual({ bg: fill, border: '$borderActive' });
-      expect(lookOf('spark')).toEqual(UNLIT);
-    },
-  );
+      expect(lookOf('aave')).toEqual(PICKED);
+      expect(hasCheck('aave')).toBe(true);
+      expect(lookOf('spark')).toEqual(FLAT);
+      expect(hasCheck('spark')).toBe(false);
+    });
 
-  it.each(['light', 'dark'] as const)(
-    'leaves it unlit while the figures load, or where the market lends nothing (%s)',
-    (theme) => {
-      mockThemeVariant = theme;
+    it('waits for the figures, and stays flat where the market lends nothing', () => {
       const view = renderPicked({ isSettled: false });
-      expect(lookOf('aave')).toEqual(UNLIT);
+      expect(lookOf('aave')).toEqual(FLAT);
+      expect(hasCheck('aave')).toBe(false);
       view.unmount();
       renderPicked({ block: { kind: 'borrowable' } });
-      expect(lookOf('aave')).toEqual(UNLIT);
-    },
-  );
-
-  it('keeps the chosen market selected while it needs a different account', () => {
-    renderPicked({ block: { kind: 'account' } });
-    expect(lookOf('aave')).toEqual({
-      bg: '$bgActive',
-      border: '$borderActive',
+      expect(lookOf('aave')).toEqual(FLAT);
+      expect(hasCheck('aave')).toBe(false);
     });
-    expect(lookOf('spark')).toEqual(UNLIT);
+
+    it('stays picked while it needs a different account', () => {
+      renderPicked({ block: { kind: 'account' } });
+      expect(lookOf('aave')).toEqual(PICKED);
+      expect(hasCheck('aave')).toBe(true);
+    });
+  });
+
+  describe('as a card on the phone', () => {
+    const UNLIT = { bg: '$bgSubdued', border: '$transparent' };
+    beforeEach(() => {
+      mockDesktopDesign = false;
+    });
+
+    it.each([
+      { theme: 'light', fill: '$bg' },
+      { theme: 'dark', fill: '$bgActive' },
+    ] as const)(
+      'fills it $fill inside the active line in the $theme theme',
+      ({ theme, fill }) => {
+        mockThemeVariant = theme;
+        renderPicked();
+        expect(lookOf('aave')).toEqual({ bg: fill, border: '$borderActive' });
+        expect(lookOf('spark')).toEqual(UNLIT);
+      },
+    );
+
+    it.each(['light', 'dark'] as const)(
+      'leaves it unlit while the figures load, or where the market lends nothing (%s)',
+      (theme) => {
+        mockThemeVariant = theme;
+        const view = renderPicked({ isSettled: false });
+        expect(lookOf('aave')).toEqual(UNLIT);
+        view.unmount();
+        renderPicked({ block: { kind: 'borrowable' } });
+        expect(lookOf('aave')).toEqual(UNLIT);
+      },
+    );
+
+    it('keeps the chosen market selected while it needs a different account', () => {
+      renderPicked({ block: { kind: 'account' } });
+      expect(lookOf('aave')).toEqual({
+        bg: '$bgActive',
+        border: '$borderActive',
+      });
+      expect(lookOf('spark')).toEqual(UNLIT);
+    });
   });
 });
 
