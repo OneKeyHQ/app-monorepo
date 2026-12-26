@@ -41,28 +41,6 @@ export function buildPositionTpslScopeKey({
   ].join('|');
 }
 
-export function getPositionTpslScopeChangeErrorTitle({
-  initialScopeKey,
-  currentScopeKey,
-  errorTitle,
-}: {
-  initialScopeKey: string;
-  currentScopeKey: string;
-  errorTitle: string;
-}) {
-  if (initialScopeKey === currentScopeKey) {
-    return undefined;
-  }
-  return errorTitle;
-}
-
-export function captureInitialPositionTpslScopeKey(
-  initialScopeKey: string,
-  currentScopeKey: string,
-) {
-  return initialScopeKey || currentScopeKey;
-}
-
 export function selectPositionTpslOrders(
   orders: IPerpsFrontendOrder[],
   coin: string,

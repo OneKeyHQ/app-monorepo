@@ -687,16 +687,6 @@ export function beginPerpsPositionSession() {
     nativePositionSession = { ...previous, revision: previous.revision + 1 };
 }
 
-export function isCurrentPerpsPositionSession(
-  candidate?: IPerpsPositionSession,
-) {
-  const current = getPerpsPositionSession();
-  return (
-    current?.runtimeId === candidate?.runtimeId &&
-    current?.revision === candidate?.revision
-  );
-}
-
 // Sessions cross the bg -> main bridge as fresh objects on every frame, so
 // compare them by value.
 export function isSamePerpsPositionSession(
@@ -704,6 +694,12 @@ export function isSamePerpsPositionSession(
   b?: IPerpsPositionSession,
 ) {
   return a?.runtimeId === b?.runtimeId && a?.revision === b?.revision;
+}
+
+export function isCurrentPerpsPositionSession(
+  candidate?: IPerpsPositionSession,
+) {
+  return isSamePerpsPositionSession(getPerpsPositionSession(), candidate);
 }
 
 export function usePerpsPositionSessionGuard() {
@@ -734,6 +730,14 @@ export const {
       ? snapshot
       : emptyPerpsPositions,
 });
+// Memory-only display data. Only perpsActivePositionAtom carries a live owner.
+export const {
+  atom: perpsResumePositionsAtom,
+  use: usePerpsResumePositionsAtom,
+} = contextAtom<
+  { owner: string; positions: HL.IPerpsAssetPosition[] } | undefined
+>(undefined);
+
 export const {
   atom: perpsActivePositionLengthAtom,
   use: usePerpsActivePositionLengthAtom,

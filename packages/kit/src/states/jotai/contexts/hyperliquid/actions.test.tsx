@@ -21,6 +21,7 @@ import { showCloseAllPositionsDialog } from '@onekeyhq/kit/src/views/Perp/compon
 import { showEnableTradingStepsDialog } from '@onekeyhq/kit/src/views/Perp/components/TradingPanel/modals/EnableTradingStepsDialog';
 import { useFirstDepositAction } from '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback';
 import { usePerpsAccountScopedPositionsState } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsAccountScopedActivePositions';
+import { usePerpsDisplayPositions } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsDisplayPositions';
 import { PerpsRootProvider } from '@onekeyhq/kit/src/views/Perp/PerpsProvider';
 import {
   perpsActiveAccountAtom,
@@ -77,6 +78,7 @@ import {
   perpsActivePositionAtom,
   perpsActiveTwapOrdersAtom,
   perpsAllMidsAtom,
+  perpsResumePositionsAtom,
   tradeRouteViewStateAtom,
   tradingFormAtom,
   tradingFormEnvAtom,
@@ -237,6 +239,10 @@ jest.mock(
   '@onekeyhq/kit/src/views/Perp/hooks/usePerpsAccountScopedCacheAddress',
   () => ({
     usePerpsAccountScopedCacheAddress: () => mockGetScopedAccountAddress(),
+    usePerpsAccountSelectionState: () => ({
+      isAccountSelectionResolved: true,
+      isAccountSelectionPending: false,
+    }),
   }),
 );
 jest.mock(
@@ -3647,7 +3653,7 @@ describe('position owner and foreground session', () => {
     }
   });
 
-  it('keeps a backgrounded position hidden until its owner sends a new foreground snapshot', async () => {
+  it('keeps a backgrounded position display-only until its owner sends a new foreground snapshot', async () => {
     const native = platformEnv.isNative;
     const store = mockPositionStore;
     const listeners = new Set<(state: AppStateStatus) => void>();
@@ -3710,6 +3716,7 @@ describe('position owner and foreground session', () => {
         () => ({
           actions: useHyperliquidActions(),
           position: usePerpsAccountScopedPositionsState(),
+          display: usePerpsDisplayPositions(),
         }),
         {
           wrapper: ({ children }) => (
@@ -3765,6 +3772,13 @@ describe('position owner and foreground session', () => {
       appState('active');
       expect(visible()).toEqual([]);
       expect(result.current.position.accountAddress).toBeUndefined();
+      const retained = () => store.get(perpsResumePositionsAtom());
+      expect(result.current.display).toMatchObject({
+        positionsReady: true,
+        liveAccountAddress: undefined,
+        activePositions: cached.activePositions,
+      });
+      expect(retained()?.positions).toBe(cached.activePositions);
       const session = mockRequestPositionSnapshot.mock.calls.at(-1)?.[0];
       expect(session).toEqual({
         runtimeId: firstSession?.runtimeId,
@@ -3804,13 +3818,31 @@ describe('position owner and foreground session', () => {
       await publish(frame('0xbeef', '2'), session, 'wrong-user');
       expect(mockAcknowledgePositionSnapshot).not.toHaveBeenCalled();
       expect(visible()).toEqual([]);
+      expect(retained()?.positions).toBe(cached.activePositions);
       await publish({ user: owner, clearinghouseStates: [] }, session, 'fresh');
+      expect(retained()).toBeUndefined();
+      expect(result.current.display).toMatchObject({
+        positionsReady: true,
+        liveAccountAddress: owner.toLowerCase(),
+        activePositions: [],
+      });
       expect(mockAcknowledgePositionSnapshot).toHaveBeenCalledWith('fresh');
       expect(result.current.position.accountAddress).toBe(owner.toLowerCase());
       expect(visible()).toEqual([]);
       await publish(old);
       expect(visible()).toEqual([]);
-      await publish(frame(owner, '1.25'), session);
+      // A confirmed flat account stays visibly flat during another resume,
+      // but no action can use it as a fresh owner.
+      appState('background');
+      appState('active');
+      expect(result.current.display).toMatchObject({
+        positionsReady: true,
+        liveAccountAddress: undefined,
+        activePositions: [],
+      });
+      expect(result.current.position.accountAddress).toBeUndefined();
+      const resumed = mockRequestPositionSnapshot.mock.calls.at(-1)?.[0];
+      await publish(frame(owner, '1.25'), resumed);
       expect(visible()).toEqual(['1.25']);
       price.resolve('100');
       await act(async () => {
@@ -3828,13 +3860,28 @@ describe('position owner and foreground session', () => {
         { expectedAccountAddress: owner, expectedSigner: pageSigner },
       );
 
+      appState('background');
+      appState('active');
+      appState('background');
+      appState('active');
+      expect(retained()?.positions[0].position.szi).toBe('1.25');
+      const nextSession = mockRequestPositionSnapshot.mock.calls.at(-1)?.[0];
+      act(() => {
+        const active = perpsActiveAccountAtom.atom();
+        const before = jotaiDefaultStore.get(active);
+        jotaiDefaultStore.set(active, { ...before, accountAddress: '0xbeef' });
+        jotaiDefaultStore.set(active, before);
+      });
+      expect(retained()).toBeUndefined();
+      expect(result.current.display.activePositions).toEqual([]);
+      expect(result.current.display.positionsReady).toBe(false);
       account.mockResolvedValue({
         ...initialAccount,
         accountAddress: '0xbeef',
       });
       mockGetScopedAccountAddress.mockReturnValue('0xbeef');
-      await publish(frame('0xbeef', '-2'), session);
-      await publish(old, session);
+      await publish(frame('0xbeef', '-2'), nextSession);
+      await publish(old, nextSession);
       expect(visible()).toEqual(['-2']);
     } finally {
       if (previousListener) {

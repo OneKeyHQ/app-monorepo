@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
 import BigNumber from 'bignumber.js';
@@ -178,12 +178,32 @@ export function SimpleLiquidationDistance({
   variant?: 'badge' | 'row';
   position: IPosition;
   assetId?: number;
-  accountAddress: string;
+  accountAddress?: string;
 }) {
   const { coin } = position;
   const intl = useIntl();
   const focused = useIsFocused();
-  const distance = useLiquidationDistance(position, assetId, focused);
+  const liveDistance = useLiquidationDistance(
+    accountAddress ? position : undefined,
+    assetId,
+    focused && !!accountAddress,
+  );
+  // Without a live owner, repeat the last live value instead of mixing new
+  // prices with an unconfirmed position.
+  const lastLive = useRef<
+    { position: IPosition; distance: typeof liveDistance } | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    if (accountAddress) lastLive.current = { position, distance: liveDistance };
+  });
+  const last = lastLive.current;
+  const lastDistance =
+    last?.position.coin === coin &&
+    last.position.szi === position.szi &&
+    last.position.liquidationPx === position.liquidationPx
+      ? last.distance
+      : undefined;
+  const distance = accountAddress ? liveDistance : lastDistance;
   const available = Boolean(distance);
   const dialog = useInPageDialog();
   const dialogRef = useRef<ReturnType<typeof dialog.show> | undefined>(
@@ -203,7 +223,7 @@ export function SimpleLiquidationDistance({
   const title = `${parseDexCoin(coin).displayName} ${label}`;
   const testID = `perps-simple-liquidation-${coin}`;
   const openDetails = () => {
-    if (dialogRef.current) return;
+    if (!accountAddress || dialogRef.current) return;
     const instance = dialog.show({
       title,
       showFooter: false,
@@ -245,7 +265,7 @@ export function SimpleLiquidationDistance({
   return (
     <Badge
       testID={testID}
-      accessibilityRole="button"
+      accessibilityRole={accountAddress ? 'button' : 'text'}
       accessibilityLabel={`${title}, ${badgeLabel}`}
       bg="$transparent"
       borderColor="$borderSubdued"
@@ -256,7 +276,7 @@ export function SimpleLiquidationDistance({
       px="$1.5"
       borderRadius="$full"
       hitSlop={6}
-      pressStyle={{ opacity: 0.6 }}
+      pressStyle={accountAddress ? { opacity: 0.6 } : undefined}
       onPress={(event: GestureResponderEvent) => {
         event.stopPropagation();
         openDetails();

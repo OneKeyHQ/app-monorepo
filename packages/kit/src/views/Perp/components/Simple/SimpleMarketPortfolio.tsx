@@ -47,7 +47,7 @@ export function SimpleMarketPortfolio({
   const intl = useIntl();
   const { showPositionShare } = useShowPositionShare();
   const handleShare = async () => {
-    if (!position) return;
+    if (!position || !positionAccountAddress) return;
     defaultLogger.perp.common.perpShareClick({ source: 'position' });
     const currentPosition = position.position;
     try {
@@ -87,13 +87,22 @@ export function SimpleMarketPortfolio({
     handleCancelOrder,
     handleChaseOrderPress,
   } = useOpenOrderActions(accountAddress, 'simple');
+  const hasLiveOwner = isPerpsAccountAddressMatched({
+    activeAccountAddress: accountAddress,
+    dataAccountAddress: positionAccountAddress,
+  });
+  // Orders can refresh before positions after a reversal. Only show triggers
+  // that reduce the displayed position.
+  const closingSide = new BigNumber(position?.position.szi ?? '0').gt(0)
+    ? 'A'
+    : 'B';
   const tpslOrders =
     position?.position.coin === coin &&
-    isPerpsAccountAddressMatched({
-      activeAccountAddress: accountAddress,
-      dataAccountAddress: positionAccountAddress,
-    })
-      ? selectPositionTpslOrders(scopedOrders, coin)
+    (!positionAccountAddress || hasLiveOwner)
+      ? selectPositionTpslOrders(
+          scopedOrders.filter((order) => order.side === closingSide),
+          coin,
+        )
       : undefined;
   const orders = scopedOrders.filter(isSimpleLimitOrder);
   const symbol = parseDexCoin(coin).displayName;
@@ -143,8 +152,16 @@ export function SimpleMarketPortfolio({
                   <SimpleOrderSummary
                     key={order.oid}
                     {...getSimpleOrderSummary(order)}
-                    accountAddress={accountAddress}
-                    leverage={position?.position.leverage.value}
+                    accountAddress={
+                      !hasLiveOwner && position?.position.coin === order.coin
+                        ? null
+                        : accountAddress
+                    }
+                    leverage={
+                      hasLiveOwner
+                        ? position?.position.leverage.value
+                        : undefined
+                    }
                     details={[
                       detail(
                         ETranslations.perp_position_mobile_fill,

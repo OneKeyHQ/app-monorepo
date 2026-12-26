@@ -135,6 +135,7 @@ import {
   perpsAllMidsAtom,
   perpsL2BookColdCacheAtom,
   perpsLedgerUpdatesAtom,
+  perpsResumePositionsAtom,
   perpsTwapHistoryAtom,
   perpsTwapSliceFillsAtom,
   subscriptionActiveAtom,
@@ -1072,6 +1073,10 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           positionSession,
           activePositions,
         });
+      }
+      // A confirmed empty frame is authoritative too.
+      if (positionSession && get(perpsResumePositionsAtom())) {
+        set(perpsResumePositionsAtom(), undefined);
       }
       if (positionSession && positionConfirmation) {
         // The background keeps retrying until the current owner is accepted in main.
@@ -3266,6 +3271,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
   });
 
   clearActiveAccountData = contextAtomMethod(async (get, set) => {
+    set(perpsResumePositionsAtom(), undefined);
     set(perpsActivePositionAtom(), emptyPerpsPositions);
     set(perpsActiveOpenOrdersAtom(), {
       accountAddress: undefined,

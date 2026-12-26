@@ -120,6 +120,7 @@ export function SimplePositionCard({
             accessibilityLabel={intl.formatMessage({
               id: ETranslations.perps_share_position_title,
             })}
+            disabled={!owner}
             onPress={onShare}
           />
         </XStack>
@@ -205,7 +206,7 @@ export function SimplePositionCard({
               : simplePrice(position.liquidationPx)
           }
         />
-        {owner ? (
+        {owner || !accountAddress ? (
           <SimpleLiquidationDistance
             variant="row"
             position={position}
@@ -216,6 +217,7 @@ export function SimplePositionCard({
         {position.leverage.type === 'isolated' ? (
           <SimpleValue
             testID="perps-simple-position-margin"
+            disabled={!owner}
             actionIcon="PencilOutline"
             onPress={() => {
               if (!owner) return;
@@ -237,6 +239,7 @@ export function SimplePositionCard({
         <SimplePositionTpsl
           orders={tpslOrders}
           position={position}
+          disabled={!owner}
           onEdit={editProtection}
         />
       </YStack>
@@ -333,7 +336,7 @@ export function SimplePositionSummary({
                       : ETranslations.perp_trade_isolated,
                 })}
               </SizableText>
-              {accountAddress && !hideValue ? (
+              {!hideValue ? (
                 <SimpleLiquidationDistance
                   position={position}
                   assetId={assetId}

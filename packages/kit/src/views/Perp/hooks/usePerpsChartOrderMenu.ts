@@ -64,35 +64,46 @@ export function usePerpsChartOrderMenu(canTrade: boolean) {
     szDecimals,
     allowActiveAssetFallback: true,
   });
-  const ready =
+  const scopeReady =
     enabled &&
     szDecimals !== undefined &&
     isPerpsAccountSelectionResolved({
       selectedWalletReady: activeAccount.ready,
-      selectAccountLoading: loading.selectAccountLoading,
+      selectAccountLoading: false,
       selectedAccountId: activeAccount.account?.id,
       selectedIndexedAccountId: activeAccount.indexedAccount?.id,
       activeAccountId: account.accountId,
       activeIndexedAccountId: account.indexedAccountId,
     });
+  const ready = scopeReady && !loading.selectAccountLoading;
   const latest = useRef({ scope, ready, positions, midPrice });
   latest.current = { scope, ready, positions, midPrice };
   const menu = useRef<ReturnType<typeof ActionList.show> | null>(null);
-  const dialog = useRef<IDialogInstance | null>(null);
+  const limitDialog = useRef<IDialogInstance | null>(null);
+  const tpslDialog = useRef<IDialogInstance | null>(null);
   const mounted = useRef(false);
-  const close = useCallback(() => {
+  const closeMenuAndLimit = useCallback(() => {
     menu.current?.close();
     menu.current = null;
-    if (dialog.current?.isExist()) void dialog.current.close();
-    dialog.current = null;
+    if (limitDialog.current?.isExist()) void limitDialog.current.close();
+    limitDialog.current = null;
   }, []);
+  const close = useCallback(() => {
+    closeMenuAndLimit();
+    if (tpslDialog.current?.isExist()) void tpslDialog.current.close();
+    tpslDialog.current = null;
+  }, [closeMenuAndLimit]);
+  // The position guard suspends TP/SL submissions during a same-wallet refresh.
+  useEffect(() => {
+    if (!ready) closeMenuAndLimit();
+  }, [ready, closeMenuAndLimit]);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       close();
     };
-  }, [scope, ready, close]);
+  }, [scope, scopeReady, close]);
 
   const onPriceSelect = useCallback(
     ({
@@ -144,7 +155,7 @@ export function usePerpsChartOrderMenu(canTrade: boolean) {
       const openLimit = () => {
         if (!isCurrent()) return;
         close();
-        dialog.current = showLimitOrderDialog({
+        limitDialog.current = showLimitOrderDialog({
           sourcePage,
           symbol: scope.coin,
           price,
@@ -170,7 +181,7 @@ export function usePerpsChartOrderMenu(canTrade: boolean) {
           return;
         }
         close();
-        dialog.current = showSetTpslDialog({
+        tpslDialog.current = showSetTpslDialog({
           expectedAccountAddress: positionsOwner,
           coin: scope.coin,
           szDecimals,

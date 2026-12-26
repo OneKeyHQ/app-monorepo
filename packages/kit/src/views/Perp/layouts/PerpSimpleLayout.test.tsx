@@ -90,6 +90,9 @@ let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
 const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
 let activePositions = [position];
+let resumePositions:
+  | { owner: string; positions: typeof activePositions }
+  | undefined;
 let positionOwner: string | undefined = 'account-a';
 const renderPosition = jest.fn();
 const getOrderDisplayLeverage = jest.fn(async () => 12);
@@ -419,6 +422,7 @@ const mocks = {
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid': {
     useHyperliquidActions: () => actions,
     useActiveTradeInstrumentAtom: () => [{ mode: 'perp', coin: 'BTC' }],
+    usePerpsResumePositionsAtom: () => [resumePositions],
     usePerpsActivePositionAtom: () => [
       { accountAddress: positionOwner, activePositions },
     ],
@@ -763,10 +767,12 @@ it('sizes the native preview from owned positions or visible orders while positi
     activePositions = Array.from({ length: 7 }, () => position);
     view.rerender(<PerpSimpleLayout />);
     expect(rows()).toHaveLength(6);
+    resumePositions = { owner: positionOwner, positions: activePositions };
     positionOwner = undefined;
     activePositions = [];
     view.rerender(<PerpSimpleLayout />);
     expect(rows()).toHaveLength(6);
+    resumePositions = undefined;
     positionOwner = 'account-a';
     view.rerender(<PerpSimpleLayout />);
     expect(rows()).toHaveLength(1);
@@ -783,6 +789,7 @@ it('sizes the native preview from owned positions or visible orders while positi
     activeTwapOrders = [];
     ordinaryOrders = [order];
     positionOwner = 'account-a';
+    resumePositions = undefined;
     native.restore();
     jest.useRealTimers();
   }
@@ -821,6 +828,10 @@ it("keeps the account's last positions until a fresh snapshot arrives", () => {
   const positionsTab = () => view.queryByTestId('perps-simple-positions-tab');
   const orderRow = () => view.queryByTestId('perps-simple-order-xyz:GOLD');
   const updatePositions = (snapshot: typeof activePositions | undefined) => {
+    resumePositions =
+      !snapshot && positionOwner
+        ? { owner: positionOwner, positions: activePositions }
+        : undefined;
     positionOwner = snapshot ? 'account-a' : undefined;
     activePositions = snapshot ?? [];
     view.rerender(<PerpSimpleLayout />);
@@ -872,6 +883,7 @@ it("keeps the account's last positions until a fresh snapshot arrives", () => {
     selectedWallet = walletA;
     savedDisplayEntry = undefined;
     activePositions = [position];
+    resumePositions = undefined;
     positionOwner = 'account-a';
   }
 });
@@ -926,7 +938,7 @@ it('keeps the original withdrawal entry for nonpositive values unless prediction
   }
 });
 
-it('requests missing leverage only when an order on the selected tab is visible', async () => {
+it('requests leverage only for visible orders without a live or retained position', async () => {
   const actual = jest.requireActual<
     typeof import('@onekeyhq/kit/src/hooks/usePromiseResult')
   >('@onekeyhq/kit/src/hooks/usePromiseResult');
@@ -952,7 +964,11 @@ it('requests missing leverage only when an order on the selected tab is visible'
       disconnect: jest.fn(),
     }),
   ) as unknown as typeof IntersectionObserver;
-  ordinaryOrders = [order, { ...order, oid: 2, coin: 'BTC' }];
+  ordinaryOrders = [
+    order,
+    { ...order, oid: 2, coin: 'BTC' },
+    { ...order, oid: 3, coin: 'ETH' },
+  ];
   try {
     const view = render(<PerpSimpleLayout />);
     expect(show.size).toBe(0);
@@ -960,9 +976,16 @@ it('requests missing leverage only when an order on the selected tab is visible'
     expect(show.size).toBe(2);
     expect(getOrderDisplayLeverage).not.toHaveBeenCalled();
     const row = view.getByTestId('perps-simple-order-xyz:GOLD');
+    const eth = view.getByTestId('perps-simple-order-ETH');
+    expect(eth.textContent).toContain('7x');
+    resumePositions = { owner: 'account-a', positions: activePositions };
+    positionOwner = undefined;
+    activePositions = [];
+    view.rerender(<PerpSimpleLayout />);
+    expect(eth.textContent).not.toContain('7x');
     await act(async () => {
       for (const [target, intersect] of show) {
-        if (row.contains(target)) intersect();
+        if (row.contains(target) || eth.contains(target)) intersect();
       }
     });
     expect(await within(row).findByText('12x')).toBeTruthy();
@@ -971,7 +994,16 @@ it('requests missing leverage only when an order on the selected tab is visible'
       user: accountA.accountAddress,
       coin: order.coin,
     });
+
+    resumePositions = undefined;
+    positionOwner = 'account-a';
+    activePositions = [{ position: { coin: 'ETH', leverage: { value: 4 } } }];
+    view.rerender(<PerpSimpleLayout />);
+    expect(eth.textContent).toContain('4x');
   } finally {
+    resumePositions = undefined;
+    positionOwner = 'account-a';
+    activePositions = [position];
     globalThis.IntersectionObserver = previousObserver;
     online = false;
     ordinaryOrders = [order];

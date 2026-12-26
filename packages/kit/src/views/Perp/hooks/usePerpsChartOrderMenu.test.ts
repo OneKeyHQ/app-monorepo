@@ -18,7 +18,10 @@ const mockAssetCtxAtom = atom<
 >(undefined);
 let mockSize = '1';
 let mockCustomSettings: { enableChartQuickOrder?: boolean } = {};
-const mockShowTpsl = jest.fn<undefined, unknown[]>();
+let mockRefreshing = false;
+const mockCloseDialog = jest.fn();
+const mockDialog = { isExist: () => true, close: mockCloseDialog };
+const mockShowTpsl = jest.fn<typeof mockDialog, unknown[]>(() => mockDialog);
 const mockCloseMenu = jest.fn();
 const mockSourcePage = { hostKey: 'main', ownerKey: 'perps' };
 
@@ -51,7 +54,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsActiveAccountAtom: () => [{ accountId: 'account-1' }],
-  usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
+  usePerpsAccountLoadingInfoAtom: () => [
+    { selectAccountLoading: mockRefreshing },
+  ],
   usePerpsCustomSettingsAtom: () => [mockCustomSettings],
   usePerpsActiveAssetAtom: () => [{ coin: 'BTC', universe: { szDecimals: 5 } }],
   usePerpsActiveAssetCtxMidPriceBySource: () => undefined,
@@ -73,7 +78,7 @@ jest.mock('../components/OrderInfoPanel/SetTpslModal', () => ({
   showSetTpslDialog: (...args: unknown[]) => mockShowTpsl(...args),
 }));
 jest.mock('../components/TradingPanel/panels/LimitOrderForm', () => ({
-  showLimitOrderDialog: jest.fn(),
+  showLimitOrderDialog: jest.fn(() => mockDialog),
 }));
 
 function selectPrice(
@@ -92,6 +97,7 @@ function selectPrice(
 describe('Perps chart order menu', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockRefreshing = false;
     mockMid = '82000';
     getDefaultStore().set(mockAssetCtxAtom, undefined);
     mockSize = '1';
@@ -113,6 +119,32 @@ describe('Perps chart order menu', () => {
         .onPriceSelect,
     ).toBeUndefined();
   });
+
+  it.each(['menu', 'limit', 'TP/SL'])(
+    'handles an open %s during a same-wallet refresh',
+    async (kind) => {
+      const { result, rerender } = renderHook(() =>
+        usePerpsChartOrderMenu(true),
+      );
+      const items = selectPrice(result, 83_000);
+      if (kind !== 'menu') {
+        await act(async () => {
+          await items[kind === 'limit' ? 0 : 1].onPress?.(mockCloseMenu);
+        });
+      }
+      mockRefreshing = true;
+      rerender();
+      expect(result.current.onPriceSelect).toBeUndefined();
+      expect(mockCloseMenu).toHaveBeenCalled();
+      expect(mockCloseDialog).toHaveBeenCalledTimes(kind === 'limit' ? 1 : 0);
+      mockRefreshing = false;
+      rerender();
+      expect(mockCloseDialog).toHaveBeenCalledTimes(kind === 'limit' ? 1 : 0);
+      mockCustomSettings = { enableChartQuickOrder: false };
+      rerender();
+      expect(mockCloseDialog).toHaveBeenCalledTimes(kind === 'menu' ? 0 : 1);
+    },
+  );
 
   it('closes an open price menu when quick order is turned off', () => {
     const { result, rerender } = renderHook(() => usePerpsChartOrderMenu(true));
