@@ -2386,8 +2386,11 @@ function BasicEarnDesktopEarnTab({
             <YStack mx="$-5">
               <YStack testID={EARN_HEADER_TEST_ID} {...PINNED_HEADER_PROPS}>
                 <ListItem gap={ROW_GAP} minHeight="$8">
-                  {/* No label over the tokens: their symbols name them (D100) */}
-                  <Stack {...COLUMNS.asset} />
+                  <Stack {...COLUMNS.asset}>
+                    <HeaderLabel>
+                      {intl.formatMessage({ id: ETranslations.global_asset })}
+                    </HeaderLabel>
+                  </Stack>
                   <Stack {...COLUMNS.network} {...WIDE_ONLY}>
                     <HeaderLabel>
                       {intl.formatMessage({ id: ETranslations.global_network })}

@@ -321,14 +321,13 @@ it('keeps painted rows through a background ranking change and fades a user sear
   expect(animated[0].contains(usdc)).toBe(true);
 });
 
-it('pins its header, with no label over the tokens (D100)', () => {
+it('pins the asset and network labels above the token rows', () => {
   render(<EarnDesktopEarnTab {...props} />);
   const header = screen.getByTestId('earn-desktop-earn-header');
   // Sticks to the top of the page once scrolled past (HOME-21)
   expect(header.dataset.position).toBe('sticky');
-  // The token column has no label: the symbols name themselves (HOME-17)
   expect(header.textContent).toContain('global.network');
-  expect(header.textContent).not.toContain('global.asset');
+  expect(header.textContent).toContain('global.asset');
 });
 
 it('keeps the header over an empty list, the empty state where the rows go', () => {
