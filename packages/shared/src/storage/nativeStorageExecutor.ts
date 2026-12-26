@@ -27,6 +27,7 @@ import {
 import {
   NATIVE_APP_STORAGE_EMERGENCY_CONTROL_KEY,
   NATIVE_STORAGE_BOOTSTRAP_DEFAULT_STORES,
+  canCompleteAppStorageRepair,
   createNativeStorageMigrationInconsistentErrorMessage,
 } from './nativeStorageTypes';
 import { broadcastNativeSyncStorageMutation } from './nativeSyncStorageBroadcast';
@@ -1608,15 +1609,9 @@ async function completeAppStorageRepairWithContext(
       'Storage repair results expired. Please run repair again.',
     );
   }
-  // A readable empty source cannot establish whether earlier records were lost.
-  if (
-    (pending.summary.successfulCount === 0 ||
-      pending.summary.failedCount > 0 ||
-      !pending.summary.scanComplete) &&
-    force !== true
-  ) {
+  if (!canCompleteAppStorageRepair(pending.summary) && force !== true) {
     throw new OneKeyLocalError(
-      'Empty or partial storage recovery requires explicit confirmation',
+      'Partial storage recovery requires explicit confirmation',
     );
   }
   const mmkv = context.getMMKV();

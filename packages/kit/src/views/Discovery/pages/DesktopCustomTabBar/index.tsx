@@ -10,6 +10,7 @@ import {
   Stack,
   XStack,
   closeAllTooltips,
+  isAnyDialogOpen,
   useShortcuts,
 } from '@onekeyhq/components';
 import type { IActionListSection } from '@onekeyhq/components';
@@ -330,7 +331,7 @@ function DesktopCustomTabBar({ isExpanded }: { isExpanded?: boolean }) {
     (eventName: EShortcutEvents) => {
       switch (eventName) {
         case EShortcutEvents.ReOpenLastClosedTab:
-          if (reOpenLastClosedTab()) {
+          if (!isAnyDialogOpen() && reOpenLastClosedTab()) {
             savedActiveTabId = '';
             navigation.switchTab(ETabRoutes.MultiTabBrowser);
           }
