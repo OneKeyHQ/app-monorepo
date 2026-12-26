@@ -837,7 +837,9 @@ function TokenOffers({
       ),
     [row.catalogDeposits, asset.symbol, deposits, offers],
   );
-  const hasDeposits = [...depositByKey.values()].some((value) => value > 0);
+  // Catalog rows show a value or a dash even when no offer has a deposit.
+  const showDepositLabel =
+    row.catalog || [...depositByKey.values()].some((value) => value > 0);
 
   // What the Earn window lists for the token, in its order: its options on
   // every network, as an option's button opens the window on All networks
@@ -1096,7 +1098,7 @@ function TokenOffers({
         {/* The offers show their network on the logo, so the column holds
             what each one has of the user's */}
         <WalletColumn column={COLUMNS.network}>
-          {hasDeposits ? (
+          {showDepositLabel ? (
             <HeaderLabel>
               {intl.formatMessage({ id: ETranslations.earn_deposited })}
             </HeaderLabel>
