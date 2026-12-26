@@ -697,7 +697,7 @@ export function EarnDesktopHome({
       hasPositions={hasPositions}
       isEmptyPortfolio={isEmptyPortfolio}
       hasReadError={hasHeroReadError}
-      minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
+      minHeight={hasBanner ? bannerCardHeight : undefined}
       onOpenPortfolio={onOpenPortfolio}
       onRefresh={onRefresh}
       rewards={rewardPills}
@@ -795,9 +795,9 @@ export function EarnDesktopHome({
               guide={guideHome}
             />
           </YStack>
-          {/* 28 px, plus the room under the "N more" line and over the tab
-            labels in their boxes, makes the same 48 px */}
-          <YStack id={BROWSE_ANCHOR_ID} gap="$5" mt="$7">
+          {/* 40 px, plus the room over the tab labels in their boxes, makes the
+            same 48 px */}
+          <YStack id={BROWSE_ANCHOR_ID} gap="$5" mt="$10">
             <HomeTabs
               value={tab}
               onChange={setTab}
