@@ -700,6 +700,7 @@ function TokenOffers({
   const accountId = activeAccount.account?.id;
   const indexedAccountId = activeAccount.indexedAccount?.id;
   const { asset, isFixedRate, networkFilter } = row;
+  const earnCopy = useEarnDesktopHomeCopy();
   const pickedNetworkIds = networkFilter?.pickedNetworkIds;
   const isUsdcSimpleEarn =
     !isFixedRate && asset.symbol.toUpperCase() === 'USDC';
@@ -1255,8 +1256,17 @@ function TokenOffers({
           // fixed-rate offer, titled by its maturity, says how long is left
           // (its protocol is the logo)
           const daysRemaining = Number(item.provider.daysRemaining ?? '');
+          let title = providerName;
           let subtitle = item.provider.vaultName;
           if (isFixedRate) {
+            const maturity =
+              getCatalogMaturity(offer.catalogOffer) ||
+              (item.provider.maturity
+                ? formatEarnMaturity(item.provider.maturity)
+                : undefined);
+            title = maturity
+              ? `${earnCopy.maturity} ${maturity}`
+              : item.provider.vaultName || providerName;
             subtitle =
               item.provider.daysRemaining && Number.isFinite(daysRemaining)
                 ? intl.formatMessage(
@@ -1288,14 +1298,7 @@ function TokenOffers({
                       numberOfLines={1}
                       flexShrink={1}
                     >
-                      {isFixedRate
-                        ? getCatalogMaturity(offer.catalogOffer) ||
-                          (item.provider.maturity
-                            ? formatEarnMaturity(item.provider.maturity)
-                            : undefined) ||
-                          item.provider.vaultName ||
-                          providerName
-                        : providerName}
+                      {title}
                     </SizableText>
                     {renderEarnBonusMark(item.provider.badges)}
                   </XStack>
