@@ -48,6 +48,7 @@ import {
 import { UniversalContainerWithSuspense } from '@onekeyhq/kit/src/components/BiologyAuthComponent/container/UniversalContainer';
 import { useKeylessWallet } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { createPasswordUpdateCloseGuard } from '@onekeyhq/kit/src/components/Password/container/passwordUpdateCloseGuard';
 import PasswordUpdateContainer from '@onekeyhq/kit/src/components/Password/container/PasswordUpdateContainer';
 import { SupportUnreadDot } from '@onekeyhq/kit/src/components/SupportUnreadDot';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -663,15 +664,22 @@ export function ChangeOrSetPasswordListItem({
         await backgroundApiProxy.servicePassword.promptPasswordVerify({
           reason: EReasonForNeedPassword.Security,
         });
+      const closeGuard = platformEnv.isNativeIOS
+        ? createPasswordUpdateCloseGuard()
+        : undefined;
       const dialog = Dialog.show({
+        onBeforeClose: closeGuard?.canClose,
         title: intl.formatMessage({
           id: ETranslations.global_change_passcode,
         }),
         renderContent: (
           <PasswordUpdateContainer
             oldEncodedPassword={oldEncodedPassword.password}
+            closeGuard={closeGuard}
             onUpdateRes={async (data) => {
               if (data) {
+                // The update is committed; the successful programmatic close is allowed.
+                closeGuard?.finish();
                 await dialog.close();
               }
             }}
