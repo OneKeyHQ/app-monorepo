@@ -2875,19 +2875,36 @@ function SendAmountInputContainer({
     sendSwapTargetToken,
   ]);
 
+  // The Max button's action. The keypad's 100% and the M key run it
+  // unchanged: in fiat it writes every digit of the fiat balance, which
+  // converts back to the whole balance.
+  const applyMax = useCallback(() => {
+    let maxInputAmount: string | undefined = isUseFiat
+      ? maxBalanceFiat
+      : maxBalance;
+    if (isPrivateSendNativeToken) {
+      maxInputAmount = privateSendMaxInputAmount;
+    }
+    if (maxInputAmount === undefined) {
+      return;
+    }
+    form.setValue('amount', maxInputAmount, {
+      shouldValidate: true,
+    });
+    setIsMaxSend(!starknetPrivacyKind);
+  }, [
+    form,
+    isPrivateSendNativeToken,
+    isUseFiat,
+    maxBalance,
+    maxBalanceFiat,
+    privateSendMaxInputAmount,
+    starknetPrivacyKind,
+  ]);
+
   const onSelectPercentageStage = useCallback(
     (stage: number) => {
       if (!canUseMax) return;
-      if (stage === 100 && isPrivateSendNativeToken) {
-        if (privateSendMaxInputAmount === undefined) {
-          return;
-        }
-        form.setValue('amount', privateSendMaxInputAmount, {
-          shouldValidate: true,
-        });
-        setIsMaxSend(true);
-        return;
-      }
       const balance = isUseFiat ? maxBalanceFiat : maxBalance;
       let decimals = tokenDetails?.info.decimals;
       if (isUseFiat) {
@@ -2907,20 +2924,17 @@ function SendAmountInputContainer({
         compactResult: true,
       });
       form.setValue('amount', result, { shouldValidate: true });
-      setIsMaxSend(stage === 100 && !starknetPrivacyKind);
+      setIsMaxSend(false);
     },
     [
       canUseMax,
-      starknetPrivacyKind,
       form,
       isIntegerAmount,
       isLightningNetwork,
-      isPrivateSendNativeToken,
       isUseFiat,
       lnUnit,
       maxBalance,
       maxBalanceFiat,
-      privateSendMaxInputAmount,
       tokenDetails?.info.decimals,
     ],
   );
@@ -4449,7 +4463,7 @@ function SendAmountInputContainer({
 
       if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
-        onSelectPercentageStage(100);
+        if (canUseMax) applyMax();
         return;
       }
 
@@ -4462,11 +4476,12 @@ function SendAmountInputContainer({
     globalThis.addEventListener('keydown', handleKeyDown);
     return () => globalThis.removeEventListener('keydown', handleKeyDown);
   }, [
+    applyMax,
+    canUseMax,
     handleConfirm,
     isAmountInputFocused,
     isNFT,
     isScreenFocused,
-    onSelectPercentageStage,
   ]);
 
   const balanceInfoContent = useMemo(() => {
@@ -5177,32 +5192,6 @@ function SendAmountInputContainer({
       keypadMaxDecimals,
     ],
   );
-  // The Max button's action. The keypad's 100% takes Max's place and runs
-  // it unchanged: in fiat it writes every digit of the fiat balance, which
-  // converts back to the whole balance.
-  const applyMax = useCallback(() => {
-    let maxInputAmount: string | undefined = isUseFiat
-      ? maxBalanceFiat
-      : maxBalance;
-    if (isPrivateSendNativeToken) {
-      maxInputAmount = privateSendMaxInputAmount;
-    }
-    if (maxInputAmount === undefined) {
-      return;
-    }
-    form.setValue('amount', maxInputAmount, {
-      shouldValidate: true,
-    });
-    setIsMaxSend(!starknetPrivacyKind);
-  }, [
-    form,
-    isPrivateSendNativeToken,
-    isUseFiat,
-    maxBalance,
-    maxBalanceFiat,
-    privateSendMaxInputAmount,
-    starknetPrivacyKind,
-  ]);
   const handleKeypadShortcut = useCallback(
     (stage: number) => {
       setIsAmountTyped(false);

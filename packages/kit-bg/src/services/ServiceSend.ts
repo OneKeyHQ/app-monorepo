@@ -4285,7 +4285,11 @@ class ServiceSend extends ServiceBase {
       newUnsignedTx.feeInfo = feeInfo;
     }
 
-    if (transfersInfo) {
+    // The vault marks a "Max" transfer with what the rebuilds before signing need to sweep the same coins.
+    const isMaxSendMarkedByVault = newUnsignedTx.transfersInfo?.some(
+      (transfer) => transfer.isMaxSend,
+    );
+    if (transfersInfo && !isMaxSendMarkedByVault) {
       newUnsignedTx.transfersInfo = transfersInfo;
     }
 

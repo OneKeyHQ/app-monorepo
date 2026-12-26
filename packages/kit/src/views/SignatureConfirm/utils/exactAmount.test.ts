@@ -1,4 +1,10 @@
-import { formatExactAmount, formatHeroAmount } from './exactAmount';
+import type { ICurrencyItem } from '@onekeyhq/shared/types/currency';
+
+import {
+  formatExactAmount,
+  formatHeroAmount,
+  getHeroAmountWorth,
+} from './exactAmount';
 
 describe('formatExactAmount', () => {
   it('keeps every digit of an amount a balance would round', () => {
@@ -56,5 +62,85 @@ describe('formatHeroAmount', () => {
   it("leaves today's page as it was: the amount as given", () => {
     expect(formatHeroAmount('1.23454', false)).toBe('1.23454');
     expect(formatHeroAmount('1.23454')).toBe('1.23454');
+  });
+});
+
+describe('getHeroAmountWorth', () => {
+  function rate(id: string, value: string): ICurrencyItem {
+    return { id, unit: id, name: id, type: ['fiat'], value };
+  }
+  // One US dollar is 7 yuan here.
+  const currencyMap = { usd: rate('usd', '1'), cny: rate('cny', '7') };
+
+  it('converts a price the read request quoted in US dollars to the currency the app shows', () => {
+    // 0.5 of a token priced at 40 dollars is 20 dollars: 140 yuan, not "20" under the yuan sign.
+    expect(
+      getHeroAmountWorth({
+        amount: '0.5',
+        price: '40',
+        priceCurrency: 'usd',
+        displayCurrency: 'cny',
+        currencyMap,
+      }),
+    ).toBe('140');
+  });
+
+  it('leaves a price already in the currency the app shows as it is', () => {
+    expect(
+      getHeroAmountWorth({
+        amount: '0.5',
+        price: '40',
+        priceCurrency: 'usd',
+        displayCurrency: 'usd',
+        currencyMap,
+      }),
+    ).toBe('20');
+    // The send form's own price names no currency: it is in the app's.
+    expect(
+      getHeroAmountWorth({
+        amount: '0.5',
+        price: '280',
+        displayCurrency: 'cny',
+        currencyMap,
+      }),
+    ).toBe('140');
+  });
+
+  it('is the worth of what moves, whichever way', () => {
+    expect(
+      getHeroAmountWorth({
+        amount: '-0.5',
+        price: 40,
+        priceCurrency: 'usd',
+        displayCurrency: 'cny',
+        currencyMap,
+      }),
+    ).toBe('140');
+  });
+
+  it('shows no worth rather than one in the wrong currency when the rate is unknown', () => {
+    expect(
+      getHeroAmountWorth({
+        amount: '0.5',
+        price: '40',
+        priceCurrency: 'usd',
+        displayCurrency: 'cny',
+        currencyMap: {},
+      }),
+    ).toBeUndefined();
+  });
+
+  it('shows no worth without a price', () => {
+    for (const price of [undefined, 0, '0', 'NaN']) {
+      expect(
+        getHeroAmountWorth({
+          amount: '0.5',
+          price,
+          priceCurrency: 'usd',
+          displayCurrency: 'cny',
+          currencyMap,
+        }),
+      ).toBeUndefined();
+    }
   });
 });

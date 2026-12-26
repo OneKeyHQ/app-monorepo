@@ -296,6 +296,21 @@ export function getExpirationTimestampSecs(): bigint {
   return BigInt(Math.floor(Date.now() / 1000) + 3 * 60);
 }
 
+// The expiration a transaction is built, simulated and signed with: its own while that is the later one, a fresh one
+// otherwise. A transaction that must be signed as is always keeps its own.
+export function resolveExpirationTimestampSecs({
+  expirationTimestampSecs,
+  isSignedAsIs,
+}: {
+  expirationTimestampSecs: bigint;
+  isSignedAsIs: boolean;
+}): bigint {
+  const freshExpirationTimestampSecs = getExpirationTimestampSecs();
+  return isSignedAsIs || expirationTimestampSecs > freshExpirationTimestampSecs
+    ? expirationTimestampSecs
+    : freshExpirationTimestampSecs;
+}
+
 export async function fetchEntryFunctionAbi(
   aptosClient: AptosClient,
   moduleAddress: string,
