@@ -670,6 +670,16 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                   },
                 },
                 {
+                  id: 'pq-dual-sign-demo',
+                  icon: 'ShieldOutline',
+                  title: 'Pro 2 PQ Demo',
+                  keywords: ['pq', 'quantum', 'sphincs', 'sepolia'],
+                  settingRoute: EModalSettingRoutes.SettingPQDemoModal,
+                  onPress: (navigation) => {
+                    navigation?.push(EModalSettingRoutes.SettingPQDemoModal);
+                  },
+                },
+                {
                   id: 'gas-account',
                   icon: 'GasOutline',
                   title: intl.formatMessage({

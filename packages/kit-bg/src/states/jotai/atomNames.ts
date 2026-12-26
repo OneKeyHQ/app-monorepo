@@ -85,6 +85,7 @@ export enum EAtomNames {
   tokenSelectorFilterPersistAtom = 'tokenSelectorFilterPersistAtom',
   desktopBluetoothAtom = 'desktopBluetoothAtom',
   hardwareForceTransportAtom = 'hardwareForceTransportAtom',
+  pqDemoSettingsPersistAtom = 'pqDemoSettingsPersistAtom',
   // perps
   webviewPerpTradeTargetAtom = 'webviewPerpTradeTargetAtom',
   perpsRecallProgressAtom = 'perpsRecallProgressAtom',
@@ -204,6 +205,9 @@ export const atomsConfig: Partial<
   // {targets:['boot']}, {targets:[]}) keeps ['boot'], so the Pro2 switches
   // cannot turn off (and look like they "don't toggle").
   [EAtomNames.firmwareUpdateDevSettingsPersistAtom]: {
+    mergeInitialValue: false,
+  },
+  [EAtomNames.pqDemoSettingsPersistAtom]: {
     mergeInitialValue: false,
   },
   // This state is written as a complete snapshot so legacy chart namespace

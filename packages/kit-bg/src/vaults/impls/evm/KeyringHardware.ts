@@ -1,11 +1,17 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
 import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
+import { EDeviceType } from '@onekeyfe/hd-shared';
 
 import {
   buildHardwareEvmTransaction,
   buildSignedTxFromSignatureEvm,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm';
+import {
+  decodePQERC20TransferData,
+  isPQDemoChainId,
+  isPQDemoEligiblePath,
+} from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type {
@@ -16,6 +22,10 @@ import type {
   IUnsignedMessageEth,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
+import {
+  PQ_DEMO_CHAIN_ID,
+  getPqDemoPresetDeployment,
+} from '@onekeyhq/shared/src/config/pqDemo';
 import { NotImplemented, OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   convertDeviceError,
@@ -28,6 +38,8 @@ import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import type { IDeviceSharedCallParams } from '@onekeyhq/shared/types/device';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
+import { getPersistedPqDemoSettings } from '../../../services/ServiceHardware/pqDemoSettingsStore';
+import { executeEvmPQDualSignTransaction } from '../../../services/ServiceHardware/pqDevnetManager';
 import { buildOneKeyEip712Hashes } from '../../../utils/onekeyEip712';
 import { KeyringHardwareBase } from '../../base/KeyringHardwareBase';
 
@@ -88,7 +100,97 @@ export class KeyringHardware extends KeyringHardwareBase {
     });
     const path = await this.vault.getAccountPath();
     const chainId = await this.getNetworkChainId();
+    const numericChainId = Number(chainId);
     const { unsignedTx } = params;
+    const pqEncodedTx = unsignedTx.encodedTx as IEncodedTxEvm;
+    const pqDemoSettings = await getPersistedPqDemoSettings();
+    const decodedTransfer = decodePQERC20TransferData(pqEncodedTx?.data);
+    const chainDeployment =
+      pqDemoSettings?.deploymentsByChainId?.[String(numericChainId)];
+    const configuredAccount =
+      chainDeployment?.accountAddress ||
+      (numericChainId === PQ_DEMO_CHAIN_ID
+        ? pqDemoSettings?.accountAddress
+        : '');
+    const configuredRelayer = chainDeployment?.relayerAddress || '';
+    const isEmptyData = !pqEncodedTx?.data || pqEncodedTx.data === '0x';
+    const nativeRecipient =
+      isEmptyData && pqEncodedTx?.to ? pqEncodedTx.to.toLowerCase() : '';
+    const isFundingConfiguredAccount = Boolean(
+      (decodedTransfer &&
+        configuredAccount &&
+        decodedTransfer.recipient.toLowerCase() ===
+          configuredAccount.toLowerCase()) ||
+      (nativeRecipient &&
+        ((configuredAccount &&
+          nativeRecipient === configuredAccount.toLowerCase()) ||
+          (configuredRelayer &&
+            nativeRecipient === configuredRelayer.toLowerCase()))),
+    );
+    const presetDeployment = getPqDemoPresetDeployment(numericChainId);
+    const hasConfiguredLivePqTarget = Boolean(
+      chainDeployment?.accountAddress ||
+      chainDeployment?.tokenAddress ||
+      pqDemoSettings?.deployerPrivateKey ||
+      pqDemoSettings?.externalDeployerUrl ||
+      presetDeployment?.externalDeployerUrl,
+    );
+    const protocolMode = pqDemoSettings?.protocolMode ?? 'pq_digest';
+    const isEmptyDevnetTx = numericChainId === PQ_DEMO_CHAIN_ID && isEmptyData;
+    const isOptInNativeEthTx = Boolean(
+      pqDemoSettings?.routeNativeEthSends &&
+      protocolMode === 'pq_digest' &&
+      isEmptyData &&
+      pqEncodedTx?.to &&
+      hasConfiguredLivePqTarget,
+    );
+    const shouldRouteToPQ = Boolean(
+      pqDemoSettings?.enabled &&
+      isPQDemoChainId(chainId) &&
+      isPQDemoEligiblePath(path) &&
+      !isFundingConfiguredAccount &&
+      (isEmptyDevnetTx ||
+        isOptInNativeEthTx ||
+        (decodedTransfer &&
+          (numericChainId === PQ_DEMO_CHAIN_ID || hasConfiguredLivePqTarget))),
+    );
+    if (shouldRouteToPQ) {
+      const { dbDevice, deviceCommonParams } = checkIsDefined(
+        params.deviceParams,
+      );
+      if (dbDevice.deviceType && dbDevice.deviceType !== EDeviceType.Pro2) {
+        throw new OneKeyLocalError(
+          'PQ dual-sign demo is only supported on OneKey Pro 2 (Protocol V2 USB)',
+        );
+      }
+      const { connectId = '', deviceId } = dbDevice;
+      const expectedOwnerAddress = await this.vault.getAccountAddress();
+      const customRpc = await this.backgroundApi?.serviceCustomRpc
+        ?.getCustomRpcForNetwork?.(this.networkId)
+        .catch(() => undefined);
+      const isNativeTransfer = Boolean(isOptInNativeEthTx && !decodedTransfer);
+      return executeEvmPQDualSignTransaction({
+        sdk,
+        connectId,
+        deviceId,
+        expectedOwnerAddress,
+        accountPath: path,
+        chainId: numericChainId,
+        customRpcUrl:
+          customRpc?.enabled && customRpc.rpc ? customRpc.rpc : undefined,
+        tokenAddress: decodedTransfer ? pqEncodedTx.to : undefined,
+        isNativeTransfer,
+        recipientAddress:
+          decodedTransfer?.recipient ??
+          (isNativeTransfer ? pqEncodedTx.to : undefined),
+        amount:
+          decodedTransfer?.amount ??
+          (isNativeTransfer ? pqEncodedTx.value || '0' : undefined),
+        encodedTx: pqEncodedTx,
+        settings: pqDemoSettings,
+        deviceCommonParams,
+      });
+    }
     if (unsignedTx.revokeDelegation) {
       const { dbDevice, deviceCommonParams } = checkIsDefined(
         params.deviceParams,

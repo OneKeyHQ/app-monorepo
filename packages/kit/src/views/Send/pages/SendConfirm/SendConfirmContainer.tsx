@@ -13,7 +13,11 @@ import {
   useSendFeeStatusAtom,
   useSendTxStatusAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/sendConfirm';
-import { useInscriptionProtectionStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useInscriptionProtectionStateAtom,
+  usePqDemoSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -52,6 +56,7 @@ function SendConfirmContainer() {
     updatePreCheckTxStatus,
   } = useSendConfirmActions().current;
   const [inscriptionProtectionState] = useInscriptionProtectionStateAtom();
+  const [pqDemoSettings] = usePqDemoSettingsPersistAtom();
   const [sendFeeStatus] = useSendFeeStatusAtom();
   const [sendAlertStatus] = useSendTxStatusAtom();
   const [preCheckTxStatus] = usePreCheckTxStatusAtom();
@@ -74,6 +79,10 @@ function SendConfirmContainer() {
     id: sourceInfo?.id ?? '',
     closeWindowAfterResolved: true,
   });
+
+  useEffect(() => {
+    void backgroundApiProxy.serviceHardware.getPqDemoSettings?.();
+  }, []);
 
   useEffect(() => {
     appEventBus.emit(
@@ -155,6 +164,18 @@ function SendConfirmContainer() {
     () => (
       <>
         <Page.Body testID={SendTestIDs.confirmPage}>
+          {pqDemoSettings?.enabled && network?.impl === IMPL_EVM ? (
+            <Notice
+              mb="$2.5"
+              fullBleed
+              type="info"
+              title={
+                (pqDemoSettings?.protocolMode ?? 'pq_digest') === 'pq_digest'
+                  ? 'Pro 2 PQ Digest Demo Active: PQ transfers run pqGetPublicKey (20140) → Relayer setSessionPublicKey → pqSignDigest (20141) → evmSignTransaction. Deposits to Relayer/LeanAccount sign normally.'
+                  : 'Pro 2 PQ Dual-Sign Demo Active: ERC-20 transfers from Owner run CreateSession (20130) → Relayer setSessionPublicKey → Dual-Sign (20131). ETH & LeanAccount deposits sign normally.'
+              }
+            />
+          ) : null}
           <Stack>
             {sendFeeStatus.errMessage ? (
               <Notice
@@ -233,6 +254,9 @@ function SendConfirmContainer() {
       </>
     ),
     [
+      pqDemoSettings?.enabled,
+      pqDemoSettings?.protocolMode,
+      network?.impl,
       sendFeeStatus.errMessage,
       sendFeeStatus.status,
       intl,

@@ -58,9 +58,12 @@ import type {
   IChainValue,
   IQRCodeHandlerParseResult,
 } from '@onekeyhq/kit-bg/src/services/ServiceScanQRCode/utils/parseQRCode/type';
-import { useInscriptionProtectionStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useInscriptionProtectionStateAtom,
+  usePqDemoSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
-import { IMPL_ZCASH } from '@onekeyhq/shared/src/engine/engineConsts';
+import { IMPL_EVM, IMPL_ZCASH } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   OneKeyInternalError,
   OneKeyLocalError,
@@ -337,6 +340,14 @@ function SendDataInputContainer() {
     accountId: currentAccount.accountId,
     networkId: currentAccount.networkId,
   });
+  const [pqDemoSettings] = usePqDemoSettingsPersistAtom();
+  const isPQDemoActiveOnNetwork = Boolean(
+    pqDemoSettings?.enabled && network?.impl === IMPL_EVM,
+  );
+
+  useEffect(() => {
+    void backgroundApiProxy.serviceHardware.getPqDemoSettings?.();
+  }, []);
 
   // Prefetch the private-send support flag while the user is still picking a
   // recipient, so the Regular/Private switch on the amount page can render
@@ -1889,6 +1900,71 @@ function SendDataInputContainer() {
             id: ETranslations.wallet_address_poisoning_alert,
           })}
         />
+      ) : null}
+      {isPQDemoActiveOnNetwork && account?.address ? (
+        <YStack gap="$2">
+          <Notice
+            type="info"
+            title={
+              (pqDemoSettings?.protocolMode ?? 'pq_digest') === 'pq_digest'
+                ? `Pro 2 PQ Digest Demo (${
+                    network?.name || currentAccount.networkId
+                  }): PQ transfers run pqGetPublicKey (20140) → Relayer setSessionPublicKey → pqSignDigest (20141) → evmSignTransaction. Deposits to Relayer/LeanAccount sign normally.`
+                : `Pro 2 PQ Dual-Sign Demo (${
+                    network?.name || currentAccount.networkId
+                  }): ERC-20 transfers from Owner run CreateSession (20130) → Relayer setSessionPublicKey → Dual-Sign (20131). ETH & LeanAccount deposits sign normally.`
+            }
+          />
+          <XStack gap="$2" flexWrap="wrap">
+            <Button
+              testID="pq-demo-fill-owner-btn"
+              size="small"
+              variant="secondary"
+              onPress={() => {
+                form.setValue(
+                  'to',
+                  {
+                    raw: account.address,
+                    pending: true,
+                    resolved: undefined,
+                    isContract: undefined,
+                    validateError: undefined,
+                    similarAddress: undefined,
+                  },
+                  { shouldDirty: true },
+                );
+              }}
+            >
+              Fill Owner Address
+            </Button>
+            <Button
+              testID="pq-demo-prepare-fund-btn"
+              size="small"
+              variant="secondary"
+              onPress={() => {
+                void backgroundApiProxy.serviceHardware
+                  .preparePqDevnetEnvironment({
+                    ownerAddress: account.address,
+                    networkId: currentAccount.networkId,
+                    accountPath: account.path,
+                  })
+                  .then((res) => {
+                    Toast.success({
+                      title: `Chain ${res.chainId} contracts ready (Account ${res.account?.slice(0, 8) || ''}...)`,
+                    });
+                  })
+                  .catch((error: unknown) => {
+                    Toast.error({
+                      title:
+                        error instanceof Error ? error.message : String(error),
+                    });
+                  });
+              }}
+            >
+              Prepare PQ Contracts
+            </Button>
+          </XStack>
+        </YStack>
       ) : null}
       {renderDataInput(requestFocusVisibility)}
     </>
