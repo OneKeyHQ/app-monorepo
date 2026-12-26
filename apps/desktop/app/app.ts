@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
 import { EventEmitter } from 'events';
 import fs from 'fs';
+import { createRequire } from 'module'; // PROTO(unlock)
 import os from 'os';
 import path from 'path';
 import { fileURLToPath, format as formatUrl } from 'url';
@@ -915,6 +916,22 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     ...savedWinBounds,
   });
   attachSidebarGlass(browserWindow, getBackgroundColor(theme));
+  // PROTO(unlock) — dev-only: the lock's door as the page's first frame, and R to lock. The page half is
+  // packages/kit/src/components/ProtoUnlock. Remove with it.
+  if (isDevServer && isMac) {
+    try {
+      const { attach } = createRequire(__filename)(
+        path.join(
+          os.homedir(),
+          'Documents/code/wallet-home-canvas-src/desktop-70/unlock/window/window.cjs',
+        ),
+      ) as { attach: (options: object) => void };
+      attach({ win: browserWindow });
+    } catch (error) {
+      logger.warn('PROTO(unlock) not loaded', error);
+    }
+  }
+  // /PROTO(unlock)
   applyDesktopNetworkThrottleToWebContents(browserWindow.webContents);
   browserWindow.webContents.on(
     'will-attach-webview',
