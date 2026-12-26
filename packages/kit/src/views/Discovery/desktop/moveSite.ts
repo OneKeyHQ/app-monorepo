@@ -41,7 +41,7 @@ const accountFor = (
 // Before a site is given another account, whatever shows the old one lets go of it, as when the app itself does this:
 // held on to, the old one is taken for a new choice and written back. Its selector goes a few renders later, and only a
 // new selector reads what was stored.
-export async function letGo(origin: string) {
+async function letGo(origin: string) {
   appEventBus.emit(EAppEventBusNames.OnSwitchDAppNetwork, {
     state: 'switching',
   });
@@ -60,7 +60,7 @@ export async function letGo(origin: string) {
   }
 }
 
-export const readAgain = () =>
+const readAgain = () =>
   appEventBus.emit(EAppEventBusNames.OnSwitchDAppNetwork, {
     state: 'completed',
   });

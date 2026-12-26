@@ -1,6 +1,6 @@
-// PROTO(wide-sidebar) — the tools to check the window's real frame with (../DesktopFrame), dev-only: its structure lines, the
-// page of components, and a switch between the two ways accounts go together. The window without them: run
-// `localStorage.$$ws_prototypes = 'off'` in the console and reload.
+// PROTO(wide-sidebar) — the tools to check the window's real frame with (../DesktopFrame), dev-only: its structure lines
+// and the page of components. The window without them: run `localStorage.$$ws_prototypes = 'off'` in the console and
+// reload.
 // Imported once from PortalBodyContainer/WebPageTabBar.desktop.tsx.
 // To remove: delete this folder, and that import.
 import { useLayoutEffect } from 'react';
@@ -14,7 +14,6 @@ import { Sidebar } from '../DesktopFrame/Sidebar';
 
 import { DevTabs } from './DevTabs';
 import { Lines, LinesPanel } from './Lines';
-import { ModePicker } from './ModePicker';
 import { Sink } from './sink';
 import { useProto } from './store';
 import { putStyles } from './styles';
@@ -46,7 +45,6 @@ function Beside({ route }: { route: IPlaceRoute }) {
       </span>
       <Lines group="header" />
       <LinesPanel />
-      <ModePicker route={route} />
     </>
   );
 }

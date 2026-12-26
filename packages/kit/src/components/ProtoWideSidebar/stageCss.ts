@@ -1,4 +1,4 @@
-// PROTO(wide-sidebar) — not the design: the prototype's own controls (Lines.tsx, ModePicker.tsx). Nothing here is to be
+// PROTO(wide-sidebar) — not the design: the prototype's own controls (Lines.tsx). Nothing here is to be
 // copied into a page, so its values are its own and check-tokens.mjs leaves it out.
 
 export const STAGE_CSS = `
@@ -27,13 +27,6 @@ export const STAGE_CSS = `
   position: fixed; right: 16px; bottom: 16px; z-index: 21; display: flex; gap: 2px; padding: 3px; border-radius: 10px;
   background: var(--bg, #fff); box-shadow: var(--ws-ring), var(--ws-shadow-md); user-select: none;
 }
-/* The two ways accounts go together (ModePicker.tsx): in the middle of the page, over the lines' panel where the
-   two would meet. */
-.ws-lines-panel.ws-modes { right: auto; left: calc((100vw + var(--ws-w, 220px)) / 2); transform: translateX(-50%); }
-.ws-lines-panel.ws-modes > button { height: 32px; padding: 0 12px; font: 500 14px/20px var(--f-family, system-ui); white-space: nowrap; }
-/* Between the two ways and the open site's scene. */
-.ws-lines-panel.ws-modes > i { width: 1px; margin: 6px 4px; background: var(--borderSubdued); }
-@media (width < 1240px) { .ws-lines-panel.ws-modes { bottom: 60px; } }
 .ws-lines-panel > button {
   appearance: none; border: 0; margin: 0; height: 26px; padding: 0 8px; border-radius: 7px; display: flex; align-items: center; gap: 6px;
   background: transparent; color: var(--textSubdued); font: 500 12px/16px var(--f-family, system-ui); cursor: default;
