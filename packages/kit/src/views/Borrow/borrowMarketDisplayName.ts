@@ -1,3 +1,4 @@
+import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
 type IMarketNameParts = Pick<IBorrowMarketItem, 'name'>;
@@ -18,3 +19,25 @@ export const getBorrowMarketLabel = (market: IMarketNameParts) => {
   );
   return words.join(' ') || market.name;
 };
+
+const MORPHO_MARKET_PROVIDER = 'morpho-market';
+
+/**
+ * A market in a list of offers. Morpho names each market by its pair and LTV
+ * ("WETH / USDC · 86%"), which doesn't say whose market it is, so the protocol
+ * leads and the pair goes under it, as a vault's name does. Other markets are
+ * already named after their protocol ("Aave Core")
+ */
+export const getMarketOfferLabels = ({
+  provider,
+  name,
+}: Pick<IBorrowMarketItem, 'provider' | 'name'>): {
+  marketLabel: string;
+  marketPair?: string;
+} =>
+  provider === MORPHO_MARKET_PROVIDER
+    ? {
+        marketLabel: EEarnProviderEnum.Morpho,
+        marketPair: name.replace(' · ', ' '),
+      }
+    : { marketLabel: getBorrowMarketLabel({ name }) };
