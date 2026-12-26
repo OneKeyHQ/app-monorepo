@@ -103,8 +103,8 @@ const SECOND_LINE_HEIGHT = 20;
 const ALL_NETWORKS_ID = getNetworkIdsMap().onekeyall;
 // What the row's right side says: Earn's best rate, a loan's lowest, or what
 // the wallet holds of a collateral. Under it, what the wallet holds in the
-// currency; its line is kept where it holds none, so every figure sits on
-// its symbol's line
+// currency. Keep loan amounts on the symbol line, but center a single
+// Earn rate when there is no fiat value underneath.
 function RowFigure({
   purpose,
   rate,
@@ -176,9 +176,10 @@ function RowFigure({
         >
           {String(fiatValue)}
         </Currency>
-      ) : (
+      ) : null}
+      {!showsHeld && purpose !== 'earn' ? (
         <Stack h={SECOND_LINE_HEIGHT} />
-      )}
+      ) : null}
     </YStack>
   );
 }

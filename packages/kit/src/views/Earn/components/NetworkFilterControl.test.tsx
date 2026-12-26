@@ -124,6 +124,7 @@ function Example({
       availableNetworkIds={mockNetworks.map((network) => network.id)}
       selectedNetworkIds={selected}
       networkAssetCounts={{ 'evm--1': 3, 'evm--10': 1 }}
+      allNetworksCount={4}
       onSelectionChange={(networkIds) => {
         onChange(networkIds);
         setSelected(networkIds);
@@ -148,6 +149,7 @@ describe('NetworkFilterControl', () => {
     render(<Example onChange={onChange} />);
     fireEvent.click(screen.getByTestId('trigger'));
     expect(screen.getByRole('radiogroup')).toBeTruthy();
+    expect(screen.getByText('4')).toBeTruthy();
     fireEvent.click(screen.getByTestId('earn-network-filter-checkbox-evm--1'));
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenLastCalledWith(['evm--1']);

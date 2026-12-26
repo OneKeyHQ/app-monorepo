@@ -24,6 +24,7 @@ import { resetSentDepositsForTest } from './useSentDepositCards';
 import type { IEarnPositionView } from './earnPositionModel';
 import type { IStakePendingTx } from '../../../hooks/useStakingPendingTxs';
 
+const mockRedeemOpening = jest.fn();
 const mockNavigation = { pushModal: jest.fn() };
 const mockNoTxs: IStakePendingTx[] = [];
 let mockPendingTxs: IStakePendingTx[] = mockNoTxs;
@@ -174,7 +175,7 @@ jest.mock('./EarnHoldingSections', () => ({
     redeem,
   }: {
     position: IEarnPositionView;
-    redeem?: { label: string; onPress: () => void };
+    redeem?: { label: string; onPress: () => void | Promise<void> };
   }) => (
     <>
       <span>
@@ -190,7 +191,12 @@ jest.mock('./EarnHoldingSections', () => ({
           .join(',')}
       </span>
       {redeem ? (
-        <button type="button" onClick={redeem.onPress}>
+        <button
+          type="button"
+          onClick={() => {
+            mockRedeemOpening(redeem.onPress());
+          }}
+        >
           redeem: {redeem.label}
         </button>
       ) : null}
@@ -532,6 +538,7 @@ describe("a per-stake provider's Withdraw on the apps (P252)", () => {
           networkId,
           provider: 'everstake',
           symbol: 'SOL',
+          tokenImageUri: 'https://logo/SOL.png',
           tab: 'withdraw',
         }),
       },
@@ -543,6 +550,8 @@ describe("a per-stake provider's Withdraw on the apps (P252)", () => {
 
   it("keeps today's order picker with the phase off", async () => {
     pressWithdraw();
+    // RowAction keeps the button busy until the order picker opens.
+    expect(mockRedeemOpening).toHaveBeenLastCalledWith(expect.any(Promise));
     await waitFor(() =>
       expect(openedScreens()).toEqual([EModalStakingRoutes.WithdrawOptions]),
     );

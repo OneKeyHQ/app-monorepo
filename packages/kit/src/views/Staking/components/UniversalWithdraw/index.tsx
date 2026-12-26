@@ -3808,8 +3808,8 @@ export function UniversalWithdraw({
   // the form needs, with Retry where one helps (GLOBAL-12), then the server's
   // warnings, then its tips
   const formLines: ReactElement[] = [];
-  if (showAmountError && amountErrorText) {
-    formLines.push(
+  const amountErrorLine =
+    showAmountError && amountErrorText ? (
       <WithdrawFormLine
         key="amount-error"
         testID="earn-amount-error"
@@ -3823,8 +3823,13 @@ export function UniversalWithdraw({
               )
             : undefined
         }
-      />,
-    );
+      />
+    ) : null;
+  // Keep a balance error next to the amount, above the protocol card.
+  const showErrorByAmount = isOverBalance && Boolean(offerSwitch);
+  const showLegacyAmountError = isCheckAmountMessageError && !showErrorByAmount;
+  if (amountErrorLine && !showErrorByAmount) {
+    formLines.push(amountErrorLine);
   }
   if (
     amountUnit === 'shares' &&
@@ -4035,6 +4040,7 @@ export function UniversalWithdraw({
         ) : null}
       </Stack>
 
+      {showErrorByAmount ? <Stack px="$3.5">{amountErrorLine}</Stack> : null}
       {offerSwitch}
       {usesWithdrawRedesign ? (
         <>
@@ -4176,7 +4182,7 @@ export function UniversalWithdraw({
               })
             : null}
           <HeightTransition duration={200}>
-            {isCheckAmountMessageError && !checkAmountFetchFailed ? (
+            {showLegacyAmountError && !checkAmountFetchFailed ? (
               <YStack pt="$2" px="$3.5">
                 <SizableText
                   testID="earn-amount-error"
@@ -4188,7 +4194,7 @@ export function UniversalWithdraw({
               </YStack>
             ) : null}
           </HeightTransition>
-          {isCheckAmountMessageError && checkAmountFetchFailed ? (
+          {showLegacyAmountError && checkAmountFetchFailed ? (
             <Notice
               type="critical"
               announce
