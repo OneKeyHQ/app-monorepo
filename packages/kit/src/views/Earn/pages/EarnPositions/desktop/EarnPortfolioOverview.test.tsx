@@ -1,10 +1,11 @@
 /** @jest-environment jsdom */
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+
+import type { IPortfolioSlice } from '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/DeFiPortfolioStats';
 
 import { EarnPortfolioOverview } from './EarnPortfolioOverview';
 
-import type { IEarnDesktopShares } from '../../../components/desktopHome/earnDesktopHome.utils';
 import type { IEarnProtocolView } from '../mobile/earnPositionModel';
 
 jest.mock('@onekeyhq/components', () => ({
@@ -13,14 +14,26 @@ jest.mock('@onekeyhq/components', () => ({
   ),
 }));
 jest.mock(
-  '@onekeyhq/kit/src/views/Earn/components/desktopHome/EarnDesktopProtocolSplit',
+  '@onekeyhq/kit/src/views/Home/components/DeFiListBlock/DeFiPortfolioStackedBar',
   () => ({
-    ProtocolSplit: ({ shares }: { shares: IEarnDesktopShares }) => (
+    DeFiPortfolioStackedBar: ({
+      slices,
+      onPressSlice,
+    }: {
+      slices: IPortfolioSlice[];
+      onPressSlice?: (protocolKeys: string[]) => void;
+    }) => (
       <div data-testid="split">
-        {shares.top
-          .map((share) => `${share.name} ${share.percent}%`)
-          .join(', ')}
-        {shares.rest ? ` +${shares.rest.count}` : ''}
+        {slices.map((slice) => (
+          <button
+            key={slice.key}
+            type="button"
+            data-testid={`slice-${slice.key}`}
+            onClick={() => onPressSlice?.(slice.protocolKeys ?? [slice.key])}
+          >
+            {`${slice.label} ${slice.percent.toFixed(1)}%`}
+          </button>
+        ))}
       </div>
     ),
   }),
@@ -50,7 +63,7 @@ function protocolOf({
 }
 
 describe('EarnPortfolioOverview', () => {
-  it('draws the bar for a single protocol card at 100%', () => {
+  it('draws the stacked bar for a single protocol card at 100.0%', () => {
     render(
       <EarnPortfolioOverview
         protocols={[
@@ -58,10 +71,12 @@ describe('EarnPortfolioOverview', () => {
         ]}
       />,
     );
-    expect(screen.getByTestId('split').textContent).toBe('Morpho 100%');
+    expect(screen.getByTestId('slice-morpho').textContent).toBe(
+      'Morpho 100.0%',
+    );
   });
 
-  it('counts one protocol on two networks as one share', () => {
+  it('counts one protocol on two networks as one slice', () => {
     render(
       <EarnPortfolioOverview
         protocols={[
@@ -70,7 +85,32 @@ describe('EarnPortfolioOverview', () => {
         ]}
       />,
     );
-    expect(screen.getByTestId('split').textContent).toBe('Morpho 100%');
+    expect(screen.getByTestId('slice-morpho').textContent).toBe(
+      'Morpho 100.0%',
+    );
+  });
+
+  it('forwards protocol keys for both a top slice and the Others slice', () => {
+    const onOpenSplitProtocols = jest.fn();
+    render(
+      <EarnPortfolioOverview
+        onOpenSplitProtocols={onOpenSplitProtocols}
+        protocols={[
+          protocolOf({ protocol: 'morpho', networkId: 'evm--1', value: 50 }),
+          protocolOf({ protocol: 'aave', networkId: 'evm--1', value: 25 }),
+          protocolOf({ protocol: 'spark', networkId: 'evm--1', value: 10 }),
+          protocolOf({ protocol: 'pendle', networkId: 'evm--1', value: 9 }),
+          protocolOf({ protocol: 'lido', networkId: 'evm--1', value: 2 }),
+          protocolOf({ protocol: 'kamino', networkId: 'sol--101', value: 4 }),
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('slice-morpho'));
+    expect(onOpenSplitProtocols).toHaveBeenLastCalledWith(['morpho']);
+
+    // lido is 2% (< 3% floor), so top-5 takes morpho, aave, spark, pendle, kamino and lido goes to others
+    fireEvent.click(screen.getByTestId('slice-others'));
+    expect(onOpenSplitProtocols).toHaveBeenLastCalledWith(['lido']);
   });
 
   it('draws nothing while nothing has a value yet', () => {

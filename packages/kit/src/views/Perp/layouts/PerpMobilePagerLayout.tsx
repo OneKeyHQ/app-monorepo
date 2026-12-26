@@ -10,7 +10,7 @@ import {
 } from 'react';
 
 import { useIntl } from 'react-intl';
-import { type LayoutChangeEvent, View, type ViewInstance } from 'react-native';
+import { View, type ViewInstance } from 'react-native';
 import {
   NativeScroller,
   type NativeScrollerProps,
@@ -71,11 +71,12 @@ import {
   usePerpMobileInfoTabTitles,
 } from './PerpMobileLayout';
 import {
-  ETabName,
   type IPerpMobileInfoTab,
   PERP_MOBILE_INFO_TABS,
   getMobileInfoPanelTab,
 } from './perpMobileTabName';
+
+export { PerpMobileLayout } from './PerpMobileLayout';
 
 const noopLayout = () => {};
 
@@ -91,7 +92,6 @@ const PerpMobilePagerHeader = memo(
   }) => (
     <YStack bg="$bgApp">
       <PerpsCensusProfiler id="alerts">
-        <PerpTips />
         <PerpMobileNetworkAlert />
       </PerpsCensusProfiler>
       <PerpsCensusProfiler id="topChart">
@@ -121,21 +121,12 @@ PerpMobilePagerHeader.displayName = 'PerpMobilePagerHeader';
 function createPageScroller() {
   const ref = createRef<NativeScrollerRef>();
   let offsetY = 0;
-  let ordersHeight = 0;
   const onScroll: NativeScrollerProps['onScroll'] = (event) => {
     offsetY = event.nativeEvent.contentOffset.y;
   };
   return {
     ref,
     onScroll,
-    // The inactive Orders page drops its rows. Reserve their last height
-    // so the native scroller does not clamp its offset to the short preview.
-    onOrdersLayout: (event: LayoutChangeEvent) => {
-      ordersHeight = event.nativeEvent.layout.height;
-    },
-    get ordersPreviewStyle() {
-      return { minHeight: ordersHeight };
-    },
     scrollBy(dy: number) {
       ref.current?.scrollTo({ y: offsetY + dy, animated: true });
     },
@@ -185,32 +176,23 @@ const PerpMobilePagerPage = memo(
       }
     >
       <View
-        onLayout={
-          isActive && tab === ETabName.OpenOrders
-            ? scroller.onOrdersLayout
-            : undefined
-        }
-        style={
-          !isActive && tab === ETabName.OpenOrders
-            ? scroller.ordersPreviewStyle
-            : undefined
-        }
         collapsable={platformEnv.isNativeAndroid ? false : undefined}
         pointerEvents={isActive ? 'auto' : 'none'}
         accessibilityElementsHidden={!isActive}
         importantForAccessibility={isActive ? 'auto' : 'no-hide-descendants'}
       >
+        {/* Adjacent pages are visible mid-swipe. Keep visited lists rendered
+            here; only the selected page accepts touches or accessibility focus. */}
         {isMounted ? (
           <PerpMobileInfoPanelBody
             tab={tab}
             isActive={isActive}
+            keepMounted
             onViewTpslOrders={onViewTpslOrders}
           />
-        ) : null}
-        {/* Inactive orders retain their state but drop their native tree. */}
-        {!isMounted || (!isActive && tab === ETabName.OpenOrders) ? (
+        ) : (
           <Spinner py="$10" />
-        ) : null}
+        )}
       </View>
     </NativeScroller>
   ),
@@ -389,8 +371,11 @@ export function PerpMobilePagerLayout() {
     >
       <YStack flex={1} position="relative" bg="$bgApp">
         <PerpMobileTopChartProvider isEnabled={shouldShowTopChart}>
-          {/* The pager takes the rest of the height; the ticker keeps its own. */}
+          {/* Keep the campaign above the ticker without using the pager's sticky tab slot. */}
           <YStack flexShrink={0}>
+            <PerpsCensusProfiler id="tips">
+              <PerpTips />
+            </PerpsCensusProfiler>
             <PerpsCensusProfiler id="ticker">
               <PerpMobileTopChartTicker onLayout={noopLayout} />
             </PerpsCensusProfiler>

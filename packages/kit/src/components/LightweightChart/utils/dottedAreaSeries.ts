@@ -1,7 +1,22 @@
+import { colord } from 'colord';
+
+import {
+  DOTTED_AREA_PATTERN_BOTTOM_OPACITY,
+  DOTTED_AREA_PATTERN_OPACITY,
+  DOTTED_AREA_PATTERN_RADIUS,
+  DOTTED_AREA_PATTERN_SPACING,
+  complementAreaFillXSpans,
+  isXInAreaFillSpans,
+  resolveAreaFillXSpans,
+} from './areaFillRanges';
 import { createLastValueSeriesOptions } from './chartOptions';
 import { buildMonotoneCurveSegments } from './monotoneCurve';
 
-import type { ILightweightChartTheme } from '../types';
+import type {
+  ILightweightChartAreaRange,
+  ILightweightChartPriceZone,
+  ILightweightChartTheme,
+} from '../types';
 import type {
   CustomData,
   CustomSeriesOptions,
@@ -35,17 +50,38 @@ const DOTTED_AREA_BASE_OPTIONS: CustomSeriesOptions = {
   },
 };
 
+function clampOpacity(opacity: number): number {
+  return Math.max(0, Math.min(1, opacity));
+}
+
 export interface IDottedAreaData extends CustomData {
   value: number;
+  // The point's time again: the renderer receives each point without its
+  // `time`, and gradient ranges are placed by it.
+  chartTime?: number;
 }
 
 export interface IDottedAreaSeriesOptions extends CustomSeriesOptions {
   lineColor: string;
   lineWidth: number;
+  priceZone?: ILightweightChartPriceZone;
+  // The chart library ignores undefined values when merging partial options.
+  priceZoneEnabled?: boolean;
   patternColor: string;
   patternOpacity: number;
+  // The dots' opacity at the bottom of the plot; they fade to it from
+  // `patternOpacity` at the top of the area.
+  patternBottomOpacity: number;
   patternRadius: number;
   patternSpacing: number;
+  // Fills the area with a vertical gradient: the ranges with
+  // `gradientTopColor` and no dots, the rest with `dottedGradientTopColor`
+  // under the dots, both fading to `gradientBottomColor`.
+  showGradient: boolean;
+  gradientRanges: ILightweightChartAreaRange[];
+  gradientTopColor: string;
+  dottedGradientTopColor: string;
+  gradientBottomColor: string;
   // False draws the line alone, for an overlay laid over another series.
   showPattern: boolean;
   curved: boolean;
@@ -64,9 +100,15 @@ function getDefaultDottedAreaSeriesOptions(): IDottedAreaSeriesOptions {
     lineColor: '#8D8FE8',
     lineWidth: 3,
     patternColor: '#8D8FE8',
-    patternOpacity: 0.28,
-    patternRadius: 0.9,
-    patternSpacing: 10,
+    patternOpacity: DOTTED_AREA_PATTERN_OPACITY,
+    patternBottomOpacity: DOTTED_AREA_PATTERN_BOTTOM_OPACITY,
+    patternRadius: DOTTED_AREA_PATTERN_RADIUS,
+    patternSpacing: DOTTED_AREA_PATTERN_SPACING,
+    showGradient: false,
+    gradientRanges: [],
+    gradientTopColor: 'rgba(141, 143, 232, 0.2)',
+    dottedGradientTopColor: 'rgba(141, 143, 232, 0)',
+    gradientBottomColor: 'rgba(141, 143, 232, 0)',
     showPattern: true,
     curved: false,
     drawUntilTime: Number.POSITIVE_INFINITY,
@@ -163,7 +205,7 @@ class DottedAreaPaneRenderer implements ICustomSeriesPaneRenderer {
           return {
             x: x * horizontalRatio,
             y: y * verticalRatio,
-            time: Number(bar.originalData.time),
+            time: Number(bar.originalData.chartTime ?? bar.originalData.time),
           };
         })
         .filter(
@@ -184,6 +226,49 @@ class DottedAreaPaneRenderer implements ICustomSeriesPaneRenderer {
       );
       const minY = Math.max(0, Math.min(...points.map((point) => point.y)));
 
+      const zone =
+        options.priceZoneEnabled === false ? undefined : options.priceZone;
+      const zoneY = zone ? priceConverter(zone.price) : null;
+      const verticalPaint = (topColor: string, bottomColor?: string) => {
+        const top = bottomColor === undefined ? 0 : minY;
+        if (
+          !zone ||
+          zoneY === null ||
+          !Number.isFinite(zoneY) ||
+          top >= bottom
+        ) {
+          if (bottomColor === undefined) return topColor;
+          const gradient = ctx.createLinearGradient(0, top, 0, bottom);
+          gradient.addColorStop(0, topColor);
+          gradient.addColorStop(1, bottomColor);
+          return gradient;
+        }
+
+        // Coincident stops split the unmodified curve exactly at the price,
+        // keeping the fill's fade and the dimmed stroke's opacity continuous.
+        const gradient = ctx.createLinearGradient(0, top, 0, bottom);
+        const offset = clampOpacity(
+          (zoneY * verticalRatio - top) / (bottom - top),
+        );
+        const base = colord(topColor);
+        const tint = colord(zone.color);
+        const upper = zone.side === 'above' ? tint : base;
+        const lower = zone.side === 'above' ? base : tint;
+        const start = base.alpha();
+        const end =
+          bottomColor === undefined ? start : colord(bottomColor).alpha();
+        const atPrice = start + (end - start) * offset;
+        if (offset > 0) {
+          gradient.addColorStop(0, upper.alpha(start).toRgbString());
+          gradient.addColorStop(offset, upper.alpha(atPrice).toRgbString());
+        }
+        if (offset < 1) {
+          gradient.addColorStop(offset, lower.alpha(atPrice).toRgbString());
+          gradient.addColorStop(1, lower.alpha(end).toRgbString());
+        }
+        return gradient;
+      };
+
       if (options.showPattern && points.length > 1) {
         ctx.save();
         ctx.beginPath();
@@ -194,16 +279,53 @@ class DottedAreaPaneRenderer implements ICustomSeriesPaneRenderer {
         ctx.closePath();
         ctx.clip();
 
-        ctx.globalAlpha = Math.max(0, Math.min(1, options.patternOpacity));
-        ctx.fillStyle = options.patternColor;
+        const gradientSpans = resolveAreaFillXSpans(
+          points,
+          options.gradientRanges,
+        );
+        if (options.showGradient) {
+          const fillSpans = (spans: [number, number][], topColor: string) => {
+            if (spans.length === 0) return;
+            ctx.fillStyle = verticalPaint(
+              topColor,
+              options.gradientBottomColor,
+            );
+            spans.forEach(([start, end]) => {
+              ctx.fillRect(start, minY, end - start, bottom - minY);
+            });
+          };
+          fillSpans(gradientSpans, options.gradientTopColor);
+          fillSpans(
+            complementAreaFillXSpans(gradientSpans, minX, maxX),
+            options.dottedGradientTopColor,
+          );
+        }
+        // Dots fade from the top of the area down to the plot bottom.
+        const patternColor = colord(options.patternColor);
+        if (patternColor.isValid()) {
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = verticalPaint(
+            patternColor
+              .alpha(clampOpacity(options.patternOpacity))
+              .toRgbString(),
+            patternColor
+              .alpha(clampOpacity(options.patternBottomOpacity))
+              .toRgbString(),
+          );
+        } else {
+          ctx.globalAlpha = clampOpacity(options.patternOpacity);
+          ctx.fillStyle = options.patternColor;
+        }
         const startX = Math.floor(minX / xSpacing) * xSpacing + xSpacing / 2;
         const startY = Math.floor(minY / ySpacing) * ySpacing + ySpacing / 2;
 
         for (let x = startX; x <= maxX + xSpacing; x += xSpacing) {
-          for (let y = startY; y <= bottom + ySpacing; y += ySpacing) {
-            ctx.beginPath();
-            ctx.arc(x, y, radius, 0, Math.PI * 2);
-            ctx.fill();
+          if (!isXInAreaFillSpans(x, gradientSpans)) {
+            for (let y = startY; y <= bottom + ySpacing; y += ySpacing) {
+              ctx.beginPath();
+              ctx.arc(x, y, radius, 0, Math.PI * 2);
+              ctx.fill();
+            }
           }
         }
         ctx.restore();
@@ -220,7 +342,7 @@ class DottedAreaPaneRenderer implements ICustomSeriesPaneRenderer {
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = options.lineColor;
+      ctx.strokeStyle = verticalPaint(options.lineColor);
       ctx.lineWidth = getNormalizedLineWidth(options.lineWidth) * verticalRatio;
       ctx.beginPath();
       ctx.moveTo(firstPoint.x, firstPoint.y);
@@ -273,6 +395,7 @@ export function createDottedAreaSeriesPaneView(): ICustomSeriesPaneView<
 export function createDottedAreaSeriesOptions({
   theme,
   lineWidth,
+  priceZone,
   showLastValue,
   showLastValuePriceLine,
   lastValueLabelColor,
@@ -281,16 +404,21 @@ export function createDottedAreaSeriesOptions({
   // the same fill) on their own color when the line is tinted differently.
   // Falls back to the line color, so callers that omit it are unaffected.
   patternColor,
+  gradientRanges,
+  dottedGradientTopColor,
   priceFormatter,
   curved,
 }: {
   theme: ILightweightChartTheme;
   lineWidth?: number;
+  priceZone?: ILightweightChartPriceZone;
   showLastValue?: boolean;
   showLastValuePriceLine?: boolean;
   lastValueLabelColor?: string;
   showLastPointMarker?: boolean;
   patternColor?: string;
+  gradientRanges?: ILightweightChartAreaRange[];
+  dottedGradientTopColor?: string;
   priceFormatter?: (price: number) => string;
   curved?: boolean;
 }): SeriesPartialOptions<IDottedAreaSeriesOptions> {
@@ -299,10 +427,17 @@ export function createDottedAreaSeriesOptions({
     color: theme.lineColor,
     lineColor: theme.lineColor,
     lineWidth: getNormalizedLineWidth(lineWidth),
+    priceZone,
     patternColor: resolvedPatternColor,
-    patternOpacity: 0.28,
-    patternRadius: 0.9,
-    patternSpacing: 10,
+    patternOpacity: DOTTED_AREA_PATTERN_OPACITY,
+    patternBottomOpacity: DOTTED_AREA_PATTERN_BOTTOM_OPACITY,
+    patternRadius: DOTTED_AREA_PATTERN_RADIUS,
+    patternSpacing: DOTTED_AREA_PATTERN_SPACING,
+    showGradient: gradientRanges !== undefined,
+    gradientRanges: gradientRanges ?? [],
+    gradientTopColor: theme.topColor,
+    dottedGradientTopColor: dottedGradientTopColor ?? theme.bottomColor,
+    gradientBottomColor: theme.bottomColor,
     curved: curved ?? false,
     showLastPointMarker: showLastPointMarker ?? true,
     lastPointMarkerColor: resolvedPatternColor,

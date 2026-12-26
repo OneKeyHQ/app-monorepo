@@ -11,8 +11,9 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import { TabBar, TabBarItem } from '@onekeyhq/components/src/composite/TabBar';
+import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 import type { IAppPagerTabBarProps } from '@onekeyhq/kit/src/components/AppPager/types';
+import { MarketMobileTabs } from '@onekeyhq/kit/src/views/Market/components/MarketMobileTabs';
 import { isHoldersTabSupported } from '@onekeyhq/shared/src/consts/marketConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -52,28 +53,31 @@ import { StickyHeader } from './StickyHeader';
 
 import type { IMarketMobileDetailKind } from '../../../utils/marketMobileDetailKind';
 
+const MARKET_DETAIL_TAB_BAR_HEIGHT = 45;
+
 function getStickyHeaderHeight(tabKey: string) {
   // Reserve the destination's column header before the native pager displays its list.
   return tabKey === 'transactions' ||
     tabKey === 'portfolio' ||
     tabKey === 'holders'
-    ? 89
-    : 45;
+    ? MARKET_DETAIL_TAB_BAR_HEIGHT + 44
+    : MARKET_DETAIL_TAB_BAR_HEIGHT;
 }
 
 function MobileInformationTabsHeader({
   holdersTabLabel,
   holdersTabName,
   detailKind,
-  showTrendingOverview,
-  ...props
+  tabNames,
+  indexDecimal,
+  focusedTab,
+  onTabPress,
 }: IAppPagerTabBarProps & {
   holdersTabLabel: string;
   holdersTabName: string;
   detailKind: IMarketMobileDetailKind;
-  showTrendingOverview: boolean;
 }) {
-  const { focusedTab, onTabPress } = props;
+  const { focusedName } = useAppPager();
 
   const handleTabPress = useCallback(
     (tabName: string) => {
@@ -85,20 +89,6 @@ function MobileInformationTabsHeader({
     },
     [focusedTab, onTabPress],
   );
-  const renderTabBarItem = useCallback(
-    (itemProps: React.ComponentProps<typeof TabBarItem>, index: number) => (
-      <TabBarItem
-        key={itemProps.name}
-        {...itemProps}
-        testID={`market-detail-information-tab-${index}`}
-        label={
-          itemProps.name === holdersTabName ? holdersTabLabel : itemProps.name
-        }
-      />
-    ),
-    [holdersTabLabel, holdersTabName],
-  );
-
   return (
     <YStack
       bg="$bgApp"
@@ -107,13 +97,14 @@ function MobileInformationTabsHeader({
         ? { position: 'sticky', top: 0, zIndex: 10 }
         : undefined)}
     >
-      <TabBar
-        {...props}
-        scrollable={showTrendingOverview}
-        keepFocusedTabVisible={showTrendingOverview}
-        textSize={showTrendingOverview ? '$bodyLgMedium' : '$bodyMdMedium'}
+      <MarketMobileTabs
+        height={MARKET_DETAIL_TAB_BAR_HEIGHT}
+        tabNames={tabNames}
+        indexDecimal={indexDecimal}
+        selectedTab={focusedName}
+        testIDPrefix="market-detail-information-tab"
+        getLabel={(name) => (name === holdersTabName ? holdersTabLabel : name)}
         onTabPress={handleTabPress}
-        renderItem={renderTabBarItem}
       />
       <StickyHeader detailKind={detailKind} />
     </YStack>
@@ -122,11 +113,11 @@ function MobileInformationTabsHeader({
 
 // Stands in for the tab bar, its column header and the first rows while the
 // token's network is unknown, using the same line boxes so nothing moves when
-// the real tabs mount. Tab items are 44pt tall with a $pagePadding gap.
+// the real tabs mount.
 function PendingInformationTabs() {
   return (
     <YStack bg="$bgApp">
-      <XStack h={44} pl="$5" gap="$5" ai="center">
+      <XStack h={MARKET_DETAIL_TAB_BAR_HEIGHT} pl="$5" gap="$4" ai="center">
         <Skeleton width="$20" height={18} borderRadius="$1" />
         <Skeleton width="$18" height={18} borderRadius="$1" />
         <Skeleton width="$16" height={18} borderRadius="$1" />
@@ -399,10 +390,9 @@ export function MobileInformationTabs({
         holdersTabName={holdersTabName}
         holdersTabLabel={holdersTabLabel}
         detailKind={detailKind}
-        showTrendingOverview={showTrendingOverview}
       />
     ),
-    [detailKind, holdersTabLabel, holdersTabName, showTrendingOverview],
+    [detailKind, holdersTabLabel, holdersTabName],
   );
 
   // Reset pager offsets when switching tokens. Stock network

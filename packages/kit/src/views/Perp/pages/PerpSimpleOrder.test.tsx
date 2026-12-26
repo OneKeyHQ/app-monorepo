@@ -34,6 +34,7 @@ import { getPerpsPositionSession } from '@onekeyhq/kit/src/states/jotai/contexts
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
   createPerpsTestExchange,
@@ -108,6 +109,10 @@ function setManualAmount(
     inputAmount,
   });
 }
+let externalAmountInput: import('@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types').IAutoSizeInputProps['onExternalInput'];
+let amountEditor:
+  | import('@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor').IAmountEditor
+  | undefined;
 let pressAmountKey: (key: string) => boolean | void;
 const showOrderConfirmDialog = jest.fn(
   (_options: { onConfirmSuccess?: () => void }) => ({ close: jest.fn() }),
@@ -202,6 +207,8 @@ const showOrderType = jest.fn(
   },
 );
 let modalPage = true;
+let tabInFront = ETabRoutes.Perp;
+const switchTabAsync = jest.fn();
 const navigation = {
   setOptions: jest.fn(),
   addListener: () => () => {},
@@ -386,6 +393,23 @@ const mocks = {
   '@onekeyhq/components': {
     useTabSceneWindow: () => ({ width: 390, height: 844 }),
     useIsModalPage: () => modalPage,
+    switchTabAsync,
+    rootNavigationRef: {
+      current: {
+        getRootState: () => ({
+          routes: [
+            {
+              name: ERootRoutes.Main,
+              state: { routes: [{ name: tabInFront }] },
+            },
+            {
+              name: ERootRoutes.Modal,
+              state: { routes: [{ state: { routes: [route] } }] },
+            },
+          ],
+        }),
+      },
+    },
     LinearGradient: Empty,
     ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' },
     ButtonPressHapticProvider: Mirror,
@@ -583,14 +607,22 @@ const mocks = {
     ],
     usePerpsTradingPreferencesAtom: () => [{}, setTradingPreferences],
   },
-  '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput': {
-    SendAutoSizeAmountInput: ({
+  '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput': {
+    AutoSizeAmountInput: ({
+      onExternalInput,
+      editor,
       value,
       testID,
     }: {
       value: string;
       testID: string;
-    }) => <span data-testid={testID}>{value}</span>,
+      editor?: typeof amountEditor;
+      onExternalInput?: typeof externalAmountInput;
+    }) => {
+      amountEditor = editor;
+      externalAmountInput = onExternalInput;
+      return <span data-testid={testID}>{value}</span>;
+    },
   },
   '../components/PerpActionButton': { PerpActionButton: Box },
   '@onekeyhq/kit/src/components/AmountKeypad': {
@@ -745,21 +777,34 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   view.rerender(<PerpSimpleOrder />);
 }
 
-it.each([false, true])(
-  'exits Easy order on a Pro switch (modal=%s)',
-  async (modal) => {
+it.each([
+  ['a page of the Perps tab', false, ETabRoutes.Perp, 'popToTop'],
+  ['a modal over the Perps tab', true, ETabRoutes.Perp, 'popStack'],
+  ['a modal over another tab', true, ETabRoutes.Home, 'switchTabAsync'],
+] as const)(
+  'goes on in the Perps tab after a Pro switch in %s',
+  async (_page, modal, tab, exit) => {
     modalPage = modal;
+    tabInFront = tab;
     const view = render(<PerpSimpleOrder />);
     try {
       mobileMode = 'pro';
       await act(async () => {
         view.rerender(<PerpSimpleOrder />);
       });
-      expect(navigation.popStack).toHaveBeenCalledTimes(modal ? 1 : 0);
-      expect(navigation.popToTop).toHaveBeenCalledTimes(modal ? 0 : 1);
+      expect(navigation.popStack.mock.calls).toHaveLength(
+        exit === 'popStack' ? 1 : 0,
+      );
+      expect(navigation.popToTop.mock.calls).toHaveLength(
+        exit === 'popToTop' ? 1 : 0,
+      );
+      expect(switchTabAsync.mock.calls.map(([to]: ETabRoutes[]) => to)).toEqual(
+        exit === 'switchTabAsync' ? [ETabRoutes.Perp] : [],
+      );
     } finally {
       mobileMode = 'simple';
       modalPage = true;
+      tabInFront = ETabRoutes.Perp;
       view.unmount();
       jest.clearAllMocks();
     }
@@ -869,6 +914,27 @@ it('waits for the routed market before showing the order form', async () => {
     false,
   );
   expect(sdkOrder).not.toHaveBeenCalled();
+});
+
+it('holds an order until Perps has the account that the wallet shows', async () => {
+  // Opened from the wallet right after its account was switched.
+  testStore.set(selectedWalletIdAtom, 'wallet-b');
+  const view = render(<PerpSimpleOrder />);
+  await act(async () => {});
+  const submit = () => view.getByTestId('perps-simple-submit');
+  expect(submit().hasAttribute('disabled')).toBe(true);
+  fireEvent.click(submit());
+  await act(async () => {});
+  expect(showOrderConfirmDialog).not.toHaveBeenCalled();
+  expect(sdkOrder).not.toHaveBeenCalled();
+
+  act(() =>
+    testStore.set(activeSignerAtom, {
+      accountId: 'wallet-b',
+      signingMode: 'main',
+    }),
+  );
+  expect(submit().hasAttribute('disabled')).toBe(false);
 });
 
 it.each([
@@ -1005,7 +1071,7 @@ it.each([
     expect(getByText(selectedAmount)).toBeTruthy();
 
     tapPercentage(view, 0);
-    expect(getByText('0')).toBeTruthy();
+    expect(view.getByTestId('perps-simple-amount').textContent).toBe('');
     act(() => {
       // The second zero changes nothing but is still a key heard (a tick)
       for (const key of '007.25') expect(pressAmountKey(key)).toBe(true);
@@ -1013,6 +1079,173 @@ it.each([
     expect(view.getByTestId('perps-simple-amount').textContent).toBe('7.25');
   },
 );
+
+it('does not insert before a placeholder zero in an empty order', () => {
+  setManualAmount('', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  const amount = view.getByTestId('perps-simple-amount');
+  act(() =>
+    amountEditor?.onSelection({
+      value: amount.textContent ?? '',
+      start: 0,
+      end: 0,
+    }),
+  );
+  act(() => {
+    pressAmountKey('5');
+  });
+  expect(amount.textContent).toBe('5');
+});
+
+it('accepts only redundant zeros beyond USD paste precision', () => {
+  setManualAmount('', 'usd');
+  const view = render(<PerpSimpleOrder />);
+  const amount = view.getByTestId('perps-simple-amount');
+  act(() => externalAmountInput?.({ type: 'paste', text: '123.4500' }));
+  expect(amount.textContent).toBe('123.45');
+  expect(amountEditor?.caret).toBe(6);
+  act(() => amountEditor?.onSelection({ value: '123.45', start: 4, end: 6 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '4510' }));
+  expect(amount.textContent).toBe('123.45');
+  act(() => externalAmountInput?.({ type: 'paste', text: '600' }));
+  expect(amount.textContent).toBe('123.60');
+  expect(amountEditor?.caret).toBe(6);
+});
+
+it('checks precision after joining the pasted fragment to the remaining digits', () => {
+  setManualAmount('1.2', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  const amount = view.getByTestId('perps-simple-amount');
+  act(() => amountEditor?.onSelection({ value: '1.2', start: 2, end: 2 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '00' }));
+  expect(amount.textContent).toBe('1.2');
+  act(() => externalAmountInput?.({ type: 'paste', text: '0' }));
+  expect(amount.textContent).toBe('1.02');
+  expect(amountEditor?.caret).toBe(3);
+});
+
+it('keeps the caret before remaining digits when trimming an unselected zero', () => {
+  setManualAmount('1.20', 'usd');
+  const view = render(<PerpSimpleOrder />);
+  act(() => amountEditor?.onSelection({ value: '1.20', start: 2, end: 2 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '3' }));
+  expect(view.getByTestId('perps-simple-amount').textContent).toBe('1.32');
+  expect(amountEditor?.caret).toBe(3);
+});
+
+it('collapses the selection when pasting the same order amount', () => {
+  setManualAmount('123', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  act(() => amountEditor?.onSelection({ value: '123', start: 0, end: 3 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '123' }));
+  act(() => {
+    pressAmountKey('9');
+  });
+  expect(view.getByTestId('perps-simple-amount').textContent).toBe('1239');
+});
+
+it('pastes over just the selected digits of a Perps order', () => {
+  setManualAmount('123', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  act(() => amountEditor?.onSelection({ value: '123', start: 1, end: 2 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '123' }));
+  expect(view.getByTestId('perps-simple-amount').textContent).toBe('11233');
+  act(() => externalAmountInput?.({ type: 'key', key: '9' }));
+  expect(view.getByTestId('perps-simple-amount').textContent).toBe('112393');
+});
+
+it('clears and types before a Perps form echoes the cleared amount', () => {
+  const { usePerpsAmountKeypad } = jest.requireActual<
+    typeof import('../hooks/usePerpsAmountKeypad')
+  >('../hooks/usePerpsAmountKeypad');
+  const accept = jest.fn(() => true);
+  const { result } = renderHook(() =>
+    usePerpsAmountKeypad('123', accept, true, 2, 'ETH:usd'),
+  );
+  act(() => {
+    result.current.inputProps.editor?.onSelection({
+      value: '123',
+      start: 1,
+      end: 1,
+    });
+    result.current.keyProps.onClear();
+    result.current.keyProps.onKeyPress('9');
+  });
+  expect(accept.mock.calls).toEqual([[''], ['9']]);
+});
+
+it('keeps the native editor attached while the order is locked', () => {
+  const { usePerpsAmountKeypad } = jest.requireActual<
+    typeof import('../hooks/usePerpsAmountKeypad')
+  >('../hooks/usePerpsAmountKeypad');
+  const accept = jest.fn(() => true);
+  const { result, rerender } = renderHook(
+    (enabled: boolean) =>
+      usePerpsAmountKeypad('123', accept, enabled, 2, 'ETH:usd'),
+    { initialProps: true },
+  );
+  act(() =>
+    result.current.inputProps.editor?.onSelection({
+      value: '123',
+      start: 1,
+      end: 1,
+    }),
+  );
+  const queued = result.current;
+  const deliver = () => {
+    queued.inputProps.onExternalInput?.({ type: 'key', key: '9' });
+    queued.inputProps.onExternalInput?.({ type: 'paste', text: '8' });
+    queued.keyProps.onKeyPress('1');
+    queued.keyProps.onClear();
+  };
+  rerender(false);
+  act(deliver);
+  expect(result.current.inputProps?.editor).toBeDefined();
+  expect(result.current.inputProps.autoSize).toBe(false);
+  act(() =>
+    result.current.inputProps.onExternalInput?.({ type: 'key', key: '8' }),
+  );
+  expect(accept).not.toHaveBeenCalled();
+  rerender(true);
+  act(deliver);
+  expect(accept).not.toHaveBeenCalled();
+  act(() => {
+    result.current.keyProps.onKeyPress('9');
+  });
+  expect(accept).toHaveBeenCalledWith('1923');
+});
+
+it('edits a native simple order in the middle and preserves the caret on rejection', () => {
+  setManualAmount('123.45', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  act(() => amountEditor?.onSelection({ value: '123.45', start: 5, end: 5 }));
+  act(() => {
+    expect(pressAmountKey('9')).toBe(false);
+  });
+  act(() => {
+    pressAmountKey('backspace');
+  });
+  expect(view.getByTestId('perps-simple-amount').textContent).toBe('123.5');
+});
+
+it('checks native paste and hardware keys against the same order limits', () => {
+  setManualAmount('123.45', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  const amount = view.getByTestId('perps-simple-amount');
+  act(() => amountEditor?.onSelection({ value: '123.45', start: 1, end: 3 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '-123' }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '1.234' }));
+  expect(amount.textContent).toBe('123.45');
+  act(() => externalAmountInput?.({ type: 'key', key: '9' }));
+  expect(amount.textContent).toBe('19.45');
+  act(() => amountEditor?.onSelection({ value: '19.45', start: 0, end: 5 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '56.78' }));
+  expect(amount.textContent).toBe('56.78');
+  act(() => {
+    pressAmountKey('backspace');
+  });
+  expect(amount.textContent).toBe('56.7');
+});
 
 it('restores the manual draft when a native size drag is cancelled', () => {
   type IPan = {
@@ -1747,7 +1980,7 @@ describe('Easy orders at the exchange SDK', () => {
         act(() => finishDismiss?.());
       }
       expect(navigation.replace).toHaveBeenCalledTimes(1);
-      expect(atExit).toBe('0');
+      expect(atExit).toBe('');
       expect(amount.closest('[data-collapsable="false"]')).toBeTruthy();
     },
   );
@@ -2022,4 +2255,29 @@ it('updates the ticket and its open confirmation when the first positions arrive
   await act(async () => publish(accountA));
   expect(ticketPreview()).toMatch(/\d/);
   expect(confirmPreview()).toMatch(/\d/);
+});
+
+it('expires empty Perps callbacks across unit and asset changes even if the same unit returns', () => {
+  const { usePerpsAmountKeypad } = jest.requireActual<
+    typeof import('../hooks/usePerpsAmountKeypad')
+  >('../hooks/usePerpsAmountKeypad');
+  const accept = jest.fn(() => true);
+  const { result, rerender } = renderHook(
+    (scope: string) => usePerpsAmountKeypad('', accept, true, 2, scope),
+    { initialProps: 'ETH:usd' },
+  );
+  for (const scope of ['ETH:token', 'BTC:token', 'ETH:usd']) {
+    const old = result.current;
+    rerender(scope);
+    act(() => {
+      old.inputProps.onExternalInput?.({ type: 'key', key: '5' });
+      old.inputProps.onExternalInput?.({ type: 'paste', text: '9' });
+      old.keyProps.onKeyPress('1');
+    });
+  }
+  expect(accept).not.toHaveBeenCalled();
+  act(() =>
+    result.current.inputProps.onExternalInput?.({ type: 'key', key: '5' }),
+  );
+  expect(accept).toHaveBeenCalledWith('5');
 });

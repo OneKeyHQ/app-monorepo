@@ -12,6 +12,10 @@ import { ONEKEY_REQUEST_TOKEN_HEADER } from '@onekeyhq/shared/src/request/reques
 import { parseRPCResponse } from '@onekeyhq/shared/src/request/utils';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { mergeCexSupportedInfo } from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
+import {
+  getLightningInvoiceNetwork,
+  normalizeLightningInput,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledEnhanced } from '@onekeyhq/shared/src/utils/promiseUtils';
 import { parseTronAccountResources } from '@onekeyhq/shared/src/utils/tronResourceUtils';
@@ -46,6 +50,7 @@ import type {
 } from '@onekeyhq/shared/types/tron';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
+import { RECENT_RECIPIENTS_BUCKET_CAP } from '../dbs/simple/entity/SimpleDbEntityRecentRecipients';
 import simpleDb from '../dbs/simple/simpleDb';
 import {
   activeAccountValueAtom,
@@ -570,6 +575,15 @@ class ServiceAccountProfile extends ServiceBase {
       input: rawAddress,
     };
 
+    // Stop unsupported Lightning inputs before server validation or name resolution.
+    if (
+      !skipValidateAddress &&
+      networkUtils.isLightningNetworkByNetworkId(networkId) &&
+      !getLightningInvoiceNetwork(normalizeLightningInput(address))
+    ) {
+      return { ...result, validStatus: 'invalid' };
+    }
+
     // Start the combined local/server check before address normalization so a local WASM load cannot delay the server round trip.
     const validation =
       !skipValidateAddress &&
@@ -893,6 +907,31 @@ class ServiceAccountProfile extends ServiceBase {
               EAddressInteractionStatus.INTERACTED;
             // Only override interaction status, never filter out warning/critical
             // badges — those may indicate phishing/sanctioned addresses
+          }
+        } catch {
+          // Keep original badges API result on failure
+        }
+      }
+
+      // Chains the server does not index answer UNKNOWN for every address, so
+      // ask the recipients saved on this device after each send. Transfer
+      // history is not used: it also holds rows the user did not send, such as
+      // address-poisoning ones. Lightning has no address book, and older
+      // versions stored its single-use invoices.
+      if (
+        accountId &&
+        !networkUtils.isEvmNetwork({ networkId }) &&
+        !networkUtils.isLightningNetworkByNetworkId(networkId) &&
+        result.addressInteractionStatus === EAddressInteractionStatus.UNKNOWN
+      ) {
+        try {
+          const recipients =
+            await this.backgroundApi.serviceSignatureConfirm.getRecentRecipients(
+              { accountId, networkId, limit: RECENT_RECIPIENTS_BUCKET_CAP },
+            );
+          if (recipients.some((r) => r.address === resolveAddress)) {
+            result.addressInteractionStatus =
+              EAddressInteractionStatus.INTERACTED;
           }
         } catch {
           // Keep original badges API result on failure

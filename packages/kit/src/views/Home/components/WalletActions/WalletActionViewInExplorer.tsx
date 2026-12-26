@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { ActionList, runAfterActionListClose } from '@onekeyhq/components';
+import { runAfterActionListClose } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import AddressTypeSelector from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelector';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
@@ -16,6 +16,8 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
+
+import { WalletMoreItem } from './WalletMoreItem';
 
 export function WalletActionViewInExplorer({
   onClose,
@@ -111,11 +113,14 @@ export function WalletActionViewInExplorer({
         networkId={network?.id ?? ''}
         indexedAccountId={indexedAccount?.id ?? ''}
         renderSelectorTrigger={
-          <ActionList.Item
+          <WalletMoreItem
             trackID="wallet-view-in-explorer"
             icon="GlobusOutline"
             label={intl.formatMessage({
               id: ETranslations.global_view_in_blockchain_explorer,
+            })}
+            tileLabel={intl.formatMessage({
+              id: ETranslations.global_block_explorer,
             })}
             onClose={() => {}}
             onPress={() => {}}
@@ -136,11 +141,14 @@ export function WalletActionViewInExplorer({
   }
 
   return (
-    <ActionList.Item
+    <WalletMoreItem
       trackID="wallet-view-in-explorer"
       icon="GlobusOutline"
       label={intl.formatMessage({
         id: ETranslations.global_view_in_blockchain_explorer,
+      })}
+      tileLabel={intl.formatMessage({
+        id: ETranslations.global_block_explorer,
       })}
       onClose={() => {}}
       onPress={handleViewInExplorer}

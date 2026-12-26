@@ -3,16 +3,17 @@ import { createIntl } from 'react-intl';
 import type { ITradingViewNativeLiquidationMapBucket } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
+import { LOCALES } from '@onekeyhq/shared/src/locale/localeJsonMap';
 
 import {
   PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
   PERP_LIQUIDATION_MAP_WIDTH_PERCENTS,
+  extendPerpLiquidationMapTradedRange,
   formatPerpLiquidationMapPercent,
   formatPerpLiquidationMapPrice,
   formatPerpLiquidationMapUsd,
   formatPerpLiquidationMapWhatIfLabel,
-  getMockPerpLiquidationMap,
-  getMockPerpLiquidationMapSnapshot,
+  formatPerpLiquidationMapWhatIfLabels,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapCardData,
   getPerpLiquidationMapSettings,
@@ -255,98 +256,24 @@ describe('getPerpLiquidationMapBucketGroups', () => {
     expect(groups[0]?.buckets).toHaveLength(1);
     expect(groups[0]?.buckets[0]?.notionalUsd).toBe(25);
   });
-});
-
-describe('getMockPerpLiquidationMap', () => {
-  const ARGS = { coin: 'BTC', markPrice: 76_440 };
-  const sum = (total: number, value: number) => total + value;
-
-  it('returns the same map for the same coin and price', () => {
-    expect(getMockPerpLiquidationMap(ARGS)).toEqual(
-      getMockPerpLiquidationMap(ARGS),
-    );
-    expect(
-      getMockPerpLiquidationMap({ ...ARGS, coin: 'ETH' }).groups,
-    ).not.toEqual(getMockPerpLiquidationMap(ARGS).groups);
-  });
-
-  it('has the shape of the real map, with every group adding up alike', () => {
-    const map = getMockPerpLiquidationMap(ARGS);
-    const totals = map.grid.groupSizes.map((groupSize) => {
-      const group = map.groups[String(groupSize)];
-      expect(group).toBeDefined();
-      const sides = group ? [group.long, group.short] : [];
-      for (const side of sides) {
-        expect(side.count).toHaveLength(side.k.length);
-        expect(side.iso).toHaveLength(side.k.length);
-        expect(side.max).toHaveLength(side.k.length);
-        expect(side.k.every((level) => level % groupSize === 0)).toBe(true);
-      }
-      return {
-        count: sides.flatMap((side) => side.count).reduce(sum, 0),
-        notional: sides
-          .flatMap((side) =>
-            map.tiers.flatMap((_, tier) => side[`t${tier}`] ?? []),
-          )
-          .map(Number)
-          .reduce(sum, 0),
-      };
-    });
-
-    for (const total of totals) {
-      expect(total.count).toBe(totals[0]?.count);
-      // Each level rounds to whole dollars on its own.
-      expect(
-        Math.abs(total.notional - (totals[0]?.notional ?? 0)),
-      ).toBeLessThan(400);
-    }
-  });
-
-  it('keeps its levels in place while the price moves a little', () => {
-    const levelsOf = (markPrice: number) =>
-      getMockPerpLiquidationMap({ ...ARGS, markPrice }).groups['1']?.short.k;
-    // 76,440 and 76,500 are within half a percent of each other.
-    expect(levelsOf(76_500)?.slice(10)).toEqual(levelsOf(76_440)?.slice(10));
-  });
-
-  it('changes a few levels from one snapshot to the next', () => {
-    const notionalOf = (snapshotId: string) => {
-      const map = getMockPerpLiquidationMap({ ...ARGS, snapshotId });
-      const side = map.groups['1']?.long;
-      return new Map(
-        side?.k.map((level, index) => [level, Number(side.t0?.[index])]) ?? [],
-      );
-    };
-    const before = notionalOf('mock.1');
-    const after = notionalOf('mock.2');
-    let same = 0;
-    let changed = 0;
-    for (const [level, notional] of after) {
-      if (before.get(level) === notional) same += 1;
-      else changed += 1;
-    }
-    expect(changed).toBeGreaterThan(0);
-    expect(same).toBeGreaterThan(changed);
-  });
-
-  it('spreads most levels over more than one position size', () => {
-    const map = getMockPerpLiquidationMap(ARGS);
-    const side = map.groups['1']?.short;
-    const tiersUsed =
-      side?.k.map(
-        (_, index) =>
-          map.tiers.filter((__, tier) => Number(side[`t${tier}`]?.[index]) > 0)
-            .length,
-      ) ?? [];
-    const stacked = tiersUsed.filter((count) => count > 1).length;
-    expect(stacked).toBeGreaterThan(tiersUsed.length / 2);
-  });
 
   it('draws around the mark price whatever its magnitude', () => {
-    for (const markPrice of [76_440, 0.012_345]) {
-      const [fine] = getPerpLiquidationMapBucketGroups(
-        getMockPerpLiquidationMap({ ...ARGS, markPrice }),
-      );
+    const levels = BTC_SAMPLE.groups['1']!;
+    // The level of the grid each price falls in.
+    for (const [markPrice, markLevel] of [
+      [76_440, 22_494],
+      [0.012_345, -8792],
+    ]) {
+      const [fine] = getPerpLiquidationMapBucketGroups({
+        ...BTC_SAMPLE,
+        markAtSnapshot: String(markPrice),
+        groups: {
+          '1': {
+            long: { ...levels.long, k: [markLevel - 100, markLevel - 1] },
+            short: { ...levels.short, k: [markLevel + 1, markLevel + 100] },
+          },
+        },
+      });
       const buckets = fine?.buckets ?? [];
 
       expect(buckets.some((bucket) => bucket.side === 'long')).toBe(true);
@@ -382,6 +309,12 @@ describe('liquidation map snapshots', () => {
         snapshot.asOf + 5.5 * 60_000,
       ),
     ).toEqual({ interval: 12, untilNext: 7 });
+    expect(
+      getPerpLiquidationMapSnapshotMinutes(
+        snapshot,
+        snapshot.asOf + 9 * 60_000 + 20_000,
+      ),
+    ).toEqual({ interval: 12, untilNext: 3 });
     // A late snapshot never counts down past the last minute.
     expect(
       getPerpLiquidationMapSnapshotMinutes(
@@ -389,18 +322,6 @@ describe('liquidation map snapshots', () => {
         snapshot.nextAtEstimate + 90_000,
       ),
     ).toEqual({ interval: 12, untilNext: 1 });
-  });
-
-  it('gives the mock a snapshot every 12 minutes', () => {
-    const now = Date.UTC(2026, 11, 1, 6, 57, 20);
-    const snapshot = getMockPerpLiquidationMapSnapshot(now);
-
-    expect(snapshot.asOf).toBe(Date.UTC(2026, 11, 1, 6, 48));
-    expect(snapshot.nextAtEstimate).toBe(Date.UTC(2026, 11, 1, 7, 0));
-    expect(getPerpLiquidationMapSnapshotMinutes(snapshot, now)).toEqual({
-      interval: 12,
-      untilNext: 3,
-    });
   });
 });
 
@@ -787,6 +708,18 @@ describe('getPerpLiquidationMapWhatIf', () => {
     ).toMatchObject({ side: 'long', notionalUsd: 0, positionCount: 0 });
   });
 
+  it('liquidates nothing while the price has not moved, also inside a range', () => {
+    for (const price of [101.5, 97.5]) {
+      expect(
+        getPerpLiquidationMapWhatIf({ buckets, price, referencePrice: price }),
+      ).toMatchObject({
+        distancePercent: 0,
+        notionalUsd: 0,
+        positionCount: 0,
+      });
+    }
+  });
+
   it('reads like the provider label', () => {
     const intl = createIntl({ locale: 'en', messages: enTranslations });
     expect(
@@ -825,5 +758,96 @@ describe('getPerpLiquidationMapWhatIf', () => {
         positionCount: 29,
       }),
     ).toBe('60,263（+1.0%）→ 空头清算 $2.05M · 29 个仓位');
+  });
+
+  // OK-70082: a label that did not fit was cut, and `$4.6M` read `$4.6`.
+  const WHAT_IF = {
+    side: 'short' as const,
+    distancePercent: 1.004,
+    notionalUsd: 4_600_000,
+    positionCount: 199,
+  };
+
+  it('shrinks the label by whole parts, the amount last', () => {
+    const intl = createIntl({ locale: 'en', messages: enTranslations });
+    expect(formatPerpLiquidationMapWhatIfLabels(intl, 60_263, WHAT_IF)).toEqual(
+      [
+        '60,263 (+1.0%) → $4.6M shorts liquidated · 199 positions',
+        '$4.6M shorts liquidated · 199 positions',
+        '$4.6M shorts liquidated',
+        '$4.6M',
+      ],
+    );
+  });
+
+  it.each(Object.keys(LOCALES) as (keyof typeof LOCALES)[])(
+    'keeps the side with the whole amount in %s',
+    async (locale) => {
+      const source = LOCALES[locale];
+      const messages: Record<string, string> =
+        typeof source === 'function' ? (await source()).default : source;
+      const intl = createIntl({ locale, messages });
+      for (const side of ['long', 'short'] as const) {
+        const [label, withCount, withoutCount, amount, ...rest] =
+          formatPerpLiquidationMapWhatIfLabels(intl, 60_263, {
+            ...WHAT_IF,
+            side,
+          });
+        expect(label.endsWith(withCount)).toBe(true);
+        expect(withCount).not.toContain('60,263');
+        expect(withCount).toContain('199');
+        expect(withCount.startsWith(withoutCount)).toBe(true);
+        expect(withoutCount).not.toContain('199');
+        expect(withoutCount).toContain('$4.6M');
+        expect(withoutCount).not.toBe(amount);
+        expect([amount, rest]).toEqual(['$4.6M', []]);
+      }
+    },
+  );
+});
+
+describe('extendPerpLiquidationMapTradedRange', () => {
+  const asOf = Date.UTC(2026, 11, 17, 8, 24);
+  const candle = (minute: number, h: number, l: number) => ({
+    h,
+    l,
+    t: asOf / 1000 + minute * 60,
+  });
+  const extend = (
+    range: { high: number; low: number },
+    candles: ReturnType<typeof candle>[],
+    prices: number[] = [],
+  ) => extendPerpLiquidationMapTradedRange({ asOf, candles, prices, range });
+  const range = { high: 100, low: 100 };
+
+  it('counts prices and the candles opened since the snapshot', () => {
+    const candles = [candle(-15, 130, 70), candle(0, 102, 99)];
+    expect(
+      extend(range, [...candles, candle(15, 101, 97)], [103, 98]),
+    ).toMatchObject({ high: 103, low: 97 });
+    expect(extend(range, [], [100])).toBe(range);
+  });
+
+  it('counts the whole candle of the minute the snapshot was taken in', () => {
+    const candles = [candle(-1, 130, 70), candle(0, 102, 99)];
+    expect(
+      extendPerpLiquidationMapTradedRange({
+        asOf: asOf + 59_000,
+        candles,
+        prices: [],
+        range,
+      }),
+    ).toMatchObject({ high: 102, low: 99 });
+  });
+
+  it('counts what the candle of the snapshot gained since it was first seen', () => {
+    // Its high and low may be from before the snapshot.
+    const first = extend(range, [candle(-24, 105, 98)]);
+    expect(first).toMatchObject(range);
+    expect(extend(first, [candle(-24, 105, 98)])).toBe(first);
+    expect(extend(first, [candle(-24, 107, 96)])).toMatchObject({
+      high: 107,
+      low: 96,
+    });
   });
 });

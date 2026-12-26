@@ -377,6 +377,7 @@ test('seamless updates retain the existing background path', async () => {
     await result.current();
   });
   expect(mockDownload).toHaveBeenCalledTimes(1);
+  expect(mockDialog).not.toHaveBeenCalled();
   expect(mockAction).not.toHaveBeenCalled();
 });
 

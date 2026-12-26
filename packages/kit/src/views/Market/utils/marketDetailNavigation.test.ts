@@ -20,6 +20,7 @@ import {
   finishMarketDetailTabBarTransition,
   getCurrentMarketStockDetailId,
   getCurrentMarketStockDetailRoute,
+  getMarketDetailIOSNavigationOptions,
   openOrReplaceMarketDetailRoute,
   prepareMarketDetailTabBarTransition,
   replaceFocusedMarketDetailRoute,
@@ -367,11 +368,58 @@ describe('marketDetailNavigation', () => {
     it('does not pop a detail in another stack', () => {
       getRootStateMock.mockReturnValue({
         ...marketStack,
-        routes: [{ key: 'list', name: 'TabHome' }, marketStack.routes[1]],
+        routes: [{ key: 'list', name: 'TabSwap' }, marketStack.routes[1]],
       });
       void dismissDiscoveryMarketDetailForTrade();
       expect(dispatchMock).not.toHaveBeenCalled();
     });
+
+    it.each([
+      [ETabRoutes.Home, 'TabHome'],
+      [ETabRoutes.Discovery, 'TabDiscovery'],
+    ])(
+      'pops a detail that search opened on the %s tab',
+      (tabName, homePage) => {
+        getRootStateMock.mockReturnValue({
+          index: 0,
+          routes: [
+            {
+              name: 'main',
+              state: {
+                key: 'tabs',
+                index: 0,
+                routes: [
+                  {
+                    key: 'shown-tab',
+                    name: tabName,
+                    state: {
+                      ...marketStack,
+                      key: 'shown-stack',
+                      routes: [
+                        { key: 'home', name: homePage },
+                        marketStack.routes[1],
+                      ],
+                    },
+                  },
+                  {
+                    key: 'market-tab',
+                    name: ETabRoutes.Market,
+                    state: marketStack,
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        void dismissDiscoveryMarketDetailForTrade('detail');
+        expect(dispatchMock).toHaveBeenCalledWith({
+          type: 'POP',
+          payload: { count: 1 },
+          source: 'detail',
+          target: 'shown-stack',
+        });
+      },
+    );
 
     it('preserves desktop and web detail navigation', () => {
       platformEnv.isNative = false;
@@ -861,7 +909,7 @@ describe('marketDetailNavigation', () => {
           name: 'main',
           state: {
             key: 'tabs',
-            index: 1,
+            index: 0,
             routes: [
               {
                 key: 'market-tab',
@@ -1749,16 +1797,19 @@ describe('marketDetailNavigation', () => {
     ).toEqual({ type: 'reset' });
   });
 
-  it('keeps search-entry native back switching to Market', () => {
-    expect(
-      resolveMarketDetailBackAction({
-        isNative: true,
-        from: EEnterWay.Search,
-        routes: [{ name: 'TabMarket' }, { name: 'MarketDetailV2' }],
-        index: 1,
-      }),
-    ).toEqual({ type: 'popAndSwitchMarket' });
-  });
+  it.each(['TabHome', 'TabDiscovery', 'TabMarket'])(
+    'returns from a native search entry to %s below it',
+    (homePage) => {
+      expect(
+        resolveMarketDetailBackAction({
+          isNative: true,
+          from: EEnterWay.Search,
+          routes: [{ name: homePage }, { name: 'MarketDetailV2' }],
+          index: 1,
+        }),
+      ).toEqual({ type: 'pop' });
+    },
+  );
 
   it('resets native search empty history onto the Market tab', () => {
     expect(
@@ -1849,5 +1900,78 @@ describe('runAfterNextFrame', () => {
     expect(callback).toHaveBeenCalledTimes(1);
     frames.forEach((frame) => frame(0));
     expect(callback).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('getMarketDetailIOSNavigationOptions', () => {
+  it('returns undefined outside native iOS', () => {
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: false,
+        isNativeIOS26Plus: false,
+        isNativeIOSPad: false,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('omits gestureResponseDistance on iOS 26+ so top-area swipe-back works across the full width', () => {
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: true,
+        isNativeIOSPad: false,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'portrait',
+      gestureEnabled: true,
+    });
+
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: true,
+        isNativeIOSPad: true,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'default',
+      gestureEnabled: true,
+    });
+  });
+
+  it('keeps the edge-bounded full-screen pan gesture on pre-iOS 26', () => {
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: false,
+        isNativeIOSPad: false,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'portrait',
+      gestureEnabled: true,
+      fullScreenGestureEnabled: true,
+      gestureResponseDistance: {
+        end: 64,
+      },
+    });
+
+    expect(
+      getMarketDetailIOSNavigationOptions({
+        isNativeIOS: true,
+        isNativeIOS26Plus: false,
+        isNativeIOSPad: true,
+        backSwipeEdgeWidth: 32,
+      }),
+    ).toEqual({
+      orientation: 'default',
+      gestureEnabled: true,
+      fullScreenGestureEnabled: true,
+      gestureResponseDistance: {
+        end: 64,
+      },
+    });
   });
 });

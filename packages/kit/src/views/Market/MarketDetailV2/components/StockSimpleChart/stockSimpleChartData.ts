@@ -1,6 +1,10 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { fetchMarketAssetKLineData } from '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketAssetKLineData';
 import {
+  fetchMarketTokenKLine,
+  sendMarketKLineRequestEarly,
+} from '@onekeyhq/kit/src/components/TradingView/utils/marketKLineRequest';
+import {
   fillMarketKLineGaps,
   getMarketApiKLineIntervalSeconds,
 } from '@onekeyhq/shared/src/utils/marketKLineUtils';
@@ -12,6 +16,13 @@ import type {
 } from '@onekeyhq/shared/types/marketV2';
 
 import { getMarketStockPreviousClose } from '../../utils/marketStockPreviousClose';
+
+import {
+  buildStockSimpleChartSeriesCacheKey,
+  getFreshStockSimpleChartSeries,
+  stockSimpleChartSeriesCache,
+} from './stockSimpleChartSeriesCache';
+import { attachStockSimpleChartSessionPoints } from './stockSimpleChartSessions';
 
 export type IStockSimpleChartRange =
   | '1H'
@@ -123,10 +134,19 @@ export type IStockSimpleChartSelection = {
   // The session last drawn. It outlives a range pick so the capsule keeps
   // naming it and can return to it.
   lastSession: IStockSimpleChartSession;
+  // Optional token identity + provenance so switching token variants or DEX
+  // tokens never leaks a prior token's auto-fallback selection.
+  tokenScopeKey?: string;
+  isAutoFallback?: boolean;
 };
 
 export const STOCK_SIMPLE_CHART_DEFAULT_SELECTION: IStockSimpleChartSelection =
   { range: '1D', session: 'fullHours', lastSession: 'fullHours' };
+
+// A token, or a listing without sessions, opens on its trading-day 1D, as
+// before sessions.
+export const STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION: IStockSimpleChartSelection =
+  { range: '1D', lastSession: 'fullHours' };
 
 const STOCK_SIMPLE_CHART_OVERNIGHT_SELECTION: IStockSimpleChartSelection = {
   range: '1D',
@@ -212,6 +232,85 @@ export function resolveStockSimpleChartRangeForPriceMode({
 
 const STOCK_SIMPLE_CHART_ONE_MONTH_SECONDS = 30 * 24 * 60 * 60;
 const STOCK_SIMPLE_CHART_ONE_YEAR_SECONDS = 365 * 24 * 60 * 60;
+
+// When a DEX token has no CoinGecko `max` chart history, probe `/token/kline`
+// from coarse to fine so older tokens load in one request while brand-new
+// tokens still get a curve instead of a single weekly bucket or empty chart.
+const TOKEN_ALL_KLINE_FALLBACK_CANDIDATES: readonly {
+  interval: string;
+  spanSeconds: number;
+}[] = [
+  { interval: '1W', spanSeconds: 5 * STOCK_SIMPLE_CHART_ONE_YEAR_SECONDS },
+  { interval: '1D', spanSeconds: STOCK_SIMPLE_CHART_ONE_YEAR_SECONDS },
+  { interval: '4H', spanSeconds: STOCK_SIMPLE_CHART_ONE_MONTH_SECONDS },
+  { interval: '1H', spanSeconds: 7 * 24 * 60 * 60 },
+  { interval: '5m', spanSeconds: 24 * 60 * 60 },
+  { interval: '1m', spanSeconds: 60 * 60 },
+];
+
+const stockSimpleChartFallbackBucketSeconds = new WeakMap<
+  IMarketTokenChart,
+  number
+>();
+
+export function getStockSimpleChartFallbackBucketSeconds(
+  points: IMarketTokenChart,
+): number | undefined {
+  return stockSimpleChartFallbackBucketSeconds.get(points);
+}
+
+function attachStockSimpleChartFallbackBucketSeconds(
+  points: IMarketTokenChart,
+  interval: string,
+) {
+  const bucketSeconds = getMarketApiKLineIntervalSeconds(interval);
+  if (bucketSeconds !== undefined) {
+    stockSimpleChartFallbackBucketSeconds.set(points, bucketSeconds);
+  }
+}
+
+export function canAutoFallbackStockSimpleChartRange({
+  coinGeckoId,
+  marketAssetId,
+  networkId,
+  priceMode,
+  tokenAddress,
+}: {
+  coinGeckoId?: string;
+  marketAssetId?: string;
+  networkId?: string;
+  priceMode: 'share' | 'token';
+  tokenAddress?: string;
+}): boolean {
+  return (
+    priceMode === 'token' &&
+    !marketAssetId &&
+    (!coinGeckoId || Boolean(networkId && tokenAddress))
+  );
+}
+
+/**
+ * Candidate ranges to try when a DEX token's initial Simple range has no data.
+ * Expands rightward first so a quiet short window reaches earlier trades.
+ * Leftward probes are only needed from `All` (rightmost edge) or `1Y` (when a
+ * brand-new token has no daily buckets yet); shorter windows are strict subsets
+ * of the already-empty start range.
+ */
+export function getTokenSimpleChartFallbackRanges(
+  startRange: IStockSimpleChartRange,
+  availableRanges: readonly IStockSimpleChartRange[] = TOKEN_SIMPLE_CHART_RANGES,
+): IStockSimpleChartRange[] {
+  const startIndex = availableRanges.indexOf(startRange);
+  if (startIndex < 0) {
+    return [];
+  }
+  const rightward = availableRanges.slice(startIndex + 1);
+  if (startRange === 'All' || startRange === '1Y') {
+    const leftward = availableRanges.slice(0, startIndex).toReversed();
+    return [...rightward, ...leftward];
+  }
+  return rightward;
+}
 
 const STOCK_SIMPLE_CHART_LIVE_MARKET_SESSIONS: Record<
   IStockSimpleChartSession,
@@ -440,6 +539,109 @@ export function resolveStockSimpleChartHeadlinePreviousClose({
     return undefined;
   }
   return getMarketStockPreviousClose(stockDetail);
+}
+
+// How old a share range's last point can get while its line is still running.
+// The feed only returns closed buckets stamped with their start, so the tail is
+// up to two buckets old, plus room for feed lag and the paced refresh. Daily
+// buckets carry their session's close instead: today's is ahead of the clock
+// until the market closes, and never trails it while running.
+const STOCK_SHARE_CHART_TAIL_SLACK_SECONDS = 10 * 60;
+const STOCK_SHARE_CHART_LIVE_TAIL_SECONDS: Record<
+  IStockSimpleChartRange,
+  number
+> = {
+  '1H': 2 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1D': 2 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1W': 2 * 15 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1M': 2 * 60 * 60 + STOCK_SHARE_CHART_TAIL_SLACK_SECONDS,
+  '1Y': 0,
+  '5Y': 0,
+  All: 0,
+};
+
+const STOCK_SHARE_CHART_DAILY_RANGES: ReadonlySet<IStockSimpleChartRange> =
+  new Set(['1Y', '5Y', 'All']);
+
+/**
+ * Whether a share range without a session is still gaining points. The quote's
+ * timestamp cannot tell: it moves in steps of minutes during the day and stays
+ * at the regular close overnight, so it trails a line that is running.
+ */
+export function isStockSimpleChartRangeLive({
+  loadedAt,
+  marketSession,
+  nowSeconds,
+  points,
+  priceMode,
+  range,
+  session,
+  sessionsSupported,
+}: {
+  // When the series last loaded, in milliseconds.
+  loadedAt?: number;
+  // The raw backend enum on the quote's market status, e.g. `PRE_MARKET`.
+  marketSession?: string;
+  nowSeconds: number;
+  points: IMarketTokenChart;
+  priceMode: 'share' | 'token';
+  range: IStockSimpleChartRange;
+  session?: IStockSimpleChartSession;
+  // Listings elsewhere still report the US session, which says nothing about
+  // their own market.
+  sessionsSupported: boolean;
+}): boolean {
+  if (priceMode !== 'share' || session) {
+    return false;
+  }
+  // Only 1D carries overnight buckets; the other ranges stop at post-market.
+  if (sessionsSupported && marketSession === 'OVERNIGHT' && range !== '1D') {
+    return false;
+  }
+  // Today's daily bucket stays ahead of the clock however old the series is, so
+  // only a series that keeps reloading counts.
+  if (
+    STOCK_SHARE_CHART_DAILY_RANGES.has(range) &&
+    (loadedAt === undefined ||
+      nowSeconds - loadedAt / 1000 >
+        resolveStockSimpleChartMinRefreshMs({ range }) / 1000 +
+          STOCK_SHARE_CHART_TAIL_SLACK_SECONDS)
+  ) {
+    return false;
+  }
+  const lastTimestamp = points.at(-1)?.[0];
+  return (
+    lastTimestamp !== undefined &&
+    nowSeconds - lastTimestamp <= STOCK_SHARE_CHART_LIVE_TAIL_SECONDS[range]
+  );
+}
+
+// The share quote moves every five minutes while its market trades, so one that
+// missed a step belongs to a market that has stopped.
+const STOCK_SHARE_QUOTE_LIVE_SECONDS = 10 * 60;
+
+/**
+ * Whether a share listing's own market looks paused or closed. The backend
+ * reports the US status for every listing, so elsewhere a lunch break or the
+ * close only shows as a quote that stopped moving. US listings follow their
+ * status instead: their quote rests at the regular close in extended hours.
+ */
+export function isStockSimpleChartListingPaused({
+  nowSeconds,
+  priceMode,
+  priceUpdatedAt,
+  sessionsSupported,
+}: {
+  nowSeconds: number;
+  priceMode: 'share' | 'token';
+  priceUpdatedAt?: string;
+  sessionsSupported: boolean;
+}): boolean {
+  if (priceMode !== 'share' || sessionsSupported) {
+    return false;
+  }
+  const quotedAt = Date.parse(priceUpdatedAt ?? '') / 1000;
+  return !(nowSeconds - quotedAt <= STOCK_SHARE_QUOTE_LIVE_SECONDS);
 }
 
 // The line ends on a live pulse while the asset is trading. Crypto trades
@@ -789,6 +991,19 @@ const STOCK_TOKEN_CHART_INTERVALS: Record<IStockSimpleChartRange, string> = {
   All: '1W',
 };
 
+export function getTokenSimpleChartExcludedAllFallbackIntervals(
+  probedRanges: readonly IStockSimpleChartRange[],
+): string[] {
+  const intervals = new Set<string>();
+  for (const range of probedRanges) {
+    const interval = STOCK_TOKEN_CHART_INTERVALS[range];
+    if (interval) {
+      intervals.add(interval);
+    }
+  }
+  return Array.from(intervals);
+}
+
 // The Asset K-line endpoint derives its own granularity from the requested
 // window and only honours `interval` below a full day: measured against
 // `/utility/v1/market/asset/kline`, a 23h55m window answers `5m` with 300s
@@ -837,6 +1052,7 @@ export function shouldMergeStockSimpleChartLivePrice({
   points,
   priceMode,
   priceUpdatedAt,
+  range,
   session,
 }: {
   // Whether the series is today's run of the session rather than an earlier
@@ -847,6 +1063,7 @@ export function shouldMergeStockSimpleChartLivePrice({
   points: IMarketTokenChart;
   priceMode: 'share' | 'token';
   priceUpdatedAt?: string;
+  range: IStockSimpleChartRange;
   session?: IStockSimpleChartSession;
 }): boolean {
   if (priceMode === 'token') {
@@ -865,10 +1082,49 @@ export function shouldMergeStockSimpleChartLivePrice({
     return false;
   }
   const lastTimestamp = points.at(-1)?.[0];
-  return (
-    lastTimestamp !== undefined &&
-    Date.parse(priceUpdatedAt ?? '') / 1000 >= lastTimestamp
-  );
+  if (lastTimestamp === undefined) {
+    return false;
+  }
+  const quotedAt = Date.parse(priceUpdatedAt ?? '') / 1000;
+  // A daily bucket is stamped with its close, so a quote from that moment is
+  // the bucket's own price: pinning it would draw the close as a live one.
+  return STOCK_SHARE_CHART_DAILY_RANGES.has(range)
+    ? Math.floor(quotedAt) > lastTimestamp
+    : quotedAt >= lastTimestamp;
+}
+
+/**
+ * Settles a daily share line on the closing quote. Its last bucket can be loaded
+ * minutes before the close and still carry that earlier price, so a quote from
+ * the bucket's own close replaces the price in place, without adding a point.
+ */
+export function applyStockSimpleChartClosingPrice({
+  livePrice,
+  points,
+  priceMode,
+  priceUpdatedAt,
+  range,
+}: {
+  livePrice?: string | number;
+  points: IMarketTokenChart;
+  priceMode: 'share' | 'token';
+  priceUpdatedAt?: string;
+  range: IStockSimpleChartRange;
+}): IMarketTokenChart {
+  const last = points.at(-1);
+  const price = Number(livePrice);
+  if (
+    priceMode !== 'share' ||
+    !STOCK_SHARE_CHART_DAILY_RANGES.has(range) ||
+    !last ||
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    price === last[1] ||
+    Math.floor(Date.parse(priceUpdatedAt ?? '') / 1000) !== last[0]
+  ) {
+    return points;
+  }
+  return [...points.slice(0, -1), [last[0], price]];
 }
 
 function shouldDropLiveMergeTailPoint({
@@ -1021,6 +1277,7 @@ function resolveStockShareChartRequest({
 }
 
 async function resolveTokenChartCoinGeckoId({
+  silentTokenErrors,
   coinGeckoId,
   networkId,
   tokenAddress,
@@ -1028,6 +1285,7 @@ async function resolveTokenChartCoinGeckoId({
   coinGeckoId?: string;
   networkId: string;
   tokenAddress: string;
+  silentTokenErrors?: boolean;
 }) {
   const normalizedCoinGeckoId = coinGeckoId?.trim();
   if (normalizedCoinGeckoId) {
@@ -1036,6 +1294,7 @@ async function resolveTokenChartCoinGeckoId({
 
   try {
     const tokenInfo = await backgroundApiProxy.serviceToken.fetchTokenInfoOnly({
+      ...(silentTokenErrors && { autoHandleError: false }),
       networkId,
       tokenAddress,
     });
@@ -1045,8 +1304,117 @@ async function resolveTokenChartCoinGeckoId({
   }
 }
 
+async function fetchDexTokenKLineSeries({
+  interval,
+  networkId,
+  silentTokenErrors,
+  timeFrom,
+  timeTo,
+  tokenAddress,
+}: {
+  interval: string;
+  networkId: string;
+  silentTokenErrors?: boolean;
+  timeFrom: number;
+  timeTo: number;
+  tokenAddress: string;
+}): Promise<IMarketTokenChart> {
+  const response = await fetchMarketTokenKLine({
+    interval,
+    ...(silentTokenErrors && { autoToast: false }),
+    networkId,
+    tokenAddress,
+    timeFrom,
+    timeTo,
+    autoHandleError: false,
+  });
+
+  const points = response.points
+    .map((point) => [Number(point.t), Number(point.c)] as [number, number])
+    .filter(([timestamp, price]) => {
+      const isValidPoint = Number.isFinite(timestamp) && Number.isFinite(price);
+      return isValidPoint;
+    })
+    .toSorted((a, b) => a[0] - b[0]);
+
+  // This feed skips buckets that never traded, and the chart spaces points
+  // evenly whatever their timestamps say — so an untouched sparse series draws
+  // a thin market's quiet hours as if they were single steps, squashing the
+  // shape and pulling the time axis out of true.
+  return fillMarketKLineGaps(
+    points,
+    getMarketApiKLineIntervalSeconds(interval),
+  );
+}
+
+async function fetchDexTokenAllKLineFallback({
+  excludeIntervals,
+  networkId,
+  silentTokenErrors,
+  timeTo,
+  tokenAddress,
+}: {
+  excludeIntervals?: readonly string[];
+  networkId: string;
+  silentTokenErrors?: boolean;
+  timeTo: number;
+  tokenAddress: string;
+}): Promise<IMarketTokenChart> {
+  const excludedIntervalSet = excludeIntervals?.length
+    ? new Set(excludeIntervals)
+    : undefined;
+  const candidates = excludedIntervalSet
+    ? TOKEN_ALL_KLINE_FALLBACK_CANDIDATES.filter(
+        (candidate) => !excludedIntervalSet.has(candidate.interval),
+      )
+    : TOKEN_ALL_KLINE_FALLBACK_CANDIDATES;
+  let singlePointFallback: IMarketTokenChart = [];
+  let singlePointFallbackInterval: string | undefined;
+  let lastError: unknown;
+
+  for (const candidate of candidates) {
+    try {
+      const points = await fetchDexTokenKLineSeries({
+        interval: candidate.interval,
+        networkId,
+        silentTokenErrors,
+        timeFrom: Math.max(0, timeTo - candidate.spanSeconds),
+        timeTo,
+        tokenAddress,
+      });
+      if (points.length >= 2) {
+        attachStockSimpleChartFallbackBucketSeconds(points, candidate.interval);
+        return points;
+      }
+      if (points.length === 1 && singlePointFallback.length === 0) {
+        singlePointFallback = points;
+        singlePointFallbackInterval = candidate.interval;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  if (singlePointFallback.length > 0) {
+    if (singlePointFallbackInterval) {
+      attachStockSimpleChartFallbackBucketSeconds(
+        singlePointFallback,
+        singlePointFallbackInterval,
+      );
+    }
+    return singlePointFallback;
+  }
+  if (lastError !== undefined) {
+    throw lastError;
+  }
+  return [];
+}
+
 export async function fetchStockSimpleChartPoints(
-  params: IStockSimpleChartRequestParams,
+  params: IStockSimpleChartRequestParams & {
+    excludeAllFallbackIntervals?: readonly string[];
+    silentTokenErrors?: boolean;
+  },
 ): Promise<IMarketTokenChart> {
   const {
     coinGeckoId,
@@ -1090,6 +1458,7 @@ export async function fetchStockSimpleChartPoints(
           Number.isFinite(timestamp) && Number.isFinite(price),
       )
       .toSorted((a, b) => a[0] - b[0]);
+    attachStockSimpleChartSessionPoints(points, response.points);
 
     return points;
   }
@@ -1125,71 +1494,137 @@ export async function fetchStockSimpleChartPoints(
   }
 
   if (coinGeckoId || range === 'All') {
+    const canFallbackToDexKLine =
+      range === 'All' && Boolean(networkId && (tokenAddress || isNative));
     const resolvedCoinGeckoId =
       range === 'All'
         ? await resolveTokenChartCoinGeckoId({
+            silentTokenErrors: params.silentTokenErrors,
             coinGeckoId,
             networkId,
             tokenAddress,
           })
         : coinGeckoId;
-    const response = await backgroundApiProxy.serviceMarket.fetchTokenChart(
-      resolvedCoinGeckoId,
-      COINGECKO_CHART_DAYS[range],
-      {
-        requestCurrency: 'usd',
-        ...(!resolvedCoinGeckoId ? { networkId, tokenAddress } : undefined),
-      },
-    );
-    return response
-      .map(
-        ([timestamp, price]) =>
-          [
-            timestamp > 10_000_000_000
-              ? Math.floor(timestamp / 1000)
-              : timestamp,
-            Number(price),
-          ] as [number, number],
-      )
-      .filter(
-        ([timestamp, price]) =>
-          Number.isFinite(timestamp) &&
-          Number.isFinite(price) &&
-          (!timeFrom || timestamp >= timeFrom) &&
-          timestamp <= timeTo,
-      )
-      .toSorted((a, b) => a[0] - b[0]);
+    let coinGeckoError: unknown;
+    let coinGeckoPoints: IMarketTokenChart = [];
+    try {
+      const response = await backgroundApiProxy.serviceMarket.fetchTokenChart(
+        resolvedCoinGeckoId,
+        COINGECKO_CHART_DAYS[range],
+        {
+          ...(params.silentTokenErrors && { autoHandleError: false }),
+          requestCurrency: 'usd',
+          ...(!resolvedCoinGeckoId ? { networkId, tokenAddress } : undefined),
+        },
+      );
+      coinGeckoPoints = response
+        .map(
+          ([timestamp, price]) =>
+            [
+              timestamp > 10_000_000_000
+                ? Math.floor(timestamp / 1000)
+                : timestamp,
+              Number(price),
+            ] as [number, number],
+        )
+        .filter(
+          ([timestamp, price]) =>
+            Number.isFinite(timestamp) &&
+            Number.isFinite(price) &&
+            (!timeFrom || timestamp >= timeFrom) &&
+            timestamp <= timeTo,
+        )
+        .toSorted((a, b) => a[0] - b[0]);
+    } catch (error) {
+      if (!canFallbackToDexKLine) {
+        throw error;
+      }
+      coinGeckoError = error;
+    }
+
+    if (coinGeckoPoints.length > 0 || !canFallbackToDexKLine) {
+      return coinGeckoPoints;
+    }
+
+    try {
+      const kLinePoints = await fetchDexTokenAllKLineFallback({
+        excludeIntervals: params.excludeAllFallbackIntervals,
+        networkId,
+        silentTokenErrors: params.silentTokenErrors,
+        timeTo,
+        tokenAddress,
+      });
+      if (kLinePoints.length > 0) {
+        return kLinePoints;
+      }
+      if (coinGeckoError !== undefined) {
+        throw coinGeckoError;
+      }
+      return [];
+    } catch (kLineError) {
+      throw coinGeckoError ?? kLineError;
+    }
   }
 
   if (timeFrom === undefined) {
     return [];
   }
 
-  const tokenInterval = STOCK_TOKEN_CHART_INTERVALS[range];
-  const response =
-    await backgroundApiProxy.serviceMarketV2.fetchMarketTokenKline({
-      interval: tokenInterval,
-      networkId,
-      tokenAddress,
-      timeFrom,
-      timeTo,
-      autoHandleError: false,
-    });
+  return fetchDexTokenKLineSeries({
+    interval: STOCK_TOKEN_CHART_INTERVALS[range],
+    networkId,
+    silentTokenErrors: params.silentTokenErrors,
+    timeFrom,
+    timeTo,
+    tokenAddress,
+  });
+}
 
-  const points = response.points
-    .map((point) => [Number(point.t), Number(point.c)] as [number, number])
-    .filter(([timestamp, price]) => {
-      const isValidPoint = Number.isFinite(timestamp) && Number.isFinite(price);
-      return isValidPoint;
-    })
-    .toSorted((a, b) => a[0] - b[0]);
-
-  // This feed skips buckets that never traded, and the chart spaces points
-  // evenly whatever their timestamps say — so an untouched sparse series draws
-  // a thin market's quiet hours as if they were single steps, squashing the
-  // shape and pulling the time axis out of true.
-  return fillMarketKLineGaps(
-    points,
-    getMarketApiKLineIntervalSeconds(tokenInterval),
+/**
+ * Sends the request a token's line chart opens with before the chart mounts,
+ * unless the chart still has a line recent enough to open without one.
+ */
+export function sendTokenSimpleChartRequestEarly({
+  isNative,
+  networkId,
+  tokenAddress,
+}: {
+  isNative: boolean;
+  networkId: string;
+  tokenAddress: string;
+}): boolean {
+  const { range } = STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION;
+  const rangeSeconds = STOCK_SIMPLE_CHART_RANGE_SECONDS[range];
+  if (!rangeSeconds || !networkId || (!tokenAddress && !isNative)) {
+    return false;
+  }
+  const series = getFreshStockSimpleChartSeries(
+    stockSimpleChartSeriesCache.get(
+      buildStockSimpleChartSeriesCacheKey({
+        isNative,
+        scopeKey: buildStockSimpleChartScopeKey({
+          networkId,
+          priceMode: 'token',
+          range,
+          tokenAddress,
+        }),
+      }),
+    )?.series,
   );
+  if (
+    series?.data.length &&
+    Date.now() - series.loadedAt <
+      resolveStockSimpleChartMinRefreshMs({ range })
+  ) {
+    return false;
+  }
+  const timeTo = Math.floor(Date.now() / 1000);
+  sendMarketKLineRequestEarly({
+    interval: STOCK_TOKEN_CHART_INTERVALS[range],
+    networkId,
+    timeFrom: timeTo - rangeSeconds,
+    timeTo,
+    tokenAddress,
+  });
+  return true;
 }

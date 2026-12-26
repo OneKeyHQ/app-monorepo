@@ -98,6 +98,7 @@ import { EModalAssetDetailRoutes } from '@onekeyhq/shared/src/routes/assetDetail
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getHistoryFeeDisplayValues } from '@onekeyhq/shared/src/utils/historyFeeUtils';
 import {
+  buildAddressMapInfoKey,
   convertHistoryTxFiatCurrency,
   getHistoryNativeSymbol,
   getHistoryTxDetailInfo,
@@ -142,7 +143,10 @@ import {
 
 import { getHistoryTxMeta } from '../../utils';
 
-import { HistoryDetailsLayout } from './components/HistoryDetailsLayout';
+import {
+  HistoryAddressInfo,
+  HistoryDetailsLayout,
+} from './components/HistoryDetailsLayout';
 import { useStarknetPrivateHistoryTx } from './components/StarknetTxMeta';
 import { getTronResourceUsage } from './components/TronTxMeta';
 import { InfoItem, InfoItemGroup } from './components/TxDetailsInfoItem';
@@ -441,9 +445,7 @@ function NotificationAccountInfo({
       <Divider mx="$5" />
       <InfoItemGroup>
         <InfoItem
-          label={intl.formatMessage({
-            id: ETranslations.history_notification_receiver_label,
-          })}
+          label={intl.formatMessage({ id: ETranslations.global_account })}
           renderContent={notificationAccountAddress}
           compact
           description={
@@ -505,7 +507,10 @@ function HistoryDetails() {
     !isLocalWalletHistory && hasIndexedTokenTransfers(routeHistoryTx);
   const historyTxParam = useMemo(
     () =>
-      routeHistoryTx && (refreshTransfer || routeHistoryTx.fiatCurrency)
+      routeHistoryTx &&
+      (refreshTransfer ||
+        routeHistoryTx.fiatCurrency ||
+        routeHistoryTx.feeFiatCurrency)
         ? convertHistoryTxFiatCurrency({
             tx: routeHistoryTx,
             targetCurrency: requestCurrency,
@@ -2048,7 +2053,7 @@ function HistoryDetails() {
       : ownUtxoAddressRead;
   const newLayoutCounterpartyRead = useMemo(() => {
     const describe = (address: string, addressNetworkId = networkId) => (
-      <AddressInfo
+      <HistoryAddressInfo
         address={address}
         networkId={addressNetworkId}
         accountId={accountId}
@@ -2210,7 +2215,7 @@ function HistoryDetails() {
         let description: ReactNode;
         if (endpoint.isPublic) {
           description = (
-            <AddressInfo
+            <HistoryAddressInfo
               address={endpoint.address}
               networkId={networkId}
               accountId={accountId}
@@ -2289,7 +2294,7 @@ function HistoryDetails() {
           }),
           text: account?.name ?? '',
           description: (
-            <AddressInfo
+            <HistoryAddressInfo
               address={account?.addressDetail?.normalizedAddress ?? ''}
               accountId={accountId}
               networkId={networkId}
@@ -2317,7 +2322,7 @@ function HistoryDetails() {
     }
     const { from, to, swapReceivedAddress, swapReceivedNetworkId } = transfer;
     const describe = (address: string, addressNetworkId: string) => (
-      <AddressInfo
+      <HistoryAddressInfo
         address={address}
         networkId={addressNetworkId}
         accountId={accountId}
@@ -2353,6 +2358,7 @@ function HistoryDetails() {
           id: ETranslations.swap_history_detail_received_address,
         }),
         address: swapReceivedAddress,
+        networkId: receivedNetworkId,
         hasExplorer: receivedNetworkId === networkId,
         description: describe(swapReceivedAddress, receivedNetworkId),
       });
@@ -2617,12 +2623,19 @@ function HistoryDetails() {
           newLayoutSwapEndpoints ??
           newLayoutLightningEndpoints
         }
-        ownLabel={intl.formatMessage({
-          id: isReceived ? ETranslations.global_to : ETranslations.global_from,
-        })}
+        isReceived={isReceived}
+        // An account since removed has no name to show.
+        isFromNotification={Boolean(notificationAccountId && account)}
         ownAddress={ownUtxoAddress}
+        // A red or amber badge stands under the address.
+        isFlaggedAddress={(address, addressNetworkId = networkId) => {
+          const badge =
+            addressMap?.[
+              buildAddressMapInfoKey({ address, networkId: addressNetworkId })
+            ];
+          return badge?.type === 'critical' || badge?.type === 'warning';
+        }}
         txid={txid}
-        notificationAccountId={notificationAccountId}
         onOpenAddressExplorer={
           vaultSettings?.hideBlockExplorer ? undefined : openAddressExplorer
         }

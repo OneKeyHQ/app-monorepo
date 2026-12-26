@@ -213,13 +213,18 @@ describe('native storage recovery after fast startup', () => {
     expect(loader.getSegmentState(SCREEN_SEGMENT_KEY)).toBe('ready');
     expect(screen.getByTestId('business-app')).toBeTruthy();
     expect(screen.getByTestId('native-storage-repair-back')).toBeTruthy();
-    mockStorageCall.mockResolvedValueOnce({
+    const empty = {
       repairId: 'empty-readable-legacy',
       successfulCount: 0,
       failedCount: 0,
       preservedCount: 0,
       recoveredCount: 0,
       scanComplete: true,
+    };
+    mockStorageCall.mockResolvedValueOnce({
+      ...empty,
+      repairId: 'empty-incomplete',
+      scanComplete: false,
     });
     fireEvent.click(
       screen.getByTestId('native-storage-migration-repair-attempt'),
@@ -340,14 +345,12 @@ describe('native storage recovery after fast startup', () => {
     expect(screen.queryByTestId('native-storage-repair-close')).toBeNull();
 
     let finishCompletion: ((value: unknown) => void) | undefined;
-    mockStorageCall
-      .mockResolvedValueOnce({ ...complete, repairId: 'attempt-3' })
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finishCompletion = resolve;
-          }),
-      );
+    mockStorageCall.mockResolvedValueOnce(empty).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCompletion = resolve;
+        }),
+    );
     mockBootstrap.mockResolvedValueOnce(undefined);
     mockHydrate.mockRejectedValueOnce(new Error('state hydration failed'));
     fireEvent.click(screen.getByTestId('native-storage-repair-retry'));
@@ -356,7 +359,7 @@ describe('native storage recovery after fast startup', () => {
       scope: 'recovery',
       operation: 'completeMigrationRepair',
       target: 'appStorage',
-      repairId: 'attempt-3',
+      repairId: empty.repairId,
       force: false,
     });
     expect(screen.getByTestId('native-storage-repair-progress')).toBeTruthy();
@@ -370,7 +373,9 @@ describe('native storage recovery after fast startup', () => {
     expect(
       screen.getByText(/legacy storage has been kept unchanged/),
     ).toBeTruthy();
-    expect(screen.getByText(/Successful: 3. Failed: 0/)).toBeTruthy();
+    expect(screen.queryByText(/Successful: 0/)).toBeNull();
+    expect(screen.getByText(/No local records were found/)).toBeTruthy();
+    expect(screen.queryByTestId('native-storage-emergency-open')).toBeNull();
     expect(screen.getAllByRole('button')).toHaveLength(1);
     expect(screen.getByTestId('native-storage-repair-close').textContent).toBe(
       'Close',

@@ -12,6 +12,8 @@ import {
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
@@ -23,14 +25,19 @@ import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { parseNetworkId } from '@onekeyhq/shared/src/utils/networkIdUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { isSwapTwapOwnerAddress } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   hasXmrMainnetPrimaryAddressShape,
   isXmrSwapNetwork,
 } from '@onekeyhq/shared/src/utils/swapXmrUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
+import {
+  checkWrappedTokenPair,
+  equalTokenNoCaseSensitive,
+} from '@onekeyhq/shared/src/utils/tokenUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ESwapTabSwitchType,
   ISwapInitParams,
@@ -74,6 +81,7 @@ import {
   buildSwapAddressAccountInfo,
   getSwapAddressAccountSelectorNum,
   isSwapTargetNetworkAccountAdded,
+  matchesTwapFundingAccount,
   resolveSwapTargetNetworkAccount,
   resolveSwapTargetNetworkAccountOnce,
   shouldResetSwapRecipientOnAccountNetworkSync,
@@ -97,6 +105,9 @@ function isSameSwapRecipientAddress({
 }
 
 export const SwapTabPrefillPendingContext = createContext(false);
+export const SwapTwapFundingContext = createContext<
+  ISwapInitParams | undefined
+>(undefined);
 
 type ISwapFormSourceAccount = NonNullable<ISwapInitParams['importFromAccount']>;
 
@@ -551,9 +562,14 @@ export function useSwapAddressInfo(
   {
     useCustomRecipientAddress = true,
     networkScope = 'trade',
+    twapOrder,
   }: {
+    twapOrder?: Pick<
+      ISwapTwapLocalOrder,
+      'networkId' | 'accountId' | 'userAddress'
+    >;
     useCustomRecipientAddress?: boolean;
-    networkScope?: 'trade' | 'selector';
+    networkScope?: 'trade' | 'selector' | 'twapOrders';
   } = {},
 ) {
   const [swapToAnotherAccountSwitchOn] = useSwapToAnotherAccountSwitch();
@@ -599,7 +615,44 @@ export function useSwapAddressInfo(
     });
   }, [activeAccount.network?.id]);
 
+  const {
+    networkId: twapOrderNetworkId,
+    accountId: orderAccountId,
+    userAddress: orderAddress,
+  } = twapOrder ?? {};
+  // Switching a watch/imported EVM account to an incompatible Swap network
+  // leaves only its selected DB record. Never substitute another account.
+  const standaloneTwapOwner =
+    networkScope === 'twapOrders' &&
+    activeAccount.isOthersWallet &&
+    !activeAccount.indexedAccount &&
+    !activeAccount.account &&
+    activeAccount.dbAccount?.impl === IMPL_EVM
+      ? activeAccount.dbAccount
+      : undefined;
+  const activeAccountId = activeAccount.account?.id ?? standaloneTwapOwner?.id;
   const tokenNetworkId = useMemo(() => {
+    if (twapOrderNetworkId) return twapOrderNetworkId;
+    if (standaloneTwapOwner) {
+      return (
+        accountUtils.getAccountCompatibleNetwork({
+          account: standaloneTwapOwner,
+          networkId: getNetworkIdsMap().eth,
+        }) ?? ''
+      );
+    }
+    if (networkScope === 'twapOrders') {
+      // History is wallet-wide. Only indexed wallets have a sibling EVM
+      // account. Keep the selected network for chain-specific EVM accounts.
+      const networkId = activeAccount.network?.id;
+      if (
+        activeAccount.indexedAccount?.id &&
+        !networkUtils.isEvmNetwork({ networkId })
+      ) {
+        return getNetworkIdsMap().eth;
+      }
+      return networkId ?? '';
+    }
     if (focusSwapPro) {
       return type === ESwapDirectionType.FROM
         ? ((swapProDirection === ESwapDirection.BUY
@@ -615,11 +668,16 @@ export function useSwapAddressInfo(
       ? (selectorNetworkId ?? fromToken?.networkId ?? '')
       : (selectorNetworkId ?? toToken?.networkId ?? '');
   }, [
+    networkScope,
+    standaloneTwapOwner,
+    activeAccount.network?.id,
+    activeAccount.indexedAccount?.id,
     focusSwapPro,
     type,
     fromToken?.networkId,
     toToken?.networkId,
     selectorNetworkId,
+    twapOrderNetworkId,
     swapProDirection,
     swapProSelectToken,
     swapProUseSelectBuyToken,
@@ -627,7 +685,7 @@ export function useSwapAddressInfo(
   ]);
 
   const sourceAccountOverride =
-    networkScope === 'trade'
+    networkScope === 'trade' && !twapOrderNetworkId
       ? getSwapFormSourceAccount({
           account: formSourceAccount,
           activeAccount,
@@ -636,20 +694,47 @@ export function useSwapAddressInfo(
           type,
         })
       : undefined;
+  const fundingParams = useContext(SwapTwapFundingContext);
+  const funding = fundingParams?.stockFunding;
+  const isTwapFundingToToken =
+    networkScope === 'trade' &&
+    !useRecipientAccount &&
+    funding?.twapTarget?.networkId === tokenNetworkId &&
+    equalTokenNoCaseSensitive({
+      token1: toToken,
+      token2: fundingParams?.importToToken,
+    });
+  const fundingTarget =
+    isTwapFundingToToken &&
+    (type === ESwapDirectionType.TO ||
+      (type === ESwapDirectionType.FROM &&
+        checkWrappedTokenPair({ fromToken, toToken })))
+      ? funding.twapTarget
+      : undefined;
+  const twapTarget = useMemo(
+    () =>
+      orderAccountId && twapOrderNetworkId && orderAddress
+        ? {
+            accountId: orderAccountId,
+            networkId: twapOrderNetworkId,
+            address: orderAddress,
+          }
+        : fundingTarget,
+    [fundingTarget, orderAccountId, orderAddress, twapOrderNetworkId],
+  );
   const walletId = activeAccount.wallet?.id;
   const indexedAccountId = activeAccount.indexedAccount?.id;
   // Cross-network HD/HW lookups resolve by (walletId, indexedAccountId,
   // tokenNetworkId) and the target network's own global deriveType, so another
   // Swap surface changing activeAccount's network must not invalidate this key.
   const usesIndexedAccountLookup =
-    !sourceAccountOverride && Boolean(indexedAccountId);
+    !sourceAccountOverride && !twapTarget && Boolean(indexedAccountId);
   const preferredAccountId =
     sourceAccountOverride || usesIndexedAccountLookup
       ? undefined
-      : activeAccount.account?.id;
-  const preferredDbAccount = sourceAccountOverride
-    ? undefined
-    : activeAccount.dbAccount;
+      : (twapTarget?.accountId ?? activeAccountId);
+  const preferredDbAccount =
+    sourceAccountOverride || twapTarget ? undefined : activeAccount.dbAccount;
   const lookupDbAccount = usesIndexedAccountLookup
     ? undefined
     : preferredDbAccount;
@@ -657,7 +742,7 @@ export function useSwapAddressInfo(
   preferredDbAccountRef.current = preferredDbAccount;
   const accountIdForScope = usesIndexedAccountLookup
     ? undefined
-    : (sourceAccountOverride?.accountId ?? activeAccount.account?.id);
+    : (sourceAccountOverride?.accountId ?? activeAccountId);
   const deriveTypeForScope = usesIndexedAccountLookup
     ? undefined
     : (sourceAccountOverride?.deriveType ?? activeAccount.deriveType);
@@ -667,23 +752,30 @@ export function useSwapAddressInfo(
       return false;
     }
 
-    if (!indexedAccountId && !activeAccount.account?.id) {
+    if (!indexedAccountId && !activeAccountId) {
       return false;
     }
 
-    if (isAllNetwork || sourceAccountOverride) {
+    if (
+      isAllNetwork ||
+      sourceAccountOverride ||
+      twapTarget ||
+      standaloneTwapOwner
+    ) {
       return true;
     }
 
     return activeAccount.network?.id !== tokenNetworkId;
   }, [
-    activeAccount.account?.id,
+    activeAccountId,
+    standaloneTwapOwner,
     activeAccount.network?.id,
     activeAccount.ready,
     indexedAccountId,
     isAllNetwork,
     sourceAccountOverride,
     tokenNetworkId,
+    twapTarget,
   ]);
 
   const deriveRevision = useSwapNetworkDeriveTypeRevision(
@@ -698,6 +790,9 @@ export function useSwapAddressInfo(
         accountIdForScope ?? '',
         deriveTypeForScope ?? '',
         ...(sourceAccountOverride ? ['imported'] : []),
+        ...(twapTarget
+          ? ['twap', twapTarget.accountId, twapTarget.address]
+          : []),
       ].join('|'),
     [
       accountIdForScope,
@@ -705,6 +800,7 @@ export function useSwapAddressInfo(
       indexedAccountId,
       sourceAccountOverride,
       tokenNetworkId,
+      twapTarget,
       walletId,
     ],
   );
@@ -718,6 +814,7 @@ export function useSwapAddressInfo(
   const previousDirect = lastDirectTargetAccountRef.current;
   if (
     !sourceAccountOverride &&
+    !twapTarget &&
     !isAllNetwork &&
     tokenNetworkId &&
     activeAccount.network?.id === tokenNetworkId
@@ -843,9 +940,9 @@ export function useSwapAddressInfo(
     effectiveTargetNetworkAccountResolution,
     targetNetworkAccountResolveKey,
   ]);
-  // Address-only validation can continue after a terminal account lookup failure.
-  // Keep this separate from readiness used by account resolution consumers.
-  const isRecipientValidationReady =
+  // A terminal lookup failure ends loading and permits address-only
+  // validation, but cannot supply an account for trading or order history.
+  const accountLookupSettled =
     activeAccount.ready &&
     (!targetNetworkAccountResolveKey ||
       effectiveTargetNetworkAccountResolution?.key ===
@@ -884,7 +981,9 @@ export function useSwapAddressInfo(
                   ? resolveImportedSwapSourceAccount(sourceAccountOverride)
                   : resolveSwapNetworkAccount({
                       accountId: preferredAccountId,
-                      indexedAccountId,
+                      indexedAccountId: twapTarget
+                        ? undefined
+                        : indexedAccountId,
                       dbAccount:
                         lookupDbAccount ?? preferredDbAccountRef.current,
                       networkId: tokenNetworkId,
@@ -921,6 +1020,7 @@ export function useSwapAddressInfo(
     targetNetworkAccountResolveKey,
     tokenNetworkId,
     validationScopeKey,
+    twapTarget,
     accountsAddedRevision,
   ]);
 
@@ -934,6 +1034,7 @@ export function useSwapAddressInfo(
       accountInfo: IAccountSelectorActiveAccountInfo | undefined;
       activeAccount: IAccountSelectorActiveAccountInfo | undefined;
       isAddressInfoReady: boolean;
+      isAccountLookupPending?: boolean;
       isImportedSourceAccountUnresolved?: boolean;
       isRecipientValidationReady: boolean;
       // The receive address is one the user enters, not one of this wallet's.
@@ -949,12 +1050,33 @@ export function useSwapAddressInfo(
       accountInfo: undefined,
       activeAccount: undefined,
       isAddressInfoReady,
-      isRecipientValidationReady,
+      isRecipientValidationReady: accountLookupSettled,
       usesCustomRecipient:
         type === ESwapDirectionType.TO && useRecipientAccount,
       targetNetworkAccountResolveKey,
       validationScopeKey,
     };
+    // Never substitute the wallet's preferred derivation for the order owner.
+    if (twapTarget) {
+      const ownerIndex = orderAccountId
+        ? accountForTargetNetwork?.indexedAccountId
+        : funding?.indexedAccountId;
+      const sameWallet = ownerIndex
+        ? indexedAccountId === ownerIndex
+        : !indexedAccountId &&
+          (activeAccount.dbAccount?.id ?? activeAccount.account?.id) ===
+            (orderAccountId ?? funding?.otherWalletTypeAccountId);
+      if (
+        !sameWallet ||
+        !matchesTwapFundingAccount(accountForTargetNetwork, twapTarget)
+      ) {
+        return {
+          ...res,
+          isAddressInfoReady: false,
+          isRecipientValidationReady: false,
+        };
+      }
+    }
     if (sourceAccountOverride) {
       // The selected spend address is scoped to this form. Keep the preferred
       // address out of balance, quote, and build inputs while resolving it.
@@ -1097,6 +1219,16 @@ export function useSwapAddressInfo(
         : undefined;
     }
 
+    if (
+      networkScope === 'twapOrders' &&
+      (!isAddressInfoReady ||
+        resolvedAccount?.impl !== IMPL_EVM ||
+        resolvedAccount.indexedAccountId !== indexedAccountId ||
+        !isSwapTwapOwnerAddress(resolvedAccount.addressDetail?.address))
+    ) {
+      return { ...res, isAccountLookupPending: !accountLookupSettled };
+    }
+
     if (activeAccount) {
       const resolvedAccountInfo = buildSwapAddressAccountInfo({
         activeAccount,
@@ -1158,8 +1290,12 @@ export function useSwapAddressInfo(
     deriveTypeForTargetNetwork,
     importedAccountInfo,
     sourceAccountOverride,
+    twapTarget,
+    orderAccountId,
+    funding,
+    indexedAccountId,
     isAddressInfoReady,
-    isRecipientValidationReady,
+    accountLookupSettled,
     targetNetworkAccountResolveKey,
     validationScopeKey,
     tokenNetworkId,

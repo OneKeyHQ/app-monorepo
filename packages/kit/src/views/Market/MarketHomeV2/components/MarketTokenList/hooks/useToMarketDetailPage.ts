@@ -7,6 +7,7 @@ import type { IPageNavigationProp } from '@onekeyhq/components';
 import { Toast, rootNavigationRef, useMedia } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useTokenDetailActions } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { useOpenMarketDetailChart } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useOpenMarketDetailChart';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { buildMarketTokenDetailPreview } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPreview';
@@ -17,6 +18,7 @@ import {
   canReuseMarketDetailRoute,
   openOrReplaceMarketDetailRoute,
   prepareMarketDetailTabBarTransition,
+  resolveMarketDetailTab,
 } from '@onekeyhq/kit/src/views/Market/utils/marketDetailNavigation';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -25,7 +27,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ERootRoutes,
   ETabMarketRoutes,
-  ETabRoutes,
   type ITabMarketParamList,
 } from '@onekeyhq/shared/src/routes';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
@@ -33,6 +34,8 @@ import { closeExtensionPopupAfterExpandTabOpen } from '@onekeyhq/shared/src/util
 import { requireMarketAssetVariant } from '@onekeyhq/shared/src/utils/marketAssetVariant';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IMarketTokenDetailPreview } from '@onekeyhq/shared/types/marketV2';
+
+import { getMarketToken24hQuote } from '../utils/tokenListHelpers';
 
 import type { IMarketToken as IMarketHomeToken } from '../MarketTokenData';
 
@@ -53,9 +56,9 @@ interface IMarketToken extends Partial<IMarketHomeToken> {
 
 interface IUseToDetailPageOptions {
   /**
-   * Switch to Market tab first before navigating to detail page.
-   * - On mobile (native): switches to Discovery tab first, then pushes detail
-   * - On desktop/web: switches to Market tab first, then pushes detail
+   * For a caller outside the stack of a tab, such as the search modal.
+   * - On a phone: pushes the detail on the tab the user is on
+   * - Elsewhere: switches to the Market tab and pushes the detail there
    */
   switchToMarketTabFirst?: boolean;
   /**
@@ -96,6 +99,7 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
     useAppNavigation<IPageNavigationProp<ITabMarketParamList>>();
   const { name: currentRouteName } = useRoute();
   const tokenDetailActions = useTokenDetailActions();
+  const openMarketDetailChart = useOpenMarketDetailChart();
   const media = useMedia();
   const preloadLayout =
     media.gtLg && !platformEnv.isNative ? 'desktop' : 'mobile';
@@ -115,19 +119,25 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
       return undefined;
     }
 
+    const homeItem = item as IMarketHomeToken;
     const tokenDetailPreview = buildMarketTokenDetailPreview({
-      ...(item as IMarketHomeToken),
+      ...homeItem,
       address: previewAddress,
       networkId: item.networkId,
       symbol: item.symbol,
       isNative: item.isNative,
+      ...getMarketToken24hQuote(homeItem),
     });
 
     return tokenDetailPreview;
   }, []);
 
   const toMarketDetailPage = useCallback(
-    async (selectedItem: IMarketToken) => {
+    async (
+      selectedItem: IMarketToken,
+      // Given when the navigation waited after the tap.
+      { tappedAt = Date.now() }: { tappedAt?: number } = {},
+    ) => {
       if (
         travelModeManager.getRuntimeEnvironmentSync().profile.kind ===
         'travel-mode'
@@ -239,8 +249,8 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
                 price:
                   resolvedItem.price ?? resolvedItem.tokenDetailPreview?.price,
                 change24h:
-                  resolvedItem.change24h ??
-                  resolvedItem.tokenDetailPreview?.change24h,
+                  getMarketToken24hQuote(resolvedItem as IMarketHomeToken)
+                    .change24h ?? resolvedItem.tokenDetailPreview?.change24h,
               },
             }
           : undefined),
@@ -314,6 +324,23 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
       const shouldReplaceCurrentDetail = Boolean(
         options?.replaceCurrentDetail && !shouldUpdateCurrentDetail,
       );
+      // Assets and stocks chart their own data, not the token's.
+      if (!stockId && !marketTokenId) {
+        openMarketDetailChart({
+          isNative: Boolean(resolvedItem.isNative),
+          isPageReused:
+            shouldUpdateCurrentDetail ||
+            Boolean(
+              options?.switchToMarketTabFirst &&
+              resolveMarketDetailTab(detailRouteName).isPageReused,
+            ),
+          marketTokenCategory,
+          networkId: resolvedItem.networkId,
+          openedAt: tappedAt,
+          symbol: resolvedItem.symbol,
+          tokenAddress: navigationPreview?.address ?? resolvedItem.tokenAddress,
+        });
+      }
 
       // Check if in extension popup/side panel
       if (
@@ -385,8 +412,6 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
           }
         }
 
-        const targetTab = ETabRoutes.Market;
-
         if (marketDetailShellPreloadPromise && !pendingMarketAssetId) {
           await marketDetailShellPreloadPromise;
           if (navigationGenerationRef.current !== navigationGeneration) {
@@ -396,7 +421,7 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
         // Select the tab and detail together. Desktop preview state is initialized
         // by the destination route, never by the still-visible previous detail.
         rootNavigationRef.current?.navigate(ERootRoutes.Main, {
-          screen: targetTab,
+          screen: resolveMarketDetailTab(detailRouteName).tab,
           params: {
             screen: detailRouteName,
             params,
@@ -465,6 +490,7 @@ export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
       intl,
       navigation,
       buildPreviewTokenDetail,
+      openMarketDetailChart,
       options?.switchToMarketTabFirst,
       options?.from,
       options?.marketTokenCategory,

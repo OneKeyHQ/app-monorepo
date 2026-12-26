@@ -6,6 +6,7 @@ import type {
   IMarketTokenKLineResponse,
 } from '@onekeyhq/shared/types/marketV2';
 
+import { fetchMarketTokenKLine } from './marketKLineRequest';
 import { sliceKLineRequest } from './sliceKLineRequest';
 
 const MIN_KLINE_TIME_SPAN_SECONDS = 2 * 24 * 60 * 60;
@@ -307,7 +308,10 @@ async function fetchFallbackIfNeeded({
   if (!hasValidKLineResponse(data) && hasKLinePoints(fallbackData)) {
     onPrimaryKLineDataUnavailable?.();
   }
-  return fallbackData ?? (hasValidKLineResponse(data) ? data : null);
+  if (hasKLinePoints(fallbackData)) {
+    return fallbackData;
+  }
+  return hasValidKLineResponse(data) ? data : null;
 }
 
 export async function fetchMarketKLineData({
@@ -343,7 +347,7 @@ export async function fetchMarketKLineData({
 
   try {
     const data = normalizeKLineResponse(
-      await backgroundApiProxy.serviceMarketV2.fetchMarketTokenKline({
+      await fetchMarketTokenKLine({
         tokenAddress,
         networkId,
         interval,
@@ -370,16 +374,17 @@ export async function fetchMarketKLineData({
     );
   } catch (error) {
     console.error('Failed to fetch kline data:', error);
+    const fallbackData = await fetchKLineDataFallback({
+      tokenAddress,
+      networkId,
+      interval,
+      timeFrom,
+      timeTo,
+      kLineDataFallback,
+      onFallbackKLineData,
+    });
     return finalizeKLineResponse(
-      await fetchKLineDataFallback({
-        tokenAddress,
-        networkId,
-        interval,
-        timeFrom,
-        timeTo,
-        kLineDataFallback,
-        onFallbackKLineData,
-      }),
+      hasKLinePoints(fallbackData) ? fallbackData : null,
       onPointType,
     );
   }

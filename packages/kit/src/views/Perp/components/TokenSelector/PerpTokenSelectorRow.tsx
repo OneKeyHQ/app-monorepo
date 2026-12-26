@@ -20,6 +20,7 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
+import { useTradingTabPress } from '@onekeyhq/kit/src/components/useTradingTabPress';
 import {
   LeverageBadge,
   PerpDexBadge,
@@ -68,6 +69,7 @@ interface IPerpTokenSelectorRowProps {
   onPress: (name: string) => void;
   quickAddChecked?: boolean;
   isOnModal?: boolean;
+  active?: boolean;
   skipMarkRequired?: boolean;
   desktopLayout?: IDesktopRowLayout;
   isCurrentMarket?: boolean;
@@ -184,6 +186,7 @@ export const FavoriteButton = memo(
       [coin, isSpot, toggleFavorite],
     );
 
+    const guardedToggle = useTradingTabPress(handleToggle);
     return (
       <IconButton
         testID="perp-already-favorite-icon-btn"
@@ -199,7 +202,7 @@ export const FavoriteButton = memo(
           color: isFavorite ? '$iconActive' : '$iconSubdued',
           size: iconSize ?? (isMobile ? '$5' : '$3'),
         }}
-        onPress={handleToggle}
+        onPress={guardedToggle}
         stopPropagation
       />
     );
@@ -1025,7 +1028,8 @@ const TokenSelectorRowDesktop = memo(() => {
 TokenSelectorRowDesktop.displayName = 'TokenSelectorRowDesktop';
 
 const TokenSelectorRowMobile = memo(() => {
-  const { onPress, token } = useTokenSelectorRowContext();
+  const { onPress: selectToken, token } = useTokenSelectorRowContext();
+  const onPress = useTradingTabPress(selectToken);
 
   const content = useMemo(
     () => (
@@ -1061,6 +1065,7 @@ TokenSelectorRowMobile.displayName = 'TokenSelectorRowMobile';
 
 const SpotTokenSelectorRowInner = memo(
   ({
+    active,
     spotUniverse,
     onPress,
     isOnModal,
@@ -1069,6 +1074,7 @@ const SpotTokenSelectorRowInner = memo(
     isKeyboardSelected,
     registerKeyboardRow,
   }: {
+    active?: boolean;
     spotUniverse: ISpotUniverse;
     onPress: (name: string) => void;
     isOnModal?: boolean;
@@ -1078,7 +1084,7 @@ const SpotTokenSelectorRowInner = memo(
     registerKeyboardRow?: (coin: string, node: unknown) => void;
   }) => {
     // Use pair name (@107 or PURR/USDC) as key — matches universe.name
-    const ctx = useSpotAssetCtxByPair(spotUniverse.name);
+    const ctx = useSpotAssetCtxByPair(spotUniverse.name, active);
     const [spotMarketCaps] = useSpotExternalMarketCapsAtom();
     const markPx = ctx?.markPx || '0';
     const prevDayPx = Number(ctx?.prevDayPx || 0);
@@ -1192,6 +1198,7 @@ const PerpTokenSelectorRowPerps = memo(
     mockedToken,
     onPress,
     isOnModal,
+    active,
     skipMarkRequired,
     quickAddChecked,
     desktopLayout,
@@ -1205,6 +1212,7 @@ const PerpTokenSelectorRowPerps = memo(
     const tokenMaxLeverage = mockedToken.tokenMaxLeverage ?? 0;
 
     const { assetCtx, isLoading } = usePerpsAssetCtx({
+      active,
       assetId: tokenAssetId,
       dexIndex: mockedToken.dexIndex,
       skipMarkRequired,
@@ -1291,6 +1299,7 @@ const PerpTokenSelectorRow = memo(
     mockedToken,
     onPress,
     isOnModal,
+    active,
     skipMarkRequired,
     quickAddChecked,
     desktopLayout,
@@ -1302,6 +1311,7 @@ const PerpTokenSelectorRow = memo(
     if (mockedToken.spotUniverse) {
       return (
         <SpotTokenSelectorRowInner
+          active={active}
           spotUniverse={mockedToken.spotUniverse}
           onPress={onPress}
           isOnModal={isOnModal}
@@ -1320,6 +1330,7 @@ const PerpTokenSelectorRow = memo(
         onPress={onPress}
         isOnModal={isOnModal}
         quickAddChecked={quickAddChecked}
+        active={active}
         skipMarkRequired={skipMarkRequired}
         desktopLayout={desktopLayout}
         isCurrentMarket={isCurrentMarket}

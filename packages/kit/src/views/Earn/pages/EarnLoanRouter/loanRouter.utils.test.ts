@@ -130,14 +130,15 @@ describe('Aave native reserve wrapped funding', () => {
     reserveAddress: address,
     token: token('WETH', address),
   };
-  const source = market('Core', '0xcore', [eth, weth], [borrowAsset('USDC')]);
+  const usdc = borrowAsset('USDC');
+  const source = market('Core', '0xcore', [eth, weth], [usdc]);
   const [nativeRoute] = buildLoanRoutes({
     markets: [source],
     collateralSymbol: 'ETH',
     borrowSymbol: 'USDC',
   });
   it('keeps an explicit WETH directory pair distinct from the native ETH route', () => {
-    const directoryRouteKey = `aave:evm--1:0xcore|${address}|0xusdc`;
+    const directoryRouteKey = `aave:evm--1:${source.market.marketAddress}|${address}|${usdc.reserveAddress}`;
     const picks = {
       markets: [source],
       collateral: { kind: 'token' as const, symbol: 'WETH' },
@@ -1121,14 +1122,30 @@ describe('getLoanRouteMetrics', () => {
 });
 
 describe('rankLoanRoutes', () => {
+  const route = (key: string) => ({ key, marketLabel: key }) as ILoanRoute;
+
   it('puts the markets that can take the loan first, best plan first', () => {
-    const route = (key: string) => ({ key, marketLabel: key }) as ILoanRoute;
     const ranked = rankLoanRoutes([
       { route: route('a'), metrics: { netApy: 5, block: { kind: 'account' } } },
       { route: route('b'), metrics: { netApy: 1 } },
       { route: route('c'), metrics: { netApy: 3 } },
     ]);
     expect(ranked.map((item) => item.route.key)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('keeps gains ahead of losses without comparing percentages to currency', () => {
+    const ranked = rankLoanRoutes([
+      { route: route('cost'), metrics: { annualNet: -2 } },
+      { route: route('loss'), metrics: { netApy: -5, annualNet: -1 } },
+      { route: route('gain'), metrics: { annualNet: 20 } },
+      { route: route('rate'), metrics: { netApy: 1, annualNet: 2 } },
+    ]);
+    expect(ranked.map((item) => item.route.key)).toEqual([
+      'rate',
+      'gain',
+      'loss',
+      'cost',
+    ]);
   });
 });
 
@@ -1507,6 +1524,112 @@ describe('getLoanCardMetrics', () => {
       isReference: false,
     });
     expect(metrics.ltv).toBeCloseTo(0.25);
+  });
+
+  const held = facts({
+    collateralPrice: 3000,
+    collateralValue: 10,
+    weightedCollateral: 7.8,
+    debt: 5,
+    debtValue: 5,
+    borrowableNow: 2.3,
+    positionNetValue: 5,
+    positionAnnualNet: -0.3,
+  });
+  const plan = {
+    route: highSupply,
+    facts: held,
+    collateralAmount: '0.003',
+    borrowAmount: '1',
+  };
+
+  it('compares just the new loan while the form and risk limits include the existing position', () => {
+    const card = getLoanCardMetrics({ ...plan, isReference: false });
+    const form = getLoanRouteMetrics(plan);
+    // Supply earns 9 × 2%, borrowing costs 1 × 10%. The plan puts in 8 net.
+    expect(card.annualNet).toBeCloseTo(0.08);
+    expect(card.netApy).toBeCloseTo(1);
+    expect(form.netApyBefore).toBeCloseTo(-6);
+    expect(form.netApy).toBeCloseTo((-0.22 / 13) * 100);
+    expect(card.healthFactor).toBeCloseTo((7.8 + 9 * 0.78) / 6);
+    expect(card.ltv).toBeCloseTo(6 / 19);
+    expect(card.maxBorrow).toBe(form.maxBorrow);
+    expect(card.block).toBeUndefined();
+  });
+
+  it('orders cards by the displayed rate even if market prices reverse annual earnings', () => {
+    const higherRate = getLoanCardMetrics({ ...plan, isReference: false });
+    const higherIncome = getLoanCardMetrics({
+      ...plan,
+      route: lowBorrow,
+      facts: facts({ collateralPrice: 3500 }),
+      isReference: false,
+    });
+    expect(higherIncome.annualNet).toBeCloseTo(0.085);
+    expect(higherIncome.netApy).toBeCloseTo((0.085 / 9.5) * 100);
+    const ranked = rankLoanRoutes([
+      { route: lowBorrow, metrics: higherIncome },
+      { route: highSupply, metrics: higherRate },
+    ]);
+    expect(ranked[0].route).toBe(highSupply);
+  });
+
+  it('keeps a funded reference card at the pair rate and a borrow-only card at yearly cost', () => {
+    const reference = getLoanCardMetrics({
+      ...plan,
+      borrowAmount: '',
+      isReference: true,
+    });
+    expect(reference.netApy).toBeCloseTo(-6);
+    const borrowOnly = { ...plan, collateralAmount: '' };
+    const card = getLoanCardMetrics({ ...borrowOnly, isReference: false });
+    expect(card.netApy).toBeUndefined();
+    expect(card.annualNet).toBeCloseTo(-0.1);
+    expect(getLoanRouteMetrics(borrowOnly).netApy).toBeCloseTo(-10);
+  });
+
+  it('does not substitute the existing rate for an unpriced loan', () => {
+    const card = getLoanCardMetrics({
+      ...plan,
+      facts: { ...held, borrowPrice: undefined },
+      isReference: false,
+    });
+    expect(card.block?.kind).toBe('dataUnavailable');
+    expect(card.netApy).toBeUndefined();
+    expect(card.annualNet).toBeUndefined();
+  });
+
+  it('shows annual cost when the supplied and borrowed values are exactly equal', () => {
+    const equal = {
+      ...plan,
+      facts: { ...held, collateralPrice: 2001, borrowableNow: 100 },
+      collateralAmount: '0.1',
+      borrowAmount: '200.1',
+      isReference: false,
+    };
+    const card = getLoanCardMetrics(equal);
+    expect(card.netApy).toBeUndefined();
+    expect(card.annualNet).toBeCloseTo(-16.008);
+    const positive = getLoanCardMetrics({
+      ...equal,
+      borrowAmount: '200.099999',
+    });
+    expect(positive.netApy).toBeCloseTo(-1_600_799_990, 1);
+  });
+
+  it('preserves the rate for a small positive difference at token precision', () => {
+    const card = getLoanCardMetrics({
+      route: {
+        ...highSupply,
+        collateral: { ...highSupply.collateral, symbol: 'ETH', decimals: 18 },
+        borrow: { ...highSupply.borrow, borrowApy: 2 },
+      },
+      facts: { ...held, collateralPrice: 2000, borrowableNow: 1000 },
+      collateralAmount: '1.0000000000000001',
+      borrowAmount: '2000',
+      isReference: false,
+    });
+    expect(card.netApy).toBeCloseTo(2);
   });
 });
 

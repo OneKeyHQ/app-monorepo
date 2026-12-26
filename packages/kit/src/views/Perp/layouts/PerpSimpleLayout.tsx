@@ -34,6 +34,7 @@ import {
   usePerpTokenSelectorTabsAtom,
   usePerpsActiveAccountAtom,
   usePerpsComputedAccountValueAtom,
+  usePerpsCustomSettingsAtom,
   useSettingsValuePersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
@@ -43,7 +44,6 @@ import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type {
   IPerpsAssetPosition,
   IPerpsUniverse,
@@ -61,12 +61,10 @@ import { SimpleOrderSummary } from '../components/Simple/SimpleOrderSummary';
 import { SimplePortfolioTabs } from '../components/Simple/SimplePortfolioTabs';
 import { SimplePositionSummary } from '../components/Simple/SimplePositionCard';
 import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
-import { SimpleTwapEntry } from '../components/Simple/SimpleTwapEntry';
 import { SimpleValue } from '../components/Simple/SimpleValue';
 import { useSimpleMarketFavorites } from '../components/Simple/useSimpleMarketFavorites';
 import { usePerpsAccountDisplayState } from '../hooks/usePerpsAccountDisplayState';
 import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
-import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import {
   usePerpsAccountScopedCacheAddress,
   usePerpsAccountSelectionState,
@@ -80,7 +78,10 @@ import {
 } from '../utils/accountScopedData';
 import { loadPerpsCachedData } from '../utils/perpsCachedData';
 import { simpleUsd } from '../utils/simpleDisplay';
-import { getSimpleOrderSummary } from '../utils/simpleOrderSummary';
+import {
+  getSimpleOrderSummary,
+  isSimpleLimitOrder,
+} from '../utils/simpleOrderSummary';
 import {
   buildSimplePerpMarketTabs,
   getPerpTokenSelectorDynamicTabItems,
@@ -129,27 +130,35 @@ const SimpleHomePortfolio = memo(
 const SimpleHomePositionRow = memo(
   function SimpleHomePositionRow({
     item,
+    assetId,
+    accountAddress,
     onOpen,
   }: {
     item: IPerpsAssetPosition;
+    assetId?: number;
+    accountAddress?: string;
     onOpen: (coin: string) => void;
   }) {
     return (
       <SimplePositionSummary
         item={item}
+        assetId={assetId}
+        accountAddress={accountAddress}
         onPress={() => onOpen(item.position.coin)}
       />
     );
   },
   (prev, next) => {
-    // The feed also updates liquidation prices and funding, neither of which
-    // is displayed by SimplePositionSummary. Its press handler uses only coin.
     const a = prev.item.position;
     const b = next.item.position;
     return (
       prev.onOpen === next.onOpen &&
+      prev.assetId === next.assetId &&
+      prev.accountAddress === next.accountAddress &&
       a.coin === b.coin &&
       a.szi === b.szi &&
+      a.positionValue === b.positionValue &&
+      a.liquidationPx === b.liquidationPx &&
       a.leverage.type === b.leverage.type &&
       a.leverage.value === b.leverage.value &&
       a.unrealizedPnl === b.unrealizedPnl &&
@@ -174,9 +183,13 @@ const SimpleHomeOrderRow = memo(function SimpleHomeOrderRow({
 
 const SimplePositionRows = memo(function SimplePositionRows({
   positions,
+  marketsByCoin,
+  accountAddress,
   onOpen,
 }: {
   positions: IPerpsAssetPosition[];
+  marketsByCoin: ReadonlyMap<string, IPerpsUniverse>;
+  accountAddress?: string;
   onOpen: (coin: string) => void;
 }) {
   return (
@@ -185,6 +198,8 @@ const SimplePositionRows = memo(function SimplePositionRows({
         <SimpleHomePositionRow
           key={item.position.coin}
           item={item}
+          assetId={marketsByCoin.get(item.position.coin)?.assetId}
+          accountAddress={accountAddress}
           onOpen={onOpen}
         />
       ))}
@@ -365,17 +380,14 @@ function PerpSimpleLayoutContent() {
     [positions],
   );
   const [perpOrders] = usePerpsActiveOpenOrdersAtom();
-  const { twapOrders } =
-    usePerpsAccountScopedActiveTwapOrders(accountScopedAddress);
-  const openOrders = getPerpsAccountScopedListData({
-    activeAccountAddress: accountScopedAddress,
-    dataAccountAddress: perpOrders.accountAddress,
-    data: perpOrders.openOrders.filter(
-      (order) => !isSpotInstrument(order.coin),
-    ),
-  });
-  const activeTwapOrders = twapOrders.filter(
-    (order) => !isSpotInstrument(order.state.coin),
+  const openOrders = useMemo(
+    () =>
+      getPerpsAccountScopedListData({
+        activeAccountAddress: accountScopedAddress,
+        dataAccountAddress: perpOrders.accountAddress,
+        data: perpOrders.openOrders,
+      }).filter(isSimpleLimitOrder),
+    [accountScopedAddress, perpOrders.accountAddress, perpOrders.openOrders],
   );
   const favorites = useSimpleMarketFavorites();
   const { coins } = favorites;
@@ -466,13 +478,16 @@ function PerpSimpleLayoutContent() {
       currentActions.markAllAssetCtxsNotRequired();
     };
   }, [actions, isHomeFocused]);
+  const marketsByCoin = useMemo(
+    () => new Map(markets?.map((market) => [market.name, market])),
+    [markets],
+  );
   const favoriteMarkets = useMemo(() => {
-    const byName = new Map(markets?.map((market) => [market.name, market]));
     return Array.from(coins).flatMap((coin) => {
-      const market = byName.get(coin);
+      const market = marketsByCoin.get(coin);
       return market ? [market] : [];
     });
-  }, [coins, markets]);
+  }, [coins, marketsByCoin]);
   const marketCategories = useMemo(() => {
     const items = (markets ?? []).map((market) => ({
       tokenName: market.name,
@@ -491,10 +506,20 @@ function PerpSimpleLayoutContent() {
       return { id: tab.tabId, markets: categoryMarkets };
     });
   }, [categoryTabs, favoriteMarkets, markets]);
+  const [{ simpleMarketChartMode }] = usePerpsCustomSettingsAtom();
   const open = useCallback(
     (coin: string, initialPortfolioTab?: IPerpSimplePortfolioTab) => {
       if (!isFocused()) return;
       try {
+        if (simpleMarketChartMode !== 'candles') {
+          void import('../utils/simpleChartHistory')
+            .then(({ getFreshHistory, fetchHistory }) =>
+              getFreshHistory(coin, '1D')
+                ? undefined
+                : fetchHistory(coin, '1D'),
+            )
+            .catch(() => undefined);
+        }
         // The focused destination owns market loading and cancellation. Opening
         // its shell must not wait for background metadata or subscription work.
         const params = { coin, initialPortfolioTab };
@@ -510,7 +535,7 @@ function PerpSimpleLayoutContent() {
         errorToastUtils.toastIfError(error);
       }
     },
-    [isFocused, navigation],
+    [isFocused, navigation, simpleMarketChartMode],
   );
   const isBalancePending =
     isAccountSelectionPending || (hasAccount && value?.isLoading !== false);
@@ -527,9 +552,7 @@ function PerpSimpleLayoutContent() {
     new BigNumber(value.accountValue).lte(0);
   const positionCount =
     accountScopedAddress && !hasPositionSnapshot ? undefined : positions.length;
-  const orderCount = openOrders.length + activeTwapOrders.length;
-  // All active TWAPs share one entry row.
-  const orderRowCount = openOrders.length + (activeTwapOrders.length ? 1 : 0);
+  const orderCount = openOrders.length;
   // Without known positions, SimplePortfolioTabs shows only orders.
   // A saved balance alone doesn't imply any open positions.
   let previewRowCount = 0;
@@ -538,7 +561,7 @@ function PerpSimpleLayoutContent() {
     (isAccountSelectionPending && savedAccountValue !== undefined)
   ) {
     previewRowCount = Math.min(
-      positionCount || (isEmptyAccount ? 0 : orderRowCount),
+      positionCount || (isEmptyAccount ? 0 : orderCount),
       6,
     );
   }
@@ -600,6 +623,7 @@ function PerpSimpleLayoutContent() {
       hasShownHome={hasShownHome || isBesideDetail}
       favorites={favorites}
       categories={marketCategories}
+      categoriesPending={dynamicTabs === null}
       selectedCategoryId={selectedMarketTab.tabId}
       isHomeFocused={isHomeFocused}
       tokenSearchAliases={tokenSearchAliases}
@@ -610,17 +634,19 @@ function PerpSimpleLayoutContent() {
       renderOverview={(preview) => (
         <YStack p="$5" pb="$1" gap="$6">
           <SimpleNetworkAlert />
+          {/* The centered summary already has space above the amount. */}
           <YStack
-            gap="$4"
             px="$5"
-            py="$4"
+            pt="$2"
+            pb="$6"
             {...simplePerpsCardStyle}
             borderRadius="$6"
           >
-            <XStack alignItems="stretch" gap="$4">
+            <XStack alignItems="stretch" gap="$4" mb="$2">
               <YStack flex={1} minWidth={0} gap="$1">
                 <YStack
                   gap="$1"
+                  justifyContent="center"
                   // Reserve both PnL lines before the period selector wraps.
                   minHeight={
                     platformEnv.isNative ? ACCOUNT_SUMMARY_HEIGHT : undefined
@@ -813,12 +839,12 @@ function PerpSimpleLayoutContent() {
               }
             />
             {preview ? (
-              <XStack gap="$3">
+              <XStack gap="$3" mt="$4">
                 <Skeleton flex={1} height={48} radius="round" />
                 <Skeleton flex={1} height={48} radius="round" />
               </XStack>
             ) : (
-              <XStack gap="$3">
+              <XStack gap="$3" mt="$4">
                 <PerpActionButton
                   testID={
                     account.accountAddress
@@ -903,12 +929,16 @@ function PerpSimpleLayoutContent() {
                             />
                           ))}
                         </BatchedPerpRows>
-                        <SimpleTwapEntry count={activeTwapOrders.length} />
                       </SimpleOrderList>
                     ) : null}
                     {activePortfolioTab === 'positions' &&
                     positions.length > 0 ? (
-                      <SimplePositionRows positions={positions} onOpen={open} />
+                      <SimplePositionRows
+                        positions={positions}
+                        marketsByCoin={marketsByCoin}
+                        accountAddress={positionOwner}
+                        onOpen={open}
+                      />
                     ) : null}
                   </>
                 )}
@@ -920,9 +950,10 @@ function PerpSimpleLayoutContent() {
           ) : null}
         </YStack>
       )}
-      renderCategories={(onSelect, indexDecimal) => (
+      renderCategories={(onSelect, indexDecimal, progressPageIds) => (
         <SimpleMarketCategories
           tabs={categoryTabs}
+          progressPageIds={progressPageIds}
           isLoading={dynamicTabs === null}
           selectedId={selectedMarketTab.tabId}
           onSelect={onSelect}

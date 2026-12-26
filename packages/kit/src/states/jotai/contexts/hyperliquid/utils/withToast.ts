@@ -1,6 +1,10 @@
 import { type IToastProps, Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import {
+  isLocalSignCancellation,
+  toPlainErrorObject,
+} from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   extractHyperLiquidErrorMessage,
@@ -10,9 +14,7 @@ import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { ERROR_MESSAGES, ERROR_PATTERNS, TOAST_CONFIGS } from './config';
-import { EErrorType } from './types';
-
-import type { EActionType } from './types';
+import { EActionType, EErrorType } from './types';
 
 const ERROR_LOCALIZATION_TIMEOUT_MS = 300;
 
@@ -155,7 +157,20 @@ export async function withToast<T>(options: IWithToastOptions<T>): Promise<T> {
     if (loadingTimer) clearTimeout(loadingTimer);
     void Promise.resolve()
       .then(async () => {
+        // The signing UI handles cancellation. Keep the rejection for the caller.
+        if (isLocalSignCancellation(error)) {
+          loadingToast?.close();
+          return;
+        }
         const fallbackTitle = extractErrorMessage(error);
+        // This loading card owns the error. The background proxy checks autoToast shortly after rejection.
+        if (
+          (actionType === EActionType.SET_ACCOUNT_MODE ||
+            actionType === EActionType.WITHDRAW) &&
+          (error as { autoToast?: boolean } | undefined)?.autoToast
+        ) {
+          errorToastUtils.toastIfErrorDisable(error);
+        }
         const title = await resolveBeforeTimeout(
           resolveErrorToastTitle(error, fallbackTitle),
           ERROR_LOCALIZATION_TIMEOUT_MS,

@@ -12,6 +12,7 @@ export type ISecurityKeyValue = {
 export type IUseTokenSecurityParams = {
   tokenAddress?: string;
   networkId: string;
+  isDetailReady?: boolean;
 };
 
 export type IUseTokenSecurityResult = {

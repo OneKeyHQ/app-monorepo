@@ -13,23 +13,57 @@ import {
   buildStockPriceLineChartTimeExtension,
 } from './StockPriceLineChart';
 
+import type { IChartZoneLabel } from '../LightweightChart/types';
+
 let mockOnLayout:
   | ((event: { nativeEvent: { layout: { width: number } } }) => void)
   | undefined;
-let mockChartData: IMarketTokenChart;
+type IMockChartProps = {
+  data: IMarketTokenChart;
+  priceFormatter: (value: number) => string;
+  priceFormatBase: number;
+  priceScaleMinimumWidth?: number;
+  priceScaleMargins: { top: number; bottom: number };
+  onPlotWidthChange?: (width: number) => void;
+  referenceLine?: { price: number };
+  priceZone?: { price: number };
+  lastValueLabelColor?: string;
+  nativeScrubOptions?: {
+    labels?: Record<string, { time: string; price?: string }>;
+  };
+  onHover: (point: {
+    time: number;
+    price: number;
+    x: number;
+    y: number;
+    zoneLabels?: IChartZoneLabel[];
+  }) => void;
+};
+let mockChartProps: IMockChartProps;
 
 jest.mock('@onekeyhq/components', () => ({
+  SizableText: ({ children }: { children?: ReactNode }) => (
+    <span>{children}</span>
+  ),
   Stack: ({
     children,
     onLayout,
     testID,
+    top,
+    width,
   }: {
     children?: ReactNode;
     onLayout?: typeof mockOnLayout;
     testID?: string;
+    top?: number;
+    width?: number;
   }) => {
     if (testID === 'simple-chart') mockOnLayout = onLayout;
-    return <div>{children}</div>;
+    return (
+      <div data-testid={testID} style={{ top, width }}>
+        {children}
+      </div>
+    );
   },
 }));
 
@@ -63,8 +97,8 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: { isNative: false },
 }));
 jest.mock('../LightweightChart', () => ({
-  LightweightChart: ({ data }: { data: IMarketTokenChart }) => {
-    mockChartData = data;
+  LightweightChart: (props: IMockChartProps) => {
+    mockChartProps = props;
     return null;
   },
 }));
@@ -83,13 +117,13 @@ it('preserves the sampled series while a tab is hidden and shown at the same wid
     <StockPriceLineChart data={data} height={240} testID="simple-chart" />,
   );
   measure(480);
-  const sampled = mockChartData;
+  const sampled = mockChartProps.data;
   expect(sampled.length).toBeLessThan(data.length);
 
   measure(0);
-  expect(mockChartData).toBe(sampled);
+  expect(mockChartProps.data).toBe(sampled);
   measure(480);
-  expect(mockChartData).toBe(sampled);
+  expect(mockChartProps.data).toBe(sampled);
 });
 
 it('keeps live updates and real width changes working after a hidden measurement', () => {
@@ -97,7 +131,7 @@ it('keeps live updates and real width changes working after a hidden measurement
     <StockPriceLineChart data={data} height={240} testID="simple-chart" />,
   );
   measure(480);
-  const sampledCount = mockChartData.length;
+  const sampledCount = mockChartProps.data.length;
   measure(0);
 
   const updated: IMarketTokenChart = [...data, [288 * 300, 500]];
@@ -106,12 +140,196 @@ it('keeps live updates and real width changes working after a hidden measurement
   );
   // Web hands the chart local wall-clock times, so compare on that scale.
   const lastChartPoint = createLocalTimeScale(updated).data.at(-1);
-  expect(mockChartData.length).toBeLessThan(updated.length);
-  expect(mockChartData.at(-1)).toEqual(lastChartPoint);
+  expect(mockChartProps.data.length).toBeLessThan(updated.length);
+  expect(mockChartProps.data.at(-1)).toEqual(lastChartPoint);
 
   measure(960);
-  expect(mockChartData.length).toBeGreaterThan(sampledCount);
-  expect(mockChartData.at(-1)).toEqual(lastChartPoint);
+  expect(mockChartProps.data.length).toBeGreaterThan(sampledCount);
+  expect(mockChartProps.data.at(-1)).toEqual(lastChartPoint);
+});
+
+it.each([
+  ['above', 101, '#666666'],
+  ['below', 99, '#666666'],
+  ['above', 99, '#00aa00'],
+  ['below', 101, '#00aa00'],
+  ['below', 100, '#00aa00'],
+] as const)(
+  'colors the %s zone at a latest price of %s',
+  (side, price, color) => {
+    const priceZone = {
+      price: 100,
+      side,
+      color: '#999999',
+      axisLabelColor: '#666666',
+    };
+    render(
+      <StockPriceLineChart
+        data={[
+          [1, 90],
+          [2, price],
+        ]}
+        height={240}
+        priceZone={priceZone}
+        showCurrentPriceLabel
+      />,
+    );
+    expect(mockChartProps.priceZone).toEqual(priceZone);
+    expect(mockChartProps.lastValueLabelColor).toBe(color);
+  },
+);
+
+it('reserves the off-scale label width and reports the fitted plot width', () => {
+  const onPlotWidthChange = jest.fn();
+  render(
+    <StockPriceLineChart
+      data={data}
+      height={240}
+      priceScaleMinimumWidth={108}
+      onPlotWidthChange={onPlotWidthChange}
+    />,
+  );
+  expect(mockChartProps.priceScaleMinimumWidth).toBe(108);
+  expect(mockChartProps.onPlotWidthChange).toBe(onPlotWidthChange);
+});
+
+it('uses the pair formatter on the axis and hover card and preserves its protection line', () => {
+  const referenceLine = { price: 0.95, color: '#ee6600' };
+  const view = render(
+    <StockPriceLineChart
+      data={data}
+      height={240}
+      testID="simple-chart"
+      valueFormatter={(value) => value.toFixed(5)}
+      priceFormatBase={100_000}
+      referenceLine={referenceLine}
+    />,
+  );
+  measure(480);
+  expect(mockChartProps.referenceLine).toEqual(referenceLine);
+  expect(mockChartProps.priceFormatBase).toBe(100_000);
+  expect(mockChartProps.priceFormatter(0.987_65)).toBe('0.98765');
+  act(() =>
+    mockChartProps.onHover({ time: 300, price: 0.987_65, x: 100, y: 110 }),
+  );
+  expect(view.getByText('0.98765')).toBeTruthy();
+});
+
+it('keeps the price tooltip clear of a visible protection label and restores it on exit', () => {
+  const view = render(
+    <StockPriceLineChart
+      data={data}
+      height={240}
+      testID="simple-chart"
+      valueFormatter={String}
+      hoverLabelLargePrice
+    />,
+  );
+  measure(480);
+  const hover = (y: number, zoneLabels?: IChartZoneLabel[]) => {
+    act(() =>
+      mockChartProps.onHover({ time: 300, price: 101, x: 340, y, zoneLabels }),
+    );
+    return Number.parseFloat(
+      view.getByTestId('stock-price-line-chart-hover-label').style.top,
+    );
+  };
+  const original = hover(155);
+  const above = hover(155, [{ left: 230, right: 310, top: 120, bottom: 131 }]);
+  expect(above + 50).toBeLessThan(120);
+  expect(
+    hover(40, [{ left: 230, right: 310, top: 22, bottom: 33 }]),
+  ).toBeGreaterThan(33);
+  expect(hover(155)).toBe(original);
+});
+
+it('keeps a clamped long quote above the cursor when the caption is to its left', () => {
+  const view = render(
+    <StockPriceLineChart
+      data={data}
+      height={280}
+      testID="simple-chart"
+      valueFormatter={() => '0.0000010205714'}
+      hoverLabelLargePrice
+    />,
+  );
+  measure(320);
+  act(() =>
+    mockChartProps.onHover({
+      time: 300,
+      price: 101,
+      x: 155,
+      y: 85,
+      zoneLabels: [{ top: 29, bottom: 47, left: 6, right: 65 }],
+    }),
+  );
+  const card = view.getByTestId('stock-price-line-chart-hover-label');
+  expect(Number.parseFloat(card.style.top) + 50).toBeLessThan(85);
+  // If the caption really does intersect, the price must clear both it and the pointer.
+  act(() =>
+    mockChartProps.onHover({
+      time: 300,
+      price: 101,
+      x: 155,
+      y: 85,
+      zoneLabels: [{ top: 29, bottom: 47, left: 120, right: 200 }],
+    }),
+  );
+  expect(Number.parseFloat(card.style.top)).toBeGreaterThan(85);
+});
+
+it('widens the web hover card for long reciprocal rates and passes valueFormatter to native scrub labels', () => {
+  const view = render(
+    <StockPriceLineChart
+      data={[
+        [100, 0.000_712_427_92],
+        [200, 0.000_642_097_96],
+      ]}
+      height={240}
+      testID="simple-chart"
+      axisValueFormatter={() => '0.00071…'}
+      valueFormatter={(value) => value.toFixed(11)}
+      hoverLabelLargePrice
+    />,
+  );
+  measure(480);
+  expect(mockChartProps.priceFormatter(0.000_712_427_92)).toBe('0.00071…');
+  act(() =>
+    mockChartProps.onHover({
+      time: 100,
+      price: 0.000_712_427_92,
+      x: 100,
+      y: 110,
+    }),
+  );
+  const card = view.getByTestId('stock-price-line-chart-hover-label');
+  expect(Number.parseFloat(card.style.width)).toBeGreaterThan(120);
+  expect(view.getByText('0.00071242792')).toBeTruthy();
+
+  const platformEnv = jest.requireMock<{ default: { isNative: boolean } }>(
+    '@onekeyhq/shared/src/platformEnv',
+  ).default;
+  platformEnv.isNative = true;
+  try {
+    render(
+      <StockPriceLineChart
+        data={[
+          [100, 0.000_712_427_92],
+          [200, 0.000_642_097_96],
+        ]}
+        height={240}
+        axisValueFormatter={() => '0.00071…'}
+        valueFormatter={(value) => value.toFixed(11)}
+        hoverLabelLargePrice
+      />,
+    );
+    expect(mockChartProps.priceFormatter(0.000_712_427_92)).toBe('0.00071…');
+    expect(mockChartProps.nativeScrubOptions?.labels?.[100]?.price).toBe(
+      '0.00071242792',
+    );
+  } finally {
+    platformEnv.isNative = false;
+  }
 });
 
 describe('buildStockPriceLineChartTimeExtension', () => {
@@ -259,4 +477,21 @@ describe('buildStockPriceLineChartTimeExtension', () => {
       }),
     ).toHaveLength(1500);
   });
+});
+
+it('caps the height of the line only where the chart is taller', () => {
+  const lineHeight = (height: number, maxLineHeight?: number) => {
+    render(
+      <StockPriceLineChart
+        data={data}
+        height={height}
+        maxLineHeight={maxLineHeight}
+      />,
+    );
+    const { top, bottom } = mockChartProps.priceScaleMargins;
+    return height * (1 - top - bottom);
+  };
+  expect(lineHeight(500)).toBeCloseTo(390);
+  expect(lineHeight(500, 250)).toBeCloseTo(250);
+  expect(lineHeight(300, 250)).toBeCloseTo(234);
 });

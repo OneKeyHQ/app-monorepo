@@ -7,8 +7,8 @@
     "initialScriptRawBytes": 15728640,
     "initialScriptGzipBytes": 3984589,
     "initialScriptBrotliBytes": 3145728,
-    "_allScriptRawBytes_note": "Raised from 125 MiB after adding Swap TWAP async views/dialogs and locale keys (#15136) on top of recent x growth (#15069, #15133), which took total emitted renderer scripts to 125.06 MiB (131138139 bytes) while initial startup scripts remained at 14.27 MiB / 15.00 MiB. 126 MiB restores ~0.9 MiB of headroom.",
-    "allScriptRawBytes": 132120576,
+    "_allScriptRawBytes_note": "Raised from 127 MiB on x for the lazy @onekeyfe/zcash-{runtime,keys}@0.1.2 NU8/V7 upgrade (#15311). The previous 127 MiB budget covered the TWAP top-up, holdings, and pair-icon fixes (#15335), which measured ~126.03 MiB on Linux CI. The release branch measured approximately 3.04 MiB of additional scripts from the Zcash WASM upgrade, with zero initial-script growth. The integrated renderer measures 129.04 MiB (135305369 bytes) in the local production Rspack build, with initial scripts at 14.55 MiB / 15.00 MiB. 130 MiB leaves ~0.96 MiB of headroom.",
+    "allScriptRawBytes": 136314880,
     "largestModuleBytes": 665600,
     "forbiddenSources": ["@sentry/", "@sentry-internal/"]
   },

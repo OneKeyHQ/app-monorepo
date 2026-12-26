@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentRef, ReactNode } from 'react';
 
 import { I18nManager, StyleSheet, View } from 'react-native';
@@ -17,6 +10,7 @@ import Animated, {
   useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 
@@ -26,16 +20,24 @@ import {
   clampPageIndex,
   getDragProgress,
   resolveSwipeTarget,
-  resolveWheelStep,
 } from './controlledPagerUtils';
+import { usePagerWheel } from './usePagerWheel';
 
 import type { LayoutChangeEvent, StyleProp, ViewStyle } from 'react-native';
+import type { SharedValue } from 'react-native-reanimated';
 
 const PAGE_ANIMATION = { duration: 280, easing: Easing.out(Easing.cubic) };
+const CONTENT_SNAP = {
+  mass: 1,
+  stiffness: 500,
+  damping: 42,
+  overshootClamping: true,
+} as const;
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  grow: { flexGrow: 1 },
   viewport: {
-    flex: 1,
     width: '100%',
     overflow: 'hidden',
     // Offsets and the track are physical; RTL would flip `left` (blank pages).
@@ -44,8 +46,11 @@ const styles = StyleSheet.create({
   },
   track: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
   page: { position: 'absolute', top: 0, bottom: 0 },
+  preview: { position: 'absolute', top: 0, overflow: 'hidden' },
+  contentPage: { position: 'relative', flexGrow: 1, overflow: 'hidden' },
+  hidden: { display: 'none' },
   // Page content keeps the app's direction inside the LTR track.
-  rtlContent: { flex: 1, direction: 'rtl' },
+  rtlContent: { direction: 'rtl' },
 });
 
 export interface IControlledPagerRenderItemInfo<T> {
@@ -53,6 +58,8 @@ export interface IControlledPagerRenderItemInfo<T> {
   index: number;
   /** True only for the page at the controlled `index`. */
   isActive: boolean;
+  /** Includes pages being revealed during a drag or transition. */
+  isVisible: boolean;
 }
 
 export interface IControlledPagerProps<T> {
@@ -60,12 +67,25 @@ export interface IControlledPagerProps<T> {
   /** The selected page. Owned by the caller; the pager never changes it. */
   index: number;
   /**
+   * Optional track shared with a tab bar. Initialize it at the selected index
+   * and leave writes to the pager, including when a swipe is cancelled.
+   */
+  indexDecimal?: SharedValue<number>;
+  /**
    * A swipe (or touchpad swipe on web) asked for another page. Update `index`
    * to accept it; keeping the old `index` sends the pager back.
    */
   onIndexChange: (index: number) => void;
+  /** Called once when a horizontal pan starts, before revealing a neighbor. */
+  onSwipeStart?: () => void;
   renderItem: (info: IControlledPagerRenderItemInfo<T>) => ReactNode;
   keyExtractor: (item: T, index: number) => string;
+  /** For short tab sets inside a vertical scroll view. Keep pages mounted
+   * and let only the selected page determine the pager height. */
+  fitContent?: boolean;
+  /** For small, fixed-height tab sets whose lists own independent scroll positions. */
+  keepPagesMounted?: boolean;
+  swipeEnabled?: boolean;
   testID?: string;
 }
 
@@ -77,9 +97,14 @@ export interface IControlledPagerProps<T> {
 export function ControlledPager<T>({
   data,
   index: rawIndex,
+  indexDecimal,
   onIndexChange,
+  onSwipeStart,
   renderItem,
   keyExtractor,
+  fitContent = false,
+  keepPagesMounted = false,
+  swipeEnabled = true,
   testID,
 }: IControlledPagerProps<T>) {
   const count = data.length;
@@ -87,7 +112,8 @@ export function ControlledPager<T>({
   const [pageWidth, setPageWidth] = useState(0);
   // Track position in pages, and the page it is heading to (a drag that
   // interrupts an animation counts from there).
-  const progress = useSharedValue(index);
+  const internalProgress = useSharedValue(index);
+  const progress = indexDecimal ?? internalProgress;
   const target = useSharedValue(index);
   const dragStart = useSharedValue({ progress: index, page: index });
   // JS mirror of `target`, and how often JS moved it; a gesture echoes the
@@ -164,12 +190,15 @@ export function ControlledPager<T>({
       Gesture.Pan()
         .activeOffsetX([-10, 10])
         .failOffsetY([-15, 15])
-        .enabled(pageWidth > 0 && count > 1)
+        .enabled(swipeEnabled && pageWidth > 0 && count > 1)
         .onStart(() => {
           'worklet';
 
           cancelAnimation(progress);
           dragStart.value = { progress: progress.value, page: target.value };
+          if (onSwipeStart) {
+            runOnJS(onSwipeStart)();
+          }
         })
         .onUpdate((event) => {
           'worklet';
@@ -203,15 +232,25 @@ export function ControlledPager<T>({
                 completed: success,
               });
           target.value = nextPage;
-          progress.value = withTiming(nextPage, PAGE_ANIMATION);
+          // The track moves in pages, while the gesture reports pixels/second.
+          progress.value = fitContent
+            ? withSpring(nextPage, {
+                ...CONTENT_SNAP,
+                velocity:
+                  success && !isStale ? -event.velocityX / pageWidth : 0,
+              })
+            : withTiming(nextPage, PAGE_ANIMATION);
           runOnJS(handleSwipeSettled)(nextPage, basePage, targetWrites.value);
         }),
     [
       count,
       dragStart,
+      fitContent,
       handleSwipeSettled,
+      onSwipeStart,
       pageWidth,
       progress,
+      swipeEnabled,
       target,
       targetWrites,
     ],
@@ -228,50 +267,25 @@ export function ControlledPager<T>({
 
   // Web: no image drag ghost; a horizontal touchpad swipe turns one page.
   const viewportRef = useRef<ComponentRef<typeof View>>(null);
-  const wheelRef = useRef({ distance: 0, lockedDirection: 0, lastEventAt: 0 });
-  useEffect(() => {
-    const node = viewportRef.current as unknown as HTMLElement | null;
-    if (platformEnv.isNative || !node?.addEventListener) {
-      return undefined;
-    }
-    const handleDragStart = (event: Event) => event.preventDefault();
-    const handleWheel = (event: WheelEvent) => {
-      const scale = event.deltaMode === 0 ? 1 : 100;
-      const step = resolveWheelStep(wheelRef.current, {
-        deltaX: event.deltaX * scale,
-        deltaY: event.deltaY * scale,
-        ctrlKey: event.ctrlKey,
-        now: event.timeStamp,
-      });
-      if (step === null || count <= 1) {
-        return;
-      }
-      event.preventDefault(); // no page scroll or history swipe
-      const next = clampPageIndex(index + step, count);
-      if (next !== index) {
-        onIndexChange(next);
-      }
-    };
-    node.addEventListener('dragstart', handleDragStart);
-    node.addEventListener('wheel', handleWheel, { passive: false });
-    return () => {
-      node.removeEventListener('dragstart', handleDragStart);
-      node.removeEventListener('wheel', handleWheel);
-    };
-  }, [count, index, onIndexChange]);
+  usePagerWheel(viewportRef, index, count, swipeEnabled, onIndexChange);
 
+  const sizing = fitContent ? styles.grow : styles.fill;
+  const viewportStyle = useMemo(() => [styles.viewport, sizing], [sizing]);
+  const rtlStyle = useMemo(() => [styles.rtlContent, sizing], [sizing]);
   const trackStyles = useMemo<StyleProp<ViewStyle>>(
-    () => [styles.track, trackStyle as ViewStyle],
-    [trackStyle],
+    () => [fitContent ? styles.grow : styles.track, trackStyle as ViewStyle],
+    [fitContent, trackStyle],
   );
-  // Before the first layout only the selected page renders, full width.
+  // In content mode, keep the selected page in flow even as it moves
+  // horizontally. Previews must never stretch the outer scroll view.
+  const offscreenPage = fitContent ? styles.preview : styles.page;
   const pageStyles = useMemo<StyleProp<ViewStyle>[]>(
     () =>
       data.map((_, pageIndex) => [
-        styles.page,
+        fitContent && pageIndex === index ? styles.contentPage : offscreenPage,
         { left: pageIndex * pageWidth, width: pageWidth || '100%' },
       ]),
-    [data, pageWidth],
+    [data, fitContent, index, offscreenPage, pageWidth],
   );
 
   return (
@@ -281,7 +295,7 @@ export function ControlledPager<T>({
         ref={viewportRef}
         testID={testID}
         onLayout={handleLayout}
-        style={styles.viewport}
+        style={viewportStyle}
       >
         <Animated.View style={trackStyles}>
           {data.map((item, pageIndex) => {
@@ -289,26 +303,43 @@ export function ControlledPager<T>({
             // Everything from where the track is to the index and its
             // neighbors, so a long jump (0 → 8) mounts what it slides past
             // before the track moves, and a late range report cannot cut it.
-            const isMounted =
-              pageWidth > 0
-                ? pageIndex >= Math.min(trackRange[0], index - 1) &&
-                  pageIndex <= Math.max(trackRange[1], index + 1)
-                : isActive;
-            return isMounted ? (
+            const isVisible =
+              isActive ||
+              (pageWidth > 0 &&
+                pageIndex >= Math.min(trackRange[0], index) &&
+                pageIndex <= Math.max(trackRange[1], index));
+            const isNeighbor =
+              pageWidth > 0 && Math.abs(pageIndex - index) === 1;
+            // Before layout all pages share x=0. Only draw the selected one.
+            const retainPage = keepPagesMounted && pageWidth > 0;
+            if (!fitContent && !retainPage && !isVisible && !isNeighbor) {
+              return null;
+            }
+            const content = renderItem({
+              item,
+              index: pageIndex,
+              isActive,
+              isVisible,
+            });
+            return (
               <View
                 key={keyExtractor(item, pageIndex)}
-                style={pageStyles[pageIndex]}
+                style={
+                  fitContent && !isVisible
+                    ? styles.hidden
+                    : pageStyles[pageIndex]
+                }
                 aria-hidden={!isActive}
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
+                pointerEvents={fitContent && !isActive ? 'none' : undefined}
               >
                 {I18nManager.isRTL ? (
-                  <View style={styles.rtlContent}>
-                    {renderItem({ item, index: pageIndex, isActive })}
-                  </View>
+                  <View style={rtlStyle}>{content}</View>
                 ) : (
-                  renderItem({ item, index: pageIndex, isActive })
+                  content
                 )}
               </View>
-            ) : null;
+            );
           })}
         </Animated.View>
       </View>

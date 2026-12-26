@@ -1439,23 +1439,6 @@ const BaseDevSettingsSection = () => {
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
-                      {/* Only the desktop-layout Perps chart has the map. */}
-                      {platformEnv.isNative ? null : (
-                        <SectionFieldItem
-                          icon="AlignLeftOutline"
-                          name="enablePerpsLiquidationMap"
-                          testID="dev-settings-perps-liquidation-map"
-                          title="Perps 清算地图"
-                          subtitle={
-                            devSettings.settings?.enablePerpsLiquidationMap
-                              ? '已开启：在桌面布局 Perps 图表的设置 →「清算地图」里打开和调整'
-                              : '默认关闭：图表设置里没有「清算地图」，图表不画清算地图，也不请求清算数据'
-                          }
-                          searchKeywords="perps liquidation map hydromancer 清算 清算图 清算分布 强平 OK-67764"
-                        >
-                          <Switch size={ESwitchSize.small} />
-                        </SectionFieldItem>
-                      )}
                       {EARN_PHONE_PHASES.map((phase) => {
                         const override =
                           devSettings.settings?.earnPhonePhases?.[phase];
@@ -2877,6 +2860,16 @@ const BaseDevSettingsSection = () => {
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
+                      {platformEnv.isNative ? (
+                        <SectionFieldItem
+                          icon="TradeOutline"
+                          name="disableMarketChartEarlyRequest"
+                          title="关闭 Market 图表提前请求"
+                          subtitle="打开详情页时由图表自己发首次请求，用于对比日志 detailChartShown 的耗时"
+                        >
+                          <Switch size={ESwitchSize.small} />
+                        </SectionFieldItem>
+                      ) : null}
                       <SectionFieldItem
                         icon="BrowserOutline"
                         name="allowLocalhostUrlInDAppBrowser"

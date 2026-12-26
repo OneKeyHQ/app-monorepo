@@ -13,7 +13,11 @@ import { StakingAmountInput } from './StakingAmountInput';
 const mockFocus = jest.fn();
 const mockCurrentlyFocusedInput = jest.fn<unknown, []>(() => null);
 let mockLastInputProps:
-  | { showSoftInputOnFocus?: boolean; disableKeyboardShortcuts?: boolean }
+  | {
+      showSoftInputOnFocus?: boolean;
+      disableKeyboardShortcuts?: boolean;
+      inputAccessoryViewID?: string;
+    }
   | undefined;
 
 function MockAmountInput({
@@ -26,6 +30,7 @@ function MockAmountInput({
     onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
     showSoftInputOnFocus?: boolean;
     disableKeyboardShortcuts?: boolean;
+    inputAccessoryViewID?: string;
   };
 }) {
   mockLastInputProps = inputProps;
@@ -47,8 +52,16 @@ function MockAmountInput({
 }
 
 jest.mock('react-native', () => ({
-  InputAccessoryView: ({ children }: { children?: ReactNode }) => (
-    <div>{children}</div>
+  InputAccessoryView: ({
+    nativeID,
+    children,
+  }: {
+    nativeID?: string;
+    children?: ReactNode;
+  }) => (
+    <div data-testid="keyboard-accessory" data-native-id={nativeID}>
+      {children}
+    </div>
   ),
   TextInput: {
     State: { currentlyFocusedInput: () => mockCurrentlyFocusedInput() },
@@ -185,6 +198,34 @@ describe('StakingAmountInput iOS keyboard accessory', () => {
     );
     act(() => jest.advanceTimersByTime(16));
     expect(mockFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it('attaches the percentages to the keyboard of its own field', () => {
+    const view = render(
+      <StakingAmountInput
+        title="Amount"
+        value=""
+        usePercentageKeyboardAccessory
+        onSelectPercentageStage={onSelectPercentageStage}
+      />,
+    );
+    const { nativeId } = view.getByTestId('keyboard-accessory').dataset;
+    expect(nativeId).toBeTruthy();
+    expect(mockLastInputProps?.inputAccessoryViewID).toBe(nativeId);
+  });
+
+  // OK-70031: from its second focus on, iOS counted an empty accessory as 34pt
+  // of keyboard, a gap under the percentages the footer keeps on it
+  it('attaches nothing to the keyboard when the percentages are elsewhere', () => {
+    const view = render(
+      <StakingAmountInput
+        title="Amount"
+        value=""
+        onSelectPercentageStage={onSelectPercentageStage}
+      />,
+    );
+    expect(view.queryByTestId('keyboard-accessory')).toBeNull();
+    expect(mockLastInputProps?.inputAccessoryViewID).toBeUndefined();
   });
 
   it('ignores accessory percentage selections while the input is disabled', () => {

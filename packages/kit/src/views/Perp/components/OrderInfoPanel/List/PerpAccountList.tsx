@@ -9,6 +9,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { MobileTradingTabEmpty } from '@onekeyhq/kit/src/components/MobileTradingTabEmpty';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsLedgerUpdatesAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -23,7 +24,6 @@ import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import { usePerpDepositOrder } from '../../../hooks/usePerpDeposit';
 import { AccountRow } from '../Components/AccountRow';
-import { PerpMobileEmptyState } from '../Components/PerpMobileEmptyState';
 
 import { CommonTableListView, type IColumnConfig } from './CommonTableListView';
 
@@ -212,8 +212,7 @@ function PerpAccountList({
       listLoading={currentUser?.accountAddress ? !isLoaded : false}
       ListEmptyComponent={
         isMobile ? (
-          <PerpMobileEmptyState
-            contentOffsetY={-96}
+          <MobileTradingTabEmpty
             title={intl.formatMessage({
               id: ETranslations.perp_trade_history_empty,
             })}

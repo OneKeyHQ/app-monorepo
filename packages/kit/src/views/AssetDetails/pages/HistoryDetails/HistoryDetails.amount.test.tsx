@@ -65,6 +65,7 @@ function mockGatedDetails() {
 let mockCurrency = 'usd';
 let mockDetailKey: string | undefined;
 let mockDeepLink = false;
+let mockNotificationAccountId: string | undefined;
 let mockRefreshedHistory: IAccountHistoryTx | undefined;
 let mockNativeSymbol: string | undefined;
 
@@ -73,6 +74,7 @@ beforeEach(() => {
   mockAccountAddresses = undefined;
   mockCurrency = 'usd';
   mockDeepLink = false;
+  mockNotificationAccountId = undefined;
   mockRefreshedHistory = undefined;
   mockNativeSymbol = 'XMR';
 });
@@ -104,6 +106,7 @@ jest.mock('@react-navigation/core', () => ({
       accountId: 'synthetic-account',
       networkId: mockHistory.decodedTx.networkId,
       historyTx: mockDeepLink ? undefined : mockGatedHistory(),
+      notificationAccountId: mockNotificationAccountId,
     },
   }),
 }));
@@ -423,6 +426,14 @@ it.each([
     expect(result.getByRole('heading').textContent).toBe(expected);
   },
 );
+
+// This page also stands in when a notification's transaction can't be loaded.
+it('names the account a notification is about as the account', () => {
+  mockHistory = history('evm--1', '1');
+  mockNotificationAccountId = 'synthetic-account';
+  const result = render(<HistoryDetails />);
+  expect(result.getByText(ETranslations.global_account)).toBeTruthy();
+});
 
 it('continues to show an exact known payment and its fiat value', () => {
   mockHistory = history('xmr--0', '1');
@@ -822,6 +833,17 @@ it('replaces a legacy route amount when the decoded detail arrives', () => {
   );
   expect(assets.getByText('-16')).toBeTruthy();
   expect(assets.queryByText('-2')).toBeNull();
+});
+
+it('converts a local USD fee without a transfer currency to EUR', () => {
+  mockHistory = history('xmr--0', '2');
+  mockHistory.feeFiatCurrency = 'usd';
+  mockHistory.decodedTx.totalFeeInNative = '0.01';
+  mockHistory.decodedTx.totalFeeFiatValue = '5';
+  mockCurrency = 'eur';
+  const result = render(<HistoryDetails />);
+  expect(result.getByText('4')).toBeTruthy();
+  expect(result.queryByText('5')).toBeNull();
 });
 
 it('reopens a USD receipt in EUR with a separate cache entry and converted transfer and fee', () => {

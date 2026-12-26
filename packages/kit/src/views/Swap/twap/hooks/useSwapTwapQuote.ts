@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { useIntl } from 'react-intl';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   useSwapFromTokenAmountAtom,
@@ -16,7 +18,7 @@ import {
   useSwapTwapPriceProtectionConfirmedAtom,
   useSwapTwapPriceProtectionEditedAtom,
   useSwapTwapPriceProtectionPercentAtom,
-  useSwapTwapRateInvertedAtom,
+  useSwapTwapProtectionRateAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
@@ -25,6 +27,8 @@ import {
   clampSwapTwapProtectionPercent,
   getSwapTwapProtectionTier,
   getSwapTwapTotalDurationSeconds,
+  isSwapTwapProtectionPercentInRange,
+  isTwapPartTooSmallMessage,
   validateSwapTwapForm,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -39,10 +43,23 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
+import { isSwapMaxAmountCurrent } from '../../utils/swapAmountUtils';
 import {
   buildSwapBalanceAccountIdentity,
   resolveVerifiedSwapBalance,
 } from '../../utils/swapBalanceOwnerUtils';
+import {
+  type ITwapQuoteMetrics,
+  getTwapTradeFields,
+  logTwapQuote,
+} from '../utils/twapAnalytics';
+import {
+  getTwapMinSellPerPart,
+  getTwapPairKey,
+  resolveTwapRateTarget,
+} from '../utils/twapDisplayUtils';
+
+import type { ITwapProtectionRate } from '../utils/twapDisplayUtils';
 
 const TWAP_QUOTE_DEBOUNCE_MS = 300;
 const TWAP_QUOTE_POLL_MS = 15_000;
@@ -67,23 +84,6 @@ function formatTwapToAmountForInput(amount: string, decimals: number) {
     .toFixed();
 }
 
-function isPartTooSmallMessage(rawMessage?: string) {
-  const message = (rawMessage ?? '').toLowerCase();
-  return (
-    message.includes('part_amount_too_small') ||
-    message.includes('part amount too small') ||
-    message.includes('sellamountdoesnotcoverfee') ||
-    message.includes('sell amount does not cover fee') ||
-    message.includes('provider_min_amount_required') ||
-    message.includes('min amount requires') ||
-    message.includes('minimum sell size') ||
-    message.includes('each part must be at least') ||
-    message.includes('最低金额要求') ||
-    message.includes('最小卖出金额') ||
-    message.includes('每份至少')
-  );
-}
-
 interface ITwapQuoteAnswer {
   // Undefined when the request failed or found no TWAP quote.
   quote?: ISwapTwapQuoteResult;
@@ -93,22 +93,61 @@ interface ITwapQuoteAnswer {
   fromAmount: string;
   priceProtectionPercent: number;
   receivedAt: number;
+  metrics?: ITwapQuoteMetrics;
+}
+
+function isExpired(receivedAt?: number) {
+  return (
+    receivedAt !== undefined && Date.now() - receivedAt > TWAP_QUOTE_MAX_AGE_MS
+  );
 }
 
 export function useSwapTwapQuote({
   paused = false,
-}: { paused?: boolean } = {}) {
+  visitId,
+}: { paused?: boolean; visitId?: string } = {}) {
   const isFocused = useRouteIsFocused();
+  const intl = useIntl();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const [fromToken] = useSwapSelectFromTokenAtom();
   const [toToken] = useSwapSelectToTokenAtom();
-  const [fromTokenAmount] = useSwapFromTokenAmountAtom();
+  const [fromTokenAmount, setFromTokenAmount] = useSwapFromTokenAmountAtom();
   const [, setToTokenAmount] = useSwapToTokenAmountAtom();
   const [fromTokenBalance] = useSwapSelectedFromTokenBalanceAtom();
   const [tokenBalanceMeta] = useSwapSelectedTokenBalanceMetaAtom();
 
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
+
+  const isTwapActive = swapTypeSwitch === ESwapTabSwitchType.TWAP;
+  // Max belongs to the account that filled it. A restored pair may resolve
+  // its account after the draft has already reached the form.
+  const maxSnapshot = fromTokenAmount.maxAmountSnapshot;
+  const canUseInput =
+    !maxSnapshot ||
+    (fromAddressInfo.isAddressInfoReady &&
+      isSwapMaxAmountCurrent({
+        snapshot: maxSnapshot,
+        displayAmount: fromTokenAmount.value,
+        token: fromToken,
+        accountId: fromAddressInfo.accountInfo?.account?.id,
+        accountAddress: fromAddressInfo.address,
+      }));
+  const fromAmount = canUseInput ? fromTokenAmount.value : '';
+  useEffect(() => {
+    if (!isTwapActive || canUseInput || !fromAddressInfo.isAddressInfoReady) {
+      return;
+    }
+    setFromTokenAmount((current) =>
+      current === fromTokenAmount ? { value: '', isInput: true } : current,
+    );
+  }, [
+    canUseInput,
+    fromAddressInfo.isAddressInfoReady,
+    fromTokenAmount,
+    isTwapActive,
+    setFromTokenAmount,
+  ]);
 
   const [intervalSeconds, setIntervalSeconds] =
     useSwapTwapIntervalSecondsAtom();
@@ -117,15 +156,20 @@ export function useSwapTwapQuote({
     useSwapTwapPriceProtectionPercentAtom();
   const [priceProtectionEdited, setPriceProtectionEdited] =
     useSwapTwapPriceProtectionEditedAtom();
-  const [priceProtectionConfirmed, setPriceProtectionConfirmed] =
+  const [storedRate, setProtectionRate] = useSwapTwapProtectionRateAtom();
+  const [storedConfirmation, setConfirmation] =
     useSwapTwapPriceProtectionConfirmedAtom();
-  const [rateInverted, setRateInverted] = useSwapTwapRateInvertedAtom();
 
   const [quoteState, setQuoteState] = useState<ITwapQuoteAnswer | undefined>(
     undefined,
   );
   const [quoteLoading, setQuoteLoading] = useState(false);
-  const [quoteError, setQuoteError] = useState<string | undefined>(undefined);
+  const [fetchError, setFetchError] = useState<{
+    contextKey: string;
+    message: string;
+  }>();
+  // True while the next poll is counting down, so the refresh icon runs with it.
+  const [autoRefreshActive, setAutoRefreshActive] = useState(false);
   const [termsRetryCount, setTermsRetryCount] = useState(0);
 
   const totalDurationSeconds = useMemo(
@@ -142,61 +186,118 @@ export function useSwapTwapQuote({
     [totalDurationSeconds],
   );
 
-  // Derived here because the stored percent follows the schedule one render
-  // late, and the quote is ready for review in that render.
-  const priceProtectionPercent = priceProtectionEdited
-    ? storedProtectionPercent
-    : protectionTier.defaultPercent;
-
-  const pairKey = [
-    fromToken?.networkId ?? '',
-    fromToken?.contractAddress?.toLowerCase() ?? '',
-    Boolean(fromToken?.isNative),
-    toToken?.networkId ?? '',
-    toToken?.contractAddress?.toLowerCase() ?? '',
-    Boolean(toToken?.isNative),
-  ].join('|');
+  const pairKey = getTwapPairKey(fromToken, toToken);
+  const protectionRate =
+    storedRate?.pairKey === pairKey ? storedRate : undefined;
+  const pairChanged = !!storedRate && !protectionRate;
+  useEffect(() => {
+    if (pairChanged) {
+      setProtectionRate(undefined);
+      setPriceProtectionEdited(false);
+      setConfirmation(undefined);
+    }
+  }, [
+    pairChanged,
+    setProtectionRate,
+    setPriceProtectionEdited,
+    setConfirmation,
+  ]);
   // A change here moves the price, so only the server can answer it.
   const contextKey = [
     pairKey,
-    fromTokenAmount.value,
+    fromAmount,
     numberOfParts,
     fromAddressInfo.address?.toLowerCase() ?? '',
     fromAddressInfo.accountInfo?.account?.id ?? '',
   ].join('|');
+  const referenceQuote =
+    quoteState?.contextKey === contextKey ? quoteState.quote : undefined;
+  // A provider message belongs to its quote. Keeping a second copy would
+  // briefly show the previous minimum while the new input is debounced.
+  const quoteError =
+    referenceQuote?.errorMessage ??
+    (fetchError?.contextKey === contextKey ? fetchError.message : undefined);
+  const hasPerPartMinimum = Boolean(
+    getTwapMinSellPerPart(intl, referenceQuote),
+  );
+  // Refresh the percentage from the user's price, never the other way around.
+  const rateTerms = useMemo(() => {
+    if (!protectionRate || !fromToken || !toToken) return undefined;
+    return resolveTwapRateTarget({
+      fromToken,
+      toToken,
+      fromAmount,
+      quote: referenceQuote,
+      rate: protectionRate.rate,
+      toIsBase: protectionRate.toIsBase,
+    });
+  }, [fromToken, toToken, fromAmount, protectionRate, referenceQuote]);
+  const priceProtectionPercent =
+    rateTerms?.priceProtectionPercent ??
+    (priceProtectionEdited && !pairChanged
+      ? storedProtectionPercent
+      : protectionTier.defaultPercent);
   // These do not move the price and are applied to the quote at hand.
   const termsKey = [
     intervalSeconds,
-    priceProtectionPercent,
+    // A refresh can change the derived percent, but it is not a new user
+    // request. Key retries by the fixed target to avoid a feedback loop.
+    protectionRate
+      ? [protectionRate.toIsBase, protectionRate.rate].join(':')
+      : priceProtectionPercent,
     toAddressInfo.address?.toLowerCase() ?? '',
   ].join('|');
+  // A poll may lower the displayed risk and then raise it again. Only an
+  // explicit check can establish a ceiling, never a quote refresh.
+  const orderKey = [contextKey, termsKey].join('|');
+  const priceProtectionConfirmed =
+    storedConfirmation?.orderKey === orderKey &&
+    (!protectionRate || !referenceQuote?.toAmount || !!rateTerms) &&
+    priceProtectionPercent <= storedConfirmation.maxPercent;
+  const setPriceProtectionConfirmed = useCallback(
+    (confirmed: boolean) => {
+      setConfirmation(
+        confirmed
+          ? { orderKey, maxPercent: priceProtectionPercent }
+          : undefined,
+      );
+    },
+    [orderKey, priceProtectionPercent, setConfirmation],
+  );
   // `quote` answers the form as it stands, so review never runs on numbers from
   // an earlier amount or schedule. `displayQuote` also covers the moment a
   // change is being re-quoted: the last answer for the same pair stays on
   // screen instead of blanking out and coming back.
   const quote = useMemo(() => {
-    if (!quoteState?.quote || quoteState.contextKey !== contextKey) {
-      return undefined;
-    }
+    if (!quoteState || !referenceQuote) return undefined;
     if (
-      quoteState.termsKey === termsKey ||
-      // The minimum size depends on the amount and parts only.
-      isPartTooSmallMessage(quoteState.quote.errorMessage)
+      hasPerPartMinimum ||
+      isTwapPartTooSmallMessage(referenceQuote.errorMessage)
     ) {
-      return quoteState.quote;
+      return referenceQuote;
+    }
+    if (protectionRate) {
+      // A rounded percentage alone cannot represent the selected rate.
+      if (!rateTerms?.minPartLimit) return undefined;
+    } else if (quoteState.termsKey === termsKey) {
+      return referenceQuote;
     }
     return applySwapTwapTerms({
-      quote: quoteState.quote,
+      quote: referenceQuote,
       quotedPercent: quoteState.priceProtectionPercent,
       intervalSeconds,
       priceProtectionPercent,
+      minPartLimit: rateTerms?.minPartLimit,
     });
   }, [
-    contextKey,
+    hasPerPartMinimum,
+    referenceQuote,
     intervalSeconds,
     priceProtectionPercent,
     quoteState,
     termsKey,
+    protectionRate,
+    rateTerms,
   ]);
   const displayQuote = useMemo(
     () =>
@@ -221,40 +322,40 @@ export function useSwapTwapQuote({
     // Multiply before dividing: the ratio of a tiny amount to the quoted one
     // can round to 0.
     const estimate = new BigNumber(quotedTo)
-      .multipliedBy(fromTokenAmount.value)
+      .multipliedBy(fromAmount)
       .dividedBy(quoteState?.fromAmount ?? '');
     return estimate.isFinite() && estimate.gte(0)
       ? estimate.toFixed()
       : undefined;
-  }, [
-    displayQuote?.toAmount,
-    fromTokenAmount.value,
-    quote,
-    quoteState?.fromAmount,
-  ]);
-
-  const isTwapActive = swapTypeSwitch === ESwapTabSwitchType.TWAP;
+  }, [displayQuote?.toAmount, fromAmount, quote, quoteState?.fromAmount]);
 
   useEffect(() => {
     if (priceProtectionPercent !== storedProtectionPercent) {
       setPriceProtectionPercent(priceProtectionPercent);
-      setPriceProtectionConfirmed(false);
+    }
+    if (storedConfirmation && !priceProtectionConfirmed) {
+      setConfirmation(undefined);
     }
   }, [
     priceProtectionPercent,
-    setPriceProtectionConfirmed,
-    setPriceProtectionPercent,
     storedProtectionPercent,
+    setPriceProtectionPercent,
+    storedConfirmation,
+    priceProtectionConfirmed,
+    setConfirmation,
   ]);
 
   const handlePriceProtectionChange = useCallback(
-    (nextPercent: number, edited = true) => {
+    (nextPercent: number, edited = true, target?: ITwapProtectionRate) => {
+      setProtectionRate(target ? { ...target, pairKey } : undefined);
       setPriceProtectionEdited(edited);
-      setPriceProtectionConfirmed(false);
+      setConfirmation(undefined);
       setPriceProtectionPercent(clampSwapTwapProtectionPercent(nextPercent));
     },
     [
-      setPriceProtectionConfirmed,
+      pairKey,
+      setProtectionRate,
+      setConfirmation,
       setPriceProtectionEdited,
       setPriceProtectionPercent,
     ],
@@ -288,7 +389,7 @@ export function useSwapTwapQuote({
   const baseFormError = useMemo(
     () =>
       validateSwapTwapForm({
-        fromAmount: fromTokenAmount.value,
+        fromAmount,
         balance: fromAddressInfo.address ? verifiedBalance : undefined,
         numberOfParts,
         intervalSeconds,
@@ -297,7 +398,7 @@ export function useSwapTwapQuote({
       }),
     [
       fromAddressInfo.address,
-      fromTokenAmount.value,
+      fromAmount,
       intervalSeconds,
       numberOfParts,
       priceProtectionConfirmed,
@@ -306,9 +407,8 @@ export function useSwapTwapQuote({
     ],
   );
 
-  const isServerPartTooSmall = isPartTooSmallMessage(
-    quote?.errorMessage ?? quoteError,
-  );
+  const isServerPartTooSmall =
+    hasPerPartMinimum || isTwapPartTooSmallMessage(quoteError);
 
   const formError = useMemo(() => {
     if (
@@ -324,7 +424,7 @@ export function useSwapTwapQuote({
   }, [baseFormError, isServerPartTooSmall]);
 
   const canFetchQuote = useMemo(() => {
-    const amount = new BigNumber(fromTokenAmount.value);
+    const amount = new BigNumber(fromAmount);
     if (
       !isTwapActive ||
       !fromToken ||
@@ -337,15 +437,14 @@ export function useSwapTwapQuote({
       numberOfParts > SWAP_TWAP_MAX_PARTS ||
       !Number.isInteger(intervalSeconds) ||
       intervalSeconds < SWAP_TWAP_MIN_INTERVAL_SECONDS ||
-      !Number.isFinite(priceProtectionPercent) ||
-      priceProtectionPercent <= 0
+      !isSwapTwapProtectionPercentInRange(priceProtectionPercent)
     ) {
       return false;
     }
     return true;
   }, [
     fromToken,
-    fromTokenAmount.value,
+    fromAmount,
     intervalSeconds,
     isTwapActive,
     numberOfParts,
@@ -373,6 +472,7 @@ export function useSwapTwapQuote({
       clearTimeout(pollTimerRef.current);
       pollTimerRef.current = undefined;
     }
+    setAutoRefreshActive(false);
   }, []);
 
   const clearRetryTimer = useCallback(() => {
@@ -385,11 +485,13 @@ export function useSwapTwapQuote({
   // Read when a request is sent. As dependencies of the request, the terms and
   // the token objects a balance refresh replaces would cancel it and start over.
   const latestForm = {
+    visitId,
+    walletType: fromAddressInfo.activeAccount?.wallet?.type,
     accountId: fromAddressInfo.accountInfo?.account?.id,
     canFetchQuote,
     contextKey,
     fromAddress: fromAddressInfo.address,
-    fromAmount: fromTokenAmount.value,
+    fromAmount,
     fromToken,
     intervalSeconds,
     numberOfParts,
@@ -403,7 +505,10 @@ export function useSwapTwapQuote({
   latestFormRef.current = latestForm;
 
   const runFetchQuote = useCallback(
-    async ({ silent = false }: { silent?: boolean } = {}) => {
+    async ({
+      silent = false,
+      trigger = 'input',
+    }: { silent?: boolean; trigger?: ITwapQuoteMetrics['trigger'] } = {}) => {
       clearPollTimer();
       const form = latestFormRef.current;
       if (!form.canFetchQuote || !form.fromToken || !form.toToken) {
@@ -411,31 +516,46 @@ export function useSwapTwapQuote({
       }
       requestIdRef.current += 1;
       const requestId = requestIdRef.current;
-      requestDueAtRef.current = Date.now();
+      const startedAt = Date.now();
+      requestDueAtRef.current = startedAt;
       if (!silent) {
         setQuoteLoading(true);
       }
-      setQuoteError(undefined);
+      setFetchError(undefined);
 
       const userAddress = form.fromAddress || PREVIEW_FALLBACK_EVM_ADDRESS;
-      const buildAnswer = (answer?: ISwapTwapQuoteResult) => ({
-        ...form,
-        quote: answer,
-        receivedAt: Date.now(),
-      });
+      const params = {
+        fromToken: form.fromToken,
+        toToken: form.toToken,
+        fromTokenAmount: form.fromAmount,
+        userAddress,
+        receivingAddress: form.toAddress || userAddress,
+        accountId: form.accountId,
+        numberOfParts: form.numberOfParts,
+        timeBetweenParts: form.intervalSeconds,
+        priceProtectionPercent: form.priceProtectionPercent,
+      };
+      const buildAnswer = (
+        answer?: ISwapTwapQuoteResult,
+        failed = false,
+      ): ITwapQuoteAnswer => {
+        const receivedAt = Date.now();
+        const metrics =
+          !silent && form.visitId
+            ? {
+                trade: getTwapTradeFields(params),
+                visitId: form.visitId,
+                trigger,
+                durationMs: Math.max(0, receivedAt - startedAt),
+                walletType: form.walletType,
+                failed,
+              }
+            : undefined;
+        return { ...form, quote: answer, receivedAt, metrics };
+      };
 
       try {
-        const res = await backgroundApiProxy.serviceSwap.fetchTwapQuote({
-          fromToken: form.fromToken,
-          toToken: form.toToken,
-          fromTokenAmount: form.fromAmount,
-          userAddress,
-          receivingAddress: form.toAddress || userAddress,
-          accountId: form.accountId,
-          numberOfParts: form.numberOfParts,
-          timeBetweenParts: form.intervalSeconds,
-          priceProtectionPercent: form.priceProtectionPercent,
-        });
+        const res = await backgroundApiProxy.serviceSwap.fetchTwapQuote(params);
         if (requestId !== requestIdRef.current) {
           return;
         }
@@ -454,18 +574,15 @@ export function useSwapTwapQuote({
             isInput: false,
           });
         }
-        if (res?.errorMessage) {
-          setQuoteError(res.errorMessage);
-        }
       } catch (error) {
         if (requestId !== requestIdRef.current) {
           return;
         }
         const message =
           error instanceof Error ? error.message : String(error ?? '');
-        setQuoteError(message);
+        setFetchError({ contextKey: form.contextKey, message });
         if (!silent) {
-          setQuoteState(buildAnswer());
+          setQuoteState(buildAnswer(undefined, true));
           setToTokenAmount({
             value: '',
             isInput: false,
@@ -479,6 +596,7 @@ export function useSwapTwapQuote({
           pollTimerRef.current = setTimeout(() => {
             void runFetchQuote({ silent: true });
           }, TWAP_QUOTE_POLL_MS);
+          setAutoRefreshActive(true);
         }
       }
     },
@@ -496,6 +614,10 @@ export function useSwapTwapQuote({
   // An error, or a minimum the app cannot recompute, only answers the terms it
   // was asked for. New terms then need a new request.
   const isAnswerForOtherTerms =
+    (!protectionRate ||
+      !!rateTerms?.minPartLimit ||
+      !referenceQuote?.toAmount ||
+      !!referenceQuote.errorMessage) &&
     !quote &&
     quoteState?.contextKey === contextKey &&
     quoteState.termsKey !== termsKey;
@@ -504,6 +626,30 @@ export function useSwapTwapQuote({
       setTermsRetryCount((count) => count + 1);
     }
   }, [isAnswerForOtherTerms, termsKey]);
+
+  // Only the form knows whether a late answer can be reused with new terms.
+  // Consume its metrics once, including when the form discards that answer.
+  const handledMetrics = useRef<ITwapQuoteMetrics | undefined>(undefined);
+  useEffect(() => {
+    const metrics = quoteState?.metrics;
+    if (!metrics || metrics === handledMetrics.current) return;
+    handledMetrics.current = metrics;
+    if (
+      isAnswerForOtherTerms ||
+      quoteState.contextKey !== contextKey ||
+      metrics.visitId !== visitId
+    ) {
+      return;
+    }
+    logTwapQuote(metrics, referenceQuote, isServerPartTooSmall);
+  }, [
+    contextKey,
+    isAnswerForOtherTerms,
+    isServerPartTooSmall,
+    quoteState,
+    referenceQuote,
+    visitId,
+  ]);
 
   useEffect(() => {
     if (!isTwapActive) {
@@ -520,7 +666,7 @@ export function useSwapTwapQuote({
       requestIdRef.current += 1;
       clearPollTimer();
       setQuoteState(undefined);
-      setQuoteError(undefined);
+      setFetchError(undefined);
       setQuoteLoading(false);
       setToTokenAmount({
         value: '',
@@ -532,7 +678,7 @@ export function useSwapTwapQuote({
     if (contextChanged) {
       requestIdRef.current += 1;
       setQuoteLoading(false);
-      setQuoteError(undefined);
+      setFetchError(undefined);
       keepQuoteForDisplayOnly();
     }
 
@@ -542,14 +688,16 @@ export function useSwapTwapQuote({
     }
 
     requestDueAtRef.current = Date.now();
+    // Review can invalidate the quote while this refresh is still debouncing.
+    const scheduledQuoteAt = usableQuoteReceivedAtRef.current;
     const debounceTimer = setTimeout(() => {
       // The form can come back with a quote that still answers it, for one after
       // another recipient was chosen. That quote is refreshed like by the poll.
       const receivedAt = usableQuoteReceivedAtRef.current;
+      const expired = isExpired(receivedAt ?? scheduledQuoteAt);
       void runFetchQuote({
-        silent:
-          receivedAt !== undefined &&
-          Date.now() - receivedAt <= TWAP_QUOTE_MAX_AGE_MS,
+        silent: receivedAt !== undefined && !expired,
+        trigger: expired ? 'expired' : 'input',
       });
     }, TWAP_QUOTE_DEBOUNCE_MS);
 
@@ -606,16 +754,23 @@ export function useSwapTwapQuote({
     toToken,
   ]);
 
+  // The refresh animation can finish after review opens or the form unmounts.
+  const isMounted = useIsMounted();
+  const quotingPausedRef = useRef(false);
+  quotingPausedRef.current = paused || !isFocused;
+  const refreshQuote = useCallback(() => {
+    if (!isMounted.current || quotingPausedRef.current) return;
+    void runFetchQuote({ trigger: 'manual' });
+  }, [isMounted, runFetchQuote]);
+
   // Background refreshes replace the quote about every 20 seconds, so an old
   // one means they kept failing or the app was suspended. Returns true when the
   // quote has to be replaced: it is no longer offered for review, and a new one
   // is asked for unless a recent request is already bringing it.
   const quoteReceivedAt = quoteState?.receivedAt;
+  const quoteExpired = Boolean(quote && isExpired(quoteReceivedAt));
   const refreshExpiredQuote = useCallback(() => {
-    if (
-      quoteReceivedAt === undefined ||
-      Date.now() - quoteReceivedAt <= TWAP_QUOTE_MAX_AGE_MS
-    ) {
+    if (!isExpired(quoteReceivedAt)) {
       return false;
     }
     keepQuoteForDisplayOnly();
@@ -624,13 +779,13 @@ export function useSwapTwapQuote({
       setQuoteLoading(true);
     } else {
       pendingMs = 0;
-      void runFetchQuote({ silent: false });
+      void runFetchQuote({ trigger: 'expired' });
     }
     // Review is disabled meanwhile, so a request that hangs is replaced before it
     // times out. Only once: a slow connection has to get an answer at all.
     clearRetryTimer();
     retryTimerRef.current = setTimeout(() => {
-      void runFetchQuote({ silent: false });
+      void runFetchQuote({ trigger: 'expired' });
     }, TWAP_QUOTE_POLL_MS - pendingMs);
     return true;
   }, [
@@ -640,29 +795,40 @@ export function useSwapTwapQuote({
     runFetchQuote,
   ]);
 
+  let protectionMode: 'rate' | 'percent' | 'default' = 'default';
+  if (protectionRate) protectionMode = 'rate';
+  else if (priceProtectionEdited && !pairChanged) protectionMode = 'percent';
+
   return {
     fromToken,
     toToken,
-    fromAmount: fromTokenAmount.value,
-    verifiedBalance,
+    fromAmount,
     intervalSeconds,
     setIntervalSeconds,
     numberOfParts,
     setNumberOfParts,
-    totalDurationSeconds,
     protectionTier,
+    protectionMode,
+    protectionRate,
+    referenceQuote,
+    protectionQuotePending:
+      canFetchQuote &&
+      isFocused &&
+      !paused &&
+      !referenceQuote &&
+      (quoteLoading || quoteState?.contextKey !== contextKey),
     priceProtectionPercent,
     handlePriceProtectionChange,
     priceProtectionConfirmed,
     setPriceProtectionConfirmed,
-    rateInverted,
-    setRateInverted,
     quote,
+    quoteExpired,
     displayQuote,
-    displayToAmount,
     quoteLoading,
     quoteError,
     formError,
+    autoRefreshActive,
+    refreshQuote,
     refreshExpiredQuote,
   };
 }

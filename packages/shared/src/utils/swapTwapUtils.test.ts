@@ -7,17 +7,21 @@ import { OneKeyLocalError } from '../errors';
 
 import {
   ESwapTwapFormError,
+  SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
   applySwapTwapTerms,
-  getSwapTwapAveragePrice,
   getSwapTwapDuration,
   getSwapTwapMinPartLimit,
   getSwapTwapOrderProgress,
   getSwapTwapPriceCap,
+  getSwapTwapProgressPercent,
   getSwapTwapProtectionTier,
   getSwapTwapRetainedAllowance,
   getSwapTwapTradeAgainPrefill,
   isSwapTwapOrderEnded,
+  normalizeSwapTwapCowEventId,
   parseSwapTwapQuote,
+  parseTwapOrderToken,
+  sanitizeSwapTwapLogoUri,
   shouldListSwapTwapOrder,
   validateSwapTwapForm,
 } from './swapTwapUtils';
@@ -34,19 +38,19 @@ describe('swapTwapUtils', () => {
   test('protection tier boundaries', () => {
     expect(getSwapTwapProtectionTier(6 * HOUR)).toEqual({
       defaultPercent: 5,
-      confirmAbovePercent: 10,
+      confirmAbovePercent: 15,
     });
     expect(getSwapTwapProtectionTier(DAY)).toEqual({
       defaultPercent: 5,
-      confirmAbovePercent: 10,
+      confirmAbovePercent: 15,
     });
     expect(getSwapTwapProtectionTier(DAY + 1)).toEqual({
       defaultPercent: 10,
-      confirmAbovePercent: 20,
+      confirmAbovePercent: 25,
     });
     expect(getSwapTwapProtectionTier(30 * DAY)).toEqual({
       defaultPercent: 15,
-      confirmAbovePercent: 30,
+      confirmAbovePercent: 40,
     });
   });
 
@@ -103,23 +107,43 @@ describe('swapTwapUtils', () => {
       );
     });
 
-    test('price protection above the tier requires confirmation', () => {
+    test.each([
+      [24, HOUR, 15],
+      [7, DAY, 25],
+      [8, DAY, 40],
+    ])(
+      'requires confirmation only above the threshold for %s parts at %s seconds',
+      (numberOfParts, intervalSeconds, threshold) => {
+        const schedule = { ...base, numberOfParts, intervalSeconds };
+        expect(
+          validateSwapTwapForm({
+            ...schedule,
+            priceProtectionPercent: threshold,
+          }),
+        ).toBe(ESwapTwapFormError.NONE);
+        const above = { ...schedule, priceProtectionPercent: threshold + 0.01 };
+        expect(validateSwapTwapForm(above)).toBe(
+          ESwapTwapFormError.PROTECTION_NOT_CONFIRMED,
+        );
+        expect(
+          validateSwapTwapForm({ ...above, priceProtectionConfirmed: true }),
+        ).toBe(ESwapTwapFormError.NONE);
+      },
+    );
+
+    test.each([0, 0.009, 99.991, Number.NaN])(
+      'rejects out-of-range protection %s',
+      (priceProtectionPercent) => {
+        expect(validateSwapTwapForm({ ...base, priceProtectionPercent })).toBe(
+          ESwapTwapFormError.PROTECTION_INVALID,
+        );
+      },
+    );
+
+    test('accepts the minimum protection', () => {
       expect(
-        validateSwapTwapForm({ ...base, priceProtectionPercent: 10 }),
+        validateSwapTwapForm({ ...base, priceProtectionPercent: 0.01 }),
       ).toBe(ESwapTwapFormError.NONE);
-      expect(
-        validateSwapTwapForm({ ...base, priceProtectionPercent: 25 }),
-      ).toBe(ESwapTwapFormError.PROTECTION_NOT_CONFIRMED);
-      expect(
-        validateSwapTwapForm({
-          ...base,
-          priceProtectionPercent: 25,
-          priceProtectionConfirmed: true,
-        }),
-      ).toBe(ESwapTwapFormError.NONE);
-      expect(validateSwapTwapForm({ ...base, priceProtectionPercent: 0 })).toBe(
-        ESwapTwapFormError.PROTECTION_INVALID,
-      );
     });
   });
 
@@ -135,25 +159,6 @@ describe('swapTwapUtils', () => {
     expect(
       getSwapTwapPriceCap({
         cowTwap: { partSellAmount: '1', minPartLimit: '0' },
-        fromDecimals: 6,
-        toDecimals: 8,
-      }),
-    ).toBeUndefined();
-  });
-
-  test('average price', () => {
-    expect(
-      getSwapTwapAveragePrice({
-        executedSellAmount: '20000000000',
-        executedBuyAmount: '18080000',
-        fromDecimals: 6,
-        toDecimals: 8,
-      })?.slice(0, 10),
-    ).toBe('110619.469');
-    expect(
-      getSwapTwapAveragePrice({
-        executedSellAmount: '0',
-        executedBuyAmount: '0',
         fromDecimals: 6,
         toDecimals: 8,
       }),
@@ -216,12 +221,41 @@ describe('swapTwapUtils', () => {
         parts: [],
       }),
     ).toMatchObject({ remainingParts: 0 });
+    expect(getSwapTwapProgressPercent(state)).toBe(50);
+    // 22 fills plus one skipped part out of 40 is exactly 57.5%.
+    expect(
+      getSwapTwapProgressPercent({
+        ...state,
+        numberOfParts: 40,
+        filledParts: 22,
+      }),
+    ).toBe(58);
+    expect(
+      getSwapTwapProgressPercent({
+        ...state,
+        status: ESwapTwapOrderStatus.PARTIALLY_FILLED,
+      }),
+    ).toBe(25);
+    expect(getSwapTwapProgressPercent({ ...state, parts: [] })).toBe(25);
     expect(getSwapTwapOrderProgress(state)).toEqual({
       skippedParts: 1,
       remainingParts: 2,
       currentPartIndex: 3,
       nextPartTime: 1000 + 4 * HOUR,
       unsoldSellAmount: '30',
+    });
+
+    // The orders endpoint sends these values for parts.
+    const endpointParts = ['success', 'expired', 'success', 'pending'].map(
+      (status, idx) => part(idx + 1, status as ESwapTwapPartStatus),
+    );
+    expect(
+      getSwapTwapOrderProgress({ ...state, parts: endpointParts }),
+    ).toMatchObject({
+      skippedParts: 1,
+      remainingParts: 1,
+      currentPartIndex: 4,
+      nextPartTime: 1000 + 4 * HOUR,
     });
   });
 
@@ -380,6 +414,98 @@ describe('swapTwapUtils', () => {
       expect(JSON.stringify(quote)).toBe(before);
     });
 
+    test.each([
+      [0.01, '232129712'],
+      [99.99, '23216'],
+    ] as const)(
+      'rounds up the per-part minimum at %s%% protection',
+      (priceProtectionPercent, minPartLimit) => {
+        const adjusted = applySwapTwapTerms({
+          quote: buildQuote(),
+          quotedPercent: 5,
+          intervalSeconds: HOUR,
+          priceProtectionPercent,
+        });
+        expect(adjusted?.quoteResultCtx?.cowTwap?.minPartLimit).toBe(
+          minPartLimit,
+        );
+        expect(adjusted?.raw).toMatchObject({
+          quoteResultCtx: { cowTwap: { minPartLimit } },
+        });
+      },
+    );
+
+    test.each([0.009, 100])(
+      'rejects a percentage-only edit outside the range (%s)',
+      (priceProtectionPercent) => {
+        expect(
+          applySwapTwapTerms({
+            quote: buildQuote(),
+            quotedPercent: 5,
+            intervalSeconds: HOUR,
+            priceProtectionPercent,
+          }),
+        ).toBeUndefined();
+      },
+    );
+
+    test('writes a stricter exact limit even when the percent is unchanged', () => {
+      const quote = buildQuote();
+      const adjusted = applySwapTwapTerms({
+        quote,
+        quotedPercent: 5,
+        intervalSeconds: DAY,
+        priceProtectionPercent: 5,
+        minPartLimit: '220545282',
+      });
+      expect(adjusted?.quoteResultCtx?.cowTwap?.minPartLimit).toBe('220545282');
+      expect(adjusted?.raw).toMatchObject({
+        quoteResultCtx: {
+          cowTwap: {
+            minPartLimit: '220545282',
+            timeBetweenParts: DAY,
+            serverOnly: 'kept',
+          },
+        },
+      });
+      expect(quote.quoteResultCtx?.cowTwap?.minPartLimit).toBe('220545281');
+    });
+
+    test.each([
+      ['220545280', 5],
+      ['232152928', 5],
+      ['220545281.1', 5],
+      ['0', 5],
+      ['2.20545282e8', 5],
+      ['220545282', 100],
+      ['220545282', Number.NaN],
+    ] as const)(
+      'rejects unsafe exact minimum %s at %s%%',
+      (minPartLimit, priceProtectionPercent) => {
+        expect(
+          applySwapTwapTerms({
+            quote: buildQuote(),
+            quotedPercent: 5,
+            intervalSeconds: DAY,
+            priceProtectionPercent,
+            minPartLimit,
+          }),
+        ).toBeUndefined();
+      },
+    );
+
+    test('rejects an exact limit if the old minimum cannot be reproduced', () => {
+      expect(
+        applySwapTwapTerms({
+          quote: buildQuote('219000000'),
+          quotedPercent: 5,
+          intervalSeconds: DAY,
+          priceProtectionPercent: 5,
+          minPartLimit: '220545282',
+        }),
+      ).toBeUndefined();
+    });
+
     test('keeps the server minimum when only the interval changes', () => {
       const adjusted = applySwapTwapTerms({
         quote: buildQuote('219000000'),
@@ -510,6 +636,43 @@ describe('swapTwapUtils', () => {
     ).toBe('0');
   });
 
+  test('Trade Again keeps a legacy 5-minute schedule without offering it as a new preset', () => {
+    const token = {
+      networkId: 'evm--1',
+      contractAddress: '0xa',
+      symbol: 'USDC',
+      decimals: 6,
+    };
+    const prefill = getSwapTwapTradeAgainPrefill({
+      id: 'legacy',
+      networkId: token.networkId,
+      userAddress: '0xuser',
+      twapSalt: '0x1',
+      twapStaticInput: '0x2',
+      createTxId: '0x3',
+      createdAt: 1,
+      fromToken: token,
+      toToken: { ...token, contractAddress: '0xb', symbol: 'USDT' },
+      fromTokenAmount: '1000',
+      numberOfParts: 99,
+      timeBetweenParts: 300,
+    });
+    expect(SWAP_TWAP_INTERVAL_PRESETS_SECONDS).not.toContain(300);
+    expect(prefill).toMatchObject({
+      timeBetweenParts: 300,
+      numberOfParts: 99,
+      priceProtectionPercent: 5,
+    });
+    expect(
+      validateSwapTwapForm({
+        ...prefill,
+        fromAmount: prefill.fromTokenAmount,
+        intervalSeconds: prefill.timeBetweenParts,
+        priceProtectionConfirmed: false,
+      }),
+    ).toBe(ESwapTwapFormError.NONE);
+  });
+
   test('Trade Again prefills unsold amount and unfilled parts with min 2', () => {
     const token = {
       networkId: 'evm--1',
@@ -562,8 +725,11 @@ describe('swapTwapUtils', () => {
       getSwapTwapTradeAgainPrefill({ ...partial, priceProtectionPercent: 90 }),
     ).toMatchObject({
       priceProtectionEdited: true,
-      priceProtectionPercent: 50,
+      priceProtectionPercent: 90,
     });
+    expect(
+      getSwapTwapTradeAgainPrefill({ ...partial, priceProtectionPercent: 100 }),
+    ).toMatchObject({ priceProtectionPercent: 99.99 });
     expect(getSwapTwapTradeAgainPrefill(partial)).toMatchObject({
       fromTokenAmount: '60000',
       numberOfParts: 3,
@@ -608,6 +774,27 @@ describe('swapTwapUtils', () => {
       }) as ISwapTwapLocalOrder;
     const order = makeOrder(ESwapTwapOrderStatus.OPEN);
     expect(shouldListSwapTwapOrder(order)).toBe(false);
+    const state = order.lastState;
+    if (!state) throw new OneKeyLocalError('Missing order state');
+    expect(
+      shouldListSwapTwapOrder({
+        ...order,
+        lastState: { ...state, hasPartActivity: true, parts: [] },
+      }),
+    ).toBe(true);
+    expect(
+      shouldListSwapTwapOrder({
+        ...order,
+        lastState: {
+          ...state,
+          hasPartActivity: false,
+          parts: state.parts.map((part) => ({
+            ...part,
+            status: ESwapTwapPartStatus.PENDING,
+          })),
+        },
+      }),
+    ).toBe(false);
     expect(
       shouldListSwapTwapOrder(makeOrder(ESwapTwapOrderStatus.CANCELLED)),
     ).toBe(true);
@@ -630,5 +817,79 @@ describe('swapTwapUtils', () => {
         everActiveOnChain: true,
       }),
     ).toBe(true);
+  });
+
+  test('normalizes CoW TWAP event IDs strictly', () => {
+    const valid = '1'.repeat(75);
+    expect(normalizeSwapTwapCowEventId(valid)).toBe(valid);
+    expect(normalizeSwapTwapCowEventId('1'.repeat(60))).toBe('1'.repeat(60));
+    expect(normalizeSwapTwapCowEventId('1'.repeat(78))).toBe('1'.repeat(78));
+    for (const invalid of [
+      undefined,
+      null,
+      123,
+      '',
+      '1'.repeat(59),
+      '1'.repeat(79),
+      '../orders/1',
+      `1${'0'.repeat(65)}a`,
+      ` ${'1'.repeat(70)}`,
+    ]) {
+      expect(normalizeSwapTwapCowEventId(invalid)).toBeUndefined();
+    }
+  });
+
+  test('allows only explicit OneKey HTTPS asset hosts for TWAP token logos', () => {
+    for (const valid of [
+      'https://uni.onekey-asset.com/static/logo/eth.png',
+      'https://uni-test.onekey-asset.com/static/logo/eth.png',
+      'https://common.onekey-asset.com/token/evm-1/0x0.png',
+      'https://asset.onekey-asset.com/token/usdc.png',
+      'https://onekey-asset.com/icon.png',
+      'https://app-assets.onekey.so/token/usdc.png',
+    ]) {
+      expect(sanitizeSwapTwapLogoUri(valid)).toBe(valid);
+    }
+
+    for (const invalid of [
+      undefined,
+      null,
+      123,
+      '',
+      'local-weth',
+      'http://uni.onekey-asset.com/eth.png',
+      'data:image/png;base64,AAAA',
+      ['javascript', 'alert(1)'].join(':'),
+      'file:///etc/passwd',
+      'https://auth.onekey.so/auth/v1/authorize?provider=google',
+      'https://onekey.so/logo.png',
+      'https://app.onekey.so/logo.png',
+      'https://onekey.243096.com/logo.png',
+      'https://devs.243096.com/logo.png',
+      'https://unknown.onekey-asset.com/icon.png',
+      'https://evil.example/track.png',
+      'https://evilonekey-asset.com/icon.png',
+      'https://uni.onekey-asset.com.evil.com/icon.png',
+      'https://uni.onekey-asset.com:8443/icon.png',
+      'https://user:pass@uni.onekey-asset.com/icon.png',
+      'https://uni.onekey-asset.com@evil.example/icon.png',
+      'https://evil.com\\uni.onekey-asset.com/icon.png',
+      'https://uni.onekey-asset.com%2fevil.com/icon.png',
+      'https://uni.onekey-asset.com/icon.png\n',
+      `https://uni.onekey-asset.com/${'a'.repeat(2100)}.png`,
+    ]) {
+      expect(sanitizeSwapTwapLogoUri(invalid)).toBeUndefined();
+    }
+
+    const parsed = parseTwapOrderToken({
+      networkId: 'evm--1',
+      contractAddress: '0x01',
+      symbol: 'WETH',
+      decimals: 18,
+      logoURI: 'https://evil.example/track.png',
+      networkLogoURI: 'https://evil.example/net.png',
+    });
+    expect(parsed?.logoURI).toBeUndefined();
+    expect(parsed?.networkLogoURI).toBeUndefined();
   });
 });

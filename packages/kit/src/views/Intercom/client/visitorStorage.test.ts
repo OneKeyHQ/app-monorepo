@@ -37,7 +37,7 @@ jest.mock('./identity', () => ({
   },
   getIntercomCredentials: async () => undefined,
   getInstanceId: async () => 'test-install',
-  getIntercomLanguageOverride: async () => 'en',
+  getIntercomLanguageOverride: () => 'en',
 }));
 jest.mock('./lockState', () => ({
   isIntercomLocked: () => false,

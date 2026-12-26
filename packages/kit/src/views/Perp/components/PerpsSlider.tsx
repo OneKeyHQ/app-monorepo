@@ -1,6 +1,7 @@
 import { memo } from 'react';
 
-import { SegmentSlider } from '@onekeyhq/components';
+import { SegmentSlider, YStack } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 /**
  * Slider for Perps trading, built on SegmentSlider (Nitro view on iOS/Android,
@@ -15,6 +16,7 @@ import { SegmentSlider } from '@onekeyhq/components';
  * @param step - Accepted for API compatibility; segments drives the snap grid.
  */
 export interface IPerpsSliderProps {
+  alignToInput?: boolean;
   value: number;
   onChange: (value: number) => void;
   min?: number;
@@ -32,6 +34,7 @@ export interface IPerpsSliderProps {
 }
 
 function PerpsSliderComponent({
+  alignToInput,
   value,
   onChange,
   min = 0,
@@ -44,7 +47,7 @@ function PerpsSliderComponent({
   centerOrigin = false,
   snapTapToSegment = false,
 }: IPerpsSliderProps) {
-  return (
+  const slider = (
     <SegmentSlider
       value={value}
       onChange={onChange}
@@ -59,6 +62,12 @@ function PerpsSliderComponent({
       snapTapToSegment={snapTapToSegment}
       hapticStep={1}
     />
+  );
+  // Native endpoints reserve 12pt for an 8pt thumb radius and its active halo.
+  return alignToInput && platformEnv.isNative ? (
+    <YStack mx={-4}>{slider}</YStack>
+  ) : (
+    slider
   );
 }
 

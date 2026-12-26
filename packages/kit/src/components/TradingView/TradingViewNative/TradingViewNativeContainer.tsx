@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -15,6 +16,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Button,
+  Icon,
   IconButton,
   SizableText,
   Stack,
@@ -360,6 +362,7 @@ const TradingViewNativeContent = memo(
     chartComponents,
     onReferenceLineAction,
     onLiquidationMapHover,
+    onPriceRangeDrawn,
     accountMarksContext,
     previousClose,
     enablePreviousClose = false,
@@ -395,6 +398,7 @@ const TradingViewNativeContent = memo(
     nativeChartFullscreenHeader,
     isChartSwitchDisabled,
     onChartSwitch,
+    onChartShown,
     onDataStateChange,
     onIntervalChange,
     onIntervalSelect,
@@ -403,6 +407,7 @@ const TradingViewNativeContent = memo(
     onNativeIndicatorQuickBarChange,
     onNativeChartFullscreenChange,
     onPriceUpdate,
+    candlesRef,
   }: ITradingViewNativeContentProps) => {
     const intl = useIntl();
     const navigation = useAppNavigation();
@@ -578,7 +583,6 @@ const TradingViewNativeContent = memo(
     );
     const {
       calendarAvailableTimeRange,
-      candleTimeMode,
       dataProviderKey,
       dataState,
       getVisibleTimeRange,
@@ -638,12 +642,14 @@ const TradingViewNativeContent = memo(
     });
     const {
       candleIntervalSeconds,
+      candleTimeMode,
       chartPictureVersion,
       chartType: automaticChartType,
       compareSeriesData,
       displayedInterval,
       handleViewportRequestApplied,
       handleVisiblePointRangeChange,
+      isShowingRecentChartData,
       isSwitchingInterval,
       loadDrawingHistory,
       points,
@@ -778,6 +784,7 @@ const TradingViewNativeContent = memo(
       [intl],
     );
     const sourceCoin = source.kind === 'hyperliquid' ? source.coin : undefined;
+    useImperativeHandle(candlesRef, () => points, [points]);
     const latestPoint = points[points.length - 1];
     const latestPrice = latestPoint?.c;
     const priceAxisDecimalPlaces = useMemo(() => {
@@ -985,8 +992,18 @@ const TradingViewNativeContent = memo(
       realtimePointRef.current = undefined;
     }, [candleIntervalSeconds, dataProviderKey]);
 
+    // Candles kept from the last time a Market chart was open are not a loaded
+    // price. Market detail takes the first history price as its quote and drops
+    // the later ones, so the close of those candles would stay there after the
+    // history that replaces them is in.
+    const holdsHistoryPrice =
+      isShowingRecentChartData && source.kind === 'market';
     useEffect(() => {
-      if (latestPrice === undefined || latestPriceTimestamp === undefined) {
+      if (
+        holdsHistoryPrice ||
+        latestPrice === undefined ||
+        latestPriceTimestamp === undefined
+      ) {
         return;
       }
 
@@ -1005,7 +1022,9 @@ const TradingViewNativeContent = memo(
         source: 'history',
         timestamp: latestPriceTimestamp,
       });
-    }, [latestPrice, latestPriceTimestamp]);
+      // Also runs when loaded history takes the place of kept candles, which
+      // can end on the same price and time.
+    }, [holdsHistoryPrice, latestPrice, latestPriceTimestamp]);
 
     const applyChartInterval = useCallback(
       (
@@ -1542,7 +1561,9 @@ const TradingViewNativeContent = memo(
     }, [isNativeChartFullscreen, onNativeChartFullscreenChange]);
     const showChartLoadingMask =
       isPricePrecisionLoading ||
-      (points.length === 0 && dataState.status !== 'error');
+      (points.length === 0 &&
+        dataState.status !== 'error' &&
+        dataState.status !== 'empty');
     const priceAxisWidth =
       chartWidth > 0 ? Math.max(chartAreaWidth - chartWidth, 0) : 0;
     const mobileSettingsControl = useMemo(
@@ -1604,6 +1625,16 @@ const TradingViewNativeContent = memo(
     const handleChartUnavailable = useCallback(
       () => setChartAvailability({ key: chartSessionKey, unavailable: true }),
       [chartSessionKey],
+    );
+    // The frame's report can wait for a busy JS thread, so it carries the flag
+    // of the render that drew it.
+    const handleChartDrawn = useCallback(
+      (drawnAt: number) =>
+        onChartShown?.({
+          isKeptData: isShowingRecentChartData,
+          shownAt: drawnAt,
+        }),
+      [isShowingRecentChartData, onChartShown],
     );
     const chartRuntimeRef = useMemo<ITradingViewNativeChartProps['runtimeRef']>(
       () => ({ current: null }),
@@ -1678,6 +1709,7 @@ const TradingViewNativeContent = memo(
           compareSymbols={isCompareEnabled ? chartCompareSymbols : undefined}
           onReferenceLineAction={onReferenceLineAction}
           onLiquidationMapHover={onLiquidationMapHover}
+          onPriceRangeDrawn={onPriceRangeDrawn}
           chartSettings={chartSettings}
           chartType={forcedChartType ?? chartType}
           chartPictureVersion={chartPictureVersion}
@@ -1735,6 +1767,9 @@ const TradingViewNativeContent = memo(
           }
           onChartWidthChange={setChartWidth}
           onChartUnavailable={handleChartUnavailable}
+          onChartDrawn={
+            onChartShown && !showChartLoadingMask ? handleChartDrawn : undefined
+          }
           onCrosshairVisibleChange={setIsCrosshairVisible}
           onSubIndicatorSettingsPress={handleIndicatorSettingsPress}
           onViewportRequestApplied={handleViewportRequestApplied}
@@ -1779,6 +1814,29 @@ const TradingViewNativeContent = memo(
             >
               {intl.formatMessage({ id: ETranslations.global_retry })}
             </Button>
+          </YStack>
+        ) : null}
+        {!isChartUnavailable &&
+        dataState.status === 'empty' &&
+        points.length === 0 ? (
+          <YStack
+            position="absolute"
+            top={0}
+            right={0}
+            bottom={0}
+            left={0}
+            ai="center"
+            jc="center"
+            gap="$2"
+            bg="$transparent"
+            testID={testID ? `${testID}-empty` : undefined}
+          >
+            <Icon name="ChartLine2Outline" size="$6" color="$iconSubdued" />
+            <SizableText size="$bodySm" color="$textSubdued">
+              {intl.formatMessage({
+                id: ETranslations.dexmarket_k_line_no_recent_transactions,
+              })}
+            </SizableText>
           </YStack>
         ) : null}
         {!isChartUnavailable &&

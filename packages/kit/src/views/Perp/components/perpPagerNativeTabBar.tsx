@@ -2,19 +2,15 @@ import { useMemo } from 'react';
 
 import { View } from 'react-native';
 
-import { useTheme } from '@onekeyhq/components';
+import { getFontSize, useTheme } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
 import { fs, s } from '@onekeyhq/components/src/utils/scale';
+import { MOBILE_TRADING_TAB_STYLE } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 
 import type {
   CollapsiblePagerNativeTabBarStyle,
   CollapsiblePagerToolbarItem,
 } from 'react-native-pager-view';
-
-// The pager's native tab bars for the Perps Pro info tabs and the market
-// detail tabs. Their metrics reproduce the former JS tab bars: $headingXs
-// labels (12/16 semibold, no uppercase or tracking) over a full-width
-// $borderSubdued hairline.
 
 type IPerpPagerTabBarMetrics = {
   height: number;
@@ -25,6 +21,8 @@ type IPerpPagerTabBarMetrics = {
   labelOffsetY: number;
 };
 
+// Preserve the original sticky heights. Native buttons center the shared
+// trading labels within the full bar, independently of this layout metric.
 const LABEL_LINE_HEIGHT = fs(16);
 const DIVIDER_HEIGHT = 1;
 
@@ -75,7 +73,7 @@ export function usePerpPagerNativeTabBarStyle(
       // native 44pt minimum.
       itemMinWidth: 0,
       labelOffsetY: metrics.labelOffsetY,
-      fontSize: fs(12),
+      fontSize: getFontSize(MOBILE_TRADING_TAB_STYLE.textSize),
       fontFamily: BRAND_FONT_NATIVE_FAMILY.semibold,
       activeFontFamily: BRAND_FONT_NATIVE_FAMILY.semibold,
       backgroundColor: bgApp,
@@ -86,6 +84,37 @@ export function usePerpPagerNativeTabBarStyle(
       indicatorBottom: 0,
     }),
     [bgApp, borderActive, metrics, text, textSubdued],
+  );
+}
+
+export function usePerpMarketBookTabBarStyle(): CollapsiblePagerNativeTabBarStyle {
+  const theme = useTheme();
+  const bgApp = theme.bgApp.val;
+  const bgActive = theme.bgActive.val;
+  const bgHover = theme.bgHover.val;
+  const text = theme.text.val;
+  const textSubdued = theme.textSubdued.val;
+  return useMemo(
+    () => ({
+      variant: 'pill',
+      height: 28 + 2 * s(6),
+      contentPaddingHorizontal: s(16),
+      contentPaddingVertical: s(6),
+      itemSpacing: s(4),
+      // Match the small Button's px="$2.5" and transparent 1pt border.
+      itemPaddingHorizontal: s(10) + 1,
+      itemMinWidth: 0,
+      fontSize: fs(14),
+      fontFamily: BRAND_FONT_NATIVE_FAMILY.medium,
+      backgroundColor: bgApp,
+      activeTextColor: text,
+      inactiveTextColor: textSubdued,
+      indicatorColor: bgActive,
+      itemHoverBackgroundColor: bgHover,
+      itemPressedBackgroundColor: bgActive,
+      indicatorAnimationEnabled: false,
+    }),
+    [bgActive, bgApp, bgHover, text, textSubdued],
   );
 }
 

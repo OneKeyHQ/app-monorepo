@@ -54,6 +54,7 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getCurrentVisibilityState } from '@onekeyhq/shared/src/utils/appVisibility';
 import { memoFn } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
@@ -97,7 +98,6 @@ import type {
   ISpotUniverse,
 } from '@onekeyhq/shared/types/hyperliquid';
 import { SUB_DEX_LIST } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
-import type { IUsdcWithdrawDestinationId } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type * as HL from '@onekeyhq/shared/types/hyperliquid/sdk';
 import {
   EPerpsSizeInputMode,
@@ -110,6 +110,7 @@ import {
   type IPerpsTradeAnalyticsContext,
   type IPerpsTradingUiMode,
   type IPlaceOrderByCoinParams,
+  type IWithdrawParams,
 } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
@@ -4323,11 +4324,17 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     ): Promise<void> => {
       return withToast({
         asyncFn: async () => {
-          await setAbstractionWithUserWalletTimeout({
-            userAccountId: params.userAccountId,
-            userAddress: params.userAddress,
-            abstraction: params.abstraction,
-          });
+          // External signatures expire in the background before submission.
+          // A shorter UI deadline would allow a retry while signing is still active.
+          if (
+            accountUtils.isExternalAccount({ accountId: params.userAccountId })
+          ) {
+            await backgroundApiProxy.serviceHyperliquidExchange.setAbstractionWithUserWallet(
+              params,
+            );
+          } else {
+            await setAbstractionWithUserWalletTimeout(params);
+          }
           await backgroundApiProxy.serviceHyperliquid.refreshUserAbstractionMode(
             params.userAddress as HL.IHex,
             params.abstraction,
@@ -4756,35 +4763,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     },
   );
 
-  withdraw = contextAtomMethod(
-    async (
-      get,
-      set,
-      params: {
-        tradingUiMode?: IPerpsTradingUiMode;
-        userAccountId: string;
-        amount: string;
-        destinationId: IUsdcWithdrawDestinationId;
-        expectedRoute?: 'bridge' | 'cctp';
-        expectedCctpFee?: string;
+  withdraw = contextAtomMethod(async (get, set, params: IWithdrawParams) => {
+    return withToast({
+      asyncFn: async () => {
+        await backgroundApiProxy.serviceHyperliquidExchange.withdraw(params);
       },
-    ) => {
-      return withToast({
-        asyncFn: async () => {
-          await backgroundApiProxy.serviceHyperliquidExchange.withdraw({
-            tradingUiMode: params.tradingUiMode,
-            userAccountId: params.userAccountId,
-            amount: params.amount,
-            destinationId: params.destinationId,
-            expectedRoute: params.expectedRoute,
-            expectedCctpFee: params.expectedCctpFee,
-          });
-        },
-        actionType: EActionType.WITHDRAW,
-        args: [params.amount],
-      });
-    },
-  );
+      actionType: EActionType.WITHDRAW,
+      args: [params.amount],
+    });
+  });
 
   ensureTradingEnabled = contextAtomMethod(
     async (_get, _set, runEnableTradingFlow: IRunEnableTradingFlow) => {

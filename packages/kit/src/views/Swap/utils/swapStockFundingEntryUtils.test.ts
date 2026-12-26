@@ -9,6 +9,7 @@ import {
   buildSwapStockFundingAmount,
   buildSwapStockTopUpRequest,
   buildSwapStockTopUpRoute,
+  buildSwapTwapTopUpRequest,
   isSwapStockTopUpOnTarget,
   resolveSwapStockFundingPrefill,
 } from './swapStockFundingEntryUtils';
@@ -68,22 +69,35 @@ describe('prefill held to the funding source', () => {
     },
   );
 
+  it.each(['0', '-1', 'NaN', '', 'Infinity'])(
+    'falls back to $1 for an unpriced stable source (%s)',
+    (price) => {
+      expect(
+        resolveSwapStockFundingPrefill({
+          amount: '12.4',
+          sourceBalance: '15',
+          pricedSource: { symbol: 'USDC.e', decimals: 6, price },
+        }),
+      ).toBe('12.4');
+    },
+  );
+
   describe('from a native token', () => {
-    const bnb = { price: '600', decimals: 18 };
+    const bnb = { symbol: 'BNB', isNative: true, price: '600', decimals: 18 };
 
     it('converts the dollars at the token price, rounded up', () => {
       expect(
         resolveSwapStockFundingPrefill({
           amount: '45.78',
           sourceBalance: '1',
-          native: bnb,
+          pricedSource: bnb,
         }),
       ).toBe('0.0763');
       expect(
         resolveSwapStockFundingPrefill({
           amount: '45.78',
           sourceBalance: '1',
-          native: { price: '1470.41', decimals: 18 },
+          pricedSource: { ...bnb, price: '1470.41' },
         }),
       ).toBe('0.031135');
     });
@@ -93,7 +107,8 @@ describe('prefill held to the funding source', () => {
         resolveSwapStockFundingPrefill({
           amount: '45.78',
           sourceBalance: '0.05',
-          native: { ...bnb, reserveGas: 0.01 },
+          pricedSource: bnb,
+          reserveGas: 0.01,
         }),
       ).toBe('0.04');
       // No reserve known: the whole balance is the limit.
@@ -101,19 +116,22 @@ describe('prefill held to the funding source', () => {
         resolveSwapStockFundingPrefill({
           amount: '45.78',
           sourceBalance: '0.05',
-          native: bnb,
+          pricedSource: bnb,
         }),
       ).toBe('0.05');
     });
 
     it.each([
-      ['an empty balance', { sourceBalance: '0', native: bnb }],
-      ['an unknown balance', { native: bnb }],
+      ['an empty balance', { sourceBalance: '0', pricedSource: bnb }],
+      ['an unknown balance', { pricedSource: bnb }],
       [
         'a balance the fee reserve uses up',
-        { sourceBalance: '0.005', native: { ...bnb, reserveGas: 0.01 } },
+        { sourceBalance: '0.005', pricedSource: bnb, reserveGas: 0.01 },
       ],
-      ['no price', { sourceBalance: '1', native: { decimals: 18 } }],
+      [
+        'no price',
+        { sourceBalance: '1', pricedSource: { ...bnb, price: undefined } },
+      ],
     ])('fills nothing with %s', (_name, source) => {
       expect(
         resolveSwapStockFundingPrefill({ amount: '45.78', ...source }),
@@ -190,6 +208,120 @@ describe('stock top-up request', () => {
   });
 });
 
+describe('TWAP top-up request', () => {
+  const weth: ISwapToken = {
+    networkId: 'evm--1',
+    contractAddress: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+    symbol: 'WETH',
+    decimals: 18,
+  };
+  const order = {
+    account,
+    payToken,
+    buyToken: weth,
+    deficit: '0.9235',
+    payTokenUsdPrice: '1',
+  };
+
+  it('names the sold token, what the order buys and the shortfall in dollars', () => {
+    expect(buildSwapTwapTopUpRequest(order)).toEqual({
+      stockFunding: account,
+      payToken,
+      buyToken: weth,
+      fromAmount: '0.95',
+    });
+    // A token worth $2,000 short by 0.01 is $20 short.
+    expect(
+      buildSwapTwapTopUpRequest({
+        ...order,
+        payToken: weth,
+        buyToken: payToken,
+        deficit: '0.01',
+        payTokenUsdPrice: '2000',
+      })?.fromAmount,
+    ).toBe('20.4');
+  });
+
+  it.each([
+    ['0.0025', '15.3'],
+    ['0.01', undefined],
+    ['0.011', undefined],
+    ['-1', undefined],
+    ['NaN', undefined],
+  ])(
+    'deducts %s in transit before converting the WETH shortfall to dollars',
+    (pendingAmount, expected) => {
+      expect(
+        buildSwapTwapTopUpRequest({
+          ...order,
+          payToken: weth,
+          buyToken: payToken,
+          deficit: '0.01',
+          pendingAmount,
+          payTokenUsdPrice: '2000',
+        })?.fromAmount,
+      ).toBe(expected);
+    },
+  );
+
+  it('counts a stable coin as a dollar until its price loads', () => {
+    expect(
+      buildSwapTwapTopUpRequest({ ...order, payTokenUsdPrice: undefined })
+        ?.fromAmount,
+    ).toBe('0.95');
+  });
+
+  it.each(['USDC.e', 'USDbC', 'USDT0', 'USD₮0'])(
+    'uses $1 only when %s has no valid price',
+    (symbol) => {
+      const args = {
+        ...order,
+        payToken: { ...payToken, symbol },
+        deficit: '1',
+      };
+      for (const payTokenUsdPrice of [
+        undefined,
+        '0',
+        'bad',
+        '-1',
+        'Infinity',
+      ]) {
+        expect(
+          buildSwapTwapTopUpRequest({ ...args, payTokenUsdPrice })?.fromAmount,
+        ).toBe('1.02');
+      }
+      expect(
+        buildSwapTwapTopUpRequest({ ...args, payTokenUsdPrice: '0.5' })
+          ?.fromAmount,
+      ).toBe('0.51');
+    },
+  );
+
+  it('carries no amount without a price or a shortfall', () => {
+    expect(
+      buildSwapTwapTopUpRequest({
+        ...order,
+        payToken: weth,
+        buyToken: payToken,
+        payTokenUsdPrice: undefined,
+      }),
+    ).toEqual({ stockFunding: account, payToken: weth, buyToken: payToken });
+    expect(buildSwapTwapTopUpRequest({ ...order, deficit: undefined })).toEqual(
+      { stockFunding: account, payToken, buyToken: weth },
+    );
+  });
+
+  it.each([
+    ['a native sold token', { payToken: { ...payToken, isNative: true } }],
+    ['no account key', { account: { ...account, accountKey: '' } }],
+    ['an account with no id', { account: { accountKey: 'wallet|account' } }],
+  ])('is not made for %s', (_name, override) => {
+    expect(
+      buildSwapTwapTopUpRequest({ ...order, ...override }),
+    ).toBeUndefined();
+  });
+});
+
 describe('whether a swap is still the stock top-up it was opened for', () => {
   const onTarget = (
     form: Partial<Parameters<typeof isSwapStockTopUpOnTarget>[0]> = {},
@@ -214,6 +346,22 @@ describe('whether a swap is still the stock top-up it was opened for', () => {
     ).toBe(true);
     // A source on another network.
     expect(onTarget({ swapType: ESwapTabSwitchType.BRIDGE })).toBe(true);
+  });
+
+  it('counts only a broadcast to the TWAP owner as a top-up', () => {
+    const twapTarget = {
+      accountId: 'pinned',
+      networkId: payToken.networkId,
+      address: '0xabcd',
+    };
+    const params = {
+      stockFundingTopUp: true,
+      stockFunding: { ...account, twapTarget },
+      importToToken: payToken,
+    };
+    expect(onTarget({ params })).toBe(false);
+    expect(onTarget({ params, toAddress: '0xdead' })).toBe(false);
+    expect(onTarget({ params, toAddress: '0xABCD' })).toBe(true);
   });
 
   it('fails once the form swaps into something else', () => {

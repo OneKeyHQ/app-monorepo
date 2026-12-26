@@ -14,7 +14,10 @@ import coreChainApi, {
   getCoreChainApiScopeByImpl,
 } from '@onekeyhq/core/src/instance/coreChainApi';
 import { EAddressEncodings } from '@onekeyhq/core/src/types';
-import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
+import {
+  getPresetNetworks,
+  getRetiredPresetNetworks,
+} from '@onekeyhq/shared/src/config/presetNetworks';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -109,7 +112,10 @@ function dynexAddress(): string {
 }
 
 async function fixture(impl: ICloudPublicAccountImpl) {
-  const network = getPresetNetworks().find((item) => item.impl === impl);
+  // A retired preset (Dynex) is no longer listed, but its accounts still sync.
+  const network =
+    getPresetNetworks().find((item) => item.impl === impl) ??
+    getRetiredPresetNetworks().find((item) => item.impl === impl);
   if (!network) throw new PublicAccountSnapshotUnsupportedError();
   const settings = await getVaultSettings({ networkId: network.id });
   const deriveInfo = settings.accountDeriveInfo.default;

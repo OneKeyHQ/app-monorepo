@@ -147,6 +147,28 @@ describe('useSwapDepositEntryPress', () => {
     expect(receiveParams().preserveAccountForNetwork).toBeUndefined();
   });
 
+  it('tags the TWAP form when opening the low-balance selector', async () => {
+    const { result } = renderHook(() =>
+      useSwapDepositEntryPress({
+        token: bnbUsdc,
+        accountInfo: { ...activeAccount, account: bnbAccount },
+        twapEntry: 'form',
+        onClose: jest.fn(),
+      }),
+    );
+    await act(async () => {
+      result.current();
+    });
+    expect(mockBuyOnLowBalance).toHaveBeenCalledTimes(1);
+    expect(mockBuyOnLowBalance).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'swap',
+        swapType: 'twap',
+        entry: 'form',
+      }),
+    );
+  });
+
   it('asks for the stock top-up request at press time', async () => {
     const stockTopUp = {
       stockFunding: { accountKey: 'wallet|account', indexedAccountId: 'a' },

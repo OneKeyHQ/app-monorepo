@@ -21,7 +21,10 @@ import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import { YStack } from '@onekeyhq/components';
 import { ImperativeOverlayMountBody } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
-import { AmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad';
+import {
+  AMOUNT_KEYPAD_RAISED_EDGE,
+  AmountKeypad,
+} from '@onekeyhq/kit/src/components/AmountKeypad';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -31,6 +34,7 @@ import {
   BULK_SEND_KEYPAD_FALL_MS,
   BULK_SEND_KEYPAD_RISE_MS,
   BulkSendAmountKeypadContext,
+  BulkSendPrecisionContext,
   createBulkSendAmountKeypadStore,
   useBulkSendAmountKeypadStore,
 } from './bulkSendAmountKeypadStore';
@@ -131,13 +135,20 @@ function BulkSendAmountKeypadPanel({
           style={[styles.panel, panelStyle]}
         >
           <KeypadGestureRoot>
-            <YStack bg="$bgApp" px="$5" pt="$2" pb={WINDOW_BOTTOM_INSET}>
+            <YStack
+              bg="$bgApp"
+              {...AMOUNT_KEYPAD_RAISED_EDGE}
+              px="$5"
+              pt="$2"
+              pb={WINDOW_BOTTOM_INSET}
+            >
               <AmountKeypad
                 // Fresh keys for each focus session: a key turned away from the amount before can't linger in the keys'
                 // own amount that hasn't been shown back yet
                 key={session}
                 testID={BulkSendTestIDs.amountKeypad}
                 value={value}
+                editor={field?.editor}
                 onChange={onChange}
                 maxDecimals={field?.maxDecimals ?? maxDecimals}
                 accessibilityAnnouncement={
@@ -230,7 +241,9 @@ function BulkSendAmountKeypadPhoneScope({
     <BulkSendAmountKeypadContext.Provider value={store}>
       <KeypadMotionContext.Provider value={motion}>
         <View style={FILL} onTouchStart={store.handlePageTouchStart}>
-          {children}
+          <BulkSendPrecisionContext.Provider value={maxDecimals}>
+            {children}
+          </BulkSendPrecisionContext.Provider>
         </View>
         <BulkSendAmountKeypadHost
           store={store}

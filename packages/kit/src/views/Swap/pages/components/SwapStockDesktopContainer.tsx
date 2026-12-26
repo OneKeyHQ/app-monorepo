@@ -28,11 +28,11 @@ import {
   usePopoverContext,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -101,13 +101,13 @@ import { getSwapAccountNetworkWarningAccountId } from '../../hooks/useSwapAccoun
 import { useShouldShowSwapLocalData } from '../../hooks/useSwapLocalDataVisibility';
 import { useSwapPercentageBarFlag } from '../../hooks/useSwapPercentageBarFlag';
 import {
-  ESwapStockChannelAsyncStatus,
   ESwapStockChannelStage,
   ESwapStockTradeSide,
   type IUseSwapStockChannelReturn,
 } from '../../hooks/useSwapStockChannel';
 import { useSwapStockAmountInputState } from '../../hooks/useSwapStockTradeInputs';
 import { SwapTestIDs } from '../../testIDs';
+import { getSwapDisplayDecimals } from '../../utils/swapAmountUtils';
 import { getSwapBalanceActionProps } from '../../utils/swapBalanceActionUtils';
 import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
@@ -138,8 +138,8 @@ import SwapPendingHistoryListComponent from './SwapPendingHistoryList';
 import SwapQuoteResult from './SwapQuoteResult';
 import {
   STOCK_DESKTOP_HEADER_SLOT_PROPS,
-  getStockDisabledActionButtonProps,
   getStockReceiveDisplayScope,
+  isStockActionChannelInitializing,
   isStockReceivePairSynced,
   shouldDeferStockInitialContent,
   shouldResetStockTradeQuoteState,
@@ -610,11 +610,12 @@ function StockActionGate({
     },
     [isDesktopModalPage, keyboardPercentageStage],
   );
-  const isStockChannelInitializing =
-    stockChannel.stockTokenStatus ===
-      ESwapStockChannelAsyncStatus.Initializing ||
-    stockChannel.payTokenStatus === ESwapStockChannelAsyncStatus.Initializing ||
-    stockChannel.channelStage === ESwapStockChannelStage.CheckingMarketStatus;
+  const isStockChannelInitializing = isStockActionChannelInitializing({
+    channelStage: stockChannel.channelStage,
+    payTokenStatus: stockChannel.payTokenStatus,
+    stockAmountMetadataPending: stockChannel.stockAmountMetadataPending,
+    stockTokenStatus: stockChannel.stockTokenStatus,
+  });
   const hasPositiveInputAmount = new BigNumber(fromTokenAmount.value).gt(0);
   const forceQuoteActionLoading = Boolean(
     hasPositiveInputAmount &&
@@ -657,12 +658,25 @@ function StockActionGate({
         return intl.formatMessage({
           id: ETranslations.swap_page_alert_no_provider_supports_trade,
         });
+      case ESwapStockChannelStage.Ready:
+        return !stockChannel.readyForQuote && hasPositiveInputAmount
+          ? intl.formatMessage({
+              id: ETranslations.global_unknown_error_retry_message,
+            })
+          : intl.formatMessage({
+              id: ETranslations.swap_page_button_enter_amount,
+            });
       default:
         return intl.formatMessage({
           id: ETranslations.swap_page_button_enter_amount,
         });
     }
-  }, [intl, stockChannel.channelStage]);
+  }, [
+    hasPositiveInputAmount,
+    intl,
+    stockChannel.channelStage,
+    stockChannel.readyForQuote,
+  ]);
 
   if (shouldShowConnectWalletAction) {
     return renderActionButton(
@@ -778,11 +792,6 @@ function StockActionGate({
     );
   }
 
-  const disabledButtonProps = getStockDisabledActionButtonProps(
-    stockChannel.tradeSide,
-    stockChannel.channelStage,
-  );
-
   return renderActionButton(
     <Button
       testID={SwapTestIDs.swapButton}
@@ -790,7 +799,6 @@ function StockActionGate({
       variant="primary"
       disabled
       borderRadius="$full"
-      {...disabledButtonProps}
     >
       {disabledLabel}
     </Button>,
@@ -937,6 +945,7 @@ export function StockAmountInput({
   const amountKeypadStore = useSwapAmountKeypadStore();
   const keypadApplies = Boolean(amountKeypadStore);
   const isRouteFocused = useRouteIsFocused();
+  const editor = useAmountEditor(inputValue ?? '');
   const [amountFocused, setAmountFocused] = useState(false);
   // Bumped when the keypad refuses a key, which shakes the card
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
@@ -953,12 +962,13 @@ export function StockAmountInput({
     raisePercentageBar();
   }, [keypadApplies, raisePercentageBar]);
   const handleAmountInputBlur = useCallback(() => {
+    if (keypadApplies) editor.reset();
     setAmountFocused(false);
     lowerPercentageBar();
     setTimeout(() => {
       setPercentageInputStageShow(false);
     }, 200);
-  }, [lowerPercentageBar]);
+  }, [editor, keypadApplies, lowerPercentageBar]);
   const showPercentageInput = useMemo(
     () => Boolean(inputToken && (percentageInputStageShow || inputValue)),
     [inputToken, inputValue, percentageInputStageShow],
@@ -1053,6 +1063,20 @@ export function StockAmountInput({
         />
       </XStack>
       <AmountInput
+        keypad={
+          keypadApplies
+            ? {
+                editor,
+                maxDecimals:
+                  getSwapDisplayDecimals(
+                    inputToken?.decimals,
+                    inputToken?.balanceMultiplier,
+                  ) ?? 6,
+                onFocus: handleAmountInputFocus,
+                onBlur: handleAmountInputBlur,
+              }
+            : undefined
+        }
         value={inputValue}
         onChange={onAmountChange}
         hasError={hasBalanceError}
@@ -1079,7 +1103,6 @@ export function StockAmountInput({
           inputAccessoryViewID: keyboardBarID,
           onFocus: handleAmountInputFocus,
           onBlur: handleAmountInputBlur,
-          ...(keypadApplies ? AMOUNT_KEYPAD_INPUT_PROPS : {}),
           testID: SwapTestIDs.fromAmountInput,
         }}
         tokenSelectorTriggerProps={{
@@ -1132,6 +1155,7 @@ export function StockAmountInput({
       ) : null}
       {keypadApplies && isRouteFocused ? (
         <SwapAmountKeypad
+          editor={editor}
           visible={amountFocused}
           token={inputToken}
           value={inputValue ?? ''}

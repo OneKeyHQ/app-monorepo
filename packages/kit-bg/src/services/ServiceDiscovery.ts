@@ -25,7 +25,9 @@ import {
   promiseAllSettledEnhanced,
 } from '@onekeyhq/shared/src/utils/promiseUtils';
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import timerUtils, {
+  resolveBeforeTimeout,
+} from '@onekeyhq/shared/src/utils/timerUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import {
   EHostSecurityLevel,
@@ -44,6 +46,9 @@ import { getEndpoints } from '../endpoints';
 import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 
 import ServiceBase from './ServiceBase';
+
+// How long the check of a page waits for the logos in its answer.
+const LOGO_WAIT_MS = timerUtils.getTimeDurationMs({ seconds: 2 });
 
 @backgroundClass()
 class ServiceDiscovery extends ServiceBase {
@@ -107,6 +112,13 @@ class ServiceDiscovery extends ServiceBase {
       maxAge: timerUtils.getTimeDurationMs({ seconds: 30 }),
     },
   );
+
+  // For the browser UI, which asks before it opens a web search for typed
+  // text. The check runs here because it needs the core mnemonic validation.
+  @backgroundMethod()
+  async isWalletSecretSearchInput(input: string): Promise<boolean> {
+    return isWalletSecretSearchInput(input);
+  }
 
   @backgroundMethod()
   async searchDApp(keyword: string) {
@@ -254,31 +266,28 @@ class ServiceDiscovery extends ServiceBase {
       const result = await this._checkUrlSecurity(params);
       // Directly accessing the URL might be blocked by browser security policies,
       //  so it needs to be converted to a base64 image
-      const baseImages = await promiseAllSettledEnhanced(
-        [
-          result?.dapp?.logo
-            ? () => imageUtils.getBase64ImageFromUrl(result.dapp!.logo)
-            : () => Promise.resolve(''),
-          ...(result?.dapp?.origins?.length
-            ? result.dapp.origins.map(
-                (origin) => () => imageUtils.getBase64ImageFromUrl(origin.logo),
-              )
-            : []),
-        ],
-        { continueOnError: true, concurrency: PROMISE_CONCURRENCY_LIMIT },
+      const convertLogo = async (item: { logo: string }) => {
+        if (!item.logo) {
+          return;
+        }
+        const image = await imageUtils.getBase64ImageFromUrl(item.logo);
+        if (image) {
+          item.logo = image as string;
+        }
+      };
+      const itemsWithLogo = result?.dapp
+        ? [result.dapp, ...(result.dapp.origins ?? [])]
+        : [];
+      // A logo that is not loaded in time keeps its URL, like one that fails.
+      // It is still converted when it arrives, so the cached result has it for
+      // the next page.
+      await resolveBeforeTimeout(
+        promiseAllSettledEnhanced(
+          itemsWithLogo.map((item) => () => convertLogo(item)),
+          { continueOnError: true, concurrency: PROMISE_CONCURRENCY_LIMIT },
+        ),
+        LOGO_WAIT_MS,
       );
-
-      if (result?.dapp?.logo && baseImages[0]) {
-        result.dapp.logo = baseImages[0] as string;
-      }
-      if (result?.dapp?.origins?.length && baseImages.length > 1) {
-        result.dapp.origins.forEach((origin, index) => {
-          const imageResult = baseImages[index + 1];
-          if (origin && imageResult) {
-            origin.logo = imageResult as string;
-          }
-        });
-      }
       return result;
     },
     {

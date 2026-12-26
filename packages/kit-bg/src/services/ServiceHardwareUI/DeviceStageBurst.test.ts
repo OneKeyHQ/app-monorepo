@@ -451,6 +451,43 @@ describe('DeviceStageBurstScope', () => {
     expect(burstActiveFlag).toHaveBeenLastCalledWith(false);
   });
 
+  it('leaves the next burst alone if an earlier end resumes after dismissal', async () => {
+    const scope = new DeviceStageBurstScope();
+    let wasDismissed!: () => boolean;
+    await scope.begin({ connectId: CONNECT_ID }, (check) => {
+      wasDismissed = check;
+    });
+    await paintOpeningBeat();
+
+    let finishGateRead!: (running: boolean) => void;
+    jest.spyOn(firmwareUpdateWorkflowRunningAtom, 'get').mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        finishGateRead = resolve;
+      }),
+    );
+    const oldEnd = scope.end({}, wasDismissed);
+    await scope.userClose();
+    let wasNextDismissed!: () => boolean;
+    await scope.begin({ connectId: 'NEXT_DEVICE' }, (check) => {
+      wasNextDismissed = check;
+    });
+    await paintOpeningBeat();
+
+    finishGateRead(false);
+    await oldEnd;
+    await letTheExitRun();
+    expect(wasDismissed()).toBe(true);
+    expect(wasNextDismissed()).toBe(false);
+    expect(stage).toMatchObject({
+      step: 'connecting',
+      connectId: 'NEXT_DEVICE',
+    });
+
+    await scope.end();
+    await letTheExitRun();
+    expect(stage?.step).toBe('off');
+  });
+
   it.each([false, true])(
     'closes skipped verification immediately without ending an outer flow (%s)',
     async (hasOuterFlow) => {

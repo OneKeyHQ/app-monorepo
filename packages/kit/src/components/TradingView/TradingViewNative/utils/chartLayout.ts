@@ -724,8 +724,9 @@ export function getTradingViewNativePriceExtremumHorizontalLayout({
   'worklet';
 
   const shouldPlaceLabelOnLeft = anchorX > canvasWidth / 2;
+  // A candle can stand half before the start of the chart, its label does not.
   const lineEndX =
-    anchorX +
+    (shouldPlaceLabelOnLeft ? anchorX : Math.max(anchorX, 0)) +
     (shouldPlaceLabelOnLeft
       ? -TRADING_VIEW_NATIVE_PRICE_EXTREMA_LINE_LENGTH
       : TRADING_VIEW_NATIVE_PRICE_EXTREMA_LINE_LENGTH);

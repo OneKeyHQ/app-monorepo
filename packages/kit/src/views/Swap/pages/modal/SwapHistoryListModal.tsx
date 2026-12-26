@@ -22,9 +22,6 @@ import {
   useSwapActions,
   useSwapTwapIntervalSecondsAtom,
   useSwapTwapNumberOfPartsAtom,
-  useSwapTwapPriceProtectionConfirmedAtom,
-  useSwapTwapPriceProtectionEditedAtom,
-  useSwapTwapPriceProtectionPercentAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useInAppNotificationAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -81,6 +78,7 @@ const SwapHistoryListModal = ({
   const navigation =
     useAppNavigation<IPageNavigationProp<IModalSwapParamList>>();
   const {
+    applyTwapProtectionPrefill,
     selectFromToken,
     selectToToken,
     setSwapUserInputAmount,
@@ -88,10 +86,6 @@ const SwapHistoryListModal = ({
   } = useSwapActions().current;
   const [, setTwapIntervalSeconds] = useSwapTwapIntervalSecondsAtom();
   const [, setTwapNumberOfParts] = useSwapTwapNumberOfPartsAtom();
-  const [, setTwapProtectionPercent] = useSwapTwapPriceProtectionPercentAtom();
-  const [, setTwapProtectionEdited] = useSwapTwapPriceProtectionEditedAtom();
-  const [, setTwapProtectionConfirmed] =
-    useSwapTwapPriceProtectionConfirmedAtom();
   const { type, onTradeAgain } = route.params;
   const initialHistoryType =
     type === EProtocolOfExchange.LIMIT ||
@@ -113,8 +107,13 @@ const SwapHistoryListModal = ({
   const {
     openOrders: twapOpenOrders,
     historyOrders: twapHistoryOrders,
+    loading: twapOrdersLoading,
     warningsByOrderId: twapWarningsByOrderId,
-  } = useSwapTwapOrders({ enabled: shouldShowTwapHistoryType });
+    getOrderFunding: getTwapOrderFunding,
+  } = useSwapTwapOrders({
+    enabled: shouldShowTwapHistoryType,
+    watchForNewOrders: historyType === EProtocolOfExchange.TWAP,
+  });
   const visibleHistoryType =
     (historyType === EProtocolOfExchange.LIMIT &&
       !shouldShowLimitHistoryType) ||
@@ -539,6 +538,7 @@ const SwapHistoryListModal = ({
         token1: prefill.fromToken,
         token2: prefill.toToken,
       });
+      onTradeAgain?.twapEntry?.mark('tradeAgain');
       void swapTypeSwitchAction(
         ESwapTabSwitchType.TWAP,
         prefill.fromToken.networkId,
@@ -547,9 +547,7 @@ const SwapHistoryListModal = ({
       void selectToToken(prefill.toToken, true, skipEqualCheck);
       setTwapNumberOfParts(prefill.numberOfParts);
       setTwapIntervalSeconds(prefill.timeBetweenParts);
-      setTwapProtectionEdited(prefill.priceProtectionEdited);
-      setTwapProtectionConfirmed(false);
-      setTwapProtectionPercent(prefill.priceProtectionPercent);
+      applyTwapProtectionPrefill(prefill);
       setSwapUserInputAmount(ESwapDirectionType.FROM, {
         value: prefill.fromTokenAmount,
         isInput: true,
@@ -557,14 +555,13 @@ const SwapHistoryListModal = ({
     },
     [
       isTwapTradeAgainAllowed,
+      onTradeAgain,
       selectFromToken,
       selectToToken,
       setSwapUserInputAmount,
       setTwapIntervalSeconds,
       setTwapNumberOfParts,
-      setTwapProtectionConfirmed,
-      setTwapProtectionEdited,
-      setTwapProtectionPercent,
+      applyTwapProtectionPrefill,
       swapTypeSwitchAction,
     ],
   );
@@ -572,16 +569,25 @@ const SwapHistoryListModal = ({
   // Same stack as the history list, as for Limit, so Trade again can close
   // both and land on the prefilled form.
   const handleOpenTwapOrderDetail = useCallback(
-    (order: ISwapTwapLocalOrder) => {
+    (order: ISwapTwapLocalOrder, onViewHistory: () => void) => {
       navigation.push(EModalSwapRoutes.TwapOrderDetail, {
+        onViewHistory,
         orderId: order.id,
         orderItem: order,
+        initialFunding: getTwapOrderFunding(order),
+        analyticsSource: 'historyDialog',
         storeName,
         onTradeAgain: handleTwapTradeAgain,
         canTradeAgain: isTwapTradeAgainAllowed(order),
       });
     },
-    [handleTwapTradeAgain, isTwapTradeAgainAllowed, navigation, storeName],
+    [
+      getTwapOrderFunding,
+      handleTwapTradeAgain,
+      isTwapTradeAgainAllowed,
+      navigation,
+      storeName,
+    ],
   );
 
   const headerSelectType = useCallback(
@@ -615,6 +621,7 @@ const SwapHistoryListModal = ({
   } else if (visibleHistoryType === EProtocolOfExchange.TWAP) {
     historyBodyContent = (
       <TwapOrderListDialogBody
+        loading={twapOrdersLoading}
         openOrders={twapOpenOrders}
         historyOrders={twapHistoryOrders}
         warningsByOrderId={twapWarningsByOrderId}

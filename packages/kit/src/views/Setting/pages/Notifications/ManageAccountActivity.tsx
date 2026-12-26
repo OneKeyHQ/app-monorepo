@@ -603,21 +603,40 @@ function WalletAccordionItemContainer({
         const newSettings = cloneDeep({ ...prevSettings });
         const newValue = value;
 
-        if (newValue && newSettings?.[wallet.id]?.accounts) {
+        const walletAccounts =
+          wallet.dbAccounts ?? wallet.dbIndexedAccounts ?? [];
+        const savedAccounts = newSettings[wallet.id]?.accounts;
+        const hasEnabledAccount = walletAccounts.some(
+          (account) => savedAccounts?.[account.id]?.enabled,
+        );
+
+        if (newValue && !hasEnabledAccount) {
+          // Accounts over the limit are saved as disabled, the same as ones the
+          // user turned off. With no selection to restore, fill what is left.
+          const remainingCount =
+            maxAccountCount - totalEnabledAccountsCountRef.current;
+          newSettings[wallet.id] = {
+            enabled: newValue,
+            accounts: Object.fromEntries(
+              walletAccounts.map((account, index) => [
+                account.id,
+                { enabled: index < remainingCount },
+              ]),
+            ),
+          };
+        } else if (newValue && savedAccounts) {
           let enabledAccountsCount = 0;
-          Object.values(newSettings?.[wallet.id]?.accounts || {}).forEach(
-            (item) => {
-              if (item.enabled) {
-                enabledAccountsCount += 1;
-                if (
-                  totalEnabledAccountsCountRef.current + enabledAccountsCount >
-                  maxAccountCount
-                ) {
-                  item.enabled = false;
-                }
+          Object.values(savedAccounts).forEach((item) => {
+            if (item.enabled) {
+              enabledAccountsCount += 1;
+              if (
+                totalEnabledAccountsCountRef.current + enabledAccountsCount >
+                maxAccountCount
+              ) {
+                item.enabled = false;
               }
-            },
-          );
+            }
+          });
         }
 
         newSettings[wallet.id] = {

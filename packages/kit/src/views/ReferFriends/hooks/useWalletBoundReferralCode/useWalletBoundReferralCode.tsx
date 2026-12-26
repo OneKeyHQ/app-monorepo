@@ -159,6 +159,7 @@ export function useWalletBoundReferralCode({
       preventClose,
       walletInfo,
       navigationToMessageConfirmAsync,
+      onBound,
       onSuccess,
       suppressSuccessToast,
       suppressErrorToast,
@@ -170,6 +171,12 @@ export function useWalletBoundReferralCode({
         params: INavigationToMessageConfirmParams,
       ) => Promise<string>;
       preventClose?: () => void;
+      /**
+       * Awaited right after the server bound the code, before the local
+       * bookkeeping, so a failed local write cannot skip it. Must not throw:
+       * the bind has already succeeded.
+       */
+      onBound?: () => Promise<void>;
       onSuccess?: () => void;
       /**
        * Where the bind was triggered from. Threaded into the
@@ -268,6 +275,7 @@ export function useWalletBoundReferralCode({
             },
           );
         if (bindResult) {
+          await onBound?.();
           await backgroundApiProxy.serviceReferralCode.setWalletReferralCode({
             walletId: walletInfo.walletId,
             referralCodeInfo: {
@@ -283,7 +291,6 @@ export function useWalletBoundReferralCode({
           await backgroundApiProxy.serviceReferralCode.setCachedInviteCode('');
           defaultLogger.referral.page.referralBindingCompleted({
             referralCode,
-            address: walletInfo.address,
             networkId: walletInfo.networkId,
             source,
           });

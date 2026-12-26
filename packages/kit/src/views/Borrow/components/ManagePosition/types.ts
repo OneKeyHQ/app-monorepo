@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 
 import type { IXStackProps } from '@onekeyhq/components';
+import type { IEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import type { IEarnOutcome } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
 import type {
   EApproveType,
@@ -13,7 +14,6 @@ import type {
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import type { IBorrowWorkflowHandoff } from '../../hooks/borrowConfirmationTask';
-import type { GestureResponderEvent } from 'react-native';
 
 // ============================================================================
 // Action Types
@@ -219,10 +219,6 @@ export interface IManagePositionState {
   amountBoxBottom?: ReactNode;
   amountBoxTestID?: string;
   onRefreshBalance?: () => Promise<unknown> | void;
-  // Bumped as the in-app keypad refuses a key, to shake the amount
-  amountRejectTick?: number;
-  // The in-app keypad is up: the amount holds the focus
-  keypadRaised?: boolean;
 }
 
 // ============================================================================
@@ -239,12 +235,6 @@ export interface IManagePositionActions {
   onTokenSelect?: (item: IBorrowAsset) => void;
   handleOpenTokenSelector: () => void;
   onSubmit: () => Promise<void>;
-  // The in-app keypad refused a key
-  onAmountReject?: () => void;
-  // The amount took or lost the focus, raising or lowering the in-app keypad
-  onKeypadFocusChange?: (focused: boolean) => void;
-  // A touch landed on the amount: it doesn't put the raised keypad away
-  markAmountTouch?: (event: GestureResponderEvent) => void;
 }
 
 // ============================================================================
@@ -275,6 +265,9 @@ export interface IManagePositionContextValue {
   actions: IManagePositionActions;
   actionResult: IManagePositionActionResult;
   approval: IManagePositionApproval;
+  // The keypad the amount is typed on: the amount box and the footer each
+  // take their share
+  amountKeypad: IEarnAmountKeypad;
 }
 
 // ============================================================================
@@ -290,7 +283,6 @@ export interface IActionTabBarProps {
 
 export interface IAmountInputSectionProps {
   title?: string;
-  onAmountFocusChange: (inputId: string, focused: boolean) => void;
   // Right under the amount box, above the alerts typing brings up (the Earn
   // deposit modal's protocol)
   afterInput?: ReactNode;
@@ -304,7 +296,6 @@ export interface IInfoDisplaySectionProps {
 export interface IActionFooterProps {
   isInModalContext?: boolean;
   beforeFooter?: ReactElement | null;
-  isAmountFocused: boolean;
   ownerCapability?: IManagePositionOwnerCapability;
   autoSubmitKey?: number;
   autoSubmitAmount?: string;

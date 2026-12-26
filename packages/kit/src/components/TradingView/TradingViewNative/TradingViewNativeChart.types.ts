@@ -20,6 +20,7 @@ import type {
   ITradingViewNativeInitialRightOffset,
   ITradingViewNativeLiquidationMapHover,
   ITradingViewNativePriceSelection,
+  ITradingViewNativeProps,
   ITradingViewNativeReferenceLineAction,
 } from './types';
 import type { ITradingViewNativeCompareRenderSeries } from './utils/chartCompare';
@@ -76,6 +77,7 @@ export interface ITradingViewNativeChartProps {
   onLiquidationMapHover?: (
     hover: ITradingViewNativeLiquidationMapHover | null,
   ) => void;
+  onPriceRangeDrawn?: ITradingViewNativeProps['onPriceRangeDrawn'];
   chartSettings: ITradingViewNativeChartSettings;
   chartType: ITradingViewNativeChartType;
   chartPictureVersion: number;
@@ -131,6 +133,12 @@ export interface ITradingViewNativeChartProps {
   timeAxisBorderWidth?: number;
   onChartWidthChange?: (width: number) => void;
   onChartUnavailable?: () => void;
+  /**
+   * Native only: the first frame with candles is drawn, with its time. A
+   * handler set after that is told about the next frame, but not one that
+   * replaces another.
+   */
+  onChartDrawn?: (drawnAt: number) => void;
   /**
    * A press on an indicator pane's legend. `instanceId` names the pane, which
    * tells the panes of an indicator shown more than once apart.

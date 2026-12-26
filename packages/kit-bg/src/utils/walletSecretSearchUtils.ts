@@ -13,6 +13,8 @@ import {
 } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 
+import { SLIP39_WORD_LIST } from './slip39WordList';
+
 // cspell:ignore yprv zprv tprv uprv vprv Ltpv Mtpv dgpv Ltub nsec npub suiprivkey Digi
 
 // Every BIP39 phrase length, longest first.
@@ -351,6 +353,42 @@ function getTextsToCheck(input: string): string[] {
     : [joined, text.replace(INVISIBLE_FORMAT_CHARACTERS, ' ')];
 }
 
+// Percent-encoded bytes read as the text they encode, decoded again while that
+// changes the text, 3 rounds at most. In a run that is no valid UTF-8, the
+// ASCII characters are still decoded, and the other bytes are kept encoded.
+const PERCENT_DECODE_ROUNDS = 3;
+function decodePercentEncoding(text: string): string {
+  let decoded = text;
+  for (let round = 0; round < PERCENT_DECODE_ROUNDS; round += 1) {
+    const next = decoded.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run.replace(/%[0-7][0-9A-Fa-f]/g, (byte) =>
+          String.fromCharCode(parseInt(byte.slice(1), 16)),
+        );
+      }
+    });
+    if (next === decoded) {
+      break;
+    }
+    decoded = next;
+  }
+  return decoded;
+}
+
+// Text with a localhost host is also read in parts, as typed: percent-encoding
+// decoded, and split at every URL delimiter. It is not parsed as a URL, so no
+// segment is dropped the way a parser drops `..`, and no part reads as a link:
+// 32-byte hex anywhere in it counts as a key, a transaction hash included,
+// while in the whole text it reads as part of a link.
+function getLocalhostUrlParts(text: string): string[] | undefined {
+  if (!uriUtils.isLocalhostUrl(text)) {
+    return undefined;
+  }
+  return decodePercentEncoding(text).split(/[/\\?#&=@.]/);
+}
+
 // The place of each word on the BIP39 list, built on first use.
 let bip39WordIndexes: Map<string, number> | undefined;
 function getBip39WordIndex(word: string): number | undefined {
@@ -448,6 +486,29 @@ function addTonPhraseCandidates(run: string[], candidates: string[][]) {
   }
 }
 
+// A SLIP-39 share (Shamir backup) is 20 words or more of the SLIP-39 list, ten
+// bits a word. Its last three words are only a checksum, so a share with a
+// wrong or missing word, or one typed only part of the way, gives away as much
+// as its words hold. Text is therefore withheld for the run alone, whatever its
+// length or checksum: this many list words in a row. Ordinary text has no such
+// run.
+const SLIP39_WORDS_IN_A_ROW = 8;
+
+let slip39Words: Set<string> | undefined;
+function isSlip39ListWord(word: string): boolean {
+  slip39Words ??= new Set(SLIP39_WORD_LIST.split(' '));
+  return slip39Words.has(word);
+}
+
+// A word off the list ends a run.
+function containsSlip39Words(words: string[]): boolean {
+  let wordsInARow = 0;
+  return words.some((word) => {
+    wordsInARow = isSlip39ListWord(word) ? wordsInARow + 1 : 0;
+    return wordsInARow >= SLIP39_WORDS_IN_A_ROW;
+  });
+}
+
 function hasMnemonicInRun(run: string[]): boolean {
   for (
     let start = 0;
@@ -474,6 +535,9 @@ function hasMnemonicInRun(run: string[]): boolean {
 // no check of a window.
 function containsMnemonic(input: string): boolean {
   const words = input.toLowerCase().match(/[a-z]+/g) ?? [];
+  if (containsSlip39Words(words)) {
+    return true;
+  }
   const tonPhraseCandidates: string[][] = [];
   let runStart = 0;
   for (let index = 0; index <= words.length; index += 1) {
@@ -500,7 +564,8 @@ function containsMnemonic(input: string): boolean {
  * (BIP39, or the 24 words of a TON wallet), or a private key in a format
  * `checkPrivateKey` knows or in one of the export formats above (extended
  * private keys, WIF, Solana, NEAR, Aptos AIP-80, Nostr, Sui, XRP, Stellar,
- * Filecoin, Algorand).
+ * Filecoin, Algorand). Eight or more words in a row from the SLIP-39 list count
+ * as a recovery phrase too: a share (Shamir backup), or enough of one.
  * A search request must not carry such text to a server, and the text must
  * never be logged.
  *
@@ -511,6 +576,9 @@ function containsMnemonic(input: string): boolean {
  * contract address, or the address of an account link. `allowXrpKeyForm` is
  * for the contract field of the Add Token form on Cardano, where 00 and 64 hex
  * is an asset unit. Other key formats and recovery phrases stay blocked.
+ *
+ * Text with a localhost host is also read in its parts, decoded, where 32-byte
+ * hex in any place counts as a key.
  */
 export function isWalletSecretSearchInput(
   input: string | undefined,
@@ -523,12 +591,28 @@ export function isWalletSecretSearchInput(
     hex64: options?.allowHex64 === true,
     xrpKeyForm: options?.allowXrpKeyForm === true,
   };
-  return getTextsToCheck(input).some(
-    (text) =>
-      text
-        .split(KEY_SEPARATORS)
-        .some((part) => containsPrivateKey(part, allowed)) ||
-      containsGroupedHexKey(text, allowed) ||
-      containsMnemonic(text),
-  );
+  const holdsKeyOrPhrase = (text: string) =>
+    text
+      .split(KEY_SEPARATORS)
+      .some((part) => containsPrivateKey(part, allowed)) ||
+    containsMnemonic(text);
+  const holdsGroupedHexKey = (text: string) =>
+    containsGroupedHexKey(text, allowed);
+  return getTextsToCheck(input).some((text) => {
+    if (holdsKeyOrPhrase(text) || holdsGroupedHexKey(text)) {
+      return true;
+    }
+    const localhostUrlParts = getLocalhostUrlParts(text);
+    if (!localhostUrlParts) {
+      return false;
+    }
+    // Hex groups are joined only within one part, so two IDs side by side,
+    // such as in `/assets/<id>/<id>`, do not read as one key.
+    return (
+      getTextsToCheck(localhostUrlParts.join(' ')).some(holdsKeyOrPhrase) ||
+      localhostUrlParts.some((part) =>
+        getTextsToCheck(part).some(holdsGroupedHexKey),
+      )
+    );
+  });
 }

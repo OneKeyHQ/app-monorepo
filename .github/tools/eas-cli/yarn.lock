@@ -757,15 +757,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@isaacs/fs-minipass@npm:^4.0.0":
-  version: 4.0.1
-  resolution: "@isaacs/fs-minipass@npm:4.0.1"
-  dependencies:
-    minipass: "npm:^7.0.4"
-  checksum: 10/4412e9e6713c89c1e66d80bb0bb5a2a93192f10477623a27d08f228ba0316bb880affabc5bfe7f838f58a34d26c2c190da726e576cdfc18c49a72e89adabdcf5
-  languageName: node
-  linkType: hard
-
 "@jridgewell/gen-mapping@npm:^0.3.12, @jridgewell/gen-mapping@npm:^0.3.2, @jridgewell/gen-mapping@npm:^0.3.5":
   version: 0.3.13
   resolution: "@jridgewell/gen-mapping@npm:0.3.13"
@@ -1667,13 +1658,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"chownr@npm:^3.0.0":
-  version: 3.0.0
-  resolution: "chownr@npm:3.0.0"
-  checksum: 10/b63cb1f73d171d140a2ed8154ee6566c8ab775d3196b0e03a2a94b5f6a0ce7777ee5685ca56849403c8d17bd457a6540672f9a60696a6137c7a409097495b82c
-  languageName: node
-  linkType: hard
-
 "clean-stack@npm:^3.0.1":
   version: 3.0.1
   resolution: "clean-stack@npm:3.0.1"
@@ -1808,13 +1792,13 @@ __metadata:
   linkType: hard
 
 "cross-spawn@npm:^7.0.3, cross-spawn@npm:^7.0.6":
-  version: 7.0.6
-  resolution: "cross-spawn@npm:7.0.6"
+  version: 7.1.2
+  resolution: "cross-spawn@npm:7.1.2"
   dependencies:
     path-key: "npm:^3.1.0"
     shebang-command: "npm:^2.0.0"
     which: "npm:^2.0.1"
-  checksum: 10/0d52657d7ae36eb130999dffff1168ec348687b48dd38e2ff59992ed916c88d328cf1d07ff4a4a10bc78de5e1c23f04b306d569e42f7a2293915c081e4dfee86
+  checksum: 10/04a29c96a6d2323485bc227bce1449be989bc574d53574f6edf49996b06d701c89aee8ddff58190aea30c127368e70cad11a0f1ee24f71a9debe243a354c0341
   languageName: node
   linkType: hard
 
@@ -2062,6 +2046,109 @@ __metadata:
   bin:
     eas: bin/run
   checksum: 10/4e2148754bf0da39d32ea9d21d70f919a4815095810b20c42a3acad105b94cbcbfb1caa8a03754e8a5fc336ed70fe3074ba6a8ca5d7b96ea8b7d7727f7b5f57f
+  languageName: node
+  linkType: hard
+
+"eas-cli@patch:eas-cli@npm%3A27.2.0#~/.yarn/patches/eas-cli-npm-27.2.0-3c3529e802.patch":
+  version: 27.2.0
+  resolution: "eas-cli@patch:eas-cli@npm%3A27.2.0#~/.yarn/patches/eas-cli-npm-27.2.0-3c3529e802.patch::version=27.2.0&hash=28588e"
+  dependencies:
+    "@expo/apple-utils": "npm:2.2.1"
+    "@expo/code-signing-certificates": "npm:0.0.5"
+    "@expo/config": "npm:55.0.10"
+    "@expo/config-plugins": "npm:55.0.7"
+    "@expo/eas-build-job": "npm:27.2.0"
+    "@expo/eas-json": "npm:27.2.0"
+    "@expo/env": "npm:^1.0.0"
+    "@expo/experimentation": "npm:0.0.5"
+    "@expo/json-file": "npm:8.3.3"
+    "@expo/logger": "npm:27.2.0"
+    "@expo/multipart-body-parser": "npm:2.0.0"
+    "@expo/osascript": "npm:2.1.4"
+    "@expo/package-manager": "npm:1.9.10"
+    "@expo/pkcs12": "npm:0.1.3"
+    "@expo/plist": "npm:0.3.5"
+    "@expo/plugin-help": "npm:5.1.23"
+    "@expo/plugin-warn-if-update-available": "npm:2.5.1"
+    "@expo/prebuild-config": "npm:9.0.12"
+    "@expo/results": "npm:1.0.0"
+    "@expo/rudder-sdk-node": "npm:1.1.1"
+    "@expo/spawn-async": "npm:1.7.2"
+    "@expo/steps": "npm:27.2.0"
+    "@expo/timeago.js": "npm:1.0.0"
+    "@oclif/core": "npm:^4.8.3"
+    "@oclif/plugin-autocomplete": "npm:^3.2.40"
+    "@segment/ajv-human-errors": "npm:^2.1.2"
+    "@sentry/node": "npm:7.77.0"
+    "@urql/core": "npm:4.0.11"
+    "@urql/exchange-retry": "npm:1.2.0"
+    agent-cli-detector: "npm:0.1.7"
+    ajv: "npm:8.11.0"
+    ajv-formats: "npm:2.1.1"
+    better-opn: "npm:3.0.2"
+    bplist-parser: "npm:^0.3.0"
+    centrifuge: "npm:5.7.1"
+    chalk: "npm:4.1.2"
+    cli-progress: "npm:3.12.0"
+    dateformat: "npm:4.6.3"
+    debug: "npm:4.4.3"
+    diff: "npm:7.0.0"
+    dotenv: "npm:16.3.1"
+    env-paths: "npm:2.2.0"
+    envinfo: "npm:7.11.0"
+    fast-deep-equal: "npm:3.1.3"
+    fast-glob: "npm:3.3.2"
+    figures: "npm:3.2.0"
+    form-data: "npm:^4.0.4"
+    fs-extra: "npm:11.2.0"
+    getenv: "npm:1.0.0"
+    gradle-to-js: "npm:2.0.1"
+    graphql: "npm:16.8.1"
+    graphql-tag: "npm:2.12.6"
+    https-proxy-agent: "npm:7.0.6"
+    ignore: "npm:5.3.0"
+    indent-string: "npm:4.0.0"
+    invariant: "npm:^2.2.2"
+    jks-js: "npm:1.1.0"
+    joi: "npm:17.11.0"
+    keychain: "npm:1.5.0"
+    log-symbols: "npm:4.1.0"
+    mime: "npm:3.0.0"
+    minimatch: "npm:5.1.2"
+    minizlib: "npm:3.1.0"
+    nanoid: "npm:3.3.8"
+    node-fetch: "npm:2.6.7"
+    node-forge: "npm:1.4.0"
+    node-stream-zip: "npm:1.15.0"
+    nullthrows: "npm:1.1.1"
+    open: "npm:8.4.0"
+    ora: "npm:5.1.0"
+    pkg-dir: "npm:4.2.0"
+    pngjs: "npm:7.0.0"
+    promise-limit: "npm:2.7.0"
+    promise-retry: "npm:2.0.1"
+    prompts: "npm:2.4.2"
+    qrcode-terminal: "npm:0.12.0"
+    resolve-from: "npm:5.0.0"
+    sandbox-cli-detector: "npm:0.2.0"
+    semver: "npm:7.5.4"
+    set-interval-async: "npm:3.0.3"
+    slash: "npm:3.0.0"
+    tar: "npm:7.5.19"
+    tar-stream: "npm:3.1.7"
+    terminal-link: "npm:2.1.1"
+    ts-deepmerge: "npm:6.2.0"
+    tslib: "npm:2.6.2"
+    turndown: "npm:7.1.2"
+    untildify: "npm:4.0.0"
+    uuid: "npm:11.1.1"
+    wrap-ansi: "npm:7.0.0"
+    ws: "npm:8.21.1"
+    yaml: "npm:2.6.0"
+    zod: "npm:^4.1.3"
+  bin:
+    eas: bin/run
+  checksum: 10/b69bf7d2411bc4bcdc6663def8a0fdff1f35c1f12067bc458a61d98485124f848dfa472927ed769db2d7e42b6f7cead7e73784103d183c17c1b03b8b15d3ad72
   languageName: node
   linkType: hard
 
@@ -3273,14 +3360,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"minipass@npm:^5.0.0 || ^6.0.2 || ^7.0.0, minipass@npm:^7.0.4, minipass@npm:^7.1.2, minipass@npm:^7.1.3":
+"minipass@npm:^5.0.0 || ^6.0.2 || ^7.0.0, minipass@npm:^7.1.2, minipass@npm:^7.1.3":
   version: 7.1.3
   resolution: "minipass@npm:7.1.3"
   checksum: 10/175e4d5e20980c3cd316ae82d2c031c42f6c746467d8b1905b51060a0ba4461441a0c25bb67c025fd9617f9a3873e152c7b543c6b5ac83a1846be8ade80dffd6
   languageName: node
   linkType: hard
 
-"minizlib@npm:3.1.0, minizlib@npm:^3.1.0":
+"minizlib@npm:3.1.0":
   version: 3.1.0
   resolution: "minizlib@npm:3.1.0"
   dependencies:
@@ -3426,9 +3513,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"node-gyp@npm:latest":
-  version: 13.1.0
-  resolution: "node-gyp@npm:13.1.0"
+"node-gyp@npm:13.2.0":
+  version: 13.2.0
+  resolution: "node-gyp@npm:13.2.0"
   dependencies:
     env-paths: "npm:^2.2.0"
     exponential-backoff: "npm:^3.1.1"
@@ -3436,13 +3523,13 @@ __metadata:
     nopt: "npm:^10.0.0"
     proc-log: "npm:^7.0.0"
     semver: "npm:^7.3.5"
-    tar: "npm:^7.5.7"
+    tar: "npm:^8.0.2"
     tinyglobby: "npm:^0.2.12"
     undici: "npm:^8.4.1"
     which: "npm:^7.0.0"
   bin:
     node-gyp: bin/node-gyp.js
-  checksum: 10/808fa8e3ccf2528eb5ade4f9b7e9b98cae26e02846d8ec08e4d6b23a2069a3211255e9100648cb5054a98a1343183601b5eb312d61091beeadea35035ecb15ab
+  checksum: 10/03298182a9a9d0604ae90e14678394eb34ca076a01bbfa65b382fcf6e30aefa0e7420e084529a9774377f777d6663314e1708377c75ab038ec91682413af5ecf
   languageName: node
   linkType: hard
 
@@ -4248,29 +4335,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tar@npm:7.5.21":
-  version: 7.5.21
-  resolution: "tar@npm:7.5.21"
-  dependencies:
-    "@isaacs/fs-minipass": "npm:^4.0.0"
-    chownr: "npm:^3.0.0"
-    minipass: "npm:^7.1.2"
-    minizlib: "npm:^3.1.0"
-    yallist: "npm:^5.0.0"
-  checksum: 10/a1b7dcee15e4f7dbef7f07c3cf0fe946248efabd1cb029b54c698d817dfc2876c75bcaa164a12dd21191e385759ce3e37fea562cf4aabaa00984ef9ed3c48d17
-  languageName: node
-  linkType: hard
-
-"tar@npm:^7.5.7":
-  version: 7.5.22
-  resolution: "tar@npm:7.5.22"
-  dependencies:
-    "@isaacs/fs-minipass": "npm:^4.0.0"
-    chownr: "npm:^3.0.0"
-    minipass: "npm:^7.1.2"
-    minizlib: "npm:^3.1.0"
-    yallist: "npm:^5.0.0"
-  checksum: 10/129606384b3c895f422aaca48bf316357be6dc7aa35c1066c3f06c28acfff0be5b356e1b0a0be7c53a7a8945534ac06cec6d8e296d170d8a09c8bff67b29300e
+"tar@npm:8.1.8":
+  version: 8.1.8
+  resolution: "tar@npm:8.1.8"
+  checksum: 10/4ab2a73c7fed82dd59b716f6df90fccd683186fe7a6e7bcfb2e446846862a2061476f5801c76525f412d51b1709c2b510d2c2de1fad69e96f13ce543310b61e2
   languageName: node
   linkType: hard
 
@@ -4654,9 +4722,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ws@npm:8.21.1":
-  version: 8.21.1
-  resolution: "ws@npm:8.21.1"
+"ws@npm:8.23.3":
+  version: 8.23.3
+  resolution: "ws@npm:8.23.3"
   peerDependencies:
     bufferutil: ^4.0.1
     utf-8-validate: ">=5.0.2"
@@ -4665,7 +4733,7 @@ __metadata:
       optional: true
     utf-8-validate:
       optional: true
-  checksum: 10/8493bc543072763d7bacffb2282c9d7954dc5c599c9df4c2d15f91c217f63e293a33ffc70756e3f2bf8c5d85bc6069ad7d9983c382d4713c807b083ffb1b1719
+  checksum: 10/04230b2a6f93ea0e24fe6b3fc111eb595fa63e968a664c2f6d0eb11da85bdcca88c32ccbd990c2a3b6333fb87829ffbbea1e2b53f718126792761f90930119e5
   languageName: node
   linkType: hard
 
@@ -4733,13 +4801,6 @@ __metadata:
   version: 4.0.0
   resolution: "yallist@npm:4.0.0"
   checksum: 10/4cb02b42b8a93b5cf50caf5d8e9beb409400a8a4d85e83bb0685c1457e9ac0b7a00819e9f5991ac25ffabb56a78e2f017c1acc010b3a1babfe6de690ba531abd
-  languageName: node
-  linkType: hard
-
-"yallist@npm:^5.0.0":
-  version: 5.0.0
-  resolution: "yallist@npm:5.0.0"
-  checksum: 10/1884d272d485845ad04759a255c71775db0fac56308764b4c77ea56a20d56679fad340213054c8c9c9c26fcfd4c4b2a90df993b7e0aaf3cdb73c618d1d1a802a
   languageName: node
   linkType: hard
 

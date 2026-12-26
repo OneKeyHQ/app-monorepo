@@ -27,6 +27,7 @@ import {
   PERPS_HL_PORTFOLIO_ACTIVE_MAX_AGE_MS,
   PERPS_HL_PORTFOLIO_STALE_SERVE_MAX_AGE_MS,
 } from '@onekeyhq/shared/src/consts/perpCache';
+import { FIRST_EVM_ADDRESS_PATH } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   OneKeyLocalError,
   WatchedAccountTradeError,
@@ -88,7 +89,11 @@ import timerUtils, {
 } from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
-import type { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
+import type {
+  EHyperLiquidAbstractionMode,
+  IPerpLiquidationMapBackendResponse,
+} from '@onekeyhq/shared/types/hyperliquid';
+import { EPerpLiquidationMapErrorCode } from '@onekeyhq/shared/types/hyperliquid/liquidationMap';
 import {
   CACHE_TIME_QUANTIZE_MS,
   DEX_PREFIXES,
@@ -285,6 +290,49 @@ type IPendingAgentRotation = IAgentRotationPreview &
 const AGENT_ROTATION_PREVIEW_TTL_MS = 15 * 60_000;
 const AGENT_REMOVAL_RETRY_DELAY_MS = 500;
 const AGENT_REMOVAL_MAX_ATTEMPTS = 5;
+const LIQUIDATION_MAP_TIMEOUT_MS = 15_000;
+
+function extractAxiosResponseStatus(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null) {
+    return undefined;
+  }
+  if ('response' in error) {
+    const { response } = error as { response?: unknown };
+    if (
+      typeof response === 'object' &&
+      response !== null &&
+      'status' in response
+    ) {
+      const { status } = response as { status?: unknown };
+      if (typeof status === 'number' && Number.isFinite(status)) {
+        return status;
+      }
+    }
+  }
+  if ('httpStatusCode' in error) {
+    const { httpStatusCode } = error as { httpStatusCode?: unknown };
+    if (typeof httpStatusCode === 'number' && Number.isFinite(httpStatusCode)) {
+      return httpStatusCode;
+    }
+  }
+  return undefined;
+}
+
+function buildLiquidationMapStatusError(status: number): OneKeyLocalError {
+  if (status === 0) {
+    return new OneKeyLocalError({
+      code: EPerpLiquidationMapErrorCode.Network,
+      message: 'Perps liquidation map network error',
+      autoToast: false,
+    });
+  }
+  return new OneKeyLocalError({
+    code: EPerpLiquidationMapErrorCode.HttpStatus,
+    message: `Perps liquidation map request failed with status ${status}`,
+    httpStatusCode: status,
+    autoToast: false,
+  });
+}
 
 function isPendingAgentRemoval(error: unknown) {
   const response = (error as IApiRequestError | undefined)?.response;
@@ -1357,7 +1405,8 @@ export default class ServiceHyperliquid extends ServiceBase {
             ? prev?.hyperliquidMaxBuilderFee
             : referrerConfig?.referrerRate,
           agentTTL: referrerConfig.agentTTL ?? prev?.agentTTL,
-          referralCode: referrerConfig.referralCode || prev?.referralCode,
+          serverReferralCode:
+            referrerConfig.referralCode || prev?.serverReferralCode,
           configVersion: referrerConfig.configVersion ?? prev?.configVersion,
           hyperliquidCustomSettings:
             customSettings || prev?.hyperliquidCustomSettings,
@@ -1419,7 +1468,7 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   @backgroundMethod()
   async updatePerpsConfigByServer() {
-    // Focus, modal polling and submission must share one request so an older
+    // Focus, modal open and submission must share one request so an older
     // response cannot overwrite a newer emergency withdrawal policy.
     if (!this._perpsConfigRequest) {
       this._perpsConfigRequest = this._fetchPerpsConfigByServer().finally(
@@ -2416,6 +2465,127 @@ export default class ServiceHyperliquid extends ServiceBase {
       }
     }
     return [...points].toSorted(([left], [right]) => left - right);
+  }
+
+  @backgroundMethod()
+  async getPerpLiquidationMap({
+    coin,
+    includePrevious = false,
+    expectedEndpoint,
+  }: {
+    coin: string;
+    includePrevious?: boolean;
+    expectedEndpoint: string;
+  }): Promise<IPerpLiquidationMapBackendResponse> {
+    const controller =
+      typeof AbortController === 'function' ? new AbortController() : undefined;
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadlinePromise = new Promise<never>((_resolve, reject) => {
+      deadlineTimer = setTimeout(() => {
+        controller?.abort();
+        reject(
+          new OneKeyLocalError({
+            code: EPerpLiquidationMapErrorCode.Timeout,
+            message: 'Perps liquidation map request timeout',
+            autoToast: false,
+          }),
+        );
+      }, LIQUIDATION_MAP_TIMEOUT_MS);
+    });
+
+    const requestPromise = (async () => {
+      const info = await this.getClientEndpointInfo(
+        EServiceEndpointEnum.Utility,
+      );
+      if (info.endpoint !== expectedEndpoint) {
+        throw new OneKeyLocalError({
+          code: EPerpLiquidationMapErrorCode.EndpointChanged,
+          message: 'Utility endpoint changed during liquidation map request',
+          autoToast: false,
+        });
+      }
+      const client = await appApiClient.getBasicClient({
+        ...info,
+        autoHandleError: false,
+      });
+      if (controller?.signal.aborted) {
+        throw new OneKeyLocalError({
+          code: EPerpLiquidationMapErrorCode.Timeout,
+          message: 'Perps liquidation map request timeout',
+          autoToast: false,
+        });
+      }
+      return client
+        .get<IApiClientResponse<IPerpLiquidationMapBackendResponse>>(
+          '/utility/v2/market/perps/liquidation-map',
+          {
+            params: { coin, includePrevious },
+            timeout: LIQUIDATION_MAP_TIMEOUT_MS,
+            ...(controller ? { signal: controller.signal } : {}),
+          },
+        )
+        .catch((error: unknown) => {
+          if (controller?.signal.aborted) {
+            throw new OneKeyLocalError({
+              code: EPerpLiquidationMapErrorCode.Timeout,
+              message: 'Perps liquidation map request timeout',
+              autoToast: false,
+            });
+          }
+          errorToastUtils.toastIfErrorDisable(error);
+          const responseStatus = extractAxiosResponseStatus(error);
+          if (responseStatus !== undefined) {
+            throw buildLiquidationMapStatusError(responseStatus);
+          }
+          throw error;
+        });
+    })();
+    // Prevent unhandled rejection if the outer deadline rejects first.
+    void requestPromise.catch(() => undefined);
+
+    let data: IApiClientResponse<IPerpLiquidationMapBackendResponse>;
+    let status: number | undefined;
+    try {
+      ({ data, status } = await Promise.race([
+        requestPromise,
+        deadlinePromise,
+      ]));
+    } finally {
+      if (deadlineTimer !== undefined) {
+        clearTimeout(deadlineTimer);
+      }
+    }
+
+    if (typeof status === 'number' && (status < 200 || status >= 300)) {
+      throw buildLiquidationMapStatusError(status);
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new OneKeyLocalError({
+        code: EPerpLiquidationMapErrorCode.InvalidResponse,
+        message: 'Invalid Perps liquidation map response',
+        autoToast: false,
+      });
+    }
+    if (data.code === 30_010) {
+      throw new OneKeyLocalError({
+        code: EPerpLiquidationMapErrorCode.UpstreamUnavailable,
+        message: 'Perps liquidation map upstream unavailable',
+        autoToast: false,
+      });
+    }
+    if (
+      data.code !== 0 ||
+      !data.data ||
+      typeof data.data !== 'object' ||
+      Array.isArray(data.data)
+    ) {
+      throw new OneKeyLocalError({
+        code: EPerpLiquidationMapErrorCode.InvalidResponse,
+        message: 'Invalid Perps liquidation map response',
+        autoToast: false,
+      });
+    }
+    return data.data;
   }
 
   @backgroundMethod()
@@ -4593,11 +4763,8 @@ export default class ServiceHyperliquid extends ServiceBase {
             );
           return cached?.reason === 'already_has_referrer';
         },
-        getReferralCode: async () => {
-          const { referralCode } =
-            await this.backgroundApi.simpleDb.perp.getPerpData();
-          return referralCode || HYPERLIQUID_REFERRAL_CODE;
-        },
+        getReferralCode: () =>
+          this.getReferrerCodeToBind({ accountId: selectedAccount.accountId }),
         setReferrerCode: async (code) => {
           if (checkSeq !== this.perpsAccountStatusCheckSeq) {
             throw createStaleReferrerBindingError();
@@ -4623,6 +4790,70 @@ export default class ServiceHyperliquid extends ServiceBase {
           captureException(error);
         },
       });
+    }
+  }
+
+  // The code the Perps account check binds for this account: an invite its
+  // wallet accepted, then the server config's code, then the OneKey default.
+  // The legacy referralCode field is never read: older builds also stored
+  // invite link codes there before the user accepted anything.
+  async getReferrerCodeToBind({
+    accountId,
+  }: {
+    accountId: string | null | undefined;
+  }): Promise<string> {
+    const inviteAddress = accountId
+      ? await this.getWalletInviteAddress({ accountId })
+      : undefined;
+    const acceptedCode = inviteAddress
+      ? await this.backgroundApi.simpleDb.referralCode.getAcceptedPerpsInviteCode(
+          { address: inviteAddress },
+        )
+      : undefined;
+    if (acceptedCode) {
+      return acceptedCode;
+    }
+    const { serverReferralCode } =
+      await this.backgroundApi.simpleDb.perp.getPerpData();
+    return serverReferralCode || HYPERLIQUID_REFERRAL_CODE;
+  }
+
+  // The address a wallet invite is bound with: the first EVM account of the
+  // account's wallet, as in the invite dialog. Unlike the local wallet id it
+  // survives removing and importing the wallet again. The wallet keeps it in
+  // firstEvmAddress even after that account is removed; older wallets without
+  // the field fall back to reading the account. Undefined when neither can be
+  // read, so no accepted invite applies.
+  private async getWalletInviteAddress({
+    accountId,
+  }: {
+    accountId: string;
+  }): Promise<string | undefined> {
+    const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
+    if (
+      !accountUtils.isHdWallet({ walletId }) &&
+      !accountUtils.isHwWallet({ walletId })
+    ) {
+      return undefined;
+    }
+    try {
+      const wallet = await this.backgroundApi.serviceAccount.getWalletSafe({
+        walletId,
+      });
+      if (wallet?.firstEvmAddress) {
+        return wallet.firstEvmAddress;
+      }
+    } catch {
+      // Fall back to the account below.
+    }
+    try {
+      const account = await this.backgroundApi.serviceAccount.getAccount({
+        accountId: `${walletId}--${FIRST_EVM_ADDRESS_PATH}`,
+        networkId: getNetworkIdsMap().eth,
+      });
+      return account?.address || undefined;
+    } catch {
+      return undefined;
     }
   }
 

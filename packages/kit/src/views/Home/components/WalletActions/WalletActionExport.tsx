@@ -1,12 +1,14 @@
 import { useCallback } from 'react';
 
-import { ActionList, Dialog, useClipboard } from '@onekeyhq/components';
+import { Dialog, useClipboard } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { shouldHideBotWalletExport } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ECoreApiExportedSecretKeyType } from '@onekeyhq/shared/src/types/coreEnums';
+
+import { WalletMoreItem } from './WalletMoreItem';
 
 export function WalletActionExport({ onClose }: { onClose: () => void }) {
   const { activeAccount } = useActiveAccount({ num: 0 });
@@ -63,7 +65,7 @@ export function WalletActionExport({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <ActionList.Item
+      <WalletMoreItem
         trackID="wallet-export-public-key"
         icon="MinusLargeOutline"
         label="Export Public Key"
@@ -79,7 +81,7 @@ export function WalletActionExport({ onClose }: { onClose: () => void }) {
           });
         }}
       />
-      <ActionList.Item
+      <WalletMoreItem
         trackID="wallet-export-xpub"
         icon="MinusLargeOutline"
         label="Export xpub"
@@ -95,7 +97,7 @@ export function WalletActionExport({ onClose }: { onClose: () => void }) {
           });
         }}
       />
-      <ActionList.Item
+      <WalletMoreItem
         trackID="wallet-export-private-key"
         icon="MinusLargeOutline"
         label="Export Private Key"
@@ -111,7 +113,7 @@ export function WalletActionExport({ onClose }: { onClose: () => void }) {
           });
         }}
       />
-      <ActionList.Item
+      <WalletMoreItem
         trackID="wallet-export-xprvt"
         icon="MinusLargeOutline"
         label="Export xprvt"

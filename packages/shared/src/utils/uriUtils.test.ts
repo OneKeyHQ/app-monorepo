@@ -1,7 +1,9 @@
+import { endpointsMap } from '../config/endpointsMap';
 import { EOneKeyDeepLinkPath } from '../consts/deeplinkConsts';
 import platformEnv from '../platformEnv';
 
 import uriUtils, {
+  addressIsEnsFormat,
   buildGoogleSearchUrl,
   containsPunycode,
   ensureHttpPrefix,
@@ -11,6 +13,7 @@ import uriUtils, {
   isLocalhostUrl,
   isPublicIpAddressUrl,
   isUrlWithoutProtocol,
+  isWebSearchInput,
   parseUrl,
   validateUrl,
 } from './uriUtils';
@@ -268,6 +271,36 @@ describe('validateUrl', () => {
     expect(validateUrl('6。6。6。6/file。json?name=a．b#part｡1')).toBe(
       'http://6.6.6.6/file。json?name=a．b#part｡1',
     );
+  });
+});
+
+describe('isWebSearchInput', () => {
+  test('is true for input that validateUrl turns into a web search', () => {
+    ['search query', 'how to code', 'test', 'localhost:3000'].forEach(
+      (input) => {
+        expect(isWebSearchInput(input)).toBe(true);
+        expect(validateUrl(input)).toBe(buildGoogleSearchUrl(input));
+      },
+    );
+  });
+
+  test('is false for input that validateUrl opens as a URL', () => {
+    [
+      'google.com',
+      'https://github.com/user/repo',
+      'https://example.com/tx?hash=0xabc',
+      '6.6.6.6:8080/path',
+    ].forEach((input) => {
+      expect(isWebSearchInput(input)).toBe(false);
+      expect(validateUrl(input)).not.toBe(buildGoogleSearchUrl(input));
+    });
+  });
+
+  test('follows the localhost option', () => {
+    expect(isWebSearchInput('localhost:3000')).toBe(true);
+    expect(
+      isWebSearchInput('localhost:3000', { allowLocalhostUrl: true }),
+    ).toBe(false);
   });
 });
 
@@ -853,45 +886,76 @@ describe('sanitizeUrlForRequestLog', () => {
   const PLACEHOLDER = '<redacted-url>';
 
   test.each([
-    // An absolute http(s) URL: origin and path.
-    ['https://rpc.example.com/v1/main', 'https://rpc.example.com/v1/main'],
-    ['https://rpc.example.com/v1?key=k#f', 'https://rpc.example.com/v1'],
-    ['https://user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
-    ['https://user@rpc.example.com/v1', 'https://rpc.example.com/v1'],
-    ['https://:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
-    ['http://user:pass@127.0.0.1:8545/v1?k=1#f', 'http://127.0.0.1:8545/v1'],
-    ['https://user:pass@[::1]:8545/v1', 'https://[::1]:8545/v1'],
-    ['https://user:p%40ss@rpc.example.com/v1', 'https://rpc.example.com/v1'],
-    ['https://user:pass@rpc.example.com', 'https://rpc.example.com/'],
-    ['HTTPS://User:Pass@RPC.Example.com:443/V1', 'https://rpc.example.com/V1'],
+    // Scheme, host and port.
+    ['https://rpc.example.com', 'https://rpc.example.com'],
+    ['https://rpc.example.com/', 'https://rpc.example.com'],
+    ['https://rpc.example.com/v2/key-in-the-path', 'https://rpc.example.com'],
+    ['https://rpc.example.com/v1?key=k#f', 'https://rpc.example.com'],
+    ['https://user:pass@rpc.example.com/v1', 'https://rpc.example.com'],
+    ['https://user@rpc.example.com/v1', 'https://rpc.example.com'],
+    ['https://:pass@rpc.example.com/v1', 'https://rpc.example.com'],
+    ['http://user:pass@127.0.0.1:8545/v1?k=1#f', 'http://127.0.0.1:8545'],
+    ['https://user:pass@[::1]:8545/v1', 'https://[::1]:8545'],
+    ['https://user:p%40ss@rpc.example.com/v1', 'https://rpc.example.com'],
+    ['HTTPS://User:Pass@RPC.Example.com:443/V1', 'https://rpc.example.com'],
+    ['ws://user:pass@127.0.0.1:8546/v1', 'ws://127.0.0.1:8546'],
+    ['wss://user:pass@rpc.example.com:443/v1?k=1', 'wss://rpc.example.com'],
     // Spellings the URL parser reads as the same kind of URL.
-    ['  https://user:pass@rpc.example.com/v1  ', 'https://rpc.example.com/v1'],
-    ['https:/user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
-    ['https:user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
-    ['https:\\\\user:pass@rpc.example.com\\v1', 'https://rpc.example.com/v1'],
-    ['ht\ttps://user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
-    // A relative path: up to its query.
-    ['/wallet/v1/account?address=a#f', '/wallet/v1/account'],
-    ['/wallet/v1/account', '/wallet/v1/account'],
-    ['/', '/'],
-    ['', ''],
-    ['?address=a', ''],
-    ['#f', ''],
-    // Anything else: nothing of the text.
+    ['  https://user:pass@rpc.example.com/v1  ', 'https://rpc.example.com'],
+    ['https:/user:pass@rpc.example.com/v1', 'https://rpc.example.com'],
+    ['https:user:pass@rpc.example.com/v1', 'https://rpc.example.com'],
+    ['https:\\\\user:pass@rpc.example.com\\v1', 'https://rpc.example.com'],
+    ['ht\ttps://user:pass@rpc.example.com/v1', 'https://rpc.example.com'],
+    // The OneKey API: the first three parts of the path as well.
+    [
+      'https://wallet.onekeycn.com/wallet/v1/account/get-account?address=a#f',
+      'https://wallet.onekeycn.com/wallet/v1/account',
+    ],
+    [
+      'https://user:pass@prime.onekeytest.com:8443/prime/v1/user/device/id',
+      'https://prime.onekeytest.com:8443/prime/v1/user',
+    ],
+    [
+      'https://wallet.onekeycn.com//wallet//v1/account/get-account',
+      'https://wallet.onekeycn.com/wallet/v1/account',
+    ],
+    ['https://swap.onekeycn.com/swap/v1', 'https://swap.onekeycn.com/swap/v1'],
+    ['https://swap.onekeycn.com/', 'https://swap.onekeycn.com'],
+    ['https://swap.onekeycn.com?a=1', 'https://swap.onekeycn.com'],
+    // By position, whatever the parts look like.
+    [
+      'https://swap.onekeycn.com/0x01/v1/%20/abc',
+      'https://swap.onekeycn.com/0x01/v1/%20',
+    ],
+    // Pages on the domains of the API, and hosts that only look like the API.
+    ['https://app.onekeytest.com/btc/address', 'https://app.onekeytest.com'],
+    ['https://tx.onekeytest.com/btc/address/a', 'https://tx.onekeytest.com'],
+    ['https://onekeycn.com/wallet/v1/account', 'https://onekeycn.com'],
+    ['https://wallet.onekey.so/wallet/v1/a', 'https://wallet.onekey.so'],
+    ['https://walletonekeycn.com/wallet/v1', 'https://walletonekeycn.com'],
+    [
+      'https://wallet.onekeycn.com.example.com/wallet/v1',
+      'https://wallet.onekeycn.com.example.com',
+    ],
+    // Without a host: nothing of the text.
+    ['/wallet/v1/account?address=a#f', PLACEHOLDER],
+    ['/', PLACEHOLDER],
+    ['', PLACEHOLDER],
+    ['?address=a', PLACEHOLDER],
+    ['#f', PLACEHOLDER],
     ['https://user:pass@[rpc.example.com/v1', PLACEHOLDER],
     ['https://user:pa/ss@rpc.example.com/v1', PLACEHOLDER],
     ['//user:pass@rpc.example.com/v1', PLACEHOLDER],
     ['/\\user:pass@rpc.example.com/v1', PLACEHOLDER],
     ['\\\\user:pass@rpc.example.com/v1', PLACEHOLDER],
     ['/\t/user:pass@rpc.example.com/v1', PLACEHOLDER],
-    ['/\n\\user:pass@rpc.example.com/v1', PLACEHOLDER],
-    ['\t//user:pass@rpc.example.com/v1', PLACEHOLDER],
     ['user:pass@rpc.example.com/v1', PLACEHOLDER],
     ['user@rpc.example.com/v1', PLACEHOLDER],
     ['rpc.example.com/v1', PLACEHOLDER],
     ['localhost:8545/v1?k=1', PLACEHOLDER],
+    // Another scheme: nothing of the text.
     ['ftp://user:pass@rpc.example.com/v1', PLACEHOLDER],
-    ['wss://user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['app:///index.html#/market', PLACEHOLDER],
     ['mailto:user@rpc.example.com', PLACEHOLDER],
     // A local resource: its scheme.
     ['data:text/plain,user:pass@rpc.example.com/v1', 'data:'],
@@ -902,5 +966,40 @@ describe('sanitizeUrlForRequestLog', () => {
     ['moz-extension://extension-id/static/a.wasm', 'moz-extension:'],
   ])('logs %j as %j', (url, logged) => {
     expect(uriUtils.sanitizeUrlForRequestLog(url)).toBe(logged);
+  });
+
+  // A service added to the app is an API host without a change here.
+  test.each(
+    Object.values(endpointsMap).flatMap((endpoints) =>
+      Object.values(endpoints),
+    ),
+  )('keeps three path parts on the endpoint %s', (endpoint) => {
+    expect(
+      uriUtils.sanitizeUrlForRequestLog(
+        `${endpoint}/service/v1/resource/value/more?query=1#fragment`,
+      ),
+    ).toBe(`${endpoint}/service/v1/resource`);
+  });
+});
+
+describe('addressIsEnsFormat', () => {
+  it.each(['vitalik.eth', 'pay.vitalik.eth', '元宇宙.bnb', 'vitalik.x'])(
+    'reads %s as a name',
+    (text) => {
+      expect(addressIsEnsFormat(text)).toBe(true);
+    },
+  );
+
+  it.each([
+    'vitalik',
+    '.eth',
+    'vitalik..eth',
+    'vitalik. eth',
+    'my vitalik.eth',
+    'vitalik.eth vitalik.eth',
+    'vitalik.eth\tpay',
+    'my\u00a0vitalik.eth',
+  ])('does not read %j as a name', (text) => {
+    expect(addressIsEnsFormat(text)).toBe(false);
   });
 });

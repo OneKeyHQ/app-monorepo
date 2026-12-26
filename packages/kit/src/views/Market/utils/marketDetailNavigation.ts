@@ -5,18 +5,21 @@ import {
 } from '@react-navigation/native';
 import { isEqual, omit } from 'lodash';
 
-import { getIsInPageTwoColumn, rootNavigationRef } from '@onekeyhq/components';
+import {
+  getIsInPageTwoColumn,
+  isNativeTablet,
+  rootNavigationRef,
+} from '@onekeyhq/components';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type {
-  ETabRoutes,
-  IWebviewPerpTradeParamList,
-} from '@onekeyhq/shared/src/routes';
+import type { IWebviewPerpTradeParamList } from '@onekeyhq/shared/src/routes';
 import {
   EModalSwapRoutes,
   ERootRoutes,
   ETabDiscoveryRoutes,
+  ETabHomeRoutes,
   ETabMarketRoutes,
+  ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 import {
   createHideTabBarOwnerId,
@@ -151,6 +154,14 @@ const MARKET_HOST_ROUTE_NAMES = new Set<string>([
   ETabMarketRoutes.MarketBannerDetail,
 ]);
 
+// The pages a detail that covers them is closed onto.
+const DETAIL_BASE_ROUTE_NAMES = new Set<string>([
+  ETabMarketRoutes.TabMarket,
+  ETabMarketRoutes.MarketBannerDetail,
+  ETabHomeRoutes.TabHome,
+  ETabDiscoveryRoutes.TabDiscovery,
+]);
+
 const DETAIL_ROUTE_PARAM_KEYS = [
   'tokenAddress',
   'network',
@@ -193,13 +204,13 @@ export type INavigationStateNode = {
   type?: string;
   key?: string;
   index?: number;
+  routeNames?: string[];
   routes?: INavigationRouteNode[];
 };
 
 export type IMarketDetailBackAction =
   | { type: 'pop' }
   | { type: 'popToTop' }
-  | { type: 'popAndSwitchMarket' }
   // A Swap "view full data" detail that is its stack's only screen: reset the
   // Market tab to its list, then return to Swap. Deeper stacks just pop and
   // the detail page's beforeRemove listener does the switch.
@@ -326,7 +337,24 @@ function getMarketTabStackScore(stack: INavigationStateNode) {
   return 1;
 }
 
+function getCurrentRouteOf(state?: INavigationStateNode) {
+  return state?.routes?.[state.index ?? state.routes.length - 1];
+}
+
+/** The bottom tab the user is on, also under an overlay. */
+function getShownTab(root?: INavigationStateNode) {
+  return getCurrentRouteOf(
+    root?.routes?.find(({ name }) => name === ERootRoutes.Main)?.state,
+  );
+}
+
 export function findMarketTabStack(state?: INavigationStateNode) {
+  // A phone opens a searched detail on the tab the user is on. The page they
+  // see goes before one that is still open in the Market tab.
+  const shownStack = getShownTab(state)?.state;
+  if (isReplaceableMarketDetailRouteName(getCurrentRouteOf(shownStack)?.name)) {
+    return shownStack;
+  }
   const stacks: INavigationStateNode[] = [];
   collectMarketTabStacks(state, stacks);
   if (!stacks.length) {
@@ -339,11 +367,46 @@ export function findMarketTabStack(state?: INavigationStateNode) {
   );
 }
 
-export function getCurrentMarketStockDetailRoute() {
+function getRootState() {
   const navigation = rootNavigationRef.current as INavigationLike | undefined;
-  const stack = findMarketTabStack(navigation?.getRootState?.());
-  const routes = stack?.routes ?? [];
-  const current = routes[stack?.index ?? routes.length - 1];
+  return navigation?.getRootState?.();
+}
+
+function getCurrentMarketTabRoute() {
+  return getCurrentRouteOf(findMarketTabStack(getRootState()));
+}
+
+/**
+ * The tab a detail from outside its list opens on. A phone uses the one the
+ * user is on, so that closing the detail returns there. A tablet shows it
+ * beside the Market list.
+ *
+ * `isPageReused` tells whether that tab already shows this route. The
+ * navigation then updates the page, which keeps its state, such as the picked
+ * chart range.
+ */
+export function resolveMarketDetailTab(routeName: string): {
+  tab: ETabRoutes;
+  isPageReused: boolean;
+} {
+  const shownTab =
+    platformEnv.isNative && !isNativeTablet()
+      ? getShownTab(getRootState())
+      : undefined;
+  if (shownTab?.name && shownTab.state?.routeNames?.includes(routeName)) {
+    return {
+      tab: shownTab.name as ETabRoutes,
+      isPageReused: getCurrentRouteOf(shownTab.state)?.name === routeName,
+    };
+  }
+  return {
+    tab: ETabRoutes.Market,
+    isPageReused: getCurrentMarketTabRoute()?.name === routeName,
+  };
+}
+
+export function getCurrentMarketStockDetailRoute() {
+  const current = getCurrentMarketTabRoute();
   if (
     !canReuseMarketDetailRoute(
       current?.name,
@@ -422,10 +485,7 @@ export function dismissDiscoveryMarketDetailForTrade(
   ) {
     listIndex -= 1;
   }
-  if (
-    routes[listIndex]?.name !== ETabMarketRoutes.TabMarket &&
-    routes[listIndex]?.name !== ETabMarketRoutes.MarketBannerDetail
-  ) {
+  if (!DETAIL_BASE_ROUTE_NAMES.has(routes[listIndex]?.name ?? '')) {
     return 'ready';
   }
   if (platformEnv.isNativeIOS) {
@@ -737,7 +797,7 @@ function resolveEntryBackAction({
     if (!routes?.length || routes.length <= 1) {
       return { type: 'reset' };
     }
-    return { type: 'popAndSwitchMarket' };
+    return { type: 'pop' };
   }
   if (from === EEnterWay.SwapPro || from === EEnterWay.BannerList) {
     return { type: 'pop' };
@@ -894,4 +954,45 @@ export function resolveMarketDetailBackAction({
     return { type: 'popToTop' };
   }
   return { type: 'pop' };
+}
+
+export function getMarketDetailIOSNavigationOptions({
+  isNativeIOS,
+  isNativeIOS26Plus,
+  isNativeIOSPad,
+  backSwipeEdgeWidth,
+}: {
+  isNativeIOS: boolean;
+  isNativeIOS26Plus: boolean;
+  isNativeIOSPad: boolean;
+  backSwipeEdgeWidth: number;
+}) {
+  if (!isNativeIOS) {
+    return undefined;
+  }
+
+  const baseOptions = {
+    orientation: isNativeIOSPad ? ('default' as const) : ('portrait' as const),
+    gestureEnabled: true,
+  };
+
+  // iOS 26+ enables UIKit's native interactiveContentPopGestureRecognizer when
+  // fullScreenGestureEnabled is unset. Leaving gestureResponseDistance unset
+  // allows swiping back across the full top region (header and price panel),
+  // while the chart reserves the start edge and claims drags beyond it.
+  if (isNativeIOS26Plus) {
+    return baseOptions;
+  }
+
+  // Pre-iOS 26 uses RNSPanGestureRecognizer, which has no direction check and
+  // would claim chart pans and vertical scrolls if left unrestricted. Native
+  // stack checks the touch position after activation, so leave room beyond the
+  // start edge reserved by children.
+  return {
+    ...baseOptions,
+    fullScreenGestureEnabled: true,
+    gestureResponseDistance: {
+      end: backSwipeEdgeWidth * 2,
+    },
+  };
 }

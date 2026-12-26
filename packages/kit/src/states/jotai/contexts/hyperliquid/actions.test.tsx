@@ -131,6 +131,8 @@ const mockRefreshHyperLiquidAgentPasswordStatus = jest.fn<
   []
 >();
 const mockCheckPerpsAccountStatus = jest.fn<Promise<void>, []>();
+const mockSetAccountMode = jest.fn<Promise<void>, []>();
+const mockRefreshAccountMode = jest.fn<Promise<void>, []>();
 const mockChangeActivePerpsAccount = jest.fn<
   Promise<IPerpsActiveAccountAtom>,
   []
@@ -337,7 +339,7 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: Container,
     Toast: {
       success: jest.fn(),
-      loading: jest.fn(() => ({ close: jest.fn() })),
+      loading: jest.fn(() => ({ close: jest.fn(), settle: jest.fn() })),
       error: jest.fn(),
     },
     useMedia: () => ({ md: false }),
@@ -350,6 +352,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceHyperliquidExchange: {
+      setAbstractionWithUserWallet: () => mockSetAccountMode(),
       placeOrderByCoin: (...args: Parameters<typeof mockPlaceOrderByCoin>) =>
         mockPlaceOrderByCoin(...args),
       ordersClose: (...args: Parameters<typeof mockOrdersClose>) =>
@@ -361,6 +364,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         mockPlaceTwapOrder(params),
     },
     serviceHyperliquid: {
+      refreshUserAbstractionMode: () => mockRefreshAccountMode(),
       changeActivePerpsAccount: () => mockChangeActivePerpsAccount(),
       getSymbolMeta: (params: { coin: string }) => mockGetSymbolMeta(params),
       getSymbolsMetaMap: (params: { coins: string[] }) =>
@@ -489,6 +493,44 @@ beforeEach(() => {
   jest
     .spyOn(perpsCommonConfigPersistAtom, 'get')
     .mockResolvedValue({ perpConfigCommon: {} });
+});
+
+describe('useHyperliquidActions.updateAccountAbstractionMode', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it.each(['external--60--test', 'hw-1--0'])(
+    'uses the background signing deadline only for external wallets (%s)',
+    async (userAccountId) => {
+      jest.useFakeTimers();
+      const signature = createDeferred<void>();
+      mockSetAccountMode.mockReturnValueOnce(signature.promise);
+      mockRefreshAccountMode.mockClear();
+      const { result } = renderHook(() => useHyperliquidActions(), {
+        wrapper: createWrapper(),
+      });
+      const update = result.current.current.updateAccountAbstractionMode({
+        userAccountId,
+        userAddress: '0x1111111111111111111111111111111111111111',
+        abstraction: 'unifiedAccount',
+      });
+      if (userAccountId === 'hw-1--0') {
+        await Promise.all([
+          expect(update).rejects.toThrow('Wallet did not respond'),
+          jest.advanceTimersByTimeAsync(61_000),
+        ]);
+        signature.resolve();
+        expect(mockRefreshAccountMode).not.toHaveBeenCalled();
+      } else {
+        await jest.advanceTimersByTimeAsync(61_000);
+        signature.resolve();
+        await update;
+        expect(mockRefreshAccountMode).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
 });
 
 describe('useHyperliquidActions.setTokenSelectorOpen', () => {

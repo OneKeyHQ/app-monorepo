@@ -21,7 +21,7 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
-import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
@@ -37,11 +37,15 @@ import {
 import { ArbitrumSUSDai } from '@onekeyhq/shared/src/consts/addresses';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { useReportEarnFormRunning } from '../../Earn/pages/EarnRouter/earnFormRunning';
-import { EarnFormFooter } from '../components/EarnFormFooter';
+import {
+  EarnFormFooter,
+  useIsEarnActionInline,
+} from '../components/EarnFormFooter';
 import {
   type IManagePageV2ReceiveInputConfig,
   ManagePageV2ReceiveInput,
@@ -166,6 +170,7 @@ export function USDaiUsdcDepositForm({
     networkId,
     vault,
     logos: tokenMeta.logos,
+    protocolLogoURI,
     isPaymentIntentCurrent,
     currencyInfo,
     beforeSwap,
@@ -217,9 +222,10 @@ export function USDaiUsdcDepositForm({
   const onChangeAmount = useCallback(
     (next: string) => {
       if (isLocked || (next !== '' && !validateAmountInputForStaking(next, 6)))
-        return;
+        return false;
       setTypedAmount(next);
       onAmountChange?.(next);
+      return true;
     },
     [isLocked, onAmountChange],
   );
@@ -243,6 +249,20 @@ export function USDaiUsdcDepositForm({
   const handleMax = useCallback(() => {
     handleSelectPercentage(100);
   }, [handleSelectPercentage]);
+
+  // Typed as every deposit form's amount (UniversalStake)
+  const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad: platformEnv.isNative && !isActionInline,
+    testIDPrefix: 'usdai-usdc-amount',
+    value: displayAmount,
+    onChange: onChangeAmount,
+    maxDecimals: 6,
+    balance: payToken.amount,
+    onSelectStage: handleSelectPercentage,
+    tokenSymbol: payToken.token.symbol || 'USDC',
+    disabled: isLocked,
+  });
 
   const payFiatUsd = useMemo(() => {
     if (!hasAmount) return '0';
@@ -479,42 +499,46 @@ export function USDaiUsdcDepositForm({
   };
 
   return (
-    <StakingFormWrapper>
+    <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
       <YStack testID="usdai-usdc-deposit-form" gap="$4">
         {offerSwitch}
         <YStack gap="$2" position="relative">
-          <StakingAmountInput
-            title={intl.formatMessage({ id: ETranslations.send_amount })}
-            disabled={isLocked}
-            hasError={isInsufficient}
-            value={displayAmount}
-            onChange={onChangeAmount}
-            onBlur={onBlurAmount}
-            tokenSelectorTriggerProps={{
-              selectedTokenImageUri: tokenMeta.logos.usdc,
-              selectedTokenSymbol: payToken.token.symbol || 'USDC',
-              selectedNetworkImageUri: network?.logoURI,
-              ...payWithTrigger,
-              disabled: isLocked || payWithTrigger?.disabled || !onOpenPayWith,
-              onPress: isLocked ? undefined : onOpenPayWith,
-            }}
-            balanceProps={{
-              value: payToken.amount,
-              onPress: isLocked || balanceBN.lte(0) ? undefined : handleMax,
-            }}
-            inputProps={{
-              testID: 'usdai-usdc-amount',
-              placeholder: '0',
-              autoFocus: !isLocked,
-            }}
-            valueProps={{
-              value: payFiat,
-              currency: currencyInfo.symbol,
-            }}
-            enableMaxAmount={!isLocked && balanceBN.gt(0)}
-            onSelectPercentageStage={handleSelectPercentage}
-            onRefreshBalance={onRefreshBalance}
-          />
+          {amountKeypad.renderAmountBox(
+            <StakingAmountInput
+              title={intl.formatMessage({ id: ETranslations.send_amount })}
+              disabled={isLocked}
+              hasError={isInsufficient}
+              value={displayAmount}
+              onChange={onChangeAmount}
+              onBlur={onBlurAmount}
+              tokenSelectorTriggerProps={{
+                selectedTokenImageUri: tokenMeta.logos.usdc,
+                selectedTokenSymbol: payToken.token.symbol || 'USDC',
+                selectedNetworkImageUri: network?.logoURI,
+                ...payWithTrigger,
+                disabled:
+                  isLocked || payWithTrigger?.disabled || !onOpenPayWith,
+                onPress: isLocked ? undefined : onOpenPayWith,
+              }}
+              balanceProps={{
+                value: payToken.amount,
+                onPress: isLocked || balanceBN.lte(0) ? undefined : handleMax,
+              }}
+              inputProps={{
+                testID: 'usdai-usdc-amount',
+                placeholder: '0',
+                autoFocus: !isLocked,
+              }}
+              valueProps={{
+                value: payFiat,
+                currency: currencyInfo.symbol,
+              }}
+              enableMaxAmount={!isLocked && balanceBN.gt(0)}
+              onSelectPercentageStage={handleSelectPercentage}
+              onRefreshBalance={onRefreshBalance}
+              {...amountKeypad.inputProps}
+            />,
+          )}
 
           <Stack
             alignSelf="center"
@@ -767,14 +791,8 @@ export function USDaiUsdcDepositForm({
             (hasAmount && quote.isQuoting),
           disabled: isConfirmDisabled,
         }}
-        keyboardStage={
-          <PercentageStageOnKeyboard
-            onSelectPercentageStage={
-              isLocked ? undefined : handleSelectPercentage
-            }
-            reserveSpaceUntilKeyboardShown={!isLocked}
-          />
-        }
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
       />
     </StakingFormWrapper>
   );

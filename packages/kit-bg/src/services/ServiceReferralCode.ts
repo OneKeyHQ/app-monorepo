@@ -29,6 +29,12 @@ import {
   isInstallReferrerExpired,
   isValidInviteCode,
 } from '@onekeyhq/shared/src/referralCode/installReferrerUtils';
+import type {
+  IPrizeClaimRecord,
+  IPrizeClaimSubmitData,
+  IPrizeClaimSubmitParams,
+  IRedemptionCodeResolveData,
+} from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import { isPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import { EBtcRewardErrorCode } from '@onekeyhq/shared/src/referralCode/type';
@@ -1176,6 +1182,22 @@ class ServiceReferralCode extends ServiceBase {
     });
   }
 
+  // Called once the wallet invite from a Perps link is bound on the server,
+  // with the address the invite was bound with.
+  @backgroundMethod()
+  async setAcceptedPerpsInviteCode({
+    address,
+    referralCode,
+  }: {
+    address: string;
+    referralCode: string;
+  }) {
+    await this.backgroundApi.simpleDb.referralCode.setAcceptedPerpsInviteCode({
+      address,
+      referralCode,
+    });
+  }
+
   @backgroundMethod()
   async getCachedInviteCode() {
     const cachedInviteCode =
@@ -1865,9 +1887,10 @@ class ServiceReferralCode extends ServiceBase {
     method: 'get' | 'post',
     path: string,
     params: unknown,
+    headers?: Record<string, string>,
   ): Promise<IBtcRewardResult<TData>> {
     const client = await this.getClient(EServiceEndpointEnum.Rebate);
-    const opts = { autoHandleError: false } as any;
+    const opts = { autoHandleError: false, headers } as any;
     try {
       const response =
         method === 'post'
@@ -1939,6 +1962,44 @@ class ServiceReferralCode extends ServiceBase {
       'get',
       '/rebate/v1/btc-reward/history',
       params,
+    );
+  }
+
+  // Redemption-center prize endpoints (OK-68864) share the BTC reward shape:
+  // no login, X-Onekey-Instance-Id from the shared interceptor identifies the
+  // device, and non-zero codes come back as results instead of throwing.
+  @backgroundMethod()
+  async resolveRedemptionCode(params: {
+    code: string;
+  }): Promise<IBtcRewardResult<IRedemptionCodeResolveData>> {
+    return this.btcRewardRequest<IRedemptionCodeResolveData>(
+      'post',
+      '/rebate/v1/redemption-center/code/resolve',
+      params,
+    );
+  }
+
+  @backgroundMethod()
+  async submitPrizeClaim({
+    idempotencyKey,
+    ...params
+  }: IPrizeClaimSubmitParams): Promise<
+    IBtcRewardResult<IPrizeClaimSubmitData>
+  > {
+    return this.btcRewardRequest<IPrizeClaimSubmitData>(
+      'post',
+      '/rebate/v1/prize/claim/submit',
+      params,
+      { 'Idempotency-Key': idempotencyKey },
+    );
+  }
+
+  @backgroundMethod()
+  async getPrizeClaims(): Promise<IBtcRewardResult<IPrizeClaimRecord[]>> {
+    return this.btcRewardRequest<IPrizeClaimRecord[]>(
+      'get',
+      '/rebate/v1/prize/claims',
+      undefined,
     );
   }
 

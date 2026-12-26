@@ -68,6 +68,8 @@ module.exports = async () => {
       '\\.(jpg|jpeg|png|gif|eot|otf|webp|svg|ttf|woff|woff2|mp4|webm|wav|mp3|m4a|aac|oga)$':
         '<rootDir>/__mocks__/fileMock.js',
       '\\.(css|less)$': '<rootDir>/__mocks__/styleMock.js',
+      '^@onekeyhq/components/src/forms/AutoSizeInput/(amountEditor|useAmountEditor)$':
+        '<rootDir>/packages/components/src/forms/AutoSizeInput/$1',
       '@onekeyhq/components': '<rootDir>/__mocks__/componentsMock.ts',
       '^@onekeyhq/shared/src/logger/logger$':
         '<rootDir>/packages/shared/src/logger/logger.ts',
@@ -160,6 +162,8 @@ module.exports = async () => {
       // CLI integration/smoke tests require a built binary and must not run in unit-test CI.
       '\\.integration\\.test\\.ts$',
       '-smoke\\.test\\.ts$',
+      // Node built-in test runner suites (*.node-test.js) run via `node --test` in lint CI.
+      '\\.node-test\\.js$',
       // Browser benchmark self-tests use node:test through an explicit script.
       '<rootDir>/apps/web/e2e/.*\\.test\\.js$',
       '<rootDir>/\\.claude/worktrees/',

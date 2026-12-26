@@ -7,7 +7,10 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { TEST_FILE_RE, isClientRuntimeFile } = require('./arch-brief-rules');
+const {
+  TEST_FILE_RE,
+  isRawConsoleRestrictedFile,
+} = require('./arch-brief-rules');
 
 const MAX_TOOL_BYTES = 12_000;
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -1500,7 +1503,7 @@ function checkExecutableLines(
   { rawConsoleHits, silentCatchHits },
 ) {
   const addedLines = new Set(file.addedLines.map(({ line }) => line));
-  const clientRuntime = isClientRuntimeFile(file.path);
+  const rawConsoleRestricted = isRawConsoleRestrictedFile(file.path);
   const catchLines = new Set();
   const consoleLines = new Map();
   const addedSyntax = new Map();
@@ -1512,7 +1515,7 @@ function checkExecutableLines(
         addedSyntax.get(currentLine).push(syntax);
         if (
           !native &&
-          clientRuntime &&
+          rawConsoleRestricted &&
           RAW_CONSOLE_RE.test(syntax.code) &&
           !consoleLines.has(currentLine)
         ) {
@@ -1604,6 +1607,102 @@ function missingSourcePatch(file, patch, meta) {
       patch.added < (meta?.additions ?? 0) ||
       patch.deleted < (meta?.deletions ?? 0))
   );
+}
+
+const JIRA_KEY_RE = /\bOK-\d+\b/gi;
+const SYNC_OR_RELEASE_TITLE_RE =
+  /^\s*(?:revert(?:(?:\([^)]+\))?:|\s+")|(?:chore|fix|ci)(?:\([^)]+\))?:\s*(?:sync\s+release\/|back[- ]?merge\b|release\s*#\d+|upgrade\s+app[- ]modules\b|bump\s+(?:(?:app\s+)?version\s+)?(?:to\s+)?v?\d+\.\d+\.\d+\b))/i;
+const SHARED_VIEW_DOMAINS = new Set([
+  'Components',
+  'Common',
+  'Developer',
+  'Overlay',
+  'Tab',
+  'AssetSelector',
+  'ChainSelector',
+]);
+
+function extractPrPuritySignals({
+  title = '',
+  body = '',
+  changedFiles = [],
+} = {}) {
+  const titleStr = String(title || '');
+  const jiraKeys = uniq(
+    (`${titleStr}\n${body}`.match(JIRA_KEY_RE) || []).map((key) =>
+      key.toUpperCase(),
+    ),
+  );
+  const isSyncOrReleasePr =
+    SYNC_OR_RELEASE_TITLE_RE.test(titleStr) ||
+    /^This reverts commit [0-9a-f]{7,40}\b/im.test(body);
+  const domainFiles = new Map();
+  let sharedStakingFile;
+  let sharedSwapFile;
+
+  const productFiles = (changedFiles || [])
+    .map(normalizePath)
+    .filter((file) => file && !TEST_FILE_RE.test(file))
+    .toSorted();
+  for (const file of productFiles) {
+    // Count product areas once across layers. Shared account/network services
+    // alone are not evidence of a separate feature.
+    const viewPath = file.match(/^packages\/kit\/src\/views\/([^/]+)\/(.+)$/);
+    const [, view, viewFile = ''] = viewPath || [];
+    const service = file.match(
+      /^packages\/kit-bg\/src\/services\/Service(Swap|Market(?:V2|WS)?|Staking|WebviewPerp|HyperLiquid|Discovery|FiatCrypto)(?=[./])/,
+    )?.[1];
+    const domain = (view || service)
+      ?.replace(/^(?:WebviewPerp|HyperLiquid|PerpTrade)$/, 'Perp')
+      .replace(/^Market(?:V2|WS)$/, 'Market')
+      .replace(/^Staking$/, 'Earn');
+    if (
+      service === 'Staking' ||
+      (view === 'Staking' &&
+        (/^(?:components|utils)\//.test(viewFile) ||
+          /^hooks\/(?:useBorrowApiParams|useCommittedEarnScopeGuard|useEarnAccount|useUtilsHooks)(?=[./]|$)/.test(
+            viewFile,
+          )))
+    ) {
+      sharedStakingFile ??= file;
+    } else if (
+      view === 'Swap' &&
+      /^components\/(?:SwapPopularTokenGroup|SwapTokenContractLookupSuggestions|SwapTokenSelectorDesktop)(?=[./]|$)/.test(
+        viewFile,
+      )
+    ) {
+      sharedSwapFile ??= file;
+    } else if (
+      domain &&
+      !SHARED_VIEW_DOMAINS.has(domain) &&
+      !domainFiles.has(domain)
+    ) {
+      domainFiles.set(domain, file);
+    }
+  }
+
+  // Borrow and Earn reuse Staking internals. Earn also reuses the token
+  // selector UI, while Swap screens and services still count independently.
+  if (
+    sharedStakingFile &&
+    !domainFiles.has('Borrow') &&
+    !domainFiles.has('Earn')
+  ) {
+    domainFiles.set('Earn', sharedStakingFile);
+  }
+  if (sharedSwapFile && !domainFiles.has('Earn') && !domainFiles.has('Swap')) {
+    domainFiles.set('Swap', sharedSwapFile);
+  }
+  const featureDomains = [...domainFiles.keys()].toSorted();
+  const sampleFiles = featureDomains
+    .slice(0, 10)
+    .map((domain) => domainFiles.get(domain));
+  return {
+    jiraKeys,
+    featureDomains,
+    sampleFiles,
+    isSyncOrReleasePr,
+  };
 }
 
 function extractArchFacts(prContext, { repoRoot = null } = {}) {
@@ -1738,6 +1837,11 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
   };
 
   const platformMatrix = buildPlatformMatrix(changedFiles, repoRoot);
+  const prPurity = extractPrPuritySignals({
+    title: prContext.title,
+    body: prContext.body,
+    changedFiles,
+  });
 
   const facts = {
     prNumber: prContext.number ?? prContext.prNumber ?? null,
@@ -1755,6 +1859,7 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
     packages,
     boundaries,
     platformMatrix,
+    prPurity,
     diffFiles,
     ...scan.finish(scriptSources),
     signals: {
@@ -2115,6 +2220,7 @@ module.exports = {
   sha256,
   parsePrDiff,
   allowsDiffLine,
+  extractPrPuritySignals,
   extractArchFacts,
   createRepoTools,
 };

@@ -29,10 +29,12 @@ import {
   Skeleton,
   XStack,
   YStack,
+  useInPageDialog,
   useIsModalPage,
   useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
+import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import { useInPageBackHandler } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageBackHandler';
 import { useInPageTabBarSpace } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageTabBarSpace';
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
@@ -54,16 +56,14 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
   formatPerpsCompactUsd,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import type {
-  IPerpsAssetPosition,
-  IPerpsFormattedAssetCtx,
-} from '@onekeyhq/shared/types/hyperliquid';
+import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
 
 import { MARKET_SIMPLE_CHART_RANGE_LABEL_IDS } from '../../Market/MarketDetailV2/layouts/components/marketSimpleChartConstants';
 import { PerpMarketIntroContent } from '../components/MarketDetail/PerpMarketIntroContent';
@@ -73,8 +73,9 @@ import { SimpleMarketChart } from '../components/Simple/SimpleMarketChart';
 import { SimpleMarketHeader } from '../components/Simple/SimpleMarketHeader';
 import { SimpleMarketPortfolio } from '../components/Simple/SimpleMarketPortfolio';
 import { SimpleOrderBook } from '../components/Simple/SimpleOrderBook';
+import { SimpleSideLabel } from '../components/Simple/SimpleSideLabel';
 import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
-import { SimpleTradeHistory } from '../components/Simple/SimpleTradeHistory';
+import { SimpleValue } from '../components/Simple/SimpleValue';
 import { FavoriteButton } from '../components/TokenSelector/PerpTokenSelectorRow';
 import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAssetCtx } from '../hooks/usePerpsAssetCtx';
@@ -82,9 +83,13 @@ import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
-import { PerpSimplePairContext } from '../PerpTabLayout/perpTabLayoutState';
+import {
+  PerpSimplePairContext,
+  exitPerpPairModal,
+} from '../PerpTabLayout/perpTabLayoutState';
 import { getSimpleChartDisplayPerformance } from '../utils/simpleChart';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
+import { getFundingRateTextColor } from '../utils/styleUtils';
 
 import type { ISimpleChartPerformance } from '../utils/simpleChart';
 import type { RouteProp } from '@react-navigation/native';
@@ -97,7 +102,6 @@ import type {
 const MemoSimpleMarketChart = memo(SimpleMarketChart);
 const MemoSimpleMarketPortfolio = memo(SimpleMarketPortfolio);
 const MemoSimpleOrderBook = memo(SimpleOrderBook);
-const MemoSimpleTradeHistory = memo(SimpleTradeHistory);
 
 // Keep scroll and quote updates local to their subscribers.
 function createMarketStore<T>(initialValue: T) {
@@ -158,75 +162,27 @@ function SimpleMarketScrollingHeader({
   );
 }
 
-function SimpleMarketMetric({
-  label,
-  value,
-}: {
-  label: string;
-  value: string;
-}) {
-  const [minWidth, setMinWidth] = useState(0);
-  const handleLayout = useCallback((event: LayoutChangeEvent) => {
-    const measuredWidth = Math.ceil(event.nativeEvent.layout.width);
-    // Measure intrinsic content, never the container constrained by this minimum.
-    setMinWidth((previousWidth) => Math.max(previousWidth, measuredWidth));
-  }, []);
-
-  return (
-    <YStack minWidth={minWidth} flexShrink={0}>
-      <YStack alignSelf="flex-start" gap="$1" onLayout={handleLayout}>
-        <SizableText size="$bodyXs" color="$textSubdued" numberOfLines={1}>
-          {label}
-        </SizableText>
-        <SizableText size="$bodySmMedium" numberOfLines={1}>
-          {value}
-        </SizableText>
-      </YStack>
-    </YStack>
-  );
-}
-
 function SimpleMarketPositionStatus({
   position,
 }: {
   position: IPerpsAssetPosition['position'];
 }) {
   const intl = useIntl();
-  const isLong = new BigNumber(position.szi).gt(0);
   const pnl = new BigNumber(position.unrealizedPnl);
   const pnlColor = pnl.gte(0) ? '$textSuccess' : '$textCritical';
 
   return (
     <XStack testID="perps-simple-position-status" alignItems="center" gap="$2">
-      <SizableText
-        size="$bodyMd"
-        color="$textSubdued"
-        numberOfLines={1}
-        flexShrink={0}
-      >
-        {intl.formatMessage({ id: ETranslations.label_position })}
-      </SizableText>
-      <XStack alignItems="center" gap="$1" flexShrink={1} minWidth={0}>
-        <XStack
-          w="$4"
-          h="$4"
-          justifyContent="center"
-          alignItems="center"
-          bg={isLong ? '$bgAccent' : '$bgCriticalStrong'}
-          borderRadius={2}
+      <XStack alignItems="center" gap="$1.5" flexShrink={1} minWidth={0}>
+        <SizableText
+          size="$bodyMd"
+          color="$textSubdued"
+          numberOfLines={1}
           flexShrink={0}
         >
-          <SizableText
-            size="$bodySmMedium"
-            color={isLong ? '$textInverse' : '$textOnColor'}
-          >
-            {intl.formatMessage({
-              id: isLong
-                ? ETranslations.perp_position_b
-                : ETranslations.perp_position_s,
-            })}
-          </SizableText>
-        </XStack>
+          {intl.formatMessage({ id: ETranslations.label_position })}
+        </SizableText>
+        <SimpleSideLabel positionSize={position.szi} badge />
         <SizableText
           size="$bodyMdMedium"
           fontVariant={['tabular-nums']}
@@ -479,94 +435,186 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
   );
 });
 
-const SimpleMarketMetrics = memo(function SimpleMarketMetrics({
+function formatSimpleFundingRate(rate?: string) {
+  const numericRate = Number(rate);
+  if (!rate || !Number.isFinite(numericRate)) {
+    return { value: '--', valueColor: '$text' } as const;
+  }
+  return {
+    value: `${(numericRate * 100).toFixed(4)}%`,
+    valueColor: getFundingRateTextColor(numericRate),
+  } as const;
+}
+
+function SimpleMarketMetricsContent({
   coin,
-  assetCtx,
-  hasMarketData,
+  assetId,
 }: {
   coin: string;
-  assetCtx: IPerpsFormattedAssetCtx;
-  hasMarketData: boolean;
+  assetId: number;
 }) {
   const intl = useIntl();
+  const { assetCtx, isLoading } = usePerpsAssetCtx({
+    assetId,
+    skipMarkRequired: true,
+  });
+  const hasMarketData = !isLoading;
+  const items = [
+    {
+      label: intl.formatMessage({
+        id: ETranslations.perp_position_mark_price,
+      }),
+      value: hasMarketData ? simplePrice(assetCtx?.markPrice) : '--',
+    },
+    {
+      label: intl.formatMessage({
+        id: ETranslations.perp_position_funding,
+      }),
+      ...formatSimpleFundingRate(
+        hasMarketData ? assetCtx?.fundingRate : undefined,
+      ),
+    },
+    {
+      label: intl.formatMessage({
+        id: ETranslations.market_24h_vol_usd,
+      }),
+      value: hasMarketData
+        ? formatPerpsCompactUsd(Number(assetCtx?.volume24h))
+        : '--',
+    },
+    {
+      label: `${intl.formatMessage({ id: ETranslations.perp_token_bar_open_Interest })} (${
+        parseDexCoin(coin).displayName
+      })`,
+      value:
+        hasMarketData && Number.isFinite(Number(assetCtx?.openInterest))
+          ? intl.formatNumber(Number(assetCtx.openInterest), {
+              notation: 'compact',
+              maximumFractionDigits: 2,
+            })
+          : '--',
+    },
+    {
+      label: intl.formatMessage({
+        id: ETranslations.perp_token_bar_oracle_price,
+      }),
+      value: hasMarketData ? simplePrice(assetCtx?.oraclePrice) : '--',
+    },
+    {
+      label: intl.formatMessage({
+        id: ETranslations.perp_token_selector_24h_change,
+      }),
+      value: hasMarketData ? simpleUsd(assetCtx?.change24h) : '--',
+    },
+    {
+      label: `${intl.formatMessage({ id: ETranslations.perp_token_bar_open_Interest })} (USD)`,
+      value: hasMarketData
+        ? formatPerpsCompactUsd(
+            Number(assetCtx?.openInterest) * Number(assetCtx?.markPrice),
+          )
+        : '--',
+    },
+  ];
   return (
-    <XStack mr="$-5" gap="$2" alignItems="center" minHeight={48}>
-      <ScrollView
-        horizontal
-        flex={1}
-        minWidth={0}
-        showsHorizontalScrollIndicator={false}
-        testID="perps-simple-market-metrics"
+    <YStack gap="$3">
+      {items.map((item) => (
+        <SimpleValue key={item.label} compact {...item} />
+      ))}
+    </YStack>
+  );
+}
+
+const SimpleMarketMetrics = memo(function SimpleMarketMetrics({
+  coin,
+  assetId,
+  markPrice,
+  fundingRate,
+}: {
+  coin: string;
+  assetId?: number;
+  markPrice: string;
+  fundingRate?: string;
+}) {
+  const intl = useIntl();
+  const funding = formatSimpleFundingRate(fundingRate);
+  const dialog = useInPageDialog();
+  const dialogRef = useRef<ReturnType<typeof dialog.show> | undefined>(
+    undefined,
+  );
+  const title = intl.formatMessage({
+    id: ETranslations.trade_stock_market_data,
+  });
+  useEffect(
+    () => () => {
+      void dialogRef.current?.close();
+      dialogRef.current = undefined;
+    },
+    [assetId, coin],
+  );
+  const openMetrics = () => {
+    if (assetId === undefined || dialogRef.current) return;
+    const instance = dialog.show({
+      title: `${parseDexCoin(coin).displayName} ${title}`,
+      showFooter: false,
+      contentContainerProps: { pb: '$1' },
+      boundedSheetLayout: true,
+      fixedHeaderFooterHeight: 'auto',
+      sheetDragArea: 'header',
+      renderContent: (
+        <PerpsProviderMirror>
+          <SimpleMarketMetricsContent coin={coin} assetId={assetId} />
+        </PerpsProviderMirror>
+      ),
+      onClose: () => {
+        if (dialogRef.current === instance) dialogRef.current = undefined;
+      },
+    });
+    dialogRef.current = instance;
+  };
+  return (
+    <XStack
+      testID="perps-simple-market-metrics"
+      accessibilityRole="button"
+      disabled={assetId === undefined}
+      onPress={openMetrics}
+      minHeight={44}
+      alignItems="center"
+      gap="$1.5"
+      pressStyle={{ opacity: 0.6 }}
+    >
+      <SizableText
+        size="$bodySm"
+        color="$textSubdued"
+        numberOfLines={1}
+        flexShrink={1}
       >
-        {[
-          {
-            label: intl.formatMessage({
-              id: ETranslations.perp_position_mark_price,
-            }),
-            value: hasMarketData ? simplePrice(assetCtx?.markPrice) : '--',
-          },
-          {
-            label: intl.formatMessage({
-              id: ETranslations.perp_position_funding,
-            }),
-            value:
-              hasMarketData && assetCtx?.fundingRate
-                ? `${(Number(assetCtx.fundingRate) * 100).toFixed(4)}%`
-                : '--',
-          },
-          {
-            label: intl.formatMessage({
-              id: ETranslations.market_24h_vol_usd,
-            }),
-            value: hasMarketData
-              ? formatPerpsCompactUsd(Number(assetCtx?.volume24h))
-              : '--',
-          },
-          {
-            label: `${intl.formatMessage({ id: ETranslations.perp_token_bar_open_Interest })} (${
-              parseDexCoin(coin).displayName
-            })`,
-            value:
-              hasMarketData && Number.isFinite(Number(assetCtx?.openInterest))
-                ? intl.formatNumber(Number(assetCtx.openInterest), {
-                    notation: 'compact',
-                    maximumFractionDigits: 2,
-                  })
-                : '--',
-          },
-          {
-            label: intl.formatMessage({
-              id: ETranslations.perp_token_bar_oracle_price,
-            }),
-            value: hasMarketData ? simplePrice(assetCtx?.oraclePrice) : '--',
-          },
-          {
-            label: intl.formatMessage({
-              id: ETranslations.perp_token_selector_24h_change,
-            }),
-            value: hasMarketData ? simpleUsd(assetCtx?.change24h) : '--',
-          },
-          {
-            label: `${intl.formatMessage({ id: ETranslations.perp_token_bar_open_Interest })} (USD)`,
-            value: hasMarketData
-              ? formatPerpsCompactUsd(
-                  Number(assetCtx?.openInterest) * Number(assetCtx?.markPrice),
-                )
-              : '--',
-          },
-        ].map((item, index) => (
-          <XStack
-            key={`${coin}:${intl.locale}:${item.label}`}
-            alignItems="center"
-            flexShrink={0}
-          >
-            {index ? (
-              <YStack mx="$4" width={0.5} height={24} bg="$borderSubdued" />
-            ) : null}
-            <SimpleMarketMetric label={item.label} value={item.value} />
-          </XStack>
-        ))}
-      </ScrollView>
+        {intl.formatMessage({ id: ETranslations.perp_position_mark_price })}
+      </SizableText>
+      <SizableText size="$bodySmMedium" numberOfLines={1}>
+        {markPrice}
+      </SizableText>
+      <YStack mx="$1" width={1} height={14} bg="$borderSubdued" />
+      <SizableText
+        size="$bodySm"
+        color="$textSubdued"
+        numberOfLines={1}
+        flexShrink={1}
+      >
+        {intl.formatMessage({ id: ETranslations.perp_position_funding })}
+      </SizableText>
+      <SizableText
+        size="$bodySmMedium"
+        numberOfLines={1}
+        color={funding.valueColor}
+      >
+        {funding.value}
+      </SizableText>
+      <Icon
+        ml="auto"
+        name="ChevronDownSmallOutline"
+        size="$4"
+        color="$iconSubdued"
+      />
     </XStack>
   );
 });
@@ -655,7 +703,7 @@ function SimpleMarketQuotes({
 
   return (
     <>
-      <YStack gap="$4" onLayout={onSectionLayout}>
+      <YStack mb="$-4" onLayout={onSectionLayout}>
         <YStack gap="$1" onLayout={onPriceLayout}>
           <RollingNumberText
             key={coin}
@@ -694,8 +742,9 @@ function SimpleMarketQuotes({
         </YStack>
         <SimpleMarketMetrics
           coin={coin}
-          assetCtx={assetCtx}
-          hasMarketData={hasMarketData}
+          assetId={valid && focused ? assetId : undefined}
+          markPrice={hasMarketData ? simplePrice(assetCtx?.markPrice) : '--'}
+          fundingRate={hasMarketData ? assetCtx?.fundingRate : undefined}
         />
       </YStack>
       <MemoSimpleMarketChart
@@ -805,7 +854,8 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
     instrument.mode === 'perp' &&
     instrument.coin === route.params.coin &&
     isTradeInstrumentLoaded(instrument);
-  const headerWidth = Math.max(100, Math.min(264, width - 152));
+  // Reserve another header button beside the favorite star.
+  const headerWidth = Math.max(100, Math.min(264, width - 152 - 44));
   const openTokenSelector = useCallback(() => {
     if (submitting) return;
     navigation.push(EModalPerpRoutes.MobileTokenSelector);
@@ -830,10 +880,36 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
       visibility,
     ],
   );
-  const renderHeaderRight = useCallback(
-    () => <FavoriteButton coin={route.params.coin} iconSize="$6" />,
-    [route.params.coin],
-  );
+  const renderHeaderRight = useCallback(() => {
+    const { coin } = route.params;
+    const historyTitle = intl.formatMessage(
+      { id: ETranslations.perp_simple_coin_trade_history__title },
+      { coin: parseDexCoin(coin).displayName },
+    );
+    return (
+      <XStack alignItems="center" gap="$5">
+        <HeaderIconButton
+          testID="perps-simple-history"
+          icon="ClockTimeHistoryOutline"
+          size="small"
+          iconSize="$6"
+          title={historyTitle}
+          accessibilityLabel={historyTitle}
+          onPress={() =>
+            navigation.pushModal(EModalRoutes.PerpModal, {
+              screen: EModalPerpRoutes.PerpTradersHistoryList,
+              params: {
+                initialTab: 'Trades',
+                coin,
+                sourceSimpleMarketCoin: coin,
+              },
+            })
+          }
+        />
+        <FavoriteButton coin={coin} iconSize="$6" />
+      </XStack>
+    );
+  }, [intl, navigation, route.params]);
   const renderHeaderLeft = useCallback(
     () =>
       isBesideList ? (
@@ -843,7 +919,11 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
       ),
     [closePair, isBesideList],
   );
-  const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
+  const { popStack, popToTop } = navigation;
+  const exitSimpleMode = useCallback(
+    () => (isModal ? exitPerpPairModal(popStack) : popToTop()),
+    [isModal, popStack, popToTop],
+  );
   useEffect(() => {
     if (!focused || isSimpleMode) return;
     if (!simpleAvailable) {
@@ -902,6 +982,7 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
           <MemoSimpleMarketPortfolio
             key={route.params.coin}
             coin={route.params.coin}
+            assetId={valid ? instrument.assetId : undefined}
             position={currentPosition}
             positionAccountAddress={positionAccountAddress}
             entry={route.params}
@@ -914,10 +995,6 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
           />
           <SimpleMarketInfo
             key={`info-${route.params.coin}`}
-            coin={route.params.coin}
-          />
-          <MemoSimpleTradeHistory
-            key={`history-${route.params.coin}`}
             coin={route.params.coin}
           />
         </ScrollView>

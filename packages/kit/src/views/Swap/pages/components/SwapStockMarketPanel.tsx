@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+// cspell:words tokenholder
 import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
@@ -143,11 +144,13 @@ function useSwapStockPrice(
 
 function StockPrice({
   chartPrice,
+  isPriceSourceReady,
   mobile,
   priceMode,
   rangeChange,
 }: {
   chartPrice?: string;
+  isPriceSourceReady: boolean;
   mobile?: boolean;
   priceMode: 'share' | 'token';
   rangeChange?: IStockSimpleChartRangeChange;
@@ -157,38 +160,20 @@ function StockPrice({
     chartPrice,
     rangeChange,
   );
-  const { stockDetail, isStockDetailError, retryStockDetail } =
-    useStockDetail();
+  const { stockDetail } = useStockDetail();
   const selection = useSwapStockSelection();
   const intl = useIntl();
   const { color } = formatPriceChangeDisplay(percent);
   const size = mobile ? '$bodySm' : '$bodyLg';
   const changeSize = mobile ? '$bodySm' : '$bodyLgMedium';
-  const pendingStock = Boolean(selection?.stockSelectionPending);
-  const hasError =
-    priceMode === 'share' &&
-    !price &&
-    !pendingStock &&
-    (isStockDetailError || selection?.identityResolutionError);
+  // A failed share quote falls back to the token price, so there is no error
+  // state here; the market status and the chart offer the retry.
   const loading =
-    pendingStock || (priceMode === 'share' && !stockDetail && !hasError);
+    Boolean(selection?.stockSelectionPending) ||
+    !isPriceSourceReady ||
+    (priceMode === 'share' && !stockDetail);
   let content;
-  if (hasError) {
-    content = (
-      <Button
-        testID="swap-stock-price-retry"
-        size="small"
-        variant="tertiary"
-        onPress={() =>
-          selection?.identityResolutionError
-            ? selection.retryIdentityResolution()
-            : void retryStockDetail()
-        }
-      >
-        {intl.formatMessage({ id: ETranslations.global_retry })}
-      </Button>
-    );
-  } else if (loading) {
+  if (loading) {
     // The mobile column is 44px tall and its two lines fill it, so the blocks
     // would sit flush against each other: trim the quote block and leave a gap.
     content = mobile ? (
@@ -336,6 +321,28 @@ function SwapStockMarketStatus({
   );
 }
 
+// The status needs the stock identity first and its detail second. Every surface
+// that shows it offers the retry for whichever step failed.
+function useSwapStockStatusRetry() {
+  const { isStockDetailStatusError, retryStockDetail } = useStockDetail();
+  const selection = useSwapStockSelection();
+  const isIdentityError = Boolean(selection?.identityResolutionError);
+  const retryIdentityResolution = selection?.retryIdentityResolution;
+  const retryStatus = useCallback(async () => {
+    if (isIdentityError) {
+      retryIdentityResolution?.();
+      return;
+    }
+    await retryStockDetail();
+  }, [isIdentityError, retryIdentityResolution, retryStockDetail]);
+  return {
+    isStatusError:
+      (isStockDetailStatusError || isIdentityError) &&
+      !selection?.stockSelectionPending,
+    retryStatus,
+  };
+}
+
 // Width the ticker asks for in a header that puts the market status beside it.
 const SWAP_STOCK_HEADER_TICKER_BASIS = 300;
 const SWAP_STOCK_HEADER_STATUS_LOADING_WIDTH = 96;
@@ -352,13 +359,8 @@ export function SwapStockMobileHeader({
   const { status } = useSwapStockPrice('share');
   // Mobile trade quotes the token only, so its status is always the token's.
   const tokenTrading = useSelectedStockTokenTrading(true);
-  const {
-    isStockDetailReady,
-    isStockDetailStatusError,
-    stockDetail,
-    stockId,
-    retryStockDetail,
-  } = useStockDetail();
+  const { isStockDetailReady, stockDetail, stockId } = useStockDetail();
+  const { isStatusError, retryStatus } = useSwapStockStatusRetry();
   const selection = useSwapStockSelection();
   const hasCurrentStockDetail = Boolean(
     stockDetail &&
@@ -374,18 +376,15 @@ export function SwapStockMobileHeader({
       minHeight={tradeModalSettings ? 16 : 20}
       flexShrink={1}
       testID={
-        isStatusLoading &&
-        (!isStockDetailStatusError || selection?.stockSelectionPending)
+        isStatusLoading && !isStatusError
           ? 'swap-stock-status-loading'
           : undefined
       }
     >
       <SwapStockMarketStatus
         isLoading={isStatusLoading}
-        isError={Boolean(
-          isStockDetailStatusError && !selection?.stockSelectionPending,
-        )}
-        onRetry={retryStockDetail}
+        isError={isStatusError}
+        onRetry={retryStatus}
         status={status}
         inlineSize={tradeModalSettings ? 'sm' : undefined}
         // Mobile trade quotes the token only, so the share price's
@@ -548,8 +547,6 @@ export function SwapStockMarketPanel({
 }) {
   const intl = useIntl();
   const retainOnRemount = platformEnv.isDesktop || platformEnv.isWeb;
-  const [priceMode, setPriceMode] = useState<'share' | 'token'>('share');
-  const tokenTrading = useSelectedStockTokenTrading(priceMode === 'token');
   // Shared with the Market stock detail chart, so the choice follows the user
   // between the two surfaces.
   const [{ mode: chartMode }, setChartDisplayMode] =
@@ -561,17 +558,30 @@ export function SwapStockMarketPanel({
     stockEnteredAt,
     stockChartSelectionRef,
     isStockDetailReady,
-    isStockDetailStatusError,
     selectedTokenVariant,
     isStockDetailError,
     retryStockDetail,
+    // Same default as the Market detail page: the share price while the market
+    // is open, the token price while it is closed.
+    priceSource: {
+      priceMode,
+      handlePriceModeChange,
+      sharePriceAvailable,
+      isPriceSourceReady: isStockPriceSourceReady,
+    },
   } = useStockDetail();
+  const tokenTrading = useSelectedStockTokenTrading(priceMode === 'token');
+  const { displayStockTokenDetail: tokenDetail, currentStockToken } =
+    useSwapStockTradeContext();
+  const tokenScopeKey = `${currentStockToken?.networkId ?? ''}|${currentStockToken?.contractAddress ?? ''}|${String(!!currentStockToken?.isNative)}`;
   const {
     range,
     session,
+    hasExplicitSelection,
     capsuleSession,
     selectedRange,
     selectRange,
+    selectAutoFallbackRange,
     selectSession,
     showsSessions,
     chartRanges,
@@ -584,10 +594,13 @@ export function SwapStockMarketPanel({
     stockQuoteFetchedAt,
     stockEnteredAt,
     stockChartSelectionRef,
+    tokenScopeKey,
   );
-  const { displayStockTokenDetail: tokenDetail, currentStockToken } =
-    useSwapStockTradeContext();
   const selection = useSwapStockSelection();
+  // No stock id reads as token-only, so a stock still being identified would
+  // show the token price first and then jump to the share price.
+  const isPriceSourceReady =
+    isStockPriceSourceReady && !selection?.identityResolutionPending;
   const marketData = useMemo(
     () =>
       tokenDetail && stockDetail
@@ -611,6 +624,7 @@ export function SwapStockMarketPanel({
   const isStatusLoading = Boolean(
     selection?.stockSelectionPending || !hasCurrentStockDetail,
   );
+  const { isStatusError, retryStatus } = useSwapStockStatusRetry();
   const toMarket = useToMarketStockDetailPage();
   const rangeSelectorWidth =
     chartRanges.length * MARKET_SIMPLE_CHART_RANGE_MIN_WIDTH +
@@ -627,6 +641,10 @@ export function SwapStockMarketPanel({
     return getSwapKLineTradingViewNativeSource({ token: currentStockToken });
   }, [currentStockToken, priceMode, stockId]);
   const isSimpleChart = chartMode === 'simple' || !proChartSource;
+  // The two quotes offer different ranges, so wait until one is settled.
+  const showChartRanges = isSimpleChart && isPriceSourceReady;
+  const isChartPending =
+    Boolean(selection?.stockSelectionPending) || !isPriceSourceReady;
   // Each committed chart scope owns its price. An old chart callback cannot
   // replace the quote after a token, source, or chart-mode switch.
   const chartPriceScope = useMemo(
@@ -749,7 +767,7 @@ export function SwapStockMarketPanel({
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={CHART_PANE_RANGE_ROW_STYLE}
         >
-          {isSimpleChart && showsSessions ? (
+          {showChartRanges && showsSessions ? (
             <StockSimpleChartTimeRangeSelect
               testID="swap-stock-chart-time-range"
               height={32}
@@ -759,7 +777,7 @@ export function SwapStockMarketPanel({
               onSessionChange={selectSession}
             />
           ) : null}
-          {isSimpleChart
+          {showChartRanges
             ? chartRanges.map((value) => (
                 <Stack
                   key={value}
@@ -794,7 +812,7 @@ export function SwapStockMarketPanel({
           alignItems="center"
           gap="$0.5"
         >
-          {isSimpleChart && showsSessions ? (
+          {showChartRanges && showsSessions ? (
             <StockSimpleChartTimeRangeSelect
               testID="swap-stock-chart-time-range"
               height={32}
@@ -804,7 +822,7 @@ export function SwapStockMarketPanel({
               onSessionChange={selectSession}
             />
           ) : null}
-          {isSimpleChart
+          {showChartRanges
             ? chartRanges.map((value) => (
                 <Stack
                   key={value}
@@ -844,10 +862,8 @@ export function SwapStockMarketPanel({
 
   const chartBody = (
     <YStack flex={1} minHeight={0} minWidth={0}>
-      {selection?.stockSelectionPending ? (
-        <Skeleton width="100%" height="100%" />
-      ) : null}
-      {!selection?.stockSelectionPending && isSimpleChart ? (
+      {isChartPending ? <Skeleton width="100%" height="100%" /> : null}
+      {!isChartPending && isSimpleChart ? (
         <StockSimpleChartContent
           retainOnRemount={retainOnRemount}
           retainPreviousRange
@@ -855,6 +871,12 @@ export function SwapStockMarketPanel({
           priceScaleFormat="full"
           onPriceUpdate={handleChartPriceUpdate}
           onRangeChange={handleChartRangeChange}
+          {...(priceMode === 'token'
+            ? {
+                allowAutoFallback: !hasExplicitSelection,
+                onRangeFallback: selectAutoFallbackRange,
+              }
+            : undefined)}
           range={range}
           session={session}
           tradingHours={tradingHours}
@@ -882,7 +904,7 @@ export function SwapStockMarketPanel({
           }
         />
       ) : null}
-      {!selection?.stockSelectionPending && !isSimpleChart ? (
+      {!isChartPending && !isSimpleChart ? (
         <Stack flex={1} minWidth={0} overflow="hidden">
           <TradingViewNative
             key={getTradingViewNativeSourceKey(proChartSource)}
@@ -936,6 +958,7 @@ export function SwapStockMarketPanel({
           >
             <StockPrice
               priceMode={priceMode}
+              isPriceSourceReady={isPriceSourceReady}
               rangeChange={
                 chartRangeChange?.scope.chartPriceScope === chartPriceScope
                   ? chartRangeChange.change
@@ -951,20 +974,15 @@ export function SwapStockMarketPanel({
               <Stack
                 minHeight={20}
                 testID={
-                  isStatusLoading &&
-                  (!isStockDetailStatusError ||
-                    selection?.stockSelectionPending)
+                  isStatusLoading && !isStatusError
                     ? 'swap-stock-status-loading'
                     : undefined
                 }
               >
                 <SwapStockMarketStatus
                   isLoading={isStatusLoading}
-                  isError={Boolean(
-                    isStockDetailStatusError &&
-                    !selection?.stockSelectionPending,
-                  )}
-                  onRetry={retryStockDetail}
+                  isError={isStatusError}
+                  onRetry={retryStatus}
                   status={status}
                   showLastUpdate={priceMode === 'share'}
                   tokenTrading={tokenTrading}
@@ -972,29 +990,35 @@ export function SwapStockMarketPanel({
               </Stack>
             )}
           </YStack>
-          <XStack py="$1" gap="$0.5">
-            {(['share', 'token'] as const).map((mode) => (
-              <Button
-                key={mode}
-                testID={`swap-stock-price-mode-${mode}`}
-                size="small"
-                variant="tertiary"
-                m="$0"
-                h={30}
-                px="$2.5"
-                borderRadius="$full"
-                bg={priceMode === mode ? '$bgActive' : '$transparent'}
-                onPress={() => setPriceMode(mode)}
-              >
-                {intl.formatMessage({
-                  id:
-                    mode === 'share'
-                      ? ETranslations.market_share_price
-                      : ETranslations.market_token_price,
-                })}
-              </Button>
-            ))}
-          </XStack>
+          {sharePriceAvailable ? (
+            <XStack py="$1" gap="$0.5">
+              {(['share', 'token'] as const).map((mode) => (
+                <Button
+                  key={mode}
+                  testID={`swap-stock-price-mode-${mode}`}
+                  size="small"
+                  variant="tertiary"
+                  m="$0"
+                  h={30}
+                  px="$2.5"
+                  borderRadius="$full"
+                  bg={
+                    isPriceSourceReady && priceMode === mode
+                      ? '$bgActive'
+                      : '$transparent'
+                  }
+                  onPress={() => handlePriceModeChange(mode)}
+                >
+                  {intl.formatMessage({
+                    id:
+                      mode === 'share'
+                        ? ETranslations.market_share_price
+                        : ETranslations.market_token_price,
+                  })}
+                </Button>
+              ))}
+            </XStack>
+          ) : null}
         </XStack>
         {chartPane ? (
           // The desktop container is a drag-resizable box sized from the
@@ -1032,6 +1056,9 @@ export function SwapStockMarketPanel({
               stockId && selectedTokenVariant?.contractAddress
                 ? { ...selectedTokenVariant, stockId }
                 : undefined
+            }
+            tokenholderProtections={
+              selectedTokenVariant?.tokenholderProtections
             }
           />
           <XStack justifyContent="center">

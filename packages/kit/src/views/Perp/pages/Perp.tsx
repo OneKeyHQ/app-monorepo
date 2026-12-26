@@ -52,10 +52,13 @@ import {
 import { PerpsHeaderRight } from '../components/TradingPanel/components/PerpsHeaderRight';
 import { resetPerpsRecallImpressions } from '../hooks/usePerpsRecallEntry';
 import { PerpDesktopLayout } from '../layouts/PerpDesktopLayout';
-import { PerpMobileLayout } from '../layouts/PerpMobileLayout';
-import { PerpMobilePagerLayout } from '../layouts/PerpMobilePagerLayout';
+import {
+  PerpMobileLayout,
+  PerpMobilePagerLayout,
+} from '../layouts/PerpMobilePagerLayout';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
+import { useIsPerpPairOverOtherTab } from '../PerpTabLayout/perpTabLayoutState';
 import { PerpSimpleLayout } from '../router/simplePerpPages';
 import { PerpTestIDs } from '../testIDs';
 import {
@@ -112,7 +115,8 @@ function PerpBodyContent() {
 }
 
 function PerpAnalyticsTracker() {
-  const isFocused = useIsFocused();
+  const isPairOverOtherTab = useIsPerpPairOverOtherTab();
+  const isFocused = useIsFocused() || isPairOverOtherTab;
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
   const [accountIsAutoCreating] = useAccountIsAutoCreatingAtom();
   const [indexedAccountAddressCreationState] =
@@ -130,23 +134,28 @@ function PerpAnalyticsTracker() {
     source: EPerpPageEnterSource;
   }>();
 
-  useFocusEffect(
-    useCallback(() => {
-      if (!firedRef.current) {
-        firedRef.current = true;
-        trackedAccountSnapshotsRef.current.clear();
-        const source = consumePerpPageEnterSource();
-        setPageSession({ source });
-        defaultLogger.perp.common.perpPageView({
-          source,
-          walletType: walletTypeRef.current ?? 'unknown',
-        });
-      }
-      return () => {
-        firedRef.current = false;
-        resetPerpsRecallImpressions();
-      };
-    }, []),
+  const startPageSession = useCallback(() => {
+    if (!firedRef.current) {
+      firedRef.current = true;
+      trackedAccountSnapshotsRef.current.clear();
+      const source = consumePerpPageEnterSource();
+      setPageSession({ source });
+      defaultLogger.perp.common.perpPageView({
+        source,
+        walletType: walletTypeRef.current ?? 'unknown',
+      });
+    }
+    return () => {
+      firedRef.current = false;
+      // The next visit has a source of its own, which its events wait for.
+      setPageSession(undefined);
+      resetPerpsRecallImpressions();
+    };
+  }, []);
+  useFocusEffect(startPageSession);
+  useEffect(
+    () => (isPairOverOtherTab ? startPageSession() : undefined),
+    [isPairOverOtherTab, startPageSession],
   );
 
   useEffect(() => {

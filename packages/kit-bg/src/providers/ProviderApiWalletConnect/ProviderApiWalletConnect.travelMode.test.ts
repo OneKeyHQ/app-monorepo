@@ -1,5 +1,7 @@
 import { EventEmitter } from 'events';
 
+import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
+
 import {
   RuntimeEnvironment,
   TRAVEL_MODE_GATE_REJECTION_DELAY_MS,
@@ -238,6 +240,47 @@ describe('WalletConnect request diagnostics', () => {
             code: 5000,
             message: expect.stringContaining('No connected account'),
           }),
+        },
+      });
+    },
+  );
+
+  // 5000 tells the dApp that the user said no.
+  it.each([
+    [
+      'the wallet refused as invalid',
+      web3Errors.rpc.invalidParams('wrong chain'),
+      { code: -32_602, message: 'wrong chain' },
+    ],
+    [
+      'the user turned down',
+      web3Errors.provider.userRejectedRequest(),
+      { code: 5000 },
+    ],
+    ['failed for another reason', new Error('boom'), { code: 5000 }],
+  ])(
+    'answers a request that %s with the code for it',
+    async (_what, failure, error) => {
+      const {
+        provider,
+        listener,
+        request,
+        respondSessionRequest,
+        checkMethodSupport,
+      } = await createProvider();
+      checkMethodSupport.mockResolvedValue(true);
+      jest.spyOn(provider, 'switchNetwork').mockResolvedValue();
+      jest.spyOn(provider, 'getRequestProxy').mockReturnValue({
+        request: jest.fn().mockRejectedValue(failure),
+      } as unknown as WalletConnectRequestProxy);
+
+      await listener(request);
+      expect(respondSessionRequest).toHaveBeenCalledWith({
+        topic: request.topic,
+        response: {
+          id: request.id,
+          jsonrpc: '2.0',
+          error: expect.objectContaining(error),
         },
       });
     },

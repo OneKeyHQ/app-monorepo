@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Declarative OneKey PR Architecture Checkup rules (6 dimensions, 24 atomic rules).
+ * Declarative OneKey PR Architecture Checkup rules.
  *
  * Each rule declares deterministic activation predicates over Layer A facts,
  * sharp OneKey-specific check questions for Layer B (`gpt-6.2-sol`), and
@@ -46,12 +46,22 @@ function filesMatching(files, regex) {
 const TEST_FILE_RE =
   /(?:^|\/)(?:__tests__|__mocks__|e2e|tests?)\/|\.(?:test|spec|node-test|e2e)\.[cm]?[jt]sx?$/i;
 
+const NON_RUNTIME_CLIENT_FILE_RE =
+  /(?:^|\/)(?:__fixtures__|__test-utils__|@tests|__generated__|formal|codegen|tools|bin|cli|stories|storybook|harness|benchmarks?)\/|\.(?:stories|story|bench|harness|fixture)\.[cm]?[jt]sx?$|\.(?:mjs|cjs)$/i;
+
+const LOGGER_INFRA_FILE_RE =
+  /^(?:packages\/shared\/src\/logger\/|apps\/desktop\/app\/logger(?:\.|\/)|apps\/mobile\/src\/logger(?:\.|\/))/i;
+
+function isRawConsoleRestrictedFile(file) {
+  return isClientRuntimeFile(file) && !LOGGER_INFRA_FILE_RE.test(file);
+}
+
 // OBS-02 is a client logging policy. Build and release tools have their own output contracts.
 function isClientRuntimeFile(file) {
   if (
     typeof file !== 'string' ||
     TEST_FILE_RE.test(file) ||
-    /\/(?:__fixtures__|__test-utils__|@tests)\//.test(file)
+    NON_RUNTIME_CLIENT_FILE_RE.test(file)
   )
     return false;
   if (file === 'background.js') return true;
@@ -287,6 +297,7 @@ const ARCH_BRIEF_RULES = [
     title: 'PR 体积可审计性与过度测试',
     defaultOwner: 'architect',
     defaultSeverity: 'P1',
+    inlinePolicy: 'sticky_only',
     question:
       'This PR is very large or test-heavy. Can it be split by concern for safe human review, and are there obscure edge-case tests disconnected from real product behavior?',
     verifyHint:
@@ -306,6 +317,52 @@ const ARCH_BRIEF_RULES = [
             : '',
         ]),
         files: facts.changedFiles.slice(0, 10),
+      };
+    },
+  },
+  {
+    id: 'SCOPE-06',
+    dimension: 'scope_hygiene',
+    title: '多问题混杂与主线纯度',
+    defaultOwner: 'architect',
+    defaultSeverity: 'P1',
+    inlinePolicy: 'sticky_only',
+    question:
+      'Does this PR bundle multiple unrelated Jira tickets or disparate product feature domains into one diff, or drift away from the PR title/core objective?',
+    verifyHint:
+      'Verify whether the linked tickets and touched view/service domains belong to one cohesive change or should be split into focused PRs.',
+    match(facts) {
+      const purity = facts.prPurity || {
+        jiraKeys: [],
+        featureDomains: [],
+        sampleFiles: [],
+        isSyncOrReleasePr: false,
+      };
+      if (purity.isSyncOrReleasePr) {
+        return { matched: false, reasons: [], files: [] };
+      }
+      const jiraCount = purity.jiraKeys.length;
+      const domainCount = purity.featureDomains.length;
+      const bundledTickets = jiraCount >= 3;
+      const multiTicketMultiDomain = jiraCount >= 2 && domainCount >= 2;
+      const broadDomainSpread = domainCount >= 4;
+      const matched =
+        bundledTickets || multiTicketMultiDomain || broadDomainSpread;
+      return {
+        matched,
+        reasons: matched
+          ? uniq([
+              bundledTickets ? `bundled_jira_tickets_${jiraCount}` : '',
+              multiTicketMultiDomain
+                ? `multi_ticket_${jiraCount}_across_${domainCount}_domains`
+                : '',
+              broadDomainSpread ? `multi_domain_spread_${domainCount}` : '',
+            ])
+          : [],
+        files:
+          purity.sampleFiles.length > 0
+            ? purity.sampleFiles
+            : facts.changedFiles.slice(0, 10),
       };
     },
   },
@@ -490,6 +547,7 @@ const ARCH_BRIEF_RULES = [
     title: '容器与独立入口隔离',
     defaultOwner: 'architect',
     defaultSeverity: 'P1',
+    inlinePolicy: 'sticky_only',
     question:
       'For desktop floating windows, tray windows, or embedded webviews, should this feature use a dedicated lightweight entry or bridge-free WebView instead of reusing the full main App container or DApp WebView?',
     verifyHint:
@@ -600,7 +658,7 @@ const ARCH_BRIEF_RULES = [
       const files = uniq([
         ...facts.signals.rawConsoleFiles,
         ...filesMatching(
-          facts.changedFiles.filter(isClientRuntimeFile),
+          facts.changedFiles.filter(isRawConsoleRestrictedFile),
           /(?:logger|electron-log|OneKeyLog|src-electron\/|ios\/|android\/)/i,
         ),
       ]);
@@ -656,6 +714,7 @@ const ARCH_BRIEF_RULES = [
     title: '安全边界、IPC、CSP 与远程动态 JS',
     defaultOwner: 'finder',
     defaultSeverity: 'P0',
+    inlinePolicy: 'fail_only',
     question:
       'Does this PR weaken CSP/SRI, load remote dynamic scripts, expose new Electron IPC channels, bypass auth/PIN/signing checks, or move hardware-wallet communication out of background?',
     verifyHint:
@@ -683,6 +742,7 @@ const ARCH_BRIEF_RULES = [
     title: '线上打包、构建速度与包体积',
     defaultOwner: 'finder',
     defaultSeverity: 'P1',
+    inlinePolicy: 'sticky_only',
     question:
       'Could bundler/config/dependency changes break production packaging, slow CI builds, introduce dual bundler maintenance (webpack vs rspack), or bloat bundle size?',
     verifyHint:
@@ -702,6 +762,7 @@ const ARCH_BRIEF_RULES = [
     title: '依赖供应链与原生隐私 API 声明',
     defaultOwner: 'finder',
     defaultSeverity: 'P1',
+    inlinePolicy: 'sticky_only',
     question:
       'Are newly added/upgraded dependencies reviewed and free of supply-chain issues, and do native changes implicitly trigger Apple PrivacyInfo required-reason APIs or extra permissions?',
     verifyHint:
@@ -744,6 +805,14 @@ const ARCH_BRIEF_RULES = [
   },
 ];
 
+const RULE_INLINE_POLICY_BY_ID = new Map(
+  ARCH_BRIEF_RULES.map((rule) => [rule.id, rule.inlinePolicy || 'inline']),
+);
+
+function getRuleInlinePolicy(ruleId) {
+  return RULE_INLINE_POLICY_BY_ID.get(ruleId) || 'inline';
+}
+
 function selectTriggeredRules(facts) {
   const triggered = [];
   for (const rule of ARCH_BRIEF_RULES) {
@@ -755,6 +824,7 @@ function selectTriggeredRules(facts) {
         title: rule.title,
         defaultOwner: rule.defaultOwner,
         defaultSeverity: rule.defaultSeverity,
+        inlinePolicy: rule.inlinePolicy || 'inline',
         question: rule.question,
         verifyHint: rule.verifyHint,
         reasons: result.reasons || [],
@@ -771,5 +841,7 @@ module.exports = {
   ARCH_BRIEF_RULES,
   TEST_FILE_RE,
   isClientRuntimeFile,
+  isRawConsoleRestrictedFile,
+  getRuleInlinePolicy,
   selectTriggeredRules,
 };

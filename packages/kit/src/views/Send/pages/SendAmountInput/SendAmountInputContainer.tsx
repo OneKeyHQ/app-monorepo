@@ -59,20 +59,25 @@ import {
   getTokenValue,
   useMedia,
 } from '@onekeyhq/components';
+import type { IAutoSizeExternalInput } from '@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { confirmCexDepositIfUnsupported } from '@onekeyhq/kit/src/components/AddressInput/confirmCexDepositIfUnsupported';
 import AddressTypeSelector from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelector';
 import AddressTypeSelectorTrigger from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelectorTrigger';
 import {
+  AutoSizeAmountInput,
+  type IAutoSizeAmountInputRef,
+} from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
+import {
   AmountKeypad,
   AmountKeypadPanel,
   AmountKeypadShortcut,
   AmountRejectShake,
-  parseAmountText,
   useAmountKeypadFit,
+  useKeyboardOverKeypad,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
 import { useReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
@@ -139,6 +144,10 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import {
+  blurFocusedInput,
+  hideKeyboardKeepingFocus,
+} from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -212,10 +221,6 @@ import { HomeTokenListProviderMirror } from '../../../Home/components/HomeTokenL
 import { showSimilarAddressDialog } from '../../../SignatureConfirm/components/SimilarAddressDialog/SimilarAddressDialog';
 import { buildBinanceDepositSendHooks } from '../../components/BinanceDeposit/binanceDepositSendHooks';
 import CoinControlBadge from '../../components/CoinControlBadge';
-import {
-  type ISendAmountAutoSizeInputRef,
-  SendAutoSizeAmountInput,
-} from '../../components/SendAutoSizeAmountInput';
 import { SendConfirmProviderMirror } from '../../components/SendConfirmProvider/SendConfirmProviderMirror';
 
 import { AttentionPulse } from './components/AttentionPulse';
@@ -223,6 +228,7 @@ import { showPrivateSendGuideDialog } from './components/PrivateSendGuideDialog'
 import { PrivateSendSwitch } from './components/PrivateSendSwitch';
 import { UnfoldOnMount } from './components/UnfoldOnMount';
 import { useAutoSwitchDeriveType } from './hooks/useAutoSwitchDeriveType';
+import { useSendTxMessageComposition } from './hooks/useSendTxMessageComposition';
 import {
   type ISiblingDeriveBalance,
   useSiblingDeriveBalances,
@@ -236,14 +242,17 @@ import {
   getMaxSendStateAfterModeChange,
 } from './privateSendMaxAmountUtils';
 import { selectPrivateSendQuote } from './privateSendQuoteUtils';
-import { ESendTxMessageFormat, parseSendTxMessage } from './sendTxMessageUtils';
+import {
+  ESendTxMessageFormat,
+  getSendTxMessageOtherFormat,
+  parseSendTxMessage,
+} from './sendTxMessageUtils';
 import { useLocalWalletSendPool } from './useLocalWalletSendPool';
 import {
   useLocalWalletSendPrewarm,
   useLocalWalletSendReadiness,
 } from './useLocalWalletSendReadiness';
 
-import type { IAutoSizeExternalInput } from '../../components/SendAutoSizeAmountInput/AutoSizeInput.types';
 import type { RouteProp } from '@react-navigation/core';
 
 export const amountInputAccessoryViewID = 'send-amount-input-accessory-view';
@@ -264,6 +273,9 @@ const MOBILE_AMOUNT_BOTTOM_INFO_GAP_TOKEN = '$3';
 // what an iPhone SE has with 48pt keys, where the amount still has room
 // above and below it
 const KEYPAD_MIN_AMOUNT_ROOM = 240;
+// The system keyboard typing the message carries the slot and the amount card
+// (68pt): the message stops 20pt above the card, where it sits without it
+const KEYPAD_SCROLL_BOTTOM_OFFSET = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 100;
 // Keeps the hint row's height with nothing in it
 const EMPTY_HINT_ROW = '\u200B';
 // MOTION_EASE_IN_OUT as CSS: turning private send on (large screens) unfolds
@@ -3011,7 +3023,7 @@ function SendAmountInputContainer({
   const isScreenFocused = useIsFocused();
 
   // Ref for AmountInput to trigger button focus
-  const amountInputRef = useRef<ISendAmountAutoSizeInputRef>(null);
+  const amountInputRef = useRef<IAutoSizeAmountInputRef>(null);
 
   const dismissAmountInputKeyboardBeforeOverlayOpen = useCallback(async () => {
     if (!platformEnv.isNative) return;
@@ -3192,6 +3204,11 @@ function SendAmountInputContainer({
 
   const handleAmountInputFocus = useCallback(() => {
     setIsAmountInputFocused(true);
+    // The amount is typed on the keypad: Android would leave the message's
+    // keyboard up in its place, iOS puts it away
+    if (platformEnv.isNativeAndroid && isInAppKeypadRef.current) {
+      hideKeyboardKeepingFocus();
+    }
     // Auto-collapse quote details only on small screens where vertical space
     // is limited; large screens keep the expanded state while typing.
     if (shouldUsePrivateSendQuoteCollapse && !media.gtMd) {
@@ -3207,18 +3224,23 @@ function SendAmountInputContainer({
   const currentUtxoSelectionStrategy = currentSelectedUtxoInfo?.strategy;
 
   // Handle hex data for EVM chains
+  const {
+    isComposing: isTxMessageComposing,
+    inputProps: txMessageCompositionInputProps,
+    commitComposition: commitTxMessageComposition,
+  } = useSendTxMessageComposition();
   const parsedTxMessage = useMemo(
     () =>
       parseSendTxMessage({
         message: txMessage,
         isHexOnly: recipientIsContract,
+        isComposing: isTxMessageComposing,
       }),
-    [recipientIsContract, txMessage],
+    [isTxMessageComposing, recipientIsContract, txMessage],
   );
   const isHexTxMessage = parsedTxMessage.format === ESendTxMessageFormat.Hex;
   const isInvalidHexTxMessage =
     parsedTxMessage.format === ESendTxMessageFormat.InvalidHex;
-  const txMessageLinkedString = parsedTxMessage.hexData;
 
   const displayTxMessageForm = useMemo(() => {
     if (starknetPrivacyKind || sendMode !== ESendMode.PUBLIC) return false;
@@ -3240,6 +3262,7 @@ function SendAmountInputContainer({
       const { format } = parseSendTxMessage({
         message: value,
         isHexOnly: recipientIsContract,
+        isComposing: isTxMessageComposing,
       });
       if (format === ESendTxMessageFormat.InvalidHex) {
         return intl.formatMessage({
@@ -3248,7 +3271,7 @@ function SendAmountInputContainer({
       }
       return true;
     },
-    [displayTxMessageForm, intl, recipientIsContract],
+    [displayTxMessageForm, intl, isTxMessageComposing, recipientIsContract],
   );
 
   // The validator only re-runs on input. Re-check a typed message when the
@@ -3260,6 +3283,12 @@ function SendAmountInputContainer({
     if (!form.getValues('txMessage')) return;
     void form.trigger('txMessage');
   }, [displayTxMessageForm, form]);
+  // Likewise when the input gains or loses focus on iOS: a message that held a
+  // U+2006 is read differently from then on.
+  useEffect(() => {
+    if (!form.getValues('txMessage')) return;
+    void form.trigger('txMessage');
+  }, [form, isTxMessageComposing]);
 
   const txMessageDescription = useMemo(() => {
     if (recipientIsContract) return '';
@@ -3280,34 +3309,37 @@ function SendAmountInputContainer({
     txMessage,
   ]);
 
-  const txMessageViewActionLabel = useMemo(() => {
-    if (!txMessage) return '';
-    return intl.formatMessage(
-      { id: ETranslations.view_format__action },
-      {
-        format: isHexTxMessage
-          ? 'UTF-8'
-          : intl.formatMessage({ id: ETranslations.raw_data__title }),
-      },
-    );
-  }, [intl, isHexTxMessage, txMessage]);
+  const getTxMessageViewActionLabel = useCallback(
+    (isHex: boolean) =>
+      intl.formatMessage(
+        { id: ETranslations.view_format__action },
+        {
+          format: isHex
+            ? 'UTF-8'
+            : intl.formatMessage({ id: ETranslations.raw_data__title }),
+        },
+      ),
+    [intl],
+  );
+  const txMessageViewActionLabel = txMessage
+    ? getTxMessageViewActionLabel(isHexTxMessage)
+    : '';
 
   const showTxMessageRawData = useCallback(() => {
     if (!txMessage) return;
     void (async () => {
+      // Opening the dialog takes the focus from the input, which commits a
+      // composing message. Show the committed one, read as Preview sends it.
+      await commitTxMessageComposition(() => form.getValues('txMessage'));
       await dismissAmountInputKeyboardBeforeOverlayOpen();
-      let content = txMessageLinkedString;
-      if (isHexTxMessage) {
-        try {
-          content = Buffer.from(txMessage.replace(/^0x/i, ''), 'hex').toString(
-            'utf-8',
-          );
-        } catch {
-          content = txMessageLinkedString;
-        }
-      }
+      const committedTxMessage = parseSendTxMessage({
+        message: form.getValues('txMessage'),
+        isHexOnly: recipientIsContract,
+      });
       Dialog.show({
-        title: txMessageViewActionLabel,
+        title: getTxMessageViewActionLabel(
+          committedTxMessage.format === ESendTxMessageFormat.Hex,
+        ),
         renderContent: (
           <ScrollView maxHeight="$96">
             <SizableText
@@ -3318,7 +3350,7 @@ function SendAmountInputContainer({
                 platformEnv.isNative ? undefined : { wordBreak: 'break-all' }
               }
             >
-              {content}
+              {getSendTxMessageOtherFormat(committedTxMessage)}
             </SizableText>
           </ScrollView>
         ),
@@ -3327,12 +3359,13 @@ function SendAmountInputContainer({
       });
     })();
   }, [
+    commitTxMessageComposition,
     dismissAmountInputKeyboardBeforeOverlayOpen,
+    form,
+    getTxMessageViewActionLabel,
     intl,
-    isHexTxMessage,
+    recipientIsContract,
     txMessage,
-    txMessageLinkedString,
-    txMessageViewActionLabel,
   ]);
 
   const showTxMessageFaq = useCallback(() => {
@@ -3643,9 +3676,19 @@ function SendAmountInputContainer({
             realAmount = chainValueUtils.convertBtcToSats(realAmount);
           }
 
-          const txMessageValue = form.getValues('txMessage');
           const shouldUseTxMessage =
             sendMode === ESendMode.PUBLIC && displayTxMessageForm;
+          // The checks above take time, and the message can be typed on
+          // meanwhile: have it commit again, and read it only after that.
+          if (
+            shouldUseTxMessage &&
+            !(await commitTxMessageComposition(() =>
+              form.getValues('txMessage'),
+            ))
+          ) {
+            return;
+          }
+          const txMessageValue = form.getValues('txMessage');
           let hexData = '';
           if (shouldUseTxMessage) {
             // Parse the submitted value against the recipient validated just
@@ -4191,6 +4234,7 @@ function SendAmountInputContainer({
     [
       account,
       amount,
+      commitTxMessageComposition,
       confirmPrivateSendValueDrop,
       currentAccountId,
       currentSelectedUtxoKeys,
@@ -4342,6 +4386,15 @@ function SendAmountInputContainer({
       setIsSubmitting(true);
     }
     try {
+      // Validate and send the message as committed, not as still composing.
+      // A hidden field stays mounted and can stay focused, but its message is
+      // not sent: nothing to commit, or to hold the send back for.
+      if (
+        displayTxMessageForm &&
+        !(await commitTxMessageComposition(() => form.getValues('txMessage')))
+      ) {
+        return;
+      }
       const isValid = await form.trigger();
       if (
         !isValid ||
@@ -4367,6 +4420,8 @@ function SendAmountInputContainer({
       confirmLockRef.current = false;
     }
   }, [
+    commitTxMessageComposition,
+    displayTxMessageForm,
     form,
     mounted,
     privateSendAllowedRegionCheckId,
@@ -4505,7 +4560,11 @@ function SendAmountInputContainer({
         }
         // Only the system input needs dismissal. The keypad keeps focus
         // across modes so external keyboards can continue editing.
-        if (platformEnv.isNativeAndroid && !isInAppKeypadRef.current) {
+        if (isInAppKeypadRef.current) {
+          // The message hides with public mode, so its keyboard goes too. The
+          // amount isn't an RN input: this leaves its focus alone.
+          blurFocusedInput();
+        } else if (platformEnv.isNativeAndroid) {
           // Apply the unfocused layout in the same render as the new mode;
           // the native blur callback can arrive after that render.
           setIsAmountInputFocused(false);
@@ -5003,6 +5062,9 @@ function SendAmountInputContainer({
   const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({
     minAmountRoom: KEYPAD_MIN_AMOUNT_ROOM,
   });
+  // The message is typed on the system keyboard, which takes the keypad's
+  // place while it's up (OK-70176)
+  const { liftStyle, keysStyle } = useKeyboardOverKeypad(keypadSize);
   // Bumped to shake the amount when it refuses a key or a paste
   const [amountRejectTick, setAmountRejectTick] = useState(0);
   // Typed digits roll in and out (the Perps amount animation); amounts set
@@ -5064,9 +5126,9 @@ function SendAmountInputContainer({
     setAmountRejectTick((tick) => tick + 1);
   }, []);
   const handleKeypadAmountChange = useCallback(
-    (next: string) => {
+    (next: string, typed = true) => {
       setIsMaxSend(false);
-      setIsAmountTyped(true);
+      setIsAmountTyped(typed);
       // An emptied amount isn't an error while editing. Validating it adds
       // the blank hint row that pushes the centered amount up (as OK-63409).
       if (!next) {
@@ -5082,44 +5144,35 @@ function SendAmountInputContainer({
     },
     [form, resetSelection],
   );
-  // The native field forwards external edits for the same validation as
-  // keypad taps. A valid paste always replaces the entire amount.
+  // Read the live form for either event. A previous edit may have cleared
+  // the amount before React has rendered the next keypad value.
   const handleAmountExternalInput = useCallback(
     (input: IAutoSizeExternalInput) => {
       if (isSubmitting) return;
-      if (input.type === 'key') {
-        const result = amountEditor.applyKey(
-          form.getValues('amount') ?? '',
-          input.key,
-          { maxDecimals: keypadMaxDecimals },
-        );
-        if (result.status === 'rejected') handleAmountReject();
-        if (result.status === 'accepted')
-          handleKeypadAmountChange(result.value);
-        return;
-      }
-      const pasted = parseAmountText(input.text, {
-        maxDecimals: keypadMaxDecimals,
-      });
-      if (pasted === undefined) {
-        Haptics.warning();
+      const readAmount = () => form.getValues('amount') ?? '';
+      const result =
+        input.type === 'paste'
+          ? amountEditor.applyPaste(readAmount, input.text, {
+              maxDecimals: keypadMaxDecimals,
+              trimExcessZeros: true,
+              // A pasted amount is fixed. Max would recalculate it at submission.
+              commitIdenticalPaste: true,
+            })
+          : amountEditor.applyKey(readAmount, input.key, {
+              maxDecimals: keypadMaxDecimals,
+            });
+      if (result.status === 'rejected') {
+        if (input.type === 'paste') Haptics.warning();
         handleAmountReject();
-        return;
+      } else if (result.status === 'accepted') {
+        handleKeypadAmountChange(result.value, input.type === 'key');
       }
-      setIsMaxSend(false);
-      setIsAmountTyped(false);
-      resetSelection();
-      form.setValue('amount', pasted, {
-        shouldValidate: true,
-        shouldDirty: true,
-      });
     },
     [
       form,
       handleAmountReject,
       handleKeypadAmountChange,
       amountEditor,
-      resetSelection,
       isSubmitting,
       keypadMaxDecimals,
     ],
@@ -5189,8 +5242,10 @@ function SendAmountInputContainer({
             onChange: handleAmountInputChange,
           }}
         >
-          <SendAutoSizeAmountInput
+          <AutoSizeAmountInput
+            inputTestID={SendTestIDs.amountInput}
             ref={amountInputRef}
+            commitIdenticalPaste
             inputAnimation={amountInputAnimation}
             editor={isInAppKeypad ? amountEditor : undefined}
             onExternalInput={
@@ -5300,7 +5355,8 @@ function SendAmountInputContainer({
           },
         }}
       >
-        <SendAutoSizeAmountInput
+        <AutoSizeAmountInput
+          inputTestID={SendTestIDs.amountInput}
           tokenSymbol={nft?.metadata?.name ?? nft?.collectionName}
           inputProps={{
             placeholder: '0',
@@ -6802,7 +6858,10 @@ function SendAmountInputContainer({
               </Button>
             }
           >
-            <TextArea testID={SendTestIDs.hexDataInput}>
+            <TextArea
+              testID={SendTestIDs.hexDataInput}
+              {...txMessageCompositionInputProps}
+            >
               <TextAreaInput
                 placeholder={intl.formatMessage({
                   id: recipientIsContract
@@ -6927,7 +6986,11 @@ function SendAmountInputContainer({
           showsVerticalScrollIndicator={false}
           style={{ flex: 1 }}
           contentContainerStyle={{ flexGrow: 1 }}
-          bottomOffset={KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET}
+          bottomOffset={
+            isInAppKeypad
+              ? KEYPAD_SCROLL_BOTTOM_OFFSET
+              : KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET
+          }
         >
           <YStack
             px="$5"
@@ -7045,27 +7108,40 @@ function SendAmountInputContainer({
             </AmountKeypadShortcut>
           ))}
         >
-          <AmountKeypad
-            testID="send-amount-keypad"
-            size={keypadSize}
-            value={keypadAmountValue}
-            editor={amountEditor}
-            onChange={handleKeypadAmountChange}
-            maxDecimals={keypadMaxDecimals}
-            onReject={handleAmountReject}
-            disabled={isSubmitting}
-            accessibilityAnnouncement={
-              isUseFiat
-                ? `${currencySymbol}${keypadAmountValue || '0'}`
-                : `${keypadAmountValue || '0'} ${tokenSymbol ?? ''}`
-            }
-          />
+          <Animated.View style={keysStyle}>
+            <AmountKeypad
+              testID="send-amount-keypad"
+              size={keypadSize}
+              value={keypadAmountValue}
+              editor={amountEditor}
+              onChange={handleKeypadAmountChange}
+              maxDecimals={keypadMaxDecimals}
+              onReject={handleAmountReject}
+              disabled={isSubmitting}
+              accessibilityAnnouncement={
+                isUseFiat
+                  ? `${currencySymbol}${keypadAmountValue || '0'}`
+                  : `${keypadAmountValue || '0'} ${tokenSymbol ?? ''}`
+              }
+            />
+          </Animated.View>
         </AmountKeypadPanel>
       ) : (
         renderFooterActions
       )}
     </>
   );
+  const footerProps = isInAppKeypad
+    ? {
+        disableKeyboardAnimation: true,
+        children: (
+          <Animated.View style={liftStyle}>
+            {/* Rising, it covers the end of the body */}
+            <Stack bg="$bgApp">{footerContent}</Stack>
+          </Animated.View>
+        ),
+      }
+    : { children: footerContent };
   // Keep the direct footer until a private mode reset completes if support
   // changes while the page is open.
   const useDirectFooter =
@@ -7077,7 +7153,7 @@ function SendAmountInputContainer({
       safeAreaEnabled
       directFooter={
         platformEnv.isNativeAndroid
-          ? { enabled: useDirectFooter, children: footerContent }
+          ? { enabled: useDirectFooter, ...footerProps }
           : undefined
       }
     >
@@ -7103,7 +7179,7 @@ function SendAmountInputContainer({
 
       {renderPageBody}
 
-      {useDirectFooter ? null : <Page.Footer>{footerContent}</Page.Footer>}
+      {useDirectFooter ? null : <Page.Footer {...footerProps} />}
     </Page>
   );
 }

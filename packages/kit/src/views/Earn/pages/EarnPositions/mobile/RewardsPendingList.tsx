@@ -38,7 +38,6 @@ import type { IGroupExpansion } from './GroupRow';
  *     info icon and nothing to press;
  *   - the ledger's pending rewards, as their own fact cards, the way the
  *     Distributed stage shows them.
- * The header Rewards figure adds this list up with Claimable.
  */
 export function RewardsPendingList({
   positionGroups,
@@ -71,7 +70,6 @@ export function RewardsPendingList({
       );
     }
     if (isUnavailable) return null;
-    // The list's shape stays (dev-doc §3.8)
     return <PortfolioListEmpty title={emptyTitle} />;
   }
 

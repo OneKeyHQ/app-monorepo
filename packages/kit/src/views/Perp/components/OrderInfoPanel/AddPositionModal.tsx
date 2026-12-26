@@ -1,13 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { BigNumber } from 'bignumber.js';
-import { type IntlShape, useIntl } from 'react-intl';
+import { useIntl } from 'react-intl';
 
 import {
   Button,
   Checkbox,
   DashText,
-  Dialog,
   Divider,
   Icon,
   NumberSizeableText,
@@ -16,6 +15,7 @@ import {
   XStack,
   YStack,
   getFontSize,
+  useMedia,
 } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -48,16 +48,11 @@ import { useCoinOrderBookTop } from '../../hooks/useCoinOrderBookTop';
 import { useEnsureTradingEnabled } from '../../hooks/useEnableTradingWithDepositFallback';
 import { usePerpsAccountScopedActivePositions } from '../../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsCrossAvailableAfterMaintenance } from '../../hooks/usePerpsCrossAvailableAfterMaintenance';
-import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
-import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { PerpTestIDs } from '../../testIDs';
 import { getAggressiveLimitPriceWarning } from '../../utils/aggressiveLimitPrice';
 import { resolveTpSlTriggerPx } from '../../utils/resolveTpSlTriggerPx';
 import { buildDefaultTpSlPercent } from '../../utils/tpslSeed';
-import {
-  PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
-  usePerpDialogButtonSize,
-} from '../PerpDialogLayout';
+import { usePerpDialogButtonSize } from '../PerpDialogLayout';
 import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../PerpsSlider';
 import { TradingGuardWrapper } from '../TradingGuardWrapper';
@@ -96,6 +91,7 @@ const AddPositionForm = memo(
   ({ coin, isBuy, accountAddress, onClose }: IAddPositionFormProps) => {
     const intl = useIntl();
     const dialogButtonSize = usePerpDialogButtonSize();
+    const { md } = useMedia();
     const actions = useHyperliquidActions();
     const ensureTradingEnabled = useEnsureTradingEnabled();
     const [activeAccount] = usePerpsActiveAccountAtom();
@@ -405,8 +401,7 @@ const AddPositionForm = memo(
       requestAnimationFrame(() => sizeInputRef.current?.focus());
     }, []);
 
-    // Size problems keep the button pressable and surface a toast on press,
-    // matching the main trading panel instead of silently disabling it.
+    // Keep the minimum-order suggestion and margin feedback on submit.
     const showValidationToast = useCallback(
       ({
         error,
@@ -483,8 +478,7 @@ const AddPositionForm = memo(
         return;
       }
       // The market data this ticket needs failed to load (typically offline).
-      // Say so and retry instead of leaving a dead button, matching how the size
-      // validations below keep the button pressable and explain themselves.
+      // Keep the button available for a retry even if size entry is disabled.
       if (hasAssetDataError) {
         Toast.error({
           title: intl.formatMessage({
@@ -645,7 +639,28 @@ const AddPositionForm = memo(
       tpValue,
     ]);
 
-    return (
+    const needsSize = (platformEnv.isNative || md) && resolvedSize === '0';
+    const confirmButton = (
+      <TradingGuardWrapper buttonSize={dialogButtonSize}>
+        <Button
+          testID={PerpTestIDs.AddPositionConfirmButton}
+          size={dialogButtonSize}
+          variant="primary"
+          disabled={
+            isSubmitting ||
+            (!hasAssetDataError && (!isTargetAssetReady || needsSize))
+          }
+          loading={isSubmitting}
+          onPress={handleSubmit}
+        >
+          {intl.formatMessage({
+            id: ETranslations.perp_confirm_order_action,
+          })}
+        </Button>
+      </TradingGuardWrapper>
+    );
+
+    const renderForm = (actionPinned: boolean) => (
       <YStack gap="$4">
         {aggressiveLimitPriceWarning ? (
           <AggressiveLimitPriceWarning warning={aggressiveLimitPriceWarning} />
@@ -750,6 +765,7 @@ const AddPositionForm = memo(
         />
         <YStack gap="$1.5">
           <PerpsSlider
+            alignToInput
             min={0}
             max={100}
             value={
@@ -873,65 +889,20 @@ const AddPositionForm = memo(
             )}
           </XStack>
         </YStack>
-        <YStack pt={platformEnv.isNative ? '$4' : 0}>
-          <TradingGuardWrapper buttonSize={dialogButtonSize}>
-            <Button
-              testID={PerpTestIDs.AddPositionConfirmButton}
-              size={dialogButtonSize}
-              variant="primary"
-              // Stays pressable on a load failure so the press can explain
-              // itself and retry, instead of leaving a dead button after
-              // going offline.
-              disabled={
-                isSubmitting || (!isTargetAssetReady && !hasAssetDataError)
-              }
-              loading={isSubmitting}
-              onPress={handleSubmit}
-            >
-              {intl.formatMessage({
-                id: ETranslations.perp_confirm_order_action,
-              })}
-            </Button>
-          </TradingGuardWrapper>
-        </YStack>
+        {actionPinned ? null : (
+          <YStack pt={platformEnv.isNative ? '$4' : 0}>{confirmButton}</YStack>
+        )}
       </YStack>
+    );
+
+    return (
+      <PerpKeyboardAwareDialogContent keypadAction={confirmButton}>
+        {renderForm}
+      </PerpKeyboardAwareDialogContent>
     );
   },
 );
 
 AddPositionForm.displayName = 'AddPositionForm';
 
-export function showAddPositionDialog({
-  coin,
-  isBuy,
-  accountAddress,
-  intl,
-}: IAddPositionParams & {
-  intl: IntlShape;
-}) {
-  // Keep the sheet above the tab bar when the inline keypad expands.
-  const dialogInstance = Dialog.show({
-    title: intl.formatMessage({
-      id: ETranslations.add_position__title,
-    }),
-    disableDrag: true,
-    iosSheetWithInlineKeyboard: true,
-    renderContent: (
-      <PerpsAccountSelectorProviderMirror>
-        <PerpsProviderMirror>
-          <PerpKeyboardAwareDialogContent>
-            <AddPositionForm
-              coin={coin}
-              isBuy={isBuy}
-              accountAddress={accountAddress}
-              onClose={() => dialogInstance.close()}
-            />
-          </PerpKeyboardAwareDialogContent>
-        </PerpsProviderMirror>
-      </PerpsAccountSelectorProviderMirror>
-    ),
-    contentContainerProps: PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
-    showFooter: false,
-  });
-  return dialogInstance;
-}
+export default AddPositionForm;

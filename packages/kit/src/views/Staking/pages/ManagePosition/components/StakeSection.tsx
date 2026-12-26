@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -44,6 +45,7 @@ import {
   useIsEarnDesktopDesign,
 } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
+import { EarnServerOrderDepositContext } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFormRunning';
 import {
   reconcileEarnFundingContinuation,
   reserveEarnFundingContinuation,
@@ -53,6 +55,7 @@ import {
   refreshEarnFunding,
   useEarnFunding,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingRegistry';
+import { createEarnRpcReader } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingTxReaders';
 import {
   readPayWithPickerAccountAddress,
   readPayWithPickerNetwork,
@@ -62,6 +65,7 @@ import {
   buildEarnSwapToken,
   findOffer,
   findPayToken,
+  getEarnSwapDepositPreviewAmount,
   getPayTokenAddress,
   normalizeEarnPayTokenAddress,
   pickDefaultPayTokenAcrossNetworks,
@@ -151,7 +155,11 @@ import {
 } from '../../../utils/utils';
 import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
 
-import { resolveStakeInitialAllowanceTarget } from './StakeSection.utils';
+import {
+  canFundSparkVault,
+  getLastSignedTxid,
+  resolveStakeInitialAllowanceTarget,
+} from './StakeSection.utils';
 
 import type {
   IManagePositionFooterAction,
@@ -250,6 +258,7 @@ const StakeSectionContent = ({
   // Early return if no tokenInfo or protocolInfo
   // This happens when there's no account or no address
   const intl = useIntl();
+  const serverOrderDepositHost = useContext(EarnServerOrderDepositContext);
   const copy = useEarnDesktopHomeCopy();
   const navigation = useAppNavigation();
   const isExternalForm = isEarnOwnerGuardedAccount(accountId);
@@ -2049,10 +2058,34 @@ const StakeSectionContent = ({
       if (fundingGuard === false) return false;
 
       let submittedOutcome = receiptOutcome;
+      let serverOrderDialogShown = false;
+      let serverOrderHandledPortfolio = false;
+      const serverOrderReceipt = serverOrderDepositHost?.getReceipt?.();
       try {
         const started = await handleStake({
           isActionCurrent: isCurrentPaymentAction,
           amount,
+          ...(serverOrderDepositHost
+            ? {
+                serverOrderDialogOptions: {
+                  amount,
+                  symbol: token?.symbol || depositSymbol,
+                  outcome: submittedOutcome,
+                  target: serverOrderReceipt?.target,
+                  targetLogoURI: serverOrderReceipt?.targetLogoURI,
+                  portfolioLabel: serverOrderDepositHost.portfolioLabel,
+                  onPortfolio: () => {
+                    serverOrderHandledPortfolio = true;
+                    serverOrderDepositHost.onPortfolio(
+                      serverOrderReceipt?.provider ?? providerName,
+                    );
+                  },
+                  onShown: () => {
+                    serverOrderDialogShown = true;
+                  },
+                },
+              }
+            : undefined),
           approveType,
           permitSignature,
           unsignedMessage,
@@ -2164,13 +2197,26 @@ const StakeSectionContent = ({
               });
             }
           },
-          onSuccess: () => {
+          onSuccess: (data) => {
             if (!(isSendCurrent?.() ?? true)) return;
+            const txid = getLastSignedTxid(data);
             onSuccess?.({
               amount,
               receiptOutcome: submittedOutcome,
               symbol: token?.symbol,
               logoURI: token?.logoURI,
+              ...(accountId ? { accountId } : undefined),
+              ...(txid ? { txid } : undefined),
+              ...(taskAccountAddress
+                ? { expectedAccountAddress: taskAccountAddress }
+                : undefined),
+              ...(serverOrderDialogShown
+                ? {
+                    skipDepositDoneDialog: true,
+                    serverOrderNavigatedToPortfolio:
+                      serverOrderHandledPortfolio,
+                  }
+                : undefined),
             });
             defaultLogger.staking.page.staking({
               token,
@@ -2216,6 +2262,8 @@ const StakeSectionContent = ({
       trackSubmittedTransaction,
       prepareFundingContinuation,
       isEarnDesktopDesign,
+      depositSymbol,
+      serverOrderDepositHost,
     ],
   );
 
@@ -2262,10 +2310,57 @@ const StakeSectionContent = ({
       providerName,
     ],
   );
-  // USD.AI direct swaps deliver vault shares. Only the mint route deposits,
-  // and its provider checks the balance of each actual input after settlement.
   const validateStakeAmount = useCallback(
-    async (expectedAmount: string, usdAiInput?: IUSDaiStakeInput) => {
+    async (
+      expectedAmount: string,
+      usdAiInput?: IUSDaiStakeInput,
+      quotedAmount = expectedAmount,
+    ) => {
+      // Only the destination balance is expected to be missing before funding.
+      // Check the full quote against caps, even when slippage lowers the minimum.
+      const isVaultFunding =
+        isEarnDesktopDesignPlatform() && !isBorrowStake && !usdAiInput;
+      const isMorphoFunding =
+        isVaultFunding && earnUtils.isMorphoProvider({ providerName });
+      const isSparkFunding =
+        isVaultFunding &&
+        networkId === getNetworkIdsMap().eth &&
+        earnUtils.isSparkProvider({ providerName });
+      const decimals = payWithDepositToken?.decimals;
+      let amount = expectedAmount;
+      if (isMorphoFunding || isSparkFunding) {
+        const precision =
+          decimals === undefined
+            ? 0
+            : Math.min(
+                decimals,
+                protocolInfo?.protocolInputDecimals ?? decimals,
+              );
+        const minimum = getEarnSwapDepositPreviewAmount(
+          expectedAmount,
+          precision,
+        );
+        amount = getEarnSwapDepositPreviewAmount(quotedAmount, precision);
+        const cap = protocolInfo?.remainingCap;
+        if (
+          !protocolInfo?.vault ||
+          decimals === undefined ||
+          !minimum ||
+          !amount ||
+          new BigNumber(amount).lt(minimum) ||
+          (cap !== undefined &&
+            (!new BigNumber(cap).isFinite() || new BigNumber(amount).gt(cap)))
+        ) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.defi_action_unavailable__msg,
+            }),
+          });
+          return false;
+        }
+      }
+      // USD.AI direct swaps deliver vault shares. Only the mint route deposits,
+      // and its provider checks the balance of each actual input after settlement.
       let failure: string | undefined;
       const failureMessage = (value: unknown) =>
         typeof value === 'string' && value.trim()
@@ -2298,7 +2393,7 @@ const StakeSectionContent = ({
             symbol: usdAiInput ? 'USDai' : stakeRequestSymbol || depositSymbol,
             provider: providerName,
             action: ECheckAmountActionType.STAKING,
-            amount: expectedAmount,
+            amount,
             protocolVault: earnUtils.shouldSendEarnProtocolVault({
               providerName,
             })
@@ -2325,12 +2420,31 @@ const StakeSectionContent = ({
           // The deposit form holds its button on an alert as on an error
           const success = isEarnSuccessCode(response.code);
           const alerts = response.data?.alerts;
-          if (!success) {
-            failure = failureMessage(response.message);
-          } else if (alerts !== undefined && !Array.isArray(alerts)) {
+          if (alerts !== undefined && !Array.isArray(alerts)) {
             failure = failureMessage(undefined);
           } else if (alerts?.length) {
             failure = failureMessage(alerts[0]?.text?.text);
+          } else if (!success) {
+            // 70006 is checked again by UniversalStake after delivery.
+            if (
+              response.code !== 70_006 ||
+              !(isMorphoFunding || isSparkFunding)
+            ) {
+              failure = failureMessage(response.message);
+            } else if (
+              isSparkFunding &&
+              !(await canFundSparkVault({
+                readRpc: createEarnRpcReader(networkId),
+                vault: protocolInfo?.vault,
+                owner: destinationAccountAddress,
+                amount,
+                decimals,
+              }))
+            ) {
+              failure = intl.formatMessage({
+                id: ETranslations.defi_action_unavailable__msg,
+              });
+            }
           }
         }
       } catch {
@@ -2346,12 +2460,16 @@ const StakeSectionContent = ({
       accountId,
       borrowApiCtx.borrowApiParams,
       depositSymbol,
+      destinationAccountAddress,
       intl,
       isBorrowStake,
       isPendleProvider,
       stakeType,
       networkId,
+      payWithDepositToken?.decimals,
       pendleSlippage,
+      protocolInfo?.protocolInputDecimals,
+      protocolInfo?.remainingCap,
       protocolInfo?.vault,
       providerName,
       receiveInputConfig?.tokenAddress,
@@ -2360,15 +2478,16 @@ const StakeSectionContent = ({
     ],
   );
   const handleBeforeSwap = useCallback(
-    async (expectedAmount: string) =>
-      (await handleBeforeFunding()) && validateStakeAmount(expectedAmount),
+    async (expectedAmount: string, quotedAmount?: string) =>
+      (await handleBeforeFunding()) &&
+      validateStakeAmount(expectedAmount, undefined, quotedAmount),
     [handleBeforeFunding, validateStakeAmount],
   );
   const handleBeforeTransfer = useCallback(
-    async (expectedAmount: string) =>
+    async (expectedAmount: string, quotedAmount?: string) =>
       !isUSDai &&
       (await handleBeforeFunding(false)) &&
-      validateStakeAmount(expectedAmount),
+      validateStakeAmount(expectedAmount, undefined, quotedAmount),
     [isUSDai, handleBeforeFunding, validateStakeAmount],
   );
   // The balance the swap left, read on chain, until the page's own catches up
@@ -2543,12 +2662,18 @@ const StakeSectionContent = ({
                 tags,
               }
             : undefined,
-          onSuccess: async () => {
+          onSuccess: async (data) => {
+            const txid = getLastSignedTxid(data);
             onSuccess?.({
               amount,
               receiptOutcome,
               symbol: token?.symbol,
               logoURI: token?.logoURI,
+              ...(accountId ? { accountId } : undefined),
+              ...(txid ? { txid } : undefined),
+              ...(approvalAccountAddress
+                ? { expectedAccountAddress: approvalAccountAddress }
+                : undefined),
             });
           },
         });
@@ -2561,6 +2686,7 @@ const StakeSectionContent = ({
       }
     },
     [
+      accountId,
       borrowApiCtx,
       borrowProviderDisplayName,
       canPayWith,
@@ -2844,6 +2970,8 @@ const StakeSectionContent = ({
                 result.symbol === 'USDai'
                   ? depositTokenToBuy.logoURI || fallbackTokenImageUri
                   : payToken.token.logoURI,
+              ...(accountId ? { accountId } : undefined),
+              ...(result.txId ? { txid: result.txId } : undefined),
             });
           }}
         />

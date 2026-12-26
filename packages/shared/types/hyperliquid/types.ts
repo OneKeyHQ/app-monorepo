@@ -176,10 +176,12 @@ export type IOrderAmendKind =
 
 export interface IWithdrawParams extends IPerpsTradeAnalyticsContext {
   userAccountId: string;
+  userAddress: string;
   amount: string;
   destinationId: IUsdcWithdrawDestinationId;
   expectedRoute?: 'bridge' | 'cctp';
   expectedCctpFee?: string;
+  expectedReserve?: string;
 }
 
 export interface ILeverageUpdateRequest {

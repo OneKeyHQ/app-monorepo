@@ -8,7 +8,6 @@ import type { ReactNode } from 'react';
 import { render } from '@testing-library/react';
 
 import { TwapDesktopOrderPanel } from '../twap/components/TwapOrderListPanel';
-import { TwapSchedulePreviewCard } from '../twap/components/TwapSchedulePreview';
 
 import LimitDesktopOrderPanel from './LimitDesktopOrderPanel';
 import SwapProviderListPanel from './SwapProviderListPanel';
@@ -74,10 +73,9 @@ jest.mock('../hooks/useSwapState', () => mockAutoStub());
 jest.mock('../pages/components/LimitOrderList', () => () => null);
 jest.mock('../utils/swapAmountUtils', () => mockAutoStub());
 jest.mock('../utils/swapErrorUtils', () => mockAutoStub());
-jest.mock('../twap/utils/twapDisplayUtils', () =>
-  mockAutoStub({ buildTwapSchedulePreviewRows: () => [] }),
-);
+jest.mock('../twap/utils/twapDisplayUtils', () => mockAutoStub());
 jest.mock('./SwapPreQuoteIntro', () => mockAutoStub());
+jest.mock('./SwapTxHistoryAvatar', () => mockAutoStub());
 jest.mock('./SwapProviderListItem', () => () => null);
 jest.mock('./SwapRefreshButton', () => () => null);
 
@@ -95,16 +93,10 @@ const PANELS = {
   ),
   'the TWAP orders': (beside: boolean) => (
     <TwapDesktopOrderPanel
+      loading={false}
       openOrders={[]}
       historyOrders={[]}
       onOrderPress={jest.fn()}
-      borderless={beside}
-    />
-  ),
-  'the TWAP schedule': (beside: boolean) => (
-    <TwapSchedulePreviewCard
-      numberOfParts={2}
-      intervalSeconds={60}
       borderless={beside}
     />
   ),
