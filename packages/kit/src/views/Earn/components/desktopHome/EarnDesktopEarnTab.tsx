@@ -194,10 +194,6 @@ const COLUMNS = {
     $md: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', minWidth: 0 },
   } as const,
 };
-// An open token's offers hold a figure where the token's row has its
-// networks: the user's deposit, ending where figures end, as the TVL and the
-// rate beside it do
-const OFFER_DEPOSITED_COLUMN = { ...COLUMNS.network, ai: 'flex-end' as const };
 // The rows' last column: an option's button, and the token's chevron at its
 // end, so every rate lines up over the options' rates. Wide enough for the
 // longest word on a button, "Withdraw" or "Sell Early"
@@ -393,11 +389,11 @@ function HeaderLabel({
   );
 }
 
-// No wallet: its balance and what an open token's offers hold of it could
-// only be empty, so their columns go and the others take the room, an open
-// token's columns still under the token's. A context, so connecting
-// re-renders the cells and not their rows
-const WalletColumnContext = createContext(true);
+// Without a wallet the legacy balance column disappears. Catalog rows
+// still have a network column, so keep the deposit column's space empty.
+const WalletColumnContext = createContext<'visible' | 'reserved' | 'hidden'>(
+  'visible',
+);
 // Whether the wallet's balances are read: a token not among them is then
 // none of it, not a balance still to come
 const WalletBalancesKnownContext = createContext(false);
@@ -459,13 +455,13 @@ function WalletColumn({
   column: ReturnType<typeof column>;
   children?: ReactNode;
 }) {
-  const hasWallet = useContext(WalletColumnContext);
-  if (!hasWallet) {
+  const mode = useContext(WalletColumnContext);
+  if (mode === 'hidden') {
     return null;
   }
   return (
     <Stack {...columnProps} {...WIDE_ONLY}>
-      {children}
+      {mode === 'visible' ? children : null}
     </Stack>
   );
 }
@@ -977,6 +973,7 @@ function TokenOffers({
               pressStyle={{ bg: '$bgActive' }}
               borderRadius="$3"
               px="$3"
+              mx="$-3"
               py="$1"
               onPress={() => handleOtherStrategyPress(item)}
             >
@@ -1021,7 +1018,7 @@ function TokenOffers({
                     </SizableText>
                   </YStack>
                 </XStack>
-                <WalletColumn column={OFFER_DEPOSITED_COLUMN} />
+                <WalletColumn column={COLUMNS.network} />
                 <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
                   {row.catalog ? (
                     <CatalogTvl
@@ -1098,9 +1095,9 @@ function TokenOffers({
         </Stack>
         {/* The offers show their network on the logo, so the column holds
             what each one has of the user's */}
-        <WalletColumn column={OFFER_DEPOSITED_COLUMN}>
+        <WalletColumn column={COLUMNS.network}>
           {hasDeposits ? (
-            <HeaderLabel align="right">
+            <HeaderLabel>
               {intl.formatMessage({ id: ETranslations.earn_deposited })}
             </HeaderLabel>
           ) : null}
@@ -1170,7 +1167,7 @@ function TokenOffers({
                     </SizableText>
                   </YStack>
                 </XStack>
-                <WalletColumn column={OFFER_DEPOSITED_COLUMN}>
+                <WalletColumn column={COLUMNS.network}>
                   {depositCell}
                 </WalletColumn>
                 <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
@@ -1311,7 +1308,7 @@ function TokenOffers({
                   ) : null}
                 </YStack>
               </XStack>
-              <WalletColumn column={OFFER_DEPOSITED_COLUMN}>
+              <WalletColumn column={COLUMNS.network}>
                 {depositCell}
               </WalletColumn>
               <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
@@ -2287,6 +2284,7 @@ function BasicEarnDesktopEarnTab({
     catalogState = filteredCatalog.isLoading ? 'loading' : 'ready';
     if (filteredCatalog.failed) catalogState = 'unavailable';
   }
+  const emptyWalletMode = catalogRows ? 'reserved' : 'hidden';
   const needsClassification =
     !catalogRows && (category === 'stable' || category === 'other');
   const missingClassification = Boolean(needsClassification && !isStableListIn);
@@ -2390,7 +2388,9 @@ function BasicEarnDesktopEarnTab({
         </XStack>
       </XStack>
       <FixedIncomeOnlyContext.Provider value={category === 'fixedIncome'}>
-        <WalletColumnContext.Provider value={showWalletColumn}>
+        <WalletColumnContext.Provider
+          value={showWalletColumn ? 'visible' : emptyWalletMode}
+        >
           <WalletBalancesKnownContext.Provider value={isWalletKnown}>
             <YStack mx="$-5">
               <YStack testID={EARN_HEADER_TEST_ID} {...PINNED_HEADER_PROPS}>
