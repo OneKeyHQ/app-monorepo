@@ -191,7 +191,7 @@ function BasicEarnDesktopHero({
    * figure is missing, and the error with Retry sits under it
    */
   hasReadError?: boolean;
-  /** The banner card's shortest height, when the banner sits beside */
+  /** The banner card's height, when the banner sits beside */
   minHeight?: number;
   onOpenPortfolio: () => void;
   /** The page's refresh, the one pulling down runs on the phone */
@@ -308,8 +308,8 @@ function BasicEarnDesktopHero({
   }
 
   return (
-    // Never shorter than the banner beside it: without positions the buttons
-    // then sit on the banner's bottom edge instead of above an empty gap
+    // As tall as the banner beside it, so both start and end together: the
+    // label on its top edge, the split's legend on its bottom edge
     <YStack
       flex={1}
       minWidth={0}
