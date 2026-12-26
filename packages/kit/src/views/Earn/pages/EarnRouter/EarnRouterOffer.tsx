@@ -425,7 +425,7 @@ export function getOfferMarkItems(
     items.push({
       key: 'bonus',
       label: bonus.tag,
-      icon: 'StarSolid',
+      icon: 'Ai2StarSolid',
       tone: 'success',
     });
   }

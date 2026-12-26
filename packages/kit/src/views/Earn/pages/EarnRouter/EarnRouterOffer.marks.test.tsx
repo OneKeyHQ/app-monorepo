@@ -242,7 +242,7 @@ describe("the marks' words, listed by a tap on the phone (P417, P494)", () => {
     true,
   );
 
-  it('lists the lock, the star and the hourglass in the order drawn', () => {
+  it('lists the lock, the bonus and the hourglass in the order drawn', () => {
     expect(
       getOfferMarkItems(marked, intl, true).map(({ key, label, icon }) => [
         key,
@@ -251,7 +251,7 @@ describe("the marks' words, listed by a tap on the phone (P417, P494)", () => {
       ]),
     ).toEqual([
       ['fixed', 'defi.fixed_rate', 'LockOutline'],
-      ['bonus', 'Bonus', 'StarSolid'],
+      ['bonus', 'Bonus', 'Ai2StarSolid'],
       ['wait', 'earn.up_to_number_days:7', 'HourglassOutline'],
     ]);
   });

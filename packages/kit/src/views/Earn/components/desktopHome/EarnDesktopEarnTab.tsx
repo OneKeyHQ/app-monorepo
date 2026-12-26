@@ -997,18 +997,20 @@ function TokenOffers({
                       >
                         {providerDisplayName}
                       </SizableText>
-                      {item.provider.badges?.map((badge) => (
-                        <Badge
-                          my="auto"
-                          key={badge.tag}
-                          badgeType={badge.badgeType}
-                          badgeSize="sm"
-                          flexShrink={1}
-                          minWidth={0}
-                        >
-                          <Badge.Text>{badge.tag}</Badge.Text>
-                        </Badge>
-                      ))}
+                      {row.catalog
+                        ? renderEarnBonusMark(item.provider.badges)
+                        : item.provider.badges?.map((badge) => (
+                            <Badge
+                              my="auto"
+                              key={badge.tag}
+                              badgeType={badge.badgeType}
+                              badgeSize="sm"
+                              flexShrink={1}
+                              minWidth={0}
+                            >
+                              <Badge.Text>{badge.tag}</Badge.Text>
+                            </Badge>
+                          ))}
                     </XStack>
                     <SizableText
                       size="$bodySm"
