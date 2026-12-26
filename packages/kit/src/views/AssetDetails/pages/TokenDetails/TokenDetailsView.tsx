@@ -45,6 +45,10 @@ function TokenDetailsViews(props: IProps) {
   const [deriveType, setDeriveType] = useState(deriveTypeProp);
 
   const { setTokenAccountMap } = useTokenDetailsContext();
+  // An address created here belongs to this tab: the tabs of other address
+  // types share its network and token.
+  const [createdAccountId, setCreatedAccountId] = useState('');
+  const currentAccountId = accountId || createdAccountId;
 
   const depsChecker =
     debugUtils.useDebugHooksDepsChangedChecker('TokenDetailsViews');
@@ -76,12 +80,10 @@ function TokenDetailsViews(props: IProps) {
     }
   }, [deriveInfo, deriveType, networkId]);
 
-  const [currentAccountId, setCurrentAccountId] = useState(accountId);
-
   const handleCreateAccount = useCallback(
     async (params: { accounts: IDBAccount[] } | undefined) => {
       if (params && params.accounts && params.accounts.length > 0) {
-        setCurrentAccountId(params.accounts[0].id);
+        setCreatedAccountId(params.accounts[0].id);
         setTokenAccountMap((prev) => ({
           ...prev,
           [`${networkId}_${tokenInfo.address}`]: params.accounts[0].id,

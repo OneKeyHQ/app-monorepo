@@ -62,6 +62,7 @@ import TokenDetailsBalanceHero from './TokenDetailsBalanceHero';
 import { useTokenDetailsContext } from './TokenDetailsContext';
 import { TokenDetailsDeFiBlock } from './TokenDetailsDeFiBlock';
 import { pushSwapFromTokenDetails } from './TokenDetailsHeader';
+import { useAggregateBalanceRefresh } from './useAggregateBalanceRefresh';
 import { useAggregateTokenDetails } from './useAggregateTokenDetails';
 import { useTokenDetailsSwapEntry } from './useTokenDetailsSwapEntry';
 
@@ -143,7 +144,7 @@ function TokenDetailsOverview(props: IProps) {
   >({});
   const { wallet } = useAccountData({ accountId, walletId });
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
-  const { updateTokenDetails } = useTokenDetailsContext();
+  const { readTokenDetails } = useTokenDetailsContext();
 
   const {
     rows,
@@ -210,21 +211,12 @@ function TokenDetailsOverview(props: IProps) {
       await Promise.all(
         fetchableRows.map(async ({ token }) => {
           try {
-            const resp =
-              await backgroundApiProxy.serviceToken.fetchTokensDetails({
-                accountId: token.accountId ?? '',
-                networkId: token.networkId ?? '',
-                contractList: [token.address],
-              });
-            const data = resp?.[0];
-            if (data) {
-              updateTokenDetails({
-                accountId: token.accountId ?? '',
-                networkId: token.networkId ?? '',
-                isInit: true,
-                data,
-              });
-            } else {
+            const { data, isStale } = await readTokenDetails({
+              accountId: token.accountId ?? '',
+              networkId: token.networkId ?? '',
+              tokenAddress: token.address,
+            });
+            if (!data && !isStale) {
               // No data came back — unmark so a later run can retry instead of
               // leaving the row on its placeholder forever (member tabs only
               // fetch on focus, which never happens while staying on Overview).
@@ -237,13 +229,20 @@ function TokenDetailsOverview(props: IProps) {
         }),
       );
     },
-    [rows, isAllNetworks, updateTokenDetails],
+    [rows, isAllNetworks, readTokenDetails],
     {
       watchLoading: true,
     },
   );
 
   const showLoadingState = !hasBalanceData && (isBackfillingDetails ?? true);
+
+  useAggregateBalanceRefresh({
+    accountId,
+    tokens,
+    isAllNetworks,
+    isActive: pagerPage.isFocused,
+  });
 
   const earnMembers = useMemo(
     () =>

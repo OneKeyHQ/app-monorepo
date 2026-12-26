@@ -81,7 +81,10 @@ import ActionBuy from './ActionBuy';
 import { LocalWalletPoolStatus } from './LocalWalletPoolStatus';
 import StarknetPrivacyBlock from './StarknetPrivacyBlock';
 import TokenDetailsBalanceHero from './TokenDetailsBalanceHero';
-import { useTokenDetailsContext } from './TokenDetailsContext';
+import {
+  buildTokenDetailsKey,
+  useTokenDetailsContext,
+} from './TokenDetailsContext';
 import { TokenDetailsDeFiBlock } from './TokenDetailsDeFiBlock';
 import { TokenPrivacyPanel } from './TokenPrivacyPanel';
 import {
@@ -262,7 +265,8 @@ function TokenDetailsHeaderContent({
   const {
     updateTokenMetadata,
     tokenDetails: tokenDetailsContext,
-    updateTokenDetails,
+    balanceRefreshSeq,
+    readTokenDetails,
   } = useTokenDetailsContext();
 
   const [settings] = useSettingsPersistAtom();
@@ -331,7 +335,16 @@ function TokenDetailsHeaderContent({
       ? privacyChainPoolDisplay
       : undefined;
 
-  const tokenDetailsKey = `${accountId}_${networkId}`;
+  const tokenDetailsKey = buildTokenDetailsKey({
+    accountId,
+    networkId,
+    tokenAddress: tokenInfo.address,
+  });
+  // Moves when this account's history reports new or settled transactions.
+  const balanceRefreshCount =
+    balanceRefreshSeq[
+      accountUtils.buildAccountValueKey({ accountId, networkId })
+    ] ?? 0;
   const tokenDetailsCacheKey = `${accountId}_${networkId}_${
     tokenInfo.address ?? ''
   }_${settings.currencyInfo.id}`;
@@ -415,14 +428,16 @@ function TokenDetailsHeaderContent({
   const { result: tokenDetailsResult, isLoading: isLoadingTokenDetails } =
     usePromiseResult(
       async () => {
-        const tokensDetails =
-          await backgroundApiProxy.serviceToken.fetchTokensDetails({
-            accountId,
-            networkId,
-            contractList: [tokenInfo.address],
-          });
+        const { data, isStale } = await readTokenDetails({
+          accountId,
+          networkId,
+          tokenAddress: tokenInfo.address,
+        });
 
-        const data = tokensDetails?.[0];
+        if (isStale) {
+          // The newer details are in the context, which the header falls back to.
+          return undefined;
+        }
 
         if (!data) {
           tokenDetailsCache.delete(tokenDetailsCacheKey);
@@ -430,25 +445,28 @@ function TokenDetailsHeaderContent({
         }
 
         tokenDetailsCache.set(tokenDetailsCacheKey, data);
-        updateTokenDetails({
-          accountId,
-          networkId,
-          isInit: true,
-          data,
-        });
         return data;
       },
+      // `balanceRefreshCount` is not read by the request; it is what makes the
+      // hook read the balance again. As a dependency, a change that falls on a
+      // covered page is kept until the page returns.
+      // oxlint-disable-next-line react-hooks/exhaustive-deps
       [
         accountId,
         networkId,
         tokenInfo.address,
-        updateTokenDetails,
+        readTokenDetails,
         tokenDetailsCacheKey,
+        balanceRefreshCount,
       ],
       tokenDetailsPromiseOptions,
     );
 
-  const tokenDetails = tokenDetailsResult ?? cachedTokenDetails;
+  // The Overview may have read this balance since this header last did.
+  const tokenDetails =
+    tokenDetailsContext[tokenDetailsKey]?.data ??
+    tokenDetailsResult ??
+    cachedTokenDetails;
 
   useEffect(() => {
     if (!tokenDetails || (isTabView && !focusParam)) {
