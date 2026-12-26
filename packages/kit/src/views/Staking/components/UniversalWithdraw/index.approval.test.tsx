@@ -1158,28 +1158,40 @@ describe('UniversalWithdraw share approval continuation', () => {
     });
   });
 
-  it('disables a withdrawal immediately when the typed amount exceeds the displayed balance', async () => {
-    const screen = render(
-      <UniversalWithdraw
-        {...props}
-        offerSwitch={<div>Selected protocol</div>}
-        approveTarget={undefined}
-        initialAmount={undefined}
-      />,
-    );
-    const input = screen.getByLabelText('amount');
-    fireEvent.change(input, { target: { value: '2.1' } });
-    const error = screen.getByText(ETranslations.earn_insufficient_balance);
-    expect(
-      error.compareDocumentPosition(screen.getByText('Selected protocol')) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    const button = screen.getByRole('button', { name: 'global.withdraw' });
-    expect(button.hasAttribute('disabled')).toBe(true);
-    fireEvent.click(button);
-    expect(mockConfirm).not.toHaveBeenCalled();
-    expect(mockNavigate).not.toHaveBeenCalled();
-  });
+  it.each([
+    ['desktop', false, false],
+    ['native with the sheet on', true, true],
+    ['native with the sheet off', true, false],
+  ] as const)(
+    'disables a withdrawal immediately when the typed amount exceeds the displayed balance on %s',
+    async (_layout, isNative, phoneWithdraw) => {
+      platformEnv.isNative = isNative;
+      mockPhoneWithdraw.current = phoneWithdraw;
+      const screen = render(
+        <UniversalWithdraw
+          {...props}
+          offerSwitch={<div>Selected protocol</div>}
+          approveTarget={undefined}
+          initialAmount={undefined}
+        />,
+      );
+      const input = screen.getByLabelText('amount');
+      fireEvent.change(input, { target: { value: '2.1' } });
+      const error = screen.getByText(ETranslations.earn_insufficient_balance);
+      expect(
+        input.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        error.compareDocumentPosition(screen.getByText('Selected protocol')) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      const button = screen.getByRole('button', { name: 'global.withdraw' });
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+      expect(mockConfirm).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    },
+  );
 
   // QA 049: the result and the server's notes stood for an amount no one holds
   it('says nothing of what an amount over the balance would bring', async () => {

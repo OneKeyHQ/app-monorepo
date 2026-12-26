@@ -3826,8 +3826,8 @@ export function UniversalWithdraw({
       />
     ) : null;
   // Keep a balance error next to the amount, above the protocol card.
-  const showErrorByAmount =
-    isOverBalance && usesWithdrawRedesign && !!offerSwitch;
+  const showErrorByAmount = isOverBalance && Boolean(offerSwitch);
+  const showLegacyAmountError = isCheckAmountMessageError && !showErrorByAmount;
   if (amountErrorLine && !showErrorByAmount) {
     formLines.push(amountErrorLine);
   }
@@ -4182,7 +4182,7 @@ export function UniversalWithdraw({
               })
             : null}
           <HeightTransition duration={200}>
-            {isCheckAmountMessageError && !checkAmountFetchFailed ? (
+            {showLegacyAmountError && !checkAmountFetchFailed ? (
               <YStack pt="$2" px="$3.5">
                 <SizableText
                   testID="earn-amount-error"
@@ -4194,7 +4194,7 @@ export function UniversalWithdraw({
               </YStack>
             ) : null}
           </HeightTransition>
-          {isCheckAmountMessageError && checkAmountFetchFailed ? (
+          {showLegacyAmountError && checkAmountFetchFailed ? (
             <Notice
               type="critical"
               announce
