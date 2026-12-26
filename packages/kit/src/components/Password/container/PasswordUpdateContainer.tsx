@@ -27,14 +27,17 @@ import { EPasswordMode } from '@onekeyhq/shared/types/password';
 
 import PasswordSetup from '../components/PasswordSetup';
 
+import type { IPasswordUpdateCloseGuard } from './passwordUpdateCloseGuard';
 import type { IPasswordSetupForm } from '../components/PasswordSetup';
 
 interface IPasswordUpdateContainerProps {
   oldEncodedPassword: string;
+  closeGuard?: IPasswordUpdateCloseGuard;
   onUpdateRes: (newPassword: string) => void;
 }
 const PasswordUpdateContainer = ({
   oldEncodedPassword,
+  closeGuard,
   onUpdateRes,
 }: IPasswordUpdateContainerProps) => {
   const [loading, setLoading] = useState(false);
@@ -47,7 +50,7 @@ const PasswordUpdateContainer = ({
   const onUpdatePassword = useCallback(
     async (data: IPasswordSetupForm) => {
       // PIN completion and the submit button can arrive before React rerenders.
-      if (updatingRef.current) {
+      if (updatingRef.current || (closeGuard && !closeGuard.tryStart())) {
         return;
       }
       updatingRef.current = true;
@@ -133,12 +136,14 @@ const PasswordUpdateContainer = ({
           });
         }
       } finally {
+        closeGuard?.finish();
         updatingRef.current = false;
         setLoading(false);
       }
     },
     [
       oldEncodedPassword,
+      closeGuard,
       onUpdateRes,
       intl,
       isBiologyAuthSwitchOn,

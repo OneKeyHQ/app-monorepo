@@ -19,6 +19,7 @@ import { EPasswordMode } from '@onekeyhq/shared/types/password';
 
 import PasswordSetup from '../components/PasswordSetup';
 
+import { createPasswordUpdateCloseGuard } from './passwordUpdateCloseGuard';
 import PasswordUpdateContainer from './PasswordUpdateContainer';
 
 jest.mock('react-intl', () => ({
@@ -189,6 +190,88 @@ describe('iOS password update keyboard and loading', () => {
       expect(captured().loading).toBe(false);
     },
   );
+
+  it('blocks closing the dialog from submission through the asynchronous update', async () => {
+    const closeGuard = createPasswordUpdateCloseGuard();
+    let resolveDismiss = () => {};
+    jest.mocked(dismissKeyboardWithDelay).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        resolveDismiss = resolve;
+      }),
+    );
+    let resolveUpdate = (_value: string) => {};
+    servicePassword.updatePassword.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        resolveUpdate = resolve;
+      }),
+    );
+    const onUpdateRes = jest.fn(() => {
+      closeGuard.finish();
+      expect(closeGuard.canClose()).toBe(true);
+    });
+    render(
+      <PasswordUpdateContainer
+        oldEncodedPassword="old-encoded"
+        closeGuard={closeGuard}
+        onUpdateRes={onUpdateRes}
+      />,
+    );
+    let updating = Promise.resolve();
+    await act(async () => {
+      updating = submit(EPasswordMode.PASSCODE);
+      expect(closeGuard.canClose()).toBe(false);
+    });
+    expect(serviceApp.showDialogLoading).not.toHaveBeenCalled();
+    expect(closeGuard.canClose()).toBe(false);
+    await act(async () => {
+      resolveDismiss();
+    });
+    expect(servicePassword.updatePassword).toHaveBeenCalledTimes(1);
+    expect(closeGuard.canClose()).toBe(false);
+    await act(async () => {
+      resolveUpdate('updated');
+      await updating;
+    });
+    expect(onUpdateRes).toHaveBeenCalledWith('updated');
+  });
+
+  it('rejects a late submission after a close was accepted', async () => {
+    const closeGuard = createPasswordUpdateCloseGuard();
+    const onUpdateRes = jest.fn();
+    render(
+      <PasswordUpdateContainer
+        oldEncodedPassword="old-encoded"
+        closeGuard={closeGuard}
+        onUpdateRes={onUpdateRes}
+      />,
+    );
+    expect(closeGuard.canClose()).toBe(true);
+    await act(async () => {
+      await submit(EPasswordMode.PASSCODE);
+    });
+    expect(dismissKeyboardWithDelay).not.toHaveBeenCalled();
+    expect(serviceApp.showDialogLoading).not.toHaveBeenCalled();
+    expect(servicePassword.updatePassword).not.toHaveBeenCalled();
+    expect(onUpdateRes).not.toHaveBeenCalled();
+  });
+
+  it('allows closing again after a failed update', async () => {
+    const closeGuard = createPasswordUpdateCloseGuard();
+    servicePassword.updatePassword.mockRejectedValueOnce(
+      new Error('test update failure'),
+    );
+    render(
+      <PasswordUpdateContainer
+        oldEncodedPassword="old-encoded"
+        closeGuard={closeGuard}
+        onUpdateRes={jest.fn()}
+      />,
+    );
+    await act(async () => {
+      await submit(EPasswordMode.PASSWORD);
+    });
+    expect(closeGuard.canClose()).toBe(true);
+  });
 
   it('unlocks the form on failure and supports the next legitimate submit', async () => {
     servicePassword.updatePassword.mockRejectedValueOnce(
