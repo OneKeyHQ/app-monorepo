@@ -69,12 +69,15 @@ export type IDAppConnectionModalParamList = {
     walletId: string;
     accountId: string;
     networkId: string;
+    unlockOnly?: boolean;
   };
   // Cosmos Enigma
   [EDAppConnectionModal.CosmosEnigmaUnlockModal]: {
     walletId: string;
     accountId: string;
     networkId: string;
+    isDecrypt?: boolean;
+    unlockOnly?: boolean;
   };
   // Risk WhiteList
   [EDAppConnectionModal.RiskWhiteListModal]: {

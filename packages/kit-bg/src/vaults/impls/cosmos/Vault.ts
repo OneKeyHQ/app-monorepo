@@ -642,15 +642,19 @@ export default class VaultCosmos extends VaultBase {
 
   private _enigmaUtils: SecretNetworkEncryption | null = null;
 
-  async getEnigmaSeed(params: { password: string }): Promise<Uint8Array> {
-    const keyring = this.keyring as {
-      getEnigmaSeed?: (p: { password: string }) => Promise<Uint8Array>;
-    };
-    if (!keyring.getEnigmaSeed) {
+  checkEnigmaSupported() {
+    if (!('getEnigmaSeed' in this.keyring)) {
       throw new OneKeyInternalError(
         'Enigma encryption is not supported for this wallet type',
       );
     }
+  }
+
+  async getEnigmaSeed(params: { password: string }): Promise<Uint8Array> {
+    this.checkEnigmaSupported();
+    const keyring = this.keyring as unknown as {
+      getEnigmaSeed: (p: { password: string }) => Promise<Uint8Array>;
+    };
     return keyring.getEnigmaSeed(params);
   }
 

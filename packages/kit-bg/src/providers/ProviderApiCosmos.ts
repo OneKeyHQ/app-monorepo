@@ -27,10 +27,7 @@ import {
 } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import {
-  EDAppConnectionModal,
-  EModalRoutes,
-} from '@onekeyhq/shared/src/routes';
+import { EDAppConnectionModal } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -42,6 +39,7 @@ import { EMessageTypesCommon } from '@onekeyhq/shared/types/message';
 import { vaultFactory } from '../vaults/factory';
 import { getVaultSettingsNetworkInfo } from '../vaults/settings';
 
+import { DecryptApproval } from './DecryptApproval';
 import ProviderApiBase from './ProviderApiBase';
 
 import type { IProviderBaseBackgroundNotifyInfo } from './ProviderApiBase';
@@ -781,44 +779,46 @@ class ProviderApiCosmos extends ProviderApiBase {
   }
 
   // Enigma (Secret Network) support
+  private enigmaApproval = new DecryptApproval(this.backgroundApi);
+
   private async _getOrCreateEnigmaUtils(
     request: IJsBridgeMessagePayload,
     chainId: string,
+    // For methods that return only what the site brought itself.
+    { unlockOnly }: { unlockOnly?: boolean } = {},
   ): Promise<SecretNetworkEncryption> {
     const networkId = this.convertCosmosChainId(chainId);
     if (!networkId) throw new OneKeyLocalError('Invalid chainId');
 
-    const account = await this._getAccount(request, networkId);
+    const getVault = async (params: { networkId: string; accountId: string }) =>
+      (await vaultFactory.getVault(params)) as VaultCosmos;
 
-    const { accountInfo } = account;
-    const walletId = accountInfo?.walletId ?? '';
-    const accountId = accountInfo?.accountId ?? account.account.id;
-
-    let password = await this.backgroundApi.servicePassword.getCachedPassword();
-
-    if (!password) {
-      const result = (await this.backgroundApi.serviceDApp.openModal({
-        request,
-        screens: [
-          EModalRoutes.DAppConnectionModal,
-          EDAppConnectionModal.CosmosEnigmaUnlockModal,
-        ],
-        params: {
-          walletId,
-          accountId,
+    return this.enigmaApproval.run({
+      request,
+      modal: EDAppConnectionModal.CosmosEnigmaUnlockModal,
+      params: { isDecrypt: !unlockOnly },
+      unlockOnly,
+      getAccount: async () => {
+        const { account, accountInfo } = await this._getAccount(
+          request,
+          networkId,
+        );
+        const enigmaAccount = {
+          walletId: accountInfo?.walletId ?? '',
+          accountId: accountInfo?.accountId ?? account.id,
           networkId: accountInfo?.networkId ?? networkId,
-        },
-        fullScreen: true,
-      })) as { password: string };
-      password = result.password;
-    }
-
-    const vault = (await vaultFactory.getVault({
-      networkId: accountInfo?.networkId ?? networkId,
-      accountId,
-    })) as VaultCosmos;
-
-    return vault.getOrCreateEnigmaUtils({ password });
+        };
+        // No question for a wallet that can not decrypt.
+        (await getVault(enigmaAccount)).checkEnigmaSupported();
+        return enigmaAccount;
+      },
+      action: async (enigmaAccount) => {
+        const vault = await getVault(enigmaAccount);
+        const password =
+          await this.backgroundApi.servicePassword.getCachedPassword();
+        return vault.getOrCreateEnigmaUtils({ password: password ?? '' });
+      },
+    });
   }
 
   @providerApiMethod()
@@ -826,7 +826,9 @@ class ProviderApiCosmos extends ProviderApiBase {
     request: IJsBridgeMessagePayload,
     params: { chainId: string },
   ): Promise<string> {
-    const utils = await this._getOrCreateEnigmaUtils(request, params.chainId);
+    const utils = await this._getOrCreateEnigmaUtils(request, params.chainId, {
+      unlockOnly: true,
+    });
     const pubkey = await utils.getPubkey();
     return bytesToHex(pubkey);
   }
@@ -836,7 +838,9 @@ class ProviderApiCosmos extends ProviderApiBase {
     request: IJsBridgeMessagePayload,
     params: { chainId: string; contractCodeHash: string; msg: object },
   ): Promise<string> {
-    const utils = await this._getOrCreateEnigmaUtils(request, params.chainId);
+    const utils = await this._getOrCreateEnigmaUtils(request, params.chainId, {
+      unlockOnly: true,
+    });
     const encrypted = await utils.encrypt(params.contractCodeHash, params.msg);
     return bytesToHex(encrypted);
   }
