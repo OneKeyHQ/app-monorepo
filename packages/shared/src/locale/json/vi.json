@@ -4390,6 +4390,7 @@
   "perp_liquidation_map_more_longs__desc": "Long nhiều hơn {ratio} lần",
   "perp_liquidation_map_more_shorts__desc": "Short nhiều hơn {ratio} lần",
   "perp_liquidation_map_no_data__desc": "Không có dữ liệu thanh lý",
+  "perp_liquidation_map_none_in_view__desc": "Không có mức thanh lý trên màn hình",
   "perp_liquidation_map_notional__title": "Giá trị danh nghĩa",
   "perp_liquidation_map_only_longs__desc": "Chỉ có Long",
   "perp_liquidation_map_only_shorts__desc": "Chỉ có Short",

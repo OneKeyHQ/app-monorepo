@@ -26,7 +26,10 @@ import {
   subscribeNativeStorageRecovery,
 } from '@onekeyhq/shared/src/storage/nativeStorageRecovery';
 import type { INativeStorageRecoveryTestRequest } from '@onekeyhq/shared/src/storage/nativeStorageRecoveryTestTypes';
-import { getNativeStorageMigrationRecoveryTarget } from '@onekeyhq/shared/src/storage/nativeStorageTypes';
+import {
+  canCompleteAppStorageRepair,
+  getNativeStorageMigrationRecoveryTarget,
+} from '@onekeyhq/shared/src/storage/nativeStorageTypes';
 import type {
   INativeAppStorageEmergencyStatus,
   INativeAppStorageRepairSummary,
@@ -524,12 +527,7 @@ function startStorageRepair(
           'Storage repair is unavailable in this runtime',
         );
       storageRepairSummary = summary;
-      if (
-        summary.successfulCount === 0 ||
-        summary.failedCount > 0 ||
-        !summary.scanComplete
-      )
-        return;
+      if (!canCompleteAppStorageRepair(summary)) return;
     }
     if (target === 'appStorage') {
       if (!storageRepairSummary)

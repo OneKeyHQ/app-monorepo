@@ -4390,6 +4390,7 @@
   "perp_liquidation_map_more_longs__desc": "Long {ratio}× lebih banyak",
   "perp_liquidation_map_more_shorts__desc": "Short {ratio}× lebih banyak",
   "perp_liquidation_map_no_data__desc": "Data likuidasi tidak tersedia",
+  "perp_liquidation_map_none_in_view__desc": "Tidak ada level likuidasi di layar",
   "perp_liquidation_map_notional__title": "Nilai nosional",
   "perp_liquidation_map_only_longs__desc": "Hanya long",
   "perp_liquidation_map_only_shorts__desc": "Hanya short",

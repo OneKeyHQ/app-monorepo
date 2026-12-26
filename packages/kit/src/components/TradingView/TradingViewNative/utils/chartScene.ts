@@ -126,6 +126,7 @@ import {
   registerTradingViewNativeComparePaints,
 } from './compareScene';
 import {
+  type ITradingViewNativeLiquidationMapPointer,
   clearTradingViewNativeLiquidationMapTotals,
   getTradingViewNativeLiquidationMapAxisInset,
   getTradingViewNativeLiquidationMapScene,
@@ -370,7 +371,7 @@ export interface IBuildTradingViewNativeChartSceneOptions {
    * left. Liquidation maps follow it rather than the crosshair, which stays
    * in the plot. Without it they follow the crosshair.
    */
-  liquidationMapPointer?: { x: number; y: number } | null;
+  liquidationMapPointer?: ITradingViewNativeLiquidationMapPointer | null;
   /** A control over the chart's bottom left corner, which the map clears. */
   cornerControl?: { top: number; bottom: number; right: number };
   /** A control over the chart's right edge, which the map clears. */
@@ -1287,7 +1288,9 @@ export function buildTradingViewNativeChartScene({
   };
 
   // The map's own pointer when the chart tracks one, the crosshair otherwise.
-  let liquidationMapScenePointer: { x: number; y: number } | undefined;
+  let liquidationMapScenePointer:
+    | ITradingViewNativeLiquidationMapPointer
+    | undefined;
   if (liquidationMapPointer !== undefined) {
     liquidationMapScenePointer = liquidationMapPointer ?? undefined;
   } else if (crosshair.visible) {
