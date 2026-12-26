@@ -16,12 +16,34 @@ async function loadViteConfig() {
   try {
     const { default: storybookConfig } =
       await import('../../apps/playground/.storybook/main.ts');
-    return await storybookConfig.viteFinal({}, { configType: 'DEVELOPMENT' });
+    return await storybookConfig.viteFinal(
+      { server: { host: '0.0.0.0', allowedHosts: true } },
+      { configType: 'DEVELOPMENT' },
+    );
   } finally {
     exec.mock.restore();
     syncBuiltinESMExports();
   }
 }
+
+test('Playground keeps host checks enabled even with permissive builder defaults', () => {
+  assert.equal(viteConfig.server.host, '127.0.0.1');
+  assert.deepEqual(viteConfig.server.allowedHosts, []);
+});
+
+test('both SDK icon entries use the app icon table without prebundling', () => {
+  const { exclude } = viteConfig.optimizeDeps;
+  assert.ok(exclude.includes('@onekeyfe/react-native-image/icon'));
+  assert.ok(exclude.includes('@onekeyfe/react-native-image/icon/dom'));
+  const alias = viteConfig.resolve.alias.find(({ find }) =>
+    find.test('#onekey-icon-assets'),
+  );
+  const table = new URL(
+    '../generated/onekey-icons/web/assetUrls.ts',
+    import.meta.url,
+  );
+  assert.equal(alias?.replacement, fileURLToPath(table));
+});
 
 const targets = [
   'expo-modules-core/build/ts-declarations/global.js',

@@ -310,6 +310,10 @@ const config: StorybookConfig = {
           // and its deep `react-native/Libraries/WebSocket/WebSocketInterceptor`
           // import crashes the esbuild pre-bundle scan. Keep it out of optimize.
           '@rozenite/network-activity-plugin',
+          // Pre-bundling resolves #onekey-icon-assets to the SDK's empty table
+          // before Vite can apply the app alias for icon and icon/dom.
+          '@onekeyfe/react-native-image/icon',
+          '@onekeyfe/react-native-image/icon/dom',
           // Raw TS-source package (`main: ./src/index.tsx`). esbuild pre-bundling
           // mangles its `export enum` named export into a default-only interop
           // ("does not provide an export named 'default'"), which breaks Input.
@@ -357,6 +361,8 @@ const config: StorybookConfig = {
     typedMerged.server = {
       ...typedMerged.server,
       host: '127.0.0.1',
+      // Keep Vite's default host checks even if the builder allows all hosts.
+      allowedHosts: [],
       fs: {
         ...typedMerged.server?.fs,
         strict: true,
