@@ -1024,6 +1024,10 @@ export function MyPortfolioPage({
       selectedNetworkIds={selectedNetworkIds}
       networkAssetCounts={networkAssetCounts}
       countLabel={intl.formatMessage({ id: ETranslations.earn_positions })}
+      allNetworksCount={Object.values(networkAssetCounts).reduce(
+        (total, count) => total + count,
+        0,
+      )}
       onSelectionChange={setSelectedNetworkIds}
       variant="compact"
       PillComponent={tableLayout ? NetworkFilterPill : undefined}

@@ -97,6 +97,8 @@ it('picks one network or all of them by keyboard wherever the desktop design run
         networks={networks}
         selectedNetworkIds={selected}
         networkAssetCounts={{ 'evm--1': 4, 'evm--10': 2 }}
+        countLabel="Positions"
+        allNetworksCount={6}
         isOpen
         onOpenChange={() => undefined}
         // As NetworkFilterControl answers: the pick replaces the picked one,
@@ -117,6 +119,8 @@ it('picks one network or all of them by keyboard wherever the desktop design run
     const all = screen.getByTestId('earn-network-pill-option-all');
     const ethereum = screen.getByTestId('earn-network-pill-option-evm--1');
     const optimism = screen.getByTestId('earn-network-pill-option-evm--10');
+    expect(all.textContent).toContain('6');
+    expect(ethereum.textContent).toContain('4');
     expect(all.getAttribute('role')).toBe('radio');
     expect(all.getAttribute('aria-checked')).toBe('true');
     expect(ethereum.getAttribute('role')).toBe('radio');

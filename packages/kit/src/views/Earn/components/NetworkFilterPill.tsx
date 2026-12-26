@@ -99,6 +99,7 @@ function NetworkFilterPill({
   selectedNetworkIds,
   networkAssetCounts,
   countLabel,
+  allNetworksCount,
   isOpen,
   onOpenChange,
   onSelect,
@@ -112,6 +113,7 @@ function NetworkFilterPill({
   networkAssetCounts: Record<string, number>;
   /** Omit the label for a compact list without the counts column. */
   countLabel?: string;
+  allNetworksCount?: number;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   /** Picks the network, or goes back to All when it is the one picked */
@@ -137,6 +139,17 @@ function NetworkFilterPill({
       .map((networkId) => byId.get(networkId))
       .filter((network): network is IServerNetwork => Boolean(network));
   }, [networks, selectedNetworkIds]);
+
+  const renderCount = (count = 0) =>
+    countLabel && count > 0 ? (
+      <SizableText
+        size="$bodyMd"
+        color="$textSubdued"
+        fontVariant={['tabular-nums']}
+      >
+        {String(count)}
+      </SizableText>
+    ) : null;
 
   const list = (
     <YStack
@@ -189,6 +202,7 @@ function NetworkFilterPill({
             }
           : undefined)}
       >
+        {renderCount(allNetworksCount)}
         <NetworkOptionCheck isSelected={isAllSelected} />
       </ListItem>
       {networks.map((network) => {
@@ -221,15 +235,7 @@ function NetworkFilterPill({
                 }
               : undefined)}
           >
-            {countLabel && count > 0 ? (
-              <SizableText
-                size="$bodyMd"
-                color="$textSubdued"
-                fontVariant={['tabular-nums']}
-              >
-                {String(count)}
-              </SizableText>
-            ) : null}
+            {renderCount(count)}
             <NetworkOptionCheck isSelected={isSelected} />
           </ListItem>
         );
