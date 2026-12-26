@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 
-import { SizableText, YStack, useMedia } from '@onekeyhq/components';
+import { YStack, useMedia } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
@@ -99,17 +99,7 @@ export function FAQSection({
       ) : null}
       <FAQAccordion
         items={faqs.items}
-        renderTitle={(item) => (
-          <SizableText
-            textAlign="left"
-            flex={1}
-            size={media.gtMd ? '$headingLg' : '$headingMd'}
-            color="$text"
-            pr="$2"
-          >
-            {item.title.text}
-          </SizableText>
-        )}
+        getQuestion={(item) => item.title.text}
         renderContent={(item) => (
           <EarnText
             text={item.description}
