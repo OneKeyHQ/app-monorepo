@@ -23661,6 +23661,7 @@
     "packages/kit/src/components/Password/container/PasswordVerifyContainer.tsx": 18242,
     "packages/kit/src/components/Password/container/PasswordVerifyPromptMount.tsx": 16076,
     "packages/kit/src/components/Password/container/localDbOpenErrorMessage.ts": 2043,
+    "packages/kit/src/components/Password/container/passwordUpdateCloseGuard.ts": 24168,
     "packages/kit/src/components/Password/hooks/useClearInputValueAfterVerified.ts": 18453,
     "packages/kit/src/components/Password/hooks/usePasswordProtection.ts": 21073,
     "packages/kit/src/components/Password/utils.ts": 4592,
