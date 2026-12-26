@@ -490,7 +490,8 @@ function RouteCheck({
 // limit is left out; the phone's cards share their width among them
 const DESKTOP_ROW_PADDING = { px: '$3', pt: '$4', pb: '$3' } as const;
 const FIGURE_COLUMN = {
-  desktop: { w: '33.33%' },
+  // A name cut short in a long language keeps off the next one
+  desktop: { w: '33.33%', pr: '$0.5' },
   phone: { flex: 1 },
 } as const;
 
