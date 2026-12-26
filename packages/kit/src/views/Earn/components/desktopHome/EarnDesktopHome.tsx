@@ -709,7 +709,7 @@ export function EarnDesktopHome({
       <PortfolioPendingTxsProvider value={pendingTxsValue}>
         {/* This controller stays mounted while the modal covers the home. */}
         <EarnDesktopGuideController guide={guideHome} />
-        <YStack px="$pagePadding" pt="$2" pb="$10">
+        <YStack px="$pagePadding" pt="$6" pb="$10">
           {/* Sections sit the same distance apart: from the last line of one to
             the title of the next is 48 px, here and before the tabs below */}
           <YStack gap="$8">

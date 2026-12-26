@@ -339,7 +339,14 @@ function BasicEarnDesktopHero({
       <YStack gap="$2">
         {/* The eye hides and shows values the way pressing the wallet home
             balance does */}
-        <XStack ai="center" gap="$1">
+        {/* My portfolio's label row (EarnPortfolioDesktopHeader), so the total
+            stays where it is when it is opened */}
+        <XStack
+          ai="center"
+          gap="$1"
+          h={hidesSplit ? undefined : 30}
+          mb={hidesSplit ? undefined : '$-1'}
+        >
           <SizableText
             size="$bodyLgMedium"
             color="$textSubdued"
@@ -347,7 +354,7 @@ function BasicEarnDesktopHero({
           >
             {label}
           </SizableText>
-          <YStack my="$-1">
+          <YStack my={hidesSplit ? '$-1' : undefined}>
             <IconButton
               testID="earn-desktop-hide-value"
               // Without it the button swallows every key, Tab included
