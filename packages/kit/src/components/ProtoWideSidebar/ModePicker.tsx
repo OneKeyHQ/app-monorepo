@@ -9,14 +9,14 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EAlignPrimaryAccountMode } from '@onekeyhq/shared/types/dappConnection';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
+import { useWalletAccount } from '../../views/Discovery/desktop/relation';
+import { useOpenSite } from '../../views/Discovery/desktop/useOpenSite';
+import { useSiteAccounts } from '../../views/Discovery/desktop/useSiteAccounts';
 import { withBrowserProvider } from '../../views/Discovery/pages/Browser/WithBrowserProvider';
 import { AccountSelectorProviderMirror } from '../AccountSelector';
 
-import { partsOf, useOpenPlace } from './Account';
-import { useWalletAccount } from './relation';
 import { connectScene } from './sceneConnect';
 import { useProto } from './store';
-import { useSiteAccounts } from './useSiteAccounts';
 
 const { AlwaysUsePrimaryAccount, Independent } = EAlignPrimaryAccountMode;
 const MODES = [
@@ -54,8 +54,7 @@ function Scenes({ origin }: { origin: string }) {
 }
 
 function ModePickerView({ route }: { route?: { name: string } }) {
-  const { site } = useOpenPlace(route);
-  const { origin } = partsOf(site?.url ?? '');
+  const origin = useOpenSite(route?.name)?.origin;
   const [{ alignPrimaryAccountMode: now }] = useSettingsPersistAtom();
   const { sink } = useProto();
   const isKnown = MODES.some(({ id }) => id === now);

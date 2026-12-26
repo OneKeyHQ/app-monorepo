@@ -1,9 +1,13 @@
 // PROTO(wide-sidebar) — a form to see shadcn's controls and a page's main button together. No proposal for Swap, whose panel
 // is not designed yet. The box around an amount and a main button of 48 are made here: shadcn has neither.
 /* oxlint-disable onekey/require-testid -- a prototype: test ids come with the real code that replaces it. */
-import { Glyph } from '../Glyph';
-import { Button } from '../shadcn/ui/button';
-import { Tabs, TabsList, TabsTrigger } from '../shadcn/ui/tabs';
+import { Glyph } from '@onekeyhq/components/src/desktop/Glyph';
+import { Button } from '@onekeyhq/components/src/desktop/ui/button';
+import {
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from '@onekeyhq/components/src/desktop/ui/tabs';
 
 const SIDES = [
   { label: 'You pay', amount: '0.5', token: 'ETH', max: true },

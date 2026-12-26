@@ -15,7 +15,6 @@ import { createRoot } from 'react-dom/client';
 
 import { ConfigProvider } from '@onekeyhq/components';
 
-import { applyCssVars } from '../../store';
 import { putStyles } from '../../styles';
 import { SinkPage } from '../Page';
 
@@ -25,9 +24,7 @@ const KEY = '$$components_page_theme';
 const Plain = () => null;
 
 putStyles();
-applyCssVars();
 // The page as wide as the window: there is no sidebar beside it.
-document.documentElement.toggleAttribute('data-ws', true);
 document.documentElement.toggleAttribute('data-ws-collapsed', true);
 document.documentElement.style.setProperty('--ws-left-text-hidden', '16px');
 document.title = 'Components';

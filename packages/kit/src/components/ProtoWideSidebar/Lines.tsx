@@ -2,7 +2,10 @@
 // bottom right that shows them. They are where things should be, not measured from where they are, so what is off its
 // line shows. Each group sits inside the part it belongs to and moves with it. Solid is an edge, dashed the middle of
 // what sits on it; the number is the distance from the nearer edge of that part.
-import { BROWSER_BAR, HEAD } from './head';
+import { BROWSER_BAR, HEAD } from '@onekeyhq/components/src/desktop/head';
+
+import { useFrame } from '../DesktopFrame/frame';
+
 import { store, useProto } from './store';
 
 import type { ILineGroup } from './store';
@@ -12,8 +15,8 @@ type ILine = {
   from: 'top' | 'bottom' | 'left' | 'right';
   at: number;
   mid?: boolean;
-  // Only where the page has it: its content, the buttons on the left, the panel, the browser's second row.
-  only?: 'content' | 'nav' | 'panel' | 'browser';
+  // Only where the page has it: the buttons on the left, the browser's second row.
+  only?: 'nav' | 'browser';
 };
 const GROUPS: Array<{ id: ILineGroup; label: string }> = [
   { id: 'header', label: 'Header' },
@@ -42,14 +45,14 @@ const LINES: Record<ILineGroup, ILine[]> = {
   page: [
     { from: 'left', at: 27, mid: true, only: 'nav' },
     { from: 'right', at: 30, mid: true },
-    { from: 'right', at: 360, only: 'panel' },
     { from: 'top', at: HEAD * 1.5, mid: true, only: 'browser' },
     { from: 'top', at: BROWSER_BAR, only: 'browser' },
   ],
 };
 
 export function Lines({ group }: { group: ILineGroup }) {
-  const { lines, lineGroups, width } = useProto();
+  const { lines, lineGroups } = useProto();
+  const { width } = useFrame();
   if (!lines || !lineGroups.includes(group)) return null;
   return (
     <div className="ws-lines" data-group={group} aria-hidden>
@@ -64,12 +67,6 @@ export function Lines({ group }: { group: ILineGroup }) {
           <b>{at || width}</b>
         </i>
       ))}
-      {group === 'page' ? (
-        <>
-          <i data-from="left" data-only="content" data-content="left" />
-          <i data-from="right" data-only="content" data-content="right" />
-        </>
-      ) : null}
     </div>
   );
 }

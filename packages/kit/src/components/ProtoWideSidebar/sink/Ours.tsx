@@ -3,12 +3,12 @@ import { useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
+import { Glyph } from '@onekeyhq/components/src/desktop/Glyph';
+import { Count, Row, Tool, Who } from '@onekeyhq/components/src/desktop/parts';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IWebTab } from '@onekeyhq/shared/types/discovery';
 
-import { Glyph } from '../Glyph';
-import { openMenu } from '../Menu';
 import {
   Address,
   Chip,
@@ -16,20 +16,14 @@ import {
   ChipName,
   ChipNetwork,
   ChipStack,
-  Count,
   Risk,
-  Row,
   StartBar,
-  Tool,
-  Who,
-} from '../parts';
-import { SiteLight } from '../SiteLight';
-import { TabStrip } from '../TabStrip';
-import { WhoAvatar } from '../WhoAvatar';
+} from '../../../views/Discovery/desktop/parts';
+import { SiteLight } from '../../../views/Discovery/desktop/SiteLight';
+import { TabStrip } from '../../../views/Discovery/desktop/TabStrip';
+import { WhoAvatar } from '../../DesktopFrame/WhoAvatar';
 
 import { Cell, Line, Part, States } from './cell';
-
-import type { ITabs } from '../Tabs';
 
 const { eth, sol, btc } = getNetworkIdsMap();
 const pictureOf = (id: string) =>
@@ -64,7 +58,7 @@ const TABS = [
   }),
 );
 const MODEL = {
-  tiles: TABS.filter((tab) => tab.isPinned).map((tab) => tab.id),
+  pinned: TABS.filter((tab) => tab.isPinned).map((tab) => tab.id),
   open: TABS.filter((tab) => !tab.isPinned).map((tab) => tab.id),
 };
 const START = 'start';
@@ -74,7 +68,6 @@ function Strip() {
   const [model, setModel] = useState(MODEL);
   const [names, setNames] = useState<Record<string, string>>({});
   const [active, setActive] = useState(MODEL.open[0]);
-  const [renaming, setRenaming] = useState<string>();
   const byId = useMemo(
     () =>
       new Map(
@@ -84,47 +77,25 @@ function Strip() {
   );
   const close = (id: string) => {
     const keep = (ids: string[]) => ids.filter((item) => item !== id);
-    setModel((last) => ({ tiles: keep(last.tiles), open: keep(last.open) }));
+    setModel((last) => ({ pinned: keep(last.pinned), open: keep(last.open) }));
     if (active === id) setActive(START);
   };
   const tabs = {
-    all: [...byId.values()],
+    byId,
     model,
     commit: setModel,
-    count: model.tiles.length + model.open.length,
-    byId,
-    activeTabId: active,
-    renaming,
-    setRenaming,
-    finishRename: (title?: string) => {
-      if (title && renaming) {
-        setNames((last) => ({ ...last, [renaming]: title }));
-      }
-      setRenaming(undefined);
-    },
     openTab: setActive,
     closeTab: close,
-    showMenu: (event: Parameters<ITabs['showMenu']>[0], tab: IWebTab) =>
-      openMenu(event, [
-        {
-          items: [
-            {
-              label: 'Rename',
-              icon: 'EditOutline',
-              onPress: () => setRenaming(tab.id),
-            },
-            {
-              label: 'Close',
-              icon: 'CrossedSmallOutline',
-              onPress: () => close(tab.id),
-            },
-          ],
-        },
-      ]),
-  } as unknown as ITabs;
+    rename: (id: string, title: string) =>
+      setNames((last) => ({ ...last, [id]: title })),
+  };
   return (
     <TabStrip
       tabs={tabs}
+      menuOf={(id, rename) => [
+        [{ label: 'Rename', glyph: 'pencil', onPress: rename }],
+        [{ label: 'Close', glyph: 'close', onPress: () => close(id) }],
+      ]}
       activeId={active === START ? undefined : active}
       onNew={() => setActive(START)}
       start={{

@@ -3,10 +3,10 @@
 import { useRef } from 'react';
 
 import { SizableText } from '@onekeyhq/components';
-
-import { Glyph } from '../Glyph';
-import { GLYPHS } from '../glyphs';
-import { SHADOWS } from '../shadows';
+import { Glyph } from '@onekeyhq/components/src/desktop/Glyph';
+import { GLYPHS } from '@onekeyhq/components/src/desktop/glyphs';
+import type { IGlyph } from '@onekeyhq/components/src/desktop/glyphs';
+import { SHADOWS } from '@onekeyhq/components/src/desktop/shadows';
 import {
   EASE,
   FILL,
@@ -16,12 +16,10 @@ import {
   SHADCN_RADIUS,
   SPACE,
   TEXT,
-} from '../tokens';
+} from '@onekeyhq/components/src/desktop/tokens';
 
 import { Cell, Note, Part, useRead, ws } from './cell';
 import { contrastOf, fontOf, hexOf } from './measure';
-
-import type { IGlyph } from '../glyphs';
 
 // The app's own names for text and icons, those the desktop uses.
 const INKS = [
@@ -151,8 +149,6 @@ const MOVES: Partial<Record<IMs, keyof typeof EASE | 'fade'>> = {
   'tools-hide': 'fade',
   'float-show': 'out',
   'float-hide': 'fade',
-  'panel-show': 'panel',
-  'panel-hide': 'panel',
   load: 'out',
   'load-hide': 'fade',
 };

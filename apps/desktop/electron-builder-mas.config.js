@@ -48,6 +48,11 @@ module.exports = {
         'to': '.',
       },
       {
+        'from': 'native-modules/sidebar-glass/build',
+        'to': 'sidebar-glass',
+        'filter': ['sidebar_glass.node'],
+      },
+      {
         'from': 'resources/icons/Assets.car',
         'to': 'Assets.car',
       },

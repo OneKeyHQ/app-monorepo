@@ -1,18 +1,20 @@
-// PROTO(wide-sidebar) — dev-only mount for the wide sidebar of the exploration space. Delete this file with
-// packages/kit/src/components/ProtoWideSidebar; the shipped sidebar stays in DesktopLeftSideBar.tsx.
-import type { ComponentProps, ComponentType } from 'react';
+// The desktop app's sidebar needs the wallet's data, which this package cannot reach, so the element that already comes
+// from there draws it (kit/src/provider/Container/PortalBodyContainer/WebPageTabBar.desktop.tsx).
+import { cloneElement } from 'react';
+import type { ComponentProps, ReactElement } from 'react';
 
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { putStyles } from '@onekeyhq/components/src/desktop/styles';
 
-// @ts-ignore The explicit extension reaches the shared file instead of this one.
-import { DesktopLeftSideBar as CurrentSideBar } from './DesktopLeftSideBar.tsx';
+import type { DesktopLeftSideBar as SharedSideBar } from './DesktopLeftSideBar';
 
-type IProps = ComponentProps<typeof CurrentSideBar>;
+export type IDesktopSidebarProps = ComponentProps<typeof SharedSideBar>;
 
-export function DesktopLeftSideBar(props: IProps) {
-  const Proto = platformEnv.isDev
-    ? (globalThis as { $$protoWideSidebar?: ComponentType<IProps> })
-        .$$protoWideSidebar
-    : undefined;
-  return Proto ? <Proto {...props} /> : <CurrentSideBar {...props} />;
+// Before anything of the frame is drawn.
+putStyles();
+
+export function DesktopLeftSideBar(props: IDesktopSidebarProps) {
+  return cloneElement(
+    props.webPageTabBar as ReactElement<{ sidebar?: IDesktopSidebarProps }>,
+    { sidebar: props },
+  );
 }

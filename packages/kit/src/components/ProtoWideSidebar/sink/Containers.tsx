@@ -2,9 +2,10 @@
 /* oxlint-disable onekey/require-testid -- a prototype: test ids come with the real code that replaces it. */
 import { useState } from 'react';
 
-import { Glyph } from '../Glyph';
-import { Badge } from '../shadcn/ui/badge';
-import { Button } from '../shadcn/ui/button';
+import { Glyph } from '@onekeyhq/components/src/desktop/Glyph';
+import { Keys } from '@onekeyhq/components/src/desktop/tip';
+import { Badge } from '@onekeyhq/components/src/desktop/ui/badge';
+import { Button } from '@onekeyhq/components/src/desktop/ui/button';
 import {
   Command,
   CommandGroup,
@@ -12,7 +13,7 @@ import {
   CommandItem,
   CommandList,
   CommandShortcut,
-} from '../shadcn/ui/command';
+} from '@onekeyhq/components/src/desktop/ui/command';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -20,7 +21,7 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
-} from '../shadcn/ui/context-menu';
+} from '@onekeyhq/components/src/desktop/ui/context-menu';
 import {
   Dialog,
   DialogClose,
@@ -30,7 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from '../shadcn/ui/dialog';
+} from '@onekeyhq/components/src/desktop/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -46,7 +47,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-} from '../shadcn/ui/dropdown-menu';
+} from '@onekeyhq/components/src/desktop/ui/dropdown-menu';
 import {
   Empty,
   EmptyContent,
@@ -54,7 +55,7 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from '../shadcn/ui/empty';
+} from '@onekeyhq/components/src/desktop/ui/empty';
 import {
   Item,
   ItemActions,
@@ -62,7 +63,7 @@ import {
   ItemDescription,
   ItemMedia,
   ItemTitle,
-} from '../shadcn/ui/item';
+} from '@onekeyhq/components/src/desktop/ui/item';
 import {
   Popover,
   PopoverContent,
@@ -70,7 +71,7 @@ import {
   PopoverHeader,
   PopoverTitle,
   PopoverTrigger,
-} from '../shadcn/ui/popover';
+} from '@onekeyhq/components/src/desktop/ui/popover';
 import {
   Table,
   TableBody,
@@ -78,9 +79,12 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '../shadcn/ui/table';
-import { Tooltip, TooltipContent, TooltipTrigger } from '../shadcn/ui/tooltip';
-import { Keys } from '../tip';
+} from '@onekeyhq/components/src/desktop/ui/table';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@onekeyhq/components/src/desktop/ui/tooltip';
 
 import { Cell, Line, Part } from './cell';
 

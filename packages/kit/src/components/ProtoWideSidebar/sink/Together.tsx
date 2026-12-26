@@ -1,17 +1,19 @@
 // PROTO(wide-sidebar) — the components beside each other, as a page would have them. No proposal for a page.
 /* oxlint-disable onekey/require-testid -- a prototype: test ids come with the real code that replaces it. */
-import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 
-import { Glyph } from '../Glyph';
-import { Change, Num } from '../search/figures';
-import { Avatar, AvatarFallback, AvatarImage } from '../shadcn/ui/avatar';
-import { Badge } from '../shadcn/ui/badge';
-import { Button } from '../shadcn/ui/button';
+import { Glyph } from '@onekeyhq/components/src/desktop/Glyph';
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from '@onekeyhq/components/src/desktop/ui/avatar';
+import { Badge } from '@onekeyhq/components/src/desktop/ui/badge';
+import { Button } from '@onekeyhq/components/src/desktop/ui/button';
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
-} from '../shadcn/ui/input-group';
+} from '@onekeyhq/components/src/desktop/ui/input-group';
 import {
   Table,
   TableBody,
@@ -19,8 +21,15 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '../shadcn/ui/table';
-import { Tabs, TabsList, TabsTrigger } from '../shadcn/ui/tabs';
+} from '@onekeyhq/components/src/desktop/ui/table';
+import {
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from '@onekeyhq/components/src/desktop/ui/tabs';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+
+import { Change, Num } from '../../../views/UniversalSearch/desktop/figures';
 
 import { Part } from './cell';
 import { logoOf } from './Controls';

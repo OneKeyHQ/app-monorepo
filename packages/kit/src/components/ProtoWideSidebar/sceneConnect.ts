@@ -4,8 +4,7 @@
 import type { IConnectionAccountInfo } from '@onekeyhq/shared/types/dappConnection';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
-
-import { letGo, readAgain } from './relation';
+import { letGo, readAgain } from '../../views/Discovery/desktop/moveSite';
 
 const FIRST = 'evm--1';
 const SECOND = 'sol--101';

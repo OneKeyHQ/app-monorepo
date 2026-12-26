@@ -193,6 +193,7 @@
   "dependencies": {
     "@aivenio/tsc-output-parser": "^2.1.1",
     "@alephium/web3": "3.0.4",
+    "@base-ui/react": "1.10.0",
     "@benfen/bfc.js": "0.2.7",
     "@cityofzion/neon-core": "^5.7.0",
     "@cowprotocol/contracts": "^1.7.0",
@@ -259,6 +260,9 @@
     "bignumber.js": "9.1.2",
     "bip174": "3.0.1",
     "browserify-zlib": "^0.2.0",
+    "class-variance-authority": "0.7.1",
+    "cmdk": "1.1.1",
+    "cn": "0.5.2",
     "colord": "^2.9.3",
     "crypto-browserify": "^3.12.0",
     "date-fns-tz": "2.0.1",

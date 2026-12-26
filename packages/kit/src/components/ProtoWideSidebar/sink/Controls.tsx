@@ -1,11 +1,8 @@
-// PROTO(wide-sidebar) — shadcn's components that are pressed, typed in or read, as they are in shadcn/ui.
+// PROTO(wide-sidebar) — shadcn's components that are pressed, typed in or read, as they are in components/src/desktop/ui.
 /* oxlint-disable onekey/require-testid -- a prototype: test ids come with the real code that replaces it. */
 import { useState } from 'react';
 
-import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-
-import { Glyph } from '../Glyph';
+import { Glyph } from '@onekeyhq/components/src/desktop/Glyph';
 import {
   Avatar,
   AvatarBadge,
@@ -13,25 +10,34 @@ import {
   AvatarGroup,
   AvatarGroupCount,
   AvatarImage,
-} from '../shadcn/ui/avatar';
-import { Badge } from '../shadcn/ui/badge';
-import { Button } from '../shadcn/ui/button';
-import { Input } from '../shadcn/ui/input';
+} from '@onekeyhq/components/src/desktop/ui/avatar';
+import { Badge } from '@onekeyhq/components/src/desktop/ui/badge';
+import { Button } from '@onekeyhq/components/src/desktop/ui/button';
+import { Input } from '@onekeyhq/components/src/desktop/ui/input';
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
   InputGroupText,
-} from '../shadcn/ui/input-group';
-import { Kbd, KbdGroup } from '../shadcn/ui/kbd';
-import { Separator } from '../shadcn/ui/separator';
-import { Skeleton } from '../shadcn/ui/skeleton';
-import { Spinner } from '../shadcn/ui/spinner';
-import { Tabs, TabsList, TabsTrigger } from '../shadcn/ui/tabs';
-import { Textarea } from '../shadcn/ui/textarea';
-import { Toggle } from '../shadcn/ui/toggle';
-import { ToggleGroup, ToggleGroupItem } from '../shadcn/ui/toggle-group';
+} from '@onekeyhq/components/src/desktop/ui/input-group';
+import { Kbd, KbdGroup } from '@onekeyhq/components/src/desktop/ui/kbd';
+import { Separator } from '@onekeyhq/components/src/desktop/ui/separator';
+import { Skeleton } from '@onekeyhq/components/src/desktop/ui/skeleton';
+import { Spinner } from '@onekeyhq/components/src/desktop/ui/spinner';
+import {
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from '@onekeyhq/components/src/desktop/ui/tabs';
+import { Textarea } from '@onekeyhq/components/src/desktop/ui/textarea';
+import { Toggle } from '@onekeyhq/components/src/desktop/ui/toggle';
+import {
+  ToggleGroup,
+  ToggleGroupItem,
+} from '@onekeyhq/components/src/desktop/ui/toggle-group';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
 import { Cell, Line, Note, Part, States } from './cell';
 

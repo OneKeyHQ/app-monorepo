@@ -6,9 +6,13 @@
 import { useEffect, useRef } from 'react';
 import type { ComponentProps } from 'react';
 
+import { Button } from '@onekeyhq/components/src/desktop/ui/button';
+import {
+  ToggleGroup,
+  ToggleGroupItem,
+} from '@onekeyhq/components/src/desktop/ui/toggle-group';
+
 import { Lines } from '../Lines';
-import { Button } from '../shadcn/ui/button';
-import { ToggleGroup, ToggleGroupItem } from '../shadcn/ui/toggle-group';
 
 import { Containers } from './Containers';
 import { Controls } from './Controls';

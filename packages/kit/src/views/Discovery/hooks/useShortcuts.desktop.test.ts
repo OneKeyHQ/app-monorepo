@@ -18,7 +18,7 @@ const mockWebview = {
   goForward: jest.fn(),
   reload: jest.fn(),
 };
-const mockCloseWebTab = jest.fn();
+const closeTab = jest.fn();
 const mockCopyText = jest.fn();
 const mockPushModal = jest.fn();
 let mockPress: (event: EShortcutEvents) => void;
@@ -32,9 +32,6 @@ jest.mock('@onekeyhq/components', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({ pushModal: mockPushModal }),
-}));
-jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
-  useBrowserTabActions: () => ({ current: { closeWebTab: mockCloseWebTab } }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
   useAppIsLockedAtom: () => [false],
@@ -66,12 +63,12 @@ const effects = [
   mockWebview.goBack,
   mockWebview.goForward,
   mockWebview.reload,
-  mockCloseWebTab,
+  closeTab,
 ];
 
 it('leaves the browser tab alone while the user is in the support panel beside it', () => {
   document.body.innerHTML = `<input /><div id="${SUPPORT_PANEL_ID}"><textarea></textarea></div>`;
-  renderHook(() => useDiscoveryShortcuts());
+  renderHook(() => useDiscoveryShortcuts({ closeTab }));
   document.querySelector('textarea')?.focus();
   onTheTab.forEach((event) => mockPress(event));
   effects.forEach((effect) => expect(effect).not.toHaveBeenCalled());

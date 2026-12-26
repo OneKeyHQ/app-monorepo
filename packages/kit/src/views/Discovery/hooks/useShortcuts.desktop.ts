@@ -3,7 +3,6 @@ import { useCallback } from 'react';
 import { useClipboard, useShortcuts } from '@onekeyhq/components';
 import type { IElectronWebView } from '@onekeyhq/kit/src/components/WebView/types';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useBrowserTabActions } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import {
   EAppEventBusNames,
@@ -33,7 +32,12 @@ function getActiveWebview(
   }
 }
 
-export const useDiscoveryShortcuts = () => {
+export const useDiscoveryShortcuts = ({
+  closeTab,
+}: {
+  // Closes as the tab's own × does.
+  closeTab: (id: string, entry: 'ShortCut') => void;
+}) => {
   const { copyText } = useClipboard();
   const navigation = useAppNavigation();
 
@@ -41,7 +45,6 @@ export const useDiscoveryShortcuts = () => {
   const [isLocked] = useAppIsLockedAtom();
 
   const { activeTabId } = useActiveTabId();
-  const { closeWebTab } = useBrowserTabActions().current;
   const { tabs } = useWebTabs();
 
   const handleCloseWebTab = useCallback(() => {
@@ -55,13 +58,9 @@ export const useDiscoveryShortcuts = () => {
     if (tabs[tabIndex].isPinned) {
       navigation.switchTab(ETabRoutes.Discovery);
     } else {
-      closeWebTab({
-        tabId: activeTabId,
-        entry: 'ShortCut',
-        navigation,
-      });
+      closeTab(activeTabId, 'ShortCut');
     }
-  }, [activeTabId, tabs, closeWebTab, navigation]);
+  }, [activeTabId, tabs, closeTab, navigation]);
 
   const handleShortcuts = useCallback(
     (data: EShortcutEvents) => {

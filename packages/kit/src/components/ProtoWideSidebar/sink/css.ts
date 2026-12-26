@@ -1,6 +1,7 @@
 // PROTO(wide-sidebar) — where things stand on the page of components (index.tsx). It has no look of its own: whatever
 // looks wrong there is wrong in the component.
 export const SINK_CSS = `
+.ws-page[data-page="components"] > .ws-scroll { position: relative; isolation: isolate; flex: 1; min-height: 0; overflow-y: auto; pointer-events: auto; background: var(--ws-page); cursor: default; }
 .sk-page { box-sizing: border-box; width: min(1100px, 100% - 40px); margin: 0 auto; padding: 24px 0 72px; color: var(--text); }
 .sk-page :is(h2, h3) { margin: 0; }
 .sk-part { scroll-margin-top: 24px; }

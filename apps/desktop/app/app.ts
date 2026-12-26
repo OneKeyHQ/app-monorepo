@@ -35,9 +35,7 @@ import contextMenu from 'electron-context-menu';
 import electronIsDev from 'electron-is-dev';
 import logger from 'electron-log/main';
 
-// PROTO(wide-sidebar) — dev-only, see createMainWindowImpl. Remove with it.
-import { HEAD } from '@onekeyhq/kit/src/components/ProtoWideSidebar/head';
-// /PROTO(wide-sidebar)
+import { HEAD } from '@onekeyhq/components/src/desktop/head';
 import {
   getFiatPaySiteWhitelistDomainKeys,
   getFiatPaySiteWhitelistOrigins,
@@ -155,6 +153,7 @@ import {
   createRenderProcessGoneHandler,
 } from './libs/rendererRecoveryHandlers';
 import { registerShortcuts, unregisterShortcuts } from './libs/shortcuts';
+import { attachSidebarGlass, getGlassWindowOptions } from './libs/sidebarGlass';
 import { createSoftRestartRenderer } from './libs/softRestart';
 import * as store from './libs/store';
 import { getBackgroundColor } from './libs/utils';
@@ -876,12 +875,13 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     titleBarOverlay:
       isWin || isLinux
         ? {
-            height: 52,
+            height: HEAD,
             color: '#00000000',
             symbolColor: isDarkTheme ? '#ffffff' : '#000000',
           }
         : false,
-    trafficLightPosition: { x: 20, y: 20 },
+    // Their middle is the middle of the window's top row.
+    trafficLightPosition: { x: 20, y: HEAD / 2 - 7 },
     autoHideMenuBar: true,
     frame: true,
     resizable: true,
@@ -892,17 +892,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     minWidth: isDevServer ? undefined : minWidth, // OK-8215
     minHeight: isDevServer ? undefined : minHeight / ratio,
     backgroundColor: getBackgroundColor(theme),
-    // PROTO(wide-sidebar) — dev-only: a clear window over the native sidebar
-    // material (packages/kit/src/components/ProtoWideSidebar), its buttons on
-    // the middle of its header (head.ts). Remove with it.
-    ...(isDevServer && isMac
-      ? {
-          vibrancy: 'sidebar' as const,
-          backgroundColor: '#00000000',
-          trafficLightPosition: { x: 20, y: HEAD / 2 - 7 },
-        }
-      : {}),
-    // /PROTO(wide-sidebar)
+    ...getGlassWindowOptions(),
     webPreferences: {
       additionalArguments: [WALLET_SHELL_PRELOAD_ARGUMENT],
       spellcheck: false,
@@ -924,67 +914,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     icon: path.join(appStaticResourcesPath, 'images/icons/512x512.png'),
     ...savedWinBounds,
   });
-  // PROTO(wide-sidebar) — dev-only, see the window options above. Remove with it.
-  if (isDevServer && isMac) {
-    const setWindowBackground =
-      browserWindow.setBackgroundColor.bind(browserWindow);
-    // Theme changes re-send an opaque color; keep the window clear and let the
-    // material follow the app theme instead of the system one.
-    browserWindow.setBackgroundColor = (color: string) => {
-      nativeTheme.themeSource =
-        color.toLowerCase() === '#ffffff' ? 'light' : 'dark';
-      setWindowBackground('#00000000');
-    };
-    browserWindow.setBackgroundColor(getBackgroundColor(theme));
-    // macOS 27's Liquid Glass under the page, drawn the way a native window
-    // draws a sidebar (settled 12-21): the window material, a flat copy at 70%,
-    // and AppKit's sidebar glass on top, reaching 8pt past the window so its
-    // rim is cut off. The window is created with Electron's material so it can
-    // show glass at all; the module takes over and Electron's comes off. Without the
-    // module, or before macOS 27, Electron's stays.
-    // Module: ~/Documents/code/wallet-home-canvas-src/desktop-70/native-glass.
-    try {
-      const glass: {
-        exports: { attach?: (handle: Buffer) => boolean };
-      } = { exports: {} };
-      process.dlopen(
-        glass,
-        path.join(
-          os.homedir(),
-          'Documents/code/wallet-home-canvas-src/desktop-70/native-glass/glass.node',
-        ),
-      );
-      if (glass.exports.attach?.(browserWindow.getNativeWindowHandle())) {
-        browserWindow.setVibrancy(null);
-        // Focused or not is the window's (not the page's: focus moving into a
-        // <webview> blurs the page while the window stays key). Unfocused, the
-        // page greys its sidebar text.
-        const markFocus = () => {
-          browserWindow.webContents
-            .executeJavaScript(
-              `document.documentElement.toggleAttribute('data-ws-inactive', ${String(!browserWindow.isFocused())}); parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ws-head'))`,
-            )
-            // The header's height as the page has it now, so a change to it
-            // needs no rebuild: coming back to the window is enough.
-            .then((head: number) => {
-              if (head > 0) {
-                browserWindow.setWindowButtonPosition({
-                  x: 20,
-                  y: head / 2 - 7,
-                });
-              }
-            })
-            .catch(() => undefined);
-        };
-        browserWindow.on('focus', markFocus);
-        browserWindow.on('blur', markFocus);
-        browserWindow.webContents.on('did-finish-load', markFocus);
-      }
-    } catch (error) {
-      logger.warn('PROTO(wide-sidebar) native glass not loaded', error);
-    }
-  }
-  // /PROTO(wide-sidebar)
+  attachSidebarGlass(browserWindow, getBackgroundColor(theme));
   applyDesktopNetworkThrottleToWebContents(browserWindow.webContents);
   browserWindow.webContents.on(
     'will-attach-webview',

@@ -1,31 +1,85 @@
-// PROTO(wide-sidebar) — exploration space, dev-only. The wide sidebar is settled (12-21) and shows here without a
-// Current | New switch; today's sidebar stays the shipped one until the team has seen the new one.
+// PROTO(wide-sidebar) — the tools to check the window's real frame with (../DesktopFrame), dev-only: its structure lines, the
+// page of components, and a switch between the two ways accounts go together. The window without them: run
+// `localStorage.$$ws_prototypes = 'off'` in the console and reload.
 // Imported once from PortalBodyContainer/WebPageTabBar.desktop.tsx.
-// To remove: delete this folder, that import, TabBar/DesktopLeftSideBar.desktop.tsx and the app.ts blocks.
+// To remove: delete this folder, and that import.
 import { useLayoutEffect } from 'react';
 
+import type { IDesktopSidebarProps } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/DesktopLeftSideBar.desktop';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ETabRoutes } from '@onekeyhq/shared/src/routes/tab';
 
-import { takeSearch } from './search';
-import { Sidebar } from './Sidebar';
-import { applyCssVars } from './store';
+import { openedOn } from '../DesktopFrame/places';
+import { Sidebar } from '../DesktopFrame/Sidebar';
+
+import { DevTabs } from './DevTabs';
+import { Lines, LinesPanel } from './Lines';
+import { ModePicker } from './ModePicker';
+import { Sink } from './sink';
+import { useProto } from './store';
 import { putStyles } from './styles';
 
-import type { ISidebarProps } from './Sidebar';
+import type { IPlaceRoute } from '../DesktopFrame/places';
+import type { ISidebarParts } from '../DesktopFrame/Sidebar';
 
-function Host(props: ISidebarProps) {
+// Over the page: the page of components, or only the lines.
+const BROWSER = new Set<string>([
+  ETabRoutes.Discovery,
+  ETabRoutes.MultiTabBrowser,
+]);
+function OverPage({ route }: { route: IPlaceRoute }) {
+  const { sink } = useProto();
+  if (sink) return <Sink />;
+  const isBrowser = !openedOn(route) && BROWSER.has(route.name);
+  return (
+    <div className="ws-page" data-browser={isBrowser ? '' : undefined}>
+      <Lines group="page" />
+    </div>
+  );
+}
+
+function Beside({ route }: { route: IPlaceRoute }) {
+  return (
+    <>
+      <span className="ws-blank-anchor">
+        <OverPage route={route} />
+      </span>
+      <Lines group="header" />
+      <LinesPanel />
+      <ModePicker route={route} />
+    </>
+  );
+}
+
+function Over() {
+  return (
+    <>
+      <DevTabs />
+      <Lines group="sidebar" />
+    </>
+  );
+}
+
+const PARTS: ISidebarParts = {
+  Over,
+  Beside,
+};
+
+function Host(props: IDesktopSidebarProps) {
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.toggleAttribute('data-ws', true);
     return () => root.removeAttribute('data-ws');
   }, []);
-  return <Sidebar {...props} />;
+  return <Sidebar {...props} parts={PARTS} />;
 }
 
-if (platformEnv.isDev && platformEnv.isDesktop) {
-  (globalThis as { $$protoWideSidebar?: typeof Host }).$$protoWideSidebar =
-    Host;
+const isOn =
+  platformEnv.isDev &&
+  platformEnv.isDesktop &&
+  localStorage.getItem('$$ws_prototypes') !== 'off';
+if (isOn) {
   putStyles();
-  applyCssVars();
-  takeSearch();
 }
+
+export const ProtoSidebar = isOn ? Host : undefined;
