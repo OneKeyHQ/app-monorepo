@@ -110,7 +110,7 @@ function NetworkFilterPill({
   /** The network picked, or none for all of them */
   selectedNetworkIds: string[];
   networkAssetCounts: Record<string, number>;
-  /** What the list's numbers count ("Tokens"), over their column */
+  /** Omit the label for a compact list without the counts column. */
   countLabel?: string;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
@@ -221,7 +221,7 @@ function NetworkFilterPill({
                 }
               : undefined)}
           >
-            {count > 0 ? (
+            {countLabel && count > 0 ? (
               <SizableText
                 size="$bodyMd"
                 color="$textSubdued"
@@ -295,7 +295,10 @@ function NetworkFilterPill({
         open={isOpen}
         onOpenChange={onOpenChange}
         placement="bottom-end"
-        floatingPanelProps={{ width: 320, maxHeight: LIST_MAX_HEIGHT }}
+        floatingPanelProps={{
+          width: countLabel ? 320 : 272,
+          maxHeight: LIST_MAX_HEIGHT,
+        }}
         renderTrigger={
           <Stack
             testID={`${testID}-more`}

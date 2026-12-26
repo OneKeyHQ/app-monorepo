@@ -2378,7 +2378,6 @@ function BasicEarnDesktopEarnTab({
             availableNetworkIds={availableNetworkIds}
             selectedNetworkIds={selectedNetworkIds}
             networkAssetCounts={networkAssetCounts}
-            countLabel={intl.formatMessage({ id: ETranslations.earn_tokens })}
             onSelectionChange={setSelectedNetworkIds}
             triggerProps={{
               ...NETWORK_TRIGGER_PROPS,
