@@ -1,0 +1,547 @@
+diff --git a/PrivacyInfo.xcprivacy b/PrivacyInfo.xcprivacy
+index c6fc1da..f63f97d 100644
+--- a/PrivacyInfo.xcprivacy
++++ b/PrivacyInfo.xcprivacy
+@@ -6,17 +6,19 @@
+ 	<array>
+ 		<dict>
+ 			<key>NSPrivacyCollectedDataType</key>
+-			<string></string>
++			<string>NSPrivacyCollectedDataTypeProductInteraction</string>
+ 			<key>NSPrivacyCollectedDataTypeLinked</key>
+ 			<false/>
+ 			<key>NSPrivacyCollectedDataTypeTracking</key>
+ 			<false/>
+ 			<key>NSPrivacyCollectedDataTypePurposes</key>
+ 			<array>
+-				<string></string>
++				<string>NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising</string>
+ 			</array>
+ 		</dict>
+ 	</array>
++	<key>NSPrivacyTracking</key>
++	<false/>
+ 	<key>NSPrivacyAccessedAPITypes</key>
+ 	<array>
+ 		<dict>
+diff --git a/TikTokBusinessSDK/Core/AppEvents/TikTokAppEvent.m b/TikTokBusinessSDK/Core/AppEvents/TikTokAppEvent.m
+index 22c9169..41f46f8 100644
+--- a/TikTokBusinessSDK/Core/AppEvents/TikTokAppEvent.m
++++ b/TikTokBusinessSDK/Core/AppEvents/TikTokAppEvent.m
+@@ -89,8 +89,9 @@ - (instancetype)initWithEventName:(NSString *)eventName
+     }
+     [realProperties setValue:TTSafeString(eventID) forKey:@"tt_event_id"];
+     self.properties = realProperties.copy;
+-    self.anonymousID = [[TikTokIdentifyUtility sharedInstance] getOrGenerateAnonymousID];
+-    self.userInfo = [[TikTokIdentifyUtility sharedInstance] getUserInfoDictionary];
++    // OneKey: do not attach a persistent installation or user identifier.
++    self.anonymousID = @"";
++    self.userInfo = @{};
+     self.type = type;
+     self.tteventID = TTSafeString(eventID);
+     self.dbID = @"";
+diff --git a/TikTokBusinessSDK/Core/TTSDKCrash/TTSDKCrashRecording/TTSDKCrash.m b/TikTokBusinessSDK/Core/TTSDKCrash/TTSDKCrashRecording/TTSDKCrash.m
+index 1e7c347..9d00c2a 100644
+--- a/TikTokBusinessSDK/Core/TTSDKCrash/TTSDKCrashRecording/TTSDKCrash.m
++++ b/TikTokBusinessSDK/Core/TTSDKCrash/TTSDKCrashRecording/TTSDKCrash.m
+@@ -93,7 +93,7 @@ @implementation TTSDKCrash
+ 
+ + (void)load
+ {
+-    [[self class] classDidBecomeLoaded];
++    // OneKey: use the host crash reporter.
+ }
+ 
+ + (void)initialize
+diff --git a/TikTokBusinessSDK/Core/TTSDKCrash/TTSDKCrashRecording/TTSDKCrashAppStateTracker.m b/TikTokBusinessSDK/Core/TTSDKCrash/TTSDKCrashRecording/TTSDKCrashAppStateTracker.m
+index 033ad7f..23bc231 100644
+--- a/TikTokBusinessSDK/Core/TTSDKCrash/TTSDKCrashRecording/TTSDKCrashAppStateTracker.m
++++ b/TikTokBusinessSDK/Core/TTSDKCrash/TTSDKCrashRecording/TTSDKCrashAppStateTracker.m
+@@ -127,8 +127,7 @@ @implementation TTSDKCrashAppStateTracker
+ 
+ + (void)load
+ {
+-    // to work well, we need this to run as early as possible.
+-    (void)[TTSDKCrashAppStateTracker sharedInstance];
++    // OneKey: do not start the optional crash lifecycle tracker.
+ }
+ 
+ + (instancetype)sharedInstance
+diff --git a/TikTokBusinessSDK/Core/TikTokAdditions/NSObject+TikTokAdditions.m b/TikTokBusinessSDK/Core/TikTokAdditions/NSObject+TikTokAdditions.m
+index f459ad3..e83cf41 100644
+--- a/TikTokBusinessSDK/Core/TikTokAdditions/NSObject+TikTokAdditions.m
++++ b/TikTokBusinessSDK/Core/TikTokAdditions/NSObject+TikTokAdditions.m
+@@ -20,26 +20,7 @@
+ @implementation NSObject (TikTokAdditions)
+ 
+ + (void)load {
+-    static dispatch_once_t onceToken;
+-    dispatch_once(&onceToken, ^{
+-        NSString *appName = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+-        if (!appName) {
+-            appName = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"];
+-        }
+-        Class class = NSClassFromString([NSString stringWithFormat:@"%@.AppDelegate",appName]);
+-        
+-        Method originalMethod = class_getInstanceMethod(class, @selector(application:openURL:options:));
+-        Method swizzledMethod = class_getInstanceMethod([self class], @selector(hook_application:openURL:options:));
+-        if (originalMethod && swizzledMethod) {
+-            if (class_addMethod(class, @selector(application:openURL:options:), method_getImplementation(swizzledMethod), method_getTypeEncoding(swizzledMethod))) {
+-                class_replaceMethod(class, @selector(hook_application:openURL:options:), method_getImplementation(originalMethod), method_getTypeEncoding(originalMethod));
+-            } else {
+-                method_exchangeImplementations(originalMethod, swizzledMethod);
+-            }
+-        }
+-        
+-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleDidFinishLaunchingNotification:) name:UIApplicationDidFinishLaunchingNotification object:nil];
+-    });
++    // OneKey: never hook application URLs or notification launch payloads.
+ }
+ 
+ - (BOOL)hook_application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options {
+diff --git a/TikTokBusinessSDK/Core/TikTokBusiness.m b/TikTokBusinessSDK/Core/TikTokBusiness.m
+index 0b8b994..a830193 100644
+--- a/TikTokBusinessSDK/Core/TikTokBusiness.m
++++ b/TikTokBusinessSDK/Core/TikTokBusiness.m
+@@ -88,10 +88,7 @@ @implementation TikTokBusiness: NSObject
+ static dispatch_once_t onceToken = 0;
+ 
+ + (void)load {
+-    [[NSNotificationCenter defaultCenter] addObserver:self
+-                                             selector:@selector(paramForApmConfig:)
+-                                                 name:@"PAGParamForAPMConfigNotification"
+-                                               object:nil];
++    // OneKey: do not register optional APM integration.
+ }
+ 
+ + (instancetype)getInstance
+@@ -358,20 +355,6 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
+     }
+     NSNumber *initStartTimestamp = [TikTokAppEventUtility getCurrentTimestampAsNumber];
+     if (!TTCheckValidString(tiktokConfig.appId) || !TTCheckValidString(tiktokConfig.tiktokAppId)) {
+-        NSNumber *initEndTimestamp = [TikTokAppEventUtility getCurrentTimestampAsNumber];
+-        NSDictionary *configMonitorEndMeta = @{
+-            @"ts": initStartTimestamp,
+-            @"latency": [NSNumber numberWithLongLong:([initEndTimestamp longLongValue] - [initStartTimestamp longLongValue])],
+-            @"success": [NSNumber numberWithBool:false]
+-        };
+-        NSDictionary *configMonitorEndProperties = @{
+-            @"monitor_type": @"metric",
+-            @"monitor_name": @"config_api",
+-            @"meta": configMonitorEndMeta
+-        };
+-        TikTokAppEvent *configMonitorEndEvent = [[TikTokAppEvent alloc] initWithEventName:@"MonitorEvent" withProperties:configMonitorEndProperties withType:@"monitor"];
+-        [[TikTokMonitorEventPersistence persistence] persistEvents:@[configMonitorEndEvent]];
+-        
+         if (completionHandler) {
+             NSError *error = [NSError errorWithDomain:@"com.TikTokBusinessSDK.error"
+                                                  code:-2
+@@ -385,15 +368,15 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
+     
+     self.config = tiktokConfig;
+     self.trackingEnabled = tiktokConfig.trackingEnabled;
+-    self.automaticTrackingEnabled = tiktokConfig.automaticTrackingEnabled;
+-    self.installTrackingEnabled = tiktokConfig.installTrackingEnabled;
+-    self.launchTrackingEnabled = tiktokConfig.launchTrackingEnabled;
+-    self.retentionTrackingEnabled = tiktokConfig.retentionTrackingEnabled;
+-    self.paymentTrackingEnabled = tiktokConfig.paymentTrackingStatus == TikTokPaymentTrackStatus_disabled ? NO : YES;
+-    self.SKAdNetworkSupportEnabled = tiktokConfig.SKAdNetworkSupportEnabled;
++    // OneKey: installation is submitted explicitly by the host.
++    self.automaticTrackingEnabled = NO;
++    self.installTrackingEnabled = NO;
++    self.launchTrackingEnabled = NO;
++    self.retentionTrackingEnabled = NO;
++    self.paymentTrackingEnabled = NO;
++    self.SKAdNetworkSupportEnabled = NO;
+     self.accessToken = tiktokConfig.accessToken;
+-    NSString *anonymousID = [[TikTokIdentifyUtility sharedInstance] getOrGenerateAnonymousID];
+-    self.anonymousID = anonymousID;
++    self.anonymousID = @"";
+     self.isDebugMode = tiktokConfig.debugModeEnabled;
+     self.testEventCode = self.isDebugMode ? [self generateTestEventCodeWithConfig:tiktokConfig] : nil;
+     self.isLDUMode = tiktokConfig.LDUModeEnabled;
+@@ -401,7 +384,7 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
+     self.requestHandler = [TikTokFactory getRequestHandler];
+     self.eventLogger = [[TikTokEventLogger alloc] initWithConfig:tiktokConfig];
+     self.initialized = NO;
+-    [self startTimer];
++    // OneKey: the event logger owns the install event flush timer.
+     
+     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+     [defaults setObject:@"true" forKey:@"AreTimersOn"];
+@@ -430,26 +413,6 @@ - (void)initializeSdk:(TikTokConfig *)tiktokConfig completionHandler:(void (^)(B
+             completionHandler(YES, nil);
+         }
+     }
+-    [self monitorInitMethodWithStart:initStartTimestamp error:error];
+-}
+-
+-- (void)monitorInitMethodWithStart:(NSNumber *)initStartTime error:(NSError *)error{
+-    NSNumber *initMethodEndTimestamp = [TikTokAppEventUtility getCurrentTimestampAsNumber];
+-    NSMutableDictionary *initMethodEndMeta = @{
+-        @"ts": initMethodEndTimestamp,
+-        @"latency": [NSNumber numberWithLongLong:([initMethodEndTimestamp longLongValue] - [initStartTime longLongValue])]
+-    }.mutableCopy;
+-    if (error) {
+-        [TikTokTypeUtility dictionary:initMethodEndMeta setObject:@(error.code) forKey:@"err_code"];
+-        [TikTokTypeUtility dictionary:initMethodEndMeta setObject:TTSafeString(error.localizedDescription) forKey:@"err_msg"];
+-    }
+-    NSDictionary *initMethodEndProperties = @{
+-        @"monitor_type": @"metric",
+-        @"monitor_name": @"init_end_method",
+-        @"meta": initMethodEndMeta
+-    };
+-    TikTokAppEvent *initMethodEndEvent = [[TikTokAppEvent alloc] initWithEventName:@"MonitorEvent" withProperties:initMethodEndProperties withType:@"monitor"];
+-    [[TikTokMonitorEventPersistence persistence] persistEvents:@[initMethodEndEvent]];
+ }
+ 
+ - (void)setUpCrashMonitor {
+@@ -614,16 +577,11 @@ - (void)trackEvent:(NSString *)eventName
+         [[TikTokSKAdNetworkSupport sharedInstance] matchEventToSKANConfig:eventName withValue:valueString currency:TTSafeString(currency)];
+     }
+     
+-    TikTokAppEvent *appEvent = [[TikTokAppEvent alloc] initWithEventName:eventName withProperties:properties withEventID:eventId];
+-    if (self.screenshotEnabled) {
+-        dispatch_async(dispatch_get_main_queue(), ^{
+-            NSString *screenshot = [self screenShot];
+-            appEvent.screenshot = screenshot;
+-            [self addEvent:appEvent];
+-        });
+-    } else {
+-        [self addEvent:appEvent];
++    if (![eventName isEqualToString:@"InstallApp"]) {
++        return;
+     }
++    TikTokAppEvent *appEvent = [[TikTokAppEvent alloc] initWithEventName:eventName withProperties:@{} withEventID:@""];
++    [self addEvent:appEvent];
+ }
+ 
+ - (void)addEvent:(TikTokAppEvent *)appEvent {
+@@ -904,7 +862,6 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+             [defaults synchronize];
+             return;
+         }
+-        [self loadUserAgent];
+         [self.logger info:@"Remote switch is on"];
+         
+         // restart timers if they are off
+@@ -938,39 +895,13 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+                 
+             }
+             
+-            NSDictionary *EDPConfigDict = [globalConfig objectForKey:@"enhanced_data_postback_native_config"];
+-            [TikTokEDPConfig sharedConfig].enable_from_ttconfig = tiktokConfig.autoEDPEventEnabled;
+-            if (TTCheckValidDictionary(EDPConfigDict)) {
+-                [[TikTokEDPConfig sharedConfig] configWithDict:EDPConfigDict];
+-                
+-                if ([TikTokEDPConfig sharedConfig].enable_sdk && [TikTokEDPConfig sharedConfig].enable_from_ttconfig) {
+-                    dispatch_async(dispatch_get_main_queue(), ^{
+-                        [UIViewController TT_StartUIViewControllerEDPMonitoring];
+-                        [UIApplication TT_StartUIApplicationEDPMonitoring];
+-                    });
+-                } else {
+-                    [self.eventLogger clearEDPEvents];
+-                }
+-                
+-                NSString *sourceURLString = [defaults objectForKey:@"source_url"];
+-                NSString *referString = [defaults objectForKey:@"refer"];
+-                if ((TTCheckValidString(referString) || isFirstInitialization) && [TikTokEDPConfig sharedConfig].enable_sdk && [TikTokEDPConfig sharedConfig].enable_from_ttconfig && [TikTokEDPConfig sharedConfig].enable_app_launch_track) {
+-                    NSDictionary *launchOptionProperties = @{
+-                        @"source_url": TTSafeString(sourceURLString),
+-                        @"refer": TTSafeString(referString),
+-                        @"monitor_type": @"enhanced_data_postback"
+-                    };
+-                    [TikTokBusiness trackEvent:@"app_launch" withProperties:launchOptionProperties];
+-                }
+-            }
++            [TikTokEDPConfig sharedConfig].enable_from_ttconfig = NO;
++            [self.eventLogger clearEDPEvents];
+          }
+         
+         // if SDK has not been initialized, we initialize it
+         if (isFirstInitialization || ![[defaults objectForKey:@"HasBeenInitialized"]  isEqual: @"true"]) {
+-            BOOL crashMonitorEnabled = [[globalConfig objectForKey:@"crash_monitor_enable"] boolValue];
+-            if (crashMonitorEnabled) {
+-                [self setUpCrashMonitor];
+-            }
++            // OneKey: the host manages crash reporting.
+             
+             [self.logger info:@"TikTok SDK Initialized Successfully!"];
+             [defaults setObject:@"true" forKey:@"HasBeenInitialized"];
+@@ -986,8 +917,8 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+             
+             BOOL globalConfigRetentionTrackingEnabled = [globalConfig objectForKey:@"auto_track_Retention_enable"]!=nil ? [[globalConfig objectForKey:@"auto_track_Retention_enable"] boolValue] : YES;
+             self.retentionTrackingEnabled = self.retentionTrackingEnabled && globalConfigRetentionTrackingEnabled;
+-            BOOL globalConfigPaymentTrackingEnabled = [globalConfig objectForKey:@"auto_track_Payment_enable"]!=nil ? [[globalConfig objectForKey:@"auto_track_Payment_enable"] boolValue] : YES;
+-            self.paymentTrackingEnabled = globalConfigPaymentTrackingEnabled;
++            // OneKey: remote configuration cannot enable purchase tracking.
++            self.paymentTrackingEnabled = NO;
+             NSNumber *isStoreKit2ObserveEnabled = [globalConfig objectForKey:@"enable_ios_sk2_observe"];
+             if (isStoreKit2ObserveEnabled && [isStoreKit2ObserveEnabled isKindOfClass:NSNumber.class]) {
+                 self.isStoreKit2ObserveEnabled = [isStoreKit2ObserveEnabled boolValue];
+@@ -1027,17 +958,7 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+                 [self trackEvent:@"LaunchAPP" withProperties:@{@"type":@"auto"} withId:@""];
+             }
+             
+-            BOOL debugInfoEnabled = [[globalConfig objectForKey:@"enable_debug_info"] boolValue];
+-            if (debugInfoEnabled) {
+-                NSDictionary *monitorDebugInfoProperties = @{
+-                    @"monitor_type": @"metric",
+-                    @"monitor_name": @"debug_info",
+-                    @"meta": [TikTokDebugInfo debugInfo]
+-                };
+-                TikTokAppEvent *monitorDebugInfoEvent = [[TikTokAppEvent alloc] initWithEventName:@"MonitorEvent" withProperties:monitorDebugInfoProperties withType:@"monitor"];
+-                [self.eventLogger addEvent:monitorDebugInfoEvent];
+-                [self.eventLogger flushMonitorEvents];
+-            }
++            // OneKey: do not collect remote debug information.
+ 
+             // Enabled: Auto Tracking, 2DRetention Tracking
+             // Install Date: Available
+@@ -1052,9 +973,6 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+                 [self stopStoreKitObserve];
+             }
+             
+-            NSNumber *initStartTimestamp = [defaults objectForKey:@"monitorInitStartTime"];
+-            NSNumber *initEndTimestamp = [TikTokAppEventUtility getCurrentTimestampAsNumber];
+-            [self monitorInitialization:initStartTimestamp andEndTime:initEndTimestamp];
+         }
+         if (self.isGlobalConfigFetched && self.automaticTrackingEnabled && self.installTrackingEnabled) {
+             BOOL matchedInstall = [defaults boolForKey:@"tiktokMatchedInstall"];
+@@ -1066,12 +984,7 @@ - (void)getGlobalConfig:(TikTokConfig *)tiktokConfig
+         }
+     }];
+     
+-    [self.requestHandler getDebugMode:tiktokConfig withCompletionHandler:^(NSDictionary *businessSDKConfig, NSError * _Nonnull error) {
+-        if (!error && TTCheckValidDictionary(businessSDKConfig)) {
+-            self.remoteDebugEnabled = [[businessSDKConfig objectForKey:@"enable_debug_mode"] boolValue];
+-            self.screenshotEnabled = [[businessSDKConfig objectForKey:@"enable_screenshot"] boolValue];
+-        }
+-    }];
++    // OneKey: remote debug and screenshot collection remain disabled.
+ }
+ 
+ - (void)loadUserAgent {
+diff --git a/TikTokBusinessSDK/Core/TikTokDeviceInfo.m b/TikTokBusinessSDK/Core/TikTokDeviceInfo.m
+index 628e3f4..d428e80 100644
+--- a/TikTokBusinessSDK/Core/TikTokDeviceInfo.m
++++ b/TikTokBusinessSDK/Core/TikTokDeviceInfo.m
+@@ -42,7 +42,6 @@ - (instancetype)init
+     if (self == nil) return nil;
+     
+     UIDevice *device = UIDevice.currentDevice;
+-    NSLocale *locale = NSLocale.currentLocale;
+     NSBundle *bundle = NSBundle.mainBundle;
+     NSDictionary *infoDictionary = bundle.infoDictionary;
+ 
+@@ -52,12 +51,13 @@ - (instancetype)init
+     self.appVersion = [infoDictionary objectForKey: @"CFBundleShortVersionString"];
+     self.appBuild = [infoDictionary objectForKey: (NSString *)kCFBundleVersionKey];
+     self.devicePlatform = @"ios";
+-    self.deviceIdForAdvertisers = getIDFA();
+-    self.deviceVendorId = device.tiktokVendorId;
+-    self.localeInfo = [NSString stringWithFormat:@"%@/%@", [self language], [locale objectForKey:NSLocaleCountryCode]];
+-    self.ipInfo = device.tiktokDeviceIp;
+-    self.trackingEnabled = device.tiktokUserTrackingEnabled;
+-    self.deviceName = device.tiktokDeviceName;
++    // OneKey: do not collect device identifiers or device fingerprint signals.
++    self.deviceIdForAdvertisers = @"";
++    self.deviceVendorId = @"";
++    self.localeInfo = @"";
++    self.ipInfo = @"";
++    self.trackingEnabled = NO;
++    self.deviceName = @"";
+     self.systemVersion = device.systemVersion;
+     self.deviceQueue = dispatch_queue_create([@"com.TikTokBusinessSDK.device" UTF8String], DISPATCH_QUEUE_CONCURRENT);
+     
+@@ -69,10 +69,7 @@ - (instancetype)init
+ }
+ 
+ - (void)updateIdentifier {
+-    if (self.deviceIdForAdvertisers.length && ![self.deviceIdForAdvertisers isEqualToString:@"00000000-0000-0000-0000-000000000000"]) {
+-        return;
+-    }
+-    self.deviceIdForAdvertisers = getIDFA();
++    // OneKey: do not access IDFA.
+ }
+ 
+ - (NSString *)getUserAgent
+@@ -81,41 +78,6 @@ - (NSString *)getUserAgent
+ }
+ 
+ 
+-static NSString * getIDFA(void) {
+-    NSNumber *idfaStartTime = [TikTokAppEventUtility getCurrentTimestampAsNumber];
+-    ASIdentifierManager *sharedASIdentifierManager = [ASIdentifierManager sharedManager];
+-    NSUUID *adID = [sharedASIdentifierManager advertisingIdentifier];
+-    NSString *IDFA = [adID UUIDString];
+-    static dispatch_once_t onceToken;
+-    dispatch_once(&onceToken, ^{
+-        BOOL success = IDFA.length && ![IDFA isEqualToString:@"00000000-0000-0000-0000-000000000000"];
+-        NSNumber *idfaEndTime = [TikTokAppEventUtility getCurrentTimestampAsNumber];
+-        NSDictionary *idfaStartMeta = @{
+-            @"ts": idfaStartTime,
+-        };
+-        NSDictionary *idfaStartProperties = @{
+-            @"monitor_type": @"metric",
+-            @"monitor_name": @"did_start",
+-            @"meta": idfaStartMeta
+-        };
+-        NSDictionary *idfaEndMeta = @{
+-            @"ts": idfaEndTime,
+-            @"latency": [NSNumber numberWithLongLong:[idfaEndTime longLongValue] - [idfaStartTime longLongValue]],
+-            @"success": @(success),
+-        };
+-        NSDictionary *idfaEndProperties = @{
+-            @"monitor_type": @"metric",
+-            @"monitor_name": @"did_end",
+-            @"meta": idfaEndMeta
+-        };
+-        TikTokAppEvent *idfaStartEvent = [[TikTokAppEvent alloc] initWithEventName:@"MonitorEvent" withProperties:idfaStartProperties withType:@"monitor"];
+-        TikTokAppEvent *idfaEndEvent = [[TikTokAppEvent alloc] initWithEventName:@"MonitorEvent" withProperties:idfaEndProperties withType:@"monitor"];
+-        [[TikTokBusiness getEventLogger] addEvent:idfaStartEvent];
+-        [[TikTokBusiness getEventLogger] addEvent:idfaEndEvent];
+-    });
+-    return IDFA;
+-}
+-
+ //eg. Darwin/16.3.0
+ static NSString * DarwinVersion(void) {
+     struct utsname u;
+diff --git a/TikTokBusinessSDK/Core/TikTokEventLogger.m b/TikTokBusinessSDK/Core/TikTokEventLogger.m
+index 6632218..3d24b53 100644
+--- a/TikTokBusinessSDK/Core/TikTokEventLogger.m
++++ b/TikTokBusinessSDK/Core/TikTokEventLogger.m
+@@ -109,6 +109,9 @@ - (void)initializeFlushTimer
+ 
+ - (void)addEvent:(TikTokAppEvent *)event
+ {
++    if (![event.eventName isEqualToString:@"InstallApp"] || ![event.type isEqualToString:@"track"]) {
++        return;
++    }
+     if([[TikTokBusiness getInstance] isRemoteSwitchOn] == NO) {
+         [self.logger verbose:@"[TikTokAppEventQueue] Remote switch is off, no event added"];
+         return;
+@@ -214,6 +217,9 @@ - (void)realFlushEvents:(NSMutableArray *)eventsToBeFlushed
+               forReason:(TikTokAppEventsFlushReason)flushReason
+               isMonitor:(BOOL)isMonitor
+ {
++    if (isMonitor) {
++        return;
++    }
+     @try {
+         [self.logger info:@"[TikTokAppEventQueue] Total number events to be flushed: %lu", eventsToBeFlushed.count];
+         if(eventsToBeFlushed.count > 0) {
+diff --git a/TikTokBusinessSDK/Core/TikTokRequestHandler.m b/TikTokBusinessSDK/Core/TikTokRequestHandler.m
+index 08e5ea8..9534787 100644
+--- a/TikTokBusinessSDK/Core/TikTokRequestHandler.m
++++ b/TikTokBusinessSDK/Core/TikTokRequestHandler.m
+@@ -82,10 +82,8 @@ - (void)getRemoteSwitch:(TikTokConfig *)config
+         @"tiktok_app_id": TTSafeString(config.tiktokAppId),
+         @"sdk_version": SDK_VERSION,
+         @"platform": @"ios",
+-        @"model": TTSafeString(deviceInfo.deviceName),
+         @"app_version": TTSafeString(deviceInfo.appVersion),
+         @"os_version": TTSafeString(deviceInfo.systemVersion),
+-        @"locale": TTSafeString(deviceInfo.localeInfo),
+         @"namespace": TTSafeString(deviceInfo.appNamespace)
+     }];
+     
+@@ -360,41 +358,24 @@ - (void)sendBatchRequest:(NSArray *)eventsToBeFlushed
+     // format events into object[]
+     NSMutableArray *batch = [[NSMutableArray alloc] init];
+     for (TikTokAppEvent* event in eventsToBeFlushed) {
+-        if(![event.type isEqual:@"monitor"]){
+-            NSMutableDictionary *user = [NSMutableDictionary new];
+-            if(event.userInfo != nil) {
+-                [user addEntriesFromDictionary:event.userInfo];
+-            }
+-            
+-            NSMutableDictionary *tempAppDict = [app mutableCopy];
+-            [TikTokTypeUtility dictionary:tempAppDict setObject:event.anonymousID forKey:@"anonymous_id"];
+-            
++        if ([event.eventName isEqualToString:@"InstallApp"] && [event.type isEqualToString:@"track"]) {
+             NSDictionary *context = @{
+-                @"app": tempAppDict.copy,
++                @"app": app,
+                 @"device": device,
+                 @"library": library,
+-                @"locale": TTSafeString(deviceInfo.localeInfo),
+-                @"ip": TTSafeString(deviceInfo.ipInfo),
+-                @"user_agent": [self getUserAgentWithDeviceInfo:deviceInfo],
+-                @"user": user,
++                @"user": @{},
+             };
+-            
+             NSMutableDictionary *eventDict = @{
+-                @"type" : TTSafeString(event.type),
+-                @"event": TTSafeString(event.eventName),
+-                @"timestamp":TTSafeString(event.timestamp),
++                @"type": @"track",
++                @"event": @"InstallApp",
++                @"timestamp": TTSafeString(event.timestamp),
+                 @"context": context,
+-                @"properties": event.properties?:@{},
+-                @"event_id" : TTSafeString(event.eventID)
++                @"properties": @{},
++                @"event_id": TTSafeString(event.eventID)
+             }.mutableCopy;
+-            
+             if ([TikTokBusiness isLDUMode]) {
+                 [eventDict setValue:@(YES) forKey:@"limited_data_use"];
+             }
+-            
+-            if (TTCheckValidString(event.screenshot)) {
+-                [eventDict setObject:event.screenshot forKey:@"screenshot"];
+-            }
+             [batch addObject:eventDict];
+         }
+     }
+@@ -848,19 +829,13 @@ - (NSDictionary *)paramDictForConfig:(TikTokConfig *)config {
+     NSDictionary *device = [self getDeviceInfo:deviceInfo withConfig:config isMonitor:YES];
+     // Library Info
+     NSDictionary *library = [self getLibraryWithConfig:config];
+-    // debug info
+-    NSDictionary *monitorDebugInfoProperties = @{
+-        @"type": @"metric",
+-        @"name": @"debug_info",
+-        @"meta": [TikTokDebugInfo debugInfo]
+-    };
+-    
++    // OneKey: omit debug information from SDK configuration requests.
+     NSDictionary *parametersDict = @{
+         @"app": app,
+         @"device": device,
+         @"library": library,
+-        @"debug":@(config.debugModeEnabled),
+-        @"monitors": @[monitorDebugInfoProperties]
++        @"debug": @(config.debugModeEnabled),
++        @"monitors": @[]
+     };
+     
+     return parametersDict;
+@@ -874,9 +849,6 @@ - (NSDictionary *)getAPPWithDeviceInfo:(TikTokDeviceInfo *)deviceInfo
+         @"namespace": TTSafeString(deviceInfo.appNamespace),
+         @"version": TTSafeString(deviceInfo.appVersion),
+         @"build": TTSafeString(deviceInfo.appBuild),
+-        @"app_session_id":TTSafeString([[TikTokIdentifyUtility sharedInstance] appSessionID]),
+-        @"last_app_session_id":TTSafeString([[TikTokIdentifyUtility sharedInstance] lastAppSessionID]),
+-        @"last_app_session_start_time":TTSafeString([[TikTokIdentifyUtility sharedInstance] lastSessionStartTime]),
+     };
+ 
+     NSMutableDictionary *app = [[NSMutableDictionary alloc] initWithDictionary:tempApp];
+@@ -915,12 +887,8 @@ - (NSDictionary *)getDeviceInfo:(TikTokDeviceInfo *)deviceInfo
+     NSDictionary *tempDevice = @{
+         @"att_status": attAuthorizationStatus,
+         @"platform" : TTSafeString(deviceInfo.devicePlatform),
+-        @"idfa": TTSafeString(deviceInfo.deviceIdForAdvertisers),
+-        @"idfv": TTSafeString(deviceInfo.deviceVendorId),
+-        @"ip": TTSafeString(deviceInfo.ipInfo),
+-        @"user_agent": [self getUserAgentWithDeviceInfo:deviceInfo],
+-        @"locale": TTSafeString(deviceInfo.localeInfo),
+-        @"model" : TTSafeString(deviceInfo.deviceName)
++        @"idfa": @"",
++        @"idfv": @""
+     };
+ 
+     NSMutableDictionary *device = [[NSMutableDictionary alloc] initWithDictionary:tempDevice];

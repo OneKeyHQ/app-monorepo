@@ -7,6 +7,7 @@ const macCatalystExcludedDependencies = [
   '@onramper/onramper-react-native',
   '@phantom/react-native-juicebox-sdk',
   '@shopify/react-native-skia',
+  '@tiktok-for-business/react-native-sdk',
   '@walletconnect/react-native-compat',
   'jpush-react-native',
 ];
