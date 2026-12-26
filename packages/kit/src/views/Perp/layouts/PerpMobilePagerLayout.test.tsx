@@ -35,7 +35,6 @@ let mockUnderlineX: number | undefined;
 const mockOuterSetPage = jest.fn();
 let mockKeypad: ITradingKeypad;
 let mockBannerViewport: RefObject<HTMLDivElement | null>;
-let mockOrdersLayout: ((height: number) => void) | undefined;
 let mockSetChartOverlayOpen: (open: boolean) => void;
 const mockScroll = jest.fn();
 const mockOffsets = new Map<string, (y: number) => void>();
@@ -48,6 +47,7 @@ const mockOrders = [
   { coin: 'BTC', oid: 2 },
 ];
 
+let mockTwapStart: number | undefined;
 let mockMode: 'perp' | 'spot' = 'perp';
 let mockCoin = 'ETH';
 let mockInfoLoading = false;
@@ -63,23 +63,24 @@ jest.mock('react-native', () => ({
   View: ({
     children,
     ref,
-    onLayout,
     style,
+    pointerEvents,
+    accessibilityElementsHidden,
   }: PropsWithChildren<{
-    onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
     ref?: RefObject<HTMLDivElement | null>;
     style?: React.CSSProperties;
-  }>) => {
-    if (onLayout) {
-      mockOrdersLayout = (height) =>
-        onLayout({ nativeEvent: { layout: { height } } });
-    }
-    return (
-      <div ref={ref} style={style}>
-        {children}
-      </div>
-    );
-  },
+    pointerEvents?: string;
+    accessibilityElementsHidden?: boolean;
+  }>) => (
+    <div
+      ref={ref}
+      style={style}
+      data-pointer-events={pointerEvents}
+      aria-hidden={accessibilityElementsHidden}
+    >
+      {children}
+    </div>
+  ),
   Dimensions: { get: () => ({ width: 400, height: 800 }) },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }));
@@ -342,6 +343,8 @@ jest.mock('@onekeyhq/kit/src/components/AppPager', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useSpotPairDisplayMapAtom: () => [{}],
+  useSpotPairDisplayNameMapAtom: () => [{}],
   usePerpsCustomSettingsAtom: () => [{ chartPosition: 'top' }],
   usePerpsActiveAccountAtom: () => [{ accountAddress: mockOwner }],
   usePerpsActiveAssetAtom: () => [{ coin: mockCoin }],
@@ -365,7 +368,26 @@ jest.mock('../hooks/usePerpsAccountScopedCacheAddress', () => ({
   usePerpsAccountSelectionState: () => ({ isAccountSelectionResolved: true }),
 }));
 jest.mock('../hooks/usePerpsAccountScopedActiveTwapOrders', () => ({
-  usePerpsAccountScopedActiveTwapOrders: () => ({ twapOrders: [] }),
+  usePerpsAccountScopedActiveTwapOrders: () => ({
+    activeRuntimeInfoById: new Map(),
+    twapOrders:
+      mockTwapStart === undefined
+        ? []
+        : [
+            {
+              twapId: 1,
+              state: {
+                coin: 'ETH',
+                timestamp: mockTwapStart,
+                minutes: 5,
+                executedSz: '0',
+                executedNtl: '0',
+                sz: '1',
+                side: 'B',
+              },
+            },
+          ],
+  }),
 }));
 jest.mock('../hooks/useVisibleSpotHoldingsCount', () => ({
   useVisibleSpotHoldingsCount: () => 0,
@@ -400,10 +422,9 @@ jest.mock(
   '../components/OrderInfoPanel/Components/PerpPositionsEmptyState',
   () => ({}),
 );
-jest.mock(
-  '../components/OrderInfoPanel/Components/MobileTwapOpenOrdersRow',
-  () => ({}),
-);
+jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
+  ListItem: ({ children }: PropsWithChildren) => <div>{children}</div>,
+}));
 jest.mock('../components/OrderInfoPanel/Components/OrderInfoSubTabs', () => ({
   OrderInfoSubTabs: () => null,
 }));
@@ -414,7 +435,10 @@ jest.mock(
 jest.mock('../components/OrderInfoPanel/hooks/useOpenOrderActions', () => ({
   useOpenOrderActions: () => ({ chasingOrderIds: new Set() }),
 }));
-jest.mock('../components/OrderInfoPanel/utils', () => ({}));
+jest.mock('../components/OrderInfoPanel/utils', () => ({
+  getOrderAssetDisplayName: (coin: string) => coin,
+  getTwapSideInfo: () => ({ text: 'Long' }),
+}));
 jest.mock('../components/OrderInfoPanel/Components/PositionsRow', () => ({
   PositionRow: ({
     mockedPosition,
@@ -498,7 +522,9 @@ jest.mock('../components/TradingPanel/PerpTradingPanel', () => ({
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useHyperliquidActions: () => ({ current: { loadTwapData: jest.fn() } }),
-  useTradeRouteViewStateAtom: () => [{}],
+  useTradeRouteViewStateAtom: () => [
+    { openOrdersSubTab: mockTwapStart === undefined ? 'basic' : 'twap' },
+  ],
   useActiveTradeInstrumentAtom: () => [{ coin: mockCoin, mode: mockMode }],
   usePerpsActivePositionAtom: () => {
     const frame = useContext(mockFrame);
@@ -758,18 +784,19 @@ it('leaves the chart to the column beside the form on a tablet in landscape', ()
   expect(market.queryByTestId('page-orderbook')).toBeNull();
 });
 
-it('previews first visits and hidden orders without mounting or activating the destination', () => {
+const selectTab = (tabName: ETabName, index: number) => {
+  const prevTabName = mockFocusedTab;
+  mockFocusedTab = tabName;
+  act(() =>
+    mockPager.onTabChange?.({ tabName, index, prevIndex: 0, prevTabName }),
+  );
+};
+
+it('previews unvisited tabs and retains filtered orders without interaction between visits', () => {
   mockFocusedTab = ETabName.Positions;
   const view = render(<PerpMobilePagerLayout />);
   const orders = within(view.getByTestId(ETabName.OpenOrders));
   const balances = within(view.getByTestId(ETabName.Balances));
-  const selectTab = (tabName: ETabName, index: number) => {
-    const prevTabName = mockFocusedTab;
-    mockFocusedTab = tabName;
-    act(() =>
-      mockPager.onTabChange?.({ tabName, index, prevIndex: 0, prevTabName }),
-    );
-  };
 
   // The previews are available during a partial swipe, even with no selection event.
   expect(orders.getByTestId('preview')).toBeTruthy();
@@ -785,21 +812,56 @@ it('previews first visits and hidden orders without mounting or activating the d
   expect(balances.queryByRole('button')).toBeNull();
 
   selectTab(ETabName.OpenOrders, 1);
-  expect(orders.getByRole('button')).toBeTruthy();
+  const row = orders.getByTestId('order-row');
+  expect(row.textContent).toBe('ETH');
   expect(orders.queryByTestId('preview')).toBeNull();
-  act(() => mockOrdersLayout?.(1240));
   selectTab(ETabName.Balances, 2);
-  expect(orders.getByTestId('preview').parentElement?.style.minHeight).toBe(
-    '1240px',
-  );
-  expect(orders.queryByRole('button')).toBeNull();
+  expect(orders.queryByTestId('preview')).toBeNull();
+  expect(orders.getByTestId('order-row')).toBe(row);
+  expect(
+    row.closest('[data-pointer-events="none"]')?.getAttribute('aria-hidden'),
+  ).toBe('true');
+  mockCoin = 'BTC';
   selectTab(ETabName.OpenOrders, 1);
-  expect(orders.getByRole('button').parentElement?.style.minHeight).toBe('');
-  act(() => mockOrdersLayout?.(280));
-  selectTab(ETabName.Balances, 2);
-  expect(orders.getByTestId('preview').parentElement?.style.minHeight).toBe(
-    '280px',
-  );
+  expect(orders.getByTestId('order-row').textContent).toBe('BTC');
+  expect(orders.queryByText('ETH')).toBeNull();
+  expect(orders.getByTestId('order-row')).not.toBe(row);
+  expect(
+    orders.getByTestId('order-row').closest('[data-pointer-events="auto"]'),
+  ).toBeTruthy();
+  selectTab(ETabName.Positions, 0);
+  expect(orders.queryByTestId('preview')).toBeNull();
+  expect(orders.getByTestId('order-row').textContent).toBe('BTC');
+});
+
+it('pauses the mounted TWAP clock offscreen and catches up immediately on return', () => {
+  jest.useFakeTimers();
+  mockFocusedTab = ETabName.Positions;
+  mockCoin = 'ETH';
+  mockTwapStart = Date.now();
+  try {
+    const view = render(<PerpMobilePagerLayout />);
+    const orders = within(view.getByTestId(ETabName.OpenOrders));
+    selectTab(ETabName.OpenOrders, 1);
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    const clock = orders.getByText('00:00:01 / 5m');
+    selectTab(ETabName.Balances, 2);
+    act(() => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(orders.getByText('00:00:01 / 5m')).toBe(clock);
+    selectTab(ETabName.OpenOrders, 1);
+    expect(orders.getByText('00:00:06 / 5m')).toBe(clock);
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(orders.getByText('00:00:07 / 5m')).toBe(clock);
+  } finally {
+    mockTwapStart = undefined;
+    jest.useRealTimers();
+  }
 });
 
 it('reveals the shared order field in only the focused scroller and dismisses on tab change', () => {

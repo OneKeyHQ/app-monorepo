@@ -588,6 +588,7 @@ function PerpSimpleLayoutContent() {
       hasShownHome={hasShownHome || isBesideDetail}
       favorites={favorites}
       categories={marketCategories}
+      categoriesPending={dynamicTabs === null}
       selectedCategoryId={selectedMarketTab.tabId}
       isHomeFocused={isHomeFocused}
       tokenSearchAliases={tokenSearchAliases}
@@ -914,9 +915,10 @@ function PerpSimpleLayoutContent() {
           ) : null}
         </YStack>
       )}
-      renderCategories={(onSelect, indexDecimal) => (
+      renderCategories={(onSelect, indexDecimal, progressPageIds) => (
         <SimpleMarketCategories
           tabs={categoryTabs}
+          progressPageIds={progressPageIds}
           isLoading={dynamicTabs === null}
           selectedId={selectedMarketTab.tabId}
           onSelect={onSelect}

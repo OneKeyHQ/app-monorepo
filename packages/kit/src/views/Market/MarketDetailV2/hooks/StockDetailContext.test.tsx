@@ -2032,6 +2032,52 @@ describe('Stock detail status freshness', () => {
     expect(second.result.current.isStockDetailReady).toBe(true);
   });
 
+  it.each([
+    [true, 'share', 'token'],
+    [false, 'token', 'share'],
+  ] as const)(
+    'lets this visit decide the price source when cached isOpen=%s just changed',
+    async (wasOpen, previewMode, settledMode) => {
+      let now = 1_800_000_000_000;
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+      service.fetchMarketStockDetail.mockResolvedValueOnce({
+        ...detail,
+        marketStatus: { isOpen: wasOpen },
+      });
+      const first = renderHook(() => useStockDetail(), { wrapper });
+      await waitFor(() =>
+        expect(first.result.current.isStockDetailReady).toBe(true),
+      );
+      expect(first.result.current.priceSource.priceMode).toBe(previewMode);
+      first.unmount();
+
+      // Still inside the status TTL, so the cached quote counts as ready.
+      now += 10_000;
+      const response = createDeferred<IMarketStockPublicDetail>();
+      service.fetchMarketStockDetail.mockReturnValueOnce(response.promise);
+      const second = renderHook(() => useStockDetail(), { wrapper });
+      expect(second.result.current.isStockDetailReady).toBe(true);
+      expect(second.result.current.priceSource.isPriceSourceReady).toBe(true);
+      expect(second.result.current.priceSource.priceMode).toBe(previewMode);
+
+      response.resolve({ ...detail, marketStatus: { isOpen: !wasOpen } });
+      await waitFor(() =>
+        expect(second.result.current.priceSource.priceMode).toBe(settledMode),
+      );
+
+      // This visit's first response locks the default against later polls.
+      service.fetchMarketStockDetail.mockResolvedValueOnce({
+        ...detail,
+        marketStatus: { isOpen: wasOpen },
+      });
+      await act(async () => second.result.current.retryStockDetail());
+      expect(second.result.current.stockDetail?.marketStatus?.isOpen).toBe(
+        wasOpen,
+      );
+      expect(second.result.current.priceSource.priceMode).toBe(settledMode);
+    },
+  );
+
   it.each([undefined, 'previous-ui-session'])(
     'does not trust a cold cache with session %s or renew it on failure',
     async (fetchedInSession) => {

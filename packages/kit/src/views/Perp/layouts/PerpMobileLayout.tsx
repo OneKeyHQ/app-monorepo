@@ -225,10 +225,12 @@ const PANEL_TRACE_NAMES: Record<IPerpMobileInfoTab, string> = {
 export function PerpMobileInfoPanelBody({
   tab,
   isActive,
+  keepMounted,
   onViewTpslOrders,
 }: {
   tab: IPerpMobileInfoTab;
   isActive: boolean;
+  keepMounted?: boolean;
   onViewTpslOrders: () => void;
 }) {
   if (tab === ETabName.Positions) {
@@ -248,6 +250,7 @@ export function PerpMobileInfoPanelBody({
         <PerpOpenOrdersList
           isMobile
           isPanelActive={isActive}
+          keepMounted={keepMounted}
           disableListScroll
         />
       </PerpsCensusProfiler>

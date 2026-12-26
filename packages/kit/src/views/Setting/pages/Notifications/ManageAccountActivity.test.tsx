@@ -18,6 +18,7 @@ let mockWallets: IDBWallet[] = [];
 let mockWalletsLoading = false;
 let mockRefreshWallets: (() => void) | undefined;
 let mockSettings: IAccountActivityNotificationSettings = {};
+let mockMaxAccountCount = 20;
 const mockSaveSettings = jest.fn<
   Promise<void>,
   [IAccountActivityNotificationSettings | undefined]
@@ -111,7 +112,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/notifications', () => ({
-  useNotificationsAtom: () => [{ maxAccountCount: 20 }],
+  useNotificationsAtom: () => [{ maxAccountCount: mockMaxAccountCount }],
 }));
 
 jest.mock('@onekeyhq/shared/src/utils/notificationsUtils', () => ({
@@ -194,6 +195,7 @@ describe('ManageAccountActivity stale account settings', () => {
     mockWalletsLoading = false;
     mockRefreshWallets = undefined;
     mockSettings = {};
+    mockMaxAccountCount = 20;
     mockSaveSettings.mockReset();
     mockSaveSettings.mockResolvedValue(undefined);
     mockConfirm.mockReset();
@@ -227,21 +229,93 @@ describe('ManageAccountActivity stale account settings', () => {
     expect(mockSaveSettings).not.toHaveBeenCalled();
   });
 
-  it('initializes account settings when enabling a wallet without saved settings', async () => {
+  it('enables accounts when enabling a wallet without saved settings', async () => {
     mockWallets = [buildWallet('wallet', ['account'])];
     const { getByText } = render(<ManageAccountActivityPage />);
     await act(async () => undefined);
 
     fireEvent.click(getRowSwitch(getByText('wallet'), true));
-    await waitFor(() =>
-      expect(getLastSavedSettings()).toEqual({ wallet: buildSettings([]) }),
-    );
-
-    fireEvent.click(getRowSwitch(getByText('account')));
     await waitFor(() => expect(getByText('(1/1)')).toBeTruthy());
     expect(getLastSavedSettings()).toEqual({
       wallet: buildSettings(['account']),
     });
+
+    fireEvent.click(getRowSwitch(getByText('account')));
+    await waitFor(() => expect(getByText('(0/1)')).toBeTruthy());
+    expect(getLastSavedSettings()).toEqual({
+      wallet: buildSettings([], ['account']),
+    });
+  });
+
+  // A sync at the free limit of 20 saves the accounts over it as disabled.
+  it.each([
+    { limit: 100, enabledCount: 16 },
+    { limit: 25, enabledCount: 5 },
+    { limit: 20, enabledCount: 0 },
+  ])(
+    'enables $enabledCount of 16 over-limit accounts when the limit is $limit',
+    async ({ limit, enabledCount }) => {
+      const activeIds = Array.from({ length: 20 }, (_, i) => `active-${i + 1}`);
+      const ids = Array.from({ length: 16 }, (_, i) => `account-${i + 1}`);
+      mockMaxAccountCount = limit;
+      mockWallets = [
+        buildWallet('active-wallet', activeIds),
+        buildWallet('wallet', ids),
+      ];
+      mockSettings = {
+        'active-wallet': buildSettings(activeIds),
+        wallet: { ...buildSettings([], ids), enabled: false },
+      };
+      const { getByText } = render(<ManageAccountActivityPage />);
+      await waitFor(() => expect(getByText('(0/16)')).toBeTruthy());
+
+      fireEvent.click(getRowSwitch(getByText('wallet'), true));
+      await waitFor(() =>
+        expect(getByText(`(${enabledCount}/16)`)).toBeTruthy(),
+      );
+
+      expect(getLastSavedSettings()).toEqual({
+        'active-wallet': buildSettings(activeIds),
+        wallet: buildSettings(
+          ids.slice(0, enabledCount),
+          ids.slice(enabledCount),
+        ),
+      });
+      expect(mockConfirm).not.toHaveBeenCalled();
+    },
+  );
+
+  it('enables hidden wallet accounts, including one without saved settings', async () => {
+    const wallet = buildWallet('wallet', ['kept']);
+    wallet.hiddenWallets = [buildWallet('hidden-wallet', ['saved', 'new'])];
+    mockWallets = [wallet];
+    mockSettings = {
+      wallet: buildSettings(['kept']),
+      'hidden-wallet': { ...buildSettings([], ['saved']), enabled: false },
+    };
+    const { getByText } = render(<ManageAccountActivityPage />);
+    await waitFor(() => expect(getByText('(0/2)')).toBeTruthy());
+
+    fireEvent.click(getRowSwitch(getByText('hidden-wallet'), true));
+    await waitFor(() => expect(getByText('(2/2)')).toBeTruthy());
+    expect(getLastSavedSettings()).toEqual({
+      wallet: buildSettings(['kept']),
+      'hidden-wallet': buildSettings(['saved', 'new']),
+    });
+  });
+
+  it('keeps a partial selection after turning the wallet off and on', async () => {
+    mockMaxAccountCount = 100;
+    mockWallets = [buildWallet('wallet', ['first', 'second', 'third'])];
+    mockSettings = { wallet: buildSettings(['second'], ['first', 'third']) };
+    const { getByText } = render(<ManageAccountActivityPage />);
+    await waitFor(() => expect(getByText('(1/3)')).toBeTruthy());
+
+    fireEvent.click(getRowSwitch(getByText('wallet'), true));
+    await waitFor(() => expect(getByText('(0/3)')).toBeTruthy());
+    fireEvent.click(getRowSwitch(getByText('wallet'), true));
+    await waitFor(() => expect(getByText('(1/3)')).toBeTruthy());
+    expect(getLastSavedSettings()).toEqual(mockSettings);
   });
 
   it.each(['wallet', 'account'] as const)(

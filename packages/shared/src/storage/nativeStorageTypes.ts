@@ -50,6 +50,13 @@ export type INativeAppStorageRepairSummary = {
   scanComplete: boolean;
 };
 
+// An empty scan can repair the marker. The executor still verifies MMKV writes.
+export function canCompleteAppStorageRepair(
+  summary: INativeAppStorageRepairSummary,
+) {
+  return summary.scanComplete === true && summary.failedCount === 0;
+}
+
 export type INativeAppStorageMigrationStatus = {
   errorMessage: string | null;
 };
