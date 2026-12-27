@@ -35,6 +35,7 @@ import { SiteLight } from './SiteLight';
 import { partsOf } from './tabRules';
 import { DesktopBrowserTestIDs } from './testIDs';
 import { useAskAddress } from './useAskAddress';
+import { useRealAddress } from './useRealAddress';
 import { useSiteAccounts } from './useSiteAccounts';
 import { useSiteLoad } from './useSiteLoad';
 import { useToggleBookmark } from './useTabs';
@@ -317,6 +318,7 @@ function SiteField({ tab, load }: { tab: IWebTab; load: ILoad }) {
 }
 
 export function SiteBar({ tab }: { tab: IWebTab }) {
+  useRealAddress(tab);
   const load = useSiteLoad(tab);
   return (
     <>

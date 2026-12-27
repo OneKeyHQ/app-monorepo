@@ -4,34 +4,21 @@
 // turning into Stop goes by this too.
 import { useEffect, useRef, useState } from 'react';
 
-import { webviewRefs } from '../utils/explorerUtils';
+import { isLoadingPage, whenView } from './siteView';
 
 import type { ILoad } from './SiteLight';
-import type { IElectronWebView } from '../../../components/WebView/types';
+import type { INavigation, IView } from './siteView';
 import type { IWebTab } from '../types';
 
 const ASKED = 0.1;
 const ANSWERED = 0.45;
 const READABLE = 0.8;
 
-// Electron has it; the app's type for the view doesn't list it.
-type IView = IElectronWebView & { isLoadingMainFrame: () => boolean };
-
-const isLoadingPage = (view: IView) => {
-  try {
-    return view.isLoadingMainFrame();
-  } catch {
-    // The view can't be asked before its first page is readable, so it is loading that one.
-    return true;
-  }
-};
-
 export function useSiteLoad(tab: IWebTab) {
   const { id, url } = tab;
   const [load, setLoad] = useState<ILoad>();
   const known = useRef<IView>(undefined);
   useEffect(() => {
-    let view: IView | undefined;
     const start = () =>
       setLoad((last) => ({ run: (last?.run ?? 0) + 1, at: ASKED }));
     const reach = (at: number) =>
@@ -39,10 +26,7 @@ export function useSiteLoad(tab: IWebTab) {
         last && !last.done ? { ...last, at: Math.max(last.at, at) } : last,
       );
     const onStart = (event: Event) => {
-      const { isMainFrame, isInPlace } = event as Event & {
-        isMainFrame?: boolean;
-        isInPlace?: boolean;
-      };
+      const { isMainFrame, isInPlace } = event as INavigation;
       if (isMainFrame && !isInPlace) start();
     };
     const onAnswer = () => reach(ANSWERED);
@@ -54,15 +38,7 @@ export function useSiteLoad(tab: IWebTab) {
           ? { ...last, at: last.at < READABLE ? last.at : 1, done: true }
           : last,
       );
-    // A site just opened gets its view a moment later and nothing here is told, so this looks for it. A blocked site
-    // never gets one: the looking ends, and starts again with the next address.
-    let timer: ReturnType<typeof setTimeout>;
-    const attach = (tries: number) => {
-      view = webviewRefs[id]?.innerRef as IView | undefined;
-      if (!view) {
-        if (tries > 0) timer = setTimeout(() => attach(tries - 1), 50);
-        return;
-      }
+    return whenView(id, (view) => {
       view.addEventListener('did-start-navigation', onStart);
       view.addEventListener('did-navigate', onAnswer);
       view.addEventListener('dom-ready', onReadable);
@@ -72,15 +48,13 @@ export function useSiteLoad(tab: IWebTab) {
         known.current = view;
         if (isLoadingPage(view)) start();
       }
-    };
-    attach(100);
-    return () => {
-      clearTimeout(timer);
-      view?.removeEventListener('did-start-navigation', onStart);
-      view?.removeEventListener('did-navigate', onAnswer);
-      view?.removeEventListener('dom-ready', onReadable);
-      view?.removeEventListener('did-stop-loading', onStop);
-    };
+      return () => {
+        view.removeEventListener('did-start-navigation', onStart);
+        view.removeEventListener('did-navigate', onAnswer);
+        view.removeEventListener('dom-ready', onReadable);
+        view.removeEventListener('did-stop-loading', onStop);
+      };
+    });
   }, [id, url]);
   return load;
 }
