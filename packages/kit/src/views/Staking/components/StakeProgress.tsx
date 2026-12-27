@@ -277,11 +277,13 @@ export function StakeTaskProgress({
                     : '$textSubdued'
                 }
                 numberOfLines={1}
+                aria-label={
+                  step.status === 'submitted'
+                    ? `${step.label} (${intl.formatMessage({ id: ETranslations.feedback_transaction_submitted })})`
+                    : undefined
+                }
               >
                 {step.label}
-                {step.status === 'submitted'
-                  ? ` (${intl.formatMessage({ id: ETranslations.feedback_transaction_submitted })})`
-                  : null}
               </SizableText>
             </XStack>
           </Fragment>
