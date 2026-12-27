@@ -980,12 +980,15 @@ function RouteRow({
   // As in the deposit window, only usable picks are white on light.
   let cardColor: IColorTokens = '$bgSubdued';
   if (isLit) cardColor = isLight && !needsAccount ? '$bg' : '$bgActive';
-  const choiceProps = isPressable
-    ? ({ role: 'radio', 'aria-checked': isSelected } as const)
-    : undefined;
   // A market the plan can't use has no check, but one that waits on another
   // account keeps it
   const hasCheck = !isBlocked || (needsAccount && isSelected);
+  // As the deposit window's offers: one that can't be pressed is still a choice
+  const choiceProps = {
+    role: 'radio',
+    'aria-checked': isOpen && hasCheck,
+    'aria-disabled': isPressable ? undefined : true,
+  } as const;
   // A kind of token on a side: the pair's logos lead, the figures and the
   // reason line start under the market's name past them
   const isPair = Boolean(item.pairLabel);

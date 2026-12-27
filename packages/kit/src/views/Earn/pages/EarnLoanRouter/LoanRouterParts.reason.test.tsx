@@ -35,15 +35,28 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     bg,
     borderColor,
+    role,
+    'aria-checked': isChecked,
+    'aria-disabled': isDisabled,
   }: {
     children?: ReactNode;
     testID?: string;
     bg?: string;
     borderColor?: string;
+    role?: string;
+    'aria-checked'?: boolean;
+    'aria-disabled'?: boolean;
   }) =>
     React.createElement(
       'div',
-      { 'data-testid': testID, 'data-bg': bg, 'data-border': borderColor },
+      {
+        role,
+        'aria-checked': isChecked,
+        'aria-disabled': isDisabled,
+        'data-testid': testID,
+        'data-bg': bg,
+        'data-border': borderColor,
+      },
       children,
     );
   return {
@@ -334,6 +347,32 @@ describe('the picked market', () => {
       expect(lookOf('aave')).toEqual(PICKED);
       expect(hasCheck('aave')).toBe(true);
     });
+
+    // Read out as it looks, and the window's list opens on the one checked
+    it.each([
+      { text: 'can take the loan', checked: 'true', disabled: null },
+      {
+        text: 'needs a different account',
+        block: { kind: 'account' },
+        checked: 'true',
+        disabled: 'true',
+      },
+      {
+        text: 'lends nothing',
+        block: { kind: 'borrowable' },
+        checked: 'false',
+        disabled: 'true',
+      },
+    ] as const)(
+      'is a choice that says it has its check where it $text',
+      ({ checked, disabled, ...rest }) => {
+        renderPicked({ block: 'block' in rest ? rest.block : undefined });
+        const row = screen.getByTestId('earn-loan-route-aave');
+        expect(row.getAttribute('role')).toBe('radio');
+        expect(row.getAttribute('aria-checked')).toBe(checked);
+        expect(row.getAttribute('aria-disabled')).toBe(disabled);
+      },
+    );
   });
 
   describe('as a card on the phone', () => {

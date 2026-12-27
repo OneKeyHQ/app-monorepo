@@ -16,7 +16,7 @@ const initialIsRuntimeBrowser = platformEnv.isRuntimeBrowser;
 // by its scroll, and a scroll that stops at the last row
 const list = { height: 0, rows: 12, scrollTop: 0 };
 
-function List({ picked }: { picked: number }) {
+function List({ picked }: { picked?: number }) {
   const scrollRef = useRef({
     getScrollableNode: () => document.querySelector('[data-list]'),
   } as unknown as IScrollViewRef);
@@ -40,12 +40,13 @@ beforeEach(() => {
   platformEnv.isRuntimeBrowser = true;
   Object.assign(list, { height: 300, scrollTop: 0 });
   jest
-    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-    .mockImplementation(function rect(this: HTMLElement) {
-      const { row } = this.dataset;
-      const top = row ? Number(row) * ROW_HEIGHT - list.scrollTop : 0;
-      return { top, height: row ? ROW_HEIGHT : list.height } as DOMRect;
+    .spyOn(HTMLElement.prototype, 'offsetTop', 'get')
+    .mockImplementation(function top(this: HTMLElement) {
+      return Number(this.dataset.row ?? 0) * ROW_HEIGHT;
     });
+  jest
+    .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+    .mockImplementation(() => ROW_HEIGHT);
   jest
     .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
     .mockImplementation(() => list.height);
@@ -88,6 +89,50 @@ describe('a list in a window', () => {
     list.height = 300;
     frames(1);
     expect(list.scrollTop).toBe(420);
+  });
+
+  // A market has its check only once every market's figures are in, seconds
+  // after the rows on a slow connection
+  it('waits for a pick that comes in after the rows', () => {
+    const view = render(<List />);
+    frames(250);
+    expect(list.scrollTop).toBe(0);
+    view.rerender(<List picked={9} />);
+    frames(1);
+    expect(list.scrollTop).toBe(420);
+  });
+
+  // The deposit window's list scrolls to its pick as it mounts, before the
+  // window has its size
+  it('goes on from where the list has brought its pick in by itself', () => {
+    list.height = 360;
+    render(<List picked={9} />);
+    list.scrollTop = 300;
+    frames(1);
+    expect(list.scrollTop).toBe(300);
+    list.height = 300;
+    frames(1);
+    expect(list.scrollTop).toBe(420);
+  });
+
+  it('leaves a list scrolled by hand before its pick came in', () => {
+    const view = render(<List />);
+    frames(20);
+    list.scrollTop = 60;
+    frames(1);
+    view.rerender(<List picked={9} />);
+    frames(4);
+    expect(list.scrollTop).toBe(60);
+  });
+
+  // Five rows show: the fourth has one under it, the fifth ends at the edge
+  it.each([
+    { row: 3, top: 0, text: 'stays put for a pick well in view' },
+    { row: 4, top: 120, text: "moves for one against the list's edge" },
+  ])('$text', ({ row, top }) => {
+    render(<List picked={row} />);
+    frames(2);
+    expect(list.scrollTop).toBe(top);
   });
 
   it('leaves the list where it is scrolled to by hand', () => {
