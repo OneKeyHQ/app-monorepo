@@ -881,6 +881,19 @@ describe('sortLoansByRisk', () => {
       ]).map(({ name }) => name),
     ).toEqual(['high risk', 'moderate', 'unread', 'healthy', 'healthiest']);
   });
+
+  it.each([
+    ['the healthy one', [loan('healthy', '1.50'), loan('unread')]],
+    ['the one without a figure', [loan('unread'), loan('healthy', '1.50')]],
+  ])(
+    'puts a loan without a figure before one at exactly 1.50, %s read first',
+    (_, loans) => {
+      expect(sortLoansByRisk(loans).map(({ name }) => name)).toEqual([
+        'unread',
+        'healthy',
+      ]);
+    },
+  );
 });
 
 describe('deriveLendingSupply', () => {

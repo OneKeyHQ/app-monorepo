@@ -540,8 +540,10 @@ export const HEALTHY_LOAN_FROM = 1.5;
 export function sortLoansByRisk<
   T extends { healthFactor?: IBorrowHealthFactor },
 >(loans: T[]): T[] {
+  // Just under the healthy line, so a loan at exactly that figure comes after
+  const unreadRank = HEALTHY_LOAN_FROM - Number.EPSILON;
   const rank = (loan: T) =>
-    readLoanHealth(loan.healthFactor).value ?? HEALTHY_LOAN_FROM;
+    readLoanHealth(loan.healthFactor).value ?? unreadRank;
   return loans.toSorted((a, b) => rank(a) - rank(b));
 }
 
