@@ -286,6 +286,7 @@ function findEarnWayOrder({
   tokenAddress,
   since,
   txId,
+  sourceNetworkId,
 }: {
   list: ISwapTxHistory[];
   networkId: string;
@@ -294,12 +295,14 @@ function findEarnWayOrder({
   /** The earliest creation time that counts */
   since: number;
   txId?: string;
+  sourceNetworkId?: string;
 }) {
   const intent: IEModeFundingIntent = {
     stepKey: '',
     tokenAddress,
     armedAt: since,
     txId,
+    sourceNetworkId,
     broadcasted: true,
     broadcastedAt: null,
     seen: false,
@@ -600,6 +603,17 @@ export function useEarnWays({
   const fundingHistory = useMemo(() => {
     if (!fundingRun) return undefined;
     const { resumedOrderKey } = fundingRun;
+    if (resumedOrderKey && fundingRun.transferKey) {
+      const sent = readEarnSentTransfer(fundingRun.transferKey);
+      if (sent?.txId)
+        return findEarnWayOrder({
+          ...fundingRun,
+          list: pendingList,
+          since: 0,
+          txId: sent.txId,
+          sourceNetworkId: sent.way.source?.networkId,
+        });
+    }
     if (resumedOrderKey)
       return pendingList.find(
         (history) => getFundingTxKey(history) === resumedOrderKey,
@@ -645,8 +659,9 @@ export function useEarnWays({
         order: findEarnWayOrder({
           ...target,
           list: pendingList,
-          since: sent.sentAt,
+          since: sent.txId ? 0 : sent.sentAt,
           txId: sent.txId,
+          sourceNetworkId: sent.way.source?.networkId,
         }),
       };
     const order = findEarnWayOrder({
@@ -799,7 +814,10 @@ export function useEarnWays({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const checkHistory = async () => {
       const stored = await backgroundApiProxy.serviceSwap
-        .getSwapHistoryByTxId({ txId })
+        .getSwapHistoryByTxId({
+          txId,
+          replacementNetworkId: fundingRun.way.source?.networkId,
+        })
         .catch(() => undefined);
       if (!active) return;
       const match =
@@ -811,6 +829,7 @@ export function useEarnWays({
           tokenAddress: fundingRun.tokenAddress,
           since: 0,
           txId,
+          sourceNetworkId: fundingRun.way.source?.networkId,
         });
       if (match && isSwapHistoryTerminalStatus(match.status)) settle(match);
       else timer = setTimeout(() => void checkHistory(), FUNDING_POLL_MS);
@@ -1076,7 +1095,7 @@ export function useEarnWays({
             txId,
             startHeld: target.held,
           });
-        markFundingBroadcasted(txId);
+        markFundingBroadcasted(txId, txId ? source.networkId : undefined);
       };
       // The whole payment goes from the form itself: the wallet confirms
       // it there, and its answer ends the run where nothing was sent (12-11)

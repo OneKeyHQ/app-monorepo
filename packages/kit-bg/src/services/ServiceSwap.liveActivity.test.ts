@@ -548,7 +548,19 @@ describe('Swap Live Activity refund polling', () => {
         serviceNetwork: {
           getNetworksByIds: jest.fn().mockResolvedValue({ networks: [] }),
         },
-        simpleDb: { swapHistory: { updateSwapHistoryItem: persist } },
+        simpleDb: {
+          swapHistory: {
+            updateSwapHistoryItem: persist,
+            recoverPendingSwapHistoryItems: jest
+              .fn()
+              .mockResolvedValue(undefined),
+            getSwapHistoryList: async () => [durableHistory],
+            repairSwapHistoryNetworkInfo: async () => ({
+              changed: false,
+              histories: [durableHistory],
+            }),
+          },
+        },
       },
     });
     const first = service.updateSwapHistoryTx({
@@ -571,6 +583,24 @@ describe('Swap Live Activity refund polling', () => {
       (await inAppNotificationAtom.get()).swapHistoryPendingList[0]?.txInfo
         .txId,
     ).toBe('deposit-c');
+    expect(durableHistory.txInfo).toMatchObject({
+      replacedOriginalTxId: 'mock-deposit',
+    });
+    await expect(
+      service.getSwapHistoryByTxId({ txId: 'mock-deposit' }),
+    ).resolves.toBeUndefined();
+    await expect(
+      service.getSwapHistoryByTxId({
+        txId: 'mock-deposit',
+        replacementNetworkId: 'evm--1',
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      service.getSwapHistoryByTxId({
+        txId: 'mock-deposit',
+        replacementNetworkId: 'btc--0',
+      }),
+    ).resolves.toMatchObject({ txInfo: { txId: 'deposit-c' } });
   });
 
   it('does not publish a replacement when its stored history was deleted', async () => {
@@ -934,48 +964,74 @@ describe('Swap Live Activity refund polling', () => {
     expect(cleanup).toHaveBeenCalledWith('server-deposit');
   });
 
-  it('preserves cancellation semantics when the response changes the txId', async () => {
-    const history = createHistory();
-    history.status = ESwapTxHistoryStatus.CANCELING;
-    history.crossChainStatus = undefined;
-    await inAppNotificationAtom.set((pre) => ({
-      ...pre,
-      swapHistoryPendingList: [history],
-    }));
-    const service = new ServiceSwap({
-      backgroundApi: {
-        serviceNetwork: {
-          getNetworksByIds: jest.fn().mockResolvedValue({ networks: [] }),
-        },
-        serviceHistory: {
-          clearLocalHistoryPendingTxByTxId: jest
-            .fn()
-            .mockResolvedValue(undefined),
-        },
-        serviceLiveActivity: {
-          onSwapStatus: jest.fn().mockResolvedValue(undefined),
-        },
-        simpleDb: {
-          swapHistory: {
-            updateSwapHistoryItemIfCurrent: jest.fn(
-              async (item: ISwapTxHistory) => item,
-            ),
+  it.each([false, true])(
+    'preserves cancellation semantics when the response changes the txId (pending first %s)',
+    async (pendingFirst) => {
+      const history = createHistory();
+      history.status = ESwapTxHistoryStatus.CANCELING;
+      if (pendingFirst)
+        history.txInfo.replacedOriginalTxId = 'original-deposit';
+      history.crossChainStatus = undefined;
+      await inAppNotificationAtom.set((pre) => ({
+        ...pre,
+        swapHistoryPendingList: [history],
+      }));
+      const service = new ServiceSwap({
+        backgroundApi: {
+          serviceNetwork: {
+            getNetworksByIds: jest.fn().mockResolvedValue({ networks: [] }),
+          },
+          serviceHistory: {
+            clearLocalHistoryPendingTxByTxId: jest
+              .fn()
+              .mockResolvedValue(undefined),
+          },
+          serviceLiveActivity: {
+            onSwapStatus: jest.fn().mockResolvedValue(undefined),
+          },
+          simpleDb: {
+            swapHistory: {
+              updateSwapHistoryItemIfCurrent: jest.fn(
+                async (item: ISwapTxHistory) => item,
+              ),
+            },
           },
         },
-      },
-    });
-    jest.spyOn(service, 'fetchTxState').mockResolvedValue({
-      state: ESwapTxHistoryStatus.SUCCESS,
-      txId: 'server-deposit',
-    });
-    await service.swapHistoryStatusRunFetch(history, {
-      shouldScheduleNextFetch: false,
-      shouldShowToast: false,
-    });
-    expect(
-      (await inAppNotificationAtom.get()).swapHistoryPendingList[0]?.status,
-    ).toBe(ESwapTxHistoryStatus.CANCELED);
-  });
+      });
+      const fetchStatus = jest
+        .spyOn(service, 'fetchTxState')
+        .mockResolvedValue({
+          state: ESwapTxHistoryStatus.SUCCESS,
+          txId: 'server-deposit',
+        });
+      let current = history;
+      if (pendingFirst) {
+        fetchStatus.mockResolvedValueOnce({
+          state: ESwapTxHistoryStatus.PENDING,
+        });
+        await service.swapHistoryStatusRunFetch(history, {
+          shouldScheduleNextFetch: false,
+          shouldShowToast: false,
+        });
+        const next = (await inAppNotificationAtom.get())
+          .swapHistoryPendingList[0];
+        if (!next) {
+          throw new OneKeyLocalError(
+            'Pending cancellation disappeared during refresh',
+          );
+        }
+        current = next;
+        expect(current.status).toBe(ESwapTxHistoryStatus.CANCELING);
+      }
+      await service.swapHistoryStatusRunFetch(current, {
+        shouldScheduleNextFetch: false,
+        shouldShowToast: false,
+      });
+      expect(
+        (await inAppNotificationAtom.get()).swapHistoryPendingList[0]?.status,
+      ).toBe(ESwapTxHistoryStatus.CANCELED);
+    },
+  );
 
   it('does not restore a deleted row when an old guarded status returns', async () => {
     jest.useRealTimers();

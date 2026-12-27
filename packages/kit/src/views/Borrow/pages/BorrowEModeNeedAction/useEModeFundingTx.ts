@@ -15,6 +15,7 @@ export type IEModeFundingIntent = {
   tokenAddress: string;
   armedAt: number;
   txId?: string;
+  sourceNetworkId?: string;
   broadcasted: boolean;
   /** The real broadcast time; appearance timeout starts here, not at arm. */
   broadcastedAt: number | null;
@@ -101,7 +102,18 @@ export function matchesFundingIntent({
   networkId: string;
   accountId: string;
 }): boolean {
-  if (intent.txId && history.txInfo?.txId !== intent.txId) return false;
+  if (
+    intent.sourceNetworkId &&
+    history.baseInfo?.fromToken?.networkId !== intent.sourceNetworkId
+  )
+    return false;
+  if (
+    intent.txId &&
+    history.txInfo?.txId !== intent.txId &&
+    (!intent.sourceNetworkId ||
+      history.txInfo?.replacedOriginalTxId !== intent.txId)
+  )
+    return false;
   const toToken = history.baseInfo?.toToken;
   if (
     !toToken ||
@@ -172,19 +184,23 @@ export function useEModeFundingTx({
     });
   }, [activeStepKey, activeFundingAddress]);
 
-  const markFundingBroadcasted = useCallback((txId?: string) => {
-    setIntent((current) =>
-      current && !current.broadcasted
-        ? {
-            ...current,
-            txId,
-            seen: txId ? false : current.seen,
-            broadcasted: true,
-            broadcastedAt: Date.now(),
-          }
-        : current,
-    );
-  }, []);
+  const markFundingBroadcasted = useCallback(
+    (txId?: string, sourceNetworkId?: string) => {
+      setIntent((current) =>
+        current && !current.broadcasted
+          ? {
+              ...current,
+              txId,
+              sourceNetworkId,
+              seen: txId ? false : current.seen,
+              broadcasted: true,
+              broadcastedAt: Date.now(),
+            }
+          : current,
+      );
+    },
+    [],
+  );
 
   const disarmFunding = useCallback(() => {
     setIntent(null);

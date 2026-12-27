@@ -4259,9 +4259,23 @@ export default class ServiceSwap extends ServiceBase {
   }
 
   @backgroundMethod()
-  async getSwapHistoryByTxId({ txId }: { txId: string }) {
+  async getSwapHistoryByTxId({
+    txId,
+    replacementNetworkId,
+  }: {
+    txId: string;
+    replacementNetworkId?: string;
+  }) {
     const histories = await this.repairSwapHistoryNetworkInfo();
-    return histories.find((item) => item.txInfo.txId === txId);
+    // Exact lookups keep their previous semantics. A form waiting on the
+    // original hash can opt into the replacement on its source network.
+    return histories.find((item) =>
+      replacementNetworkId
+        ? item.baseInfo.fromToken.networkId === replacementNetworkId &&
+          (item.txInfo.txId === txId ||
+            item.txInfo.replacedOriginalTxId === txId)
+        : item.txInfo.txId === txId,
+    );
   }
 
   @backgroundMethod()
@@ -4909,7 +4923,16 @@ export default class ServiceSwap extends ServiceBase {
         const newHistoryItem = await this.enrichSwapHistoryItemNetworkInfo({
           ...oldHistoryItem,
           date: { ...oldHistoryItem.date, updated },
-          txInfo: { ...oldHistoryItem.txInfo, txId: newTxId },
+          txInfo: {
+            ...oldHistoryItem.txInfo,
+            txId: newTxId,
+            ...(!isPrivateSendSwapHistoryItem(oldHistoryItem)
+              ? {
+                  replacedOriginalTxId:
+                    oldHistoryItem.txInfo.replacedOriginalTxId ?? oldTxId,
+                }
+              : undefined),
+          },
           swapInfo: {
             ...oldHistoryItem.swapInfo,
             ...(liveActivitySnapshot && remoteTrackingEnabled
@@ -5504,7 +5527,14 @@ export default class ServiceSwap extends ServiceBase {
           !isSwapHistoryTerminalStatus(rawStatus);
         currentSwapTxHistory = {
           ...currentSwapTxHistory,
-          status: rawStatus,
+          // A pending read for a locally replaced cancel transaction must
+          // not turn its eventual confirmation into a successful payment.
+          status:
+            currentSwapTxHistory.txInfo.replacedOriginalTxId &&
+            currentSwapTxHistory.status === ESwapTxHistoryStatus.CANCELING &&
+            !isSwapHistoryTerminalStatus(rawStatus)
+              ? ESwapTxHistoryStatus.CANCELING
+              : rawStatus,
           extraStatus: shouldPreserveExistingExtraStatus
             ? (txStatusRes.extraStatus ?? currentSwapTxHistory.extraStatus)
             : txStatusRes.extraStatus,

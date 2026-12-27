@@ -1299,6 +1299,8 @@ export interface ISwapTxHistory {
   };
   txInfo: {
     txId?: string;
+    /** The first deposit hash, carried only by a locally replaced order. */
+    replacedOriginalTxId?: string;
     useOrderId?: boolean;
     orderId?: string; // swft orderId
     sender: string;

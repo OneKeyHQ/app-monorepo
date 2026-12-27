@@ -1508,7 +1508,9 @@ it.each(['success', 'failed', 'unknown'])(
       need: { ...need, amount: '0.0087', held: '0.8' },
     });
     await waitFor(() =>
-      expect(mockReadHistory).toHaveBeenCalledWith({ txId: order.txInfo.txId }),
+      expect(mockReadHistory).toHaveBeenCalledWith(
+        expect.objectContaining({ txId: order.txInfo.txId }),
+      ),
     );
     if (status === 'success')
       await waitFor(() => expect(reopened.result.current.landed).toBe('0.001'));
@@ -1516,5 +1518,79 @@ it.each(['success', 'failed', 'unknown'])(
       expect(reopened.result.current.landed).toBeUndefined();
       expect(reopened.result.current.phase).not.toBe('added');
     }
+  },
+);
+
+it.each([
+  { reopen: false, status: 'success' },
+  { reopen: true, status: 'success' },
+  { reopen: true, status: 'canceled' },
+  { reopen: false, status: 'canceled' },
+])(
+  'follows a replaced bridge, reopened $reopen, outcome $status (OK-69814)',
+  async ({ reopen, status }) => {
+    const original = makeOrder({ created: Date.now() + 10_000 });
+    const txId = original.txInfo.txId;
+    const base = props({
+      need: { ...need, amount: '0.0071', held: '0.5' },
+      purpose: 'balance',
+      sources: [sources[0]],
+      transfer: {
+        source: sources[0],
+        fromAmount: '0.0071',
+        scope: `replace-${String(reopen)}-${status}`,
+      },
+      sendTransfer: async (_, options) => {
+        options.onBroadcast(txId);
+        return true;
+      },
+    });
+    mockReadHistory.mockResolvedValue(undefined);
+    const first = renderWays(base);
+    await waitFor(() => expect(first.result.current.visible).toBe(true));
+    await act(async () => {
+      await first.result.current.run();
+    });
+    mockPending.swapHistoryPendingList = [original];
+    first.rerender(base);
+    if (reopen) first.unmount();
+    const active = reopen ? renderWays(base) : first;
+    const replacement = {
+      ...original,
+      txInfo: { txId: 'replacement-b', replacedOriginalTxId: txId },
+    };
+    const unrelated = {
+      ...replacement,
+      status: 'success',
+      baseInfo: {
+        ...original.baseInfo,
+        fromToken: { ...original.baseInfo.fromToken, networkId: 'evm--10' },
+      },
+    };
+    mockPending.swapHistoryPendingList = [unrelated, replacement];
+    const grown = {
+      ...base,
+      need: { ...need, amount: '0.0071', held: '0.52' },
+    };
+    active.rerender(grown);
+    expect(active.result.current.phase).toBe('funding');
+    expect(active.result.current.landed).toBeUndefined();
+    mockPending.swapHistoryPendingList = [
+      unrelated,
+      {
+        ...replacement,
+        status,
+        txInfo: { ...replacement.txInfo, txId: 'replacement-c' },
+      },
+    ];
+    active.rerender(grown);
+    await waitFor(() =>
+      expect(active.result.current.phase).toBe(
+        status === 'success' ? 'added' : 'idle',
+      ),
+    );
+    expect(active.result.current.landed).toBe(
+      status === 'success' ? '0.001' : undefined,
+    );
   },
 );
