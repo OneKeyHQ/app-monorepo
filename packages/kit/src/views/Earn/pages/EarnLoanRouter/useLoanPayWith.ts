@@ -85,7 +85,7 @@ import {
 } from '../EarnRouter/earnRouterSwapHistory';
 import { sendEarnTransfer } from '../EarnRouter/earnTransferSend';
 
-import { loanOperationKey, pickLoanPayToken } from './loanRouter.utils';
+import { loanOperationKeys, pickLoanPayToken } from './loanRouter.utils';
 import {
   getLoanPayPathForToken,
   getLoanWrappedFundingToken,
@@ -98,6 +98,7 @@ import type { IEarnDesktopMarketReserves } from '../../components/desktopHome/ea
 import type { IEarnWaysSendTransfer } from '../../components/EarnWaysRow';
 import type { IEarnRouterPayToken } from '../EarnRouter/earnRouter.utils';
 import type {
+  IEarnSwapAccount,
   IEarnSwapPrepared,
   IEarnSwapReason,
 } from '../EarnRouter/earnRouterSwap';
@@ -169,6 +170,24 @@ const toSwapToken = (networkId: string, item: IEarnRouterPayToken) =>
     token: item.token,
     priceUsd: item.priceUsd,
   });
+
+function supplyScopes(route: ILoanRoute, account: IEarnSwapAccount) {
+  return loanOperationKeys(
+    {
+      route,
+      networkAccountId: account.accountId,
+      accountAddress: account.address,
+    },
+    'supply',
+  );
+}
+
+async function hasPriorSupply(keys: string[]) {
+  const supplies = await Promise.all(
+    keys.map((key) => readHeldEarnFunding(key)),
+  );
+  return supplies.some(Boolean);
+}
 
 export function useLoanPayWith({
   route,
@@ -1270,18 +1289,10 @@ export function useLoanPayWith({
           setPickedKey(undefined);
         }
       };
+      const conflictScopes = supplyScopes(route, account);
       let retained: Awaited<ReturnType<typeof readHeldEarnFunding>>;
       try {
-        const priorSupply = await readHeldEarnFunding(
-          loanOperationKey(
-            {
-              route,
-              networkAccountId: account.accountId,
-              accountAddress: account.address,
-            },
-            'supply',
-          ),
-        );
+        const priorSupply = await hasPriorSupply(conflictScopes);
         if (!isCurrent() || (isSendCurrent && !isSendCurrent()))
           return undefined;
         if (priorSupply) {
@@ -1382,6 +1393,7 @@ export function useLoanPayWith({
       }
       const reservation = reserveEarnFunding(fundingKey, {
         amount: payAmount,
+        conflictScopes,
       });
       if (!reservation) {
         restoreDefaultPayer();
@@ -1650,6 +1662,8 @@ export function useLoanPayWith({
       const sendAmount = way.fromAmount;
       if (
         !sendAmount ||
+        !route ||
+        !account ||
         !fromAccount ||
         !fromToken ||
         !toToken ||
@@ -1662,9 +1676,11 @@ export function useLoanPayWith({
       const isScopeCurrent = scope.capture();
       const isSendCurrent = () =>
         isScopeCurrent() && isPaymentSelectionCurrent();
+      const conflictScopes = supplyScopes(route, account);
       let broadcasted = false;
       try {
         const sent = await sendEarnTransfer({
+          conflictScopes,
           amount: sendAmount,
           fromToken,
           toToken,
@@ -1673,7 +1689,16 @@ export function useLoanPayWith({
           currencyInfo,
           navigateToConfirm: navigationToTxConfirm,
           isCurrent: isSendCurrent,
-          beforeSend: options?.beforeSend,
+          // Restore an existing transfer as usual. For a new payment check
+          // the receiving market again after its risk and account review.
+          beforeSend: async (minimum, quoted) => {
+            if (
+              options?.beforeSend &&
+              !(await options.beforeSend(minimum, quoted))
+            )
+              return false;
+            return isSendCurrent() && !(await hasPriorSupply(conflictScopes));
+          },
           onQuote: (freshQuote) => {
             if (sendAmount === amountKey) {
               setQuoteState({
@@ -1717,6 +1742,7 @@ export function useLoanPayWith({
       }
     },
     [
+      account,
       amountKey,
       currencyInfo,
       currencyMap,
@@ -1728,6 +1754,7 @@ export function useLoanPayWith({
       isPaymentSelectionCurrent,
       navigationToTxConfirm,
       releaseHeldPayer,
+      route,
       scope,
       toAccount,
       toToken,

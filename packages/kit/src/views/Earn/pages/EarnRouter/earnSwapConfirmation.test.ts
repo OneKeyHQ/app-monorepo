@@ -2018,6 +2018,7 @@ describe('standalone Pay with', () => {
       );
   });
   async function openTransfer(options?: {
+    conflictScopes?: string[];
     minimum: string;
     beforeSend: (amount: string) => Promise<boolean>;
   }) {
@@ -2058,6 +2059,7 @@ describe('standalone Pay with', () => {
       currencyInfo: { id: 'usd', symbol: '$' },
       onBroadcast,
       beforeSend: options?.beforeSend,
+      conflictScopes: options?.conflictScopes,
       navigateToConfirm: async (callbacks) => opened.resolve(callbacks),
     });
     const confirm = await Promise.race([
@@ -2068,6 +2070,38 @@ describe('standalone Pay with', () => {
     ]);
     return { confirm, result, onBroadcast, isCurrent, prepared };
   }
+
+  it('blocks a payment if another tab claims the WETH supply during confirmation (OK-70213)', async () => {
+    const reserve = (address: string) =>
+      JSON.stringify([
+        'loan-operation',
+        'supply',
+        payer.accountId,
+        'evm--1',
+        payer.address,
+        'aave',
+        '0xmarket',
+        address,
+      ]);
+    const legacy = reserve('0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2');
+    const payment = await openTransfer({
+      minimum: '3.95',
+      beforeSend: async () => true,
+      conflictScopes: [reserve(''), legacy],
+    });
+    const prior = await mockFunding.changeFunding(legacy, {
+      type: 'claim',
+      attemptId: 'old-tab',
+      intentAmount: '1',
+    });
+    expect(prior.applied).toBe(true);
+    await expectClosesPage(
+      payment.confirm.onBeforeSend?.(swapSend(payment.prepared)),
+    );
+    await expect(payment.result).rejects.toThrow();
+    expect(payment.onBroadcast).not.toHaveBeenCalled();
+    expect((await mockFunding.getFunding(legacy))?.status).toBe('unknown');
+  });
 
   it('stops before confirmation when the built minimum no longer backs the loan (OK-69814)', async () => {
     const beforeSend = jest.fn(async (amount: string) => Number(amount) >= 3.9);

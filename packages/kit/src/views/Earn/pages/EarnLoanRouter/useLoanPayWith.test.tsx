@@ -1416,6 +1416,78 @@ const daiHolding: IEarnRouterPayToken = {
 const receiverAccount = { accountId: 'receiver-a' };
 const swapQuote = (toAmount: string) => ({ toAmount }) as IFetchQuoteResult;
 
+describe('standalone bridge into Aave ETH (OK-70213)', () => {
+  const weth = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+  const nativeRoute = {
+    ...route,
+    collateral: {
+      ...route.collateral,
+      symbol: 'ETH',
+      address: '',
+      reserveAddress: '',
+      decimals: 18,
+    },
+  };
+  const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
+
+  it.each([
+    { reserve: weth, market: '0xmarket', builds: 0 },
+    { reserve: '', market: '0xmarket', builds: 0 },
+    { reserve: weth, market: '0xother', builds: 1 },
+  ])(
+    'checks the receiver for a supply under "$reserve" in $market after risk review',
+    async ({ reserve, market, builds }) => {
+      const view = renderHook(() =>
+        useLoanPayWith({
+          route: nativeRoute,
+          loanAccount,
+          networkAccountId: 'receiver-a',
+          typedAmount: '1',
+          isLocked: false,
+          startKey: oldPick.key,
+          markets: [],
+        }),
+      );
+      await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+      expect(view.result.current.isBridging).toBe(true);
+      jest.mocked(fetchEarnSwapQuote).mockResolvedValueOnce(swapQuote('0.1'));
+      jest
+        .mocked(prepareEarnSwap)
+        .mockReset()
+        .mockRejectedValue(new EarnSwapError('cancelled'));
+      const beforeSend = jest.fn(async () => {
+        // The form could not see this receipt when the button was pressed.
+        const scope = JSON.stringify([
+          'loan-operation',
+          'supply',
+          'receiver-a',
+          'evm--1',
+          '0xreceiver-a',
+          'aave',
+          market,
+          reserve,
+        ]);
+        mockRefreshFunding.mockImplementation(async (key) =>
+          key === scope
+            ? { status: 'submitted', txId: 'prior-supply' }
+            : undefined,
+        );
+        return true;
+      });
+      await act(async () => {
+        await view.result.current.sendTransfer(
+          { key: 'bridge', kind: 'bridge', source: oldPick, fromAmount: '1' },
+          { onBroadcast: jest.fn() },
+          { beforeSend },
+        );
+      });
+      expect(beforeSend).toHaveBeenCalledWith('0.1', '0.1');
+      expect(prepareEarnSwap).toHaveBeenCalledTimes(builds);
+      expect(mockReserveFunding).not.toHaveBeenCalled();
+    },
+  );
+});
+
 function renderSwapPayWith({
   activeRoute = verifiedRoute,
   typedAmount = '10',
@@ -1504,6 +1576,43 @@ describe('a same-network swap that funds the collateral', () => {
       expect(mockToastError).not.toHaveBeenCalled();
     },
   );
+
+  it('does not swap again while an older WETH supply is pending (OK-70213)', async () => {
+    prepareSendableSwap();
+    const address = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+    const scope = JSON.stringify([
+      'loan-operation',
+      'supply',
+      'receiver-a',
+      'evm--1',
+      '0xreceiver-a',
+      'aave',
+      '0xmarket',
+      address,
+    ]);
+    mockRefreshFunding.mockImplementation(async (key) =>
+      key === scope ? { status: 'submitted', txId: 'prior-supply' } : undefined,
+    );
+    const view = renderSwapPayWith({
+      activeRoute: {
+        ...verifiedRoute,
+        collateral: {
+          ...verifiedRoute.collateral,
+          symbol: 'WETH',
+          address,
+          reserveAddress: address,
+          decimals: 18,
+        },
+      },
+    });
+    await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+    await act(async () => {
+      await view.result.current.swap({ payAmount: '10' });
+    });
+    expect(mockRefreshFunding).toHaveBeenCalledWith(scope);
+    expect(mockReserveFunding).not.toHaveBeenCalled();
+    expect(confirmEarnSwap).not.toHaveBeenCalled();
+  });
 
   it('blocks a new payment and allows recovery for a swap without a hash', async () => {
     prepareSendableSwap();

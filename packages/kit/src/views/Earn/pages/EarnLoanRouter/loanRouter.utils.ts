@@ -11,10 +11,14 @@ import {
   EBorrowProviderEnum,
   type IBorrowMarketItem,
 } from '@onekeyhq/shared/types/staking';
+import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 
 import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
-import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
+import {
+  filterUnsupportedAaveNativeReserveAssets,
+  shouldUseAaveNativeGateway,
+} from '../../../Borrow/components/borrowNativeReserve.utils';
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import {
   EARN_DESKTOP_LOAN_LTV,
@@ -1657,35 +1661,55 @@ export function hasLoanSupplySettled({
   );
 }
 
-export function loanOperationKey(
-  {
-    route,
-    networkAccountId,
-    accountAddress,
-  }: {
-    route: ILoanRoute;
-    networkAccountId: string;
-    accountAddress: string;
-  },
-  step: 'approval' | 'supply' | 'delegation' | 'borrow',
-) {
-  const networkId = route.market.networkId;
-  const collateralReserveAddress = isAaveWrappedNativeCollateralRoute(route)
-    ? ''
-    : route.collateral.reserveAddress;
-  return JSON.stringify([
-    'loan-operation',
-    step,
-    networkAccountId,
-    networkId,
-    normalizeTaskAccountAddress(networkId, accountAddress),
-    route.market.provider.toLowerCase(),
-    normalizeTaskAccountAddress(networkId, route.market.marketAddress),
-    normalizeTaskAccountAddress(
+type ILoanOperationOwner = {
+  route: ILoanRoute;
+  networkAccountId: string;
+  accountAddress: string;
+};
+
+type ILoanOperationStep = 'approval' | 'supply' | 'delegation' | 'borrow';
+
+// Always claim the shared native scope for new Aave supplies. Older builds
+// could use the ERC20 scope, including in a borrow's source receipt. Read
+// that exact scope from either entrance and settle it in place.
+export function loanOperationKeys(
+  { route, networkAccountId, accountAddress }: ILoanOperationOwner,
+  step: ILoanOperationStep,
+): [string] | [string, string] {
+  const { market, collateral } = route;
+  const { networkId } = market;
+  const key = (reserve: string) =>
+    JSON.stringify([
+      'loan-operation',
+      step,
+      networkAccountId,
       networkId,
-      step === 'borrow' || step === 'delegation'
-        ? route.borrow.reserveAddress
-        : collateralReserveAddress,
-    ),
-  ]);
+      normalizeTaskAccountAddress(networkId, accountAddress),
+      market.provider.toLowerCase(),
+      normalizeTaskAccountAddress(networkId, market.marketAddress),
+      normalizeTaskAccountAddress(networkId, reserve),
+    ]);
+  if (step === 'borrow' || step === 'delegation')
+    return [key(route.borrow.reserveAddress)];
+  if (isAaveWrappedNativeCollateralRoute(route))
+    return [key(''), key(collateral.reserveAddress)];
+  if (
+    !collateral.address &&
+    shouldUseAaveNativeGateway({
+      networkId,
+      providerName: market.provider,
+      reserveAddress: collateral.reserveAddress,
+    })
+  ) {
+    const wrapped = wrappedTokens.find((item) => item.networkId === networkId);
+    if (wrapped) return [key(''), key(wrapped.address)];
+  }
+  return [key(collateral.reserveAddress)];
+}
+
+export function loanOperationKey(
+  owner: ILoanOperationOwner,
+  step: ILoanOperationStep,
+) {
+  return loanOperationKeys(owner, step)[0];
 }

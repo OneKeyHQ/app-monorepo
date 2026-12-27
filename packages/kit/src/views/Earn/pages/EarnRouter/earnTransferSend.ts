@@ -41,6 +41,7 @@ export async function sendEarnTransfer({
   currencyInfo,
   navigateToConfirm,
   isCurrent,
+  conflictScopes,
   beforeSend,
   onQuote,
   onBroadcast,
@@ -59,6 +60,7 @@ export async function sendEarnTransfer({
   >['navigationToTxConfirm'];
   // A stale window cannot initiate a send. Accepted broadcasts still belong to this order.
   isCurrent: () => boolean;
+  conflictScopes?: string[];
   // The provider's own check of the least that will arrive; false stops it
   beforeSend?: (
     expectedAmount: string,
@@ -159,7 +161,10 @@ export async function sendEarnTransfer({
     prepared: activePrepared,
     currencyInfo,
   });
-  const reservation = reserveEarnFunding(fundingKey, { amount });
+  const reservation = reserveEarnFunding(fundingKey, {
+    amount,
+    conflictScopes,
+  });
   if (!reservation) throw new EarnSwapError('unknown');
   let broadcast = false;
   try {
