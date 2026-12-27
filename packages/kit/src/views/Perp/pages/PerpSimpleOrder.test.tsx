@@ -2073,6 +2073,15 @@ describe('Easy orders at the exchange SDK', () => {
       });
       const dialog = render(<>{dialogContent}</>);
       const confirm = dialog.getByTestId('perp-btn');
+      if (change === 'wallet' && !synced) {
+        // A partially updated page must block locally. When both UI mirrors
+        // still agree on B, the original background signer check must hold.
+        expect(confirm.hasAttribute('disabled')).toBe(true);
+        await act(async () => fireEvent.click(confirm));
+        expect(orderOpen).not.toHaveBeenCalled();
+        act(() => testStore.set(selectedWalletIdAtom, 'wallet-b'));
+        expect(confirm.hasAttribute('disabled')).toBe(false);
+      }
       // The background already uses wallet-a/main. Extension pages can
       // receive that update after the user presses Confirm.
       if (synced) {

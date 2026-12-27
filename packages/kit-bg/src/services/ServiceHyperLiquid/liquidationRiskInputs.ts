@@ -1,7 +1,10 @@
 import {
   perpsAbstractionModeAtom,
+  perpsAccountLoadingInfoAtom,
+  perpsActiveAccountAtom,
   perpsLiquidationRiskInputsAtom,
 } from '../../states/jotai/atoms/perps';
+import { jotaiDefaultStore } from '../../states/jotai/utils/jotaiDefaultStore';
 
 import type {
   IPerpsAbstractionModeAtom,
@@ -57,7 +60,21 @@ export async function updatePerpsLiquidationRiskInputs({
 export async function setPerpsAbstractionModeWithRiskInvalidation(
   next: IPerpsAbstractionModeAtom,
 ): Promise<void> {
+  // A mode fetch or WEB_DATA3 update can outlive its account. A clear has
+  // no address of its own, so bind it to the account that requested it.
+  const activeAddress = () =>
+    jotaiDefaultStore
+      .get(perpsActiveAccountAtom.atom())
+      .accountAddress?.toLowerCase();
+  const owner = next?.accountAddress?.toLowerCase() ?? activeAddress();
+  // During a switch the incoming cache is hydrated before its account is
+  // published. The outgoing account still matches the address in that gap.
+  const isCurrent = () =>
+    activeAddress() === owner &&
+    !jotaiDefaultStore.get(perpsAccountLoadingInfoAtom.atom())
+      .selectAccountLoading;
   const previous = await perpsAbstractionModeAtom.get();
+  if (!isCurrent()) return;
   const lostLiveConfirmation =
     previous?.source === 'live' && next?.source !== 'live';
   if (
@@ -69,8 +86,8 @@ export async function setPerpsAbstractionModeWithRiskInvalidation(
     // Invalidate before losing live confirmation; cache-to-live keeps valid data.
     await invalidatePerpsLiquidationRiskInputs();
   }
-  await perpsAbstractionModeAtom.set(next);
-  if (lostLiveConfirmation) {
+  await perpsAbstractionModeAtom.set((prev) => (isCurrent() ? next : prev));
+  if (lostLiveConfirmation && isCurrent()) {
     // Reject live frames that started while the cache fallback was publishing.
     await invalidatePerpsLiquidationRiskInputs();
   }

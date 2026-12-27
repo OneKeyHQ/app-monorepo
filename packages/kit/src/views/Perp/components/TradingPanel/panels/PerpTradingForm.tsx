@@ -23,7 +23,6 @@ import {
 import type { ICheckedState, IInputRef } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
-import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import {
   useActiveTradeInstrumentAtom,
   useHyperliquidActions,
@@ -38,14 +37,8 @@ import type {
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   type IPerpsLastAdvancedOrderType,
-  getPerpsAccountDisplaySnapshotEntry,
   usePerpsAbstractionModeAtom,
-  usePerpsAccountDisplayReadyAtom,
-  usePerpsAccountDisplaySnapshotAtom,
-  usePerpsAccountLoadingInfoAtom,
-  usePerpsActiveAccountAtom,
   usePerpsActiveAccountEnableTradingModeAtom,
-  usePerpsActiveAccountStatusAtom,
   usePerpsActiveAssetAtom,
   usePerpsActiveAssetAvailableToTradeAtom,
   usePerpsActiveAssetCtxReadyAtom,
@@ -92,6 +85,7 @@ import {
 
 import { useActiveTradeDisplay } from '../../../hooks/useActiveTradeDisplay';
 import { useEnableTradingWithDepositFallback } from '../../../hooks/useEnableTradingWithDepositFallback';
+import { usePerpsAccountDisplayState } from '../../../hooks/usePerpsAccountDisplayState';
 import { usePerpsAccountScopedActivePositions } from '../../../hooks/usePerpsAccountScopedActivePositions';
 import { useShowDepositWithdrawModal } from '../../../hooks/useShowDepositWithdrawModal';
 import { useSpotMetaMaps } from '../../../hooks/useSpotMetaMaps';
@@ -548,15 +542,18 @@ function PerpTradingForm({
   sizeInputRef,
   minimumOrderActionRef,
 }: IPerpTradingFormProps) {
-  const [perpsAccountLoading] = usePerpsAccountLoadingInfoAtom();
-  const [perpsActiveAccount] = usePerpsActiveAccountAtom();
   const [enableTradingMode] = usePerpsActiveAccountEnableTradingModeAtom();
-  const [perpsAccountStatus] = usePerpsActiveAccountStatusAtom();
   const [perpsAbstractionMode] = usePerpsAbstractionModeAtom();
   const [{ perpConfigCommon }] = usePerpsCommonConfigPersistAtom();
-  const [displayReady] = usePerpsAccountDisplayReadyAtom();
-  const [displaySnapshot] = usePerpsAccountDisplaySnapshotAtom();
-  const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
+  const {
+    displayReady,
+    isActiveAccountForSelection,
+    isAccountSelectionResolved,
+    perpsAccountLoading,
+    perpsAccountStatus,
+    perpsActiveAccount,
+    snapshotEntry,
+  } = usePerpsAccountDisplayState();
 
   const [formData] = useTradingFormAtom();
   const isScaleMode = formData.orderMode === 'scale';
@@ -577,8 +574,9 @@ function PerpTradingForm({
   const [isSpotActiveAssetCtxReady] = useSpotActiveAssetCtxReadyAtom();
   const [{ balances: spotBalances }] = useSpotBalancesAtom();
   const { baseName: activeBaseName } = useActiveTradeDisplay();
-  const { showDepositWithdrawModal, isDepositDisabled } =
+  const { showDepositWithdrawModal, isDepositDisabled: depositDisabled } =
     useShowDepositWithdrawModal('tradingPanel');
+  const isDepositDisabled = !isAccountSelectionResolved || depositDisabled;
   const enableTrading = useEnableTradingWithDepositFallback();
   const { universeByBaseName } = useSpotMetaMaps();
   const perpsPositions = usePerpsAccountScopedActivePositions();
@@ -588,39 +586,10 @@ function PerpTradingForm({
     () => parseDexCoin(perpsSelectedSymbol.coin).displayName,
     [perpsSelectedSymbol.coin],
   );
-  const [activeAssetAvailableToTrade] =
-    usePerpsActiveAssetAvailableToTradeAtom();
-  const snapshotLookupIndexedAccountId = selectedWalletAccount.ready
-    ? selectedWalletAccount.indexedAccount?.id
-    : perpsActiveAccount?.indexedAccountId;
-  const snapshotLookupAccountId = selectedWalletAccount.ready
-    ? selectedWalletAccount.account?.id
-    : perpsActiveAccount?.accountId;
-  const snapshotLookupAccountAddress =
-    !selectedWalletAccount.ready ||
-    snapshotLookupIndexedAccountId ||
-    snapshotLookupAccountId
-      ? perpsActiveAccount?.accountAddress
-      : undefined;
-  const snapshotEntry = useMemo(
-    () =>
-      getPerpsAccountDisplaySnapshotEntry({
-        snapshot: displaySnapshot,
-        accountAddress: snapshotLookupAccountAddress,
-        indexedAccountId: snapshotLookupIndexedAccountId,
-        accountId: snapshotLookupAccountId,
-        deriveType:
-          selectedWalletAccount.deriveType ?? perpsActiveAccount.deriveType,
-      }),
-    [
-      displaySnapshot,
-      perpsActiveAccount?.deriveType,
-      selectedWalletAccount.deriveType,
-      snapshotLookupAccountAddress,
-      snapshotLookupAccountId,
-      snapshotLookupIndexedAccountId,
-    ],
-  );
+  const [liveAvailableToTrade] = usePerpsActiveAssetAvailableToTradeAtom();
+  const activeAssetAvailableToTrade = isActiveAccountForSelection
+    ? liveAvailableToTrade
+    : undefined;
   const [perpsCustomSettings, setPerpsCustomSettings] =
     usePerpsCustomSettingsAtom();
 
@@ -1151,13 +1120,7 @@ function PerpTradingForm({
     })();
   }, [actions, spotAvailableTradeUniverse]);
 
-  const handleSpotAvailableDepositPress = useCallback(() => {
-    if (isDepositDisabled) {
-      return;
-    }
-    void showDepositWithdrawModal('deposit');
-  }, [isDepositDisabled, showDepositWithdrawModal]);
-  const handleSpotEnableTradingPress = useCallback(() => {
+  const handleEnableTradingPress = useCallback(() => {
     if (perpsAccountLoading.enableTradingLoading) {
       return;
     }
@@ -1179,25 +1142,32 @@ function PerpTradingForm({
     [perpsAbstractionMode, perpsActiveAccount.accountAddress],
   );
 
-  const shouldShowEnableTradingLink = useMemo(
-    () =>
-      !isUnifiedAccountMode &&
-      displayReady.statusReady &&
-      !perpsAccountStatus.canTrade &&
-      !perpsAccountStatus.accountNotSupport &&
-      !perpsAccountStatus.canCreateAddress &&
-      !perpConfigCommon?.ipDisablePerp &&
-      enableTradingMode.requiresExplicitEnableTrading,
-    [
-      displayReady.statusReady,
-      enableTradingMode.requiresExplicitEnableTrading,
-      isUnifiedAccountMode,
-      perpsAccountStatus.accountNotSupport,
-      perpsAccountStatus.canCreateAddress,
-      perpsAccountStatus.canTrade,
-      perpConfigCommon?.ipDisablePerp,
-    ],
-  );
+  const shouldShowEnableTradingLink =
+    isAccountSelectionResolved &&
+    !isUnifiedAccountMode &&
+    displayReady.statusReady &&
+    !perpsAccountStatus.canTrade &&
+    !perpsAccountStatus.accountNotSupport &&
+    !perpsAccountStatus.canCreateAddress &&
+    !perpConfigCommon?.ipDisablePerp &&
+    enableTradingMode.requiresExplicitEnableTrading;
+  const enableTradingLink = shouldShowEnableTradingLink ? (
+    <XStack
+      cursor="pointer"
+      onPress={handleEnableTradingPress}
+      alignItems="center"
+    >
+      <SizableText
+        size="$bodySmMedium"
+        color={getTradingSideTextColor('long')}
+        textDecorationLine="underline"
+      >
+        {intl.formatMessage({
+          id: ETranslations.perp_trade_button_enable_trading,
+        })}
+      </SizableText>
+    </XStack>
+  ) : null;
   const shouldShowIpRestrictionNotice = useMemo(
     () => perpConfigCommon?.ipDisablePerp === true,
     [perpConfigCommon?.ipDisablePerp],
@@ -2736,41 +2706,29 @@ function PerpTradingForm({
           {intl.formatMessage({ id: ETranslations.global_available })}
         </SizableText>
         <XStack alignItems="center" gap="$1">
-          {shouldShowEnableTradingLink ? (
-            <XStack
-              cursor="pointer"
-              onPress={handleSpotEnableTradingPress}
-              alignItems="center"
-            >
-              <SizableText
-                size="$bodySmMedium"
-                color={getTradingSideTextColor('long')}
-                textDecorationLine="underline"
-              >
-                {intl.formatMessage({
-                  id: ETranslations.perp_trade_button_enable_trading,
-                })}
-              </SizableText>
-            </XStack>
-          ) : (
-            <>
-              <SizableText size="$bodySmMedium">
-                {spotAvailableDisplay}
-              </SizableText>
-              {spotAvailableToken === USDC_TOKEN_SYMBOL ? (
-                <MobileDepositButton
-                  onPress={handleSpotAvailableDepositPress}
-                />
-              ) : (
-                <SpotAvailableActionPopover
-                  onDeposit={handleSpotAvailableDepositPress}
-                  onTrade={handleSpotAvailableTradePress}
-                  tradeLabel={spotAvailableTradeLabel}
-                  tradeToken={spotAvailableTradeToken}
-                />
-              )}
-            </>
-          )}
+          {enableTradingLink ??
+            (!isAccountSelectionResolved ? (
+              <Skeleton width={60} height={16} />
+            ) : (
+              <>
+                <SizableText size="$bodySmMedium">
+                  {spotAvailableDisplay}
+                </SizableText>
+                {spotAvailableToken === USDC_TOKEN_SYMBOL ? (
+                  <MobileDepositButton
+                    onPress={handleDepositPress}
+                    disabled={isDepositDisabled}
+                  />
+                ) : (
+                  <SpotAvailableActionPopover
+                    onDeposit={handleDepositPress}
+                    onTrade={handleSpotAvailableTradePress}
+                    tradeLabel={spotAvailableTradeLabel}
+                    tradeToken={spotAvailableTradeToken}
+                  />
+                )}
+              </>
+            ))}
         </XStack>
       </XStack>
 
@@ -2786,7 +2744,11 @@ function PerpTradingForm({
         >
           {spotMaxTradeLabel}
         </DashText>
-        <SizableText size="$bodySmMedium">{spotMaxTradeDisplay}</SizableText>
+        {isAccountSelectionResolved ? (
+          <SizableText size="$bodySmMedium">{spotMaxTradeDisplay}</SizableText>
+        ) : (
+          <Skeleton width={60} height={16} />
+        )}
       </XStack>
     </>
   );
@@ -2803,7 +2765,7 @@ function PerpTradingForm({
       flex={shouldShowMobileTradeSummary ? 1 : undefined}
     >
       <PerpTradingFormEnvSyncMemo
-        shouldSync={shouldSyncTradingFormEnv}
+        shouldSync={shouldSyncTradingFormEnv && isAccountSelectionResolved}
         isSpot={isSpot}
         formData={formData}
         midPriceRef={midPriceRef}
@@ -3044,23 +3006,7 @@ function PerpTradingForm({
                   })}
                 </SizableText>
                 <XStack alignItems="center" gap="$1">
-                  {shouldShowEnableTradingLink ? (
-                    <XStack
-                      cursor="pointer"
-                      onPress={handleSpotEnableTradingPress}
-                      alignItems="center"
-                    >
-                      <SizableText
-                        size="$bodySmMedium"
-                        color={getTradingSideTextColor('long')}
-                        textDecorationLine="underline"
-                      >
-                        {intl.formatMessage({
-                          id: ETranslations.perp_trade_button_enable_trading,
-                        })}
-                      </SizableText>
-                    </XStack>
-                  ) : (
+                  {enableTradingLink ?? (
                     <>
                       <PerpsAccountNumberValue
                         value={availableToTrade}

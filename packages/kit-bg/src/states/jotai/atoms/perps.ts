@@ -230,9 +230,6 @@ export function getPerpsAccountDisplaySnapshotEntry({
   maxAgeMs?: number;
 }) {
   const now = Date.now();
-  const entries = Object.values(snapshot?.entries ?? {})
-    .filter((entry) => now - entry.updatedAt <= maxAgeMs)
-    .toSorted((a, b) => b.updatedAt - a.updatedAt);
   const normalizedAddress = accountAddress?.toLowerCase();
   const matchesRequestedAccount = (
     entry: IPerpsAccountDisplaySnapshotEntry,
@@ -268,6 +265,14 @@ export function getPerpsAccountDisplaySnapshotEntry({
     }
   }
 
+  // A connected wallet can change its address in place under the same id.
+  if (accountId && accountUtils.isExternalAccount({ accountId })) {
+    return undefined;
+  }
+
+  const entries = Object.values(snapshot?.entries ?? {})
+    .filter((entry) => now - entry.updatedAt <= maxAgeMs)
+    .toSorted((a, b) => b.updatedAt - a.updatedAt);
   const accountEntry = entries.find((entry) => {
     if (!indexedAccountId && !accountId) {
       return false;
@@ -803,11 +808,7 @@ export const {
   },
 });
 
-// Precise readiness flags for the Perps account display surface. Unlike
-// perpsAccountLoadingInfoAtom (whose selectAccountLoading is a fixed 300ms
-// timer) these reflect actual per-atom data presence and address alignment,
-// so account-value cache hits become "ready" the moment hydrate populates the
-// atoms. Trading status still requires live statusInfo.
+// Hydrated account values can be displayed before live trading status arrives.
 export interface IPerpsAccountDisplayReadyAtom {
   accountResolved: boolean;
   summaryReady: boolean;
@@ -828,9 +829,6 @@ export const {
     const computedValue = get(perpsComputedAccountValueAtom.atom());
 
     const activeAddress = account?.accountAddress?.toLowerCase() ?? null;
-    // accountResolved tracks the existing 300ms timer so consumers that
-    // depend on the legacy "selection settled" notion can opt in to this
-    // atom without changing semantics.
     const accountResolved = !loading.selectAccountLoading;
 
     // Summary is "ready" when we have a finalized accountValue for the
@@ -974,12 +972,28 @@ export function usePerpsActiveAssetCtxMidPriceBySource(
 }
 
 export type IPerpsActiveAssetDataAtom = IPerpsActiveAssetData | undefined;
+export const { target: perpsActiveAssetDataAtom } =
+  globalAtom<IPerpsActiveAssetDataAtom>({
+    name: EAtomNames.perpsActiveAssetDataAtom,
+    initialValue: undefined,
+  });
+
+// Account, asset and WebSocket data can arrive independently in each runtime.
 export const {
-  target: perpsActiveAssetDataAtom,
+  target: perpsScopedActiveAssetDataAtom,
   use: usePerpsActiveAssetDataAtom,
-} = globalAtom<IPerpsActiveAssetDataAtom>({
-  name: EAtomNames.perpsActiveAssetDataAtom,
-  initialValue: undefined,
+} = globalAtomComputedR<IPerpsActiveAssetDataAtom>({
+  read: (get) => {
+    const data = get(perpsActiveAssetDataAtom.atom());
+    if (!data?.coin || data.coin !== get(perpsActiveAssetAtom.atom()).coin) {
+      return undefined;
+    }
+    const address = get(perpsActiveAccountAtom.atom()).accountAddress;
+    return address &&
+      data.accountAddress?.toLowerCase() === address.toLowerCase()
+      ? data
+      : undefined;
+  },
 });
 
 // activeAssetData is pushed with every mark price change (markPx,
@@ -994,7 +1008,7 @@ export const {
   use: usePerpsActiveAssetAvailableToTradeAtom,
 } = globalAtomComputedR<IPerpsActiveAssetAvailableToTrade>({
   read: (get) => {
-    const next = get(perpsActiveAssetDataAtom.atom())?.availableToTrade;
+    const next = get(perpsScopedActiveAssetDataAtom.atom())?.availableToTrade;
     const prev = lastPerpsActiveAssetAvailableToTrade;
     if (
       next &&
@@ -1012,7 +1026,7 @@ export const {
 const twapMarkPriceAtom = globalAtomComputedR<string | undefined>({
   read: (get) =>
     get(perpsActiveAssetCtxAtom.atom())?.ctx?.markPrice ??
-    get(perpsActiveAssetDataAtom.atom())?.markPx,
+    get(perpsScopedActiveAssetDataAtom.atom())?.markPx,
 });
 const disabledTwapMarkPriceAtom = globalAtomComputedR<string | undefined>({
   read: () => undefined,
