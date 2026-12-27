@@ -1009,8 +1009,18 @@ jest.mock('./loanRouter.utils', () => ({
   ...jest.requireActual<typeof import('./loanRouter.utils')>(
     './loanRouter.utils',
   ),
-  buildLoanRoutesForPicks: () =>
-    mockHasAlternative
+  buildLoanRoutesForPicks: (
+    params: Parameters<
+      typeof import('./loanRouter.utils').buildLoanRoutesForPicks
+    >[0],
+  ) => {
+    if (mockMissingReserves)
+      return jest
+        .requireActual<typeof import('./loanRouter.utils')>(
+          './loanRouter.utils',
+        )
+        .buildLoanRoutesForPicks(params);
+    return mockHasAlternative
       ? [
           mockRoute,
           {
@@ -1019,7 +1029,8 @@ jest.mock('./loanRouter.utils', () => ({
             market: { ...mockRoute.market, networkId: 'evm--8453' },
           },
         ]
-      : [mockRoute],
+      : [mockRoute];
+  },
   buildLoanSelectTokens: () => [],
   getLoanRouteMetrics: (params: Parameters<IGetMetrics>[0]) =>
     mockMetrics(params),
@@ -3378,6 +3389,7 @@ it('reports a missing native reserves response as a read failure until the next 
   const notice = () =>
     screen.getByTestId('earn-loan-market-unavailable').textContent;
   expect(notice()).toContain('Unable to load');
+  expect(screen.queryByTestId('loan-route-list')).toBeNull();
   mockMissingReserves = false;
   view.rerender(<EarnLoanRouter />);
   expect(notice()).toContain('Unavailable');

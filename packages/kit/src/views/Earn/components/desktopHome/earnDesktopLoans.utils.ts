@@ -216,10 +216,12 @@ export function getDirectoryLoanRouteKey(
   borrow: { reserveAddress: string; symbol: string },
 ) {
   const reserveKey = ({ reserveAddress, symbol }: typeof supply) =>
-    earnUtils.normalizeBorrowAddress({
-      networkId: market.networkId,
-      address: reserveAddress,
-    }) || symbol;
+    typeof reserveAddress === 'string' && reserveAddress
+      ? earnUtils.normalizeBorrowAddress({
+          networkId: market.networkId,
+          address: reserveAddress,
+        })
+      : symbol;
   return [
     buildBorrowMarketKey(market),
     reserveKey(supply),

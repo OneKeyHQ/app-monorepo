@@ -4191,7 +4191,10 @@ function EarnLoanRouterPage() {
     const marketName = source && getBorrowMarketLabel(source.market);
     // On native a failed first read returns the market without its reserves.
     if (source && !source.reserves)
-      return `${marketName} · ${earnCopy.loadFailed}`;
+      return {
+        text: `${marketName} · ${earnCopy.loadFailed}`,
+        loadFailed: true,
+      };
     const collateralUnavailable = source?.reserves?.supply?.assets?.some(
       (asset) =>
         asset.canBeCollateral === false &&
@@ -4207,9 +4210,12 @@ function EarnLoanRouterPage() {
     const reason = collateralUnavailable
       ? `${routeCollateral} ${intl.formatMessage({ id: ETranslations.defi_collateral })}`
       : `${pickLabel(collateralPick)} / ${pickLabel(borrowPick)}`;
-    return [marketName, reason, earnCopy.loanDataUnavailable]
-      .filter(Boolean)
-      .join(' · ');
+    return {
+      text: [marketName, reason, earnCopy.loanDataUnavailable]
+        .filter(Boolean)
+        .join(' · '),
+      loadFailed: false,
+    };
   })();
   // A read that failed says what it couldn't load, its Retry in the markets'
   // own column (GLOBAL-08)
@@ -4223,7 +4229,7 @@ function EarnLoanRouterPage() {
           px="$3"
           py="$2"
         >
-          {unavailableRoute}
+          {unavailableRoute.text}
         </SizableText>
       ) : null}
       {hasListError ? (
@@ -4269,7 +4275,7 @@ function EarnLoanRouterPage() {
   const routeList = (
     <>
       {routeNotices}
-      {!hasListError || listItems.length ? (
+      {listItems.length || (!hasListError && !unavailableRoute?.loadFailed) ? (
         <LoanRouteList
           items={listItems}
           failedMarkets={routeFailedMarkets}

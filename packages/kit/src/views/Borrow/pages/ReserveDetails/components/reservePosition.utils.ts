@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import { getLoanAssetType } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHome.utils';
+import { getDirectoryLoanRouteKey } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopLoans.utils';
 import type {
   EModalStakingRoutes,
   IModalStakingParamList,
@@ -73,10 +74,12 @@ export function buildReserveBorrowParams({
       ...loan,
       collateral: collateral.symbol,
       collateralContractAddress: collateral.contractAddress || undefined,
-      // The Loans window's own key for a pair in a market
-      routeKey: `${marketKey}|${collateral.reserveAddress || collateral.symbol}|${
-        reserveAddress || symbol
-      }`,
+      // Shared links may use a mixed-case EVM reserve. Use the directory's
+      // network-aware identity, including its fallback for native assets.
+      routeKey: getDirectoryLoanRouteKey(market, collateral, {
+        reserveAddress,
+        symbol,
+      }),
     };
   }
   return {

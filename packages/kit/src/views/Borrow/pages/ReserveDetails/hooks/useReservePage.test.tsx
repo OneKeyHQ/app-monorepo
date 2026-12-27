@@ -20,7 +20,9 @@ const mockPushToBorrowManagePosition = jest.fn<void, [unknown, unknown]>();
 let mockRoute: { name: string; params: Record<string, unknown> };
 let mockOpener: string | undefined;
 let mockIsModal = false;
-let mockIsNative = false;
+const mockPlatform = jest.requireMock<{ default: { isNative: boolean } }>(
+  '@onekeyhq/shared/src/platformEnv',
+).default;
 let mockIsWide = true;
 let mockPosition: Record<string, unknown>;
 let mockDevSettings: {
@@ -51,11 +53,7 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: {
-    get isNative() {
-      return mockIsNative;
-    },
-  },
+  default: { isNative: false },
 }));
 jest.mock(
   '../../../../Earn/components/desktopHome/earnDesktopHome.utils',
@@ -82,8 +80,8 @@ jest.mock('../../../../Earn/earnWindowReturn', () => ({
   useEarnWindowReturn: () => mockOpener,
 }));
 jest.mock('../../../../Earn/hooks/useEarnLayout', () => ({
-  isEarnDesktopDesignPlatform: () => !mockIsNative,
-  useIsEarnDesktopDesign: () => !mockIsNative && mockIsWide,
+  isEarnDesktopDesignPlatform: () => !mockPlatform.isNative,
+  useIsEarnDesktopDesign: () => !mockPlatform.isNative && mockIsWide,
   useIsEarnWindowColumns: () => true,
 }));
 jest.mock('../../../../Earn/pages/EarnLoanRouter/loanRouter.utils', () => ({
@@ -183,7 +181,7 @@ beforeEach(() => {
   mockRoute = { name: ETabEarnRoutes.BorrowReserveDetails, params };
   mockOpener = undefined;
   mockIsModal = false;
-  mockIsNative = false;
+  mockPlatform.isNative = false;
   mockIsWide = true;
   mockPosition = nothingHeld;
   mockDevSettings = { enabled: false };
@@ -244,7 +242,7 @@ it('opens the Loans window on this market and token where the page was opened on
 });
 
 it('opens the borrow form on native while the Loans phase is off', () => {
-  mockIsNative = true;
+  mockPlatform.isNative = true;
   mockDevSettings = {
     enabled: true,
     settings: { earnPhonePhases: { loans: false } },
@@ -268,7 +266,7 @@ it('opens the borrow form on native while the Loans phase is off', () => {
 });
 
 it('opens the Loans sheet on this market and token on native once the Loans phase is on (P293)', () => {
-  mockIsNative = true;
+  mockPlatform.isNative = true;
   mockDevSettings = {
     enabled: true,
     // The Loans phase with the phases it builds on
@@ -471,4 +469,18 @@ it('keeps narrow web (< 768 px) on classic 2-tab BorrowManagePosition and skips 
     mockNavigation,
     expect.objectContaining({ type: EManagePositionType.Borrow }),
   );
+});
+
+it('keeps the reserve page renderable when a share link omits the reserve address', () => {
+  mockRoute.params = { ...params, reserveAddress: undefined };
+  mockPosition = {
+    ...nothingHeld,
+    marketCollateral: {
+      symbol: 'WETH',
+      reserveAddress: '0xweth-reserve',
+      contractAddress: '0xweth',
+    },
+  };
+  const { result } = renderHook(() => useReservePage());
+  expect(result.current.showsFoot).toBe(true);
 });

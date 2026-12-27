@@ -1974,3 +1974,58 @@ describe('Kamino SOL reserve detail to loan routes', () => {
     ).toEqual([]);
   });
 });
+
+it('matches mixed-case reserve links against the same EVM directory pair', () => {
+  const collateral = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
+  const borrow = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+  const core = market(
+    'Core',
+    '0xcore',
+    [
+      {
+        ...supplyAsset('WETH'),
+        reserveAddress: collateral.toLowerCase(),
+        token: token('WETH', collateral.toLowerCase()),
+      },
+    ],
+    [
+      {
+        ...borrowAsset('USDC'),
+        reserveAddress: borrow.toLowerCase(),
+        token: token('USDC', borrow.toLowerCase()),
+      },
+    ],
+  );
+  const request = buildReserveBorrowParams({
+    market: core.market,
+    symbol: 'USDC',
+    reserveAddress: borrow,
+    contractAddress: borrow.toLowerCase(),
+    collateral: {
+      symbol: 'WETH',
+      reserveAddress: collateral,
+      contractAddress: collateral.toLowerCase(),
+    },
+    wide: true,
+  });
+  const { networkId } = core.market;
+  const routes = buildLoanRoutesForPicks({
+    markets: [core],
+    collateral: {
+      kind: 'token',
+      networkId,
+      symbol: request.collateral,
+      contractAddress: request.collateralContractAddress,
+    },
+    borrow: {
+      kind: 'token',
+      networkId,
+      symbol: request.borrow,
+      contractAddress: request.borrowContractAddress,
+    },
+    stableSymbols: new Set(['USDC']),
+    directoryRouteKey: request.routeKey,
+  });
+  expect(routes).toHaveLength(1);
+  expect(routes[0].key).toBe(request.routeKey);
+});
