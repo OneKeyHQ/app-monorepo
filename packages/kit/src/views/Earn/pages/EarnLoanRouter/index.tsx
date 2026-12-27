@@ -79,6 +79,7 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
+import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { BorrowNavigation } from '../../../Borrow/borrowUtils';
 import { resolveHealthFactorValueColor } from '../../../Borrow/components/healthFactorValueColor';
@@ -185,6 +186,7 @@ import {
   getLoanSteps,
   isLoanLtvOverCap,
   isLoanPlanStopped,
+  isSameReserve,
   listLoanSelectNetworks,
   pickLoanBarPrices,
   pickLoanBorrowPick,
@@ -852,7 +854,6 @@ function EarnLoanRouterPage() {
         [initialDraftScope, startBorrowAmount],
       ]),
   );
-  const typedBorrow = borrowInputs.get(walletScope);
   const setTypedBorrow = useCallback(
     (amount: string | undefined) =>
       setBorrowInputs((current) => new Map(current).set(walletScope, amount)),
@@ -863,7 +864,6 @@ function EarnLoanRouterPage() {
   const [ltvInputs, setLtvInputs] = useState(
     () => new Map<string, number | undefined>([[initialDraftScope, startLtv]]),
   );
-  const draggedLtv = ltvInputs.get(walletScope);
   const setDraggedLtv = useCallback(
     (value: number | undefined) =>
       setLtvInputs((current) => new Map(current).set(walletScope, value)),
@@ -933,11 +933,6 @@ function EarnLoanRouterPage() {
     pickedRouteKeys.has(walletScope) || draftOwner
       ? pickedRouteKeys.get(walletScope)
       : routeKey;
-  const setPickedKey = useCallback(
-    (key: string | undefined) =>
-      setPickedRouteKeys((current) => new Map(current).set(walletScope, key)),
-    [walletScope],
-  );
   const connectGuestDraftRef = useRef<
     | {
         sawBlur: boolean;
@@ -1198,7 +1193,7 @@ function EarnLoanRouterPage() {
     });
     return byToken;
   }, [wallet.networkGroups]);
-  const directoryRouteKey = isEarnDesktopDesign ? routeKey : undefined;
+  const directoryRouteKey = routeKey;
   const supplyTokens = useMemo(
     () =>
       buildLoanSelectTokens({
@@ -1279,9 +1274,37 @@ function EarnLoanRouterPage() {
     refresh,
   } = useLoanRouterFacts({ routes });
 
-  // Where Pay with pays: the picked market's network (the first market's
-  // until one is picked)
-  const payRoute = routes.find((item) => item.key === pickedKey) ?? routes[0];
+  // A concrete pair opens on that market until this wallet makes a
+  // different choice. An unavailable row must not fund another chain.
+  const keepOpenedRoute = Boolean(routeKey && pickedKey === routeKey);
+  const pickedRoute = routes.find((item) => item.key === pickedKey);
+  const missingOpenedRoute = keepOpenedRoute && !pickedRoute;
+  const payRoute = missingOpenedRoute ? undefined : (pickedRoute ?? routes[0]);
+  // Leave the original draft intact through retries. It must not block an
+  // alternative or be rounded to a fallback precision while it is hidden.
+  const typedBorrow = missingOpenedRoute
+    ? undefined
+    : borrowInputs.get(walletScope);
+  const draggedLtv = missingOpenedRoute
+    ? undefined
+    : ltvInputs.get(walletScope);
+  // A token changed starts the loan over: none
+  const resetLoan = useCallback(() => {
+    setTypedBorrow(undefined);
+    setDraggedLtv(undefined);
+  }, [setDraggedLtv, setTypedBorrow]);
+  const setPickedKey = useCallback(
+    (key: string | undefined) => {
+      // An unbound draft has no payment token to convert from. Never reuse
+      // its digits for another market's (potentially different) pay token.
+      if (missingOpenedRoute && key !== routeKey) {
+        setCollateralAmount('');
+        resetLoan();
+      }
+      setPickedRouteKeys((current) => new Map(current).set(walletScope, key));
+    },
+    [missingOpenedRoute, resetLoan, routeKey, setCollateralAmount, walletScope],
+  );
   const payRouteFacts = payRoute ? byRoute.get(payRoute.key) : undefined;
   const trackedPayRouteFacts =
     (payRouteFacts?.networkAccountId && payRouteFacts.accountAddress
@@ -1306,7 +1329,7 @@ function EarnLoanRouterPage() {
     expectedAccountAddress: trackedPayRouteFacts?.accountAddress,
     areFactsCurrent: isFactsCurrent(),
     loanAccount,
-    typedAmount: activeHandoff ? '' : rawCollateralAmount,
+    typedAmount: activeHandoff || missingOpenedRoute ? '' : rawCollateralAmount,
     isLocked: false,
     canQuoteBridge: usesWays,
     startKey: startPayKey,
@@ -1330,9 +1353,10 @@ function EarnLoanRouterPage() {
       funding.txId === activeHandoff.receipt.txId
     );
   }, [activeHandoff, isHandoffVerified]);
-  const collateralAmount = isHandoffAwaitingVerification
-    ? ''
-    : rawCollateralAmount;
+  const collateralAmount =
+    missingOpenedRoute || isHandoffAwaitingVerification
+      ? ''
+      : rawCollateralAmount;
   useEffect(() => {
     if (
       activeHandoff &&
@@ -1387,15 +1411,12 @@ function EarnLoanRouterPage() {
         ? { route: item, facts }
         : undefined;
     };
-    return (
-      withPrices(routes.find((item) => item.key === pickedKey)) ??
-      routes.map((item) => withPrices(item)).find(Boolean)
-    );
-  }, [byRoute, pickedKey, routes]);
-  const borrowDecimals =
-    routes.find((item) => item.key === pickedKey)?.borrow.decimals ??
-    routes[0]?.borrow.decimals ??
-    6;
+    const picked = withPrices(pickedRoute);
+    return keepOpenedRoute
+      ? picked
+      : (picked ?? routes.map(withPrices).find(Boolean));
+  }, [byRoute, keepOpenedRoute, pickedRoute, routes]);
+  const borrowDecimals = payRoute?.borrow.decimals ?? 6;
   // The prices the bar's loan goes by (LOANS-26)
   const barPriceRoute = useMemo(
     () =>
@@ -1571,8 +1592,7 @@ function EarnLoanRouterPage() {
   // best one: one that lends the pair first, then one that takes a supply
   // alone
   const usableItem = pickUsableLoanItem(items, { paysDirectly, stopsPlan });
-  const isPickListed =
-    pickedKey !== undefined && routes.some((item) => item.key === pickedKey);
+  const isPickListed = Boolean(pickedRoute);
   const startMarketItem =
     startMarketKey && !isPickListed
       ? pickUsableLoanItem(items, {
@@ -1581,24 +1601,26 @@ function EarnLoanRouterPage() {
           marketKey: startMarketKey,
         })
       : undefined;
-  // Keep an explicitly opened market when the user can switch accounts
-  // or create an address. Only a lending restriction reroutes the loan.
   const isPickClosed =
     isFactsLoaded &&
     pickedItem?.metrics.block?.kind === 'borrowable' &&
     stopsPlan(pickedItem?.metrics.block);
-  const selected =
-    (isPickClosed ? usableItem : undefined) ??
-    pickedItem ??
-    startMarketItem ??
-    usableItem ??
-    items[0];
+  const selected = keepOpenedRoute
+    ? pickedItem
+    : ((isPickClosed ? usableItem : undefined) ??
+      pickedItem ??
+      startMarketItem ??
+      usableItem ??
+      items[0]);
   // With no market picked, the best one is checked once every market's
   // figures are in, and the wallet's tokens (which market Pay with pays
   // directly), and stays checked: typing never moves the check to another
   // market or network. One it can't take any more shows why
   const autoPickKey =
-    (!isPickListed || isPickClosed) && isFactsLoaded && payWith.isLoaded
+    !keepOpenedRoute &&
+    (!isPickListed || isPickClosed) &&
+    isFactsLoaded &&
+    payWith.isLoaded
       ? selected?.route.key
       : undefined;
   useEffect(() => {
@@ -1953,11 +1975,6 @@ function EarnLoanRouterPage() {
     isPayBalanceCurrent,
     setCollateralAmount,
   ]);
-  // A token changed starts the loan over: none
-  const resetLoan = useCallback(() => {
-    setTypedBorrow(undefined);
-    setDraggedLtv(undefined);
-  }, [setDraggedLtv, setTypedBorrow]);
   // A typed loan is the plan, an emptied box none: the bar follows either
   const handleBorrowChange = useCallback(
     (text: string) => {
@@ -2059,6 +2076,9 @@ function EarnLoanRouterPage() {
     currencyId: boxCurrencyId,
   });
   useEffect(() => {
+    // A missing pair isn't a new payment currency. Keep the last known
+    // token so a different payer on recovery still gets converted or reset.
+    if (missingOpenedRoute) return;
     const last = lastBoxRef.current;
     lastBoxRef.current = {
       walletScope,
@@ -2116,6 +2136,7 @@ function EarnLoanRouterPage() {
     boxTokenKey,
     collateralAmount,
     isLocked,
+    missingOpenedRoute,
     setCollateralAmount,
     walletScope,
   ]);
@@ -2220,8 +2241,11 @@ function EarnLoanRouterPage() {
       );
       setBorrowPick(nextBorrow);
       if (!isSameAssetPickAsset(borrowPick, nextBorrow)) resetLoan();
-      const picked = routes.find((item) => item.key === pickedKey);
-      if (networkId && picked && picked.market.networkId !== networkId) {
+      if (
+        networkId &&
+        pickedKey &&
+        pickedRoute?.market.networkId !== networkId
+      ) {
         clearActiveHandoff();
         setPickedKey(undefined);
       }
@@ -2234,8 +2258,8 @@ function EarnLoanRouterPage() {
       directoryRouteKey,
       markets,
       pickedKey,
+      pickedRoute,
       resetLoan,
-      routes,
       setBorrowPick,
       setCollateralPick,
       setPickedKey,
@@ -2463,7 +2487,8 @@ function EarnLoanRouterPage() {
       : '–';
   // Keep the payment draft in its own token while the box shows only
   // the collateral required by the market.
-  const showCollateral = isBorrowOnlyContinuation || needsAccount;
+  const inputsUnavailable = needsAccount || missingOpenedRoute;
+  const showCollateral = isBorrowOnlyContinuation || inputsUnavailable;
   let shownCollateralAmount = collateralAmount;
   if (showCollateral) shownCollateralAmount = '';
   else if (isHandoffAwaitingVerification && run.isRunning)
@@ -2554,7 +2579,7 @@ function EarnLoanRouterPage() {
     ) : null;
   const showPayToken = !showCollateral && (isSwapping || wrappedFundingToken);
   // Only the amount is unavailable. Its token picker stays interactive.
-  const unavailableInput = needsAccount
+  const unavailableInput = inputsUnavailable
     ? ({ readonly: true, tabIndex: -1, 'aria-disabled': true } as const)
     : undefined;
   const collateralDisabled =
@@ -2579,13 +2604,13 @@ function EarnLoanRouterPage() {
         // run's states keep it (LOANS-13)
         title={intl.formatMessage({
           id:
-            payWith.isSwapping && !needsAccount
+            payWith.isSwapping && !inputsUnavailable
               ? ETranslations.global_pay
               : ETranslations.defi_supply,
         })}
         disabled={collateralDisabled}
-        hideStages={needsAccount}
-        forceSubduedBackground={needsAccount}
+        hideStages={inputsUnavailable}
+        forceSubduedBackground={inputsUnavailable}
         hasError={
           !isBorrowOnlyContinuation &&
           !isHandoffAwaitingVerification &&
@@ -2618,7 +2643,7 @@ function EarnLoanRouterPage() {
           currency,
         }}
         balanceProps={
-          needsAccount
+          inputsUnavailable
             ? undefined
             : {
                 value: isBorrowOnlyContinuation ? undefined : boxBalance,
@@ -2636,7 +2661,7 @@ function EarnLoanRouterPage() {
           ...unavailableInput,
         }}
       />
-      {needsAccount ? null : (
+      {inputsUnavailable ? null : (
         <HeightTransition
           duration={SUPPLY_LINE_MS}
           hide={isBorrowOnlyContinuation || !isSwapping || !hasCollateral}
@@ -2674,7 +2699,7 @@ function EarnLoanRouterPage() {
   // alone is still valid even when this account cannot borrow the token.
   const borrowRestriction =
     isEarnDesktopDesign &&
-    hasLoan &&
+    (hasLoan || (keepOpenedRoute && !isSupplyAlone)) &&
     planBlock?.kind === 'borrowable' &&
     selectedRoute
       ? earnCopy.loanNotLent(selectedRoute.borrow.symbol, planBlock.eModeLabel)
@@ -2688,9 +2713,9 @@ function EarnLoanRouterPage() {
       boxTestID="earn-loan-borrow"
       title={intl.formatMessage({ id: ETranslations.global_borrow })}
       hideStages
-      disabled={isLocked || needsAccount}
-      forceSubduedBackground={needsAccount}
-      value={needsAccount ? '' : borrowAmount}
+      disabled={isLocked || inputsUnavailable}
+      forceSubduedBackground={inputsUnavailable}
+      value={inputsUnavailable ? '' : borrowAmount}
       onChange={handleBorrowChange}
       onSelectPercentageStage={noop}
       tokenSelectorTriggerProps={{
@@ -2717,7 +2742,7 @@ function EarnLoanRouterPage() {
         ) : null
       }
       valueProps={{
-        value: needsAccount ? undefined : borrowValue?.toFixed(),
+        value: inputsUnavailable ? undefined : borrowValue?.toFixed(),
         currency,
       }}
       balanceProps={
@@ -4088,10 +4113,7 @@ function EarnLoanRouterPage() {
   // card's collateral) doesn't pay for as it is says what comes first: a
   // swap there, or a bridge from another network
   const isPayLoaded = payWith.isLoaded;
-  // The market of the row the window opened from, where it doesn't lend the
-  // token to the account (a home row's Aave Core under an E-Mode that leaves
-  // the loan out): the check goes to the best market that can, and that
-  // row's card leads the list, saying why
+  // Keep the opened market's explanation first even after a manual switch.
   const openedItem = routeKey
     ? items.find((item) => item.route.key === routeKey)
     : undefined;
@@ -4110,13 +4132,20 @@ function EarnLoanRouterPage() {
         isHandoffVerified &&
         item.route.key === activeHandoff.routeKey,
       );
+      // Picking an alternative can open the account action or start a
+      // lower-LTV plan. Neither is permission to submit the reference loan.
+      const { block } = item.metrics;
+      const canStartOver =
+        missingOpenedRoute &&
+        (block?.kind === 'account' ||
+          (block?.kind === 'maxLtv' && block.maxLtv > 0));
       return {
         ...item,
         pairLabel: isClassMode
           ? `${item.route.collateral.symbol} / ${item.route.borrow.symbol}`
           : undefined,
         payPath: payPath === 'direct' || isHandedOff ? undefined : payPath,
-        isBlocked: isLoanPlanStopped(item.metrics.block, isSupplyAlone),
+        isBlocked: !canStartOver && isLoanPlanStopped(block, isSupplyAlone),
       };
     });
     const lead = leadingKey
@@ -4131,6 +4160,7 @@ function EarnLoanRouterPage() {
     isSupplyAlone,
     items,
     leadingKey,
+    missingOpenedRoute,
     payPathOf,
   ]);
 
@@ -4144,10 +4174,58 @@ function EarnLoanRouterPage() {
       // Keep the Retry available until a fresh read succeeds.
     });
   };
+  const unavailableRoute = (() => {
+    if (
+      !keepOpenedRoute ||
+      !routeKey ||
+      isPickListed ||
+      !isMarketsLoaded ||
+      hasListError
+    )
+      return undefined;
+    const [marketKey, supplyKey] = routeKey.split('|');
+    const source = markets.find(
+      ({ market }) => buildBorrowMarketKey(market) === marketKey,
+    );
+    if (source?.reservesUnavailable) return undefined;
+    const marketName = source && getBorrowMarketLabel(source.market);
+    // On native a failed first read returns the market without its reserves.
+    if (source && !source.reserves)
+      return `${marketName} · ${earnCopy.loadFailed}`;
+    const collateralUnavailable = source?.reserves?.supply?.assets?.some(
+      (asset) =>
+        asset.canBeCollateral === false &&
+        isSameReserve(
+          {
+            reserveAddress: asset.reserveAddress || asset.token.symbol,
+            symbol: asset.token.symbol,
+          },
+          { reserveAddress: supplyKey, symbol: routeCollateral },
+          source.market.networkId,
+        ),
+    );
+    const reason = collateralUnavailable
+      ? `${routeCollateral} ${intl.formatMessage({ id: ETranslations.defi_collateral })}`
+      : `${pickLabel(collateralPick)} / ${pickLabel(borrowPick)}`;
+    return [marketName, reason, earnCopy.loanDataUnavailable]
+      .filter(Boolean)
+      .join(' · ');
+  })();
   // A read that failed says what it couldn't load, its Retry in the markets'
   // own column (GLOBAL-08)
   const routeNotices = (
     <>
+      {unavailableRoute ? (
+        <SizableText
+          testID="earn-loan-market-unavailable"
+          size="$bodyMd"
+          color="$textCaution"
+          px="$3"
+          py="$2"
+        >
+          {unavailableRoute}
+        </SizableText>
+      ) : null}
       {hasListError ? (
         <EarnAccountMarketsError
           title={earnCopy.loadFailed}
@@ -4258,7 +4336,7 @@ function EarnLoanRouterPage() {
   // The market the form is on, as one card a press opens the Markets page
   // from; where no market offers the pair, what the list says
   const phoneMarket =
-    isMarketsLoaded && !listItems.length ? (
+    isMarketsLoaded && !selectedListItem ? (
       routeList
     ) : (
       <YStack gap="$2">
