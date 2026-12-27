@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -29,7 +29,12 @@ import { ErrorBoundarySimple } from '@onekeyhq/kit/src/components/ErrorBoundary'
 import { TokenSwapHandoffContext } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
 import type { ITokenSwapHandoffParams } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
-import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import {
+  activeAccountEpochAtom,
+  useAccountSelectorContextData,
+  useAccountSelectorSceneInfo,
+  useActiveAccount,
+} from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import {
   EJotaiContextStoreNames,
   useSettingsAtom,
@@ -38,6 +43,7 @@ import {
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import {
@@ -46,6 +52,10 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapInitParams } from '@onekeyhq/shared/types/swap/types';
 
+import {
+  SwapFromTokenHighlightContext,
+  createSwapFromTokenHighlight,
+} from '../../Swap/pages/components/SwapFromTokenHighlight';
 import {
   HOME_TRADE_COLUMN_WIDE_FROM,
   HOME_TRADE_COLUMN_WIDE_WIDTH,
@@ -360,9 +370,8 @@ function HomeTradePanel({
   );
 }
 
-// Web and desktop: the home content, with a column holding Swap & Bridge
-// beside it from 1280 on. A token row's Swap fills the column instead of
-// opening the Swap modal.
+// Web, desktop and expanded extension tabs share the same Home tree
+// across the 1280px breakpoint, including while a row check is pending.
 export function HomeTradeDock({
   children,
   showPanel,
@@ -371,27 +380,72 @@ export function HomeTradeDock({
   showPanel: boolean;
 }) {
   // The home's account, not whichever account Swap last traded from.
+  const { sceneName } = useAccountSelectorSceneInfo();
+  const { store } = useAccountSelectorContextData();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const importAccountKey =
     buildSwapSelectedTokensColdStartAccountKey(activeAccount);
   const homeNetworkId = activeAccount.network?.id;
-  const [handoff, setHandoff] = useState<ITradeHandoff>();
-  // A hand-off belongs to the account and network whose row made it: another
-  // home account or network starts the form over, and switching back does not
-  // bring it back.
-  useEffect(() => {
-    setHandoff(undefined);
-  }, [homeNetworkId, importAccountKey]);
-  // Nor does a column that comes back after the window narrowed below 1280:
-  // it starts from the store, not from a row the user may have moved past.
-  useEffect(() => {
-    if (!showPanel) setHandoff(undefined);
-  }, [showPanel]);
+  // All rows in this column share one selection, including single-network
+  // rows which do not have an aggregate selection context.
+  const latestPress = useRef<AbortController | undefined>(undefined);
+  const [selection, setSelection] = useState<{
+    handoff: ITradeHandoff;
+    highlight: boolean;
+  }>();
+  const cancelSelection = useCallback(() => {
+    latestPress.current?.abort();
+    latestPress.current = undefined;
+    // Leave the form intact while resolving the next token, but cancel
+    // feedback for the previous press, including a still-pending outline.
+    setSelection((current) =>
+      current?.highlight ? { ...current, highlight: false } : current,
+    );
+  }, []);
+  const beginSelection = useCallback(() => {
+    cancelSelection();
+    const press = new AbortController();
+    latestPress.current = press;
+    return press.signal;
+  }, [cancelSelection]);
+  useLayoutEffect(() => {
+    if (!store || sceneName !== EAccountSelectorSceneName.home) return;
+    // Selection commits before the active account reloads. A round trip
+    // can even leave the rendered account unchanged.
+    const epochs = activeAccountEpochAtom();
+    let epoch = store.get(epochs)[0] ?? 0;
+    return store.sub(epochs, () => {
+      const next = store.get(epochs)[0] ?? 0;
+      if (next !== epoch) {
+        epoch = next;
+        cancelSelection();
+      }
+    });
+  }, [cancelSelection, sceneName, store]);
+  useLayoutEffect(() => {
+    setSelection(undefined);
+    return () => {
+      // Invalidate outstanding checks even if the same scope comes back.
+      latestPress.current?.abort();
+      latestPress.current = undefined;
+    };
+  }, [homeNetworkId, importAccountKey, sceneName, showPanel]);
+  const handoff = selection?.handoff;
   const activeHandoff =
     handoff?.params.importAccountKey === importAccountKey &&
     handoff?.homeNetworkId === homeNetworkId
       ? handoff
       : undefined;
+  const highlight = useMemo(() => {
+    const target = activeHandoff?.params.importFromToken;
+    return target &&
+      selection?.highlight &&
+      (platformEnv.isDesktop ||
+        platformEnv.isWeb ||
+        platformEnv.isExtensionUiExpandTab)
+      ? createSwapFromTokenHighlight(target)
+      : undefined;
+  }, [activeHandoff, selection?.highlight]);
   const [, setSettings] = useSettingsAtom();
   const handOffSwap = useCallback(
     (params: ITokenSwapHandoffParams) => {
@@ -413,13 +467,22 @@ export function HomeTradeDock({
           ? { ...v, swapToAnotherAccountSwitchOn: false }
           : v,
       );
-      setHandoff({ params, at: Date.now(), homeNetworkId });
+      setSelection({
+        handoff: { params, at: Date.now(), homeNetworkId },
+        highlight: true,
+      });
     },
     [homeNetworkId, setSettings],
   );
+  const swapHandoff = useMemo(
+    () => ({ beginSelection, onSwap: showPanel ? handOffSwap : undefined }),
+    [beginSelection, handOffSwap, showPanel],
+  );
   return (
     <TokenSwapHandoffContext.Provider
-      value={showPanel ? handOffSwap : undefined}
+      value={
+        sceneName === EAccountSelectorSceneName.home ? swapHandoff : undefined
+      }
     >
       <XStack flex={1} minHeight={0}>
         {/* The content scrolls here; the column beside it stays. */}
@@ -427,12 +490,14 @@ export function HomeTradeDock({
           {children}
         </YStack>
         {showPanel ? (
-          <HomeTradePanel
-            handoff={activeHandoff}
-            homeNetworkName={activeAccount.network?.name}
-            homeNetworkId={homeNetworkId}
-            importAccountKey={importAccountKey}
-          />
+          <SwapFromTokenHighlightContext.Provider value={highlight}>
+            <HomeTradePanel
+              handoff={activeHandoff}
+              homeNetworkName={activeAccount.network?.name}
+              homeNetworkId={homeNetworkId}
+              importAccountKey={importAccountKey}
+            />
+          </SwapFromTokenHighlightContext.Provider>
         ) : null}
       </XStack>
     </TokenSwapHandoffContext.Provider>

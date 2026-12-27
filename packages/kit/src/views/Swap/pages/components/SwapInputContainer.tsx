@@ -104,6 +104,7 @@ import {
   useSwapAmountKeypadStore,
   useSwapUsesAmountKeypad,
 } from './SwapAmountKeypadContext';
+import { SwapFromTokenHighlightContext } from './SwapFromTokenHighlight';
 import { SwapInitialSelectionTimeoutContext } from './SwapHistoryTradeAgainContext';
 import SwapInputActions from './SwapInputActions';
 
@@ -256,6 +257,7 @@ const SwapInputContainer = ({
     tokenSelectionState.status === 'ready'
       ? tokenSelectionState.token
       : undefined;
+  const highlightFrom = useContext(SwapFromTokenHighlightContext);
   const selectedTokenImageRecyclingKey = platformEnv.isDesktop
     ? getTokenIdentityKey(tokenSelectorDisplayToken) || undefined
     : undefined;
@@ -941,6 +943,13 @@ const SwapInputContainer = ({
         keypadApplies ? amountKeypadStore?.markPayCardTouch : undefined
       }
     >
+      {direction === ESwapDirectionType.FROM
+        ? highlightFrom?.(
+            fromToken,
+            tokenSelectorDisplayToken,
+            themeVariant === 'dark',
+          )
+        : null}
       {usesAmountKeypad ? null : (
         <XStack
           pt="$3.5"

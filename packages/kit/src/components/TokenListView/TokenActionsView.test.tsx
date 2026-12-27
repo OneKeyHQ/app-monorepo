@@ -22,6 +22,8 @@ import type { ITokenSwapActionState } from './TokenActionsView';
 import type { ITokenListViewContextValue } from './TokenListViewContext';
 import type { ISwapEntryNetworks } from '../../hooks/useSwapEntryNetworks';
 
+const mockPushModal = jest.fn<void, [string, unknown]>();
+const mockResolveAccount = jest.fn<Promise<{ account: { id: string } }>, []>();
 const mockToast = jest.fn<void, [{ title: string }]>();
 let mockNetwork = { id: 'algo--4160', name: 'Algorand', logoURI: '' };
 
@@ -42,7 +44,7 @@ jest.mock('@onekeyhq/components', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({ pushModal: () => undefined }),
+  default: () => ({ pushModal: mockPushModal }),
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
@@ -81,7 +83,7 @@ jest.mock(
   () => ({ useAggregateSubTokenFiat: () => undefined }),
 );
 jest.mock('../../views/Swap/hooks/useSwapAccount', () => ({
-  resolveSwapNetworkAccount: async () => ({ account: undefined }),
+  resolveSwapNetworkAccount: () => mockResolveAccount(),
 }));
 jest.mock('./useTokenFiatField', () => ({
   useTokenBalanceMultiplier: () => undefined,
@@ -157,27 +159,45 @@ const buildAggregateSwap = (
 ) => value;
 const buildListContext = (value: ITokenListViewContextValue) => value;
 
+function createHandoff() {
+  let current: AbortController | undefined;
+  return {
+    onSwap: jest.fn(),
+    beginSelection: () => {
+      current?.abort();
+      current = new AbortController();
+      return current.signal;
+    },
+  };
+}
+
 // The Home table draws the button itself: the row only reports its state.
 function renderRow({
   token = algoToken,
+  handoff = createHandoff(),
+  selection = handoff,
   swapNetworks,
   refreshSwapNetworks = jest.fn(async () => swapNetworks),
   aggregateMembers,
 }: {
   token?: IAccountToken;
+  handoff?: ReturnType<typeof createHandoff>;
+  selection?: ContextType<typeof TokenSwapHandoffContext>;
   swapNetworks?: ISwapNetwork[];
   refreshSwapNetworks?: () => Promise<ISwapNetwork[] | undefined>;
   // The networks a merged All Networks row holds; set with an aggregate token.
   aggregateMembers?: IAccountToken[];
 }) {
-  const handoff = jest.fn();
   const nativeActionState = jest.fn<void, [ITokenSwapActionState]>();
   const entryNetworks = buildEntryNetworks({
     swapNetworks,
     refreshSwapNetworks,
   });
   const readMembers = jest.fn(() =>
-    (aggregateMembers ?? []).map((member) => ({ token: member })),
+    (aggregateMembers ?? []).map((member) => ({
+      token: member,
+      balanceParsed: '1',
+    })),
   );
   const aggregateSwap = buildAggregateSwap(
     aggregateMembers ? { readMembers, beginSelection: () => () => true } : null,
@@ -188,7 +208,7 @@ function renderRow({
       : {},
   });
   render(
-    <TokenSwapHandoffContext.Provider value={handoff}>
+    <TokenSwapHandoffContext.Provider value={selection}>
       <HomeSwapNetworksContext.Provider value={entryNetworks}>
         <HomeAggregateSwapContext.Provider value={aggregateSwap}>
           <TokenListViewContext.Provider value={listContext}>
@@ -206,7 +226,12 @@ function renderRow({
     if (!state) throw new OneKeyLocalError('The row reported no Swap state');
     return state;
   };
-  return { getState, handoff, readMembers, refreshSwapNetworks };
+  return {
+    getState,
+    handoff: handoff.onSwap,
+    readMembers,
+    refreshSwapNetworks,
+  };
 }
 
 const networkReason = `${ETranslations.swap_network_not_supported__msg}:${JSON.stringify(
@@ -216,6 +241,8 @@ const networkReason = `${ETranslations.swap_network_not_supported__msg}:${JSON.s
 describe('TokenActionsView', () => {
   beforeEach(() => {
     mockToast.mockClear();
+    mockPushModal.mockClear();
+    mockResolveAccount.mockReset();
     mockNetwork = { id: 'algo--4160', name: 'Algorand', logoURI: '' };
   });
 
@@ -303,6 +330,141 @@ describe('TokenActionsView', () => {
     expect(mockToast).toHaveBeenCalledWith({ title: networkReason });
     expect(handoff).not.toHaveBeenCalled();
   });
+
+  it.each(['first', 'last', 'unsupported', 'failed'])(
+    'ignores a superseded network check that finishes %s',
+    async (order) => {
+      const older = Promise.withResolvers<ISwapNetwork[] | undefined>();
+      const latest = Promise.withResolvers<ISwapNetwork[]>();
+      const handoff = createHandoff();
+      const first = renderRow({
+        handoff,
+        refreshSwapNetworks: () => older.promise,
+      });
+      const second = renderRow({
+        handoff,
+        token: algoUsdc,
+        refreshSwapNetworks: () => latest.promise,
+      });
+      act(() => first.getState().onPress());
+      act(() => second.getState().onPress());
+      if (order === 'first') {
+        await act(async () => older.resolve([algorand]));
+        expect(handoff.onSwap).not.toHaveBeenCalled();
+      }
+      await act(async () => latest.resolve([algorand]));
+      expect(handoff.onSwap).toHaveBeenCalledTimes(1);
+      expect(handoff.onSwap.mock.calls[0][0]).toMatchObject({
+        importFromToken: { symbol: 'USDC' },
+      });
+      if (order !== 'first') {
+        await act(async () => {
+          if (order === 'failed') older.resolve(undefined);
+          else older.resolve(order === 'unsupported' ? [ethereum] : [algorand]);
+        });
+      }
+      expect(mockToast).not.toHaveBeenCalled();
+      expect(handoff.onSwap).toHaveBeenCalledTimes(1);
+      expect(first.getState().disabled).toBe(false);
+    },
+  );
+
+  it('can reselect a pending row without the first check clearing its new wait', async () => {
+    const first = Promise.withResolvers<ISwapNetwork[]>();
+    const retry = Promise.withResolvers<ISwapNetwork[]>();
+    const handoff = createHandoff();
+    const row = renderRow({
+      handoff,
+      refreshSwapNetworks: jest
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(retry.promise),
+    });
+    const other = renderRow({
+      handoff,
+      token: algoUsdc,
+      swapNetworks: [algorand],
+    });
+    act(() => row.getState().onPress());
+    expect(row.getState().disabled).toBe(true);
+    act(() => other.getState().onPress());
+    expect(row.getState().disabled).toBe(false);
+    act(() => row.getState().onPress());
+    await act(async () => first.resolve([algorand]));
+    expect(row.getState().disabled).toBe(true);
+    expect(handoff.onSwap).toHaveBeenCalledTimes(1);
+    await act(async () => retry.resolve([algorand]));
+    expect(row.getState().disabled).toBe(false);
+    expect(handoff.onSwap).toHaveBeenCalledTimes(2);
+    expect(handoff.onSwap.mock.calls[1][0]).toMatchObject({
+      importFromToken: { symbol: 'ALGO' },
+    });
+  });
+
+  it('opens only the last modal when two rows share a pending catalog', async () => {
+    const check = Promise.withResolvers<ISwapNetwork[]>();
+    const options = {
+      selection: { beginSelection: createHandoff().beginSelection },
+      refreshSwapNetworks: () => check.promise,
+    };
+    const first = renderRow(options);
+    const second = renderRow({ ...options, token: algoUsdc });
+    act(() => first.getState().onPress());
+    act(() => second.getState().onPress());
+    await act(async () => check.resolve([algorand]));
+    expect(mockPushModal).toHaveBeenCalledTimes(1);
+    expect(mockPushModal.mock.calls[0][1]).toMatchObject({
+      params: { importFromToken: { symbol: 'USDC' } },
+    });
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it.each(['catalog', 'account'])(
+    'reselects an aggregate row while its first %s check is pending',
+    async (step) => {
+      const catalog = Promise.withResolvers<ISwapNetwork[]>();
+      const old = Promise.withResolvers<{ account: { id: string } }>();
+      const latest = Promise.withResolvers<{ account: { id: string } }>();
+      const match = { account: { id: 'account-1' } };
+      if (step === 'account')
+        mockResolveAccount.mockReturnValueOnce(old.promise);
+      mockResolveAccount.mockReturnValueOnce(latest.promise);
+      const handoff = createHandoff();
+      const aggregate = renderRow({
+        handoff,
+        token: usdcRow,
+        aggregateMembers: [ethUsdc],
+        swapNetworks: step === 'account' ? [ethereum] : undefined,
+        refreshSwapNetworks: jest
+          .fn()
+          .mockReturnValueOnce(catalog.promise)
+          .mockResolvedValue([ethereum]),
+      });
+      const other = renderRow({ handoff, swapNetworks: [algorand] });
+      await act(async () => {
+        aggregate.getState().onPress();
+      });
+      expect(aggregate.getState().disabled).toBe(true);
+      act(() => other.getState().onPress());
+      expect(aggregate.getState().disabled).toBe(false);
+      await act(async () => {
+        aggregate.getState().onPress();
+      });
+      await act(async () => {
+        if (step === 'account') old.resolve(match);
+        else catalog.resolve([ethereum]);
+      });
+      expect(aggregate.getState().disabled).toBe(true);
+      expect(handoff.onSwap).toHaveBeenCalledTimes(1);
+      await act(async () => latest.resolve(match));
+      expect(aggregate.getState().disabled).toBe(false);
+      expect(handoff.onSwap).toHaveBeenCalledTimes(2);
+      expect(handoff.onSwap.mock.calls[1][0]).toMatchObject({
+        importFromToken: { symbol: 'USDC' },
+      });
+      expect(mockToast).not.toHaveBeenCalled();
+    },
+  );
 
   it('leaves the decision to Swap when the press-time check fails', async () => {
     const { getState, handoff } = renderRow({

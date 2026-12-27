@@ -28690,6 +28690,7 @@
     "packages/kit/src/views/Swap/pages/components/SwapAmountKeypad.native.tsx": 6609,
     "packages/kit/src/views/Swap/pages/components/SwapAmountKeypadContext.tsx": 4430,
     "packages/kit/src/views/Swap/pages/components/SwapApproveAllowanceSelectContainer.tsx": 15235,
+    "packages/kit/src/views/Swap/pages/components/SwapFromTokenHighlight.tsx": 16138,
     "packages/kit/src/views/Swap/pages/components/SwapHeaderContainer.tsx": 14129,
     "packages/kit/src/views/Swap/pages/components/SwapHeaderRightActionContainer.tsx": 24266,
     "packages/kit/src/views/Swap/pages/components/SwapHistoryClearButton.tsx": 10099,
