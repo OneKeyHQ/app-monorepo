@@ -37,8 +37,20 @@ const stepLineLayoutHandlers: Array<NonNullable<IMockStackProps['onLayout']>> =
   [];
 
 jest.mock('@onekeyhq/components', () => ({
-  XStack: ({ children, testID }: { children: ReactNode; testID?: string }) => (
-    <div data-testid={testID}>{children}</div>
+  XStack: ({
+    children,
+    testID,
+    role,
+    'aria-live': live,
+  }: {
+    children: ReactNode;
+    testID?: string;
+    role?: string;
+    'aria-live'?: 'polite';
+  }) => (
+    <div data-testid={testID} role={role} aria-live={live}>
+      {children}
+    </div>
   ),
   Stack: ({
     children,
@@ -76,7 +88,7 @@ jest.mock('@onekeyhq/components', () => ({
     'aria-label'?: string;
   }) => (
     <span
-      data-testid="task-step-label"
+      data-testid={color ? 'task-step-label' : undefined}
       data-color={color}
       aria-label={ariaLabel}
     >
@@ -133,12 +145,19 @@ describe('StakeTaskProgress', () => {
       { id: 'approve', label: 'Approve', status: 'completed' },
       { id: 'deposit', label: 'Deposit', status: 'submitted' },
     ];
-    render(<StakeTaskProgress steps={steps} />);
-
-    expect(labels()).toEqual(['Wrap', 'Approve', 'Deposit']);
-    expect(screen.getByLabelText('Deposit (Transaksi telah dikirim)')).toBe(
-      screen.getByText('Deposit'),
+    const { rerender } = render(
+      <StakeTaskProgress
+        steps={[
+          ...steps.slice(0, 2),
+          { id: 'deposit', label: 'Deposit', status: 'current' },
+        ]}
+      />,
     );
+    const live = within(stepContainer('Deposit')).getByRole('status');
+    expect(live.textContent).not.toContain('Transaksi');
+    rerender(<StakeTaskProgress steps={steps} />);
+    expect(labels()).toEqual(['Wrap', 'Approve', 'Deposit']);
+    expect(live.textContent).toContain('Transaksi telah dikirim');
     expect(screen.getAllByLabelText('Completed')).toHaveLength(2);
     expect(
       within(stepContainer('Deposit')).queryByLabelText('Completed'),
