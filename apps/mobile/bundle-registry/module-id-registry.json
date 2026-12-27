@@ -25621,7 +25621,6 @@
     "packages/kit/src/views/Earn/components/desktopHome/useEarnLoanDirectory.ts": 5255,
     "packages/kit/src/views/Earn/components/desktopHome/useEarnPageAvailableAssets.ts": 494,
     "packages/kit/src/views/Earn/components/desktopHome/useListOpensOnPick.ts": 23936,
-    "packages/kit/src/views/Earn/components/desktopHome/useScrollEdgeFade.ts": 13496,
     "packages/kit/src/views/Earn/components/earnCategoryTabs.ts": 9511,
     "packages/kit/src/views/Earn/components/earnListRhythm.tsx": 23151,
     "packages/kit/src/views/Earn/components/earnListScrollProps.ts": 21351,

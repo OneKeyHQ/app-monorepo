@@ -1,24 +1,36 @@
 import { useMemo } from 'react';
 
 import { Stack } from '@onekeyhq/components/src/primitives/Stack';
+import type { IStackProps } from '@onekeyhq/components/src/primitives/Stack';
 import { useTheme } from '@onekeyhq/components/src/shared/tamagui';
 
 import { LinearGradient } from '../../content/LinearGradient';
 
-type IGradientMaskPosition = 'left' | 'right';
+type IGradientMaskPosition = 'left' | 'right' | 'top' | 'bottom';
 
 interface IGradientMaskProps {
   position: IGradientMaskPosition;
   opacity?: number;
+  /** How far the mask reaches in from its edge */
   width?: number;
   bgColor?: string;
 }
 
-const animateOnlyProps = ['opacity', 'width'];
-const START_LEFT: [number, number] = [0, 0];
-const START_RIGHT: [number, number] = [1, 0];
-const END_LEFT: [number, number] = [1, 0];
-const END_RIGHT: [number, number] = [0, 0];
+const animateOnlyProps = ['opacity', 'width', 'height'];
+// Where the mask stands, and the line it fades along from its edge
+const POSITIONS: Record<
+  IGradientMaskPosition,
+  { edges: IStackProps; start: [number, number]; end: [number, number] }
+> = {
+  left: { edges: { left: 0, top: 0, bottom: 0 }, start: [0, 0], end: [1, 0] },
+  right: { edges: { right: 0, top: 0, bottom: 0 }, start: [1, 0], end: [0, 0] },
+  top: { edges: { top: 0, left: 0, right: 0 }, start: [0, 0], end: [0, 1] },
+  bottom: {
+    edges: { bottom: 0, left: 0, right: 0 },
+    start: [0, 1],
+    end: [0, 0],
+  },
+};
 
 export function GradientMask({
   position,
@@ -27,7 +39,9 @@ export function GradientMask({
   bgColor,
 }: IGradientMaskProps) {
   const theme = useTheme();
-  const positionProps = position === 'left' ? { left: 0 } : { right: 0 };
+  const { edges, start, end } = POSITIONS[position];
+  const isVertical = position === 'top' || position === 'bottom';
+  const reach = opacity ? width : 0;
 
   const baseColor = bgColor || theme.bgApp.val;
   const colors = useMemo(() => [baseColor, `${baseColor}00`], [baseColor]);
@@ -36,22 +50,20 @@ export function GradientMask({
     <Stack
       overflow="hidden"
       position="absolute"
-      top={0}
-      bottom={0}
-      width={opacity ? width : 0}
+      {...edges}
+      {...(isVertical ? { height: reach } : { width: reach })}
       zIndex={9}
       pointerEvents="none"
       opacity={opacity}
       transition="fast"
       animateOnly={animateOnlyProps}
-      {...positionProps}
     >
       <LinearGradient
         width="100%"
         height="100%"
         colors={colors}
-        start={position === 'left' ? START_LEFT : START_RIGHT}
-        end={position === 'left' ? END_LEFT : END_RIGHT}
+        start={start}
+        end={end}
       />
     </Stack>
   );

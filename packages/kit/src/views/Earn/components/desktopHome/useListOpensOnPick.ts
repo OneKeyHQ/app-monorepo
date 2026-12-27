@@ -16,11 +16,11 @@ const OPENING_MS = 1000;
  */
 export function useListOpensOnPick(
   scrollRef: RefObject<IScrollViewRef | null>,
-  /** The picked row, among the list's own */
-  pickSelector: string,
+  /** The picked row, among the list's own; none for a scroller without picks */
+  pickSelector: string | undefined,
 ) {
   useEffect(() => {
-    if (!platformEnv.isRuntimeBrowser) {
+    if (!platformEnv.isRuntimeBrowser || !pickSelector) {
       return undefined;
     }
     let frame = 0;

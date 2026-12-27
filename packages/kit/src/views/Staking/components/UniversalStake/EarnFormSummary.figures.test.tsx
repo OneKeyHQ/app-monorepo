@@ -1,7 +1,9 @@
 /** @jest-environment jsdom */
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   EarnFormCompactContext,
@@ -15,18 +17,40 @@ import {
 import type { IEarnOutcome } from './EarnFormSummary';
 
 type IBox = { children?: ReactNode; testID?: string };
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children, testID }: IBox) => (
     <div data-testid={testID}>{children}</div>
   );
   const Nothing = () => null;
   return {
-    Accordion: Object.assign(Box, {
-      Item: Box,
-      Trigger: Box,
-      HeightAnimator: Box,
-      Content: Box,
-    }),
+    Accordion: Object.assign(
+      ({
+        children,
+        onValueChange,
+      }: IBox & { onValueChange: (value: string) => void }) => (
+        <button
+          type="button"
+          data-testid="details"
+          onClick={() => onValueChange('earn-form-details')}
+        >
+          {children}
+        </button>
+      ),
+      {
+        Item: Box,
+        Trigger: Box,
+        HeightAnimator: ({
+          children,
+          ref,
+        }: IBox & { ref: Ref<HTMLDivElement> }) => (
+          <div ref={ref}>{children}</div>
+        ),
+        Content: Box,
+      },
+    ),
     HeightTransition: ({
       children,
       hide,
@@ -248,5 +272,49 @@ describe('a part that is there only while it has something to show', () => {
       </EarnFormFold>,
     );
     expect(screen.queryByText('fee')).toBeNull();
+  });
+});
+
+describe("details that unfold past the form's edge", () => {
+  const initialIsRuntimeBrowser = platformEnv.isRuntimeBrowser;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    platformEnv.isRuntimeBrowser = true;
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+    platformEnv.isRuntimeBrowser = initialIsRuntimeBrowser;
+  });
+
+  // The last row stood in the fade at the foot of a window's form
+  it.each([
+    { edge: 'plain', scrollPadding: 'auto', scrolled: 20 },
+    { edge: 'faded', scrollPadding: '24px', scrolled: 44 },
+  ])('scroll in whole at a $edge edge', ({ scrollPadding, scrolled }) => {
+    const { container } = render(
+      <EarnFormSummary
+        rows={['a', 'b', 'c', 'd', 'e'].map((label) => (
+          <EarnFormRow key={label} label={label} />
+        ))}
+      />,
+    );
+    Object.defineProperties(container, {
+      clientHeight: { value: 300 },
+      scrollHeight: { value: 400 },
+    });
+    container.style.setProperty('overflow-y', 'auto');
+    container.style.setProperty('scroll-padding-bottom', scrollPadding);
+    // Unfolded, they end 20 px under the edge
+    jest
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function rect(this: HTMLElement) {
+        const [top, height] =
+          this === container ? [0, 300] : [220 - container.scrollTop, 100];
+        return { top, bottom: top + height, height } as DOMRect;
+      });
+    fireEvent.click(screen.getByTestId('details'));
+    act(() => jest.advanceTimersByTime(100));
+    expect(container.scrollTop).toBe(scrolled);
   });
 });

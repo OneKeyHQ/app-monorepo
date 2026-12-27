@@ -1,9 +1,10 @@
 /** @jest-environment jsdom */
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, ReactNode, RefObject } from 'react';
 import { useContext } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
+import type { IScrollViewProps } from '@onekeyhq/components';
 import {
   PageContext,
   usePageContext,
@@ -18,6 +19,11 @@ import {
   EarnWindowFormColumn,
   EarnWindowListColumn,
 } from './EarnWindowColumns';
+
+type IMockScroller = IScrollViewProps & {
+  ref: RefObject<{ getScrollableNode: () => HTMLElement | null }>;
+};
+let mockScroller: Partial<IMockScroller> = {};
 
 // The tests' setup maps the components' subpaths here too
 jest.mock('@onekeyhq/components', () => {
@@ -38,8 +44,26 @@ jest.mock('@onekeyhq/components', () => {
   const MockPageContext = React.createContext({});
   return {
     BasicPageFooter: () => <i data-testid="column-footer" />,
+    GradientMask: ({
+      position,
+      opacity,
+    }: ComponentProps<typeof import('@onekeyhq/components').GradientMask>) => (
+      <i data-testid={`mask-${position}`} data-opacity={opacity} />
+    ),
     PageContext: MockPageContext,
-    ScrollView: Box,
+    ScrollView: ({ testID, children, ref, ...props }: IMockScroller) => {
+      mockScroller = props;
+      return (
+        <div
+          data-testid={testID}
+          ref={(node) => {
+            ref.current = { getScrollableNode: () => node };
+          }}
+        >
+          {children}
+        </div>
+      );
+    },
     YStack: Box,
     usePageContext: () => React.useContext(MockPageContext),
   };
@@ -52,9 +76,10 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => {
   };
 });
 
-const mockOpensOnPick = jest.fn<void, [unknown, string]>();
+const mockOpensOnPick = jest.fn<void, [unknown, string | undefined]>();
 jest.mock('./useListOpensOnPick', () => ({
-  useListOpensOnPick: (...args: [unknown, string]) => mockOpensOnPick(...args),
+  useListOpensOnPick: (...args: [unknown, string | undefined]) =>
+    mockOpensOnPick(...args),
 }));
 
 const windowFooter = { current: {} };
@@ -117,10 +142,41 @@ it("ends the list 12 px over the window's edge, level with the button", () => {
   );
   const list = screen.getByTestId('list');
   expect(list.contains(screen.getByTestId('row'))).toBe(true);
-  expect(list.parentElement?.dataset.mb).toBe('$3');
+  expect(list.closest<HTMLElement>('[data-mb]')?.dataset.mb).toBe('$3');
   // It opens on the row picked, as both windows' rows say theirs
   const [, pickSelector] = mockOpensOnPick.mock.lastCall ?? [];
   expect(list.querySelector(pickSelector ?? '')).toBe(
     screen.getByTestId('row'),
   );
+});
+
+it('fades an edge into the window only while there is more past it', () => {
+  render(<EarnWindowListColumn testID="list">Spark</EarnWindowListColumn>);
+  const list = screen.getByTestId('list');
+  const measure = (clientHeight: number, scrollHeight: number) => {
+    Object.defineProperties(list, {
+      clientHeight: { configurable: true, value: clientHeight },
+      scrollHeight: { configurable: true, value: scrollHeight },
+    });
+    act(() => mockScroller.onContentSizeChange?.(412, scrollHeight));
+  };
+  const scrollTo = (y: number) => {
+    list.scrollTop = y;
+    act(() => mockScroller.onScroll?.({} as never));
+  };
+  const shown = () =>
+    ['top', 'bottom'].filter(
+      (edge) => screen.getByTestId(`mask-${edge}`).dataset.opacity === '1',
+    );
+  expect(shown()).toEqual([]);
+  // A list that fits is left as it is
+  measure(600, 600);
+  expect(shown()).toEqual([]);
+  measure(600, 1000);
+  expect(shown()).toEqual(['bottom']);
+  scrollTo(200);
+  expect(shown()).toEqual(['top', 'bottom']);
+  // At the end the last row shows whole
+  scrollTo(400);
+  expect(shown()).toEqual(['top']);
 });

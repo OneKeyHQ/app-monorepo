@@ -1,6 +1,6 @@
 import { GradientMask } from '@onekeyhq/components/src/primitives/GradientMask';
 import { SizableText } from '@onekeyhq/components/src/primitives/SizeableText';
-import { XStack } from '@onekeyhq/components/src/primitives/Stack';
+import { XStack, YStack } from '@onekeyhq/components/src/primitives/Stack';
 
 import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 
@@ -65,4 +65,18 @@ export const BothEdges: Story = {
   args: {
     position: 'both',
   },
+};
+
+export const TopAndBottom: Story = {
+  render: () => (
+    <YStack w={280} h={120} overflow="hidden" position="relative" bg="$bgApp">
+      {CHIPS.map((chip) => (
+        <SizableText key={chip} size="$bodyMd" px="$3" py="$1">
+          {chip}
+        </SizableText>
+      ))}
+      <GradientMask position="top" />
+      <GradientMask position="bottom" />
+    </YStack>
+  ),
 };

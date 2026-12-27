@@ -996,8 +996,12 @@ function EarnFormDetails({ rows }: { rows: ReactElement[] }) {
         }
         const drawn = animator.getBoundingClientRect();
         if (isOpening) {
+          // Above the fade at its bottom edge, where it has one
           const visibleBottom =
-            area.getBoundingClientRect().top + area.clientHeight;
+            area.getBoundingClientRect().top +
+            area.clientHeight -
+            (Number.parseFloat(getComputedStyle(area).scrollPaddingBottom) ||
+              0);
           const under = drawn.bottom - visibleBottom;
           const full =
             animator.firstElementChild?.getBoundingClientRect().height ?? 0;

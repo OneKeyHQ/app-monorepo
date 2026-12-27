@@ -18,7 +18,6 @@ import {
   useEarnPickRow,
 } from '../../components/desktopHome/EarnDesktopPickRow';
 import { EarnDesktopSurfaceProvider } from '../../components/desktopHome/earnDesktopPressable';
-import { SCROLL_CLEAR_OF_FADE } from '../../components/desktopHome/useScrollEdgeFade';
 import { LIST_FOLD_MS } from '../../utils/earnListMotion';
 
 import {
@@ -91,7 +90,6 @@ export function EarnOfferPickRow({
         flexDirection="column"
         alignItems="stretch"
         gap="$0"
-        style={SCROLL_CLEAR_OF_FADE}
       >
         <XStack
           ai="center"
