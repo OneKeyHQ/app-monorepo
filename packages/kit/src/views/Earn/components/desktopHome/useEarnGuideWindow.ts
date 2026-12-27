@@ -36,7 +36,7 @@ import type {
 } from '../phoneGuide/earnGuideFooterSlot';
 
 export type IEarnGuideWindow = {
-  /** The guide's vault during its fee and deposit steps, even with the keypad up */
+  /** The guide's vault during its fee and deposit steps, even with the card hidden */
   isGuidedDeposit: boolean;
   /** The button's words and press while the guide's ways own it */
   footerAction?: IManagePositionFooterAction;
@@ -296,7 +296,6 @@ export function useEarnGuideWindow({
     isGuidedDeposit:
       isOn &&
       isGuideOffer &&
-      !isClosed &&
       !isDepositSent &&
       (step === 'fee' || step === 'deposit'),
     footerAction,
