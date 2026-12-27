@@ -30,6 +30,7 @@ import {
 import SlippageSettingDialog from '@onekeyhq/kit/src/components/SlippageSettingDialog';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
 import {
   EarnFormFooter,
@@ -380,6 +381,7 @@ function RepayWithCollateralForm({
   // Typed as the repay from the wallet beside it (ManagePosition), so the
   // keypad stays the same as the two are switched. 100% is Max
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  const isDesktopDesign = useIsEarnDesktopDesign();
   const amountKeypad = useEarnAmountKeypad({
     isInAppKeypad: platformEnv.isNative && !isActionInline,
     testIDPrefix: 'borrow-collateral-repay-amount',
@@ -1088,7 +1090,11 @@ function RepayWithCollateralForm({
                 }}
                 valueProps={{
                   value: currentValue,
-                  currency: currentValue ? currencySymbol : undefined,
+                  // "$0.00" before an amount, as the repay beside it
+                  currency:
+                    currentValue || isDesktopDesign
+                      ? currencySymbol
+                      : undefined,
                 }}
                 enableMaxAmount
                 maxAmountText={intl.formatMessage({

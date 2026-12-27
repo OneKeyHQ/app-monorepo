@@ -169,6 +169,9 @@ jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip',
   () => ({ EarnTooltip: () => null }),
 );
+jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => ({
+  useIsEarnDesktopDesign: () => true,
+}));
 jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
   useIsEarnActionInline: () => mockActionInline,
   EarnFormFooter: ({

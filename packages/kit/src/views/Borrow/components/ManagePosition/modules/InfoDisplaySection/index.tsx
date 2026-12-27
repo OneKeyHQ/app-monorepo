@@ -88,17 +88,17 @@ export function BorrowInfoCard({
 
   if (!showInfoSection) return null;
 
-  // Divider rendering logic differs by action:
+  // Without the swap or bridge row, which otherwise always follows it, the
+  // divider only goes between two parts that both have rows.
+  // With it, the rendering logic differs by action:
   // - Supply: shows divider when token exists and has primary or secondary info
   // - Borrow/Repay: always shows divider
   // - Withdraw: shows divider when has primary info AND has secondary info
   const showDivider = (() => {
+    if (!showSwapOrBridge) {
+      return hasPrimaryInfo && hasSecondaryInfo;
+    }
     if (action === 'supply') {
-      // Without the swap or bridge row, which always follows it, the divider
-      // only goes between two parts that both have rows
-      if (!showSwapOrBridge) {
-        return hasPrimaryInfo && hasSecondaryInfo;
-      }
       // Supply: complex condition from original code
       return (
         token &&

@@ -154,13 +154,17 @@ export function AmountInputSection({
     [balance, maxBalance, action, balanceIconText, amountInputDisabled, onMax],
   );
 
-  // Value props. The Earn forms show "$0.00" before an amount, as Swap does
+  // Value props. The Earn forms, and every form in the desktop design, show
+  // "$0.00" before an amount, as Swap does
   const valueProps = useMemo(
     () => ({
       value: currentValue,
-      currency: currentValue || isEarnForm ? currencySymbol : undefined,
+      currency:
+        currentValue || isEarnForm || isDesktopDesign
+          ? currencySymbol
+          : undefined,
     }),
-    [currentValue, currencySymbol, isEarnForm],
+    [currentValue, currencySymbol, isDesktopDesign, isEarnForm],
   );
 
   // On the desktop a supply, and a repay up to the debt, says how much the

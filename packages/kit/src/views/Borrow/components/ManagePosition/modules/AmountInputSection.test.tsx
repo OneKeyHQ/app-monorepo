@@ -70,6 +70,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
 }));
 
 let mockInAppKeypad: boolean | undefined;
+let mockCurrency: string | undefined;
 
 jest.mock('@onekeyhq/kit/src/components/EarnAlertContent', () => ({
   EarnText: () => null,
@@ -86,12 +87,15 @@ jest.mock(
       onSelectPercentageStage,
       usePercentageKeyboardAccessory,
       inAppKeypad,
+      valueProps,
     }: {
       onSelectPercentageStage: (percentage: number) => void;
       usePercentageKeyboardAccessory?: boolean;
       inAppKeypad?: boolean;
+      valueProps?: { currency?: string };
     }) => {
       mockInAppKeypad = inAppKeypad;
+      mockCurrency = valueProps?.currency;
       return (
         <div data-accessory={String(usePercentageKeyboardAccessory)}>
           <input aria-label="Amount" />
@@ -311,6 +315,30 @@ it("draws the amount on the form's in-app keypad", () => {
   expect(
     within(screen.getByTestId('keypad-box')).getByRole('textbox'),
   ).toBeTruthy();
+});
+
+const emptyRepayContext = {
+  ...earnReadyContext,
+  state: {
+    action: 'repay',
+    amountValue: '',
+    balance: '1',
+    currencySymbol: '$',
+  },
+} as unknown as IManagePositionContextValue;
+
+// Every window of the desktop design reads "$0.00" before an amount
+it.each([
+  ['the desktop design', true, '$'],
+  ['a narrow web window', false, undefined],
+])('shows an empty repay in %s with its currency or not', (_, gtMd, shown) => {
+  mockGtMd = gtMd;
+  render(
+    <ManagePositionContext.Provider value={emptyRepayContext}>
+      <AmountInputSection />
+    </ManagePositionContext.Provider>,
+  );
+  expect(mockCurrency).toBe(shown);
 });
 
 // OK-70234: the desktop's button tops up what is short, so the box says how
