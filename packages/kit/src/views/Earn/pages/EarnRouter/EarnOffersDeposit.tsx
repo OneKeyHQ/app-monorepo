@@ -26,6 +26,7 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
+import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
@@ -347,53 +348,11 @@ export function EarnClassHint({
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
   const isDesktopDesign = useIsEarnDesktopDesign();
-  const { surface, bg, handlers } = useEarnPickRow({
-    isPicked: false,
-    isPressable: isDesktopDesign && !disabled,
+  const { surface, rowProps } = useEarnPickRow({
+    onPress: disabled ? undefined : onPress,
   });
-  // On the desktop it ends the list as one more of its rows, its logos, name
-  // and rate on their lines
-  const look = isDesktopDesign
-    ? ({ px: '$3', minHeight: EARN_OFFER_ROW_HEIGHT, bg, ...handlers } as const)
-    : ({
-        px: '$4',
-        py: '$3',
-        borderWidth: 1,
-        borderColor: '$borderSubdued',
-        borderStyle: 'dashed',
-        hoverStyle: disabled ? undefined : { bg: '$bgHover' },
-        pressStyle: disabled ? undefined : { bg: '$bgActive' },
-      } as const);
-  return (
-    <XStack
-      testID="earn-offer-class-hint"
-      role="button"
-      aria-disabled={disabled ? true : undefined}
-      group
-      ai="center"
-      gap="$3"
-      borderRadius="$3"
-      borderCurve="continuous"
-      userSelect="none"
-      cursor={disabled ? 'default' : 'pointer'}
-      onPress={disabled ? undefined : onPress}
-      {...look}
-      {...(disabled
-        ? undefined
-        : buildKeyboardPressProps(onPress, isDesktopDesign ? -2 : 2))}
-    >
-      {isDesktopDesign ? (
-        <Stack w="$8" flexShrink={0}>
-          <EarnAssetLogos
-            logos={logos.slice(0, 2)}
-            size="xs"
-            ringColor={surface}
-            ml="$-0.5"
-          />
-        </Stack>
-      ) : (
-        <EarnAssetLogos logos={logos} size="xs" />
-      )}
+  const content = (
+    <>
       <SizableText size="$bodyMd" color="$textSubdued" flex={1} minWidth={0}>
         {copy.earnClassHint(label)}
       </SizableText>
@@ -411,6 +370,55 @@ export function EarnClassHint({
         color="$iconSubdued"
         flexShrink={0}
       />
+    </>
+  );
+  // On the desktop it ends the list as one more of its rows, its logos, name
+  // and rate on their lines
+  if (isDesktopDesign) {
+    return (
+      <ListItem
+        {...rowProps}
+        testID="earn-offer-class-hint"
+        role="button"
+        aria-disabled={disabled ? true : undefined}
+        minHeight={EARN_OFFER_ROW_HEIGHT}
+      >
+        <Stack w="$8" flexShrink={0}>
+          <EarnAssetLogos
+            logos={logos.slice(0, 2)}
+            size="xs"
+            ringColor={surface}
+            ml="$-0.5"
+          />
+        </Stack>
+        {content}
+      </ListItem>
+    );
+  }
+  return (
+    <XStack
+      testID="earn-offer-class-hint"
+      role="button"
+      aria-disabled={disabled ? true : undefined}
+      group
+      ai="center"
+      gap="$3"
+      px="$4"
+      py="$3"
+      borderWidth={1}
+      borderColor="$borderSubdued"
+      borderStyle="dashed"
+      borderRadius="$3"
+      borderCurve="continuous"
+      userSelect="none"
+      cursor={disabled ? 'default' : 'pointer'}
+      onPress={disabled ? undefined : onPress}
+      hoverStyle={disabled ? undefined : { bg: '$bgHover' }}
+      pressStyle={disabled ? undefined : { bg: '$bgActive' }}
+      {...(disabled ? undefined : buildKeyboardPressProps(onPress, 2))}
+    >
+      <EarnAssetLogos logos={logos} size="xs" />
+      {content}
     </XStack>
   );
 }

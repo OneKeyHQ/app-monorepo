@@ -20,6 +20,7 @@ import {
 } from '@onekeyhq/components';
 import type { IColorTokens } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
+import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -716,7 +717,7 @@ function RouteRowFailed({
   const isDesktopPlatform = isEarnDesktopDesignPlatform();
   const isDesktopDesign = useIsEarnDesktopDesign();
   // The color of a row at rest, for the ring of its logo
-  const { surface } = useEarnPickRow({ isPicked: false, isPressable: false });
+  const { surface } = useEarnPickRow({});
   const indent = FIGURES_INDENT[isDesktopDesign ? 'desktop' : 'phone'];
   const look = isDesktopDesign
     ? DESKTOP_ROW_PADDING
@@ -972,43 +973,15 @@ function RouteRow({
   const textColor = isBlocked ? '$textDisabled' : undefined;
   // A change of account can unlock this very market. Keep the check on it.
   const isLit = isOpen && !(isBlocked && block?.kind === 'borrowable');
-  const pickRow = useEarnPickRow({ isPicked: isLit, isPressable });
+  const pickRow = useEarnPickRow({
+    isPicked: isLit,
+    onPress: isPressable ? select : undefined,
+  });
   // As in the deposit window, only usable picks are white on light.
   let cardColor: IColorTokens = '$bgSubdued';
   if (isLit) cardColor = isLight && !needsAccount ? '$bg' : '$bgActive';
-  // The desktop lists its markets as flat rows, as the deposit window its
-  // offers; the phone as cards in the app's active border
-  const look = isDesktopDesign
-    ? ({
-        ...DESKTOP_ROW_PADDING,
-        bg: pickRow.bg,
-        ...pickRow.handlers,
-      } as const)
-    : ({
-        px: '$4',
-        // The border's own width comes off the padding
-        py: 13,
-        bg: cardColor,
-        borderWidth: 1,
-        borderColor: isLit ? '$borderActive' : '$transparent',
-        // The logos' rings follow its color as it is hovered
-        group: true,
-        ...(isPressable
-          ? {
-              hoverStyle: isSelected ? undefined : { bg: '$bgHover' },
-              pressStyle: { bg: '$bgActive' },
-            }
-          : undefined),
-      } as const);
-  const pressProps = isPressable
-    ? {
-        role: 'radio' as const,
-        'aria-checked': isSelected,
-        cursor: 'pointer',
-        onPress: select,
-        // Inside a row, whose column ends at its edge
-        ...buildKeyboardPressProps(select, isDesktopDesign ? -2 : 2),
-      }
+  const choiceProps = isPressable
+    ? ({ role: 'radio', 'aria-checked': isSelected } as const)
     : undefined;
   // A market the plan can't use has no check, but one that waits on another
   // account keeps it
@@ -1077,22 +1050,8 @@ function RouteRow({
       )}
     </XStack>
   );
-  const row = (
-    <YStack
-      ref={nodeRef}
-      testID={`earn-loan-route-${route.key}`}
-      gap="$3"
-      {...look}
-      borderRadius="$3"
-      borderCurve="continuous"
-      userSelect="none"
-      // Its color eases as it is hovered and picked; a card that comes in
-      // (the markets for another token) fades in
-      transition={reduceMotion ? undefined : 'quick'}
-      animateOnly={ANIMATE_ONLY_BG_OPACITY}
-      enterStyle={reduceMotion ? undefined : FADE_IN}
-      {...pressProps}
-    >
+  const content = (
+    <>
       {/* Account actions need an explanation even without hover. */}
       {isDesktopDesign && !needsAccount && blockText ? (
         <Tooltip
@@ -1179,14 +1138,67 @@ function RouteRow({
           </HeightTransition>
         </YStack>
       ) : null}
-    </YStack>
+    </>
   );
-  return isDesktopDesign ? (
-    <EarnDesktopSurfaceProvider value={pickRow.surface}>
-      {row}
-    </EarnDesktopSurfaceProvider>
-  ) : (
-    row
+  // Its color eases as it is hovered and picked; one that comes in (the
+  // markets for another token) fades in
+  const motion = {
+    transition: reduceMotion ? undefined : 'quick',
+    animateOnly: ANIMATE_ONLY_BG_OPACITY,
+    enterStyle: reduceMotion ? undefined : FADE_IN,
+  } as const;
+  // The desktop lists its markets as flat rows, as the deposit window its
+  // offers; the phone as cards in the app's active border
+  if (isDesktopDesign) {
+    return (
+      <EarnDesktopSurfaceProvider value={pickRow.surface}>
+        <ListItem
+          // @ts-expect-error The row forwards its ref; its type leaves it out
+          ref={nodeRef}
+          testID={`earn-loan-route-${route.key}`}
+          {...pickRow.rowProps}
+          {...choiceProps}
+          {...DESKTOP_ROW_PADDING}
+          flexDirection="column"
+          alignItems="stretch"
+          {...motion}
+        >
+          {content}
+        </ListItem>
+      </EarnDesktopSurfaceProvider>
+    );
+  }
+  const cardPressProps = isPressable
+    ? {
+        cursor: 'pointer',
+        hoverStyle: isSelected ? undefined : { bg: '$bgHover' },
+        pressStyle: { bg: '$bgActive' },
+        onPress: select,
+        ...buildKeyboardPressProps(select, 2),
+      }
+    : undefined;
+  return (
+    <YStack
+      ref={nodeRef}
+      testID={`earn-loan-route-${route.key}`}
+      gap="$3"
+      px="$4"
+      // The border's own width comes off the padding
+      py={13}
+      bg={cardColor}
+      borderWidth={1}
+      borderColor={isLit ? '$borderActive' : '$transparent'}
+      borderRadius="$3"
+      borderCurve="continuous"
+      userSelect="none"
+      // The logos' rings follow its color as it is hovered
+      group
+      {...motion}
+      {...choiceProps}
+      {...cardPressProps}
+    >
+      {content}
+    </YStack>
   );
 }
 

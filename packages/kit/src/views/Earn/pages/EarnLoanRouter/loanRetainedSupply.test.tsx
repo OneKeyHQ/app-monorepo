@@ -839,6 +839,9 @@ jest.mock('./LoanLtvBar', () => ({ LoanLtvBar: () => null }));
 jest.mock('../EarnRouter/EarnOfferOptionCard', () => ({
   OfferMark: () => null,
 }));
+jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
+  ListItem: () => null,
+}));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('./LoanRouterParts', () => ({
   LoanMarketLinks: () => null,

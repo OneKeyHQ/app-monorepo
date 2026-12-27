@@ -9,18 +9,15 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   EarnPickCheck,
   EarnProtocolLogo,
   useEarnPickRow,
 } from '../../components/desktopHome/EarnDesktopPickRow';
-import {
-  EarnDesktopSurfaceProvider,
-  buildKeyboardPressProps,
-} from '../../components/desktopHome/earnDesktopPressable';
+import { EarnDesktopSurfaceProvider } from '../../components/desktopHome/earnDesktopPressable';
 import { SCROLL_CLEAR_OF_FADE } from '../../components/desktopHome/useScrollEdgeFade';
 import { LIST_FOLD_MS } from '../../utils/earnListMotion';
 
@@ -61,11 +58,12 @@ export function EarnOfferPickRow({
 }: IEarnOfferChoiceProps) {
   const intl = useIntl();
   const isLight = useThemeVariant() === 'light';
-  const { surface, bg, handlers } = useEarnPickRow({
-    isPicked: isSelected,
-    isPressable: !disabled,
-  });
   const select = useCallback(() => onSelect?.(offer), [offer, onSelect]);
+  const { surface, rowProps } = useEarnPickRow({
+    isPicked: isSelected,
+    onPress: disabled ? undefined : select,
+    onHoverIn: () => onHoverIn?.(offer),
+  });
   const { logoURI, name, subtitle, aprElement, tvlText } = buildOfferRowProps(
     offer,
     { intl, isOnPicked: isSelected, isListRow: true },
@@ -83,29 +81,17 @@ export function EarnOfferPickRow({
     : undefined;
   return (
     <EarnDesktopSurfaceProvider value={surface}>
-      <YStack
+      <ListItem
+        {...rowProps}
         testID={testID}
         role="radio"
         aria-checked={isSelected}
         aria-disabled={disabled ? true : undefined}
-        px="$3"
-        py={ROW_PY}
-        bg={bg}
-        borderRadius="$3"
-        borderCurve="continuous"
+        // A line under the row's own says why the account can't use the offer
+        flexDirection="column"
+        alignItems="stretch"
+        gap="$0"
         style={SCROLL_CLEAR_OF_FADE}
-        userSelect="none"
-        cursor={
-          !platformEnv.isNativeAndroid && !disabled ? 'pointer' : undefined
-        }
-        onPress={disabled ? undefined : select}
-        {...handlers}
-        onHoverIn={() => {
-          handlers?.onHoverIn();
-          onHoverIn?.(offer);
-        }}
-        // The ring inside the row: the list's column ends at its edge
-        {...buildKeyboardPressProps(disabled ? undefined : select, -2)}
       >
         <XStack
           ai="center"
@@ -184,7 +170,8 @@ export function EarnOfferPickRow({
           <SizableText
             size="$bodyMd"
             color={isLight ? ACCOUNT_WARNING_LIGHT : '$textCaution'}
-            pl="$12"
+            // Under the name: the logo's 32 px and the 12 after it
+            pl="$11"
             pt="$1"
           >
             {accountWarning}
@@ -199,7 +186,7 @@ export function EarnOfferPickRow({
             <YStack>{facts}</YStack>
           </HeightTransition>
         ) : null}
-      </YStack>
+      </ListItem>
     </EarnDesktopSurfaceProvider>
   );
 }

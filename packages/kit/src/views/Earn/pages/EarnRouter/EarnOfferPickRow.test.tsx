@@ -16,6 +16,7 @@ jest.mock('@onekeyhq/components', () => {
     children,
     testID,
     bg,
+    hoverStyle,
     onPress,
     onHoverIn,
     onHoverOut,
@@ -26,6 +27,7 @@ jest.mock('@onekeyhq/components', () => {
     children?: ReactNode;
     testID?: string;
     bg?: string;
+    hoverStyle?: { bg?: string };
     onPress?: () => void;
     onHoverIn?: () => void;
     onHoverOut?: () => void;
@@ -39,6 +41,7 @@ jest.mock('@onekeyhq/components', () => {
         role={role}
         data-testid={testID}
         data-bg={bg}
+        data-hover-bg={hoverStyle?.bg}
         aria-checked={Boolean(checked)}
         aria-disabled={disabled}
         onClick={onPress}
@@ -48,7 +51,9 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ) : (
-      <div data-testid={testID}>{children}</div>
+      <div data-testid={testID} data-bg={bg}>
+        {children}
+      </div>
     );
   return {
     Badge: Object.assign(Box, { Text: Box }),
@@ -78,11 +83,20 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Box,
   };
 });
+jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
+  ListItem: jest.requireMock<{
+    YStack: typeof import('@onekeyhq/components').YStack;
+  }>('@onekeyhq/components').YStack,
+}));
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
   NetworkAvatar: () => null,
   NetworkAvatarBase: () => null,
 }));
-jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock('@onekeyhq/kit/src/components/Token', () => ({
+  Token: ({ cornerBadge }: { cornerBadge?: ReactNode }) => (
+    <i data-testid="logo">{cornerBadge}</i>
+  ),
+}));
 jest.mock('@onekeyhq/kit/src/components/Token/tokenSize', () => ({
   TOKEN_SIZE_MAP: { md: { chainImageSize: '$4' } },
 }));
@@ -122,19 +136,29 @@ const offer = {
 } as IEarnDesktopHoldOffer;
 const row = () => screen.getByTestId('row');
 const isChecked = () => Boolean(screen.queryByTestId('icon-CheckLargeOutline'));
+// Around the network on the logo's corner
+const ringColor = () =>
+  (screen.getByTestId('logo').firstElementChild as HTMLElement).dataset.bg;
 
-// As the token list opened from the same window has its rows: one not picked
-// never reads as switched off (OK-68932)
-it('is flat, a step darker under the pointer, and one more with a check as the pick', () => {
+// The app's list row, as in the token list opened from the same window: it
+// colors itself under the pointer, and one not picked never reads as switched
+// off (OK-68932)
+it('is a flat row, filled and checked as the pick, its rings in its color', () => {
   const view = render(<EarnOfferPickRow testID="row" offer={offer} />);
   expect(row().dataset.bg).toBeUndefined();
+  expect(ringColor()).toBe('$bgApp');
   expect(isChecked()).toBe(false);
   fireEvent.mouseEnter(row());
-  expect(row().dataset.bg).toBe('$gray3');
-  fireEvent.mouseLeave(row());
   expect(row().dataset.bg).toBeUndefined();
+  expect(row().dataset.hoverBg).toBeUndefined();
+  expect(ringColor()).toBe('$gray3');
+  fireEvent.mouseLeave(row());
+  expect(ringColor()).toBe('$bgApp');
   view.rerender(<EarnOfferPickRow testID="row" offer={offer} isSelected />);
-  expect(row().dataset.bg).toBe('$gray4');
+  expect(row().dataset.bg).toBe('$bgActive');
+  // No lighter under the pointer
+  expect(row().dataset.hoverBg).toBe('$bgActive');
+  expect(ringColor()).toBe('$gray4');
   expect(row().getAttribute('aria-checked')).toBe('true');
   expect(isChecked()).toBe(true);
 });
@@ -167,7 +191,7 @@ it('holds still while the form runs', () => {
     />,
   );
   fireEvent.mouseEnter(row());
-  expect(row().dataset.bg).toBeUndefined();
+  expect(ringColor()).toBe('$bgApp');
   fireEvent.click(row());
   expect(onSelect).not.toHaveBeenCalled();
   expect(row().getAttribute('aria-disabled')).toBe('true');
@@ -216,7 +240,7 @@ it('says what comes before the deposit, unless the account cannot use the offer'
   );
   expect(screen.queryByTestId('mark')).toBeNull();
   expect(row().textContent).toContain('No account on Solana');
-  expect(row().dataset.bg).toBe('$gray4');
+  expect(row().dataset.bg).toBe('$bgActive');
 });
 
 // Under the row in one column; beside the form they stand at its foot

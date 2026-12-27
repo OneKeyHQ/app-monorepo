@@ -198,6 +198,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
 }));
+jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
+  ListItem: jest.requireMock<{
+    XStack: typeof import('@onekeyhq/components').XStack;
+  }>('@onekeyhq/components').XStack,
+}));
 jest.mock('@onekeyhq/kit/src/components/AmountInput', () => ({
   AmountInput: () => <input />,
 }));
@@ -359,7 +364,10 @@ jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({
 }));
 jest.mock('../../components/desktopHome/EarnDesktopPickRow', () => ({
   EARN_PICK_ROW_GAP: '$1',
-  useEarnPickRow: () => ({ surface: '$bgApp' }),
+  useEarnPickRow: ({ onPress }: { onPress?: () => void }) => ({
+    surface: '$bgApp',
+    rowProps: { onPress },
+  }),
 }));
 jest.mock('../../earnUtils', () => ({
   EarnNavigation: {

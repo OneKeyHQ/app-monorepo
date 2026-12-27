@@ -94,6 +94,11 @@ jest.mock('@onekeyhq/components', () => {
     ANIMATE_ONLY_OPACITY: [],
   };
 });
+jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
+  ListItem: jest.requireMock<{
+    YStack: typeof import('@onekeyhq/components').YStack;
+  }>('@onekeyhq/components').YStack,
+}));
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
   NetworkAvatarBase: () => null,
 }));
@@ -303,7 +308,7 @@ describe('the picked market', () => {
     );
 
   describe('as a row on the desktop', () => {
-    const PICKED = { bg: '$gray4', border: null };
+    const PICKED = { bg: '$bgActive', border: null };
     const FLAT = { bg: null, border: null };
 
     it('has a fill and a check, the others neither', () => {
