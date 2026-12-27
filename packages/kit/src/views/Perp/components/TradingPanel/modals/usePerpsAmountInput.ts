@@ -3,6 +3,9 @@ import { useCallback, useMemo, useState } from 'react';
 import BigNumber from 'bignumber.js';
 
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
+import type { IPerpsDepositToken } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+
+import { isPerpsDirectDepositToken } from '../../../hooks/usePerpDepositUtils';
 
 type IAmountUnit = 'token' | 'usd';
 
@@ -29,6 +32,28 @@ export function usePerpsAmountInput({
     [unit, resetKey],
   );
   const priceBN = useMemo(() => new BigNumber(tokenPrice || '0'), [tokenPrice]);
+  const setMaxDepositAmount = useCallback(
+    (
+      maxAmount: BigNumber,
+      token: Pick<
+        IPerpsDepositToken,
+        'networkId' | 'contractAddress' | 'price'
+      >,
+    ) => {
+      if (isPerpsDirectDepositToken(token)) {
+        // Rounding Max to USD cents can leave a full 5 USDC balance below the minimum.
+        setSource({ amount: maxAmount.toFixed(), unit: 'token', resetKey });
+        return;
+      }
+      const price = token.price ? new BigNumber(token.price) : priceBN;
+      const amount =
+        unit === 'usd' && price.gt(0)
+          ? maxAmount.multipliedBy(price).decimalPlaces(2, BigNumber.ROUND_DOWN)
+          : maxAmount;
+      setAmount(amount.toFixed());
+    },
+    [priceBN, resetKey, setAmount, unit],
+  );
   const sourceAmountBN = useMemo(
     () => new BigNumber(source.amount || '0'),
     [source.amount],
@@ -74,6 +99,7 @@ export function usePerpsAmountInput({
       Math.min(tokenDecimals, 8),
     ),
     setAmount,
+    setMaxDepositAmount,
     source,
     tokenAmountBN,
     tokenAmount,

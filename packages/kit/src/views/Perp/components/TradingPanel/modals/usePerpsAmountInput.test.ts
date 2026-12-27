@@ -13,7 +13,59 @@ const initialProps: Parameters<typeof usePerpsAmountInput>[0] = {
   tokenDecimals: 6,
 };
 
+const arbUsdc = {
+  networkId: PERPS_NETWORK_ID,
+  contractAddress: USDC_TOKEN_INFO.address.toLowerCase(),
+  decimals: USDC_TOKEN_INFO.decimals,
+};
+
 describe('usePerpsAmountInput', () => {
+  it.each([
+    ['5', true],
+    ['4.999999', false],
+  ] as const)(
+    'keeps Max at %s Arbitrum USDC despite the rounded USD display',
+    (balance, valid) => {
+      const { result, rerender } = renderHook(usePerpsAmountInput, {
+        initialProps,
+      });
+      act(() =>
+        result.current.setMaxDepositAmount(new BigNumber(balance), arbUsdc),
+      );
+      expect(result.current.amount).toBe('5.00');
+      expect(result.current.convertedAmount).toBe(balance);
+      expect(result.current.tokenAmount).toBe(balance);
+      expect(
+        getPerpsDepositMinimumCheck({
+          inputAmount: result.current.source.amount,
+          isUsdInput: result.current.source.unit === 'usd',
+          token: { ...arbUsdc, price: initialProps.tokenPrice },
+          tokenAmount: result.current.tokenAmount,
+        }).value,
+      ).toBe(valid);
+
+      const abovePeg = { ...initialProps, tokenPrice: '1.001' };
+      rerender(abovePeg);
+      expect(result.current.tokenAmount).toBe(balance);
+      rerender({ ...abovePeg, unit: 'token' });
+      expect(result.current.amount).toBe(balance);
+      rerender(abovePeg);
+      act(() => result.current.setAmount('5'));
+      expect(result.current.tokenAmount).toBe('4.995004');
+    },
+  );
+
+  it.each([
+    { ...arbUsdc, networkId: 'evm--1' },
+    { ...arbUsdc, contractAddress: '' },
+  ])('keeps USD Max rounded down for swap deposits on $networkId', (token) => {
+    const { result } = renderHook(usePerpsAmountInput, { initialProps });
+    act(() => result.current.setMaxDepositAmount(new BigNumber(5), token));
+    expect(result.current.source.unit).toBe('usd');
+    expect(result.current.amount).toBe('4.99');
+    expect(result.current.tokenAmount).toBe('4.990528');
+  });
+
   it('clears token input when switching to another token on the same network', () => {
     const { result, rerender } = renderHook(usePerpsAmountInput, {
       initialProps: { ...initialProps, resetKey: 'evm--1::USDC' },
@@ -96,12 +148,7 @@ describe('usePerpsAmountInput', () => {
         inputAmount: source.amount,
         isUsdInput: source.unit === 'usd',
         tokenAmount,
-        token: {
-          networkId: PERPS_NETWORK_ID,
-          contractAddress: USDC_TOKEN_INFO.address.toLowerCase(),
-          price,
-          decimals: USDC_TOKEN_INFO.decimals,
-        },
+        token: { ...arbUsdc, price },
       });
     };
     expect(minimum(initialProps.tokenPrice).value).toBe(true);
