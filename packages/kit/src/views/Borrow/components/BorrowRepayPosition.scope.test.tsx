@@ -8,6 +8,8 @@ import {
   waitFor,
 } from '@testing-library/react';
 
+import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
+import { getServerApiErrorMessage } from '@onekeyhq/shared/src/errors/utils/serverApiErrorMessage';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -465,6 +467,123 @@ describe('repay with collateral amount check', () => {
       expect(screen.getByText('1 BTC = 2 USDC')).toBeTruthy(),
     );
   };
+
+  it.each([
+    { code: 70_018, message: '', checkFails: false },
+    {
+      code: 70_004,
+      message: 'No repay-with-collateral routes available',
+      checkFails: false,
+    },
+    {
+      code: 70_004,
+      message: 'No repay-with-collateral routes available',
+      checkFails: true,
+    },
+  ])(
+    'shows quote failure $code once and recovers (checkFails=$checkFails, OK-70446)',
+    async ({ checkFails, ...data }) => {
+      // The native bridge keeps the server error fields but strips its data.
+      const error = new OneKeyServerApiError({
+        code: data.code,
+        autoToast: Boolean(data.message),
+        httpStatusCode: 200,
+        message: getServerApiErrorMessage(data),
+      });
+      mockQuote
+        .mockReset()
+        .mockRejectedValueOnce(error)
+        .mockResolvedValueOnce({ swapIn: '2', fillPrice: '2' });
+      mockConfirmation.mockReset().mockResolvedValue({});
+      mockCheckAmount
+        .mockReset()
+        .mockResolvedValue({ code: 0, data: { result: true, alerts: [] } });
+      if (checkFails) {
+        mockCheckAmount.mockRejectedValueOnce(
+          new OneKeyServerApiError({
+            ...data,
+            httpStatusCode: 200,
+            autoToast: true,
+          }),
+        );
+      }
+      render(<BorrowRepayPosition {...props} />);
+      fireEvent.click(screen.getByText('collateral'));
+      const input = screen.getByLabelText('amount');
+      fireEvent.change(input, { target: { value: '1' } });
+      const reason = data.message || ETranslations.defi_action_unavailable__msg;
+      expect(await screen.findByText(reason)).toBeTruthy();
+      expect(error.autoToast).toBe(false);
+      expect(screen.queryByText(ETranslations.global_network_error)).toBeNull();
+      expect(screen.queryByText('0')).toBeNull();
+      expect(repayButton().hasAttribute('disabled')).toBe(true);
+
+      fireEvent.change(input, { target: { value: '2' } });
+      expect(screen.queryByText(reason)).toBeNull();
+      expect(await screen.findByText('1 BTC = 2 USDC')).toBeTruthy();
+      expect(repayButton().hasAttribute('disabled')).toBe(false);
+    },
+  );
+
+  it('keeps a late quote error out of both the new amount and the global toast', async () => {
+    const pending = deferred<void>();
+    const data = {
+      code: 70_004,
+      message: 'No repay-with-collateral routes available',
+    };
+    const error = new OneKeyServerApiError({
+      data,
+      ...data,
+      autoToast: true,
+      httpStatusCode: 200,
+    });
+    mockQuote
+      .mockReset()
+      .mockImplementationOnce(async () => {
+        await pending.promise;
+        throw error;
+      })
+      .mockResolvedValueOnce({ swapIn: '2', fillPrice: '2' });
+    mockConfirmation.mockReset().mockResolvedValue({});
+    mockCheckAmount
+      .mockReset()
+      .mockResolvedValue({ code: 0, data: { result: true, alerts: [] } });
+    render(<BorrowRepayPosition {...props} />);
+    fireEvent.click(screen.getByText('collateral'));
+    const input = screen.getByLabelText('amount');
+    fireEvent.change(input, { target: { value: '1' } });
+    await waitFor(() => expect(mockQuote).toHaveBeenCalledTimes(1));
+    fireEvent.change(input, { target: { value: '2' } });
+    expect(await screen.findByText('1 BTC = 2 USDC')).toBeTruthy();
+    await act(async () => pending.resolve());
+    expect(error.autoToast).toBe(false);
+    expect(screen.queryByText(data.message)).toBeNull();
+    expect(repayButton().hasAttribute('disabled')).toBe(false);
+  });
+
+  it('preserves the HTTP 403 notification without using it as a quote', async () => {
+    const error = new OneKeyServerApiError({
+      code: 403,
+      httpStatusCode: 403,
+      autoToast: true,
+      message: 'Region restricted',
+    });
+    mockQuote.mockReset().mockRejectedValueOnce(error);
+    mockConfirmation.mockReset().mockResolvedValue({});
+    mockCheckAmount
+      .mockReset()
+      .mockResolvedValue({ code: 0, data: { result: true } });
+    render(<BorrowRepayPosition {...props} />);
+    fireEvent.click(screen.getByText('collateral'));
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '1' },
+    });
+    expect(
+      await screen.findByText(ETranslations.defi_action_unavailable__msg),
+    ).toBeTruthy();
+    expect(error.autoToast).toBe(true);
+    expect(repayButton().hasAttribute('disabled')).toBe(true);
+  });
 
   it('lets a check that answered yes through', async () => {
     await renderCollateralRepay(async () => ({
