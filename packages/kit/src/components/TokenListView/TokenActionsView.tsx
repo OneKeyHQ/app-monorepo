@@ -34,7 +34,7 @@ import { useIsMounted } from '../../hooks/useIsMounted';
 import { useUserWalletProfile } from '../../hooks/useUserWalletProfile';
 import { useActiveAccount } from '../../states/jotai/contexts/accountSelector';
 import { useAggregateSubTokenFiat } from '../../states/jotai/contexts/tokenList/cells/useAggregateSubTokenFiatMap';
-import { resolveSwapNetworkAccount } from '../../views/Swap/hooks/useSwapAccount';
+import { resolveSwapNetworkAccount } from '../../views/Swap/hooks/resolveSwapNetworkAccount';
 
 import {
   buildTokenActionSwapFromToken,

@@ -80,7 +80,7 @@ jest.mock(
   '../../states/jotai/contexts/tokenList/cells/useAggregateSubTokenFiatMap',
   () => ({ useAggregateSubTokenFiat: () => undefined }),
 );
-jest.mock('../../views/Swap/hooks/useSwapAccount', () => ({
+jest.mock('../../views/Swap/hooks/resolveSwapNetworkAccount', () => ({
   resolveSwapNetworkAccount: async () => ({ account: undefined }),
 }));
 jest.mock('./useTokenFiatField', () => ({
