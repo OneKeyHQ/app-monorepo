@@ -2142,7 +2142,6 @@ function BasicEarnDesktopEarnTab({
     () => JSON.stringify([searchText.trim(), selectedNetworkIds, tokenSort]),
     [searchText, selectedNetworkIds, tokenSort],
   );
-  const listRef = useEarnDesktopFadeIn(listOrderKey);
   const handleTokenSort = useCallback((key: ITokenSort) => {
     setTokenSort((current) => {
       if (current?.key !== key) {
@@ -2317,6 +2316,9 @@ function BasicEarnDesktopEarnTab({
         ),
     ),
   );
+  const listRef = useEarnDesktopFadeIn(listOrderKey, {
+    isEnabled: !isEmpty,
+  });
   // A miss gets a way back to every token, as the Loans tab's does
   const handleResetFilters = useCallback(() => {
     setCategory('all');
@@ -2440,21 +2442,6 @@ function BasicEarnDesktopEarnTab({
               </YStack>
               <YStack ref={listRef}>
                 {listError}
-                {isSearchEmpty ? (
-                  <EarnDesktopSearchEmpty
-                    query={searchText}
-                    kind="tokens"
-                    testID="earn-desktop-earn-clear-search"
-                    onClear={() => setSearchText('')}
-                  />
-                ) : null}
-                {isEmpty && !isSearchEmpty && !hasListError ? (
-                  <EarnListEmptyState
-                    isFiltered={isFiltered}
-                    onReset={isFiltered ? handleResetFilters : undefined}
-                    resetTestID="earn-desktop-earn-reset"
-                  />
-                ) : null}
                 {!isSearchEmpty &&
                 !hasListError &&
                 isAssetsLoading &&
@@ -2503,6 +2490,22 @@ function BasicEarnDesktopEarnTab({
                   </>
                 ) : null}
               </YStack>
+              {/* A miss must not inherit the last matching rows' fade. */}
+              {isEmpty && !isSearchEmpty && !hasListError ? (
+                <EarnListEmptyState
+                  isFiltered={isFiltered}
+                  onReset={isFiltered ? handleResetFilters : undefined}
+                  resetTestID="earn-desktop-earn-reset"
+                />
+              ) : null}
+              {isSearchEmpty ? (
+                <EarnDesktopSearchEmpty
+                  query={searchText}
+                  kind="tokens"
+                  testID="earn-desktop-earn-clear-search"
+                  onClear={() => setSearchText('')}
+                />
+              ) : null}
             </YStack>
           </WalletBalancesKnownContext.Provider>
         </WalletColumnContext.Provider>
