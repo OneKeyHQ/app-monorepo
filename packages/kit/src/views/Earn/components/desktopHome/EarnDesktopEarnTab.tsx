@@ -2124,11 +2124,11 @@ function BasicEarnDesktopEarnTab({
       (a, b) => sign * (getSortApr(a) - getSortApr(b)) || b.tvl - a.tvl,
     );
   }, [catalogRows, shownRows, tokenSort]);
-  // Category switches only hide or reveal mounted rows. Keep the list painted
-  // through those switches and background reorders.
+  // Fade when entering or leaving search, not on every edit to the query.
+  const isSearching = Boolean(searchText.trim());
   const listOrderKey = useMemo(
-    () => JSON.stringify([searchText.trim(), selectedNetworkIds, tokenSort]),
-    [searchText, selectedNetworkIds, tokenSort],
+    () => JSON.stringify([isSearching, selectedNetworkIds, tokenSort]),
+    [isSearching, selectedNetworkIds, tokenSort],
   );
   const listRef = useEarnDesktopFadeIn(listOrderKey);
   const handleTokenSort = useCallback((key: ITokenSort) => {
