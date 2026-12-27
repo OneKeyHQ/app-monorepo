@@ -21,7 +21,9 @@ jest.mock('@onekeyhq/components', () => ({
       {children}
     </span>
   ),
-  Icon: ({ name }: { name: string }) => <span>{name}</span>,
+  Icon: ({ name, size }: { name: string; size: string }) => (
+    <span data-size={size}>{name}</span>
+  ),
 }));
 
 it('uses the configured Bonus key even when another French tag has the same label', () => {
@@ -31,6 +33,7 @@ it('uses the configured Bonus key even when another French tag has the same labe
   expect(screen.getByRole('img', { name: 'Prime' }).textContent).toBe(
     'Ai2StarSolid',
   );
+  expect(screen.getByText('Ai2StarSolid').getAttribute('data-size')).toBe('$4');
   view.rerender(
     renderEarnBonusMark([
       prime,
