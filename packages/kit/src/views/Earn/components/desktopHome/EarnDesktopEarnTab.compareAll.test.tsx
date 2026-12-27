@@ -3,6 +3,8 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { parseEarnCatalog } from '@onekeyhq/shared/types/earn/desktopCatalog';
 
 import { projectCatalog } from './desktopCatalog';
@@ -508,4 +510,49 @@ it('keeps small nonzero TVL distinct from zero after conversion on both levels (
   expect(
     screen.getByTestId('earn-desktop-offer-missing').textContent,
   ).not.toContain('₿');
+});
+
+it('labels a dated Pendle offer inside a flexible asset without renaming its siblings (OK-69813)', () => {
+  const maturityAt = Date.UTC(2027, 2, 25, 12);
+  const pendle = {
+    ...catalogProtocol,
+    provider: 'pendle',
+    offerId: 'term',
+    vaultName: 'PT-USDG-25MAR2027',
+    maturityAt,
+  };
+  renderCatalog(
+    [
+      { ...catalogProtocol, vaultName: 'USDG Vault' },
+      {
+        ...catalogProtocol,
+        offerId: 'other',
+        vaultName: 'Other Vault',
+        maturityAt,
+      },
+      pendle,
+      {
+        ...pendle,
+        offerId: 'undated',
+        vaultName: 'PT-USDG',
+        maturityAt: undefined,
+      },
+    ],
+    null,
+  );
+  const label = ETranslations.earn_pendle_sell_row_titles_1__desc;
+  const date = formatDate(new Date(maturityAt), { hideTimeForever: true });
+  expect(screen.getByTestId('earn-desktop-offer-term').textContent).toContain(
+    `${label} ${date}`,
+  );
+  expect(screen.getByTestId('earn-desktop-offer-flex').textContent).toContain(
+    'USDG Vault',
+  );
+  expect(screen.getByTestId('earn-desktop-offer-other').textContent).toContain(
+    'Other Vault',
+  );
+  expect(
+    screen.getByTestId('earn-desktop-offer-undated').textContent,
+  ).toContain('PT-USDG');
+  expect(screen.getAllByText(`${label} ${date}`)).toHaveLength(1);
 });

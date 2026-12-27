@@ -1260,9 +1260,15 @@ function TokenOffers({
           const daysRemaining = Number(item.provider.daysRemaining ?? '');
           let title = providerName;
           let subtitle = item.provider.vaultName;
-          if (isFixedRate) {
+          // A flexible asset can also contain dated Pendle offers.
+          const catalogMaturity = getCatalogMaturity(offer.catalogOffer);
+          if (
+            isFixedRate ||
+            (catalogMaturity &&
+              earnUtils.isPendleProvider({ providerName: item.provider.name }))
+          ) {
             const maturity =
-              getCatalogMaturity(offer.catalogOffer) ||
+              catalogMaturity ||
               (item.provider.maturity
                 ? formatEarnMaturity(item.provider.maturity)
                 : undefined);
