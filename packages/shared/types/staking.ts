@@ -2954,10 +2954,24 @@ export interface IBorrowEstimateFee {
   sponsor?: IEarnSponsorInfo;
 }
 
+/**
+ * What Morpho still needs allowed before an action: its router to spend the
+ * token, or to act for the account in every market on the network
+ */
+export type IBorrowCheckApproval =
+  | { type: 'approve'; spender: string; token: string; amount: string }
+  | {
+      type: 'authorize';
+      spender: string;
+      typedData: { domain: { verifyingContract: string } };
+    };
+
 export interface IBorrowCheckAmount {
   result: boolean;
   alerts: ICheckAmountAlert[];
   riskOfLiquidationAlert?: boolean;
+  /** Morpho only */
+  quote?: { approvals?: IBorrowCheckApproval[] };
 }
 
 export interface IBorrowAlertButton {

@@ -1,5 +1,6 @@
 // Loaded only through ServiceStaking background-method calls so user-triggered
 // borrow actions do not increase the native background startup graph.
+import { Interface } from '@ethersproject/abi';
 import BigNumber from 'bignumber.js';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -33,6 +34,10 @@ export type IBorrowActionServiceContext = {
   };
   getClient: (name: EServiceEndpointEnum) => Promise<AxiosInstance>;
 };
+
+const morphoCore = new Interface([
+  'function setAuthorization(address authorized, bool newIsAuthorized)',
+]);
 
 async function resolveBorrowActionAccount(
   service: IBorrowActionServiceContext,
@@ -364,6 +369,43 @@ export async function getBorrowCheckAmount(
     },
   });
   return response.data;
+}
+
+/**
+ * Morpho lends and gives collateral back through its router, which has to be
+ * allowed to act for the account, once per network. The transaction that
+ * allows it, or nothing when it is allowed already
+ */
+export async function borrowBuildMorphoAuthorizationTransaction(
+  service: IBorrowActionServiceContext,
+  params: {
+    networkId: string;
+    provider: string;
+    marketAddress: string;
+    reserveAddress: string;
+    accountId: string;
+    expectedAccountAddress?: string;
+    action: 'borrow' | 'withdraw';
+    amount: string;
+  },
+): Promise<IBorrowUnsignedTransaction | undefined> {
+  const { data } = await getBorrowCheckAmount(service, params);
+  const authorization = data?.quote?.approvals?.find(
+    (approval) => approval.type === 'authorize',
+  );
+  if (!authorization) return undefined;
+  const from = await resolveBorrowActionAccount(service, params);
+  return {
+    tx: JSON.stringify({
+      from,
+      to: authorization.typedData.domain.verifyingContract,
+      value: '0x0',
+      data: morphoCore.encodeFunctionData('setAuthorization', [
+        authorization.spender,
+        true,
+      ]),
+    }),
+  };
 }
 
 export async function getBorrowEstimateFee(

@@ -57,6 +57,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceAccount: { getAccount: jest.fn() },
     serviceStaking: {
       borrowBuildApproveDelegationTransaction: jest.fn(),
+      borrowBuildMorphoAuthorizationTransaction: jest.fn(),
       borrowBuildBorrowTransaction: jest.fn(),
       borrowBuildSupplyTransaction: jest.fn(),
       fetchTokenAllowance: jest.fn(),
@@ -102,7 +103,7 @@ jest.mock('../../../Borrow/components/borrowReserve.utils', () => ({
   }: {
     providerName: string;
   }) =>
-    ['kamino', 'unknown'].includes(providerName.toLowerCase())
+    ['kamino', 'morpho-market', 'unknown'].includes(providerName.toLowerCase())
       ? ''
       : '0xspender',
 }));
@@ -110,7 +111,7 @@ jest.mock('../../../Borrow/hooks/useUniversalBorrowWithdrawRepayHooks', () => ({
   attachBorrowOrderId: ({ stakingInfo }: { stakingInfo: object }) =>
     stakingInfo,
   handleBorrowSuccess: async () => {},
-  parseBorrowEncodedTx: () => ({}),
+  parseBorrowEncodedTx: (tx: string) => JSON.parse(tx) as object,
 }));
 jest.mock('./useLoanRouterFacts', () => ({
   canSupplyForLoan: jest.fn(),
@@ -2751,6 +2752,150 @@ describe('a step that does not go through', () => {
     expect(result.current.pendingStep).toBe('borrow');
     expect(releaseEarnFunding).not.toHaveBeenCalled();
     expect(settleEarnFunding).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    expect(Toast.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('a loan on Morpho', () => {
+  const morphoPlan = {
+    ...plan,
+    route: {
+      ...route,
+      market: {
+        ...route.market,
+        provider: 'morpho-market',
+        marketAddress: '0xpair',
+      },
+    },
+  };
+  // What the wallet was asked to confirm, in order
+  let asked: string[] = [];
+  let turnedDown: string | undefined;
+  const allowRouter = () =>
+    jest.spyOn(
+      backgroundApiProxy.serviceStaking,
+      'borrowBuildMorphoAuthorizationTransaction',
+    );
+  const readManagePage = () =>
+    jest.spyOn(backgroundApiProxy.serviceStaking, 'getBorrowManagePage');
+
+  beforeEach(() => {
+    asked = [];
+    turnedDown = undefined;
+    const { serviceStaking } = backgroundApiProxy;
+    allowRouter().mockResolvedValue({ tx: '{"step":"authorize"}' });
+    readManagePage().mockResolvedValue({
+      approveTarget: '0xrouter',
+    } as Awaited<ReturnType<typeof serviceStaking.getBorrowManagePage>>);
+    jest
+      .spyOn(serviceStaking, 'fetchTokenAllowance')
+      .mockResolvedValue({ allowance: '0', allowanceParsed: '0' });
+    jest
+      .spyOn(serviceStaking, 'borrowBuildSupplyTransaction')
+      .mockResolvedValue({ tx: '{"step":"supply"}', orderId: 'supply-order' });
+    jest
+      .spyOn(serviceStaking, 'borrowBuildBorrowTransaction')
+      .mockResolvedValue({ tx: '{"step":"borrow"}', orderId: 'borrow-order' });
+    jest
+      .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+      .mockResolvedValue(ownerAccount);
+    jest
+      .mocked(readLoanRoutePosition)
+      .mockResolvedValueOnce({ collateralSupplied: '0' } as Awaited<
+        ReturnType<typeof readLoanRoutePosition>
+      >)
+      .mockResolvedValue({ collateralSupplied: '10' } as Awaited<
+        ReturnType<typeof readLoanRoutePosition>
+      >);
+    confirm.mockImplementation(
+      async ({
+        approvesInfo,
+        encodedTx,
+        onBeforeSend,
+        onSuccess,
+        onCancel,
+      }) => {
+        const step = approvesInfo?.length
+          ? `approve ${approvesInfo[0].spender}`
+          : (encodedTx as unknown as { step: string }).step;
+        asked.push(step);
+        if (step === turnedDown) {
+          onCancel?.();
+          return;
+        }
+        await onBeforeSend?.({
+          unsignedTxs: [
+            {
+              uuid: `${step}-uuid`,
+              accountId: 'account',
+              networkId,
+            } as IUnsignedTxPro,
+          ],
+        });
+        onSuccess?.(sentTx(`${step}-tx`));
+      },
+    );
+  });
+
+  const run = async (collateralAmount: string) => {
+    const onDone = jest.fn();
+    const { result } = renderHook(() =>
+      useLoanRouterRun({ ...morphoPlan, onDone }),
+    );
+    await act(async () =>
+      result.current.start({
+        ...morphoPlan,
+        collateralAmount,
+        borrowAmount: '4',
+      }),
+    );
+    return { result, onDone };
+  };
+
+  it('approves the router the server names, supplies, allows it to act for the account and borrows', async () => {
+    const { onDone } = await run('10');
+
+    expect(asked).toEqual([
+      'approve 0xrouter',
+      'supply',
+      'authorize',
+      'borrow',
+    ]);
+    expect(readManagePage()).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'morpho-market',
+        marketAddress: '0xpair',
+        reserveAddress: '0xusdt',
+        type: 'supply',
+      }),
+    );
+    expect(allowRouter()).toHaveBeenCalledWith({
+      networkId,
+      provider: 'morpho-market',
+      marketAddress: '0xpair',
+      reserveAddress: '0xusdc',
+      accountId: 'account',
+      expectedAccountAddress: '0xowner',
+      action: 'borrow',
+      amount: '4',
+    });
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the loan alone once the router may act for the account', async () => {
+    allowRouter().mockResolvedValue(undefined);
+    const { onDone } = await run('');
+    expect(asked).toEqual(['borrow']);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends no loan when the router is not allowed to act for the account', async () => {
+    turnedDown = 'authorize';
+    const { result, onDone } = await run('');
+    expect(asked).toEqual(['authorize']);
+    expect(result.current.phase).toBe('idle');
+    expect(store.size).toBe(0);
     expect(onDone).not.toHaveBeenCalled();
     expect(Toast.error).not.toHaveBeenCalled();
   });

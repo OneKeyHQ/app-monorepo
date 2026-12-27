@@ -5,6 +5,7 @@ import {
   borrowBuildApproveDelegationTransaction,
   borrowBuildBorrowTransaction,
   borrowBuildClaimTransaction,
+  borrowBuildMorphoAuthorizationTransaction,
   borrowBuildRepayTransaction,
   borrowBuildRepayWithCollateralTransaction,
   borrowBuildSetCollateralTransaction,
@@ -625,6 +626,77 @@ describe('borrowActionServiceUtils', () => {
         },
       },
     );
+  });
+
+  describe("the transaction that allows Morpho's router", () => {
+    const router = '0x4d28d900e381ece4b351302f1abe588496793a2b';
+    const morpho = '0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb';
+    const params = {
+      networkId: 'evm--8453',
+      provider: 'morpho-market',
+      marketAddress: '0xMARKET',
+      reserveAddress: '0xRESERVE',
+      accountId: 'account-1',
+      expectedAccountAddress: accountAddress,
+      action: 'borrow' as const,
+      amount: '10',
+    };
+    const answer = (approvals?: object[]) =>
+      get.mockResolvedValue({
+        data: {
+          data: {
+            result: true,
+            alerts: [],
+            ...(approvals ? { quote: { approvals } } : {}),
+          },
+        },
+      });
+
+    it('names the router and the Morpho contract the amount check names', async () => {
+      answer([
+        {
+          type: 'authorize',
+          spender: router,
+          typedData: { domain: { chainId: 8453, verifyingContract: morpho } },
+          scope: 'allMarkets',
+        },
+      ]);
+
+      const built = await borrowBuildMorphoAuthorizationTransaction(
+        service,
+        params,
+      );
+
+      expect(get).toHaveBeenCalledWith('/earn/v1/borrow/check-amount', {
+        params: {
+          networkId: 'evm--8453',
+          provider: 'morpho-market',
+          marketAddress: '0xmarket',
+          reserveAddress: '0xreserve',
+          action: 'borrow',
+          amount: '10',
+          accountAddress,
+        },
+      });
+      expect(JSON.parse(built?.tx ?? '{}')).toEqual({
+        from: accountAddress,
+        to: morpho,
+        value: '0x0',
+        // setAuthorization(router, true)
+        data: `0xeecea000${router.slice(2).padStart(64, '0')}${'1'.padStart(64, '0')}`,
+      });
+    });
+
+    it.each([
+      ['the router is allowed already', []],
+      ['only a token approval is left', [{ type: 'approve', spender: router }]],
+      ['the check names none', undefined],
+    ])('is not built when %s', async (_state, approvals) => {
+      answer(approvals);
+      await expect(
+        borrowBuildMorphoAuthorizationTransaction(service, params),
+      ).resolves.toBeUndefined();
+    });
   });
 
   it.each([

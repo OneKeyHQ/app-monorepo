@@ -45,7 +45,9 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
+import { MORPHO_MARKET_PROVIDER } from '../../../borrowMarketDisplayName';
 import {
+  getMorphoDelegationAllowance,
   isBorrowAllowanceEnough,
   isBorrowDelegationApprovalEnabled,
   isBorrowTokenApprovalEnabled,
@@ -464,7 +466,13 @@ export function useBorrowApproval({
 
   const getApprovalTaskScope = useCallback(
     (address: string): IBorrowApprovalScope | undefined => {
-      if (action === 'borrow' && borrowDelegationApproveTarget)
+      if (
+        borrowDelegationApproveTarget &&
+        isBorrowDelegationApprovalEnabled({
+          action,
+          approveTarget: borrowDelegationApproveTarget,
+        })
+      )
         return {
           accountId: borrowDelegationApproveTarget.accountId,
           networkId: borrowDelegationApproveTarget.networkId,
@@ -679,9 +687,51 @@ export function useBorrowApproval({
     return allowanceInfo.allowanceParsed || '0';
   }, [fetchAllowanceResponse]);
 
+  // What a read of Morpho's authorization found, over what the form's amount
+  // check said before it
+  const [morphoRead, setMorphoRead] = useState<{
+    target: IBorrowDelegationApproveTarget;
+    allowance: string;
+  }>();
+  const delegationAllowance =
+    morphoRead && morphoRead.target === borrowDelegationApproveTarget
+      ? morphoRead.allowance
+      : borrowDelegationApproveTarget?.allowance;
+
+  // Nothing once Morpho's router is allowed
+  const buildMorphoAuthorization = useCallback(
+    async (
+      { allowance: _allowance, ...market }: IBorrowDelegationApproveTarget,
+      expectedAccountAddress?: string,
+    ) =>
+      backgroundApiProxy.serviceStaking.borrowBuildMorphoAuthorizationTransaction(
+        {
+          ...market,
+          expectedAccountAddress,
+          action: action === 'withdraw' ? 'withdraw' : 'borrow',
+          amount: amountValue,
+        },
+      ),
+    [action, amountValue],
+  );
+
   const fetchBorrowDelegationAllowance = useCallback(async () => {
     if (!borrowDelegationApproveTarget) {
       return '0';
+    }
+    if (borrowDelegationApproveTarget.provider === MORPHO_MARKET_PROVIDER) {
+      const latestAllowance = getMorphoDelegationAllowance({
+        isAllowed: !(await buildMorphoAuthorization(
+          borrowDelegationApproveTarget,
+        )),
+      });
+      if (mountedRef.current) {
+        setMorphoRead({
+          target: borrowDelegationApproveTarget,
+          allowance: latestAllowance,
+        });
+      }
+      return latestAllowance;
     }
 
     const managePageData =
@@ -695,7 +745,7 @@ export function useBorrowApproval({
       });
 
     return managePageData.borrowAllowance ?? '0';
-  }, [borrowDelegationApproveTarget]);
+  }, [borrowDelegationApproveTarget, buildMorphoAuthorization]);
 
   const isApprovalCoveredByAllowance = useCallback(
     async (kind: IBorrowApprovalScope['kind']) => {
@@ -779,13 +829,13 @@ export function useBorrowApproval({
     return isBorrowTokenApprovalRequired({
       enabled: delegationApprovalEnabled,
       amount: amountValue,
-      allowance: borrowDelegationApproveTarget?.allowance ?? '0',
+      allowance: delegationAllowance ?? '0',
     });
   }, [
     allowance,
     amountValue,
     approvalEnabled,
-    borrowDelegationApproveTarget?.allowance,
+    delegationAllowance,
     delegationApprovalEnabled,
     loadingAllowance,
     requiresMaxApproval,
@@ -1537,19 +1587,25 @@ export function useBorrowApproval({
         }
 
         const resp =
-          await backgroundApiProxy.serviceStaking.borrowBuildApproveDelegationTransaction(
-            {
-              accountId: borrowDelegationApproveTarget.accountId,
-              networkId: borrowDelegationApproveTarget.networkId,
-              provider: borrowDelegationApproveTarget.provider,
-              marketAddress: borrowDelegationApproveTarget.marketAddress,
-              reserveAddress: borrowDelegationApproveTarget.reserveAddress,
-              expectedAccountAddress: request.accountAddress,
-            },
-          );
+          borrowDelegationApproveTarget.provider === MORPHO_MARKET_PROVIDER
+            ? await buildMorphoAuthorization(
+                borrowDelegationApproveTarget,
+                request.accountAddress,
+              )
+            : await backgroundApiProxy.serviceStaking.borrowBuildApproveDelegationTransaction(
+                {
+                  accountId: borrowDelegationApproveTarget.accountId,
+                  networkId: borrowDelegationApproveTarget.networkId,
+                  provider: borrowDelegationApproveTarget.provider,
+                  marketAddress: borrowDelegationApproveTarget.marketAddress,
+                  reserveAddress: borrowDelegationApproveTarget.reserveAddress,
+                  expectedAccountAddress: request.accountAddress,
+                },
+              );
         if (!isActiveApprovalRequest(request)) {
           return;
         }
+        if (!resp) throw new OneKeyLocalError('Missing approval transaction');
 
         if (!(await prepareApprovalConfirmNavigation(request))) {
           return;
@@ -1746,6 +1802,7 @@ export function useBorrowApproval({
     beginApprovalRequest,
     bindApprovalAccount,
     borrowDelegationApproveTarget,
+    buildMorphoAuthorization,
     delegationApprovalEnabled,
     fetchBorrowDelegationAllowance,
     fetchTokenAllowanceParsed,

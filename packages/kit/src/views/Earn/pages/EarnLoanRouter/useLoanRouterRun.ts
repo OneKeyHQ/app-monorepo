@@ -37,6 +37,7 @@ import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import type { IStakingInfo } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
+import { MORPHO_MARKET_PROVIDER } from '../../../Borrow/borrowMarketDisplayName';
 import { shouldUseAaveNativeGateway } from '../../../Borrow/components/borrowNativeReserve.utils';
 import { resolveBorrowTokenApproveSpenderAddress } from '../../../Borrow/components/borrowReserve.utils';
 import {
@@ -85,11 +86,11 @@ import type {
 } from './loanRouter.utils';
 
 // One press: the collateral's approval when it needs one, the supply, a wait
-// for the supply to land, then the loan (after the delegation an ETH loan
-// needs on Aave). Each step is a confirm of the wallet's own. Rejecting the
-// supply, or its failing on chain, leaves everything as it was; rejecting
-// the loan leaves the collateral supplied, and the form offers the loan
-// alone. A plan without a loan ends once its supply has gone out
+// for the supply to land, then the loan (after the delegation an ETH loan on
+// Aave or a loan on Morpho needs). Each step is a confirm of the wallet's
+// own. Rejecting the supply, or its failing on chain, leaves everything as it
+// was; rejecting the loan leaves the collateral supplied, and the form offers
+// the loan alone. A plan without a loan ends once its supply has gone out
 
 export type ILoanRunPhase =
   | 'idle'
@@ -213,6 +214,35 @@ async function assertLoanAccount(plan: ILoanExecutionPlan) {
   if (!matches || !plan.isCurrent()) {
     throw new OneKeyLocalError('Borrow transaction account changed');
   }
+}
+
+// Some loans are taken on the account's behalf, by a contract allowed to: ETH
+// on Aave by its gateway, any loan on Morpho by its router. The transaction
+// that allows it, or nothing when none is needed
+async function buildLoanDelegation(
+  plan: ILoanExecutionPlan,
+  marketParams: Parameters<
+    typeof backgroundApiProxy.serviceStaking.borrowBuildApproveDelegationTransaction
+  >[0],
+  isNativeLoan: boolean,
+) {
+  const { serviceStaking } = backgroundApiProxy;
+  if (isNativeLoan) {
+    const page = await serviceStaking.getBorrowManagePage({
+      ...marketParams,
+      type: 'borrow',
+    });
+    return new BigNumber(page.borrowAllowance ?? 0).lt(plan.borrowAmount)
+      ? serviceStaking.borrowBuildApproveDelegationTransaction(marketParams)
+      : undefined;
+  }
+  return marketParams.provider === MORPHO_MARKET_PROVIDER
+    ? serviceStaking.borrowBuildMorphoAuthorizationTransaction({
+        ...marketParams,
+        action: 'borrow',
+        amount: plan.borrowAmount,
+      })
+    : undefined;
 }
 
 export function useLoanRouterRun({
@@ -684,12 +714,25 @@ export function useLoanRouterRun({
           EEarnProviderEnum.Kamino.toLowerCase()
       )
         return 'done';
-      const spenderAddress = resolveBorrowTokenApproveSpenderAddress({
-        providerName: planRoute.market.provider,
-        marketAddress: planRoute.market.marketAddress,
-        tokenIsNative: token.isNative,
-      });
       if (token.isNative) return 'done';
+      const spenderAddress =
+        resolveBorrowTokenApproveSpenderAddress({
+          providerName: planRoute.market.provider,
+          marketAddress: planRoute.market.marketAddress,
+          tokenIsNative: token.isNative,
+        }) ||
+        // Aave's market takes the token itself, Morpho's router does there
+        (
+          await backgroundApiProxy.serviceStaking.getBorrowManagePage({
+            networkId: planRoute.market.networkId,
+            provider: planRoute.market.provider,
+            marketAddress: planRoute.market.marketAddress,
+            reserveAddress: planRoute.collateral.reserveAddress,
+            accountId: plan.networkAccountId,
+            expectedAccountAddress: plan.accountAddress,
+            type: 'supply',
+          })
+        ).approveTarget;
       if (!spenderAddress)
         throw new OneKeyLocalError('Missing approval target');
       await assertLoanAccount(plan);
@@ -779,37 +822,25 @@ export function useLoanRouterRun({
       };
       await assertLoanAccount(plan);
       setPhase('borrowing');
-      // An ETH loan on Aave comes through its gateway, which borrows on the
-      // account's behalf once allowed to
       const isNativeLoan = shouldUseAaveNativeGateway({
         networkId: market.networkId,
         providerName: market.provider,
         reserveAddress: planRoute.borrow.reserveAddress,
       });
-      if (isNativeLoan) {
-        const page =
-          await backgroundApiProxy.serviceStaking.getBorrowManagePage({
-            ...marketParams,
-            type: 'borrow',
-          });
-        if (new BigNumber(page.borrowAllowance ?? 0).lt(plan.borrowAmount)) {
-          const resp =
-            await backgroundApiProxy.serviceStaking.borrowBuildApproveDelegationTransaction(
-              marketParams,
-            );
-          const encodedTx = parseBorrowEncodedTx(resp.tx);
-          const delegation = await reserveLoanStep(plan, 'delegation');
-          const txid = await confirm({
-            plan,
-            encodedTx,
-            reservation: delegation,
-          });
-          if (!txid) return 'rejected';
-          const outcome = await waitForFinal(plan, txid, signal);
-          if (outcome === 'pending') throw LOAN_UNKNOWN;
-          await releaseEarnFunding(loanOperationKey(plan, 'delegation'), txid);
-          if (outcome !== 'landed') return 'failed';
-        }
+      const allow = await buildLoanDelegation(plan, marketParams, isNativeLoan);
+      if (allow) {
+        const allowTx = parseBorrowEncodedTx(allow.tx);
+        const delegation = await reserveLoanStep(plan, 'delegation');
+        const txid = await confirm({
+          plan,
+          encodedTx: allowTx,
+          reservation: delegation,
+        });
+        if (!txid) return 'rejected';
+        const outcome = await waitForFinal(plan, txid, signal);
+        if (outcome === 'pending') throw LOAN_UNKNOWN;
+        await releaseEarnFunding(loanOperationKey(plan, 'delegation'), txid);
+        if (outcome !== 'landed') return 'failed';
       }
       const reservation = await reserveLoanStep(plan, 'borrow', { source });
       let resp;
