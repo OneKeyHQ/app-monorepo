@@ -2041,6 +2041,39 @@ describe('Easy orders at the exchange SDK', () => {
     },
   );
 
+  it('confirms the displayed Pro slider quantity for the selected side', async () => {
+    const { showOrderConfirmDialog: show } = jest.requireActual<
+      typeof import('../components/TradingPanel/modals/OrderConfirmModal')
+    >('../components/TradingPanel/modals/OrderConfirmModal');
+    const hooks = mocks['../hooks'];
+    const context =
+      mocks['@onekeyhq/kit/src/states/jotai/contexts/hyperliquid'];
+    const confirmation = { isSubmitting: false, handleConfirm: jest.fn() };
+    const computedSizeForSide = new BigNumber(50);
+    jest.spyOn(hooks, 'useOrderConfirm').mockReturnValue(confirmation);
+    jest.spyOn(hooks, 'useTradingCalculationsForSide').mockReturnValue({
+      computedSizeForSide,
+      orderValue: computedSizeForSide.times(midPrice),
+    });
+    const form = {
+      type: 'market',
+      side: 'long',
+      sizeInputMode: 'slider',
+      sizePercent: 25,
+    };
+    jest.spyOn(context, 'useTradingFormAtom').mockReturnValue([form]);
+    show({
+      sourcePage: { hostKey: 'main-host', ownerKey: 'perps-page' },
+      intl: createIntl({ locale: 'en', onError: () => {} }),
+      expectedAccountAddress: accountA,
+      overrideSide: 'short',
+    });
+    const dialog = render(<>{dialogContent}</>);
+    expect(dialog.getByText('50.00000 BTC')).toBeTruthy();
+    await act(async () => fireEvent.click(dialog.getByTestId('perp-btn')));
+    expect(confirmation.handleConfirm).toHaveBeenCalledWith('short', '50');
+  });
+
   it.each([
     ['refresh', true],
     ['wallet', true],

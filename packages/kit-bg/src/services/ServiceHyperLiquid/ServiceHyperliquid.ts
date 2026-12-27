@@ -207,10 +207,6 @@ import {
 } from './userAbstractionCache';
 import { shouldPreserveConfirmedUserAbstractionMode } from './userAbstractionMode';
 import { buildDepositConfigFromTokensByNetwork } from './utils/depositConfigUtils';
-import {
-  fetchPerpFundingHistoryPages,
-  fetchRecentUserFundingHistory,
-} from './utils/fundingHistory';
 import { buildL2BookByCoinRequest } from './utils/l2Book';
 import { resolveMarketOrderReferencePrice } from './utils/marketOrderReferencePrice';
 import {
@@ -849,23 +845,13 @@ export default class ServiceHyperliquid extends ServiceBase {
     return true;
   }
 
-  private beginActivePerpsAccountChange(): number {
-    this.activePerpsAccountChangeRequestId += 1;
-    this.spotBalanceSequence += 1;
-    return this.activePerpsAccountChangeRequestId;
-  }
-
-  private isLatestActivePerpsAccountChange(requestId: number): boolean {
-    return requestId === this.activePerpsAccountChangeRequestId;
-  }
-
   private async getAccountFrameScope() {
     const requestId = this.activePerpsAccountChangeRequestId;
     const activeAccount = await perpsActiveAccountAtom.get();
     // A subscription handler may resume after another account is selected,
     // even after a round trip back to the same address.
     const isCurrent = () =>
-      this.isLatestActivePerpsAccountChange(requestId) &&
+      requestId === this.activePerpsAccountChangeRequestId &&
       activeAccount !== this.retiringAccount &&
       jotaiDefaultStore.get(perpsActiveAccountAtom.atom()) === activeAccount;
     return { activeAccount, isCurrent };
@@ -2610,6 +2596,8 @@ export default class ServiceHyperliquid extends ServiceBase {
     const { infoClient } = hyperLiquidApiClients;
     const { apiCoin } = this.resolveInfoRequestCoin(coin);
     const resolvedEndTime = endTime ?? Date.now();
+    const { fetchPerpFundingHistoryPages } =
+      await import('./utils/fundingHistory');
     return fetchPerpFundingHistoryPages({
       startTime,
       endTime: resolvedEndTime,
@@ -2672,6 +2660,8 @@ export default class ServiceHyperliquid extends ServiceBase {
       const { infoClient } = hyperLiquidApiClients;
       this._fundingHistoryRequestsInFlight.add(user);
       try {
+        const { fetchRecentUserFundingHistory } =
+          await import('./utils/fundingHistory');
         return await fetchRecentUserFundingHistory(() =>
           infoClient.userFunding({ user }),
         );
@@ -3701,15 +3691,16 @@ export default class ServiceHyperliquid extends ServiceBase {
     }
 
     this.activeSelectionRefreshHook = undefined;
-    const requestId = this.beginActivePerpsAccountChange();
-    const promise = this.selectPerpsAccount(params, requestId, sameAccount);
+    this.activePerpsAccountChangeRequestId += 1;
+    this.spotBalanceSequence += 1;
+    const requestId = this.activePerpsAccountChangeRequestId;
+    const isCurrent = () =>
+      requestId === this.activePerpsAccountChangeRequestId;
+    const promise = this.selectPerpsAccount(params, isCurrent, sameAccount);
     this.pendingSelection = key ? { key, promise } : undefined;
     try {
       const account = await promise;
-      if (
-        account?.accountAddress &&
-        this.isLatestActivePerpsAccountChange(requestId)
-      ) {
+      if (account?.accountAddress && isCurrent()) {
         this.activeSelectionRefreshHook = refreshHook;
       }
       return account;
@@ -3722,45 +3713,40 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   private async selectPerpsAccount(
     params: IPerpsAccountSelection,
-    requestId: number,
+    isCurrent: () => boolean,
     sameAccount: boolean,
   ) {
+    const setLoading = (selectAccountLoading: boolean) =>
+      perpsAccountLoadingInfoAtom.set((prev) =>
+        isCurrent() && prev.selectAccountLoading !== selectAccountLoading
+          ? { ...prev, selectAccountLoading }
+          : prev,
+      );
     let account: IPerpsActiveAccountAtom | undefined;
     try {
       if (!sameAccount) {
-        await perpsAccountLoadingInfoAtom.set((prev) =>
-          this.isLatestActivePerpsAccountChange(requestId) &&
-          !prev.selectAccountLoading
-            ? { ...prev, selectAccountLoading: true }
-            : prev,
-        );
-        if (!this.isLatestActivePerpsAccountChange(requestId)) return undefined;
+        await setLoading(true);
+        if (!isCurrent()) return undefined;
       }
-      account = await this.resolvePerpsAccount(params, requestId);
+      account = await this.resolvePerpsAccount(params, isCurrent);
     } finally {
-      // Release loading after publication, and only for the latest selection.
-      if (this.isLatestActivePerpsAccountChange(requestId)) {
-        if (account) this.retiringAccount = undefined;
+      if (isCurrent()) {
+        // If publication failed, the previous account still needs live frames.
+        this.retiringAccount = undefined;
         if (
           jotaiDefaultStore.get(perpsAccountLoadingInfoAtom.atom())
             .selectAccountLoading
         ) {
-          await perpsAccountLoadingInfoAtom.set((prev) =>
-            this.isLatestActivePerpsAccountChange(requestId)
-              ? { ...prev, selectAccountLoading: false }
-              : prev,
-          );
+          await setLoading(false);
         }
       }
     }
-    return this.isLatestActivePerpsAccountChange(requestId)
-      ? account
-      : undefined;
+    return isCurrent() ? account : undefined;
   }
 
   private async resolvePerpsAccount(
     params: IPerpsAccountSelection,
-    requestId: number,
+    isCurrent: () => boolean,
   ) {
     const { indexedAccountId, accountId, deriveType } = params;
     const walletType =
@@ -3768,7 +3754,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         walletId: params.walletId ?? undefined,
         accountId: accountId ?? undefined,
       });
-    if (!this.isLatestActivePerpsAccountChange(requestId)) {
+    if (!isCurrent()) {
       return undefined;
     }
 
@@ -3788,7 +3774,7 @@ export default class ServiceHyperliquid extends ServiceBase {
           await this.backgroundApi.serviceAccount.isBtcOnlyFirmwareByWalletId({
             walletId: params.walletId || '',
           });
-        if (!this.isLatestActivePerpsAccountChange(requestId)) {
+        if (!isCurrent()) {
           return undefined;
         }
 
@@ -3809,7 +3795,7 @@ export default class ServiceHyperliquid extends ServiceBase {
             await this.backgroundApi.serviceAccount.getNetworkAccount(
               getNetworkAccountParams,
             );
-          if (!this.isLatestActivePerpsAccountChange(requestId)) {
+          if (!isCurrent()) {
             return undefined;
           }
           perpsAccount.accountAddress =
@@ -3836,7 +3822,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     // A superseded switch can already have replaced A's display data with B's
     // while A is still published. Returning to A must hydrate it again.
     const previousAccount = await perpsActiveAccountAtom.get();
-    if (!this.isLatestActivePerpsAccountChange(requestId)) {
+    if (!isCurrent()) {
       return undefined;
     }
     const previousAddress =
@@ -3850,42 +3836,22 @@ export default class ServiceHyperliquid extends ServiceBase {
     if (!isSameAddress) {
       this.retiringAccount = previousAccount;
       await invalidatePerpsLiquidationRiskInputs();
-      if (!this.isLatestActivePerpsAccountChange(requestId)) {
+      if (!isCurrent()) {
         return undefined;
       }
-      await perpsAbstractionModeAtom.set((prev) =>
-        this.isLatestActivePerpsAccountChange(requestId) ? undefined : prev,
-      );
-      if (!this.isLatestActivePerpsAccountChange(requestId)) {
-        return undefined;
-      }
-      await perpsSpotBalancesAtom.set((prev) =>
-        this.isLatestActivePerpsAccountChange(requestId) ? undefined : prev,
-      );
-      if (!this.isLatestActivePerpsAccountChange(requestId)) {
-        return undefined;
-      }
-      await perpsActiveAccountSummaryAtom.set((prev) =>
-        this.isLatestActivePerpsAccountChange(requestId) ? undefined : prev,
-      );
-      if (!this.isLatestActivePerpsAccountChange(requestId)) {
-        return undefined;
-      }
-      await perpsLiquidationRiskInputsAtom.set((prev) =>
-        this.isLatestActivePerpsAccountChange(requestId) ? undefined : prev,
-      );
-      if (!this.isLatestActivePerpsAccountChange(requestId)) {
-        return undefined;
-      }
+      const clearIfCurrent = <T>(prev: T) => (isCurrent() ? undefined : prev);
+      await perpsAbstractionModeAtom.set(clearIfCurrent);
+      await perpsSpotBalancesAtom.set(clearIfCurrent);
+      await perpsActiveAccountSummaryAtom.set(clearIfCurrent);
+      await perpsLiquidationRiskInputsAtom.set(clearIfCurrent);
+      if (!isCurrent()) return undefined;
       this.fetchUserAbstractionRawWithCache.clear();
       // Also reset the UI-facing spot balances atom so stale balances from
       // the previous account don't flash before the new SPOT_STATE arrives.
       await spotBalancesAtom.set((prev) =>
-        this.isLatestActivePerpsAccountChange(requestId)
-          ? { balances: [], isLoaded: false }
-          : prev,
+        isCurrent() ? { balances: [], isLoaded: false } : prev,
       );
-      if (!this.isLatestActivePerpsAccountChange(requestId)) {
+      if (!isCurrent()) {
         return undefined;
       }
 
@@ -3896,7 +3862,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         try {
           await this.cacheService.hydratePerpsAccountDisplayCache(
             perpsAccount.accountAddress,
-            () => this.isLatestActivePerpsAccountChange(requestId),
+            isCurrent,
           );
         } catch (error) {
           console.warn(
@@ -3904,7 +3870,7 @@ export default class ServiceHyperliquid extends ServiceBase {
             error,
           );
         }
-        if (!this.isLatestActivePerpsAccountChange(requestId)) {
+        if (!isCurrent()) {
           return undefined;
         }
       }
@@ -3914,12 +3880,12 @@ export default class ServiceHyperliquid extends ServiceBase {
     // main. On split-runtime targets the UI must never observe a recipient
     // that the persisted IPC guard has not accepted yet; a failed persistence
     // write therefore leaves the previous active account published.
-    if (!this.isLatestActivePerpsAccountChange(requestId)) {
+    if (!isCurrent()) {
       return undefined;
     }
     await perpsUnifoldActiveRecipientAtom.set((prev) => {
       if (
-        !this.isLatestActivePerpsAccountChange(requestId) ||
+        !isCurrent() ||
         (isSameAddress && prev.accountAddress === newAddress)
       ) {
         return prev;
@@ -3928,7 +3894,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         accountAddress: perpsAccount.accountAddress,
       };
     });
-    if (!this.isLatestActivePerpsAccountChange(requestId)) {
+    if (!isCurrent()) {
       return undefined;
     }
 
@@ -3939,42 +3905,38 @@ export default class ServiceHyperliquid extends ServiceBase {
       previousAccount?.accountId !== perpsAccount.accountId
     ) {
       await this.disposeExchangeClients();
-      if (!this.isLatestActivePerpsAccountChange(requestId)) return undefined;
+      if (!isCurrent()) return undefined;
     }
 
     // Expose the new active account last. Account-value consumers must still
     // verify address alignment because the other account-data atom resets
     // above remain independently observable.
     await perpsActiveAccountAtom.set((prev): IPerpsActiveAccountAtom => {
-      if (!this.isLatestActivePerpsAccountChange(requestId)) {
+      if (!isCurrent()) {
         return prev;
       }
       return isEqual(prev, perpsAccount) ? prev : perpsAccount;
     });
-    if (!this.isLatestActivePerpsAccountChange(requestId)) {
+    if (!isCurrent()) {
       return undefined;
     }
     if (!isSameAddress) {
       // Home can select directly without a mounted trading panel. Retire
       // only old frames, preserving any already delivered for this address.
       await perpsActiveAssetDataAtom.set((prev) =>
-        this.isLatestActivePerpsAccountChange(requestId) &&
-        prev?.accountAddress?.toLowerCase() !== newAddress
+        isCurrent() && prev?.accountAddress?.toLowerCase() !== newAddress
           ? undefined
           : prev,
       );
       await spotActiveOpenOrdersAtom.set((prev) =>
-        this.isLatestActivePerpsAccountChange(requestId) &&
+        isCurrent() &&
         (prev.accountAddress || prev.openOrders.length) &&
         prev.accountAddress?.toLowerCase() !== newAddress
           ? { accountAddress: undefined, openOrders: [] }
           : prev,
       );
     }
-    if (
-      perpsAccount.accountAddress &&
-      this.isLatestActivePerpsAccountChange(requestId)
-    ) {
+    if (perpsAccount.accountAddress && isCurrent()) {
       void this.cacheService
         .writePerpsAccountDisplaySnapshot({
           accountAddress: perpsAccount.accountAddress,

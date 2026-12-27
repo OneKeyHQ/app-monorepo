@@ -365,8 +365,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         mockAmendOrderPriceByOid(...args),
       cancelOrder: (...args: unknown[]) => mockCancelOrder(...args),
       placeOrder: () => mockSubmitSizedOrder(),
-      orderOpen: () => mockSubmitSizedOrder(),
-      orderTrigger: () => mockSubmitSizedOrder(),
+      orderOpen: (params: unknown) => mockSubmitSizedOrder(params),
+      orderTrigger: (params: unknown) => mockSubmitSizedOrder(params),
+      placeSpotOrder: (params: unknown) => mockSubmitSizedOrder(params),
       placeScaleOrder: (params: unknown) => mockSubmitSizedOrder(params),
       placeTwapOrder: (params: IPlaceTwapOrderParams) =>
         mockPlaceTwapOrder(params),
@@ -3006,6 +3007,105 @@ describe('useHyperliquidActions.loadTwapData', () => {
       });
       expect(mockSubmitSizedOrder).not.toHaveBeenCalled();
       expect(mockPlaceTwapOrder).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['standard', 'trigger', 'scale', 'twap'] as const)(
+    'keeps the reviewed slider quantity within current capacity for %s',
+    async (orderMode) => {
+      const { actions, params } = setupSlider(accountAddress);
+      jest.spyOn(tradingModeAtom, 'get').mockResolvedValue('perp');
+      jest.spyOn(spotActiveAssetAtom, 'get').mockResolvedValue({
+        coin: '',
+        assetId: undefined,
+        universe: undefined,
+      });
+      jest.spyOn(spotActiveAssetCtxAtom, 'get').mockResolvedValue(undefined);
+      // Capacity and market marks arrive independently. The size feed and
+      // mid both say 100, so the reviewed maximum is still two tokens.
+      jest.mocked(perpsActiveAssetCtxAtom.get).mockResolvedValue({
+        coin: 'BTC',
+        assetId: 0,
+        ctx: {
+          ...formatAssetCtx(null),
+          markPrice: orderMode === 'trigger' ? '101' : '99.99',
+          midPrice: '100',
+        },
+      });
+      const submit = (reviewedSize: string) =>
+        actions.submitOrder({
+          ...params,
+          expectedSigner: pageSigner,
+          formData: { ...params.formData, orderMode, reviewedSize },
+        });
+      const send =
+        orderMode === 'twap' ? mockPlaceTwapOrder : mockSubmitSizedOrder;
+      await act(async () => {
+        await submit('2');
+        await expect(submit('2.01')).rejects.toThrow(
+          ETranslations.target_market_data_changed__msg,
+        );
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ size: '2' }));
+    },
+  );
+
+  it.each([
+    ['short', 'BTC', '100', '51'],
+    ['long', 'USDC', '1200', '601'],
+  ] as const)(
+    'keeps the reviewed spot %s size unless the live balance falls short',
+    async (side, coin, total, hold) => {
+      const { actions, params, store } = setupSlider(accountAddress);
+      store.set(activeTradeInstrumentAtom(), {
+        mode: 'spot',
+        coin: '@1',
+        assetId: 10_001,
+        universe: {
+          baseName: 'BTC',
+          quoteName: 'USDC',
+          baseSzDecimals: 2,
+        } as HL.ISpotUniverse,
+      });
+      store.set(tradingFormEnvAtom(), {
+        markPrice: '10',
+        maxTradeSzs: ['100', '100'],
+        szDecimals: 2,
+      });
+      const setBalance = (reserved: string) =>
+        jotaiDefaultStore.set(spotBalancesAtom.atom(), {
+          isLoaded: true,
+          balances: [{ coin, token: 1, entryNtl: '0', total, hold: reserved }],
+        });
+      const order = {
+        ...params,
+        assetId: 10_001,
+        price: '12',
+        formData: {
+          ...params.formData,
+          side,
+          type: 'limit' as const,
+          reviewedSize: '50',
+        },
+      };
+      const previous = jotaiDefaultStore.get(spotBalancesAtom.atom());
+      try {
+        await act(async () => {
+          setBalance('0');
+          await actions.placeSpotOrder(order);
+          expect(mockSubmitSizedOrder).toHaveBeenCalledWith(
+            expect.objectContaining({ sz: '50' }),
+          );
+          setBalance(hold);
+          await expect(actions.placeSpotOrder(order)).rejects.toThrow(
+            ETranslations.target_market_data_changed__msg,
+          );
+        });
+        expect(mockSubmitSizedOrder).toHaveBeenCalledTimes(1);
+      } finally {
+        jotaiDefaultStore.set(spotBalancesAtom.atom(), previous);
+      }
     },
   );
 

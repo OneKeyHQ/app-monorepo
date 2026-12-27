@@ -811,10 +811,11 @@ function OrderConfirmContent({
     }
 
     closeDialog();
-    void confirmOrder(overrideSide);
+    void confirmOrder(overrideSide, computedSizeForSide.toFixed());
   }, [
     closeDialog,
     confirmOrder,
+    computedSizeForSide,
     enableTradingBeforeConfirm,
     formDataOverride,
     isDialogClosedRef,

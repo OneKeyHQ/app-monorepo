@@ -13,6 +13,7 @@ import {
   perpsActiveAccountAtom,
   perpsActiveAccountRefreshHookAtom,
   perpsActiveAssetAtom,
+  perpsActiveAssetAvailableToTradeAtom,
   perpsActiveAssetDataAtom,
   perpsComputedAccountValueAtom,
   perpsLiquidationRiskInputsAtom,
@@ -291,9 +292,25 @@ describe('Perps account selection and liquidation risk snapshots', () => {
     expect((await select())?.accountAddress).toBeNull();
   });
 
-  it('keeps the old account if saving the recipient fails and allows a retry', async () => {
+  it('resumes live data for the old account if saving the recipient fails and allows a retry', async () => {
     const next = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
     mockSelection().mockResolvedValue({ id: 'hd-1--eth-1', address: next });
+    const cache = new ServiceHyperliquidCache({ backgroundApi });
+    backgroundApi.serviceHyperliquidCache.hydratePerpsAccountDisplayCache =
+      cache.hydratePerpsAccountDisplayCache.bind(cache);
+    backgroundApi.simpleDb.perp.getPerpsAccountDisplayCache = jest
+      .fn()
+      .mockResolvedValue({
+        spotBalances: {
+          updatedAt: Date.now(),
+          data: {
+            accountAddress: next,
+            usesSpotMarks: true,
+            balances: [],
+            spotTotalUsd: '99',
+          },
+        },
+      });
     const select = () =>
       service.changeActivePerpsAccount({ ...hd, indexedAccountId: 'hd-1--1' });
     jest
@@ -304,6 +321,28 @@ describe('Perps account selection and liquidation risk snapshots', () => {
     expect((await perpsAccountLoadingInfoAtom.get()).selectAccountLoading).toBe(
       false,
     );
+    await receiveModeChange();
+    await service.updateSpotBalances({
+      user: USER,
+      spotState: {
+        balances: [
+          { coin: 'USDC', token: 0, total: '42', hold: '2', entryNtl: '0' },
+        ],
+      },
+    });
+    await service.updateActiveAssetData({
+      user: USER,
+      coin: (await perpsActiveAssetAtom.get()).coin,
+      availableToTrade: ['12', '15'],
+    } as IPerpsActiveAssetDataRaw);
+    expect({
+      ...(await perpsComputedAccountValueAtom.get()),
+      availableToTrade: await perpsActiveAssetAvailableToTradeAtom.get(),
+    }).toMatchObject({
+      accountValue: '42',
+      availableUsdc: '40',
+      availableToTrade: ['12', '15'],
+    });
     expect((await select())?.accountAddress).toBe(next);
   });
 
