@@ -245,7 +245,8 @@ function CatalogTvl({
   ) : (
     <Currency
       sourceCurrency={currency}
-      formatter="marketCap"
+      autoFormatter="value-marketCap"
+      autoFormatterThreshold={0.01}
       size="$bodyLg"
       color="$textSubdued"
       numberOfLines={1}
