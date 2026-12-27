@@ -72,24 +72,27 @@ export function BorrowFAQSection({
       }}
       showDivider={false}
     >
-      {isLoading && !hasFaqList ? (
-        <FAQPanelSkeleton />
-      ) : (
-        <FAQAccordion
-          items={faqList}
-          highlightsRows
-          getQuestion={(item) => item.question}
-          renderContent={(item) => (
-            <SizableText
-              size="$bodyLg"
-              color="$textSubdued"
-              whiteSpace="pre-line"
-            >
-              {item.answer}
-            </SizableText>
-          )}
-        />
-      )}
+      {/* The first question's own 16 px are part of the section's gap */}
+      <YStack mt={isEarnDesktopDesign ? '$-4' : undefined}>
+        {isLoading && !hasFaqList ? (
+          <FAQPanelSkeleton />
+        ) : (
+          <FAQAccordion
+            items={faqList}
+            highlightsRows
+            getQuestion={(item) => item.question}
+            renderContent={(item) => (
+              <SizableText
+                size="$bodyLg"
+                color="$textSubdued"
+                whiteSpace="pre-line"
+              >
+                {item.answer}
+              </SizableText>
+            )}
+          />
+        )}
+      </YStack>
     </DetailsSectionContainer>
   );
 }

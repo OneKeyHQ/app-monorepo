@@ -859,7 +859,7 @@ export function EarnDesktopHome({
           {faqList.length || isFaqLoading ? (
             <YStack
               ref={faqRef}
-              gap="$3"
+              gap="$2"
               mt="$10"
               display={tab === 'earn' ? 'flex' : 'none'}
             >

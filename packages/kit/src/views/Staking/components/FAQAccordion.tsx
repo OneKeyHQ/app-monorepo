@@ -22,6 +22,14 @@ const ROW_HIGHLIGHT = {
   pressStyle: { bg: '$bgActive' },
   borderRadius: '$2',
 } as const;
+// The desktop's lists all have it, as the home's rows do: the questions stay
+// on the page's edge and the fill reaches past it
+const DESKTOP_ROW_HIGHLIGHT = {
+  ...ROW_HIGHLIGHT,
+  mx: '$-3',
+  px: '$3',
+  borderRadius: '$3',
+} as const;
 
 type IFAQAccordionProps<T> = {
   items?: T[];
@@ -29,7 +37,8 @@ type IFAQAccordionProps<T> = {
   getItemKey?: (item: T, index: number) => string;
   getQuestion: (item: T) => string;
   renderContent: (item: T) => ReactNode;
-  // A question's row takes the hover and press fills (the reserve page's)
+  // On a phone, a question's row takes the hover and press fills too (the
+  // reserve page's)
   highlightsRows?: boolean;
 };
 
@@ -54,6 +63,7 @@ export function FAQAccordion<T>({
   const media = useMedia();
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const phoneQuestionSize = media.gtMd ? '$headingLg' : '$headingMd';
+  const phoneHighlight = highlightsRows ? ROW_HIGHLIGHT : undefined;
   if (!items?.length) {
     return null;
   }
@@ -78,7 +88,9 @@ export function FAQAccordion<T>({
               py={isEarnDesktopDesign ? '$4' : '$5'}
               m={0}
               cursor="pointer"
-              {...(highlightsRows ? ROW_HIGHLIGHT : undefined)}
+              {...(isEarnDesktopDesign
+                ? DESKTOP_ROW_HIGHLIGHT
+                : phoneHighlight)}
             >
               {({ open }: { open: boolean }) => (
                 <>
