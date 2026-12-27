@@ -1908,8 +1908,11 @@ function EarnOffersDepositContent({
     isGuideOffer: Boolean(selected && isGuideVaultOffer(selected)),
     tokenLogoURI: selectedLogo,
   });
-  const { stripCard: guideStripCard, onStripPress: onGuideStripPress } =
-    guideWindow;
+  const {
+    isGuidedDeposit,
+    stripCard: guideStripCard,
+    onStripPress: onGuideStripPress,
+  } = guideWindow;
   // The strip at the guide's last step ends the guide as it opens the
   // offer's page (D172)
   const handleGuideStripDetails = useCallback(
@@ -1942,6 +1945,7 @@ function EarnOffersDepositContent({
         offer,
         symbol: tokenSymbol,
         isShown: isSelected,
+        hideWithdrawalFact: isSelected && isGuidedDeposit,
         logoURI: face?.logoURI,
         name: face ? face.subtitle || face.name : undefined,
         onDetails:
@@ -1987,6 +1991,7 @@ function EarnOffersDepositContent({
       handleGuideStripDetails,
       handleOpenDetails,
       intl,
+      isGuidedDeposit,
       isPhoneSheet,
       isRunning,
       networkAssets?.catalogRows,
