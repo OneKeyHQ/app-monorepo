@@ -52,6 +52,11 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => {
   };
 });
 
+const mockOpensOnPick = jest.fn<void, [unknown, string]>();
+jest.mock('./useListOpensOnPick', () => ({
+  useListOpensOnPick: (...args: [unknown, string]) => mockOpensOnPick(...args),
+}));
+
 const windowFooter = { current: {} };
 const windowPage = {
   footerRef: windowFooter,
@@ -105,10 +110,17 @@ it('gives the form a footer of its own, the strip over its button', () => {
 it("ends the list 12 px over the window's edge, level with the button", () => {
   render(
     <EarnWindowListColumn testID="list">
-      <i data-testid="row" />
+      <i data-testid="row" role="radio" aria-checked>
+        Spark
+      </i>
     </EarnWindowListColumn>,
   );
   const list = screen.getByTestId('list');
   expect(list.contains(screen.getByTestId('row'))).toBe(true);
   expect(list.parentElement?.dataset.mb).toBe('$3');
+  // It opens on the row picked, as both windows' rows say theirs
+  const [, pickSelector] = mockOpensOnPick.mock.lastCall ?? [];
+  expect(list.querySelector(pickSelector ?? '')).toBe(
+    screen.getByTestId('row'),
+  );
 });

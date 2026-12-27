@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useMemo, useRef } from 'react';
 
 import { ScrollView, YStack } from '@onekeyhq/components';
+import type { IScrollViewRef } from '@onekeyhq/components';
 import {
   PageContext,
   usePageContext,
@@ -15,7 +16,10 @@ import {
 } from '../../../Staking/components/EarnFormFooter';
 import { EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH } from '../../pages/EarnRouter/earnRouterModalSize';
 
+import { useListOpensOnPick } from './useListOpensOnPick';
 import { useScrollEdgeFade } from './useScrollEdgeFade';
+
+const PICKED_ROW = '[role="radio"][aria-checked="true"]';
 
 /**
  * The form's side of the Earn and Loans windows, a list beside it. The form
@@ -65,7 +69,8 @@ export function EarnWindowFormColumn({
 /**
  * The list's side: it scrolls by itself, level with the form at both ends.
  * It starts at the amount box and stops where the button does, 12 px over the
- * window's edge, and the rows past that line fade out
+ * window's edge, and the rows past that line fade out. It opens on the row
+ * picked (OK-70240)
  */
 export function EarnWindowListColumn({
   testID,
@@ -74,7 +79,9 @@ export function EarnWindowListColumn({
   testID: string;
   children: ReactNode;
 }) {
+  const scrollRef = useRef<IScrollViewRef>(null);
   const { fadeStyle, scrollProps } = useScrollEdgeFade('vertical');
+  useListOpensOnPick(scrollRef, PICKED_ROW);
   return (
     <YStack
       w={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH}
@@ -82,7 +89,7 @@ export function EarnWindowListColumn({
       mb="$3"
       style={fadeStyle}
     >
-      <ScrollView testID={testID} flex={1} {...scrollProps}>
+      <ScrollView ref={scrollRef} testID={testID} flex={1} {...scrollProps}>
         {/* The form's own 10 px top under the header */}
         <YStack pt="$2.5" pr="$2">
           {children}

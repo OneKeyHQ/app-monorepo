@@ -58,6 +58,7 @@ import { swapNetworksCommonCountMD } from '@onekeyhq/shared/types/swap/SwapProvi
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { EarnPickCheck } from '../../components/desktopHome/EarnDesktopPickRow';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
+import { useListOpensOnPick } from '../../components/desktopHome/useListOpensOnPick';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 
 import { getEarnAssetClassLabel } from './earnAssetClassLabel';
@@ -98,6 +99,7 @@ const formatRate = (rate: number) => `${rate.toFixed(2)}%`;
 const FIGURE_END_INSET = 20 + 24 + 12 * 2;
 // The picked row, which the list opens on
 const SELECTED_ROW_TEST_ID = 'earn-asset-select-picked';
+const SELECTED_ROW = `[data-testid="${SELECTED_ROW_TEST_ID}"]`;
 // A token row's second line, which the figure's second line matches
 const SECOND_LINE_HEIGHT = 20;
 
@@ -793,43 +795,7 @@ function EarnRouterAssetSelectPage() {
   }, [networkId, networkList, openChainSelector]);
 
   const scrollRef = useRef<IScrollViewRef>(null);
-  // The list opens on the pick, in the middle of the rows when it is far down.
-  // The modal lays the rows out a frame after it mounts and takes its size
-  // later still, so the pick is centred again every frame of the opening's
-  // first second, until the list is scrolled by hand. Only the list scrolls:
-  // scrollIntoView moved the modal too, and the pick ended up below it
-  useEffect(() => {
-    if (!platformEnv.isRuntimeBrowser) {
-      return undefined;
-    }
-    let frame = 0;
-    let setTop: number | undefined;
-    const startedAt = Date.now();
-    const scrollToPick = () => {
-      const scrollable: unknown = scrollRef.current?.getScrollableNode();
-      const node = document.querySelector<HTMLElement>(
-        `[data-testid="${SELECTED_ROW_TEST_ID}"]`,
-      );
-      const rect = node?.getBoundingClientRect();
-      if (scrollable instanceof HTMLElement && rect?.height) {
-        if (
-          setTop !== undefined &&
-          Math.abs(scrollable.scrollTop - setTop) > 1
-        ) {
-          return;
-        }
-        const box = scrollable.getBoundingClientRect();
-        scrollable.scrollTop +=
-          rect.top - box.top - (scrollable.clientHeight - rect.height) / 2;
-        setTop = scrollable.scrollTop;
-      }
-      if (Date.now() - startedAt < 1000) {
-        frame = requestAnimationFrame(scrollToPick);
-      }
-    };
-    frame = requestAnimationFrame(scrollToPick);
-    return () => cancelAnimationFrame(frame);
-  }, []);
+  useListOpensOnPick(scrollRef, SELECTED_ROW);
   // Another network or search starts the list at its top
   const viewKey = `${networkId ?? ''}|${keyword}`;
   const shownViewKeyRef = useRef(viewKey);
