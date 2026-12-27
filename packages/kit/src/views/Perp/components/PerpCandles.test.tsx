@@ -439,7 +439,6 @@ jest.mock('./PerpRecentTrades', () => ({
 }));
 
 jest.mock('./MarketDetail/PerpMarketDetailContent', () => ({
-  PERP_MARKET_INFO_TAB_KEYS: [],
   PerpMarketDetailContent: () => null,
 }));
 
