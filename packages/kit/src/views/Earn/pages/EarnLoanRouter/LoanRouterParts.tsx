@@ -715,6 +715,8 @@ function RouteRowFailed({
   const earnCopy = useEarnDesktopHomeCopy();
   const isDesktopPlatform = isEarnDesktopDesignPlatform();
   const isDesktopDesign = useIsEarnDesktopDesign();
+  // The color of a row at rest, for the ring of its logo
+  const { surface } = useEarnPickRow({ isPicked: false, isPressable: false });
   const indent = FIGURES_INDENT[isDesktopDesign ? 'desktop' : 'phone'];
   const look = isDesktopDesign
     ? DESKTOP_ROW_PADDING
@@ -735,11 +737,13 @@ function RouteRowFailed({
       <XStack ai="center" gap="$3" minHeight={isDesktopDesign ? '$9' : 42}>
         <XStack ai="center" gap="$3" minWidth={0} flex={1}>
           {isDesktopDesign ? (
-            <EarnProtocolLogo
-              logoURI={market.logoURI}
-              networkId={market.networkId}
-              networkName={market.network.name}
-            />
+            <EarnDesktopSurfaceProvider value={surface}>
+              <EarnProtocolLogo
+                logoURI={market.logoURI}
+                networkId={market.networkId}
+                networkName={market.network.name}
+              />
+            </EarnDesktopSurfaceProvider>
           ) : (
             <ProtocolImage logoURI={market.logoURI} />
           )}
@@ -1550,8 +1554,9 @@ function LoanPickCell({ side }: { side: ILoanPickSide }) {
 }
 
 // The network both picks are on, in the wide window's header over the
-// markets' column. Its menu lists where the collateral can be supplied and
-// changes the network alone; the token lists are the picks' own (11-11)
+// markets' column, and over the cards of the phone's Markets page. Its menu
+// lists where the collateral can be supplied and changes the network alone;
+// the token lists are the picks' own (11-11)
 export function LoanPickNetwork({
   disabled,
   locked,
@@ -1567,22 +1572,22 @@ export function LoanPickNetwork({
   networks: IEarnAssetSelectNetwork[];
   onSelect: (networkId?: string) => void;
 }) {
-  return (
-    // Unnamed, as in the deposit window (OK-70467), and level with the picks'
-    // tokens: their roles take the 16 px line over them
-    <Stack mt="$4">
-      <EarnHeaderNetworkMenu
-        testID="earn-loan-pick-network"
-        showLabel={false}
-        disabled={disabled}
-        locked={locked}
-        selectedId={network?.id}
-        selected={network}
-        networks={networks}
-        onSelect={onSelect}
-      />
-    </Stack>
+  const isDesktopDesign = useIsEarnDesktopDesign();
+  const menu = (
+    <EarnHeaderNetworkMenu
+      testID="earn-loan-pick-network"
+      // Unnamed in the header, as in the deposit window (OK-70467)
+      showLabel={!isDesktopDesign}
+      disabled={disabled}
+      locked={locked}
+      selectedId={network?.id}
+      selected={network}
+      networks={networks}
+      onSelect={onSelect}
+    />
   );
+  // Level with the picks' tokens: their roles take the 16 px line over them
+  return isDesktopDesign ? <Stack mt="$4">{menu}</Stack> : menu;
 }
 
 /**

@@ -8,7 +8,11 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { buildBorrowMarketKey } from '@onekeyhq/shared/src/utils/borrowMarketKey';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
-import { LoanRouteList, pickUsableLoanItem } from './LoanRouterParts';
+import {
+  LoanPickNetwork,
+  LoanRouteList,
+  pickUsableLoanItem,
+} from './LoanRouterParts';
 
 import type {
   ILoanRoute,
@@ -114,8 +118,13 @@ jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
 }));
 // A row's color at rest: the pointer's are the hook's own to test
 jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({
-  EarnDesktopSurfaceProvider: ({ children }: { children?: ReactNode }) =>
+  EarnDesktopSurfaceProvider: ({
+    value,
     children,
+  }: {
+    value: string;
+    children?: ReactNode;
+  }) => <div data-surface={value}>{children}</div>,
   SurfaceToken: () => null,
   buildKeyboardPressProps: () => ({}),
   usePressableSurface: (
@@ -134,7 +143,9 @@ jest.mock('../../components/desktopHome/EarnDesktopPickRow', () => ({
   ),
 }));
 jest.mock('../../components/desktopHome/EarnHeaderNetworkMenu', () => ({
-  EarnHeaderNetworkMenu: () => null,
+  EarnHeaderNetworkMenu: ({ showLabel = true }: { showLabel?: boolean }) => (
+    <i data-testid="network-menu">{showLabel ? 'named' : 'unnamed'}</i>
+  ),
 }));
 jest.mock('../../components/desktopHome/EarnHeaderPick', () => ({
   EarnHeaderPickArrow: () => null,
@@ -399,6 +410,28 @@ it('keeps a named card with its Retry for a market that failed, after the pickab
   expect(onRetryFailed).toHaveBeenCalledTimes(1);
 });
 
+// The ring around its network takes the color of the row, a flat one
+it('draws the logo of a market that failed on the window, as a row at rest', () => {
+  render(
+    <LoanRouteList
+      items={[]}
+      isLoading={false}
+      isSettled
+      currency="usd"
+      emptyText="No market"
+      onSelect={jest.fn()}
+      failedMarkets={[failedMarket]}
+      onRetryFailed={jest.fn(async () => undefined)}
+    />,
+  );
+  expect(
+    screen
+      .getByTestId('network-on-logo')
+      .closest('[data-surface]')
+      ?.getAttribute('data-surface'),
+  ).toBe('$bgApp');
+});
+
 it('shows the failed cards in place of "no market" when no market loaded the pair', () => {
   render(
     <LoanRouteList
@@ -416,6 +449,20 @@ it('shows the failed cards in place of "no market" when no market loaded the pai
   expect(screen.queryByTestId('earn-loan-routes-empty')).toBeNull();
   expect(screen.queryByText('No market')).toBeNull();
 });
+
+// Unnamed in the desktop window's header, as in the deposit window (OK-70467);
+// alone over the cards of the phone's Markets page, it says what it is
+it.each([
+  { isDesktop: true, text: 'unnamed' },
+  { isDesktop: false, text: 'named' },
+])(
+  'leaves the network field $text (desktop=$isDesktop)',
+  ({ isDesktop, text }) => {
+    mockDesktopDesign = isDesktop;
+    render(<LoanPickNetwork networks={[]} onSelect={jest.fn()} />);
+    expect(screen.getByTestId('network-menu').textContent).toBe(text);
+  },
+);
 
 describe('the route checked before any pick', () => {
   const at = (
