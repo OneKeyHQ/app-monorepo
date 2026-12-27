@@ -14,9 +14,19 @@ import {
 import type { IEarnDesktopWalletNetworkGroup } from './earnDesktopHome.utils';
 
 const mockGetPairs = jest.fn<Promise<IEarnLoanPairs>, [IEarnLoanPairsParams]>();
+const mockNetworks = [
+  { id: 'evm--1', name: 'Ethereum', logoURI: '' },
+  { id: 'evm--8453', name: 'Base', logoURI: '' },
+  { id: 'evm--4663', name: 'Robinhood', logoURI: '' },
+];
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceStaking: {
     getBorrowLoanPairs: (params: IEarnLoanPairsParams) => mockGetPairs(params),
+  },
+  serviceNetwork: {
+    getNetworksByIds: async ({ networkIds }: { networkIds: string[] }) => ({
+      networks: mockNetworks.filter(({ id }) => networkIds.includes(id)),
+    }),
   },
 }));
 
@@ -57,6 +67,103 @@ function response(ids: string[], total = ids.length): IEarnLoanPairs {
 
 beforeEach(() => {
   mockGetPairs.mockReset();
+});
+
+const [baseItem] = response(['']).items;
+const cbBTC = {
+  symbol: 'cbBTC',
+  reserveAddress: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf',
+  logoURI: '',
+};
+const aaveCbBTC = { ...baseItem, pairId: 'aave', supply: cbBTC };
+const kaminoCbBTC = {
+  ...aaveCbBTC,
+  pairId: 'kamino',
+  provider: 'kamino',
+  networkId: 'sol--101',
+  marketName: 'Kamino Main Market',
+};
+const morphoCbBTC = {
+  ...aaveCbBTC,
+  pairId: 'morpho',
+  provider: 'morpho-market',
+  networkId: 'evm--8453',
+  marketName: 'cbBTC / USDC · 86%',
+};
+const eth = { ...baseItem, pairId: 'eth' };
+const pageOf = (items: IEarnLoanPairs['items'], total = items.length) => ({
+  ...response([], total),
+  items,
+});
+
+describe("USDC against cbBTC, Morpho's on Base first (OK-70493)", () => {
+  it("keeps the pair's other markets behind Show more, after every other row", async () => {
+    mockGetPairs.mockResolvedValue(
+      pageOf([aaveCbBTC, eth, morphoCbBTC, kaminoCbBTC]),
+    );
+    const { result } = renderHook(() =>
+      useEarnLoanDirectory({ walletNetworkGroups: [] }),
+    );
+    const keys = () => result.current.rows.map((row) => row.key);
+    await waitFor(() => expect(keys()).toEqual(['eth', 'morpho']));
+    expect(result.current.moreCount).toBe(2);
+    act(() => result.current.showMore());
+    expect(keys()).toEqual(['eth', 'morpho', 'aave', 'kamino']);
+    expect(result.current.moreCount).toBe(0);
+    expect(mockGetPairs).toHaveBeenCalledTimes(1);
+    // Another order starts over
+    act(() => result.current.handleSort('borrow'));
+    await waitFor(() => expect(mockGetPairs).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(keys()).toEqual(['eth', 'morpho']));
+    expect(result.current.moreCount).toBe(2);
+  });
+
+  it('holds them back from the first page on, the pages first', async () => {
+    mockGetPairs
+      .mockResolvedValueOnce(pageOf([aaveCbBTC, eth], 21))
+      .mockResolvedValueOnce(pageOf([morphoCbBTC], 21));
+    const { result } = renderHook(() =>
+      useEarnLoanDirectory({ walletNetworkGroups: [] }),
+    );
+    const keys = () => result.current.rows.map((row) => row.key);
+    await waitFor(() => expect(keys()).toEqual(['eth']));
+    expect(result.current.moreCount).toBe(1);
+    act(() => result.current.showMore());
+    await waitFor(() => expect(keys()).toEqual(['eth', 'morpho']));
+    expect(mockGetPairs).toHaveBeenLastCalledWith({ ...initial, page: 2 });
+    expect(result.current.moreCount).toBe(1);
+    act(() => result.current.showMore());
+    expect(keys()).toEqual(['eth', 'morpho', 'aave']);
+    expect(mockGetPairs).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives them back their places once every page is in without the lead', async () => {
+    mockGetPairs
+      .mockResolvedValueOnce(pageOf([aaveCbBTC, eth], 21))
+      .mockResolvedValueOnce(pageOf([kaminoCbBTC], 21));
+    const { result } = renderHook(() =>
+      useEarnLoanDirectory({ walletNetworkGroups: [] }),
+    );
+    const keys = () => result.current.rows.map((row) => row.key);
+    await waitFor(() => expect(keys()).toEqual(['eth']));
+    act(() => result.current.showMore());
+    await waitFor(() => expect(keys()).toEqual(['aave', 'eth', 'kamino']));
+    expect(result.current.moreCount).toBe(0);
+  });
+});
+
+it("names a row's network as the app lists it, a server's own included", async () => {
+  mockGetPairs.mockResolvedValue(
+    pageOf([{ ...morphoCbBTC, networkId: 'evm--4663' }]),
+  );
+  const { result } = renderHook(() =>
+    useEarnLoanDirectory({ walletNetworkGroups: [] }),
+  );
+  await waitFor(() => expect(result.current.rows).toHaveLength(1));
+  expect(result.current.rows[0]).toMatchObject({
+    marketLabel: 'Morpho',
+    market: { network: { name: 'Robinhood' } },
+  });
 });
 
 it('defers inactive reads and keeps the current page on focus', async () => {

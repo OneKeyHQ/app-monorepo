@@ -13,6 +13,7 @@ import { EARN_ASSET_CLASS_ORDER } from '../../pages/EarnAssetSelect/earnAssetSel
 import { LOAN_SORT_BEST_FIRST } from './earnDesktopHome.utils';
 import {
   collectLoanSupplyTokenIds,
+  foldLeadPairRows,
   toDirectoryLoanPair,
 } from './earnDesktopLoans.utils';
 import { useContentStable } from './useContentStable';
@@ -86,11 +87,18 @@ function useLoanPages(
             limit: PAGE_SIZE,
             ...(refreshGeneration && { refreshGeneration }),
           });
+        // The directory names its networks by id
+        const { networks } =
+          await backgroundApiProxy.serviceNetwork.getNetworksByIds({
+            networkIds: [
+              ...new Set(result.items.map(({ networkId }) => networkId)),
+            ],
+          });
         if (id !== sequence.current) return;
         // A snapshot can move a pair across the page boundary while scrolling.
         const rows = new Map(previous?.rows.map((row) => [row.key, row]));
         for (const item of result.items) {
-          rows.set(item.pairId, toDirectoryLoanPair(item));
+          rows.set(item.pairId, toDirectoryLoanPair(item, networks));
         }
         setData({
           query,
@@ -148,8 +156,18 @@ function useLoanPages(
     };
   }, [firstPageKey, firstPageFailed, load]);
   const remaining = current ? current.total - current.page * PAGE_SIZE : 0;
+  // Under the last row, "Show N more" brings the leading pair's other markets
+  const [unfoldedQuery, setUnfoldedQuery] = useState<IQuery>();
+  const { rows, foldedCount } = useMemo(() => {
+    if (!current) return { rows: [], foldedCount: 0 };
+    const isComplete = remaining <= 0;
+    const split = foldLeadPairRows({ ...current, isComplete });
+    return isComplete && unfoldedQuery === current.query
+      ? { rows: [...split.rows, ...split.folded], foldedCount: 0 }
+      : { rows: split.rows, foldedCount: isComplete ? split.folded.length : 0 };
+  }, [current, remaining, unfoldedQuery]);
   return {
-    rows: current?.rows ?? [],
+    rows,
     // Category choices are global. Network counts belong to the current query.
     categories: data?.facets,
     networks: current?.facets.networks,
@@ -157,9 +175,13 @@ function useLoanPages(
     hasError: status === 'failed',
     retry,
     moreCount:
-      status === 'ready' ? Math.max(0, Math.min(PAGE_SIZE, remaining)) : 0,
+      status === 'ready'
+        ? Math.max(0, Math.min(PAGE_SIZE, remaining)) || foldedCount
+        : 0,
     showMore: () => {
-      if (status === 'ready' && remaining > 0) void load(current);
+      if (status !== 'ready') return;
+      if (remaining > 0) void load(current);
+      else setUnfoldedQuery(query);
     },
   };
 }

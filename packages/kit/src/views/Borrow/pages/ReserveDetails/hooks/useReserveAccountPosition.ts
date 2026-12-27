@@ -22,8 +22,8 @@ export type IReservePositionRow = {
   apy?: string;
 };
 
-// What the account supplies as collateral in the market, the largest first:
-// the Loans window starts its pair on it (P293)
+// What the account supplies as collateral in the market, the largest first, or
+// the only collateral it takes: the Loans window starts its pair on it (P293)
 export type IReserveMarketCollateral = {
   symbol: string;
   reserveAddress: string;
@@ -159,13 +159,20 @@ export function useReserveAccountPosition({
       borrowed && hasBorrowed
         ? { token: borrowed.token, balance: borrowed.borrowedAmount }
         : undefined;
-    const marketCollateral: IReserveMarketCollateral | undefined = collateral
-      ? {
-          symbol: collateral.token.symbol,
-          reserveAddress: collateral.reserveAddress,
-          contractAddress: collateral.token.address,
-        }
-      : undefined;
+    // A Morpho market takes one collateral, supplied there yet or not
+    const [onlyCollateral, otherCollateral] = (
+      reserves?.supply?.assets ?? []
+    ).filter((asset) => asset.canBeCollateral);
+    const pairCollateral =
+      collateral ?? (otherCollateral ? undefined : onlyCollateral);
+    const marketCollateral: IReserveMarketCollateral | undefined =
+      pairCollateral
+        ? {
+            symbol: pairCollateral.token.symbol,
+            reserveAddress: pairCollateral.reserveAddress,
+            contractAddress: pairCollateral.token.address,
+          }
+        : undefined;
     return {
       hasSupplied,
       hasBorrowed,

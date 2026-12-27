@@ -24,6 +24,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     getBorrowLoanPairs: (...params: unknown[]): unknown =>
       mockGetLoanPairs(...params),
   },
+  serviceNetwork: { getNetworksByIds: async () => ({ networks: [] }) },
 }));
 
 jest.mock('@onekeyhq/components', () => {

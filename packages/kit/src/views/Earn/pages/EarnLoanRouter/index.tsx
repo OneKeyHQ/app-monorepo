@@ -110,10 +110,8 @@ import {
   EarnHeaderOffersSide,
 } from '../../components/desktopHome/EarnHeaderPick';
 import { EarnLoanAssetLogos } from '../../components/desktopHome/EarnLoanAssetLogos';
-import {
-  useEarnDesktopMarkets,
-  useEarnDesktopWalletHoldings,
-} from '../../components/desktopHome/useEarnDesktopHomeData';
+import { EarnMoreToggle } from '../../components/desktopHome/EarnMoreToggle';
+import { useEarnDesktopWalletHoldings } from '../../components/desktopHome/useEarnDesktopHomeData';
 import {
   EarnWaysRow,
   buildEarnBalanceNeed,
@@ -140,6 +138,12 @@ import {
 } from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
+import {
+  LEAD_LOAN_NETWORK_ID,
+  getLoanStartNetworkId,
+  isLeadLoanMarket,
+  isLeadLoanPick,
+} from '../../utils/loanLeadMarket';
 import { getEarnAssetClassLabel } from '../EarnAssetSelect/earnAssetClassLabel';
 import {
   isSameAssetPickAsset,
@@ -172,7 +176,6 @@ import {
 import { LoanLtvBar } from './LoanLtvBar';
 import {
   LOAN_HEALTH_TEXT_COLOR,
-  buildLoanRoutesForPicks,
   buildLoanSelectTokens,
   changeLoanPickNetwork,
   cutLoanAmount,
@@ -217,6 +220,7 @@ import {
   LoanPhoneMarketCard,
   LoansSheetPhoneLayout,
 } from './phone/LoansSheetPhoneLayout';
+import { useLoanMarkets } from './useLoanMarkets';
 import { useLoanPayWith } from './useLoanPayWith';
 import { useLoanRouterAccount, useLoanRouterFacts } from './useLoanRouterFacts';
 import { useLoanRouterRun } from './useLoanRouterRun';
@@ -803,30 +807,32 @@ function EarnLoanRouterPage() {
     [walletScope],
   );
   // The one network both sides are on, a loan being one market's: picked on
-  // either side, it is both sides'. None: every network (11-05)
+  // either side, it is both sides'. None: every network (11-05). A window
+  // opened again is on the one it was left on
+  const startNetworkId =
+    routeNetworkId ||
+    (draftOwner
+      ? undefined
+      : getLoanStartNetworkId({
+          collateral: initialCollateralPick,
+          borrow: initialBorrowPick,
+          marketKey: routeKey ?? startMarketKeyParam,
+        }));
   const [scopeNetworks, setScopeNetworks] = useState(
     () =>
       new Map<string, string | undefined>([
-        [initialDraftScope, routeNetworkId],
+        [initialDraftScope, startNetworkId],
       ]),
   );
-  const scopeNetworkId = scopeNetworks.has(walletScope)
+  const pickedNetworkId = scopeNetworks.has(walletScope)
     ? scopeNetworks.get(walletScope)
-    : routeNetworkId;
+    : startNetworkId;
   const setScopeNetworkId = useCallback(
     (networkId: string | undefined) =>
       setScopeNetworks((current) =>
         new Map(current).set(walletScope, networkId),
       ),
     [walletScope],
-  );
-  const collateralScoped = useMemo(
-    () => scopeLoanPick(collateralPick, scopeNetworkId),
-    [collateralPick, scopeNetworkId],
-  );
-  const borrowScoped = useMemo(
-    () => scopeLoanPick(borrowPick, scopeNetworkId),
-    [borrowPick, scopeNetworkId],
   );
   const isClassMode =
     collateralPick.kind === 'class' || borrowPick.kind === 'class';
@@ -1133,16 +1139,6 @@ function EarnLoanRouterPage() {
     [],
   );
 
-  const {
-    markets,
-    isLoaded: isMarketsLoaded,
-    hasListError,
-    retryList,
-    retryFailedReserves,
-    isPublicMarketCurrent,
-    listGeneration,
-    isListGenerationCurrent,
-  } = useEarnDesktopMarkets({ isActive: true, useStrictDesktop: true });
   const { result: stableAssets } = usePromiseResult(
     () =>
       backgroundApiProxy.serviceStaking.getAvailableAssets({
@@ -1156,6 +1152,31 @@ function EarnLoanRouterPage() {
       new Set((stableAssets ?? []).map((asset) => asset.symbol.toUpperCase())),
     [stableAssets],
   );
+  const directoryRouteKey = isEarnDesktopDesign ? routeKey : undefined;
+  const {
+    markets,
+    routes,
+    isLoaded: isMarketsLoaded,
+    comingCount,
+    hasListError,
+    retryList,
+    failedMarkets,
+    retryFailedReserves,
+    isPublicMarketCurrent,
+    listGeneration,
+    isListGenerationCurrent,
+    scopeNetworkId,
+    collateralScoped,
+    borrowScoped,
+    isFolded,
+    foldCount,
+  } = useLoanMarkets({
+    collateral: collateralPick,
+    borrow: borrowPick,
+    networkId: pickedNetworkId,
+    stableSymbols,
+    directoryRouteKey,
+  });
 
   // The wallet for the selector's balances, on the markets' networks and
   // every one Earn offers on, as Pay with reads it: a collateral held where
@@ -1197,7 +1218,6 @@ function EarnLoanRouterPage() {
     });
     return byToken;
   }, [wallet.networkGroups]);
-  const directoryRouteKey = isEarnDesktopDesign ? routeKey : undefined;
   const supplyTokens = useMemo(
     () =>
       buildLoanSelectTokens({
@@ -1248,17 +1268,6 @@ function EarnLoanRouterPage() {
     return byId;
   }, [markets]);
   const scopeNetwork = findLoanNetwork(loanNetworkById, scopeNetworkId);
-  const routes = useMemo(
-    () =>
-      buildLoanRoutesForPicks({
-        markets,
-        collateral: collateralScoped,
-        borrow: borrowScoped,
-        stableSymbols,
-        directoryRouteKey,
-      }),
-    [borrowScoped, collateralScoped, directoryRouteKey, markets, stableSymbols],
-  );
   const {
     byRoute,
     trackingByRoute,
@@ -2116,7 +2125,6 @@ function EarnLoanRouterPage() {
   const handleCollateralPick = useCallback(
     (pick: IEarnAssetPick) => {
       if (headerLocked.current) return;
-      setScopeNetworkId(pick.networkId);
       setCollateralPick(scopeLoanPick(pick));
       setCollateralAmount('');
       clearActiveHandoff();
@@ -2124,15 +2132,20 @@ function EarnLoanRouterPage() {
       payWith.setPickedKey(undefined);
       resetLoan();
       const current = changeLoanPickNetwork(borrowPick, pick.networkId);
-      const nextBorrow = pickLoanBorrowPick({
-        markets,
-        directoryRouteKey,
-        collateral: pick,
-        current,
-        stableSymbols,
-        networkId: pick.networkId,
-      });
-      setBorrowPick(scopeLoanPick(nextBorrow ?? current));
+      const nextBorrow =
+        pickLoanBorrowPick({
+          markets,
+          directoryRouteKey,
+          collateral: pick,
+          current,
+          stableSymbols,
+          networkId: pick.networkId,
+        }) ?? current;
+      setBorrowPick(scopeLoanPick(nextBorrow));
+      setScopeNetworkId(
+        pick.networkId ??
+          getLoanStartNetworkId({ collateral: pick, borrow: nextBorrow }),
+      );
     },
     [
       borrowPick,
@@ -2154,7 +2167,10 @@ function EarnLoanRouterPage() {
   const handleBorrowPick = useCallback(
     (pick: IEarnAssetPick) => {
       if (headerLocked.current) return;
-      setScopeNetworkId(pick.networkId);
+      setScopeNetworkId(
+        pick.networkId ??
+          getLoanStartNetworkId({ collateral: collateralPick, borrow: pick }),
+      );
       setBorrowPick(scopeLoanPick(pick));
       setCollateralPick(
         scopeLoanPick(changeLoanPickNetwork(collateralPick, pick.networkId)),
@@ -2209,7 +2225,16 @@ function EarnLoanRouterPage() {
       setBorrowPick(nextBorrow);
       if (!isSameAssetPickAsset(borrowPick, nextBorrow)) resetLoan();
       const picked = routes.find((item) => item.key === pickedKey);
-      if (networkId && picked && picked.market.networkId !== networkId) {
+      // The leading market's network lists it alone for its pair
+      const isLeadAlone =
+        networkId === LEAD_LOAN_NETWORK_ID &&
+        isLeadLoanPick(nextCollateral, nextBorrow);
+      if (
+        networkId &&
+        picked &&
+        (picked.market.networkId !== networkId ||
+          (isLeadAlone && !isLeadLoanMarket(picked.market)))
+      ) {
         clearActiveHandoff();
         setPickedKey(undefined);
       }
@@ -2230,8 +2255,10 @@ function EarnLoanRouterPage() {
       stableSymbols,
     ],
   );
+  // A pair that failed is still in the lists: its network's entry names it
   const failedReserveMarkets = useMemo(
-    () => markets.filter((entry) => entry.reservesUnavailable),
+    () =>
+      markets.filter((entry) => entry.reservesUnavailable && !entry.listing),
     [markets],
   );
   const openSelect = useCallback(
@@ -4104,12 +4131,16 @@ function EarnLoanRouterPage() {
         isBlocked: isLoanPlanStopped(item.metrics.block, isSupplyAlone),
       };
     });
-    const lead = leadingKey
-      ? listed.find((item) => item.route.key === leadingKey)
-      : undefined;
-    return lead ? [lead, ...listed.filter((item) => item !== lead)] : listed;
+    // Its pair's leading market keeps its place over the others, whatever the
+    // rates
+    const rankOf = ({ route: { key, market } }: ILoanRouteItem) => {
+      if (key === leadingKey) return 0;
+      return foldCount && isLeadLoanMarket(market) ? 1 : 2;
+    };
+    return listed.toSorted((a, b) => rankOf(a) - rankOf(b));
   }, [
     activeHandoff,
+    foldCount,
     isHandoffVerified,
     isClassMode,
     isPayLoaded,
@@ -4161,14 +4192,7 @@ function EarnLoanRouterPage() {
     </>
   );
   // A market that failed keeps a card that names it (GLOBAL-08)
-  const routeFailedMarkets = hasListError
-    ? undefined
-    : failedReserveMarkets
-        .filter(
-          ({ market }) =>
-            !scopeNetworkId || market.networkId === scopeNetworkId,
-        )
-        .map(({ market }) => market);
+  const routeFailedMarkets = hasListError ? undefined : failedMarkets;
   const routeEmptyText = earnCopy.loanNoMarket(
     pickLabel(collateralPick),
     pickLabel(borrowPick),
@@ -4183,6 +4207,7 @@ function EarnLoanRouterPage() {
           onRetryFailed={retryFailedReserves}
           selectedKey={isPickListed ? pickedKey : undefined}
           isLoading={!isMarketsLoaded}
+          comingCount={comingCount}
           isSettled={isFactsLoaded}
           currency={currency}
           emptyText={routeEmptyText}
@@ -4193,6 +4218,19 @@ function EarnLoanRouterPage() {
             isBeside ? undefined : isLocked ? noop : handleOpenReserve
           }
         />
+      ) : null}
+      {/* A leading market's pair: its others come with every network */}
+      {foldCount ? (
+        <Stack px="$4">
+          <EarnMoreToggle
+            testID="earn-loan-routes-more"
+            count={foldCount}
+            isExpanded={!isFolded}
+            onPress={() =>
+              handleNetworkPick(isFolded ? undefined : LEAD_LOAN_NETWORK_ID)
+            }
+          />
+        </Stack>
       ) : null}
     </>
   );

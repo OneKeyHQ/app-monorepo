@@ -5,10 +5,18 @@ import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
-import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
+import type {
+  IBorrowMarketItem,
+  IBorrowReservePair,
+  IBorrowReservePairToken,
+} from '@onekeyhq/shared/types/staking';
 
-import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
+import {
+  getBorrowMarketLabel,
+  getMarketOfferLabels,
+} from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
+import { toPairMarket } from '../../../Borrow/borrowPairMarkets';
 import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import {
@@ -110,6 +118,8 @@ export type ILoanRoute = {
   key: string;
   market: IBorrowMarketItem;
   marketLabel: string;
+  // What tells the protocol's markets apart: Morpho's pair and its limit
+  marketPair?: string;
   collateral: ILoanRouterToken & {
     // In %
     supplyApy: number;
@@ -138,6 +148,35 @@ export type ILoanRouterOption = {
   // pair to another network
   networks: ILoanRouterNetwork[];
 };
+
+/**
+ * A market the window can lend in. One of Morpho's pairs also keeps what its
+ * network's entry says of it: its two tokens, enough for the selectors. It has
+ * reserves once it is read on its own, which a route needs
+ */
+export type ILoanMarket = IEarnDesktopMarketReserves & {
+  listing?: { entry: IBorrowMarketItem; pair: IBorrowReservePair };
+};
+
+/** Each of Morpho's pairs as a market; any other market as it is */
+export function listLoanMarkets(
+  markets: IEarnDesktopMarketReserves[],
+): ILoanMarket[] {
+  return markets.flatMap((item): ILoanMarket[] => {
+    const { market, reserves, reservesUnavailable } = item;
+    if (!reserves?.pairs) {
+      return [item];
+    }
+    return [
+      ...reserves.pairs.map((pair) => ({
+        market: toPairMarket(market, pair),
+        listing: { entry: market, pair },
+      })),
+      // The entry failed since: it says so once, not on every pair
+      ...(reservesUnavailable ? [{ market, reservesUnavailable }] : []),
+    ];
+  });
+}
 
 // One option per symbol; a market on another network adds its network
 function addOption({
@@ -223,7 +262,41 @@ const toRouterToken = (
 
 type ISupplyAsset = ReturnType<typeof getMarketAssets>['collateral'][number];
 type ILentAsset = ReturnType<typeof getMarketAssets>['borrow'][number];
-type IMarketAsset = ISupplyAsset | ILentAsset;
+// What the selectors show of a market's asset
+type ISelectAsset = {
+  token: { symbol: string; name?: string; logoURI: string; address: string };
+  apyDetail?: { apy?: string };
+};
+
+const toListedToken = ({
+  symbol,
+  logoURI,
+  reserveAddress,
+}: IBorrowReservePairToken) => ({ symbol, logoURI, address: reserveAddress });
+
+function getSelectAssets(
+  market: ILoanMarket,
+  directoryRouteKey?: string,
+): { collateral: ISelectAsset[]; borrow: ISelectAsset[] } {
+  const pair = market.listing?.pair;
+  if (!pair) {
+    return getMarketAssets(market, directoryRouteKey);
+  }
+  return {
+    collateral:
+      pair.canSupply && toLtvFraction(pair.liquidationLtv) > 0
+        ? [{ token: toListedToken(pair.collateral) }]
+        : [],
+    borrow: pair.canBorrow
+      ? [
+          {
+            token: toListedToken(pair.loan),
+            apyDetail: { apy: pair.borrowApy },
+          },
+        ]
+      : [],
+  };
+}
 
 const toRoute = (
   market: IEarnDesktopMarketReserves['market'],
@@ -234,7 +307,7 @@ const toRoute = (
     supplied.reserveAddress || supplied.token.symbol
   }|${lent.reserveAddress || lent.token.symbol}`,
   market,
-  marketLabel: getBorrowMarketLabel(market),
+  ...getMarketOfferLabels(market),
   collateral: {
     ...toRouterToken(supplied.token, supplied.reserveAddress, market.networkId),
     supplyApy: toNumber(supplied.apyDetail?.apy),
@@ -356,6 +429,42 @@ export function buildLoanRoutesForPicks({
   return routes;
 }
 
+/** The markets that lend a borrow pick against a collateral pick */
+export function listPickMarkets({
+  markets,
+  collateral,
+  borrow,
+  stableSymbols,
+  directoryRouteKey,
+}: {
+  markets: ILoanMarket[];
+  collateral: IEarnAssetPick;
+  borrow: IEarnAssetPick;
+  stableSymbols: Set<string>;
+  directoryRouteKey?: string;
+}): ILoanMarket[] {
+  return markets.filter((entry) => {
+    const { networkId } = entry.market;
+    const isIn = (pick: IEarnAssetPick) => (asset: ISelectAsset) =>
+      isInAssetPick({
+        symbol: asset.token.symbol,
+        contractAddress: asset.token.address,
+        networkId,
+        pick,
+        stableSymbols,
+      });
+    const assets = getSelectAssets(entry, directoryRouteKey);
+    const lent = assets.borrow.filter(isIn(borrow));
+    return assets.collateral
+      .filter(isIn(collateral))
+      .some((supply) =>
+        lent.some(
+          (loan) => !isSameLoanAsset(supply.token.symbol, loan.token.symbol),
+        ),
+      );
+  });
+}
+
 // A token the selector lists once, gathering each network it is offered on:
 // the network's entry, for its own figures
 function gatherSelectToken({
@@ -366,7 +475,7 @@ function gatherSelectToken({
   borrowRate,
 }: {
   bySymbol: Map<string, IEarnAssetSelectToken>;
-  asset: IMarketAsset;
+  asset: ISelectAsset;
   market: IEarnDesktopMarketReserves['market'];
   stableSymbols: Set<string>;
   borrowRate?: number;
@@ -437,7 +546,7 @@ export function buildLoanSelectTokens({
   holdings,
 }: {
   directoryRouteKey?: string;
-  markets: IEarnDesktopMarketReserves[];
+  markets: ILoanMarket[];
   side: 'supply' | 'borrow';
   // The borrow side lists what is lent against it
   collateral?: IEarnAssetPick;
@@ -447,7 +556,7 @@ export function buildLoanSelectTokens({
 }): IEarnAssetSelectToken[] {
   const bySymbol = new Map<string, IEarnAssetSelectToken>();
   markets.forEach((entry) => {
-    const assets = getMarketAssets(
+    const assets = getSelectAssets(
       entry,
       collateral?.kind === 'class' ? undefined : directoryRouteKey,
     );
@@ -723,7 +832,7 @@ export function pickLoanBorrowPick({
   networkId,
 }: {
   directoryRouteKey?: string;
-  markets: IEarnDesktopMarketReserves[];
+  markets: ILoanMarket[];
   collateral: IEarnAssetPick;
   current: IEarnAssetPick;
   stableSymbols: Set<string>;

@@ -22,7 +22,10 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
-import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
+import {
+  getBorrowMarketLabel,
+  getMarketProtocol,
+} from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
@@ -587,10 +590,10 @@ export function deriveLendingSupply({
         (sum, asset) => sum + toNumber(asset.borrowedAmount?.fiatValue),
         0,
       );
+      const protocol = getMarketProtocol(market);
       lendingSupplies.push({
-        provider: market.provider,
-        name:
-          market.provider.charAt(0).toUpperCase() + market.provider.slice(1),
+        provider: protocol.code,
+        name: protocol.name,
         logoURI: market.logoURI,
         networkId: market.networkId,
         fiatValue: marketTotal,

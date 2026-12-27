@@ -29,7 +29,7 @@ import type { IBorrowReserveSide } from '@onekeyhq/shared/src/routes';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
-import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
+import { getMarketOfferLabels } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { ProtocolImage } from '../../../Staking/components/ProtocolDisplayShared';
 import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
@@ -361,6 +361,8 @@ export function LoanMarketCell({
   hoverRingColor?: IColorTokens;
 }) {
   const intl = useIntl();
+  // What tells a kind's cards apart, or a protocol's markets
+  const secondLine = route.marketPair ?? pairLabel;
   return (
     <XStack ai="center" gap="$3" minWidth={0} flex={1}>
       {pairLabel ? (
@@ -408,10 +410,9 @@ export function LoanMarketCell({
             ) : null}
           </XStack>
         </XStack>
-        {/* The pair is what tells a kind's cards apart */}
-        {pairLabel ? (
+        {secondLine ? (
           <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-            {pairLabel}
+            {secondLine}
           </SizableText>
         ) : null}
       </YStack>
@@ -643,6 +644,7 @@ function RouteRowFailed({
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const isDesktopPlatform = isEarnDesktopDesignPlatform();
+  const { marketLabel, marketPair } = getMarketOfferLabels(market);
   return (
     <YStack
       testID={`earn-loan-route-failed-${buildBorrowMarketKey(market)}`}
@@ -657,26 +659,31 @@ function RouteRowFailed({
       <XStack ai="center" gap="$3" minHeight={42}>
         <XStack ai="center" gap="$3" minWidth={0} flex={1}>
           <ProtocolImage logoURI={market.logoURI} />
-          <XStack
-            ai="center"
-            columnGap="$2"
-            minWidth={0}
-            flex={1}
-            flexWrap="wrap"
-          >
-            <SizableText
-              size="$bodyLgMedium"
-              numberOfLines={1}
-              flexShrink={1}
-              minWidth={0}
-            >
-              {getBorrowMarketLabel(market)}
-            </SizableText>
-            <OfferMark
-              label={market.network.name}
-              imageUri={market.network.logoURI}
-            />
-          </XStack>
+          <YStack flex={1} minWidth={0}>
+            <XStack ai="center" columnGap="$2" minWidth={0} flexWrap="wrap">
+              <SizableText
+                size="$bodyLgMedium"
+                numberOfLines={1}
+                flexShrink={1}
+                minWidth={0}
+              >
+                {marketLabel}
+              </SizableText>
+              <OfferMark
+                label={market.network.name}
+                imageUri={market.network.logoURI}
+              />
+            </XStack>
+            {marketPair ? (
+              <SizableText
+                size="$bodySm"
+                color="$textSubdued"
+                numberOfLines={1}
+              >
+                {marketPair}
+              </SizableText>
+            ) : null}
+          </YStack>
         </XStack>
         <YStack ai="flex-end" gap="$2" aria-hidden>
           <EarnEmptyPlaceholder width={56} />
@@ -1062,6 +1069,7 @@ export function LoanRouteList({
   items,
   selectedKey,
   isLoading,
+  comingCount,
   isSettled,
   currency,
   emptyText,
@@ -1073,6 +1081,8 @@ export function LoanRouteList({
   items: ILoanRouteItem[];
   selectedKey?: string;
   isLoading: boolean;
+  // Cards still on their way; unsaid, a few stand in for an empty list
+  comingCount?: number;
   // Every market's figures are in
   isSettled: boolean;
   currency: string;
@@ -1151,14 +1161,12 @@ export function LoanRouteList({
     }
     return ref;
   };
+  const comingCards = Array.from(
+    { length: comingCount ?? (items.length ? 0 : 3) },
+    (_, index) => <RouteRowSkeleton key={index} />,
+  );
   if (isLoading && !items.length) {
-    return (
-      <YStack gap="$2">
-        {[0, 1, 2].map((index) => (
-          <RouteRowSkeleton key={index} />
-        ))}
-      </YStack>
-    );
+    return <YStack gap="$2">{comingCards}</YStack>;
   }
   const failedCards = onRetryFailed
     ? failedMarkets.map((market) => (
@@ -1210,10 +1218,12 @@ export function LoanRouteList({
       ))}
     </YStack>
   );
-  // A failed card can't be picked: it stands after the group, not in it
-  return failedCards.length ? (
+  // A failed card can't be picked: it stands after the group, not in it, as
+  // do those still on their way
+  return failedCards.length || comingCards.length ? (
     <YStack gap="$2">
       {list}
+      {comingCards}
       {failedCards}
     </YStack>
   ) : (

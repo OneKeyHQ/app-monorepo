@@ -39,6 +39,7 @@ import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowMarketLabel } from '../../../borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../borrowMarketKey';
+import { findMarketEntry } from '../../../borrowPairMarkets';
 import { BorrowNavigation } from '../../../borrowUtils';
 import { resolveHealthFactorValueColor } from '../../../components/BorrowHealthFactorTooltip';
 import { isUnsupportedAaveNativeReserve } from '../../../components/borrowNativeReserve.utils';
@@ -141,8 +142,8 @@ export function useReservePage() {
     marketAddress,
   });
   const market = useMemo(
-    () => markets?.find((item) => buildBorrowMarketKey(item) === marketKey),
-    [marketKey, markets],
+    () => findMarketEntry(markets, { provider, networkId, marketAddress }),
+    [marketAddress, markets, networkId, provider],
   );
   const marketLabel = market ? getBorrowMarketLabel(market) : undefined;
 

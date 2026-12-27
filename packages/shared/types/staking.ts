@@ -2973,7 +2973,33 @@ export interface IBorrowAlert {
   buttons?: IBorrowAlertButton[];
 }
 
+export interface IBorrowReservePairToken {
+  reserveAddress: string;
+  symbol: string;
+  logoURI: string;
+}
+
+/** One market of a protocol whose markets are a pair each (Morpho) */
+export interface IBorrowReservePair {
+  marketAddress: string;
+  /** "cbBTC / USDC · 86%" */
+  marketName: string;
+  collateral: IBorrowReservePairToken;
+  loan: IBorrowReservePairToken;
+  canSupply: boolean;
+  canBorrow: boolean;
+  borrowApy: string;
+  liquidationLtv: string;
+  /** With an account that owes in the market */
+  healthFactorDetail?: IBorrowHealthFactor['healthFactor'];
+}
+
 export interface IBorrowReserveItem {
+  /**
+   * Set on an entry that stands for a protocol's every market on a network:
+   * the markets it lists. The account's rows then name theirs
+   */
+  pairs?: IBorrowReservePair[];
   alerts?: IBorrowAlert[];
   overview: {
     netWorth: IEarnText;
@@ -3028,6 +3054,8 @@ export interface IBorrowReserveItem {
       title: IEarnText;
     };
     assets: {
+      /** The pair's market, on an entry that lists `pairs` */
+      marketAddress?: string;
       reserveAddress: string;
       token: IBorrowToken;
       apyDetail: IBorrowApy;
@@ -3057,6 +3085,8 @@ export interface IBorrowReserveItem {
     };
     borrowPowerUsed?: string;
     assets: {
+      /** The pair's market, on an entry that lists `pairs` */
+      marketAddress?: string;
       reserveAddress: string;
       token: IBorrowToken;
       apyDetail: IBorrowApy;

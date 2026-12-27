@@ -91,7 +91,9 @@ jest.mock('../../../../Earn/pages/EarnLoanRouter/loanRouter.utils', () => ({
   getLoanHealthTone: () => 'success',
 }));
 jest.mock('../../../borrowMarketDisplayName', () => ({
-  getBorrowMarketLabel: () => 'Aave Core',
+  MORPHO_MARKET_PROVIDER: 'morpho-market',
+  getBorrowMarketLabel: ({ provider }: { provider: string }) =>
+    provider === 'aave' ? 'Aave Core' : 'Morpho',
 }));
 jest.mock('../../../borrowMarketKey', () => ({
   buildBorrowMarketKey: (market: {
@@ -127,6 +129,12 @@ jest.mock('../../../hooks/useBorrowMarkets', () => ({
         networkId: 'evm--1',
         marketAddress: '0xMarket',
         logoURI: 'aave.png',
+      },
+      {
+        provider: 'morpho-market',
+        networkId: 'evm--8453',
+        marketAddress: '0xMorpho',
+        logoURI: 'morpho.png',
       },
     ],
   }),
@@ -241,6 +249,29 @@ it('opens the Loans window on this market and token where the page was opened on
     collateralContractAddress: '0xweth',
     routeKey: 'aave:evm--1:0xMarket|0xweth-reserve|0xusdc-reserve',
   });
+});
+
+it("names a page of one of Morpho's markets after its network's entry", () => {
+  mockRoute = {
+    name: ETabEarnRoutes.BorrowReserveDetails,
+    params: {
+      ...params,
+      networkId: 'evm--8453',
+      provider: 'morpho-market',
+      marketAddress: '0xPair',
+    },
+  };
+  const { result } = renderHook(() => useReservePage());
+  expect(result.current.marketLabel).toBe('Morpho');
+  act(() => result.current.handleAction('repay'));
+  expect(mockPushToBorrowManagePosition).toHaveBeenCalledWith(
+    mockNavigation,
+    expect.objectContaining({
+      marketAddress: '0xPair',
+      providerDisplayName: 'Morpho',
+      providerLogoURI: 'morpho.png',
+    }),
+  );
 });
 
 it('opens the borrow form on native while the Loans phase is off', () => {

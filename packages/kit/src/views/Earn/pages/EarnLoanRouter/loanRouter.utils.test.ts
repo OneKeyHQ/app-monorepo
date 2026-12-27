@@ -21,7 +21,9 @@ import {
   isLoanLtvOverCap,
   isLoanPlanStopped,
   isSameReserve,
+  listLoanMarkets,
   listLoanSelectNetworks,
+  listPickMarkets,
   parseLoanFigure,
   pickLoanBarPrices,
   pickLoanBorrowPick,
@@ -548,6 +550,162 @@ describe('the network both picks are on', () => {
         current: { kind: 'token', symbol: 'USDtb' },
         stableSymbols: new Set(['GHO', 'USDC', 'USDtb']),
         networkId: ARBITRUM_ID,
+      }),
+    ).toEqual(USDC);
+  });
+});
+
+describe("Morpho's markets, one per pair (OK-70493)", () => {
+  const pairToken = (symbol: string) => ({
+    reserveAddress: `0x${symbol.toLowerCase()}`,
+    symbol,
+    logoURI: `${symbol}.png`,
+  });
+  const pair = (
+    collateral: string,
+    loan: string,
+    overrides: Record<string, unknown> = {},
+  ) => ({
+    marketAddress: `0x${collateral}-${loan}`,
+    marketName: `${collateral} / ${loan} · 86%`,
+    collateral: pairToken(collateral),
+    loan: pairToken(loan),
+    canSupply: true,
+    canBorrow: true,
+    borrowApy: '3.5',
+    liquidationLtv: '86',
+    ...overrides,
+  });
+  const morpho = (pairs: ReturnType<typeof pair>[]) => {
+    const entry = onNetwork(
+      market('Morpho Market', '0xmorpho', [], []),
+      BASE_ID,
+      'Base',
+    );
+    entry.market.provider = 'morpho-market';
+    return {
+      ...entry,
+      reserves: { ...entry.reserves, pairs },
+    } as IEarnDesktopMarketReserves;
+  };
+  const entry = morpho([
+    pair('WBTC', 'USDC'),
+    pair('WETH', 'USDC', { canBorrow: false }),
+    pair('ARB', 'USDC', { liquidationLtv: '0' }),
+  ]);
+  const listed = listLoanMarkets([...MARKETS, entry]);
+  const picks = {
+    markets: listed,
+    collateral: WBTC,
+    borrow: USDC,
+    stableSymbols: STABLES,
+  };
+
+  it('lists each pair as a market of its own, and the others as they are', () => {
+    expect(listed.slice(0, 2)).toEqual(MARKETS);
+    expect(
+      listed
+        .slice(2)
+        .map(({ market: item, reserves, listing }) => [
+          item.marketAddress,
+          item.name,
+          item.network.name,
+          reserves,
+          listing?.entry,
+        ]),
+    ).toEqual(
+      ['WBTC', 'WETH', 'ARB'].map((symbol) => [
+        `0x${symbol}-USDC`,
+        `${symbol} / USDC · 86%`,
+        'Base',
+        undefined,
+        entry.market,
+      ]),
+    );
+  });
+
+  it('says once that a whole entry failed since', () => {
+    expect(
+      listLoanMarkets([{ ...entry, reservesUnavailable: true }]).filter(
+        (item) => item.reservesUnavailable,
+      ),
+    ).toEqual([{ market: entry.market, reservesUnavailable: true }]);
+  });
+
+  it('counts a pair for the picks it lends to, before it is read in full', () => {
+    const addressesFor = (
+      collateral: IEarnAssetPick,
+      borrow: IEarnAssetPick = USDC,
+    ) =>
+      listPickMarkets({ ...picks, collateral, borrow }).map(
+        (item) => item.market.marketAddress,
+      );
+    expect(addressesFor(WBTC)).toEqual(['0xcore', '0xprime', '0xWBTC-USDC']);
+    expect(addressesFor({ ...WBTC, networkId: BASE_ID })).toEqual([
+      '0xWBTC-USDC',
+    ]);
+    expect(
+      addressesFor(
+        { kind: 'class', assetClass: 'btc' },
+        { kind: 'class', assetClass: 'stable' },
+      ),
+    ).toEqual(['0xcore', '0xprime', '0xWBTC-USDC']);
+    // Not lent against, and no collateral at a zero limit
+    expect(addressesFor({ kind: 'token', symbol: 'WETH' })).toEqual([]);
+    expect(addressesFor({ kind: 'token', symbol: 'ARB' })).toEqual([]);
+    // No route until its reserves are read
+    expect(
+      buildLoanRoutesForPicks(picks).map((route) => route.market.marketAddress),
+    ).toEqual(['0xcore', '0xprime']);
+  });
+
+  it('names its route after the protocol, with the pair and limit under it', () => {
+    const [route] = buildLoanRoutesForPicks({
+      ...picks,
+      markets: listed
+        .filter((item) => item.listing)
+        .slice(0, 1)
+        .map((item) => ({
+          ...item,
+          reserves: market('', '', [supplyAsset('WBTC')], [borrowAsset('USDC')])
+            .reserves,
+        })),
+    });
+    expect(route).toMatchObject({
+      key: 'morpho-market:evm--8453:0xwbtc-usdc|0xwbtc|0xusdc',
+      marketLabel: 'Morpho',
+      marketPair: 'WBTC / USDC 86%',
+    });
+  });
+
+  it('offers its tokens in both selectors, with its borrow rate', () => {
+    const supply = buildLoanSelectTokens({
+      markets: listed,
+      side: 'supply',
+      stableSymbols: STABLES,
+    });
+    expect(
+      supply
+        .find((item) => item.symbol === 'WBTC')
+        ?.networks.map((item) => item.id),
+    ).toEqual(['evm--1', BASE_ID]);
+    expect(supply.some((item) => item.symbol === 'ARB')).toBe(false);
+    const borrow = buildLoanSelectTokens({
+      markets: listed,
+      side: 'borrow',
+      collateral: { ...WBTC, networkId: BASE_ID },
+      stableSymbols: STABLES,
+    });
+    expect(borrow.map((item) => [item.symbol, item.networks[0].rate])).toEqual([
+      ['USDC', 3.5],
+    ]);
+    expect(
+      pickLoanBorrowPick({
+        markets: listed,
+        collateral: WBTC,
+        current: USDC,
+        stableSymbols: STABLES,
+        networkId: BASE_ID,
       }),
     ).toEqual(USDC);
   });
