@@ -89,7 +89,7 @@ export function isSameEarnWayCoin(
 /**
  * What the amount's token lacks: the typed amount over the balance, rounded
  * up as the row shows it, or '0' when the balance covers it. Undefined while
- * either is unknown.
+ * either is unknown, but for `opensAtZero`: no amount yet asks for any of it.
  */
 export function buildEarnBalanceNeed({
   amount,
@@ -107,8 +107,14 @@ export function buildEarnBalanceNeed({
   const typed = new BigNumber(amount ?? '');
   const held = new BigNumber(balance ?? '');
   if (!held.isFinite()) return undefined;
-  if (opensAtZero && held.lte(0) && !toPositive(amount))
-    return { ...target, amount: '0', held: held.toFixed(), open: true };
+  if (opensAtZero && !toPositive(amount))
+    return {
+      ...target,
+      amount: '0',
+      held: held.toFixed(),
+      // Met by the first of it that lands
+      ...(held.gt(0) ? undefined : { open: true }),
+    };
   if (!typed.isFinite()) return undefined;
   const missing = typed.minus(held);
   return {

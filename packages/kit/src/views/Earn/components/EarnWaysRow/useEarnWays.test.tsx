@@ -5,6 +5,7 @@ import { getFundingTxKey } from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEMod
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
 import { isEarnTransferSent } from './earnSentTransfers';
+import { buildEarnBalanceNeed } from './earnWays.utils';
 import { useEarnWays } from './useEarnWays';
 
 import type { IEarnWayNeed, IEarnWaySource } from './earnWays.types';
@@ -1606,6 +1607,60 @@ describe("the desktop's one button, which opens the Receive window (OK-70234)", 
       await result.current.run();
     });
     expect(getReceiveParams().openSwap).toEqual(expect.any(Function));
+  });
+
+  // The lending form and the Loans window ask with an empty amount box
+  it('says a coin topped up from none is added before an amount is typed', async () => {
+    const emptyBox = (balance: string) => ({
+      need: buildEarnBalanceNeed({
+        token: usdc,
+        networkId: 'evm--42161',
+        accountId: 'account-a',
+        walletId: 'hd-1',
+        amount: '',
+        balance,
+        opensAtZero: true,
+      }),
+      purpose: 'balance' as const,
+    });
+    const { result, rerender } = renderWays(emptyBox('0'));
+    await checksIn(result);
+    await act(async () => {
+      await result.current.run();
+    });
+    expect(result.current.phase).toBe('watching');
+    rerender(props(emptyBox('5')));
+    expect(result.current.phase).toBe('added');
+  });
+
+  it("opens Swap from the window's row, though the form pays whole by then", async () => {
+    const sendTransfer = jest.fn(async () => true);
+    const { result, rerender } = renderWays({ sendTransfer });
+    await checksIn(result);
+    await act(async () => {
+      await result.current.run();
+    });
+    // The coin came in from elsewhere while the window was open
+    rerender(
+      props({
+        need: { ...need, networkId: 'evm--1', amount: '0.0081', held: '0.5' },
+        purpose: 'balance',
+        sources: [sources[0]],
+        transfer: { source: sources[0], fromAmount: '0.0081' },
+        sendTransfer,
+      }),
+    );
+    act(() => getReceiveParams().openSwap?.({ onSwapBroadcast: jest.fn() }));
+    expect(sendTransfer).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenLastCalledWith(
+      'SwapModal',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          importToToken: expect.objectContaining({ networkId: 'evm--42161' }),
+          fromAmount: '0.00102',
+        }),
+      }),
+    );
   });
 
   it("leaves a whole payment to Pay with's own way", async () => {

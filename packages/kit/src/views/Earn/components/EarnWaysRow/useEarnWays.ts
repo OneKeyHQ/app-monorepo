@@ -1002,6 +1002,8 @@ export function useEarnWays({
       target: IEarnWayNeed,
       wayNeedKey: string,
       rowWays: IEarnWay[],
+      // Given by the Receive window's row: a top-up, though the form may have
+      // turned to a whole payment of its own since the window opened
       onSwapBroadcast?: () => void,
     ) => {
       const { source } = way;
@@ -1014,9 +1016,8 @@ export function useEarnWays({
       armFundingRef.current();
       setPickState({ needKey: wayNeedKey, key: way.key });
       const startedAt = Date.now();
-      const transferNow = isTransferRef.current
-        ? transferRef.current
-        : undefined;
+      const isTransferNow = isTransferRef.current && !onSwapBroadcast;
+      const transferNow = isTransferNow ? transferRef.current : undefined;
       const transferKey = transferNow
         ? buildEarnTransferKey({ needKey: wayNeedKey, ...transferNow })
         : undefined;
@@ -1030,7 +1031,7 @@ export function useEarnWays({
         tokenAddress: getEarnWayTokenAddress(target.token),
         startedAt,
         startHeld: target.held,
-        isTransfer: isTransferRef.current,
+        isTransfer: isTransferNow,
         transferKey,
       });
       setLanded(undefined);

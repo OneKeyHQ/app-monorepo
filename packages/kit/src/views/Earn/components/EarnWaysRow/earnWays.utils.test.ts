@@ -487,6 +487,21 @@ describe('buildEarnBalanceNeed', () => {
     ).toBeUndefined();
   });
 
+  // Without it a coin topped up is never seen to land while no amount is typed
+  it.each([undefined, '', '0'])(
+    'is met by any held before an amount is typed (%s), where the form asks for it (OK-70234)',
+    (amount) => {
+      expect(
+        buildEarnBalanceNeed({
+          ...payer,
+          amount,
+          balance: '5',
+          opensAtZero: true,
+        }),
+      ).toEqual({ ...payer, amount: '0', held: '5' });
+    },
+  );
+
   it('cannot tell without an amount or a balance', () => {
     expect(
       buildEarnBalanceNeed({ ...payer, amount: '', balance: '1' }),
