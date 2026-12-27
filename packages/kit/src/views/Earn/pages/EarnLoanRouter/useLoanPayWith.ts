@@ -1686,9 +1686,9 @@ export function useLoanPayWith({
               });
             }
           },
-          onBroadcast: () => {
+          onBroadcast: (txId) => {
             broadcasted = true;
-            onBroadcast();
+            onBroadcast(txId);
           },
           reviewDialog: {
             intl,

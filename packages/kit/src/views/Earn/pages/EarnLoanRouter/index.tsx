@@ -1799,8 +1799,9 @@ function EarnLoanRouterPage() {
     isPressPending ||
     isHandoffPending;
   // Nothing changes while a press runs: the swap, then the steps after it
-  const isLocked =
+  const isFormBusy =
     isPressRunning || isSupplyRefreshPending || isCreatingAddress;
+  const isLocked = isFormBusy || isTransferHeld;
   const headerLocked = useRef(isLocked);
   const isHistoryLocked = isLocked;
   const historyLocked = useRef(isHistoryLocked);
@@ -2072,6 +2073,7 @@ function EarnLoanRouterPage() {
   // one the bar set stays as it is, and the bar shows it in that market
   const handlePickRoute = useCallback(
     (key: string) => {
+      if (headerLocked.current) return;
       if (
         typedBorrow === undefined &&
         draggedLtv !== undefined &&
@@ -2636,12 +2638,11 @@ function EarnLoanRouterPage() {
   const collateralDisabled =
     showCollateral ||
     isLocked ||
-    isTransferHeld ||
     isWrappedBalancePending ||
     isHandoffAwaitingVerification;
   // No payment account yet: use the same asset picker as the Supply header.
   let openSupplyToken: (() => void) | undefined;
-  if (!isLocked && !isTransferHeld) {
+  if (!isLocked) {
     if (needsAccount && isEarnDesktopDesign)
       openSupplyToken = openCollateralSelect;
     else if (payRoute && !showCollateral) openSupplyToken = handleOpenPayWith;
@@ -2783,9 +2784,7 @@ function EarnLoanRouterPage() {
       ? earnCopy.loanNotLent(selectedRoute.borrow.symbol, planBlock.eModeLabel)
       : undefined;
   const changeBorrowAsset =
-    borrowRestriction && !isLocked && !isTransferHeld
-      ? openBorrowSelect
-      : undefined;
+    borrowRestriction && !isLocked ? openBorrowSelect : undefined;
   const borrowBox = (
     <StakingAmountInput
       boxTestID="earn-loan-borrow"
@@ -4505,7 +4504,7 @@ function EarnLoanRouterPage() {
     usesWays &&
     !hasNoWallet &&
     phase === 'idle' &&
-    !isLocked &&
+    !isFormBusy &&
     !activeHandoff &&
     !isFundingUnavailable &&
     !run.fundedSupplyAmount &&
@@ -4518,7 +4517,9 @@ function EarnLoanRouterPage() {
     isLoanOwnerVerified() &&
     ownerReady &&
     amountsFit &&
-    !stopsPlan(planBlock),
+    // A now-empty payer can invalidate the preview after a send. Keep
+    // watching that payment. A new press still requires isPlanReady.
+    (!stopsPlan(planBlock) || (isTransferHeld && isStandaloneTransferStep)),
   );
   // What the box pays with: the pay token, or the collateral itself
   const principalToken = useMemo<IToken | undefined>(() => {
@@ -4566,10 +4567,12 @@ function EarnLoanRouterPage() {
   );
   // What the wallet holds of it there already, the bridged or swapped amount
   // once it lands
+  const landingAccountId = selectedFacts?.networkAccountId;
   const landedPayToken = landingToken
     ? payWith.payTokens.find(
         (item) =>
           item.networkId === marketNetworkId &&
+          (!item.accountId || item.accountId === landingAccountId) &&
           (item.token.address !== undefined && marketNetworkId
             ? matchesEarnDepositToken(
                 item.token,
@@ -4619,7 +4622,6 @@ function EarnLoanRouterPage() {
         .toFixed();
     }
   }
-  const landingAccountId = selectedFacts?.networkAccountId;
   // Pay with on another network pays the whole amount (12-10): all of it
   // goes across to the collateral there, whatever that network holds
   // already, and the press then supplies what landed. The need is all of
@@ -4642,11 +4644,13 @@ function EarnLoanRouterPage() {
           },
           source: payToken,
           fromAmount: collateralAmount,
+          scope: payWith.fundingKey,
         }),
       ));
   const canFundTransfer =
     canUseWays &&
     isTransfer &&
+    Boolean(payWith.fundingKey) &&
     payWith.isLoaded &&
     !payWith.hasError &&
     isPayBalanceCurrent();
@@ -4817,9 +4821,13 @@ function EarnLoanRouterPage() {
   const transfer = useMemo(
     () =>
       isTransfer && payToken
-        ? { source: payToken, fromAmount: collateralAmount }
+        ? {
+            source: payToken,
+            fromAmount: collateralAmount,
+            scope: payWith.fundingKey,
+          }
         : undefined,
-    [collateralAmount, isTransfer, payToken],
+    [collateralAmount, isTransfer, payToken, payWith.fundingKey],
   );
   const wayPick = useEarnWaysNeed({
     balanceNeed,
@@ -4933,40 +4941,115 @@ function EarnLoanRouterPage() {
   }, [isTransferRunning]);
   const landedPayKey = landedPayToken?.key;
   const { setPickedKey: setPayPickedKey } = payWith;
-  // What the payment brought, from its landing until Pay with takes it
+  // The added notice can outlive the market row. Capture the original
+  // payment once, before a refresh can change the quote or the payer.
   const [landedTransfer, setLandedTransfer] = useState<{
     amount: string;
     cap?: string;
+    wallet: string;
+    market: string;
+    funding: string;
+    input: string;
   }>();
+  const isAdded = ways.phase === 'added';
+  const wasAdded = useRef(false);
+  const { fundingKey } = payWith;
+  const landingMarketKey = selectedRoute?.key;
   useEffect(() => {
-    if (isTransfer && ways.phase === 'added' && ways.landed)
-      setLandedTransfer({ amount: ways.landed, cap: transferCapAmount });
-  }, [isTransfer, transferCapAmount, ways.landed, ways.phase]);
-  // Once it has shown as added, Pay with takes the collateral on the
-  // market's network with what came: no more than was sent, in the
-  // collateral's decimals (the two-step table)
+    const justAdded = isAdded && !wasAdded.current;
+    wasAdded.current = isAdded;
+    if (
+      justAdded &&
+      isTransfer &&
+      ways.landed &&
+      landingMarketKey &&
+      fundingKey
+    ) {
+      setLandedTransfer({
+        amount: ways.landed,
+        cap: transferCapAmount,
+        wallet: walletScope,
+        market: landingMarketKey,
+        funding: fundingKey,
+        input: rawCollateralAmount,
+      });
+    }
+  }, [
+    fundingKey,
+    isAdded,
+    isTransfer,
+    landingMarketKey,
+    rawCollateralAmount,
+    transferCapAmount,
+    walletScope,
+    ways.landed,
+  ]);
+
   const landingDecimals = landingToken?.decimals;
   useEffect(() => {
-    if (!landedTransfer || ways.phase === 'added') return;
-    setLandedTransfer(undefined);
-    if (!landedPayKey || landingDecimals === undefined || !isSendCurrent())
+    if (!landedTransfer) return;
+    // A missing key is a transient read. A different key is a different
+    // intent, even if both accounts use the same token and amount.
+    if (
+      landedTransfer.wallet !== walletScope ||
+      landedTransfer.input !== rawCollateralAmount ||
+      (pickedKey && pickedKey !== landedTransfer.market) ||
+      (landingMarketKey && landingMarketKey !== landedTransfer.market) ||
+      (fundingKey && fundingKey !== landedTransfer.funding)
+    ) {
+      setLandedTransfer(undefined);
       return;
+    }
+    if (
+      isAdded ||
+      !landingMarketKey ||
+      !fundingKey ||
+      !landedPayKey ||
+      landingDecimals === undefined ||
+      !isSendCurrent() ||
+      !isPayBalanceCurrent()
+    )
+      return;
+    setLandedTransfer(undefined);
     const sent = new BigNumber(landedTransfer.cap ?? '');
     let next = new BigNumber(landedTransfer.amount);
     if (sent.isFinite() && sent.gt(0) && next.gt(sent)) next = sent;
     next = next.decimalPlaces(landingDecimals, BigNumber.ROUND_DOWN);
     if (!next.gt(0)) return;
+    // A direct supply reads market facts, not the wallet that just
+    // observed delivery. Do not offer another top-up on the stale read.
+    setSupplyRefresh({
+      routeKey: landingMarketKey,
+      revision: nextFactsRevision(),
+      accountId: loanAccount.accountId,
+      indexedAccountId: loanAccount.indexedAccountId,
+      networkAccountId: landingAccountId,
+    });
+    void refresh().catch(() => {
+      // The existing market retry action remains available.
+    });
     landedHandOverRef.current = true;
     setCollateralAmount(next.toFixed());
     setPayPickedKey(landedPayKey);
   }, [
+    fundingKey,
+    isAdded,
+    isPayBalanceCurrent,
     isSendCurrent,
     landedPayKey,
     landedTransfer,
+    landingAccountId,
     landingDecimals,
+    landingMarketKey,
+    loanAccount.accountId,
+    loanAccount.indexedAccountId,
+    nextFactsRevision,
+    refresh,
+    pickedKey,
+    rawCollateralAmount,
     setCollateralAmount,
     setPayPickedKey,
-    ways.phase,
+    walletScope,
   ]);
   // Landed, until Pay with takes it: the button stays as added
   const isHandingOver = Boolean(landedTransfer) && ways.phase !== 'added';
@@ -5023,6 +5106,7 @@ function EarnLoanRouterPage() {
   let submitIcon: IKeyOfIcons | undefined = waysButton?.icon;
   if (isHandingOver) submitIcon = 'CheckLargeOutline';
   const runWay = () => {
+    if (isHandingOver || isAdded || (isTransferIdle && !isPlanReady)) return;
     // What pays and the market pressed on stay the pick while the payment runs
     if (isTransferIdle) {
       if (selectedRoute) setPickedKey(selectedRoute.key);

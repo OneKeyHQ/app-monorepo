@@ -234,6 +234,8 @@ let mockLtvBar:
     }
   | undefined;
 let mockFacts = {
+  borrowableNow: undefined as number | undefined,
+  liquidationLtv: undefined as number | undefined,
   eModeLabel: undefined as string | undefined,
   networkAccountId: 'account',
   accountAddress: '0xowner',
@@ -1196,6 +1198,8 @@ beforeEach(() => {
     eModeLabel: undefined,
     hasAccount: true,
     canBorrowHere: true,
+    borrowableNow: undefined,
+    liquidationLtv: undefined,
     walletBalance: '100',
     wrappedWalletBalance: undefined,
     networkAccountId: 'account',
@@ -1700,6 +1704,7 @@ it('runs a cross-chain loan in two steps, the whole amount across from the ways 
   mockRun.fundedSupplyAmount = undefined;
   mockPayWith.isSwapping = true;
   mockPayWith.isBridging = true;
+  mockPayWith.fundingKey = 'bridge';
   // The collateral's own coin from another network
   mockPayWith.payToken = {
     amount: '100',
@@ -1721,7 +1726,11 @@ it('runs a cross-chain loan in two steps, the whole amount across from the ways 
     enabled: true,
     purpose: 'balance',
     need: { networkId: 'evm--1', amount: '10', held: '0' },
-    transfer: { source: mockPayWith.payToken, fromAmount: '10' },
+    transfer: {
+      source: mockPayWith.payToken,
+      fromAmount: '10',
+      scope: 'bridge',
+    },
   });
   fireEvent.click(submit);
   expect(mockSwap).not.toHaveBeenCalled();
@@ -1767,6 +1776,7 @@ it.each([
     mockRun.fundedSupplyAmount = undefined;
     mockPayWith.isSwapping = true;
     mockPayWith.isBridging = true;
+    mockPayWith.fundingKey = 'bridge';
     mockPayWith.payToken = {
       amount: '100',
       token: { symbol: 'ETH', decimals: 18 },
@@ -3036,7 +3046,23 @@ it('turns down a same-network swap whose output its receipt cannot prove (EARN-0
   expect(mockWaysParams.mock.lastCall?.[0]).toMatchObject({ enabled: false });
 });
 
-it('runs a standalone same-network swap loan (Solana Kamino SOL -> USDG) in two steps and hands over the exact contract balance (OK-69814)', () => {
+function landStandaloneSwap(manualLoan = false) {
+  if (manualLoan) {
+    mockMetrics.mockImplementation(
+      jest.requireActual<typeof import('./loanRouter.utils')>(
+        './loanRouter.utils',
+      ).getLoanRouteMetrics,
+    );
+    mockFacts = {
+      ...mockFacts,
+      borrowableNow: 0,
+      collateralValue: 0,
+      debtValue: 0,
+      liquidationLtv: 0.8,
+    };
+  }
+  mockOpenedKey = 'route';
+  mockPayWith.fundingKey = 'same-network';
   mockRun.fundedSupplyAmount = undefined;
   mockPayWith.isSwapping = true;
   mockPayWith.isBridging = false;
@@ -3082,6 +3108,10 @@ it('runs a standalone same-network swap loan (Solana Kamino SOL -> USDG) in two 
     run: mockWaysRun,
   };
   view.rerender(<EarnLoanRouter />);
+  if (manualLoan)
+    fireEvent.change(screen.getByTestId('earn-loan-borrow-input'), {
+      target: { value: '1' },
+    });
   const submit = screen.getByTestId<HTMLButtonElement>('submit');
   expect(submit.textContent).toBe('Swap Supply Borrow');
   expect(submit.disabled).toBe(false);
@@ -3097,6 +3127,9 @@ it('runs a standalone same-network swap loan (Solana Kamino SOL -> USDG) in two 
   };
   view.rerender(<EarnLoanRouter />);
   expect(submit.textContent).toBe('Swapping');
+  expect(
+    screen.getByTestId<HTMLInputElement>('earn-loan-borrow-input').disabled,
+  ).toBe(true);
   expect(screen.getByTestId('loan-steps').textContent).toContain(
     ETranslations.global_swap,
   );
@@ -3115,6 +3148,13 @@ it('runs a standalone same-network swap loan (Solana Kamino SOL -> USDG) in two 
     token: { symbol: 'SOL', decimals: 9 },
   };
   mockPayWith.estimatedSupply = '';
+  if (manualLoan) {
+    view.rerender(<EarnLoanRouter />);
+    expect(mockWaysParams.mock.lastCall?.[0]).toMatchObject({
+      enabled: true,
+      transfer: { scope: 'same-network' },
+    });
+  }
   mockWays = {
     visible: false,
     active: true,
@@ -3127,18 +3167,73 @@ it('runs a standalone same-network swap loan (Solana Kamino SOL -> USDG) in two 
   expect(mockWaysParams.mock.lastCall?.[0]?.need).toMatchObject({
     networkId: 'evm--1',
   });
-  mockWays = {
-    visible: false,
-    active: false,
-    phase: 'idle',
-    landed: '2.45',
-    run: mockWaysRun,
+  const finish = () => {
+    mockWays = {
+      visible: false,
+      active: false,
+      phase: 'idle',
+      landed: '2.45',
+      run: mockWaysRun,
+    };
+    view.rerender(<EarnLoanRouter />);
   };
-  view.rerender(<EarnLoanRouter />);
+  return { view, input, finish, submit };
+}
+
+it('hands a standalone swap over to the exact contract balance (OK-69814)', () => {
+  landStandaloneSwap().finish();
   expect(mockPayWith.setPickedKey).toHaveBeenCalledWith('evm--1|VERIFIED_ETH');
   expect(
     screen.getByTestId<HTMLInputElement>('earn-loan-collateral-input').value,
   ).toBe('2.45');
+});
+
+it('waits for the original market and payer after the added interval (OK-69814)', () => {
+  const { view, finish, submit } = landStandaloneSwap();
+  mockMissingReserves = true;
+  mockPayWith.fundingKey = '';
+  view.rerender(<EarnLoanRouter />);
+  expect(mockPayParams.mock.lastCall?.[0]).toMatchObject({ route: undefined });
+  finish();
+  expect(submit.disabled).toBe(true);
+  expect(mockPayWith.setPickedKey).not.toHaveBeenCalled();
+  mockMissingReserves = false;
+  view.rerender(<EarnLoanRouter />);
+  expect(mockPayWith.setPickedKey).not.toHaveBeenCalled();
+  mockPayWith.fundingKey = 'same-network';
+  view.rerender(<EarnLoanRouter />);
+  expect(
+    screen.getByTestId<HTMLInputElement>('earn-loan-collateral-input').value,
+  ).toBe('2.45');
+  view.rerender(<EarnLoanRouter />);
+  expect(mockPayWith.setPickedKey).toHaveBeenCalledTimes(1);
+  expect(mockPayWith.setPickedKey).toHaveBeenCalledWith('evm--1|VERIFIED_ETH');
+  expect(mockWaysRun).toHaveBeenCalledTimes(1);
+  expect(mockStart).not.toHaveBeenCalled();
+});
+
+it('does not hand an added amount to a different funding account (OK-69814)', () => {
+  const { view, finish } = landStandaloneSwap();
+  mockPayWith.fundingKey = 'different-address';
+  view.rerender(<EarnLoanRouter />);
+  finish();
+  mockPayWith.fundingKey = 'same-network';
+  view.rerender(<EarnLoanRouter />);
+  expect(mockPayWith.setPickedKey).not.toHaveBeenCalled();
+  expect(mockStart).not.toHaveBeenCalled();
+});
+
+it('waits for an exact destination holding before handing over once (OK-69814)', () => {
+  const { view, finish } = landStandaloneSwap();
+  const holdings = mockPayWith.payTokens;
+  mockPayWith.payTokens = holdings.slice(0, 1);
+  finish();
+  expect(mockPayWith.setPickedKey).not.toHaveBeenCalled();
+  mockPayWith.payTokens = holdings;
+  view.rerender(<EarnLoanRouter />);
+  expect(mockPayWith.setPickedKey).toHaveBeenCalledTimes(1);
+  expect(mockPayWith.setPickedKey).toHaveBeenCalledWith('evm--1|VERIFIED_ETH');
+  expect(mockStart).not.toHaveBeenCalled();
 });
 
 it('keeps the desktop header stable on blur and updates it again on focus', () => {
@@ -3669,4 +3764,29 @@ it('does not carry a hidden payment amount into a different token on recovery', 
   view.rerender(<EarnLoanRouter />);
   expect(supply.disabled).toBe(false);
   expect(supply.value).toBe('');
+});
+
+it('rechecks a stale market balance after the payment lands (OK-69814)', () => {
+  mockFacts.walletBalance = '0';
+  const { finish, view, submit } = landStandaloneSwap();
+  mockRefreshFacts.mockClear();
+  finish();
+  expect(mockRefreshFacts).toHaveBeenCalledTimes(1);
+  mockPayWith.isSwapping = false;
+  mockPayWith.isStandaloneSwap = false;
+  view.rerender(<EarnLoanRouter />);
+  expect(submit.disabled).toBe(true);
+  expect(mockWaysParams.mock.lastCall?.[0]).toMatchObject({ enabled: false });
+  mockFacts.walletBalance = '2.45';
+  mockFactsRevision += 1;
+  view.rerender(<EarnLoanRouter />);
+  expect(submit.disabled).toBe(false);
+});
+it('keeps tracking a sent payment when the preview no longer backs a typed loan (OK-69814)', () => {
+  try {
+    landStandaloneSwap(true).finish();
+  } finally {
+    mockMetrics.mockImplementation(defaultMetrics);
+  }
+  expect(mockPayWith.setPickedKey).toHaveBeenCalledWith('evm--1|VERIFIED_ETH');
 });

@@ -2017,16 +2017,22 @@ describe('standalone Pay with', () => {
         ).getEarnFunding,
       );
   });
-  async function openTransfer() {
+  async function openTransfer(options?: {
+    minimum: string;
+    beforeSend: (amount: string) => Promise<boolean>;
+  }) {
     const prepared = prepareSwapFixture();
     const quote = {
       ...prepared.buildRes.result,
       fromAmount: '1',
       toAmount: '4',
+      minToAmount: '3.95',
       allowanceResult: { amount: '1', allowanceTarget: '0xspender' },
     };
     mockCheckAllowance.mockResolvedValue({ isApproved: true });
-    mockBuildSwap.mockResolvedValue({ result: quote });
+    mockBuildSwap.mockResolvedValue({
+      result: options ? { ...quote, minToAmount: options.minimum } : quote,
+    });
     jest
       .mocked(buildMarketExecutionPayload)
       .mockResolvedValue(prepared.execution);
@@ -2051,6 +2057,7 @@ describe('standalone Pay with', () => {
       isCurrent,
       currencyInfo: { id: 'usd', symbol: '$' },
       onBroadcast,
+      beforeSend: options?.beforeSend,
       navigateToConfirm: async (callbacks) => opened.resolve(callbacks),
     });
     const confirm = await Promise.race([
@@ -2061,6 +2068,15 @@ describe('standalone Pay with', () => {
     ]);
     return { confirm, result, onBroadcast, isCurrent, prepared };
   }
+
+  it('stops before confirmation when the built minimum no longer backs the loan (OK-69814)', async () => {
+    const beforeSend = jest.fn(async (amount: string) => Number(amount) >= 3.9);
+    await expect(openTransfer({ minimum: '3.7', beforeSend })).rejects.toThrow(
+      'Transfer did not open',
+    );
+    expect(beforeSend).toHaveBeenLastCalledWith('3.7', '4');
+    expect(persistEarnSwapHistory).not.toHaveBeenCalled();
+  });
 
   it('does not open a new payment after an ambiguous send and close', async () => {
     const first = await openTransfer();
@@ -2150,6 +2166,7 @@ describe('standalone Pay with', () => {
       ]);
       await expect(result).resolves.toBe(!cancelled);
       expect(onBroadcast).toHaveBeenCalledTimes(1);
+      expect(onBroadcast).toHaveBeenCalledWith(fact.txid);
       expect(persistEarnSwapHistory).toHaveBeenCalledTimes(1);
       expect(persistEarnSwapHistory).toHaveBeenCalledWith(
         expect.objectContaining({

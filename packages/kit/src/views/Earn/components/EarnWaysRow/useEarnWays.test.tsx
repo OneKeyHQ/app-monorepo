@@ -19,6 +19,7 @@ const mockPush = jest.fn<
 const mockBuy = jest.fn<Promise<boolean>, [Record<string, unknown>]>();
 const mockEnvelope = jest.fn<Promise<boolean>, [unknown]>();
 const mockShowError = jest.fn<void, [unknown, string]>();
+const mockReadHistory = jest.fn<Promise<unknown>, [{ txId: string }]>();
 const mockSwapSupport = jest.fn<
   Promise<ISwapSupport>,
   [{ networkId: string }]
@@ -67,6 +68,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceSwap: {
+    getSwapHistoryByTxId: (p: { txId: string }) => mockReadHistory(p),
     checkSupportSwap: (params: { networkId: string }) =>
       mockSwapSupport(params),
   },
@@ -196,6 +198,7 @@ function getSwapParams() {
 
 beforeEach(() => {
   mockFocused = true;
+  mockReadHistory.mockReset();
   mockPending.swapHistoryPendingList = [];
   mockPush.mockReset();
   mockBuy.mockReset().mockResolvedValue(true);
@@ -650,7 +653,7 @@ it.each([{ isLanding: true }, { isLanding: false }])(
   },
 );
 
-it('lets a whole payment go with nothing landed once the settle wait is over', async () => {
+it('ignores unrelated balance growth after the whole payment fails', async () => {
   jest.useFakeTimers();
   try {
     const base = props({
@@ -676,7 +679,9 @@ it('lets a whole payment go with nothing landed once the settle wait is over', a
     await act(async () => {
       rerender(base);
     });
-    expect(result.current.phase).toBe('funding');
+    expect(result.current.phase).toBe('idle');
+    rerender({ ...base, need: { ...need, amount: '0.01', held: '0.508' } });
+    expect(result.current.landed).toBeUndefined();
     act(() => {
       jest.advanceTimersByTime(30_000);
     });
@@ -685,6 +690,25 @@ it('lets a whole payment go with nothing landed once the settle wait is over', a
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('does not hand an unrelated pending order to a new transfer draft', async () => {
+  const order = makeOrder({ created: Date.now() - 5 * 60_000 });
+  mockPending.swapHistoryPendingList = [order];
+  const base = props({
+    need: { ...need, amount: '0.01', held: '0.5' },
+    purpose: 'balance',
+    sources: [sources[0]],
+    transfer: { source: sources[0], fromAmount: '0.02' },
+  });
+  const { result, rerender } = renderHook(
+    (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+    { initialProps: base },
+  );
+  await waitFor(() => expect(result.current.phase).toBe('funding'));
+  mockPending.swapHistoryPendingList = [{ ...order, status: 'success' }];
+  rerender({ ...base, need: { ...need, amount: '0.01', held: '0.5098' } });
+  expect(result.current.landed).toBeUndefined();
 });
 
 // A whole payment sent from one form, which then closes (12-10)
@@ -1386,6 +1410,111 @@ it.each([
       unmount();
     } finally {
       jest.useRealTimers();
+    }
+  },
+);
+
+it('rejects the stale payment after the amount changes during verification (OK-69814)', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  const sendTransfer = jest.fn().mockResolvedValue(false);
+  const base = props({
+    need: { ...need, amount: '0.0098', held: '0.5' },
+    purpose: 'balance',
+    sources: [sources[0]],
+    transfer: { source: sources[0], fromAmount: '0.0098', scope: 'loan-A' },
+    sendTransfer,
+    verifyCurrent: () => pending.promise,
+  });
+  const { result, rerender } = renderWays(base);
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  const press = result.current.run();
+  rerender({
+    ...base,
+    transfer: { source: sources[0], fromAmount: '0.002', scope: 'loan-A' },
+  });
+  await act(async () => {
+    pending.resolve(true);
+    await press;
+  });
+  expect(sendTransfer).not.toHaveBeenCalled();
+});
+it.each([true, false])(
+  'tracks only the broadcast loan order with newer deposits present (reopened %s)',
+  async (reopen) => {
+    const created = Date.now() + 10_000;
+    const own = makeOrder({ created });
+    const other = makeOrder({ created: created + 1, status: 'failed' });
+    const base = props({
+      need: { ...need, amount: '0.0078', held: '0.5' },
+      purpose: 'balance',
+      sources: [sources[0]],
+      transfer: {
+        source: sources[0],
+        fromAmount: '0.0078',
+        scope: `loan-${String(reopen)}`,
+      },
+      sendTransfer: async (_, options) => {
+        options.onBroadcast(own.txInfo.txId);
+        return true;
+      },
+    });
+    const first = renderWays(base);
+    await waitFor(() => expect(first.result.current.visible).toBe(true));
+    await act(async () => {
+      await first.result.current.run();
+    });
+    if (reopen) first.unmount();
+    mockPending.swapHistoryPendingList = [other, own];
+    const active = reopen ? renderWays(base) : first;
+    active.rerender(base);
+    await waitFor(() => expect(active.result.current.phase).toBe('funding'));
+    expect(active.result.current.landed).toBeUndefined();
+    mockPending.swapHistoryPendingList = [other, { ...own, status: 'success' }];
+    active.rerender({
+      ...base,
+      need: { ...need, amount: '0.0078', held: '0.508' },
+    });
+    await waitFor(() => expect(active.result.current.landed).toBe('0.001'));
+  },
+);
+
+it.each(['success', 'failed', 'unknown'])(
+  'verifies an evicted loan order before using balance growth (%s)',
+  async (status) => {
+    const order = makeOrder({ created: Date.now() + 1000, status });
+    const base = props({
+      need: { ...need, amount: '0.0087', held: '0.5' },
+      purpose: 'balance',
+      sources: [sources[0]],
+      transfer: {
+        source: sources[0],
+        fromAmount: '0.0087',
+        scope: `lost-${status}`,
+      },
+      sendTransfer: async (_, options) => {
+        options.onBroadcast(order.txInfo.txId);
+        return true;
+      },
+    });
+    const first = renderWays(base);
+    await waitFor(() => expect(first.result.current.visible).toBe(true));
+    await act(async () => {
+      await first.result.current.run();
+    });
+    first.unmount();
+    mockReadHistory.mockResolvedValue(status === 'unknown' ? undefined : order);
+    const reopened = renderWays({
+      ...base,
+      need: { ...need, amount: '0.0087', held: '0.8' },
+    });
+    await waitFor(() =>
+      expect(mockReadHistory).toHaveBeenCalledWith({ txId: order.txInfo.txId }),
+    );
+    if (status === 'success')
+      await waitFor(() => expect(reopened.result.current.landed).toBe('0.001'));
+    else {
+      expect(reopened.result.current.landed).toBeUndefined();
+      expect(reopened.result.current.phase).not.toBe('added');
     }
   },
 );

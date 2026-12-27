@@ -14,6 +14,7 @@ export type IEModeFundingIntent = {
   /** Lowercased funding token address; '' for the network's native token. */
   tokenAddress: string;
   armedAt: number;
+  txId?: string;
   broadcasted: boolean;
   /** The real broadcast time; appearance timeout starts here, not at arm. */
   broadcastedAt: number | null;
@@ -100,6 +101,7 @@ export function matchesFundingIntent({
   networkId: string;
   accountId: string;
 }): boolean {
+  if (intent.txId && history.txInfo?.txId !== intent.txId) return false;
   const toToken = history.baseInfo?.toToken;
   if (
     !toToken ||
@@ -170,10 +172,16 @@ export function useEModeFundingTx({
     });
   }, [activeStepKey, activeFundingAddress]);
 
-  const markFundingBroadcasted = useCallback(() => {
+  const markFundingBroadcasted = useCallback((txId?: string) => {
     setIntent((current) =>
       current && !current.broadcasted
-        ? { ...current, broadcasted: true, broadcastedAt: Date.now() }
+        ? {
+            ...current,
+            txId,
+            seen: txId ? false : current.seen,
+            broadcasted: true,
+            broadcastedAt: Date.now(),
+          }
         : current,
     );
   }, []);

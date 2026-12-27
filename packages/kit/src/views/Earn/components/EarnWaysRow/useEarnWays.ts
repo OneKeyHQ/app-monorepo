@@ -285,6 +285,7 @@ function findEarnWayOrder({
   accountId,
   tokenAddress,
   since,
+  txId,
 }: {
   list: ISwapTxHistory[];
   networkId: string;
@@ -292,11 +293,13 @@ function findEarnWayOrder({
   tokenAddress: string;
   /** The earliest creation time that counts */
   since: number;
+  txId?: string;
 }) {
   const intent: IEModeFundingIntent = {
     stepKey: '',
     tokenAddress,
     armedAt: since,
+    txId,
     broadcasted: true,
     broadcastedAt: null,
     seen: false,
@@ -330,7 +333,7 @@ export type IUseEarnWaysParams = {
    * the payment. Its run lands once the order is over and the need's
    * balance grew, and `landed` says by how much
    */
-  transfer?: { source: IEarnWaySource; fromAmount: string };
+  transfer?: { source: IEarnWaySource; fromAmount: string; scope?: string };
   /**
    * Sends the whole payment from the form itself (12-11): the press goes
    * straight to the wallet's own confirmation, with no Swap page between.
@@ -343,7 +346,7 @@ export type IUseEarnWaysParams = {
 
 export type IEarnWaysSendTransfer = (
   way: IEarnWay,
-  options: { onBroadcast: () => void },
+  options: { onBroadcast: (txId?: string) => void },
 ) => Promise<boolean>;
 
 /**
@@ -621,6 +624,7 @@ export function useEarnWays({
           needKey,
           source: transferSource,
           fromAmount: transferAmount,
+          scope: transfer?.scope,
         })
       : undefined;
   // A bridge or swap to the short coin still in flight when the form opens
@@ -642,6 +646,7 @@ export function useEarnWays({
           ...target,
           list: pendingList,
           since: sent.sentAt,
+          txId: sent.txId,
         }),
       };
     const order = findEarnWayOrder({
@@ -664,15 +669,17 @@ export function useEarnWays({
       tokenAddress: getEarnWayTokenAddress(need.token, need.networkId),
     };
     if (sent) {
-      const isOver = !order || isSwapHistoryTerminalStatus(order.status);
+      const isOver = order
+        ? isSwapHistoryTerminalStatus(order.status)
+        : !sent.txId;
       const isDelivered = order?.status === ESwapTxHistoryStatus.SUCCESS;
       // Failed while the form was gone: nothing comes to wait on
       if (order && isOver && !isDelivered) {
         forgetEarnSentTransfer(sentKey);
         return;
       }
-      // Measured from the balance it left, so what came meanwhile lands. An
-      // order over, or gone from Swap's list, settles on the balance now
+      // Identified orders evicted from the pending list must be checked
+      // against stored history before any balance growth counts.
       setRun(
         (current) =>
           current ?? {
@@ -684,7 +691,7 @@ export function useEarnWays({
             startHeld: sent.startHeld,
             isTransfer: true,
             transferKey: sentKey,
-            resumedOrderKey: order ? getFundingTxKey(order) : undefined,
+            resumedOrderKey: order ? getFundingTxKey(order) : sent.txId,
             ...(isOver
               ? {
                   settleUntil: Date.now() + SETTLE_MS,
@@ -709,7 +716,9 @@ export function useEarnWays({
           ways: resumed.ways,
           startedAt: order.date.created,
           startHeld: need.held,
-          isTransfer: isTransferRef.current,
+          // A pending order for the same destination can hold the button.
+          // Only a matching sent payment may replace this form's amount.
+          isTransfer: false,
           resumedOrderKey: getFundingTxKey(order),
         },
     );
@@ -755,19 +764,71 @@ export function useEarnWays({
     : fundingResolved;
   useEffect(() => {
     if (!fundingRun || !isFundingOver || fundingRun.settleUntil) return;
-    disarmFunding();
-    const isDelivered =
-      Boolean(fundingRun.isTransfer) &&
-      fundingHistory?.status === ESwapTxHistoryStatus.SUCCESS;
-    setRun({
-      ...fundingRun,
-      settleUntil: Date.now() + SETTLE_MS,
-      deliveredAmount: isDelivered
-        ? getPositiveAmount(fundingHistory?.baseInfo.toAmount)
-        : undefined,
-    });
-    callRefresh();
-  }, [callRefresh, disarmFunding, fundingHistory, fundingRun, isFundingOver]);
+    // An unrelated order can finish while wallet confirmation is open.
+    if (isSendingRef.current && !fundingBroadcasted) return;
+    const txId = readEarnSentTransfer(fundingRun.transferKey)?.txId;
+    const settle = (history?: ISwapTxHistory) => {
+      const delivered = history?.status === ESwapTxHistoryStatus.SUCCESS;
+      const deliveredAmount =
+        delivered && fundingRun.isTransfer
+          ? getPositiveAmount(history.baseInfo.toAmount)
+          : undefined;
+      if (
+        fundingRun.isTransfer &&
+        ((history && !delivered) || (txId && !deliveredAmount))
+      ) {
+        forgetEarnSentTransfer(fundingRun.transferKey);
+        stopRun();
+      } else {
+        disarmFunding();
+        setRun({
+          ...fundingRun,
+          settleUntil: Date.now() + SETTLE_MS,
+          deliveredAmount,
+        });
+      }
+      callRefresh();
+    };
+    if (fundingHistory || !txId) {
+      settle(fundingHistory);
+      return;
+    }
+    // A missing row can also be a failed order. A matching wallet balance
+    // alone cannot tell us whether this payment succeeded.
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const checkHistory = async () => {
+      const stored = await backgroundApiProxy.serviceSwap
+        .getSwapHistoryByTxId({ txId })
+        .catch(() => undefined);
+      if (!active) return;
+      const match =
+        stored &&
+        findEarnWayOrder({
+          list: [stored],
+          networkId: fundingRun.networkId,
+          accountId: fundingRun.accountId,
+          tokenAddress: fundingRun.tokenAddress,
+          since: 0,
+          txId,
+        });
+      if (match && isSwapHistoryTerminalStatus(match.status)) settle(match);
+      else timer = setTimeout(() => void checkHistory(), FUNDING_POLL_MS);
+    };
+    void checkHistory();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [
+    callRefresh,
+    disarmFunding,
+    fundingBroadcasted,
+    fundingHistory,
+    fundingRun,
+    isFundingOver,
+    stopRun,
+  ]);
 
   const isPolling = Boolean(
     enabled &&
@@ -825,6 +886,10 @@ export function useEarnWays({
       return;
     }
     if (run.isTransfer) {
+      if (run.transferKey && run.transferKey !== sentKey) {
+        if (sentKey) stopRun();
+        return;
+      }
       // A whole payment lands once its order is over and the balance it goes
       // to grew: by what it brought, which the form goes on with
       const grown = run.settleUntil
@@ -852,7 +917,10 @@ export function useEarnWays({
     )
       return;
     stopRun();
-    if (hasGrown(needHeld, run.startHeld)) setAddedAt(Date.now());
+    if (hasGrown(needHeld, run.startHeld)) {
+      setLanded(undefined);
+      setAddedAt(Date.now());
+    }
   }, [
     canUseWallet,
     enabled,
@@ -861,6 +929,7 @@ export function useEarnWays({
     needKey,
     needOpen,
     run,
+    sentKey,
     stopRun,
   ]);
 
@@ -948,8 +1017,8 @@ export function useEarnWays({
       ? { key: receiveWay.key, label: getActionLabel(receiveWay, need) }
       : undefined;
 
-  const latest = useRef({ picked, ways, need, needKey, locked });
-  latest.current = { picked, ways, need, needKey, locked };
+  const latest = useRef({ picked, ways, need, needKey, sentKey, locked });
+  latest.current = { picked, ways, need, needKey, sentKey, locked };
   const runningRef = useRef(false);
 
   const openOwnWay = useCallback(
@@ -997,16 +1066,17 @@ export function useEarnWays({
         isSoftwareWalletOnlyUser,
       });
       // Sent: kept past this form, for one opened again on it
-      const markSent = () => {
+      const markSent = (txId?: string) => {
         if (transferKey)
           recordEarnSentTransfer(transferKey, {
             kind: way.kind,
             way,
             ways: rowWays,
             sentAt: startedAt,
+            txId,
             startHeld: target.held,
           });
-        markFundingBroadcasted();
+        markFundingBroadcasted(txId);
       };
       // The whole payment goes from the form itself: the wallet confirms
       // it there, and its answer ends the run where nothing was sent (12-11)
@@ -1053,6 +1123,7 @@ export function useEarnWays({
         ways: rowWays,
         need: target,
         needKey: wayNeedKey,
+        sentKey: paymentKey,
         locked: isLocked,
       } = latest.current;
       const way = key ? rowWays.find((item) => item.key === key) : pickedWay;
@@ -1067,6 +1138,7 @@ export function useEarnWays({
         return (
           isFocusedRef.current &&
           isFormCurrent() &&
+          latest.current.sentKey === paymentKey &&
           (currentNeedKey === undefined || currentNeedKey === wayNeedKey)
         );
       };
