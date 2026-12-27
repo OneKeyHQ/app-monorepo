@@ -5,6 +5,7 @@ import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   useAccountSelectorStorageInitDoneAtom,
+  useActiveAccount,
   useIsAccountSelectorActiveAccountInitDone,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
@@ -109,39 +110,61 @@ export function useSwapTwapOrders({
   watchForNewOrders?: boolean;
 } = {}) {
   const isFocused = useRouteIsFocused();
-  const orderAccount = useSwapAddressInfo(ESwapDirectionType.FROM, {
-    networkScope: enabled ? 'twapOrders' : 'trade',
-  });
-  // Both selection and active account can come from a previous session.
+  // Compare the unfiltered selector first. A standalone non-EVM account
+  // has no TWAP address even while a new EVM selection is catching up.
   const [storageReady] = useAccountSelectorStorageInitDoneAtom();
   const activeReady = useIsAccountSelectorActiveAccountInitDone(0);
   const { selectedAccount } = useSelectedAccount({ num: 0 });
-  const account = orderAccount.accountInfo?.account;
+  const { activeAccount } = useActiveAccount({ num: 0 });
   const selectedId =
     selectedAccount.indexedAccountId || selectedAccount.othersWalletAccountId;
-  const resolvedId = selectedAccount.indexedAccountId
-    ? account?.indexedAccountId
-    : account?.id;
-  // A non-EVM selection has its own unrelated derivation.
+  const activeId = selectedAccount.indexedAccountId
+    ? activeAccount.indexedAccount?.id
+    : (activeAccount.account?.id ?? activeAccount.dbAccount?.id);
   const selectedEvmDeriveType =
     selectedAccount.indexedAccountId &&
     networkUtils.isEvmNetwork({ networkId: selectedAccount.networkId })
       ? selectedAccount.deriveType
       : undefined;
+  const selectionPending =
+    !storageReady ||
+    !activeReady ||
+    Boolean(
+      selectedId &&
+      (selectedId !== activeId ||
+        !activeAccount.ready ||
+        (selectedAccount.networkId &&
+          activeAccount.network?.id &&
+          selectedAccount.networkId !== activeAccount.network.id) ||
+        (selectedEvmDeriveType &&
+          selectedEvmDeriveType !== activeAccount.deriveType)),
+    );
+  const orderAccount = useSwapAddressInfo(ESwapDirectionType.FROM, {
+    networkScope: enabled ? 'twapOrders' : 'trade',
+    twapSelectionPending: enabled && (selectionPending || !selectedId),
+    twapSelectedNetworkId: selectedAccount.networkId,
+  });
+  const account = orderAccount.accountInfo?.account;
+  const resolvedId = selectedAccount.indexedAccountId
+    ? account?.indexedAccountId
+    : account?.id;
   const staleAccount =
     account &&
     (selectedId !== resolvedId ||
       (selectedEvmDeriveType &&
         selectedEvmDeriveType !== orderAccount.deriveType));
   const ownerPending =
-    !storageReady ||
-    !activeReady ||
+    selectionPending ||
     Boolean(
       selectedId && (orderAccount.isAccountLookupPending || staleAccount),
     );
   const userAddress =
     selectedId && account && !ownerPending ? orderAccount.address : undefined;
   const accountId = account?.id;
+  const retryOwner =
+    enabled && isFocused && selectedId && !ownerPending
+      ? orderAccount.retryAccountLookup
+      : undefined;
 
   const [lastOrders, setOrders] = useSwapTwapOrdersAtom();
   // The store outlives the TWAP tab. Only this visit can validate its open rows.
@@ -229,7 +252,10 @@ export function useSwapTwapOrders({
       createdOrder,
     }: { initial?: boolean; createdOrder?: ISwapTwapLocalOrder } = {}) => {
       const targetAddress = latestAddressRef.current;
-      if (!targetAddress) return [];
+      if (!targetAddress) {
+        if (!createdOrder) retryOwner?.();
+        return [];
+      }
       const owner = targetAddress.toLowerCase();
       if (createdOrder && createdOrder.userAddress.toLowerCase() !== owner) {
         return [];
@@ -297,7 +323,7 @@ export function useSwapTwapOrders({
       );
       return refreshed;
     },
-    [accountId, refreshOpenOrderFunding, setOrders],
+    [accountId, refreshOpenOrderFunding, retryOwner, setOrders],
   );
 
   // A detail modal pauses polling, but it doesn't invalidate this wallet's rows.
@@ -367,7 +393,10 @@ export function useSwapTwapOrders({
   }
 
   useEffect(() => {
-    if (!focusedAddress || !pollIntervalMs || needsInitialLoad) {
+    if (
+      !pollIntervalMs ||
+      (!retryOwner && (!focusedAddress || needsInitialLoad))
+    ) {
       return;
     }
     let cancelled = false;
@@ -384,7 +413,13 @@ export function useSwapTwapOrders({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [focusedAddress, needsInitialLoad, pollIntervalMs, refreshOrders]);
+  }, [
+    focusedAddress,
+    needsInitialLoad,
+    pollIntervalMs,
+    refreshOrders,
+    retryOwner,
+  ]);
 
   const openOrders = useMemo(
     () =>
@@ -452,7 +487,21 @@ export function useSwapTwapOrders({
     return result;
   }, [getOrderFunding, nowMs, openOrders]);
 
+  // An empty offline seed cannot confirm that the wallet has no orders.
+  const retryEmptyLoad = useCallback(() => {
+    if (!address || latestAddressRef.current?.toLowerCase() !== address) return;
+    setLoad({ address, phase: 'cached', orders: [] });
+    void refreshOrders({ initial: true });
+  }, [address, refreshOrders]);
+  const emptyOffline =
+    focusedAddress &&
+    load?.address === address &&
+    load?.phase === 'local' &&
+    !orders.length;
+  const onRetry = retryOwner ?? (emptyOffline ? retryEmptyLoad : undefined);
+
   return {
+    onRetry,
     openOrders,
     historyOrders,
     nowMs,

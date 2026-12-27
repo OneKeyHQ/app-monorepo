@@ -11,7 +11,10 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 
 import type { IAddressQueryResult } from '@onekeyhq/kit/src/components/AddressInput';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  LocalDBRecordNotFoundError,
+  OneKeyLocalError,
+} from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -1691,6 +1694,7 @@ describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)',
     const evm = `0x${'a1'.repeat(20)}`;
     beforeEach(() => {
       mockOrderSelection = {};
+      mockGetNetworkAccount.mockReset();
     });
 
     function selectXmr(indexedAccountId: string) {
@@ -1733,6 +1737,182 @@ describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)',
       expect(result.current.payer.accountInfo?.account?.id).toBe('monero');
     });
 
+    it('retries a failed EVM lookup without changing the XMR payer or selection', async () => {
+      selectXmr('hd-wallet--0');
+      const retry = Promise.withResolvers<INetworkAccount>();
+      mockGetNetworkAccount
+        .mockRejectedValueOnce(new Error('temporary failure'))
+        .mockReturnValueOnce(retry.promise);
+      const { result } = renderHook(() => ({
+        payer: useSwapAddressInfo(ESwapDirectionType.FROM),
+        history: useSwapTwapOrders(),
+      }));
+      await act(async () => {});
+      expect(result.current.history.loading).toBe(false);
+      expect(result.current.history.onRetry).toBeDefined();
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      await act(async () => {
+        await result.current.history.refreshOrders();
+      });
+      expect(result.current.history.loading).toBe(true);
+      expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
+      expect(mockGetNetworkAccount).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          indexedAccountId: 'hd-wallet--0',
+          networkId: 'evm--1',
+        }),
+      );
+      await act(async () => retry.resolve(evmAccount('hd-wallet--0')));
+      expect(result.current.payer.address).toBe(xmr);
+      expect(result.current.history.onRetry).toBeUndefined();
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+    });
+
+    it('keeps loading when the previous standalone account was filtered out', async () => {
+      mockAccounts[0] = {
+        ...buildActiveAccount('monero', true, 'xmr--0'),
+        account: { ...buildNetworkAccount('monero', xmr), impl: 'xmr' },
+      };
+      mockOrderSelection = { othersWalletAccountId: 'monero' };
+      const { result, rerender } = renderHook(() => useSwapTwapOrders());
+      expect(result.current.loading).toBe(false);
+      expect(result.current.onRetry).toBeUndefined();
+      mockOrderSelection = { othersWalletAccountId: 'eth' };
+      rerender();
+      expect(result.current.loading).toBe(true);
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      mockAccounts[0] = { ...buildActiveAccount('eth'), account: evmAccount() };
+      rerender();
+      expect(result.current.loading).toBe(true);
+      await act(async () => {});
+      expect(result.current.loading).toBe(false);
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+    });
+
+    it.each([
+      new LocalDBRecordNotFoundError('record not found: Account demo-evm'),
+      {
+        className: 'LocalDBRecordNotFoundError',
+        message: 'record not found: Account demo-evm',
+      },
+      new OneKeyLocalError('Account not found'),
+      {
+        className: 'OneKeyLocalError',
+        message: 'indexedAccounts not found: hd-wallet--0',
+      },
+    ])(
+      'settles an underived EVM account without retrying (%p)',
+      async (error) => {
+        selectXmr('hd-wallet--0');
+        mockGetNetworkAccount.mockRejectedValueOnce(error);
+        const { result } = renderHook(() => useSwapTwapOrders());
+        await act(async () => {});
+        expect(result.current.loading).toBe(false);
+        expect(result.current.onRetry).toBeUndefined();
+        expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      },
+    );
+
+    it('does not treat a missing wallet record as an underived account', async () => {
+      selectXmr('hd-wallet--0');
+      mockGetNetworkAccount.mockRejectedValueOnce(
+        new LocalDBRecordNotFoundError('record not found: Wallet hd-wallet'),
+      );
+      const { result } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(result.current.onRetry).toBeDefined();
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+    });
+
+    it('discards a delayed retry after another account becomes active', async () => {
+      selectXmr('hd-wallet--0');
+      const retry = Promise.withResolvers<INetworkAccount>();
+      const next = evmAccount('hd-wallet--1');
+      next.addressDetail.address = `0x${'b2'.repeat(20)}`;
+      mockGetNetworkAccount
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockReturnValueOnce(retry.promise)
+        .mockResolvedValueOnce(next);
+      const { result, rerender } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      await act(async () => {
+        result.current.onRetry?.();
+      });
+      selectXmr('hd-wallet--1');
+      rerender();
+      await act(async () => {});
+      await act(async () => retry.resolve(evmAccount('hd-wallet--0')));
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: next.addressDetail.address }],
+      ]);
+      expect(result.current.loading).toBe(false);
+      expect(result.current.onRetry).toBeUndefined();
+    });
+
+    it('polls a transient lookup again but never polls an underived owner', async () => {
+      jest.useFakeTimers();
+      try {
+        selectXmr('hd-wallet--0');
+        mockGetNetworkAccount
+          .mockRejectedValueOnce(new Error('Account not found'))
+          .mockRejectedValueOnce(new OneKeyLocalError('Account not found'));
+        const { result } = renderHook(() => useSwapTwapOrders());
+        await act(async () => {});
+        expect(result.current.onRetry).toBeDefined();
+        await act(async () => jest.advanceTimersByTimeAsync(60_000));
+        expect(result.current.onRetry).toBeUndefined();
+        await act(async () => jest.advanceTimersByTimeAsync(60_000));
+        expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
+        expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('keeps trade missing-account handling separate from TWAP failures on the same network', async () => {
+      selectXmr('hd-wallet--0');
+      mockFromToken = { networkId: 'evm--1', isNative: true };
+      mockGetNetworkAccount.mockRejectedValue(new Error('temporary failure'));
+      const { result } = renderHook(() => ({
+        payer: useSwapAddressInfo(ESwapDirectionType.FROM),
+        history: useSwapTwapOrders(),
+      }));
+      await act(async () => {});
+      expect(result.current.payer.isAddressInfoReady).toBe(true);
+      expect(result.current.payer.address).toBeUndefined();
+      expect(result.current.history.onRetry).toBeDefined();
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+    });
+
+    it('starts a fresh lookup on A to B to A and ignores the first failure', async () => {
+      selectXmr('hd-wallet--0');
+      const first = Promise.withResolvers<INetworkAccount>();
+      const second = Promise.withResolvers<INetworkAccount>();
+      mockGetNetworkAccount
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+        .mockResolvedValueOnce(evmAccount('hd-wallet--0'));
+      const { result, rerender } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      selectXmr('hd-wallet--1');
+      await act(async () => rerender());
+      selectXmr('hd-wallet--0');
+      await act(async () => rerender());
+      await act(async () => {
+        first.reject(new Error('late failure'));
+        second.resolve(evmAccount('hd-wallet--1'));
+      });
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+      expect(result.current.loading).toBe(false);
+      expect(result.current.onRetry).toBeUndefined();
+    });
+
     it('ignores a late EVM lookup after switching to an index without an EVM account', async () => {
       selectXmr('hd-wallet--0');
       const old = Promise.withResolvers<INetworkAccount>();
@@ -1757,6 +1937,111 @@ describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)',
       await act(async () => {});
       expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
       expect(result.current.loading).toBe(true);
+    });
+
+    it('waits for the selected network before looking up the sibling EVM owner', async () => {
+      const index = 'hd-wallet--0';
+      selectXmr(index);
+      const current = mockAccounts[0];
+      const previous = evmAccount(index);
+      previous.addressDetail.address = `0x${'b2'.repeat(20)}`;
+      mockAccounts[0] = {
+        ...buildIndexedActiveAccount({
+          accountId: previous.id,
+          networkId: 'evm--1',
+          deriveType: 'ledgerLegacy',
+        }),
+        account: previous,
+      };
+      mockGetNetworkAccount.mockResolvedValue(evmAccount(index));
+      const { result, rerender } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(result.current.loading).toBe(true);
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      mockAccounts[0] = current;
+      await act(async () => rerender());
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+    });
+
+    it('recovers a partial EVM selector using its selected derivation', async () => {
+      const index = 'hd-wallet--0';
+      mockOrderSelection = {
+        indexedAccountId: index,
+        networkId: 'evm--1',
+        deriveType: 'ledgerLegacy',
+      };
+      mockAccounts[0] = {
+        ...buildIndexedActiveAccount({
+          accountId: 'eth',
+          networkId: 'evm--1',
+          deriveType: 'ledgerLegacy',
+        }),
+        account: undefined,
+      };
+      mockGetNetworkAccount
+        .mockRejectedValueOnce(new Error('temporary failure'))
+        .mockResolvedValueOnce(evmAccount(index));
+      const { result } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(result.current.onRetry).toBeDefined();
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      await act(async () => result.current.onRetry?.());
+      expect(mockGetNetworkAccount).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          indexedAccountId: index,
+          networkId: 'evm--1',
+          deriveType: 'ledgerLegacy',
+        }),
+      );
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+    });
+
+    it('resolves an indexed owner if the selector could not load network metadata', async () => {
+      selectXmr('hd-wallet--0');
+      mockAccounts[0] = { ...mockAccounts[0], network: undefined };
+      mockGetNetworkAccount.mockResolvedValue(evmAccount('hd-wallet--0'));
+      const { result } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+      expect(result.current.loading).toBe(false);
+    });
+
+    it('preserves the selected EVM scope without network metadata', async () => {
+      mockOrderSelection = {
+        indexedAccountId: 'hd-wallet--0',
+        networkId: 'evm--56',
+        deriveType: 'ledgerLegacy',
+      };
+      mockAccounts[0] = {
+        ...buildIndexedActiveAccount({
+          accountId: 'eth',
+          networkId: 'evm--56',
+          deriveType: 'ledgerLegacy',
+        }),
+        network: undefined,
+        account: undefined,
+      };
+      const owner = evmAccount('hd-wallet--0');
+      owner.addressDetail.networkId = 'evm--56';
+      mockGetNetworkAccount.mockResolvedValue(owner);
+      renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(mockGetNetworkAccount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          networkId: 'evm--56',
+          deriveType: 'ledgerLegacy',
+          indexedAccountId: 'hd-wallet--0',
+        }),
+      );
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
     });
 
     it('waits for the selected EVM derivation on the same index', async () => {
