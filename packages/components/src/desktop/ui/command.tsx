@@ -1,4 +1,4 @@
-// shadcn's (base-nova), as it comes. Only the icons are ours.
+// shadcn's (base-nova), as it comes. The icons are ours, and the dialog takes finalFocus.
 import * as React from 'react';
 
 import { Command as CommandPrimitive } from 'cmdk';
@@ -37,8 +37,10 @@ function CommandDialog({
   children,
   className,
   showCloseButton = false,
+  finalFocus,
   ...props
 }: Omit<React.ComponentProps<typeof Dialog>, 'children'> & {
+  finalFocus?: React.ComponentProps<typeof DialogContent>['finalFocus'];
   title?: string;
   description?: string;
   className?: string;
@@ -57,6 +59,7 @@ function CommandDialog({
           className,
         )}
         showCloseButton={showCloseButton}
+        finalFocus={finalFocus}
       >
         {children}
       </DialogContent>

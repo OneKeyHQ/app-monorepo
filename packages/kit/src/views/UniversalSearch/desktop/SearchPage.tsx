@@ -137,6 +137,8 @@ function Search({ route }: IRouteProps) {
         onOpenChangeComplete={(next) => {
           if (!next && !open) leave();
         }}
+        // Given back above. Left to itself, with no button of its own it goes to whatever opened a menu last.
+        finalFocus={false}
         title={intl.formatMessage({ id: ETranslations.global_search })}
         description={intl.formatMessage({
           id: ETranslations.global_search_everything,
