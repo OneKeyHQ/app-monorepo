@@ -1,4 +1,6 @@
 import type { IPerpsDepositToken } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { PERPS_NETWORK_ID } from '@onekeyhq/shared/src/consts/perp';
+import { USDC_TOKEN_INFO } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
 import {
   arePerpsDepositSelectedTokenRefreshFieldsEqual,
@@ -12,13 +14,72 @@ import {
 } from './depositTokenDisplayUtils';
 
 describe('getPerpsDepositMinimumCheck', () => {
+  const arbUsdc = {
+    networkId: PERPS_NETWORK_ID,
+    contractAddress: USDC_TOKEN_INFO.address,
+    decimals: USDC_TOKEN_INFO.decimals,
+    price: '1.001',
+  };
+  const swapToken = {
+    networkId: 'evm--1',
+    contractAddress: '',
+    decimals: 6,
+    price: '0.999',
+  };
+
+  it.each(['4.999999', '4.995066', '0', '', 'NaN', 'Infinity'])(
+    'rejects a direct transfer of %s USDC even when the USD input meets the minimum',
+    (tokenAmount) => {
+      expect(
+        getPerpsDepositMinimumCheck({
+          inputAmount: '5',
+          isUsdInput: true,
+          token: arbUsdc,
+          tokenAmount,
+        }),
+      ).toEqual({ value: false, minFromTokenAmount: '5' });
+    },
+  );
+
+  it.each([
+    ['4.999999', '1.001', false],
+    ['5', '0.999', true],
+    ['5.000001', '1', true],
+  ] as const)(
+    'checks %s USDC at %s USD by quantity',
+    (tokenAmount, price, expected) => {
+      expect(
+        getPerpsDepositMinimumCheck({
+          inputAmount: tokenAmount,
+          isUsdInput: false,
+          token: { ...arbUsdc, price },
+          tokenAmount,
+        }).value,
+      ).toBe(expected);
+    },
+  );
+
+  it.each([
+    { ...arbUsdc, networkId: 'evm--1' },
+    { ...arbUsdc, contractAddress: '' },
+  ])('keeps the USD minimum for swap deposits on $networkId', (token) => {
+    expect(
+      getPerpsDepositMinimumCheck({
+        inputAmount: '5',
+        isUsdInput: true,
+        token,
+        tokenAmount: '4.995004',
+      }),
+    ).toEqual({ value: true });
+  });
+
   it('compares USD input directly with the fixed minimum', () => {
     expect(
       getPerpsDepositMinimumCheck({
         inputAmount: '2',
         isUsdInput: true,
-        tokenPrice: '0.999',
-        tokenDecimals: 6,
+        token: swapToken,
+        tokenAmount: '2.002002',
       }),
     ).toEqual({
       value: false,
@@ -29,8 +90,8 @@ describe('getPerpsDepositMinimumCheck', () => {
       getPerpsDepositMinimumCheck({
         inputAmount: '5',
         isUsdInput: true,
-        tokenPrice: '0.999',
-        tokenDecimals: 6,
+        token: swapToken,
+        tokenAmount: '5.005005',
       }),
     ).toEqual({ value: true });
   });
@@ -40,8 +101,8 @@ describe('getPerpsDepositMinimumCheck', () => {
       getPerpsDepositMinimumCheck({
         inputAmount: '0.002',
         isUsdInput: false,
-        tokenPrice: '2000',
-        tokenDecimals: 8,
+        token: { ...swapToken, price: '2000', decimals: 8 },
+        tokenAmount: '0.002',
       }),
     ).toEqual({
       value: false,
@@ -52,8 +113,8 @@ describe('getPerpsDepositMinimumCheck', () => {
       getPerpsDepositMinimumCheck({
         inputAmount: '0.003',
         isUsdInput: false,
-        tokenPrice: '2000',
-        tokenDecimals: 8,
+        token: { ...swapToken, price: '2000', decimals: 8 },
+        tokenAmount: '0.003',
       }),
     ).toEqual({ value: true });
   });
@@ -63,8 +124,8 @@ describe('getPerpsDepositMinimumCheck', () => {
       getPerpsDepositMinimumCheck({
         inputAmount: '5',
         isUsdInput: true,
-        tokenPrice: undefined,
-        tokenDecimals: 6,
+        token: { ...swapToken, price: undefined },
+        tokenAmount: '5',
       }),
     ).toEqual({
       value: false,
