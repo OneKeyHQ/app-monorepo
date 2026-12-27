@@ -1,0 +1,161 @@
+import { createIntl } from 'react-intl';
+
+import { buildSwapQuoteProviderKey } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import en from '@onekeyhq/shared/src/locale/json/en_US.json';
+import zh from '@onekeyhq/shared/src/locale/json/zh_CN.json';
+import {
+  EProtocolOfExchange,
+  ESwapQuoteKind,
+  ESwapTabSwitchType,
+  type IFetchQuoteResult,
+} from '@onekeyhq/shared/types/swap/types';
+
+import { getSwapQuoteSavings } from './swapQuoteSavings';
+
+const fromToken = {
+  networkId: 'evm--1',
+  contractAddress: '',
+  symbol: 'ETH',
+  decimals: 18,
+};
+const toToken = {
+  networkId: 'evm--1',
+  contractAddress: '0xabc',
+  symbol: 'USDC',
+  decimals: 6,
+};
+const quote = {
+  info: { provider: 'a', providerName: 'A' },
+  eventId: 'current',
+  kind: ESwapQuoteKind.SELL,
+  protocol: EProtocolOfExchange.SWAP,
+  fromTokenInfo: fromToken,
+  toTokenInfo: toToken,
+  fromAmount: '2',
+  toAmount: '4796',
+  fee: { percentageFee: 0, costSavings: '4.70', protocolFees: 0.1 },
+};
+const input = {
+  quote,
+  fromToken,
+  toToken,
+  fromAmount: quote.fromAmount,
+  toAmount: quote.toAmount,
+  swapType: ESwapTabSwitchType.SWAP,
+  event: { eventId: quote.eventId, count: 1 },
+  providerKeys: [buildSwapQuoteProviderKey(quote)],
+  settledForCurrentInput: true,
+  shouldRefreshQuote: false,
+};
+
+describe('swap savings before submission', () => {
+  it.each([
+    [
+      0,
+      '0 OneKey fee · Estimated savings on this trade: $4.70',
+      '0 OneKey 手续费 · 本笔预计节省 $4.70',
+    ],
+    [0.2, 'Estimated savings on this trade: $4.70', '本笔预计节省 $4.70'],
+  ] as const)(
+    'formats the selected quote with rate %s',
+    (percentageFee, english, chinese) => {
+      const savings = getSwapQuoteSavings({
+        ...input,
+        quote: {
+          ...quote,
+          fee: { ...quote.fee, percentageFee, percentOriginFee: 0.5 },
+        },
+      });
+      const message = { id: savings?.messageId };
+      const values = { fee: `$${savings?.costSavings}` };
+      expect(
+        createIntl({ locale: 'en', messages: en }).formatMessage(
+          message,
+          values,
+        ),
+      ).toBe(english);
+      expect(
+        createIntl({ locale: 'zh', messages: zh }).formatMessage(
+          message,
+          values,
+        ),
+      ).toBe(chinese);
+    },
+  );
+
+  it.each([undefined, null, '0', '', Number.NaN, -1])(
+    'does not coerce rate %p to a waiver',
+    (percentageFee) => {
+      const raw = {
+        ...quote,
+        fee: { ...quote.fee, percentageFee },
+      } as IFetchQuoteResult;
+      expect(getSwapQuoteSavings({ ...input, quote: raw })?.messageId).toBe(
+        ETranslations.swap_fee_save,
+      );
+    },
+  );
+
+  it.each([{ oneKeyFeeAmount: '1' }, { oneKeyFeeUsd: '0.02' }])(
+    'avoids a conflicting waiver for %p',
+    (oneKeyFeeExtraInfo) => {
+      expect(
+        getSwapQuoteSavings({
+          ...input,
+          quote: { ...quote, oneKeyFeeExtraInfo },
+        })?.messageId,
+      ).toBe(ETranslations.swap_fee_save);
+    },
+  );
+
+  it.each([undefined, '', '0', '-1', 'NaN', 'Infinity', 'bad'])(
+    'hides invalid savings %p',
+    (costSavings) => {
+      expect(
+        getSwapQuoteSavings({
+          ...input,
+          quote: { ...quote, fee: { ...quote.fee, costSavings } },
+        }),
+      ).toBeUndefined();
+    },
+  );
+
+  it.each([
+    { quote: undefined },
+    { quote: { ...quote, fee: undefined } },
+    { quote: { ...quote, errorMessage: 'Unavailable' } },
+    { quote: { ...quote, toAmount: '0' } },
+    { fromAmount: '1' },
+    { toToken: { ...toToken, networkId: 'evm--10' } },
+    { fromToken: { ...fromToken, contractAddress: '0xdef' } },
+    { settledForCurrentInput: false },
+    { shouldRefreshQuote: true },
+    { event: { ...input.event, eventId: 'next' } },
+    { event: { ...input.event, paused: true } },
+    { event: { ...input.event, interrupted: true } },
+    { providerKeys: [] },
+  ])('drops stale or unusable savings for %p', (change) => {
+    expect(getSwapQuoteSavings({ ...input, ...change })).toBeUndefined();
+  });
+
+  it('only shows the newly selected provider after its own refresh response', () => {
+    const next = {
+      ...quote,
+      info: { provider: 'b', providerName: 'B' },
+      fee: { costSavings: '2.15', percentageFee: 0.1 },
+    };
+    expect(getSwapQuoteSavings(input)?.costSavings).toBe('4.70');
+    expect(getSwapQuoteSavings({ ...input, quote: next })).toBeUndefined();
+    expect(
+      getSwapQuoteSavings({
+        ...input,
+        quote: next,
+        providerKeys: [buildSwapQuoteProviderKey(next)],
+      }),
+    ).toEqual({
+      costSavings: '2.15',
+      messageId: ETranslations.swap_fee_save,
+    });
+  });
+});
