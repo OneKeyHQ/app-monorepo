@@ -591,6 +591,7 @@ export function useSwapAddressInfo(
     useCustomRecipientAddress = true,
     networkScope = 'trade',
     twapSelectionPending,
+    twapRecoveredAccount,
     twapSelectedNetworkId,
     twapOrder,
   }: {
@@ -601,6 +602,7 @@ export function useSwapAddressInfo(
     useCustomRecipientAddress?: boolean;
     networkScope?: 'trade' | 'selector' | 'twapOrders';
     twapSelectionPending?: boolean;
+    twapRecoveredAccount?: IAccountSelectorActiveAccountInfo;
     twapSelectedNetworkId?: string;
   } = {},
 ) {
@@ -618,12 +620,16 @@ export function useSwapAddressInfo(
     );
   const useRecipientAccount =
     useTradeRecipientAddress && swapToAnotherAccountSwitchOn;
-  const { activeAccount } = useActiveAccount({
+  const { activeAccount: selectorAccount } = useActiveAccount({
     num: getSwapAddressAccountSelectorNum({
       type,
       swapToAnotherAccountSwitchOn: useRecipientAccount,
     }),
   });
+  const activeAccount =
+    networkScope === 'twapOrders' && twapRecoveredAccount
+      ? twapRecoveredAccount
+      : selectorAccount;
   const [swapTabSwitchType] = useSwapTypeSwitchAtom();
   const [swapProDirection] = useSwapProDirectionAtom();
   const [swapProSelectToken] = useSwapProSelectTokenAtom();

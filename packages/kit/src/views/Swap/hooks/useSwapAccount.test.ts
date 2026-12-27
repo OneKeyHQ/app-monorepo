@@ -73,7 +73,10 @@ const mockGetNetworkAccount = jest.fn<
   [{ networkId: string; accountId?: string }]
 >();
 const mockBuildActiveAccount = jest.fn<
-  Promise<{ activeAccount: IAccountSelectorActiveAccountInfo }>,
+  Promise<{
+    activeAccount: IAccountSelectorActiveAccountInfo;
+    isTempWalletRemoved?: boolean;
+  }>,
   [
     {
       selectedAccount: Omit<
@@ -106,6 +109,7 @@ let mockSwapTab: ESwapTabSwitchType = ESwapTabSwitchType.SWAP;
 let mockProToken: { networkId: string } | undefined;
 let mockAccounts: Record<number, IAccountSelectorActiveAccountInfo>;
 let mockOrderSelection: {
+  walletId?: string;
   indexedAccountId?: string;
   othersWalletAccountId?: string;
   networkId?: string;
@@ -1694,6 +1698,7 @@ describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)',
     const evm = `0x${'a1'.repeat(20)}`;
     beforeEach(() => {
       mockOrderSelection = {};
+      mockBuildActiveAccount.mockReset();
       mockGetNetworkAccount.mockReset();
     });
 
@@ -1963,6 +1968,184 @@ describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)',
       expect(mockRefreshTwapOrders.mock.calls).toEqual([
         [{ userAddress: evm }],
       ]);
+    });
+
+    it('rebuilds a missing index on retry without changing the Swap payer', async () => {
+      selectXmr('hd-wallet--0');
+      const activeAccount = mockAccounts[0];
+      mockAccounts[0] = { ...activeAccount, indexedAccount: undefined };
+      mockBuildActiveAccount
+        .mockResolvedValueOnce({ activeAccount: mockAccounts[0] })
+        .mockResolvedValueOnce({ activeAccount });
+      mockGetNetworkAccount.mockResolvedValue(evmAccount('hd-wallet--0'));
+      const { result } = renderHook(() => ({
+        payer: useSwapAddressInfo(ESwapDirectionType.FROM),
+        orders: useSwapTwapOrders(),
+      }));
+      expect(result.current.orders.loading).toBe(true);
+      await act(async () => {});
+      expect(result.current.orders.loading).toBe(false);
+      expect(result.current.orders.onRetry).toBeDefined();
+      expect(mockGetNetworkAccount).not.toHaveBeenCalled();
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      await act(async () => result.current.orders.onRetry?.());
+      expect(mockBuildActiveAccount).toHaveBeenCalledTimes(2);
+      expect(mockBuildActiveAccount).toHaveBeenLastCalledWith({
+        selectedAccount: mockOrderSelection,
+        sceneName: EAccountSelectorSceneName.swap,
+      });
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+      expect(result.current.orders.onRetry).toBeUndefined();
+      expect(result.current.payer.accountInfo?.indexedAccount).toBeUndefined();
+      expect(result.current.payer.address).toBe(xmr);
+    });
+
+    it('refreshes an empty standalone selector after a failed build', async () => {
+      const account = evmAccount();
+      mockOrderSelection = {
+        othersWalletAccountId: account.id,
+        networkId: 'evm--1',
+      };
+      mockAccounts[0] = {
+        ...buildActiveAccount('empty'),
+        account: undefined,
+        network: undefined,
+      };
+      mockBuildActiveAccount
+        .mockRejectedValueOnce(new Error('temporary RPC failure'))
+        .mockResolvedValueOnce({
+          activeAccount: {
+            ...buildActiveAccount(account.id, true, 'evm--1'),
+            account,
+          },
+        });
+      const { result } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(result.current.onRetry).toBeDefined();
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      await act(async () => {
+        await result.current.refreshOrders();
+      });
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+    });
+
+    it('retries when only the watch account DB record survived a wallet read failure', async () => {
+      const account = evmAccount();
+      account.networks = ['evm--1'];
+      mockOrderSelection = {
+        othersWalletAccountId: account.id,
+        networkId: 'xmr--0',
+      };
+      const partial = {
+        ...buildActiveAccount(account.id, true, 'xmr--0'),
+        account: undefined,
+        dbAccount: account,
+        isOthersWallet: false,
+      };
+      mockAccounts[0] = partial;
+      mockBuildActiveAccount
+        .mockResolvedValueOnce({ activeAccount: partial })
+        .mockResolvedValueOnce({
+          activeAccount: { ...partial, isOthersWallet: true },
+        });
+      mockGetNetworkAccount.mockResolvedValue(account);
+      const { result } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(result.current.onRetry).toBeDefined();
+      expect(mockGetNetworkAccount).not.toHaveBeenCalled();
+      await act(async () => result.current.onRetry?.());
+      expect(mockBuildActiveAccount).toHaveBeenCalledTimes(2);
+      expect(mockRefreshTwapOrders.mock.calls).toEqual([
+        [{ userAddress: evm }],
+      ]);
+    });
+
+    it('polls a failed selector rebuild and rejects an unrelated wallet', async () => {
+      jest.useFakeTimers();
+      try {
+        selectXmr('hd-wallet--0');
+        const activeAccount = mockAccounts[0];
+        mockOrderSelection = { ...mockOrderSelection, walletId: 'hd-wallet' };
+        mockAccounts[0] = {
+          ...activeAccount,
+          wallet: undefined,
+          indexedAccount: undefined,
+        };
+        mockBuildActiveAccount
+          .mockResolvedValueOnce({
+            activeAccount: { ...activeAccount, wallet: undefined },
+          })
+          .mockResolvedValueOnce({ activeAccount });
+        mockGetNetworkAccount.mockResolvedValue(evmAccount('hd-wallet--0'));
+        const { result } = renderHook(() => useSwapTwapOrders());
+        await act(async () => {});
+        expect(result.current.onRetry).toBeDefined();
+        expect(mockGetNetworkAccount).not.toHaveBeenCalled();
+        await act(async () => jest.advanceTimersByTimeAsync(60_000));
+        expect(mockBuildActiveAccount).toHaveBeenCalledTimes(2);
+        expect(mockRefreshTwapOrders.mock.calls).toEqual([
+          [{ userAddress: evm }],
+        ]);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('ignores a late selector rebuild after A to B to A', async () => {
+      selectXmr('hd-wallet--0');
+      const activeAccount = mockAccounts[0];
+      const empty = {
+        ...activeAccount,
+        wallet: undefined,
+        indexedAccount: undefined,
+      };
+      mockAccounts[0] = empty;
+      const first = Promise.withResolvers<{
+        activeAccount: IAccountSelectorActiveAccountInfo;
+      }>();
+      mockBuildActiveAccount
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce({ activeAccount: empty });
+      const { result, rerender } = renderHook(() => useSwapTwapOrders());
+      expect(result.current.loading).toBe(true);
+      mockOrderSelection = { indexedAccountId: 'hd-wallet--1' };
+      mockAccounts[0] = activeAccount;
+      rerender();
+      expect(result.current.loading).toBe(true);
+      expect(result.current.onRetry).toBeUndefined();
+      selectXmr('hd-wallet--0');
+      mockAccounts[0] = empty;
+      await act(async () => rerender());
+      await act(async () => first.resolve({ activeAccount }));
+      expect(mockBuildActiveAccount).toHaveBeenCalledTimes(2);
+      expect(mockGetNetworkAccount).not.toHaveBeenCalled();
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
+      expect(result.current.onRetry).toBeDefined();
+    });
+
+    it('does not retry a removed temporary wallet or read its retained DB record', async () => {
+      selectXmr('hd-wallet--0');
+      const empty = {
+        ...mockAccounts[0],
+        wallet: undefined,
+        indexedAccount: undefined,
+        account: undefined,
+      };
+      mockAccounts[0] = empty;
+      mockBuildActiveAccount.mockResolvedValueOnce({
+        activeAccount: empty,
+        isTempWalletRemoved: true,
+      });
+      const { result } = renderHook(() => useSwapTwapOrders());
+      await act(async () => {});
+      expect(result.current.loading).toBe(false);
+      expect(result.current.onRetry).toBeUndefined();
+      expect(mockGetNetworkAccount).not.toHaveBeenCalled();
+      expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
     });
 
     it('recovers a partial EVM selector using its selected derivation', async () => {

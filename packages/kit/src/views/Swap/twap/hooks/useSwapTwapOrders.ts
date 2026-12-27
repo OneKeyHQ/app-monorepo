@@ -9,8 +9,10 @@ import {
   useIsAccountSelectorActiveAccountInitDone,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useSwapTwapOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
+import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   getCurrentVisibilityState,
   onVisibilityStateChange,
@@ -23,6 +25,7 @@ import {
   shouldListSwapTwapOrder,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
+import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapLocalOrder,
@@ -102,6 +105,113 @@ function buildOrderFundingKey(order: ISwapTwapLocalOrder) {
   ].join('__');
 }
 
+function getTwapActiveId(
+  active: IAccountSelectorActiveAccountInfo,
+  selected: ReturnType<typeof useSelectedAccount>['selectedAccount'],
+) {
+  if (selected.indexedAccountId) return active.indexedAccount?.id;
+  if (active.account?.id) return active.account.id;
+  // A compatible EVM DB record alone cannot confirm the standalone wallet
+  // when the independent wallet read failed on a non-EVM network.
+  if (
+    active.dbAccount?.impl === IMPL_EVM &&
+    active.dbAccount.id === selected.othersWalletAccountId &&
+    !active.isOthersWallet
+  ) {
+    return undefined;
+  }
+  return active.dbAccount?.id;
+}
+
+function useTwapOrderSelection(enabled: boolean) {
+  const [storageReady] = useAccountSelectorStorageInitDoneAtom();
+  const activeReady = useIsAccountSelectorActiveAccountInitDone(0);
+  const { selectedAccount } = useSelectedAccount({ num: 0 });
+  const { activeAccount } = useActiveAccount({ num: 0 });
+  const selectedId =
+    selectedAccount.indexedAccountId || selectedAccount.othersWalletAccountId;
+  const selectedEvmDeriveType =
+    selectedAccount.indexedAccountId &&
+    networkUtils.isEvmNetwork({ networkId: selectedAccount.networkId })
+      ? selectedAccount.deriveType
+      : undefined;
+  const ready = storageReady && activeReady && activeAccount.ready;
+
+  // A ready snapshot with no identity can be either a transition or a failed
+  // selector build. Recheck through the same wallet/removal guards, without
+  // publishing a replacement payer to other Swap surfaces.
+  const request = useMemo(() => {
+    const hasIdentity = getTwapActiveId(activeAccount, selectedAccount);
+    return enabled && ready && selectedId && !hasIdentity
+      ? { selectedAccount }
+      : undefined;
+  }, [activeAccount, enabled, ready, selectedAccount, selectedId]);
+  const [recovery, setRecovery] = useState<{
+    request: NonNullable<typeof request>;
+    activeAccount?: typeof activeAccount;
+    removed?: boolean;
+  }>();
+  const current =
+    request && recovery?.request === request ? recovery : undefined;
+  useEffect(() => {
+    if (!request || current) return;
+    let cancelled = false;
+    void backgroundApiProxy.serviceAccountSelector
+      .buildActiveAccountInfoFromSelectedAccount({
+        selectedAccount: request.selectedAccount,
+        sceneName: EAccountSelectorSceneName.swap,
+      })
+      .then(({ activeAccount: rebuilt, isTempWalletRemoved }) => {
+        if (!cancelled) {
+          setRecovery({
+            request,
+            activeAccount: rebuilt,
+            removed: isTempWalletRemoved,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRecovery({ request });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [current, request]);
+  const retry = useCallback(() => {
+    setRecovery((previous) => (previous === current ? undefined : previous));
+  }, [current]);
+
+  const candidate = current?.activeAccount ?? activeAccount;
+  const activeId = getTwapActiveId(candidate, selectedAccount);
+  const aligned =
+    ready &&
+    candidate.ready &&
+    !!selectedId &&
+    !current?.removed &&
+    selectedId === activeId &&
+    (!selectedAccount.networkId ||
+      !candidate.network?.id ||
+      selectedAccount.networkId === candidate.network.id) &&
+    (!selectedEvmDeriveType ||
+      selectedEvmDeriveType === candidate.deriveType) &&
+    (!current ||
+      !selectedAccount.indexedAccountId ||
+      !selectedAccount.walletId ||
+      selectedAccount.walletId === candidate.wallet?.id);
+  return {
+    selectedAccount,
+    selectedId,
+    selectedEvmDeriveType,
+    aligned,
+    recovered: aligned ? current?.activeAccount : undefined,
+    pending:
+      !storageReady ||
+      !activeReady ||
+      Boolean(selectedId && !aligned && !current),
+    retry: current && !aligned && !current.removed ? retry : undefined,
+  };
+}
+
 export function useSwapTwapOrders({
   enabled = true,
   watchForNewOrders = true,
@@ -110,41 +220,17 @@ export function useSwapTwapOrders({
   watchForNewOrders?: boolean;
 } = {}) {
   const isFocused = useRouteIsFocused();
-  // Compare the unfiltered selector first. A standalone non-EVM account
-  // has no TWAP address even while a new EVM selection is catching up.
-  const [storageReady] = useAccountSelectorStorageInitDoneAtom();
-  const activeReady = useIsAccountSelectorActiveAccountInitDone(0);
-  const { selectedAccount } = useSelectedAccount({ num: 0 });
-  const { activeAccount } = useActiveAccount({ num: 0 });
-  const selectedId =
-    selectedAccount.indexedAccountId || selectedAccount.othersWalletAccountId;
-  const activeId = selectedAccount.indexedAccountId
-    ? activeAccount.indexedAccount?.id
-    : (activeAccount.account?.id ?? activeAccount.dbAccount?.id);
-  const selectedEvmDeriveType =
-    selectedAccount.indexedAccountId &&
-    networkUtils.isEvmNetwork({ networkId: selectedAccount.networkId })
-      ? selectedAccount.deriveType
-      : undefined;
-  const selectionPending =
-    !storageReady ||
-    !activeReady ||
-    Boolean(
-      selectedId &&
-      (selectedId !== activeId ||
-        !activeAccount.ready ||
-        (selectedAccount.networkId &&
-          activeAccount.network?.id &&
-          selectedAccount.networkId !== activeAccount.network.id) ||
-        (selectedEvmDeriveType &&
-          selectedEvmDeriveType !== activeAccount.deriveType)),
-    );
+  const selection = useTwapOrderSelection(enabled);
+  const { selectedAccount, selectedId, selectedEvmDeriveType } = selection;
   const orderAccount = useSwapAddressInfo(ESwapDirectionType.FROM, {
     networkScope: enabled ? 'twapOrders' : 'trade',
-    twapSelectionPending: enabled && (selectionPending || !selectedId),
+    twapSelectionPending: enabled && !selection.aligned,
     twapSelectedNetworkId: selectedAccount.networkId,
+    twapRecoveredAccount: selection.recovered,
   });
-  const account = orderAccount.accountInfo?.account;
+  const account = selection.aligned
+    ? orderAccount.accountInfo?.account
+    : undefined;
   const resolvedId = selectedAccount.indexedAccountId
     ? account?.indexedAccountId
     : account?.id;
@@ -154,16 +240,17 @@ export function useSwapTwapOrders({
       (selectedEvmDeriveType &&
         selectedEvmDeriveType !== orderAccount.deriveType));
   const ownerPending =
-    selectionPending ||
+    selection.pending ||
     Boolean(
-      selectedId && (orderAccount.isAccountLookupPending || staleAccount),
+      selection.aligned &&
+      (orderAccount.isAccountLookupPending || staleAccount),
     );
   const userAddress =
     selectedId && account && !ownerPending ? orderAccount.address : undefined;
   const accountId = account?.id;
   const retryOwner =
     enabled && isFocused && selectedId && !ownerPending
-      ? orderAccount.retryAccountLookup
+      ? (selection.retry ?? orderAccount.retryAccountLookup)
       : undefined;
 
   const [lastOrders, setOrders] = useSwapTwapOrdersAtom();
