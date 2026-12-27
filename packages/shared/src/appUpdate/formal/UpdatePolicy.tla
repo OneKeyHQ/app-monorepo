@@ -1476,3 +1476,29 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @state ManualInstall 等待用户手动安装
 \* @action EnterManual 记录手动安装状态并清理自动交接
 \* @event ManualRequired 需用户手动安装安装包
+\* @stage assess 检查与打扰策略 | states: Assess,CheckOffline,CheckLater,Compare,Channel,Mode,Preference,Offer,Forced,OptIn,Store,ForcedStore,Recovery,Builtin | rules: CompareRelease,StartOffer,MenuOffer,HeaderSurface,SettingsVersionItem,VersionUpToDate,PreviewAction,CheckOffline,AutoPublish | summary: 版本比较裁决、商店/直装/扩展渠道分流、四档打扰策略（Force/Manual/Silent/Seamless）与离线兜底
+\* @stage delivery 下载验签与容错 | states: Assess,Transfer,Artifact,Downloading,SignatureFile,SignatureCheck,Package,Prepare,FullOnly,Reconciling,Pausing,Paused,Failing,Incomplete,Recovery,Lost,Damaged,Freezing,RetryDownload,RetryFetch,RetryVerify,RetryPackage,Request*,Fresh*,Renew*,Refreshing,TransportDone | rules: TransferEntry,Artifact,VerifyReceipt,Capsule,FailureTimer,Control,RetryBudget,Recovery,Limits,Timing | summary: 四步安全传输流水线（下载→签名→验签→验包）、增量缺包降级全量、401/403 自动换链与 3 轮耗尽冻结 24h
+\* @stage ready 就绪分流与安装门禁 | states: Ready,ManualGate,Queue,Pending,Cold,Confirm,ManualInstall | rules: DispatchMode,ReadyQueue,RestartAllowed,HandoffOutcome,ColdUI,DirectUpdate,Footer | summary: 下载就绪后按平台/策略自动入队或等待点击、活跃业务保护（硬件/DApp/签名中禁止自动重启）与 Linux 手动安装交接
+\* @stage startup 冷启动队列与崩溃自愈 | states: Launch,Launching,Pending,Cold,StartupCheck,LegacyTask,Gate,Missing,Confirm,Deferred,RetryTask,Restart | rules: TaskClock,StartupClock,ProcessAdmission,TaskGate,RollbackEvent,ActivationResult,TaskTiming | summary: 冷启动待安装队列执行、旧版桌面就绪状态迁移、10s 宽限期核验与连续启动崩溃隔离熔断（Quarantine）
+\* @stage completion 撤回、清缓存与完成收尾 | states: AwaitUnlock,Completion,Committing,Completed,Offer,Pending,Ready,RetryDownload,Recovery,Confirm,Stopped | rules: RefreshRevision,WithdrawSeed,ClearCache,FinalResult,CompletionGate,NoticeDisplay,RelaxForce | summary: 远端撤回或强更降级回退、清缓存前在途传输取消闭环、以及钱包解锁后串行提交回执与展示更新日志
+\* @scenario assess | Assess | Check | 发起更新检查：版本比较、渠道分流与弹窗/自动下载决策
+\* @scenario assess | Offer | Accept | 用户同意可选更新：提交下载请求并唤醒传输流水线
+\* @scenario assess | Forced | Cancel | 强更提示不可关闭：点击取消仍保持强更拦截状态
+\* @scenario assess | Store | Accept | 应用商店渠道更新：拉起商店并在下次启动核对版本生效
+\* @scenario assess | Recovery | Check | 远端撤回全部自定义热更包（jsBundleCount=0）：安排退回内置包
+\* @scenario delivery | Assess | Transfer | 启动传输流水线：全量/增量选择 → 下载 → 签名校验 → 准备就绪
+\* @scenario delivery | RetryDownload | RetryDue | 下载重试与止损冻结：检查剩余预算，连续 3 轮失败后冻结 24 小时
+\* @scenario delivery | Recovery | PackageLost | 已下载包丢失或损坏：按策略扣减配额恢复重试或提示未完成
+\* @scenario delivery | Paused | Accept | 暂停后继续下载：重新选择制品方式并恢复传输
+\* @scenario delivery | Assess | Transport | 底层单次网络请求：最多 6 次退避重试与签名链接过期自动换链
+\* @scenario ready | Ready | DispatchReady | 下载就绪自动分流：移动端等待点击 vs 桌面/静默/无感自动入队
+\* @scenario ready | Ready | InstallNow | 用户点击立即安装：门禁通过后交接系统安装（或转 Linux 手动安装）
+\* @scenario ready | Pending | InstallNow | 队列任务立即安装：复核活跃业务门禁与安装包完整性后执行交接
+\* @scenario startup | Pending | Startup | 冷启动消费待安装队列：核验时效、迁移旧任务、执行安装或确认生效
+\* @scenario startup | Launch | Startup | 前台挂载启动对账：先对齐后台持久化任务，再决定前台恢复检查
+\* @scenario startup | Launch | RestartError | 连续启动崩溃熔断：隔离异常 OTA 热更包，防止死循环崩溃
+\* @scenario startup | Restart | InstallNow | 安装已应用但重启失败：用户点击仅重新启动应用进程
+\* @scenario completion | AwaitUnlock | Unlocked | 钱包解锁后完成收尾：串行提交完成回执并展示更新日志或桌面横幅
+\* @scenario completion | Pending | Withdraw | 清缓存或远端撤回：停用队列与在途传输会话，防止晚到回写
+\* @scenario completion | RetryDownload | Refresh | 发布信息刷新对账：识别版本替换、撤回、策略变更或启动失败隔离
+\* @scenario completion | Offer | Refresh | 弹窗期间发布变更：复核版本锁决定刷新弹窗或关闭过期提示
