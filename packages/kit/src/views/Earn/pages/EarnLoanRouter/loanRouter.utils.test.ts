@@ -140,6 +140,37 @@ describe('Aave native reserve wrapped funding', () => {
     collateralSymbol: 'ETH',
     borrowSymbol: 'USDC',
   });
+  it('keeps a selected WETH loan when collateral changes to the stable class', () => {
+    const current = {
+      kind: 'token' as const,
+      symbol: 'WETH',
+      contractAddress: address,
+      networkId: 'evm--1',
+    };
+    const entry = market(
+      'Core',
+      '0xcore',
+      [supplyAsset('USDC')],
+      [
+        { ...borrowAsset('ETH'), reserveAddress: '', token: token('ETH', '') },
+        {
+          ...borrowAsset('WETH'),
+          reserveAddress: address,
+          token: token('WETH', address),
+        },
+      ],
+    );
+    expect(
+      pickLoanBorrowPick({
+        markets: [entry],
+        directoryRouteKey: `aave:evm--1:0xcore|0xusdc|${address}`,
+        current,
+        collateral: { kind: 'class', assetClass: 'stable' },
+        stableSymbols: new Set(['USDC']),
+      }),
+    ).toEqual(current);
+  });
+
   it('keeps an explicit WETH directory pair distinct from the native ETH route', () => {
     const directoryRouteKey = `aave:evm--1:${source.market.marketAddress}|${address}|${usdc.reserveAddress}`;
     const picks = {

@@ -489,10 +489,10 @@ export function buildLoanSelectTokens({
 }): IEarnAssetSelectToken[] {
   const bySymbol = new Map<string, IEarnAssetSelectToken>();
   markets.forEach((entry) => {
-    const assets = getMarketAssets(
-      entry,
-      collateral?.kind === 'class' ? undefined : directoryRouteKey,
-    );
+    const assets = getMarketAssets(entry, directoryRouteKey, {
+      collateral: collateral?.kind !== 'class',
+      borrow: true,
+    });
     if (side === 'supply') {
       assets.collateral.forEach((asset) => {
         const lendsAgainst = assets.borrow.some(
