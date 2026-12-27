@@ -845,6 +845,15 @@ export default class ServiceHyperliquid extends ServiceBase {
     return true;
   }
 
+  // An external wallet lookup may keep the same binding. Only retire it
+  // once we start hydrating a different account, before it is published.
+  isCurrentAccountBinding(account: IPerpsActiveAccountAtom) {
+    return (
+      account !== this.retiringAccount &&
+      jotaiDefaultStore.get(perpsActiveAccountAtom.atom()) === account
+    );
+  }
+
   private async getAccountFrameScope() {
     const requestId = this.activePerpsAccountChangeRequestId;
     const activeAccount = await perpsActiveAccountAtom.get();
@@ -852,8 +861,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     // even after a round trip back to the same address.
     const isCurrent = () =>
       requestId === this.activePerpsAccountChangeRequestId &&
-      activeAccount !== this.retiringAccount &&
-      jotaiDefaultStore.get(perpsActiveAccountAtom.atom()) === activeAccount;
+      this.isCurrentAccountBinding(activeAccount);
     return { activeAccount, isCurrent };
   }
 
@@ -4250,6 +4258,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     if (activeAccount?.accountAddress?.toLowerCase() !== lowerUserAddress) {
       return undefined;
     }
+    const isCurrent = () => this.isCurrentAccountBinding(activeAccount);
 
     try {
       const mode = await this.fetchUserAbstractionRawWithCache({
@@ -4272,7 +4281,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         ) {
           return undefined;
         }
-        await setPerpsAbstractionModeWithRiskInvalidation(undefined);
+        await setPerpsAbstractionModeWithRiskInvalidation(isCurrent, undefined);
         return undefined;
       }
 
@@ -4280,7 +4289,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         userAddress,
         mode,
       );
-      await setPerpsAbstractionModeWithRiskInvalidation({
+      await setPerpsAbstractionModeWithRiskInvalidation(isCurrent, {
         accountAddress: lowerUserAddress,
         mode: mode as EHyperLiquidAbstractionMode,
         source: 'live',
@@ -4312,7 +4321,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         return undefined;
       }
       if (cached) {
-        await setPerpsAbstractionModeWithRiskInvalidation({
+        await setPerpsAbstractionModeWithRiskInvalidation(isCurrent, {
           accountAddress: lowerUserAddress,
           mode: cached as EHyperLiquidAbstractionMode,
           source: 'cache',
@@ -4347,7 +4356,8 @@ export default class ServiceHyperliquid extends ServiceBase {
       lowerUserAddress,
       confirmedMode,
     );
-    await setPerpsAbstractionModeWithRiskInvalidation({
+    const isCurrent = () => this.isCurrentAccountBinding(activeAccount);
+    await setPerpsAbstractionModeWithRiskInvalidation(isCurrent, {
       accountAddress: lowerUserAddress,
       mode: confirmedMode as EHyperLiquidAbstractionMode,
       source: 'live',

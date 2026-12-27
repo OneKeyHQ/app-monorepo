@@ -3010,6 +3010,32 @@ describe('useHyperliquidActions.loadTwapData', () => {
     },
   );
 
+  it('keeps a full trigger limit size when only the market mark moves', async () => {
+    const { actions, params } = setupSlider(accountAddress);
+    jest.mocked(perpsActiveAssetCtxAtom.get).mockResolvedValue({
+      coin: 'BTC',
+      assetId: 0,
+      ctx: { ...formatAssetCtx(null), markPrice: '100.2', midPrice: '100' },
+    });
+    // 100 margin at 2x / 80 limit = 2.5, even when the two marks differ.
+    await act(async () => {
+      await actions.triggerOrder({
+        ...params,
+        formData: {
+          ...params.formData,
+          triggerOrderType: ETriggerOrderType.TRIGGER_LIMIT,
+          triggerPrice: '85',
+          executionPrice: '80',
+          sizePercent: 100,
+          reviewedSize: '2.5',
+        },
+      });
+    });
+    expect(mockSubmitSizedOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ size: '2.5' }),
+    );
+  });
+
   it.each(['standard', 'trigger', 'scale', 'twap'] as const)(
     'keeps the reviewed slider quantity within current capacity for %s',
     async (orderMode) => {

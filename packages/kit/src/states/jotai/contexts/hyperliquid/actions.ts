@@ -3664,41 +3664,34 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 activeAssetCtxValue?.ctx?.markPrice,
             });
 
-            // Trigger orders don't lock margin, slider max = balance × leverage / price
+            // Converting margin to tokens at the mark and back can round a
+            // full slider one lot below the reviewed size when the mark moves.
             const leverageValue = activeAssetDataValue?.leverage?.value;
             const fallbackLeverage = activeAssetValue?.universe?.maxLeverage;
-            const effPriceBN =
-              effectivePrice.isFinite() && effectivePrice.gt(0)
-                ? effectivePrice
-                : new BigNumber(activeAssetCtxValue?.ctx?.markPrice ?? 0);
-            let triggerMaxTradeSzs = activeAssetDataValue?.maxTradeSzs;
-            if (effPriceBN.gt(0)) {
-              const effLeverage = new BigNumber(
-                leverageValue ?? fallbackLeverage ?? 1,
-              );
-              const availableIdx = formData.side === 'long' ? 0 : 1;
-              const balanceBN = new BigNumber(
-                activeAssetDataValue?.availableToTrade?.[availableIdx] ?? 0,
-              );
-              const markPxBN = new BigNumber(
-                activeAssetCtxValue?.ctx?.markPrice ?? 0,
-              );
-              if (effLeverage.gt(0) && balanceBN.gt(0) && markPxBN.gt(0)) {
-                // Produce tokens-at-markPrice so resolveTradingSize converts correctly
-                const triggerMax = balanceBN
-                  .multipliedBy(effLeverage)
-                  .dividedBy(markPxBN);
-                triggerMaxTradeSzs = [
-                  formData.side === 'long' ? triggerMax.toFixed() : '0',
-                  formData.side === 'short' ? triggerMax.toFixed() : '0',
-                ];
-              }
-            }
+            const leverage = new BigNumber(
+              leverageValue ?? fallbackLeverage ?? 1,
+            );
+            const availableIdx = formData.side === 'long' ? 0 : 1;
+            const balance = new BigNumber(
+              activeAssetDataValue?.availableToTrade?.[availableIdx] ?? 0,
+            );
+            const markPrice = activeAssetCtxValue?.ctx?.markPrice;
+            const price = effectivePrice.gt(0)
+              ? effectivePrice
+              : new BigNumber(markPrice ?? 0);
+            const maxSize =
+              balance.gt(0) &&
+              leverage.gt(0) &&
+              price.gt(0) &&
+              getValidPerpsPrice(markPrice)
+                ? balance.multipliedBy(leverage).dividedBy(price)
+                : undefined;
 
             const resolvedSize = resolveOrderSize(formData, {
-              price: effectivePrice.isFinite() ? effectivePrice.toFixed() : '',
-              markPrice: activeAssetCtxValue?.ctx?.markPrice,
-              maxTradeSzs: triggerMaxTradeSzs,
+              price: price.toFixed(),
+              markPrice,
+              maxSize,
+              maxTradeSzs: activeAssetDataValue?.maxTradeSzs,
               leverageValue,
               fallbackLeverage,
               szDecimals: activeAssetValue?.universe?.szDecimals,

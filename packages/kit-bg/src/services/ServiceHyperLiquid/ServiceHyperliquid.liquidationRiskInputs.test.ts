@@ -417,7 +417,7 @@ describe('Perps account selection and liquidation risk snapshots', () => {
     },
   );
 
-  it('re-resolves an external wallet with the same ID and retires old asset and spot data', async () => {
+  function mockExternalSelection() {
     const id = 'external--60--injected--wallet';
     const lookup = mockSelection().mockResolvedValueOnce({ id, address: USER });
     const select = () =>
@@ -427,6 +427,27 @@ describe('Perps account selection and liquidation risk snapshots', () => {
         accountId: id,
         indexedAccountId: null,
       });
+    return { id, lookup, select };
+  }
+
+  it('applies a WEB_DATA3 mode change during an external wallet lookup that keeps the same address', async () => {
+    const { id, lookup, select } = mockExternalSelection();
+    await select();
+    lookup.mockImplementationOnce(async () => {
+      await receiveModeChange();
+      return { id, address: USER };
+    });
+    await select();
+    expect(await perpsLiquidationRiskInputsAtom.get()).toBeUndefined();
+    await service.updateSpotBalances(spotState('20'));
+    expect(await perpsLiquidationRiskInputsAtom.get()).toMatchObject({
+      abstractionMode: PORTFOLIO,
+      tokenToAvailableAfterMaintenance: { 0: '20' },
+    });
+  });
+
+  it('re-resolves an external wallet with the same ID and retires old asset and spot data', async () => {
+    const { id, lookup, select } = mockExternalSelection();
     await select();
     await spotActiveOpenOrdersAtom.set({
       accountAddress: USER,
