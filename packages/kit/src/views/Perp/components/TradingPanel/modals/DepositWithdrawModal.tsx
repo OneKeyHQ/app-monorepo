@@ -400,6 +400,7 @@ function DepositWithdrawContent({
   const {
     amount,
     setAmount,
+    setMaxDepositAmount,
     source: amountSource,
     tokenAmount,
     tokenAmountBN,
@@ -1353,53 +1354,28 @@ function DepositWithdrawContent({
   }, [canSwitchDepositInputUnit]);
 
   const handleMaxPress = useCallback(
-    (tokenParams?: {
-      networkId: string;
-      isNative: boolean;
-      amount: string;
-      symbol: string;
-      decimals: number;
-      price?: string;
-    }) => {
-      if (tokenParams && selectedAction === 'deposit') {
+    (token?: IPerpsDepositToken) => {
+      if (selectedAction === 'deposit') {
+        if (!token) return;
         const maxAmount = checkNativeTokenGasToast(
-          tokenParams.isNative,
-          tokenParams.networkId,
-          tokenParams.amount,
-          tokenParams.symbol,
-          tokenParams.decimals,
+          token.isNative,
+          token.networkId,
+          token.balanceParsed,
+          token.symbol,
+          token.decimals,
         );
-        const priceBN = tokenParams.price
-          ? new BigNumber(tokenParams.price)
-          : tokenPriceBN;
-        const maxTokenAmount = maxAmount.toFixed();
-        let nextAmount = maxTokenAmount;
-        if (depositInputUnit === 'usd' && priceBN.gt(0)) {
-          const usdVal = maxAmount
-            .multipliedBy(priceBN)
-            .decimalPlaces(2, BigNumber.ROUND_DOWN);
-          nextAmount = usdVal.toFixed();
-        }
-        setAmount(nextAmount);
+        setMaxDepositAmount(maxAmount, token);
         return;
       }
-      if (selectedAction === 'withdraw' && !isWithdrawDestinationReady) return;
-      if (availableBalance) {
-        const nextAmount =
-          selectedAction === 'withdraw'
-            ? maximumWithdrawAmountBN.toFixed()
-            : availableBalance.balance || '0';
-        setAmount(nextAmount);
-      }
+      if (!isWithdrawDestinationReady) return;
+      setAmount(maximumWithdrawAmountBN.toFixed());
     },
     [
-      availableBalance,
       checkNativeTokenGasToast,
       selectedAction,
-      depositInputUnit,
+      setMaxDepositAmount,
       maximumWithdrawAmountBN,
       isWithdrawDestinationReady,
-      tokenPriceBN,
       setAmount,
     ],
   );
@@ -2022,14 +1998,7 @@ function DepositWithdrawContent({
             ml="$1"
             disabled={!hasSourceBalance}
             onPress={() => {
-              handleMaxPress({
-                networkId: displayDepositToken?.networkId ?? '',
-                isNative: !!displayDepositToken?.isNative,
-                amount: displayDepositToken?.balanceParsed || '0',
-                symbol: displayDepositToken?.symbol ?? '',
-                decimals: displayDepositToken?.decimals ?? 6,
-                price: displayDepositToken?.price,
-              });
+              handleMaxPress(displayDepositToken);
             }}
           >
             {intl.formatMessage({ id: ETranslations.send_max })}
