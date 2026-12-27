@@ -109,7 +109,7 @@ describe('swap savings before submission', () => {
     },
   );
 
-  it.each([undefined, '', '0', '-1', 'NaN', 'Infinity', 'bad'])(
+  it.each([undefined, '', '0', '-1', 'NaN', 'Infinity', 'bad', '0x10'])(
     'hides invalid savings %p',
     (costSavings) => {
       expect(
@@ -121,11 +121,46 @@ describe('swap savings before submission', () => {
     },
   );
 
+  it('rejects a malformed array even if it coerces to a positive amount', () => {
+    const fee = { ...quote.fee, costSavings: ['6.70'] as unknown as string };
+    expect(
+      getSwapQuoteSavings({ ...input, quote: { ...quote, fee } }),
+    ).toBeUndefined();
+  });
+
+  it.each([ESwapQuoteKind.SELL, ESwapQuoteKind.BUY])(
+    'checks the active limit input side even when the %s amount still matches',
+    (kind) => {
+      const limit = {
+        ...input,
+        swapType: ESwapTabSwitchType.LIMIT,
+        quote: { ...quote, kind, protocol: EProtocolOfExchange.LIMIT },
+        toAmountIsInput: kind === ESwapQuoteKind.BUY,
+      };
+      expect(getSwapQuoteSavings(limit)?.costSavings).toBe('4.70');
+      expect(
+        getSwapQuoteSavings({
+          ...limit,
+          toAmountIsInput: !limit.toAmountIsInput,
+        }),
+      ).toBeUndefined();
+    },
+  );
+
   it.each([
     { quote: undefined },
     { quote: { ...quote, fee: undefined } },
     { quote: { ...quote, errorMessage: 'Unavailable' } },
     { quote: { ...quote, toAmount: '0' } },
+    { quote: { ...quote, toAmount: 'Infinity' } },
+    { quote: { ...quote, limit: { min: '3' } } },
+    { quote: { ...quote, limit: { max: '1' } } },
+    {
+      quote: {
+        ...quote,
+        allowanceResult: { allowanceTarget: '0xabc', amount: '1' },
+      },
+    },
     { fromAmount: '1' },
     { toToken: { ...toToken, networkId: 'evm--10' } },
     { fromToken: { ...fromToken, contractAddress: '0xdef' } },
@@ -137,6 +172,19 @@ describe('swap savings before submission', () => {
     { providerKeys: [] },
   ])('drops stale or unusable savings for %p', (change) => {
     expect(getSwapQuoteSavings({ ...input, ...change })).toBeUndefined();
+  });
+
+  it('keeps savings at an inclusive provider limit with matching allowance', () => {
+    expect(
+      getSwapQuoteSavings({
+        ...input,
+        quote: {
+          ...quote,
+          limit: { min: '2', max: '2' },
+          allowanceResult: { allowanceTarget: '0xabc', amount: '2' },
+        },
+      })?.costSavings,
+    ).toBe('4.70');
   });
 
   it('only shows the newly selected provider after its own refresh response', () => {
