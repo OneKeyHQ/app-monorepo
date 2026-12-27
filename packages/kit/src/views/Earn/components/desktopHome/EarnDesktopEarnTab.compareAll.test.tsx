@@ -262,12 +262,38 @@ beforeAll(() => {
   // The list's fade-in, which jsdom has no Web Animations for
   Object.defineProperty(HTMLElement.prototype, 'animate', {
     configurable: true,
+    writable: true,
     value: () => undefined,
   });
 });
 afterEach(() => {
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+it('keeps an expanded match painted as earlier results change (OK-70434)', () => {
+  const animate = jest.spyOn(HTMLElement.prototype, 'animate');
+  const assets = props.trendingAssets.map((asset, index) => ({
+    ...asset,
+    symbol: index === 0 ? 'SUI' : 'USDai',
+    name: index === 0 ? 'SUI' : 'USDai',
+  }));
+  render(<EarnDesktopEarnTab {...props} trendingAssets={assets} />);
+  const search = screen.getByRole('textbox');
+  fireEvent.change(search, { target: { value: 'us' } });
+  const [sui, match] = getRows();
+  fireEvent.click(match);
+  expect(isOpen(match)).toBe(true);
+  animate.mockClear();
+
+  for (const value of ['u', 'us', 'u', 'us']) {
+    fireEvent.change(search, { target: { value } });
+    expect(Boolean(sui.closest('[hidden]'))).toBe(value === 'us');
+    expect(getRows()[1]).toBe(match);
+    expect(match.closest('[hidden]')).toBeNull();
+    expect(isOpen(match)).toBe(true);
+    expect(animate).not.toHaveBeenCalled();
+  }
 });
 
 // OK-69081: Compare all, pressed in the window an open row's offer opened,

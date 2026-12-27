@@ -19,6 +19,10 @@ import {
 } from '@testing-library/react';
 
 import { keepFirstFrame } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
+import {
+  ArbitrumSUSDai,
+  ArbitrumUSDai,
+} from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -5433,6 +5437,96 @@ describe('UniversalWithdraw share approval continuation', () => {
     };
     const footerButton = (screen: ReturnType<typeof render>) =>
       within(screen.getByTestId('form-footer')).getByRole('button');
+
+    it.each([
+      { isNative: false, code: 70_044 },
+      { isNative: true, code: 70_044 },
+      { isNative: false, code: 70_006 },
+    ])(
+      'holds only the USDai minimum across path checks (native=$isNative, code=$code, OK-70437)',
+      async ({ isNative, code }) => {
+        platformEnv.isNative = isNative;
+        const firstQuote = deferred<unknown>();
+        const nextQuote = deferred<unknown>();
+        const finalCheck = deferred<unknown>();
+        const feedback = {
+          code,
+          message:
+            code === 70_044
+              ? 'Minimum 1 sUSDai'
+              : 'Insufficient deposit balance',
+        };
+        const path = {
+          withdrawPath: {
+            data: {
+              confirmBoxes: [
+                {
+                  withdrawType: 'queued',
+                  title: { text: 'Processed on' },
+                  description: { text: '0.427 USDai' },
+                  subtitle: { text: 'Dec 31, 2026' },
+                },
+              ],
+            },
+          },
+        };
+        mockQuote
+          .mockReturnValueOnce(firstQuote.promise)
+          .mockReturnValue(nextQuote.promise);
+        mockCheckAmount
+          .mockResolvedValueOnce(feedback)
+          .mockResolvedValueOnce(feedback)
+          .mockReturnValue(finalCheck.promise);
+        const screen = render(
+          <UniversalWithdraw
+            {...underlyingProps}
+            networkId="evm--42161"
+            providerName="USDai"
+            tokenSymbol="sUSDai"
+            requestSymbol="USDai"
+            balance="1.692488"
+            initialAmount={undefined}
+            amountUnit="shares"
+            minAmount="1"
+            transactionInputTokenAddress={ArbitrumSUSDai}
+            transactionOutputTokenAddress={ArbitrumUSDai}
+            protocolVault={ArbitrumSUSDai}
+            withdrawalSafetyPolicy={undefined}
+            showSingleWithdrawPath={false}
+            protocolInfo={{
+              stakeTag: '',
+              networkId: 'evm--42161',
+              vault: ArbitrumSUSDai,
+              provider: 'USDai',
+              symbol: 'USDai',
+              providerDetail: { name: 'USD.AI', logoURI: '' },
+            }}
+          />,
+        );
+        fireEvent.change(screen.getByLabelText('amount'), {
+          target: { value: '0.423122' },
+        });
+        await screen.findByText(feedback.message);
+        await waitFor(() => expect(mockQuote).toHaveBeenCalledTimes(1));
+        await act(async () => firstQuote.resolve(path));
+        expect(Boolean(screen.queryByText(feedback.message))).toBe(
+          code === 70_044,
+        );
+        await waitFor(() => expect(mockQuote).toHaveBeenCalledTimes(2));
+        await act(async () => nextQuote.resolve(path));
+        await waitFor(() => expect(mockCheckAmount).toHaveBeenCalledTimes(3));
+        expect(Boolean(screen.queryByText(feedback.message))).toBe(
+          code === 70_044,
+        );
+        expect(footerButton(screen).hasAttribute('disabled')).toBe(true);
+        fireEvent.change(screen.getByLabelText('amount'), {
+          target: { value: '1.2' },
+        });
+        expect(screen.queryByText(feedback.message)).toBeNull();
+        await act(async () => finalCheck.resolve(feedback));
+        expect(screen.queryByText(feedback.message)).toBeNull();
+      },
+    );
 
     const goldProps: IProps = {
       ...underlyingProps,
