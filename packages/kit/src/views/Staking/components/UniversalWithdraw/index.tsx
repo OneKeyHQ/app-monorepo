@@ -2191,19 +2191,48 @@ export function UniversalWithdraw({
       ]),
     [accountAddress, requiresConfirmedWithdrawal, checkAmountRequestParams],
   );
+  // USDai has one queued path. Its share minimum is the same before and
+  // after the quote selects that path. Keep only that message across the
+  // automatic rechecks, without reusing a verdict or skipping a check.
+  const minimumScope =
+    earnUtils.isUSDaiProvider({ providerName: providerName ?? '' }) &&
+    (!selectedWithdrawType || selectedWithdrawType === 'queued') &&
+    areWithdrawAssetsReady &&
+    !isDisabled
+      ? JSON.stringify([
+          { ...checkAmountRequestParams, withdrawType: undefined },
+          accountAddress,
+          amountUnit,
+          checkAmountRetrySequence,
+          claimRefreshKey,
+          intl.locale,
+        ])
+      : undefined;
   const checkAmountLifecycleKey = JSON.stringify([
     checkAmountRequestKey,
     checkAmountRetrySequence,
     isWithdrawPathReady,
     areWithdrawAssetsReady,
     isDisabled,
+    minimumScope,
   ]);
-  const [checkAmountSettlement, setCheckAmountSettlement] = useState({
+  const [checkAmountSettlement, setCheckAmountSettlement] = useState<{
+    key: string;
+    settled: boolean;
+    minimumScope?: string;
+  }>({
     key: checkAmountLifecycleKey,
     settled: false,
   });
   if (checkAmountSettlement.key !== checkAmountLifecycleKey) {
-    setCheckAmountSettlement({ key: checkAmountLifecycleKey, settled: false });
+    setCheckAmountSettlement({
+      key: checkAmountLifecycleKey,
+      settled: false,
+      minimumScope:
+        checkAmountSettlement.minimumScope === minimumScope
+          ? minimumScope
+          : undefined,
+    });
   }
   useLayoutEffect(() => {
     checkAmountRequestKeyRef.current = checkAmountRequestKey;
@@ -2215,12 +2244,15 @@ export function UniversalWithdraw({
       requestKey,
       settlementKey,
       params,
+      messageScope,
     }: {
       requestId: number;
       requestKey: string;
       settlementKey: string;
       params: typeof checkAmountRequestParams;
+      messageScope?: string;
     }) => {
+      let minimumMessageScope: string | undefined;
       try {
         const response =
           await backgroundApiProxy.serviceStaking.checkAmount(params);
@@ -2240,6 +2272,9 @@ export function UniversalWithdraw({
           setCheckoutAmountMessage('');
           setCheckAmountAlerts(verdict.alerts);
         } else {
+          if (response.code === 70_044 && verdict.message) {
+            minimumMessageScope = messageScope;
+          }
           setCheckoutAmountMessage(
             verdict.message ??
               intl.formatMessage({
@@ -2272,7 +2307,11 @@ export function UniversalWithdraw({
             requestKey,
           })
         ) {
-          setCheckAmountSettlement({ key: settlementKey, settled: true });
+          setCheckAmountSettlement({
+            key: settlementKey,
+            settled: true,
+            minimumScope: minimumMessageScope,
+          });
           setCheckAmountLoading(false);
         }
       }
@@ -2307,6 +2346,7 @@ export function UniversalWithdraw({
       requestId,
       requestKey,
       settlementKey: checkAmountLifecycleKey,
+      messageScope: minimumScope,
     });
 
     return () => {
@@ -2326,6 +2366,7 @@ export function UniversalWithdraw({
     checkAmountRetrySequence,
     checkAmountRequestParams,
     debouncedCheckAmount,
+    minimumScope,
     isCancelWithdrawal,
   ]);
 
@@ -2687,7 +2728,7 @@ export function UniversalWithdraw({
   );
 
   // Only the settled check of the amount, path and retry on screen counts:
-  // until it settles the form shows no verdict and holds its button. Pending
+  // pending checks hold the button even when a minimum stays visible. Pending
   // mirrors isCheckableAmount in the check effect, so it never waits for a
   // check that is not made.
   const hasCurrentCheckAmountResult =
@@ -2710,9 +2751,13 @@ export function UniversalWithdraw({
     availableAmount.isFinite() &&
     availableAmount.gte(0) &&
     new BigNumber(amountValue).gt(availableAmount);
+  const recheckingMinimum =
+    isCurrentCheckAmountPending &&
+    !!minimumScope &&
+    checkAmountSettlement.minimumScope === minimumScope;
   const isCheckAmountMessageError =
     isOverBalance ||
-    (hasCurrentCheckAmountResult &&
+    ((hasCurrentCheckAmountResult || recheckingMinimum) &&
       amountValue.length > 0 &&
       !!checkAmountMessage);
   const amountErrorText = isOverBalance
