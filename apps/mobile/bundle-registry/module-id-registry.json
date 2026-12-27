@@ -28610,6 +28610,7 @@
     "packages/kit/src/views/Swap/components/SwapTxHistoryAvatar.tsx": 21754,
     "packages/kit/src/views/Swap/components/SwapTxHistoryListCell.tsx": 13598,
     "packages/kit/src/views/Swap/components/TransactionLossNetworkFeeExceedDialog.tsx": 7797,
+    "packages/kit/src/views/Swap/hooks/resolveSwapNetworkAccount.ts": 11688,
     "packages/kit/src/views/Swap/hooks/swapBroadcastSuccess.ts": 11528,
     "packages/kit/src/views/Swap/hooks/swapMarketJumpIntent.ts": 21801,
     "packages/kit/src/views/Swap/hooks/swapNavigationUtils.ts": 1591,
