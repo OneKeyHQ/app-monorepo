@@ -209,12 +209,12 @@ describe('USD.AI USDC swaps', () => {
     expect(() => verifyUSDaiSwap(request)).toThrow();
   });
 
-  it('accepts empty or custom LI.FI calldata integrator values when all fund invariants hold (OK-70279)', () => {
+  it('accepts empty or OneKey LI.FI calldata integrator values when all fund invariants hold (OK-70279)', () => {
     const splitFeeLegs = [
       leg('3000', ArbitrumUSDC),
       leg('997000', ArbitrumSUSDai),
     ];
-    for (const integrator of ['', 'onekey', 'other']) {
+    for (const integrator of ['', 'onekey']) {
       expect(
         verifyUSDaiSwap(fixture({ direct: true, integrator }).request).spender,
       ).toBe(router);
@@ -250,6 +250,7 @@ describe('USD.AI USDC swaps', () => {
     }
     for (const args of [
       { receiver: other },
+      { integrator: 'other' },
       { minimum: '989999' },
       { legs: [leg('1000000', other)] },
       { legs: [leg('999999', ArbitrumPYUSD)] },
