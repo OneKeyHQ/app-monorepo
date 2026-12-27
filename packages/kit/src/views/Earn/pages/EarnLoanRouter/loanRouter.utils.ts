@@ -3,9 +3,13 @@ import BigNumber from 'bignumber.js';
 import type { ColorTokens } from '@onekeyhq/components';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
-import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
+import {
+  EBorrowProviderEnum,
+  type IBorrowMarketItem,
+} from '@onekeyhq/shared/types/staking';
 
 import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
@@ -282,6 +286,13 @@ export function changeLoanPickNetwork(
     : { ...pick, networkId };
 }
 
+const WRAPPED_SOL_MINT = 'So11111111111111111111111111111111111111112';
+const isWrappedSolBorrow = (pick: IEarnAssetPick) =>
+  pick.kind === 'token' &&
+  pick.networkId === getNetworkIdsMap().sol &&
+  pick.symbol === 'SOL' &&
+  pick.contractAddress === WRAPPED_SOL_MINT;
+
 /**
  * Every market and pair the two picks take in: a token on a side, or any
  * token of a kind there, on the picks' network or on every network. Never a
@@ -293,9 +304,11 @@ export function buildLoanRoutesForPicks({
   borrow,
   stableSymbols,
   directoryRouteKey,
+  borrowReserveKey,
 }: {
   markets: IEarnDesktopMarketReserves[];
   directoryRouteKey?: string;
+  borrowReserveKey?: string;
   collateral: IEarnAssetPick;
   borrow: IEarnAssetPick;
   stableSymbols: Set<string>;
@@ -319,15 +332,29 @@ export function buildLoanRoutesForPicks({
         stableSymbols,
       }),
     );
-    const lent = assets.borrow.filter((asset) =>
-      isInAssetPick({
+    const lent = assets.borrow.filter((asset) => {
+      if (borrowReserveKey && isWrappedSolBorrow(borrow)) {
+        return (
+          asset.token.symbol === 'SOL' &&
+          asset.token.networkId === networkId &&
+          asset.token.decimals === 9 &&
+          (asset.token.address === '' ||
+            asset.token.address === WRAPPED_SOL_MINT) &&
+          entry.market.provider.toLowerCase() === EBorrowProviderEnum.Kamino &&
+          Boolean(asset.reserveAddress) &&
+          borrow.networkId === networkId &&
+          borrowReserveKey ===
+            `${buildBorrowMarketKey(entry.market)}|${asset.reserveAddress}`
+        );
+      }
+      return isInAssetPick({
         symbol: asset.token.symbol,
         contractAddress: asset.token.address,
         networkId,
         pick: borrow,
         stableSymbols,
-      }),
-    );
+      });
+    });
     supplied.forEach((supply) => {
       lent.forEach((loan) => {
         if (
@@ -717,18 +744,35 @@ export function getLoanBorrowOptions({
 export function pickLoanBorrowPick({
   markets,
   directoryRouteKey,
+  borrowReserveKey,
   collateral,
   current,
   stableSymbols,
   networkId,
 }: {
   directoryRouteKey?: string;
+  borrowReserveKey?: string;
   markets: IEarnDesktopMarketReserves[];
   collateral: IEarnAssetPick;
   current: IEarnAssetPick;
   stableSymbols: Set<string>;
   networkId?: string;
 }): IEarnAssetPick | undefined {
+  // Native reserves do not appear in the selector's contract list.
+  if (
+    borrowReserveKey &&
+    isWrappedSolBorrow(current) &&
+    current.networkId === networkId &&
+    buildLoanRoutesForPicks({
+      markets,
+      directoryRouteKey,
+      borrowReserveKey,
+      collateral,
+      borrow: current,
+      stableSymbols,
+    }).length
+  )
+    return current;
   const lent = scopeAssetSelectTokens(
     buildLoanSelectTokens({
       markets,

@@ -5,6 +5,7 @@ import type {
   EModalStakingRoutes,
   IModalStakingParamList,
 } from '@onekeyhq/shared/src/routes';
+import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 
 import { buildBorrowMarketKey } from '../../../borrowMarketKey';
 
@@ -55,6 +56,15 @@ export function buildReserveBorrowParams({
   const loan = {
     borrow: symbol,
     borrowContractAddress: contractAddress || undefined,
+    // Kamino quotes the mint in reserve-detail but lists its native SOL
+    // reserve without a contract. Carry the exact reserve for that case.
+    borrowReserveKey:
+      market.provider.toLowerCase() === EBorrowProviderEnum.Kamino &&
+      market.marketAddress &&
+      reserveAddress &&
+      symbol === 'SOL'
+        ? `${marketKey}|${reserveAddress}`
+        : undefined,
     networkId: market.networkId,
     wide,
   };

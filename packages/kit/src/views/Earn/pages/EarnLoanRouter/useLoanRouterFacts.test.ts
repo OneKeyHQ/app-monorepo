@@ -684,3 +684,35 @@ it('refuses a loan that leans on collateral switched off, not a supply alone', a
     ),
   ).resolves.toBe(true);
 });
+
+it('keeps an explicitly disabled account reserve unavailable for borrowing', async () => {
+  const market = { ...route.market, provider: 'kamino', networkId: 'sol--101' };
+  mockGetReserves.mockResolvedValueOnce({
+    borrow: {
+      assets: [
+        {
+          reserveAddress: 'SolReserve',
+          token: { symbol: 'SOL' },
+          canBeBorrowed: false,
+        },
+      ],
+    },
+  });
+  const position = await readLoanRoutePosition({
+    route: {
+      ...route,
+      market,
+      borrow: {
+        ...route.borrow,
+        networkId: market.networkId,
+        symbol: 'SOL',
+        address: '',
+        reserveAddress: 'SolReserve',
+        decimals: 9,
+      },
+    },
+    networkAccountId: 'account',
+    expectedAccountAddress: 'AbC',
+  });
+  expect(position?.canBorrowHere).toBe(false);
+});

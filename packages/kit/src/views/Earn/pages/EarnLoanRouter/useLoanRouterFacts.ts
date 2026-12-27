@@ -21,6 +21,7 @@ import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowBalanceRawAmount } from '../../../Borrow/components/borrowBalance.utils';
 import { shouldUseAaveNativeGateway } from '../../../Borrow/components/borrowNativeReserve.utils';
+import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import {
   countsAsLoanCollateral,
   readLoanHealth,
@@ -349,12 +350,14 @@ export async function readLoanRoutePosition({
     summarizeLoanPositionYield(reserves);
   // With an account the list holds only what it can borrow here: Aave's
   // E-Mode leaves out the assets outside its category
-  const lent = (reserves.borrow?.assets ?? []).find((asset) =>
-    isSameReserve(
-      { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
-      borrowKey,
-      market.networkId,
-    ),
+  const lent = (reserves.borrow?.assets ?? []).find(
+    (asset) =>
+      isBorrowAssetVisible(asset) &&
+      isSameReserve(
+        { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
+        borrowKey,
+        market.networkId,
+      ),
   );
   const supplyAssets = reserves.supply?.assets ?? [];
   const held = supplyAssets.find((asset) =>

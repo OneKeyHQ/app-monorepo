@@ -1,5 +1,7 @@
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 
+import { buildReserveBorrowParams } from '../../../Borrow/pages/ReserveDetails/components/reservePosition.utils';
+
 import {
   buildLoanRoutes,
   buildLoanRoutesForPicks,
@@ -1828,5 +1830,147 @@ describe('pickLoanBarPrices', () => {
       pickLoanBarPrices({ routes, byRoute, pickedKey: 'gone', fallback }),
     ).toBe(fallback);
     expect(pickLoanBarPrices({ routes, byRoute })).toBeUndefined();
+  });
+});
+
+describe('Kamino SOL reserve detail to loan routes', () => {
+  const networkId = 'sol--101';
+  const mint = 'So11111111111111111111111111111111111111112';
+  const source = { provider: 'kamino', networkId, marketAddress: 'Main' };
+  const reserveAddress = 'SolReserve';
+  const sol = {
+    ...borrowAsset('SOL'),
+    reserveAddress,
+    token: { ...token('SOL', ''), networkId, decimals: 9 },
+  };
+  const entry = (asset = sol, address = 'Main') => {
+    const result = market(
+      'Main',
+      address,
+      ['PYUSD', 'USDC'].map((symbol) => ({
+        ...supplyAsset(symbol),
+        reserveAddress: `${symbol}Reserve`,
+        token: { ...token(symbol, `${symbol}Mint`), networkId, decimals: 6 },
+      })),
+      [
+        asset,
+        {
+          ...borrowAsset('USDT'),
+          reserveAddress: 'UsdtReserve',
+          token: { ...token('USDT', 'UsdtMint'), networkId, decimals: 6 },
+        },
+      ],
+    );
+    return {
+      ...result,
+      market: {
+        ...result.market,
+        provider: 'kamino',
+        networkId,
+        network: { networkId, name: 'Solana', logoURI: '' },
+      },
+    };
+  };
+  const options = (contractAddress = mint, supplied = true) => {
+    const params = buildReserveBorrowParams({
+      market: source,
+      symbol: 'SOL',
+      contractAddress,
+      reserveAddress,
+      wide: true,
+      collateral: supplied
+        ? {
+            symbol: 'PYUSD',
+            reserveAddress: 'PYUSDReserve',
+            contractAddress: 'PYUSDMint',
+          }
+        : undefined,
+    });
+    return {
+      markets: [entry()],
+      stableSymbols: new Set(['PYUSD', 'USDC']),
+      ...params,
+      collateral: params.collateralClass
+        ? {
+            kind: 'class' as const,
+            assetClass: params.collateralClass,
+            networkId,
+          }
+        : {
+            kind: 'token' as const,
+            symbol: params.collateral,
+            networkId,
+            contractAddress: params.collateralContractAddress,
+          },
+      borrow: {
+        kind: 'token' as const,
+        symbol: params.borrow,
+        networkId,
+        contractAddress: params.borrowContractAddress,
+      },
+    };
+  };
+
+  it('opens the same native reserve for an existing position or a stable class', () => {
+    const request = options();
+    expect(buildLoanRoutesForPicks(request)).toMatchObject([
+      {
+        key: request.routeKey,
+        borrow: { address: '', reserveAddress, symbol: 'SOL' },
+      },
+    ]);
+    expect(
+      buildLoanRoutesForPicks(options(mint, false)).map(
+        (r) => r.collateral.symbol,
+      ),
+    ).toEqual(['PYUSD', 'USDC']);
+    expect(
+      pickLoanBorrowPick({
+        ...request,
+        current: request.borrow,
+        collateral: USDC,
+      }),
+    ).toEqual(request.borrow);
+  });
+
+  it('matches the same provider through a mixed-case reserve link', () => {
+    const request = options();
+    const linked = buildReserveBorrowParams({
+      market: { ...source, provider: 'Kamino' },
+      symbol: 'SOL',
+      contractAddress: mint,
+      reserveAddress,
+      wide: true,
+    });
+    const listed = entry();
+    listed.market.provider = 'KAMINO';
+    expect(
+      buildLoanRoutesForPicks({
+        ...request,
+        markets: [listed],
+        borrowReserveKey: linked.borrowReserveKey,
+      }),
+    ).toHaveLength(1);
+  });
+
+  it('does not alias unrelated mints, markets, reserves or unavailable assets', () => {
+    expect(buildLoanRoutesForPicks(options('unknown'))).toEqual([]);
+    expect(
+      buildLoanRoutesForPicks({ ...options(), borrowReserveKey: undefined }),
+    ).toEqual([]);
+    expect(
+      buildLoanRoutesForPicks({
+        ...options(),
+        markets: [
+          entry(sol, 'main'),
+          entry({ ...sol, token: { ...sol.token, networkId: 'evm--1' } }),
+          entry({ ...sol, token: { ...sol.token, decimals: 18 } }),
+          entry({ ...sol, token: { ...sol.token, address: mint } }, 'Other'),
+          entry({ ...sol, reserveAddress: 'solReserve' }),
+          entry({ ...sol, canBeBorrowed: false }),
+          entry({ ...sol, token: { ...sol.token, address: 'unknown' } }),
+        ],
+      }),
+    ).toEqual([]);
   });
 });

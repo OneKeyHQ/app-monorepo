@@ -637,6 +637,7 @@ function EarnLoanRouterPage() {
     collateral: routeCollateral,
     collateralContractAddress,
     borrowContractAddress,
+    borrowReserveKey,
     borrow: routeBorrow,
     collateralClass: routeCollateralClass,
     borrowClass: routeBorrowClass,
@@ -1254,10 +1255,18 @@ function EarnLoanRouterPage() {
         markets,
         collateral: collateralScoped,
         borrow: borrowScoped,
+        borrowReserveKey,
         stableSymbols,
         directoryRouteKey,
       }),
-    [borrowScoped, collateralScoped, directoryRouteKey, markets, stableSymbols],
+    [
+      borrowReserveKey,
+      borrowScoped,
+      collateralScoped,
+      directoryRouteKey,
+      markets,
+      stableSymbols,
+    ],
   );
   const {
     byRoute,
@@ -2125,6 +2134,7 @@ function EarnLoanRouterPage() {
       resetLoan();
       const current = changeLoanPickNetwork(borrowPick, pick.networkId);
       const nextBorrow = pickLoanBorrowPick({
+        borrowReserveKey,
         markets,
         directoryRouteKey,
         collateral: pick,
@@ -2136,6 +2146,7 @@ function EarnLoanRouterPage() {
     },
     [
       borrowPick,
+      borrowReserveKey,
       clearActiveHandoff,
       directoryRouteKey,
       markets,
@@ -2198,6 +2209,7 @@ function EarnLoanRouterPage() {
       const current = changeLoanPickNetwork(borrowPick, networkId);
       const nextBorrow = scopeLoanPick(
         pickLoanBorrowPick({
+          borrowReserveKey,
           markets,
           directoryRouteKey,
           collateral: nextCollateral,
@@ -2216,6 +2228,7 @@ function EarnLoanRouterPage() {
     },
     [
       borrowPick,
+      borrowReserveKey,
       clearActiveHandoff,
       collateralPick,
       directoryRouteKey,
@@ -3137,6 +3150,7 @@ function EarnLoanRouterPage() {
                 collateralPick.kind === 'token'
                   ? collateralPick.contractAddress
                   : undefined,
+              borrowReserveKey,
               borrowContractAddress:
                 borrowPick.kind === 'token'
                   ? borrowPick.contractAddress
@@ -3172,6 +3186,7 @@ function EarnLoanRouterPage() {
     },
     [
       borrowPick,
+      borrowReserveKey,
       byRoute,
       collateralAmount,
       collateralPick,
