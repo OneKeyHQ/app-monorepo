@@ -817,6 +817,7 @@ function TokenOffers({
   // A new order comes in with a fade instead of rows jumping in one frame
   const offerRowsRef = useEarnDesktopFadeIn(
     `${offerSort.key}-${offerSort.direction}`,
+    { isEnabled: sortedOffers.length > 1 },
   );
 
   // What each offer holds of the token
