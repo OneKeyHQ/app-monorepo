@@ -67,9 +67,15 @@ export function getSwapQuoteSavings({
     if ((quote.kind === ESwapQuoteKind.BUY) !== Boolean(toAmountIsInput)) {
       return undefined;
     }
-    if (!quote.isWrapped && !quote.allowanceResult) {
+    // Approval can proceed without a price, but an estimate still needs
+    // the price that was sent. Wrapped pairs have no price field.
+    if (!quote.isWrapped) {
       const rate = new BigNumber(limitPrice?.rate ?? '');
-      if (!rate.isFinite() || !rate.gt(0)) {
+      if (
+        !rate.isFinite() ||
+        !rate.gt(0) ||
+        (!scaledLimitPriceKey && !rate.eq(event.userMarketPriceRate ?? ''))
+      ) {
         return undefined;
       }
     }

@@ -132,6 +132,7 @@ describe('swap savings before submission', () => {
       const limit = {
         ...input,
         swapType: ESwapTabSwitchType.LIMIT,
+        event: { ...input.event, userMarketPriceRate: '2400' },
         quote: { ...quote, kind, protocol: EProtocolOfExchange.LIMIT },
         toAmountIsInput: kind === ESwapQuoteKind.BUY,
         limitPrice: { fromToken, toToken, rate: '2400' },
@@ -152,6 +153,7 @@ describe('swap savings before submission', () => {
       const limit = {
         ...input,
         swapType: ESwapTabSwitchType.LIMIT,
+        event: { ...input.event, userMarketPriceRate: '2400' },
         quote: { ...quote, kind, protocol: EProtocolOfExchange.LIMIT },
         toAmountIsInput: kind === ESwapQuoteKind.BUY,
       };
@@ -163,6 +165,37 @@ describe('swap savings before submission', () => {
           }),
         ).toBeUndefined();
       }
+    },
+  );
+
+  it.each([ESwapQuoteKind.SELL, ESwapQuoteKind.BUY])(
+    'matches the requested %s limit price even when approval is needed',
+    (kind) => {
+      const limit = {
+        ...input,
+        swapType: ESwapTabSwitchType.LIMIT,
+        quote: {
+          ...quote,
+          kind,
+          protocol: EProtocolOfExchange.LIMIT,
+          allowanceResult: { allowanceTarget: '0xabc', amount: '2' },
+        },
+        toAmountIsInput: kind === ESwapQuoteKind.BUY,
+        event: { ...input.event, userMarketPriceRate: '2400' },
+        limitPrice: { fromToken, toToken, rate: '2400.00' },
+      };
+      expect(getSwapQuoteSavings(limit)?.costSavings).toBe('4.70');
+      for (const rate of ['0', '2500']) {
+        expect(
+          getSwapQuoteSavings({
+            ...limit,
+            limitPrice: { ...limit.limitPrice, rate },
+          }),
+        ).toBeUndefined();
+      }
+      expect(
+        getSwapQuoteSavings({ ...limit, event: input.event }),
+      ).toBeUndefined();
     },
   );
 
