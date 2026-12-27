@@ -13,7 +13,7 @@ import type { IStakeTaskProgressStep } from './StakeProgress';
 jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }) =>
-      id === 'feedback.transaction_submitted' ? 'Submitted' : id,
+      id === 'feedback.transaction_submitted' ? 'Transaksi telah dikirim' : id,
   }),
 }));
 
@@ -69,11 +69,17 @@ jest.mock('@onekeyhq/components', () => ({
   SizableText: ({
     children,
     color,
+    'aria-label': ariaLabel,
   }: {
     children: ReactNode;
     color?: string;
+    'aria-label'?: string;
   }) => (
-    <span data-testid="task-step-label" data-color={color}>
+    <span
+      data-testid="task-step-label"
+      data-color={color}
+      aria-label={ariaLabel}
+    >
       {children}
     </span>
   ),
@@ -121,7 +127,7 @@ describe('StakeTaskProgress', () => {
     );
   });
 
-  it('marks a deposit as submitted without showing it as chain-confirmed', () => {
+  it('keeps the submitted status accessible without extending the label or showing confirmation', () => {
     const steps: IStakeTaskProgressStep[] = [
       { id: 'wrap', label: 'Wrap', status: 'completed' },
       { id: 'approve', label: 'Approve', status: 'completed' },
@@ -129,12 +135,13 @@ describe('StakeTaskProgress', () => {
     ];
     render(<StakeTaskProgress steps={steps} />);
 
-    expect(labels()).toEqual(['Wrap', 'Approve', 'Deposit (Submitted)']);
+    expect(labels()).toEqual(['Wrap', 'Approve', 'Deposit']);
+    expect(screen.getByLabelText('Deposit (Transaksi telah dikirim)')).toBe(
+      screen.getByText('Deposit'),
+    );
     expect(screen.getAllByLabelText('Completed')).toHaveLength(2);
     expect(
-      within(stepContainer('Deposit (Submitted)')).queryByLabelText(
-        'Completed',
-      ),
+      within(stepContainer('Deposit')).queryByLabelText('Completed'),
     ).toBeNull();
   });
 

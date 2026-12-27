@@ -525,7 +525,7 @@ export function useEarnWays({
   if (fundingRun) {
     activeFundingAddress = fundingRun.tokenAddress;
   } else if (need) {
-    activeFundingAddress = getEarnWayTokenAddress(need.token);
+    activeFundingAddress = getEarnWayTokenAddress(need.token, need.networkId);
   }
   const {
     fundingTxKey,
@@ -632,7 +632,7 @@ export function useEarnWays({
     const target = {
       networkId: need.networkId,
       accountId: need.accountId,
-      tokenAddress: getEarnWayTokenAddress(need.token),
+      tokenAddress: getEarnWayTokenAddress(need.token, need.networkId),
     };
     const sent = readEarnSentTransfer(sentKey);
     if (sent)
@@ -661,7 +661,7 @@ export function useEarnWays({
       needKey,
       networkId: need.networkId,
       accountId: need.accountId,
-      tokenAddress: getEarnWayTokenAddress(need.token),
+      tokenAddress: getEarnWayTokenAddress(need.token, need.networkId),
     };
     if (sent) {
       const isOver = !order || isSwapHistoryTerminalStatus(order.status);
@@ -982,7 +982,7 @@ export function useEarnWays({
         needKey: wayNeedKey,
         networkId: target.networkId,
         accountId: target.accountId,
-        tokenAddress: getEarnWayTokenAddress(target.token),
+        tokenAddress: getEarnWayTokenAddress(target.token, target.networkId),
         startedAt,
         startHeld: target.held,
         isTransfer: isTransferRef.current,
@@ -1135,7 +1135,7 @@ export function useEarnWays({
           needKey: wayNeedKey,
           networkId: target.networkId,
           accountId: target.accountId,
-          tokenAddress: getEarnWayTokenAddress(target.token),
+          tokenAddress: getEarnWayTokenAddress(target.token, target.networkId),
           startedAt: Date.now(),
           startHeld: target.held,
         });

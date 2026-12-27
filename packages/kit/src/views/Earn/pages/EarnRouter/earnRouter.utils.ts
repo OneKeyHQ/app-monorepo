@@ -215,11 +215,21 @@ export function getEarnContractBalance(
 }
 
 // Pay with starts on the deposit token when the wallet holds it, else on the
-// most valuable token the wallet holds on that network
+// most valuable token the wallet holds on that network that can fund it
 export function pickDefaultPayToken(
   tokens: IEarnRouterPayToken[],
+  funding?: IEarnDepositFunding,
 ): IEarnRouterPayToken | undefined {
-  return tokens.find((item) => item.isDepositToken) ?? tokens[0];
+  const deposit = tokens.find((item) => item.isDepositToken);
+  if (deposit) return deposit;
+  if (funding) {
+    if (!canPayEarnDepositWithOtherTokens(funding, false)) return undefined;
+    return (
+      tokens.find((item) => canFundEarnDepositOnNetwork(item, funding)) ??
+      tokens[0]
+    );
+  }
+  return tokens[0];
 }
 
 /**
@@ -348,6 +358,8 @@ export type IEarnDepositFunding = {
   // False where the protocol runs the stake itself: no combined order of a
   // swap and the deposit; another token pays in two steps through Swap
   supportsSwapFunding?: boolean;
+  /** True where the two-step standalone Swap flow (useEarnWays) can run */
+  supportsStandaloneSwap?: boolean;
 };
 
 export function canFundEarnDepositOnNetwork(
@@ -367,7 +379,8 @@ export function canFundEarnDepositOnNetwork(
   if (mode === 'direct' || mode === 'zap') {
     return true;
   }
-  // A protocol that runs the deposit itself (Unitas) is paid here too: the
+  // A protocol that runs the deposit itself (Unitas), or a non-EVM contract
+  // token (Solana Kamino), is paid here too where standalone ways run: the
   // swap is a step of its own, then the deposit (12-10)
   if (
     mode !== 'swapThenDeposit' ||
@@ -378,15 +391,25 @@ export function canFundEarnDepositOnNetwork(
   ) {
     return false;
   }
+  const output = {
+    networkId: depositNetworkId,
+    contractAddress: depositToken.address ?? '',
+    isNative: depositToken.isNative,
+    decimals: depositToken.decimals,
+    balanceMultiplier: depositToken.balanceMultiplier,
+  };
+  if (funding.supportsStandaloneSwap !== false) {
+    return canVerifyEarnStandaloneSwapOutput({
+      payNetworkId: payToken.networkId,
+      token: output,
+    });
+  }
+  if (funding.supportsSwapFunding === false) {
+    return false;
+  }
   return canVerifyEarnSwapOutput({
     payNetworkId: payToken.networkId,
-    token: {
-      networkId: depositNetworkId,
-      contractAddress: depositToken.address ?? '',
-      isNative: depositToken.isNative,
-      decimals: depositToken.decimals,
-      balanceMultiplier: depositToken.balanceMultiplier,
-    },
+    token: output,
   });
 }
 
@@ -407,19 +430,26 @@ export function canPayEarnDepositWithOtherTokens(
   // on its own network is swapped first too, each then deposited on the
   // next press (12-10)
   if (acrossNetworks) return true;
-  // On one network the swap and the deposit are one order, which a protocol
-  // that runs the deposit itself can't follow
-  if (funding.supportsSwapFunding === false) return false;
   if (depositToken?.decimals === undefined) return false;
+  const output = {
+    networkId: depositNetworkId,
+    contractAddress: depositToken.address ?? '',
+    isNative: depositToken.isNative,
+    decimals: depositToken.decimals,
+    balanceMultiplier: depositToken.balanceMultiplier,
+  };
+  if (funding.supportsStandaloneSwap) {
+    return canVerifyEarnStandaloneSwapOutput({
+      payNetworkId: depositNetworkId,
+      token: output,
+    });
+  }
+  // On one network without standalone ways, the swap and the deposit are one
+  // combined order, which a protocol that runs the deposit itself can't follow
+  if (funding.supportsSwapFunding === false) return false;
   return canVerifyEarnSwapOutput({
     payNetworkId: depositNetworkId,
-    token: {
-      networkId: depositNetworkId,
-      contractAddress: depositToken.address ?? '',
-      isNative: depositToken.isNative,
-      decimals: depositToken.decimals,
-      balanceMultiplier: depositToken.balanceMultiplier,
-    },
+    token: output,
   });
 }
 
@@ -1031,6 +1061,7 @@ export function buildEarnSwapToken({
     name?: string;
     logoURI?: string;
     isNative?: boolean;
+    balanceMultiplier?: string;
   };
   priceUsd?: string;
 }): ISwapToken {
@@ -1042,6 +1073,9 @@ export function buildEarnSwapToken({
     decimals: token.decimals,
     name: token.name ?? token.symbol,
     logoURI: token.logoURI,
+    ...(token.balanceMultiplier !== undefined
+      ? { balanceMultiplier: token.balanceMultiplier }
+      : {}),
     price: priceUsd,
     ...(priceUsd !== undefined ? { currency: 'usd' } : {}),
   };
@@ -1193,6 +1227,43 @@ export function canVerifyEarnSwapOutput({
     networkUtils.isEvmNetwork({ networkId: token.networkId }) &&
     !token.isNative &&
     EVM_TOKEN_ADDRESS.test(token.contractAddress) &&
+    Number.isInteger(token.decimals) &&
+    token.decimals >= 0 &&
+    token.decimals <= 255 &&
+    tokenRebaseUtils.equalBalanceMultipliers(token.balanceMultiplier, '1')
+  );
+}
+
+/**
+ * Whether a two-step standalone same-network swap (12-10) can measure what
+ * landed from the wallet's balance growth: a non-native contract token with
+ * plain balances on the paying network. Native gas coins (whose own balance
+ * also pays network fees) and rebasing tokens remain excluded.
+ */
+export function canVerifyEarnStandaloneSwapOutput({
+  payNetworkId,
+  token,
+}: {
+  payNetworkId: string;
+  token: Pick<
+    ISwapTokenBase,
+    | 'networkId'
+    | 'contractAddress'
+    | 'isNative'
+    | 'decimals'
+    | 'balanceMultiplier'
+  >;
+}) {
+  const contractAddress = token.contractAddress.trim();
+  const hasValidContract = networkUtils.isEvmNetwork({
+    networkId: payNetworkId,
+  })
+    ? EVM_TOKEN_ADDRESS.test(contractAddress)
+    : Boolean(contractAddress);
+  return (
+    token.networkId === payNetworkId &&
+    !token.isNative &&
+    hasValidContract &&
     Number.isInteger(token.decimals) &&
     token.decimals >= 0 &&
     token.decimals <= 255 &&

@@ -29,6 +29,7 @@ import {
   isBorrowReservesPending,
 } from '../borrowDataStatus';
 import { getBorrowEarnAccountId } from '../borrowEarnAccount';
+import { getBorrowMarketAlerts } from '../borrowMarketAlerts';
 import {
   BorrowProvider,
   buildBorrowMarketKey,
@@ -196,9 +197,8 @@ const BorrowHomeContent = memo(
     });
     const visibleEModeStatus = isEModeStatusError ? null : eModeStatus;
     const healthFactorAlerts = overviewData.healthFactorData?.alerts;
-    // Keep the actionable health-factor alert alongside the summary metric.
     const alerts = useMemo(
-      () => [...(reserves.data?.alerts ?? []), ...(healthFactorAlerts ?? [])],
+      () => getBorrowMarketAlerts(reserves.data?.alerts, healthFactorAlerts),
       [reserves.data?.alerts, healthFactorAlerts],
     );
     const accountId = activeAccount.account?.id ?? '';

@@ -4,9 +4,9 @@ import {
   filterSwapHistoryPendingList,
   useInAppNotificationAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification';
-import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { isSwapHistoryTerminalStatus } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
 export type IEModeFundingIntent = {
@@ -108,7 +108,16 @@ export function matchesFundingIntent({
   ) {
     return false;
   }
-  if (!equalsIgnoreCase(toToken.contractAddress, intent.tokenAddress)) {
+  if (
+    normalizeTokenContractAddress({
+      networkId,
+      contractAddress: toToken.contractAddress,
+    }) !==
+    normalizeTokenContractAddress({
+      networkId,
+      contractAddress: intent.tokenAddress,
+    })
+  ) {
     return false;
   }
   const receiverAccountId = history.accountInfo?.receiver?.accountId;

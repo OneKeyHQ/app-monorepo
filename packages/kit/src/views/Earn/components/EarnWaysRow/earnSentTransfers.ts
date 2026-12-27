@@ -52,7 +52,7 @@ export function buildEarnWayNeedKey(
     purpose,
     need.networkId,
     need.accountId,
-    getEarnWayTokenAddress(need.token),
+    getEarnWayTokenAddress(need.token, need.networkId),
   ]);
 }
 
@@ -71,7 +71,7 @@ export function buildEarnTransferKey({
     needKey,
     source.networkId,
     source.accountId ?? '',
-    getEarnWayTokenAddress(source.token),
+    getEarnWayTokenAddress(source.token, source.networkId),
     amount.isFinite() ? amount.toFixed() : fromAmount,
   ]);
 }

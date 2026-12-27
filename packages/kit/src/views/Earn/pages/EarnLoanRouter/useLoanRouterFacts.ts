@@ -21,8 +21,10 @@ import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowBalanceRawAmount } from '../../../Borrow/components/borrowBalance.utils';
 import { shouldUseAaveNativeGateway } from '../../../Borrow/components/borrowNativeReserve.utils';
+import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import {
   countsAsLoanCollateral,
+  isSameLoanAsset,
   readLoanHealth,
   summarizeLoanPosition,
   summarizeLoanPositionYield,
@@ -36,6 +38,7 @@ import {
   isSameReserve,
   parseLoanFigure,
 } from './loanRouter.utils';
+import { isAaveWrappedNativeCollateralRoute } from './loanWrappedFunding';
 
 import type { ILoanRoute, ILoanRouteFacts } from './loanRouter.utils';
 
@@ -297,6 +300,15 @@ export async function readLoanRoutePosition({
     reserveAddress: route.collateral.reserveAddress,
     symbol: route.collateral.symbol,
   };
+  const isAaveWrappedNative = isAaveWrappedNativeCollateralRoute(route);
+  const suppliedAssets = reserves.supplied?.assets ?? [];
+  const hasExactCollateralSupplied = suppliedAssets.some((asset) =>
+    isSameReserve(
+      { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
+      collateralKey,
+      market.networkId,
+    ),
+  );
   const borrowKey = {
     reserveAddress: route.borrow.reserveAddress,
     symbol: route.borrow.symbol,
@@ -306,7 +318,7 @@ export async function readLoanRoutePosition({
   let invalidCollateralAmount = false;
   let collateralWeighted = 0;
   let collateralOff: true | undefined;
-  (reserves.supplied?.assets ?? []).forEach((asset) => {
+  suppliedAssets.forEach((asset) => {
     const value = toNumber(asset.suppliedAmount?.fiatValue);
     // Off as collateral (a switch, or an asset that never counts)
     const weighted = countsAsLoanCollateral(asset)
@@ -318,7 +330,12 @@ export async function readLoanRoutePosition({
         { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
         collateralKey,
         market.networkId,
-      )
+      ) ||
+      (isAaveWrappedNative &&
+        !hasExactCollateralSupplied &&
+        asset.reserveAddress === '' &&
+        !asset.token.address &&
+        isSameLoanAsset(asset.token.symbol, route.collateral.symbol))
     ) {
       const supplied = new BigNumber(
         getBorrowBalanceRawAmount(asset.suppliedAmount) ?? '',
@@ -349,12 +366,14 @@ export async function readLoanRoutePosition({
     summarizeLoanPositionYield(reserves);
   // With an account the list holds only what it can borrow here: Aave's
   // E-Mode leaves out the assets outside its category
-  const lent = (reserves.borrow?.assets ?? []).find((asset) =>
-    isSameReserve(
-      { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
-      borrowKey,
-      market.networkId,
-    ),
+  const lent = (reserves.borrow?.assets ?? []).find(
+    (asset) =>
+      isBorrowAssetVisible(asset) &&
+      isSameReserve(
+        { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
+        borrowKey,
+        market.networkId,
+      ),
   );
   const supplyAssets = reserves.supply?.assets ?? [];
   const held = supplyAssets.find((asset) =>
@@ -364,31 +383,41 @@ export async function readLoanRoutePosition({
       market.networkId,
     ),
   );
-  const wrapped =
+  let wrapped: typeof supplyAssets = [];
+  if (
     !route.collateral.address &&
     shouldUseAaveNativeGateway({
       networkId: market.networkId,
       providerName: market.provider,
       reserveAddress: route.collateral.reserveAddress,
     })
-      ? supplyAssets.filter(
-          ({ token, reserveAddress }) =>
-            token.address.toLowerCase() === reserveAddress.toLowerCase() &&
-            token.decimals === route.collateral.decimals &&
-            checkWrappedTokenPair({
-              fromToken: {
-                networkId: market.networkId,
-                contractAddress: token.address,
-                isNative: false,
-              },
-              toToken: {
-                networkId: market.networkId,
-                contractAddress: '',
-                isNative: true,
-              },
-            }),
-        )
-      : [];
+  ) {
+    wrapped = supplyAssets.filter(
+      ({ token, reserveAddress }) =>
+        token.address.toLowerCase() === reserveAddress.toLowerCase() &&
+        token.decimals === route.collateral.decimals &&
+        checkWrappedTokenPair({
+          fromToken: {
+            networkId: market.networkId,
+            contractAddress: token.address,
+            isNative: false,
+          },
+          toToken: {
+            networkId: market.networkId,
+            contractAddress: '',
+            isNative: true,
+          },
+        }),
+    );
+  } else if (isAaveWrappedNative) {
+    wrapped = supplyAssets.filter(
+      ({ token, reserveAddress }) =>
+        reserveAddress === '' &&
+        token.address === '' &&
+        token.decimals === route.collateral.decimals &&
+        isSameLoanAsset(token.symbol, route.collateral.symbol),
+    );
+  }
   const wrappedAsset = wrapped.length === 1 ? wrapped[0] : undefined;
   const wrappedAmount = new BigNumber(
     getBorrowBalanceRawAmount(wrappedAsset?.walletBalance) ?? '',

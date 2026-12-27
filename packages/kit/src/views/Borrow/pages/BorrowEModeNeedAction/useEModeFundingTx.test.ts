@@ -71,8 +71,35 @@ describe('matchesFundingIntent', () => {
     expect(match(buildHistory())).toBe(true);
   });
 
-  it('ignores address casing, which differs across swap providers', () => {
+  it('ignores address casing on EVM, while preserving case on Base58 chains like Solana', () => {
     expect(match(buildHistory({ contractAddress: USDT }))).toBe(true);
+    const solUsdg = '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH';
+    const solIntent: IEModeFundingIntent = {
+      ...intent,
+      tokenAddress: solUsdg,
+    };
+    expect(
+      matchesFundingIntent({
+        history: buildHistory({
+          networkId: 'sol--101',
+          contractAddress: solUsdg,
+        }),
+        intent: solIntent,
+        networkId: 'sol--101',
+        accountId: ACCOUNT_ID,
+      }),
+    ).toBe(true);
+    expect(
+      matchesFundingIntent({
+        history: buildHistory({
+          networkId: 'sol--101',
+          contractAddress: solUsdg.toLowerCase(),
+        }),
+        intent: solIntent,
+        networkId: 'sol--101',
+        accountId: ACCOUNT_ID,
+      }),
+    ).toBe(false);
   });
 
   it('rejects a swap delivering a different token', () => {

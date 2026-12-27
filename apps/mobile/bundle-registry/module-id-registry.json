@@ -24883,6 +24883,7 @@
     "packages/kit/src/views/Borrow/BorrowProvider.tsx": 12556,
     "packages/kit/src/views/Borrow/borrowDataStatus.ts": 20055,
     "packages/kit/src/views/Borrow/borrowEarnAccount.ts": 19689,
+    "packages/kit/src/views/Borrow/borrowMarketAlerts.ts": 8090,
     "packages/kit/src/views/Borrow/borrowMarketDisplayName.ts": 1060,
     "packages/kit/src/views/Borrow/borrowMarketKey.ts": 11369,
     "packages/kit/src/views/Borrow/borrowTxTitle.ts": 11828,

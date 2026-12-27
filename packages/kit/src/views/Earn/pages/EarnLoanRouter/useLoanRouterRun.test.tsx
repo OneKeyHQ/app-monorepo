@@ -1172,6 +1172,132 @@ it('authorizes WETH, settles the native position, and then borrows', async () =>
   await waitFor(() => expect(store.has(nativeSupplyKey)).toBe(false));
 });
 
+it('supplies native ETH via Aave gateway without ERC20 approval for a WETH directory route', async () => {
+  const wethAddress = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+  const wethRoute: ILoanRoute = {
+    ...route,
+    collateral: {
+      ...route.collateral,
+      symbol: 'WETH',
+      address: wethAddress,
+      reserveAddress: wethAddress,
+      decimals: 18,
+    },
+  };
+  const nativeSupplyToken = {
+    ...wethRoute.collateral,
+    symbol: 'ETH',
+    address: '',
+    reserveAddress: '',
+  };
+  const wethPlan = { ...plan, route: wethRoute };
+  const wethSupplyKey = loanOperationKey(wethPlan, 'supply');
+  const fetchAllowance = jest.spyOn(
+    backgroundApiProxy.serviceStaking,
+    'fetchTokenAllowance',
+  );
+  const buildSupply = jest.spyOn(
+    backgroundApiProxy.serviceStaking,
+    'borrowBuildSupplyTransaction',
+  );
+  buildSupply.mockResolvedValue({ tx: '{}', orderId: 'order' });
+  const buildBorrow = jest.spyOn(
+    backgroundApiProxy.serviceStaking,
+    'borrowBuildBorrowTransaction',
+  );
+  buildBorrow.mockResolvedValue({ tx: '{}', orderId: 'borrow-order' });
+  jest
+    .mocked(readLoanRoutePosition)
+    .mockResolvedValueOnce({ collateralSupplied: '0' } as Awaited<
+      ReturnType<typeof readLoanRoutePosition>
+    >)
+    .mockResolvedValue({ collateralSupplied: '0.5' } as Awaited<
+      ReturnType<typeof readLoanRoutePosition>
+    >);
+  const confirmations: string[] = [];
+  confirm.mockImplementation(
+    async ({ approvesInfo, stakingInfo, onBeforeSend, onSuccess }) => {
+      const isApproval = Boolean(approvesInfo?.length);
+      const isBorrow = Boolean(stakingInfo?.receive);
+      let txid = 'supply-tx';
+      if (isApproval) txid = 'approval-tx';
+      else if (isBorrow) txid = 'borrow-tx';
+      confirmations.push(txid);
+      if (!isApproval && !isBorrow) {
+        expect(stakingInfo?.send).toEqual(
+          expect.objectContaining({
+            amount: '0.5',
+            token: expect.objectContaining({
+              symbol: 'ETH',
+              address: '',
+              isNative: true,
+            }),
+          }),
+        );
+      }
+      await onBeforeSend?.({
+        unsignedTxs: [
+          {
+            uuid: `${txid}-uuid`,
+            accountId: 'account',
+            networkId,
+          } as IUnsignedTxPro,
+        ],
+      });
+      onSuccess?.([
+        {
+          signedTx: { txid, rawTx: '', encodedTx: null },
+          decodedTx: {
+            txid,
+            owner: '0xowner',
+            signer: '0xowner',
+            nonce: 1,
+            actions: [],
+            status: EDecodedTxStatus.Pending,
+            networkId,
+            accountId: 'account',
+            extraInfo: null,
+          },
+        },
+      ]);
+    },
+  );
+  const onDone = jest.fn();
+  const { result } = renderHook(() =>
+    useLoanRouterRun({ ...wethPlan, onDone }),
+  );
+  await act(async () =>
+    result.current.start({
+      ...wethPlan,
+      supplyToken: nativeSupplyToken,
+      collateralAmount: '0.5',
+      borrowAmount: '1',
+    }),
+  );
+  expect(confirmations).toEqual(['supply-tx', 'borrow-tx']);
+  expect(fetchAllowance).not.toHaveBeenCalled();
+  expect(buildSupply).toHaveBeenCalledWith(
+    expect.objectContaining({
+      reserveAddress: '',
+      amount: '0.5',
+      accountId: 'account',
+    }),
+  );
+  expect(buildBorrow).toHaveBeenCalledWith(
+    expect.objectContaining({
+      reserveAddress: wethRoute.borrow.reserveAddress,
+      amount: '1',
+    }),
+  );
+  expect(settleEarnFunding).toHaveBeenCalledWith(
+    wethSupplyKey,
+    'supply-tx',
+    '0.5',
+  );
+  expect(onDone).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(store.has(wethSupplyKey)).toBe(false));
+});
+
 it('rejects a mismatched wrapped token before requesting allowance or supply', async () => {
   const fetchAllowance = jest.spyOn(
     backgroundApiProxy.serviceStaking,

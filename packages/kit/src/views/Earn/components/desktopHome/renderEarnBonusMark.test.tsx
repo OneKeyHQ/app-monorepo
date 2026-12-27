@@ -29,7 +29,7 @@ it('uses the configured Bonus key even when another French tag has the same labe
   const bonus = { tag: 'Prime', tagKey: 'earn_bonus' };
   const view = render(renderEarnBonusMark([prime, bonus]));
   expect(screen.getByRole('img', { name: 'Prime' }).textContent).toBe(
-    'StarSolid',
+    'Ai2StarSolid',
   );
   view.rerender(
     renderEarnBonusMark([
