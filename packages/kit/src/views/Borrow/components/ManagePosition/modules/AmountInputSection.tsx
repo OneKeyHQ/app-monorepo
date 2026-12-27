@@ -199,26 +199,27 @@ export function AmountInputSection({
 
   // A warning that says what the red line already says (the server's own
   // check of the balance) would say it twice, and push the form down as it
-  // comes in a moment later
-  const saidTexts = new Set(
-    [
-      amountErrorText,
-      ...(isShort
-        ? [
-            checkAmountMessage,
-            intl.formatMessage({ id: ETranslations.earn_insufficient_balance }),
-          ]
-        : []),
-    ].map((text) => text?.trim().toLowerCase()),
+  // comes in a moment later. Anything else the server says still shows
+  const saidTexts = amountErrorText
+    ? [
+        amountErrorText,
+        ...(isShort
+          ? [
+              intl.formatMessage({
+                id: ETranslations.earn_insufficient_balance,
+              }),
+            ]
+          : []),
+      ].map((text) => text.trim().toLowerCase())
+    : [];
+  const isSaid = (text: string | undefined) =>
+    saidTexts.includes((text ?? '').trim().toLowerCase());
+  const shownAlerts = checkAmountAlerts.filter(
+    (alert) =>
+      ![alert.title?.text, alert.text?.text, alert.description?.text].some(
+        isSaid,
+      ),
   );
-  const shownAlerts = amountErrorText
-    ? checkAmountAlerts.filter(
-        (alert) =>
-          ![alert.title?.text, alert.text?.text, alert.description?.text].some(
-            (text) => text && saidTexts.has(text.trim().toLowerCase()),
-          ),
-      )
-    : checkAmountAlerts;
 
   // Max amount text
   const maxAmountText = useMemo(
@@ -291,7 +292,7 @@ export function AmountInputSection({
       ) : null}
 
       <NoticeGroup>
-        {isCheckAmountMessageError && !isEarnForm && !amountErrorText ? (
+        {isCheckAmountMessageError && !isSaid(checkAmountMessage) ? (
           <Notice type="critical" announce title={checkAmountMessage} />
         ) : null}
 

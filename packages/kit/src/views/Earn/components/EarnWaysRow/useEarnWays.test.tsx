@@ -107,6 +107,14 @@ jest.mock(
       mockEnvelope(params),
   }),
 );
+const mockSettings = { currencyInfo: { id: 'usd', symbol: '$' } };
+const mockCurrency = {
+  currencyMap: { usd: { value: '1' }, cny: { value: '7' } },
+};
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useSettingsPersistAtom: () => [mockSettings],
+  useCurrencyPersistAtom: () => [mockCurrency],
+}));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification', () => ({
   filterSwapHistoryPendingList: (list: unknown[]) => list,
   useInAppNotificationAtom: () => [mockPending],
@@ -218,6 +226,7 @@ function getSwapParams() {
 }
 
 beforeEach(() => {
+  mockSettings.currencyInfo = { id: 'usd', symbol: '$' };
   mockIsDesktop = false;
   mockWalletSources.mockReset().mockReturnValue(noSources);
   mockBuyOnLowBalance.mockReset();
@@ -1442,6 +1451,19 @@ describe("the desktop's one button, which opens the Receive window (OK-70234)", 
       onClose: () => void;
     };
   };
+  const pressSwap = (onSwapBroadcast = jest.fn()) =>
+    act(async () => getReceiveParams().openSwap?.({ onSwapBroadcast }));
+  const getSwapPair = () => {
+    const [route, options] = mockPush.mock.lastCall ?? [];
+    expect(route).toBe('SwapModal');
+    const params = options?.params;
+    return {
+      from: (params?.importFromToken as { symbol: string } | undefined)?.symbol,
+      importNetworkId: params?.importNetworkId,
+      fromAmount: params?.fromAmount,
+      swapTabSwitchType: params?.swapTabSwitchType,
+    };
+  };
 
   beforeEach(() => {
     mockIsDesktop = true;
@@ -1472,14 +1494,10 @@ describe("the desktop's one button, which opens the Receive window (OK-70234)", 
     await act(async () => {
       await result.current.run();
     });
-    act(() => getReceiveParams().openSwap?.({ onSwapBroadcast: jest.fn() }));
+    expect(getReceiveParams()).toMatchObject({ amount: undefined });
+    await pressSwap();
     // How much is the user's to say: no amount goes along
-    expect(mockPush).toHaveBeenLastCalledWith(
-      'SwapModal',
-      expect.objectContaining({
-        params: expect.objectContaining({ fromAmount: undefined }),
-      }),
-    );
+    expect(getSwapPair().fromAmount).toBeUndefined();
   });
 
   it('opens the Receive window for the coin on its network, and watches the balance', async () => {
@@ -1497,6 +1515,8 @@ describe("the desktop's one button, which opens the Receive window (OK-70234)", 
         walletId: 'hd-1',
         indexedAccountId: 'indexed-a',
         token: eth,
+        // The QR page names it
+        amount: '0.001',
         preserveAccountForNetwork: true,
         openSwap: expect.any(Function),
         onClose: expect.any(Function),
@@ -1521,17 +1541,118 @@ describe("the desktop's one button, which opens the Receive window (OK-70234)", 
     expect(result.current.phase).toBe('added');
   });
 
-  it('offers no swap where none of the balances covers the coin', async () => {
-    const { result } = renderWays({ sources: noSources });
+  // The amount, else the coin to pay with, is the user's to say
+  it.each([
+    {
+      held: 'none that covers it',
+      sources: [
+        { ...sources[0], amount: '0.0001' },
+        { ...sources[1], amount: '2' },
+      ],
+      pair: {
+        from: 'USDC',
+        importNetworkId: 'evm--8453',
+        swapTabSwitchType: 'bridge',
+      },
+    },
+    {
+      held: 'nothing else',
+      sources: noSources,
+      pair: {
+        from: undefined,
+        importNetworkId: 'evm--42161',
+        swapTabSwitchType: 'swap',
+      },
+    },
+  ])(
+    'opens Swap with no amount from a wallet holding $held',
+    async ({ sources: held, pair }) => {
+      const { result } = renderWays({ sources: held });
+      await checksIn(result);
+      await act(async () => {
+        await result.current.run();
+      });
+      // A form's own list is all it goes by
+      expect(mockWalletSources).toHaveBeenLastCalledWith(
+        expect.objectContaining({ enabled: false }),
+      );
+      await pressSwap();
+      expect(getSwapPair()).toEqual({ ...pair, fromAmount: undefined });
+      expect(result.current.phase).toBe('funding');
+    },
+  );
+
+  it('offers the swap before its checks are in, and pays with what is known as it is pressed', async () => {
+    let answer: (support: ISwapSupport) => void = () => undefined;
+    mockSwapSupport.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const { result } = renderWays();
+    await act(async () => {
+      await result.current.run();
+    });
+    await act(async () =>
+      answer({ isSupportSwap: true, isSupportCrossChain: true }),
+    );
+    await checksIn(result);
+    await pressSwap();
+    expect(getSwapPair()).toEqual({
+      from: 'ETH',
+      importNetworkId: 'evm--8453',
+      fromAmount: '0.00102',
+      swapTabSwitchType: 'bridge',
+    });
+  });
+
+  it('offers no swap into a network Swap does not trade', async () => {
+    mockSwapSupport.mockResolvedValue({
+      isSupportSwap: false,
+      isSupportCrossChain: false,
+    });
+    const { result } = renderWays();
     await checksIn(result);
     await act(async () => {
       await result.current.run();
     });
     expect(getReceiveParams().openSwap).toBeUndefined();
-    // A form's own list is all it goes by
-    expect(mockWalletSources).toHaveBeenLastCalledWith(
-      expect.objectContaining({ enabled: false }),
-    );
+  });
+
+  it("weighs a balance against the form's price in the user's currency", async () => {
+    mockSettings.currencyInfo = { id: 'cny', symbol: '¥' };
+    const { result } = renderWays({
+      need: { ...need, priceUsd: undefined, price: '21000' },
+      sources: [sources[1]],
+    });
+    await checksIn(result);
+    await act(async () => {
+      await result.current.run();
+    });
+    await pressSwap();
+    expect(getSwapPair()).toMatchObject({ from: 'USDC', fromAmount: '3.06' });
+  });
+
+  it("opens no swap once an external wallet's account changed under the window", async () => {
+    const verifyCurrent = jest.fn(async () => true);
+    const { result } = renderWays({ verifyCurrent });
+    await checksIn(result);
+    await act(async () => {
+      await result.current.run();
+    });
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    verifyCurrent.mockResolvedValueOnce(false);
+    await pressSwap();
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(result.current.phase).toBe('watching');
+    // One the wallet didn't answer says so
+    const error = new Error('no answer');
+    verifyCurrent.mockRejectedValueOnce(error);
+    await pressSwap();
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockShowError).toHaveBeenCalledWith(error, 'global.failed');
+    await pressSwap();
+    expect(getSwapPair().from).toBe('ETH');
   });
 
   it("swaps from the window's row, closes it once Swap sends, and lands the coin", async () => {
@@ -1541,7 +1662,7 @@ describe("the desktop's one button, which opens the Receive window (OK-70234)", 
       await result.current.run();
     });
     const onSwapBroadcast = jest.fn();
-    act(() => getReceiveParams().openSwap?.({ onSwapBroadcast }));
+    await pressSwap(onSwapBroadcast);
     expect(mockPush).toHaveBeenCalledTimes(2);
     const [route, { params }] = mockPush.mock.calls[1];
     expect(route).toBe('SwapModal');
@@ -1575,16 +1696,14 @@ describe("the desktop's one button, which opens the Receive window (OK-70234)", 
     await act(async () => {
       await result.current.run();
     });
-    const openSwap = () =>
-      act(() => getReceiveParams().openSwap?.({ onSwapBroadcast: jest.fn() }));
-    openSwap();
+    await pressSwap();
     mockFocused = false;
     rerender(props());
     mockFocused = true;
     rerender(props());
     expect(result.current.phase).toBe('watching');
     expect(result.current.button).toEqual(topUpEth);
-    openSwap();
+    await pressSwap();
     expect(mockPush).toHaveBeenCalledTimes(3);
     expect(result.current.phase).toBe('funding');
   });
@@ -1606,7 +1725,8 @@ describe("the desktop's one button, which opens the Receive window (OK-70234)", 
     await act(async () => {
       await result.current.run();
     });
-    expect(getReceiveParams().openSwap).toEqual(expect.any(Function));
+    await pressSwap();
+    expect(getSwapPair().from).toBe('ETH');
   });
 
   // The lending form and the Loans window ask with an empty amount box
@@ -1650,7 +1770,7 @@ describe("the desktop's one button, which opens the Receive window (OK-70234)", 
         sendTransfer,
       }),
     );
-    act(() => getReceiveParams().openSwap?.({ onSwapBroadcast: jest.fn() }));
+    await pressSwap();
     expect(sendTransfer).not.toHaveBeenCalled();
     expect(mockPush).toHaveBeenLastCalledWith(
       'SwapModal',

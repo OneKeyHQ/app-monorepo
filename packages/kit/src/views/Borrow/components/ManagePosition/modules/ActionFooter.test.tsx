@@ -59,6 +59,8 @@ const mockState = {
     balanceParsed: '10',
     balanceVerified: true,
   },
+  onRefreshBalance: undefined as (() => void) | undefined,
+  onRefreshTokenInfo: undefined as (() => void) | undefined,
 };
 const mockResult = {
   checkAmountLoading: true,
@@ -77,6 +79,7 @@ type IMockWaysParams = {
   need?: IMockWayNeed;
   purpose: string;
   enabled?: boolean;
+  refresh?: () => unknown;
   isCurrent?: () => boolean;
   verifyCurrent?: () => Promise<boolean>;
 };
@@ -301,6 +304,8 @@ beforeEach(() => {
   mockState.tokenInfo.balanceParsed = '10';
   mockState.tokenInfo.balanceVerified = true;
   mockState.isInsufficientBalance = false;
+  mockState.onRefreshBalance = undefined;
+  mockState.onRefreshTokenInfo = undefined;
   mockResult.checkAmountLoading = true;
   mockResult.checkAmountResult = undefined;
   mockResult.estimateFeeResp = undefined;
@@ -379,6 +384,24 @@ it('counts a repay shortfall only within the debt and the verified balance', () 
   expect(
     view.getByRole('button', { name: 'Supply' }).hasAttribute('disabled'),
   ).toBe(true);
+});
+
+// OK-70234: a repay's balance follows a top-up on its way as a supply's does.
+// Its box has no refresh of its own, so the page's reads it
+it('reads the balance again for a top-up in a repay', () => {
+  Object.assign(platformEnv, WEB);
+  mockState.action = 'repay';
+  mockState.onRefreshTokenInfo = jest.fn();
+  holdLess();
+  const view = renderModalFooter();
+  lastWays()?.refresh?.();
+  expect(mockState.onRefreshTokenInfo).toHaveBeenCalledTimes(1);
+  // Pay with's reads the page's too
+  mockState.onRefreshBalance = jest.fn();
+  view.rerender(<ActionFooter isInModalContext />);
+  lastWays()?.refresh?.();
+  expect(mockState.onRefreshBalance).toHaveBeenCalledTimes(1);
+  expect(mockState.onRefreshTokenInfo).toHaveBeenCalledTimes(1);
 });
 
 // OK-70234: with none of the token held, the button tops it up at once

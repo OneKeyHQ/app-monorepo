@@ -28446,6 +28446,7 @@
     "packages/kit/src/views/Staking/earnWithdrawTask/useWithdrawSendHold.ts": 20578,
     "packages/kit/src/views/Staking/earnWithdrawTask/withdrawSendRegistry.ts": 12443,
     "packages/kit/src/views/Staking/hooks/etherFiLegacyRevokeTask.ts": 14719,
+    "packages/kit/src/views/Staking/hooks/useBalanceCoveredRevision.ts": 6998,
     "packages/kit/src/views/Staking/hooks/useBorrowApiParams.ts": 5043,
     "packages/kit/src/views/Staking/hooks/useCheckEthenaKycStatus.ts": 9892,
     "packages/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard.ts": 7989,

@@ -375,6 +375,7 @@ const StakeSectionContent = ({
     result: stakeAssetsList,
     isLoading: isStakeAssetsLoading,
     run: retryStakeAssets,
+    refreshAssets: refreshStakeAssets,
     scopeKey: stakeAssetsScopeKey,
     wrappedToken,
     isWrappedTokenLoading,
@@ -1222,12 +1223,12 @@ const StakeSectionContent = ({
     lastPayModeRef.current = payMode;
   }, [payMode]);
   const { refresh: refreshPayTokens } = pay;
-  // Swap's refresh beside a zero balance: the page's balance and Pay with's
-  // list, for a token that just came in
+  // Swap's refresh beside a zero balance: the page's balance, the protocol's
+  // own list and Pay with's, for a token that just came in
   const handleRefreshPayBalance = useCallback(() => {
     onRefreshTokenInfo?.();
-    return refreshPayTokens();
-  }, [onRefreshTokenInfo, refreshPayTokens]);
+    return Promise.all([refreshPayTokens(), refreshStakeAssets()]);
+  }, [onRefreshTokenInfo, refreshPayTokens, refreshStakeAssets]);
   const handleSwapped = useCallback(
     ({
       amount,
@@ -3129,6 +3130,7 @@ const StakeSectionContent = ({
         canPayWith && canPickPayToken ? handleOpenPayWith : undefined
       }
       onRefreshBalance={canPayWith ? handleRefreshPayBalance : undefined}
+      onRefreshTokenInfo={onRefreshTokenInfo}
       payWithTrigger={
         canPayWith
           ? {

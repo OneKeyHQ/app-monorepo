@@ -191,6 +191,66 @@ describe('EtherFi wrapped token metadata', () => {
   });
 });
 
+// OK-70234: a top-up on its way reads the list again every few seconds
+describe('the list read again behind the form', () => {
+  const held = (balanceParsed: string): IEarnAssetsList => ({
+    assets: [{ ...eth, balanceParsed }],
+  });
+  const renderRead = async () => {
+    mockAssets.mockReset().mockResolvedValueOnce(held('0'));
+    mockToken.mockReset().mockResolvedValue([weth]);
+    const { result } = renderHook(() => useStakeAssets(params));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    return {
+      result,
+      balance: () => result.current.result?.assets[0]?.balanceParsed,
+    };
+  };
+
+  it('takes the new balance without going back to loading', async () => {
+    const { result, balance } = await renderRead();
+    let finish: (list: IEarnAssetsList) => void = () => undefined;
+    mockAssets.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    act(() => void result.current.refreshAssets());
+    expect(result.current.isLoading).toBe(false);
+    expect(balance()).toBe('0');
+    expect(mockAssets).toHaveBeenLastCalledWith(
+      expect.objectContaining({ forceRefresh: true }),
+    );
+    await act(async () => finish(held('5')));
+    expect(balance()).toBe('5');
+  });
+
+  it('keeps the list when the read fails', async () => {
+    const { result, balance } = await renderRead();
+    mockAssets.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => result.current.refreshAssets());
+    expect(result.current.result?.status).toBe('success');
+    expect(balance()).toBe('0');
+  });
+
+  it('leaves out an answer older than the one on screen', async () => {
+    const { result, balance } = await renderRead();
+    let finishOlder: (list: IEarnAssetsList) => void = () => undefined;
+    mockAssets
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishOlder = resolve;
+        }),
+      )
+      .mockResolvedValueOnce(held('5'));
+    act(() => void result.current.refreshAssets());
+    await act(async () => result.current.refreshAssets());
+    expect(balance()).toBe('5');
+    await act(async () => finishOlder(held('0')));
+    expect(balance()).toBe('5');
+  });
+});
+
 describe('stake asset reconciliation after submission', () => {
   beforeEach(() => {
     mockAssets.mockReset().mockResolvedValue({ assets: [] });

@@ -254,6 +254,55 @@ describe('useUniversalBorrowAction', () => {
     expect(result.current.checkAmountResult).toBe(true);
   });
 
+  // OK-70234: a top-up lands while the amount stays as typed
+  it('asks the check and the fee again once the balance covers the amount', async () => {
+    const { getBorrowCheckAmount: check, getBorrowEstimateFee: fee } =
+      backgroundMock.serviceStaking;
+    const short = {
+      type: 'warning',
+      description: { text: 'Insufficient balance' },
+    };
+    check
+      .mockResolvedValueOnce({
+        code: 0,
+        data: { result: false, alerts: [short] },
+      })
+      .mockResolvedValue({ code: 0, data: { result: true, alerts: [] } });
+    fee
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValue({ feeFiatValue: '3' });
+    const { result, rerender } = renderHook(
+      ({ isInsufficientBalance }: { isInsufficientBalance: boolean }) =>
+        useUniversalBorrowAction({
+          ...baseParams,
+          reserveAddress: 'reserve',
+          isInsufficientBalance,
+        }),
+      { initialProps: { isInsufficientBalance: true } },
+    );
+    const settle = () =>
+      act(async () => {
+        jest.advanceTimersByTime(350);
+        await Promise.resolve();
+      });
+    await settle();
+    expect(result.current.checkAmountResult).toBe(false);
+    expect(result.current.checkAmountAlerts).toEqual([short]);
+
+    rerender({ isInsufficientBalance: false });
+    expect(result.current.checkAmountAlerts).toEqual([]);
+    expect(result.current.checkAmountLoading).toBe(true);
+    await settle();
+    expect(result.current.checkAmountResult).toBe(true);
+    expect(result.current.estimateFeeResp).toEqual({ feeFiatValue: '3' });
+
+    // A balance that falls under the amount asks nothing
+    rerender({ isInsufficientBalance: true });
+    await settle();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(fee).toHaveBeenCalledTimes(2);
+  });
+
   it('fails closed when rendered params do not own the visible check result', () => {
     expect(
       resolveBorrowCheckAmountStateForRequest({

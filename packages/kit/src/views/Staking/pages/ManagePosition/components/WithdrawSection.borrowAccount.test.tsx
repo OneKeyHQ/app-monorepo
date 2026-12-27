@@ -7,6 +7,16 @@ const mockBuild = jest.fn<Promise<void>, [unknown]>();
 const mockConfirm = jest.fn();
 const mockOfferSwitch = jest.fn();
 const mockPreserveSubmittedAmount = jest.fn<void, [boolean | undefined]>();
+const mockManagePage = jest.fn<Promise<unknown>, [unknown]>();
+const mockSetPromiseResult = jest.fn();
+let mockAssetsList: { assets: unknown[] } | undefined;
+type IMockRepayProps = {
+  onWalletConfirm: unknown;
+  preserveSubmittedAmount?: boolean;
+  onTokenSelect: (asset: unknown) => void;
+  onRefreshTokenInfo: () => Promise<void>;
+};
+let mockRepayProps: IMockRepayProps | undefined;
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -15,6 +25,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceStaking: {
       borrowBuildWithdrawTransaction: (p: unknown) => mockBuild(p),
       borrowBuildRepayTransaction: (p: unknown) => mockBuild(p),
+      getBorrowManagePage: (p: unknown) => mockManagePage(p),
     },
   },
 }));
@@ -27,7 +38,11 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
     _fn: unknown,
     _deps: unknown,
     options?: { initResult?: unknown },
-  ) => ({ result: options?.initResult, isLoading: false }),
+  ) => ({
+    result: (options?.initResult && mockAssetsList) ?? options?.initResult,
+    isLoading: false,
+    setResult: mockSetPromiseResult,
+  }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({
   useSignatureConfirm: () => ({ navigationToTxConfirm: jest.fn() }),
@@ -86,15 +101,10 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
 jest.mock(
   '@onekeyhq/kit/src/views/Borrow/components/BorrowRepayPosition',
   () => ({
-    BorrowRepayPosition: ({
-      onWalletConfirm,
-      preserveSubmittedAmount,
-    }: {
-      onWalletConfirm: unknown;
-      preserveSubmittedAmount?: boolean;
-    }) => {
-      mockConfirm(onWalletConfirm);
-      mockPreserveSubmittedAmount(preserveSubmittedAmount);
+    BorrowRepayPosition: (props: IMockRepayProps) => {
+      mockRepayProps = props;
+      mockConfirm(props.onWalletConfirm);
+      mockPreserveSubmittedAmount(props.preserveSubmittedAmount);
       return null;
     },
   }),
@@ -294,6 +304,50 @@ describe.each(['withdraw', 'repay'] as const)(
     });
   },
 );
+
+// OK-70234: a repay follows a top-up on its way, for the page's debt and for
+// one picked from the list
+it("reads the page's balances again, and a picked debt's behind its own", async () => {
+  mockManagePage.mockReset().mockResolvedValue({});
+  mockSetPromiseResult.mockReset();
+  const picked = {
+    reserveAddress: '0xpicked',
+    token: { symbol: 'DAI', address: '0xpicked', decimals: 18 },
+    borrowed: { number: '3' },
+  };
+  mockAssetsList = { assets: [picked] };
+  const onRefreshTokenInfo = jest.fn();
+  render(
+    <WithdrawSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={tokenInfo}
+      protocolInfo={protocol}
+      useBorrowApi
+      borrowAction="repay"
+      borrowMarketAddress="market"
+      borrowReserveAddress="reserve"
+      onRefreshTokenInfo={onRefreshTokenInfo}
+    />,
+  );
+  await act(async () => mockRepayProps?.onRefreshTokenInfo());
+  expect(onRefreshTokenInfo).toHaveBeenCalledTimes(1);
+  expect(mockManagePage).not.toHaveBeenCalled();
+
+  act(() => mockRepayProps?.onTokenSelect(picked));
+  await act(async () => mockRepayProps?.onRefreshTokenInfo());
+  expect(onRefreshTokenInfo).toHaveBeenCalledTimes(2);
+  expect(mockManagePage).toHaveBeenCalledWith(
+    expect.objectContaining({ reserveAddress: '0xpicked', type: 'repay' }),
+  );
+  const [[replace]] = mockSetPromiseResult.mock.calls as [
+    [(current?: { requestKey: string }) => { requestKey: string } | undefined],
+  ];
+  const other = { requestKey: 'another debt' };
+  expect(replace(other)).toBe(other);
+  expect(replace(undefined)).toBeUndefined();
+  mockAssetsList = undefined;
+});
 
 // A loan's one-action window keeps the amount while the wallet is open:
 // closed without signing, the form is as it was

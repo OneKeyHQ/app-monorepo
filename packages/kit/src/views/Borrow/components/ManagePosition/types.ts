@@ -105,6 +105,9 @@ export interface IManagePositionProps {
   amountBoxTestID?: string;
   // A balance read as zero gets Swap's refresh in place of Max (Pay with)
   onRefreshBalance?: () => Promise<unknown> | void;
+  // Reads the balance again while a top-up is on its way, where the box
+  // keeps its Max at zero (a repay)
+  onRefreshTokenInfo?: () => Promise<unknown> | void;
   // The amount box's label, in place of the action's name
   inputTitle?: string;
   // Off where the caller pays with another token itself (Pay with): no
@@ -219,6 +222,7 @@ export interface IManagePositionState {
   amountBoxBottom?: ReactNode;
   amountBoxTestID?: string;
   onRefreshBalance?: () => Promise<unknown> | void;
+  onRefreshTokenInfo?: () => Promise<unknown> | void;
 }
 
 // ============================================================================

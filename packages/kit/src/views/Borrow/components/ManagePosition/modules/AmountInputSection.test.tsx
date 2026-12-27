@@ -74,8 +74,11 @@ let mockCurrency: string | undefined;
 
 jest.mock('@onekeyhq/kit/src/components/EarnAlertContent', () => ({
   EarnText: () => null,
-  getCheckAmountAlertProps: ({ title }: { title?: { text: string } }) => ({
-    title: title?.text,
+  getCheckAmountAlertProps: ({
+    title,
+    description,
+  }: Record<'title' | 'description', { text: string } | undefined>) => ({
+    title: title?.text ?? description?.text,
   }),
 }));
 
@@ -344,8 +347,11 @@ it.each([
 // OK-70234: the desktop's button tops up what is short, so the box says how
 // much, in place of the server's "Insufficient balance"
 describe('an amount over what the wallet holds', () => {
-  const INSUFFICIENT = 'Insufficient balance';
-  const loanContext = (state: Record<string, unknown>) =>
+  const INSUFFICIENT = 'earn.insufficient_balance';
+  const loanContext = (
+    state: Record<string, unknown>,
+    checkAmountMessage = '',
+  ) =>
     ({
       ...earnErrorContext,
       state: {
@@ -358,13 +364,16 @@ describe('an amount over what the wallet holds', () => {
         isInsufficientBalance: true,
         ...state,
       },
+      // The server's own check of the balance comes as a warning
       actionResult: {
-        isCheckAmountMessageError: true,
-        checkAmountMessage: INSUFFICIENT,
-        checkAmountAlerts: [
-          { title: { text: INSUFFICIENT } },
-          { title: { text: 'Paused market' } },
-        ],
+        isCheckAmountMessageError: Boolean(checkAmountMessage),
+        checkAmountMessage,
+        checkAmountAlerts: checkAmountMessage
+          ? []
+          : [
+              { description: { text: INSUFFICIENT } },
+              { title: { text: 'Paused market' } },
+            ],
       },
     }) as unknown as IManagePositionContextValue;
   const renderLoan = (value: IManagePositionContextValue) =>
@@ -388,19 +397,29 @@ describe('an amount over what the wallet holds', () => {
     },
   );
 
+  // It keeps the amount off once topped up, so it shows from the start
+  it('still shows any other refusal beside it', () => {
+    mockGtMd = true;
+    renderLoan(loanContext({ action: 'supply' }, 'Supply cap reached'));
+    expect(screen.getByTestId('earn-amount-error').textContent).toBe(
+      'defi_emode_amount_short__desc 20.5 DAI',
+    );
+    expect(notices()).toEqual(['Supply cap reached']);
+  });
+
   // No top-up pays more than the debt
   it("keeps the server's words for a repay over the debt", () => {
     mockGtMd = true;
     renderLoan(loanContext({ amountValue: '301' }));
     expect(screen.queryByTestId('earn-amount-error')).toBeNull();
-    expect(notices()).toEqual([INSUFFICIENT, INSUFFICIENT, 'Paused market']);
+    expect(notices()).toEqual([INSUFFICIENT, 'Paused market']);
   });
 
   it("keeps the server's words on the phone, and for a withdrawal", () => {
     platformEnv.isNative = true;
     const phone = renderLoan(loanContext({}));
     expect(screen.queryByTestId('earn-amount-error')).toBeNull();
-    expect(notices()).toEqual([INSUFFICIENT, INSUFFICIENT, 'Paused market']);
+    expect(notices()).toEqual([INSUFFICIENT, 'Paused market']);
     phone.unmount();
     platformEnv.isNative = initialIsNative;
     mockGtMd = true;

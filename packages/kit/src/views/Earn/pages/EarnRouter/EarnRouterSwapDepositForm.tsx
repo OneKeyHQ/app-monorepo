@@ -3013,7 +3013,7 @@ export function EarnRouterSwapDepositForm({
       isLoading: isQuoting || isRefreshingQuote,
       feeFiatValue: swapFeeValue,
       isSponsored: isSwapFeeFree,
-      isFunding: ways.phase === 'funding' && ways.purpose === 'fee',
+      isFunding: Boolean(ways.funding) && ways.purpose === 'fee',
       isFeeShort,
     });
     let feeValue: ReactNode;

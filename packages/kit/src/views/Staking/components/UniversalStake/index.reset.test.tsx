@@ -1156,6 +1156,44 @@ describe('EtherFi USDT approval reset', () => {
     expect(deposit.hasAttribute('disabled')).toBe(true);
   });
 
+  // OK-70234: a top-up lands while the amount stays as typed
+  it('asks the check again once the balance covers the amount, without its old refusal', async () => {
+    const covered = deferred<unknown>();
+    mockCheck
+      .mockResolvedValueOnce({
+        code: 70_006,
+        message: 'Deposit balance insufficient',
+        data: {},
+      })
+      .mockReturnValueOnce(covered.promise);
+    mockAllowanceState.value = '10';
+    mockAllowance.mockResolvedValue({ allowanceParsed: '10' });
+    const form = (balance: string) => (
+      <UniversalStake
+        {...props}
+        initialAmount="6"
+        balance={balance}
+        currentAllowance="10"
+        isBalanceVerified
+      />
+    );
+    const screen = render(form('5'));
+    await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
+    await act(async () => Promise.resolve());
+    screen.rerender(form('6'));
+    expect(
+      screen.queryByText('defi_emode_amount_short__desc 1 USDT'),
+    ).toBeNull();
+    expect(screen.queryByText('Deposit balance insufficient')).toBeNull();
+    await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+    const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+    expect(deposit.hasAttribute('disabled')).toBe(true);
+    await act(async () =>
+      covered.resolve({ code: 0, message: '', data: { alerts: [] } }),
+    );
+    await waitFor(() => expect(deposit.hasAttribute('disabled')).toBe(false));
+  });
+
   it('does not duplicate a matching server balance error', async () => {
     mockCheck.mockResolvedValue({
       code: 1,

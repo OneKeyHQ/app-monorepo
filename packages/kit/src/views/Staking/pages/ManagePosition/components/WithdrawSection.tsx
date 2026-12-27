@@ -156,6 +156,7 @@ export const WithdrawSection = ({
   offerSwitch,
   isEarnLending,
   actionLabel,
+  onRefreshTokenInfo,
 }: {
   accountId: string;
   networkId: string;
@@ -195,6 +196,8 @@ export const WithdrawSection = ({
   // The position's protocol, named in a row under the amount box (a modal
   // for one side of a position)
   offerSwitch?: ReactNode;
+  // Reads the page's balances again (a repay's top-up on its way)
+  onRefreshTokenInfo?: () => void;
 }) => {
   const intl = useIntl();
   // Early return if no tokenInfo or protocolInfo
@@ -348,51 +351,68 @@ export const WithdrawSection = ({
       selectedBorrowManagePageType,
     ],
   );
+  const requestSelectedBorrowManagePage = useCallback(async () => {
+    if (
+      !selectedBorrowManagePageRequestKey ||
+      !selectedBorrowManagePageType ||
+      selectedAssetReserveAddress === undefined ||
+      !accountId ||
+      !networkId ||
+      !providerName ||
+      !borrowMarketAddress ||
+      !useBorrowApi
+    ) {
+      return undefined;
+    }
+    return settleScopedBorrowManagePageRequest({
+      requestKey: selectedBorrowManagePageRequestKey,
+      request: () =>
+        backgroundApiProxy.serviceStaking.getBorrowManagePage({
+          accountId,
+          networkId,
+          provider: providerName,
+          marketAddress: borrowMarketAddress,
+          reserveAddress: selectedAssetReserveAddress,
+          type: selectedBorrowManagePageType,
+        }),
+    });
+  }, [
+    accountId,
+    borrowMarketAddress,
+    networkId,
+    providerName,
+    selectedAssetReserveAddress,
+    selectedBorrowManagePageType,
+    selectedBorrowManagePageRequestKey,
+    useBorrowApi,
+  ]);
   const {
     result: selectedBorrowManagePageResult,
     isLoading: selectedBorrowManagePageRequestLoading,
+    setResult: setSelectedBorrowManagePageResult,
   } = usePromiseResult<IScopedBorrowManagePageResult | undefined>(
-    async () => {
-      if (
-        !selectedBorrowManagePageRequestKey ||
-        !selectedBorrowManagePageType ||
-        selectedAssetReserveAddress === undefined ||
-        !accountId ||
-        !networkId ||
-        !providerName ||
-        !borrowMarketAddress ||
-        !useBorrowApi
-      ) {
-        return undefined;
-      }
-      return settleScopedBorrowManagePageRequest({
-        requestKey: selectedBorrowManagePageRequestKey,
-        request: () =>
-          backgroundApiProxy.serviceStaking.getBorrowManagePage({
-            accountId,
-            networkId,
-            provider: providerName,
-            marketAddress: borrowMarketAddress,
-            reserveAddress: selectedAssetReserveAddress,
-            type: selectedBorrowManagePageType,
-          }),
-      });
-    },
-    [
-      accountId,
-      borrowMarketAddress,
-      networkId,
-      providerName,
-      selectedAssetReserveAddress,
-      selectedBorrowManagePageType,
-      selectedBorrowManagePageRequestKey,
-      useBorrowApi,
-    ],
+    requestSelectedBorrowManagePage,
+    [requestSelectedBorrowManagePage],
     {
       watchLoading: true,
       undefinedResultIfReRun: true,
     },
   );
+  // The page's balances, and those of a debt picked from the list, read again
+  // behind what the form shows
+  const handleRefreshTokenInfo = useCallback(async () => {
+    onRefreshTokenInfo?.();
+    const next = await requestSelectedBorrowManagePage();
+    if (next?.data) {
+      setSelectedBorrowManagePageResult((current) =>
+        current?.requestKey === next.requestKey ? next : current,
+      );
+    }
+  }, [
+    onRefreshTokenInfo,
+    requestSelectedBorrowManagePage,
+    setSelectedBorrowManagePageResult,
+  ]);
   const {
     data: selectedBorrowManagePageData,
     isPending: selectedBorrowManagePageLoading,
@@ -1685,6 +1705,7 @@ export const WithdrawSection = ({
             onRepayWithCollateralSetupReadyProgressKeyChange
           }
           debtBalance={effectiveDebtBalance}
+          onRefreshTokenInfo={handleRefreshTokenInfo}
           // A loan's one-action window keeps the amount while the wallet is
           // open: closed without signing, the form is as it was
           preserveSubmittedAmount={Boolean(isEarnLending)}

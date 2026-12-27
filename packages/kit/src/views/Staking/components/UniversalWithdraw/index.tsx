@@ -3757,7 +3757,7 @@ export function UniversalWithdraw({
     feeFiatValue: shownFeeFiatValue,
     isSponsored: isFeeSponsored,
     isFunding:
-      canUseFeeWays && feeWays.phase === 'funding' && feeWays.purpose === 'fee',
+      canUseFeeWays && Boolean(feeWays.funding) && feeWays.purpose === 'fee',
     isFeeShort,
     isFailed: isFeeEstimateFailed,
   });

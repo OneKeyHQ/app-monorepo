@@ -140,6 +140,7 @@ import { queryRetainedTaskStatus } from '../../earnDepositTask/queryRetainedTask
 import { isRetryableDepositRecordingStatus } from '../../earnDepositTask/state';
 import { useDepositTask } from '../../earnDepositTask/useDepositTask';
 import { getDepositTaskOwnerKey } from '../../earnDepositTask/useRetainedDepositTask';
+import { useBalanceCoveredRevision } from '../../hooks/useBalanceCoveredRevision';
 import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGuard';
 import { useEarnActionGuard } from '../../hooks/useEarnActionGuard';
 import { useEarnPermitApprove } from '../../hooks/useEarnPermitApprove';
@@ -2003,6 +2004,21 @@ export function UniversalStake({
     300,
   );
 
+  const isInsufficientBalance = useMemo<boolean>(
+    () => new BigNumber(amountValue).gt(balance),
+    [amountValue, balance],
+  );
+  // Once the balance covers the amount, a refusal of it no longer holds: it
+  // goes at once, and the check below is asked again. Not for what a running
+  // deposit itself spends
+  const coveredRevision = useBalanceCoveredRevision(
+    isInsufficientBalance && !submitting && !activeDepositTask,
+  );
+  useEffect(() => {
+    if (amountValidationRef.current.failed)
+      updateAmountValidation({ message: '', alerts: [] });
+  }, [coveredRevision, updateAmountValidation]);
+
   useEffect(() => {
     checkAmount.cancel();
     checkAmountRequestIdRef.current += 1;
@@ -2069,6 +2085,7 @@ export function UniversalStake({
     checkAmount,
     validatorIdentity,
     amountValue,
+    coveredRevision,
     updateAmountValidation,
     updateCheckAmountLoading,
     isRetainedTask,
@@ -2355,11 +2372,6 @@ export function UniversalStake({
     }
     return undefined;
   }, [amountValue, tokenInfo?.price]);
-
-  const isInsufficientBalance = useMemo<boolean>(
-    () => new BigNumber(amountValue).gt(balance),
-    [amountValue, balance],
-  );
 
   const isStakingCapFull = useMemo(() => {
     if (!protocolInfo?.remainingCap) {
@@ -5456,6 +5468,7 @@ export function UniversalStake({
             amount: isPositiveAmount ? amountValue : '0',
             balance,
             opensAtZero: isEarnDesktopDesign && isBalanceVerified,
+            price: tokenInfo?.price,
           })
         : undefined,
     [
@@ -5467,6 +5480,7 @@ export function UniversalStake({
       isPositiveAmount,
       networkId,
       stakeToken,
+      tokenInfo?.price,
     ],
   );
   const wayPick = useEarnWaysNeed({
@@ -5951,7 +5965,7 @@ export function UniversalStake({
     isLoading: isFeeUpdating,
     feeFiatValue: shownFee?.feeFiatValue,
     isSponsored: isFeeSponsored,
-    isFunding: canUseWays && ways.phase === 'funding' && ways.purpose === 'fee',
+    isFunding: canUseWays && Boolean(ways.funding) && ways.purpose === 'fee',
     isFeeShort,
   });
   // What stands in for the fee: why it can't be paid, the way bringing its

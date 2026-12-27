@@ -17,6 +17,7 @@ import {
   keepFirstFrame,
   readFirstFrame,
 } from '../../../Earn/pages/EarnRouter/earnFirstFrameCache';
+import { useBalanceCoveredRevision } from '../../../Staking/hooks/useBalanceCoveredRevision';
 import {
   EARN_EMPTIED_HOLD_MS,
   getTypedAmountValue,
@@ -33,6 +34,9 @@ export type IUniversalBorrowActionParams = {
   marketAddress: string;
   reserveAddress: string;
   amount: string;
+  // The amount is over the balance: once that covers it, the check and the
+  // fee are asked again
+  isInsufficientBalance?: boolean;
   isDisabled?: boolean;
   withdrawAll?: boolean;
   repayAll?: boolean;
@@ -175,6 +179,7 @@ export function useUniversalBorrowAction({
   marketAddress,
   reserveAddress,
   amount: typedAmount,
+  isInsufficientBalance = false,
   isDisabled = false,
   withdrawAll,
   repayAll,
@@ -184,6 +189,7 @@ export function useUniversalBorrowAction({
   // or a new one: the form keeps its figures and its button for them and
   // asks nothing new
   const amount = getTypedAmountValue(typedAmount);
+  const coveredRevision = useBalanceCoveredRevision(isInsufficientBalance);
   const [estimatedFee, setEstimatedFee] = useState<{
     requestKey: string;
     value: IEarnEstimateFeeResp & { feePayerAddress?: string };
@@ -329,6 +335,7 @@ export function useUniversalBorrowAction({
         reserveAddress,
         action,
         amount,
+        coveredRevision,
         isDisabled,
         withdrawAll,
         repayAll,
@@ -337,6 +344,7 @@ export function useUniversalBorrowAction({
       accountId,
       action,
       amount,
+      coveredRevision,
       isDisabled,
       marketAddress,
       networkId,
@@ -581,6 +589,7 @@ export function useUniversalBorrowAction({
     accountId,
     action,
     amount,
+    coveredRevision,
     transactionConfirmationRequestKey,
     debouncedFetchEstimateFeeResp,
     isDisabled,

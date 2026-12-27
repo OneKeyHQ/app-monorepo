@@ -20,9 +20,14 @@ import {
 } from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEModeNeedAction/useEModeFundingTx';
 import type { IEModeFundingIntent } from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEModeNeedAction/useEModeFundingTx';
 import {
+  useCurrencyPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
   filterSwapHistoryPendingList,
   useInAppNotificationAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification';
+import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -62,9 +67,11 @@ import {
 } from './earnSentTransfers';
 import {
   buildEarnResumedWays,
+  buildEarnTopUpSwapWay,
   buildEarnTransferWays,
   buildEarnWays,
   ceilEarnWayAmount,
+  convertEarnWayPrice,
   formatEarnWayAmount,
   getEarnWayTokenAddress,
   isEarnWayNeedShort,
@@ -98,7 +105,7 @@ const LONG_PENDING_MS = SWAP_HISTORY_LONG_PENDING_WARNING_THRESHOLD_MS;
 const isOwnWay = (kind: IEarnWayKind) => kind === 'bridge' || kind === 'swap';
 
 // The desktop's button opens the Receive window, as Swap's top up does: it
-// buys, receives, and swaps where the wallet's own balances cover the need
+// swaps, buys and receives
 const TOP_UP_WAY: IEarnWay = { key: 'topUp', kind: 'topUp' };
 const TOP_UP_WAYS: IEarnWay[] = [TOP_UP_WAY];
 const NO_WAYS: IEarnWay[] = [];
@@ -516,8 +523,10 @@ export function useEarnWays({
   // The form's own send is out with the wallet: its answer ends the run, not
   // the focus coming back from the confirmation
   const isSendingRef = useRef(false);
-  const listedWays = useMemo(() => {
-    if (!isShort || !currentAvailability) return [];
+  const ways = useMemo(() => {
+    if (!isShort) return NO_WAYS;
+    if (isTopUp) return TOP_UP_WAYS;
+    if (!currentAvailability) return NO_WAYS;
     if (transferSource && transferAmount !== undefined)
       return buildEarnTransferWays({
         need,
@@ -529,6 +538,7 @@ export function useEarnWays({
   }, [
     currentAvailability,
     isShort,
+    isTopUp,
     need,
     purpose,
     sources,
@@ -536,12 +546,15 @@ export function useEarnWays({
     transferAmount,
     transferSource,
   ]);
-  let ways = listedWays;
-  if (isTopUp) ways = isShort ? TOP_UP_WAYS : NO_WAYS;
-  // The wallet's own balance the Receive window's swap row spends
-  const topUpSwapWay = isTopUp
-    ? listedWays.find((way) => isOwnWay(way.kind))
+  // The Receive window offers the swap whatever is held, as Market's does, but
+  // on a network Swap is known not to trade
+  const needSwapSupport = needNetworkId
+    ? currentAvailability?.swapSupport[needNetworkId]
     : undefined;
+  const isSwapOffered =
+    !needSwapSupport ||
+    needSwapSupport.isSupportSwap ||
+    needSwapSupport.isSupportCrossChain;
 
   const [run, setRun] = useState<IEarnWayRun>();
   const fundingRun = run && isOwnWay(run.kind) ? run : undefined;
@@ -992,9 +1005,33 @@ export function useEarnWays({
       ? { key: receiveWay.key, label: getActionLabel(receiveWay, need) }
       : undefined;
 
-  const latest = useRef({ picked, ways, need, needKey, locked, topUpSwapWay });
-  latest.current = { picked, ways, need, needKey, locked, topUpSwapWay };
+  const topUpFrom = { sources, support };
+  const latest = useRef({
+    picked,
+    ways,
+    need,
+    needKey,
+    purpose,
+    locked,
+    isSwapOffered,
+    topUpFrom,
+  });
+  latest.current = {
+    picked,
+    ways,
+    need,
+    needKey,
+    purpose,
+    locked,
+    isSwapOffered,
+    // What that swap can pay with, read as it is pressed: the balances may
+    // still be on their way as the window opens. Kept while the form under it
+    // has no top-up
+    topUpFrom: isTopUp && isShort ? topUpFrom : latest.current.topUpFrom,
+  };
   const runningRef = useRef(false);
+  const [{ currencyInfo }] = useSettingsPersistAtom();
+  const [{ currencyMap }] = useCurrencyPersistAtom();
 
   const openOwnWay = useCallback(
     (
@@ -1007,11 +1044,11 @@ export function useEarnWays({
       onSwapBroadcast?: () => void,
     ) => {
       const { source } = way;
-      if (!source) return;
-      const crossNetwork = source.networkId !== target.networkId;
-      const tradeType = crossNetwork
-        ? ESwapTabSwitchType.BRIDGE
-        : ESwapTabSwitchType.SWAP;
+      const fromNetworkId = source?.networkId ?? target.networkId;
+      const tradeType =
+        fromNetworkId === target.networkId
+          ? ESwapTabSwitchType.SWAP
+          : ESwapTabSwitchType.BRIDGE;
       // Armed with the need on screen, which the caller checked is this one
       armFundingRef.current();
       setPickState({ needKey: wayNeedKey, key: way.key });
@@ -1037,7 +1074,7 @@ export function useEarnWays({
       setLanded(undefined);
       defaultLogger.wallet.walletActions.actionTrade({
         walletType: activeAccount.wallet?.type ?? '',
-        networkId: source.networkId,
+        networkId: fromNetworkId,
         source: 'earn',
         tradeType,
         isSoftwareWalletOnlyUser,
@@ -1072,9 +1109,10 @@ export function useEarnWays({
       navigation.pushModal(EModalRoutes.SwapModal, {
         screen: EModalSwapRoutes.SwapMainLand,
         params: {
-          importFromToken: toEarnWaySwapToken(source.token, source.networkId),
+          importFromToken:
+            source && toEarnWaySwapToken(source.token, source.networkId),
           importToToken: toEarnWaySwapToken(target.token, target.networkId),
-          importNetworkId: source.networkId,
+          importNetworkId: fromNetworkId,
           importAccountKey:
             buildSwapSelectedTokensColdStartAccountKey(activeAccount),
           fromAmount: way.fromAmount,
@@ -1100,6 +1138,7 @@ export function useEarnWays({
         ways: rowWays,
         need: target,
         needKey: wayNeedKey,
+        purpose: wayPurpose,
         locked: isLocked,
       } = latest.current;
       const way = key ? rowWays.find((item) => item.key === key) : pickedWay;
@@ -1119,6 +1158,50 @@ export function useEarnWays({
       };
       const verifyStillCurrent = async () =>
         verifyCurrentRef.current ? verifyCurrentRef.current() : true;
+      const showFailed = (error: unknown) =>
+        showEarnErrorToast(
+          error,
+          intl.formatMessage({ id: ETranslations.global_failed }),
+        );
+      // The shortfall rides along; an open need names no amount (D122)
+      const requestedAmount = target.open
+        ? undefined
+        : ceilEarnWayAmount(target.amount, target.token.decimals);
+      const openTopUpSwap = async ({
+        onSwapBroadcast,
+      }: {
+        onSwapBroadcast: () => void;
+      }) => {
+        if (runningRef.current) return;
+        runningRef.current = true;
+        try {
+          // An external wallet can change account while that window is open
+          if (
+            !isFormCurrent() ||
+            !(await verifyStillCurrent()) ||
+            !isFormCurrent()
+          )
+            return;
+          const priceUsd =
+            target.priceUsd ??
+            convertEarnWayPrice({
+              price: target.price,
+              sourceCurrency: currencyInfo.id,
+              targetCurrency: USD_CURRENCY_ID,
+              currencyMap,
+            })?.toFixed();
+          const swapWay = buildEarnTopUpSwapWay({
+            need: { ...target, priceUsd },
+            purpose: wayPurpose,
+            ...latest.current.topUpFrom,
+          });
+          openOwnWay(swapWay, target, wayNeedKey, rowWays, onSwapBroadcast);
+        } catch (error) {
+          showFailed(error);
+        } finally {
+          runningRef.current = false;
+        }
+      };
       try {
         if (!canOpen() || !(await verifyStillCurrent()) || !canOpen()) return;
         if (isOwnWay(way.kind)) {
@@ -1156,7 +1239,6 @@ export function useEarnWays({
           });
           if (!opened || !isFormCurrent()) return;
         } else if (way.kind === 'topUp') {
-          const { topUpSwapWay: swapWay } = latest.current;
           navigation.pushModal(EModalRoutes.ReceiveModal, {
             screen: EModalReceiveRoutes.ReceiveSelector,
             params: {
@@ -1165,16 +1247,10 @@ export function useEarnWays({
               walletId: target.walletId,
               indexedAccountId: target.indexedAccountId,
               token: target.token,
+              amount: requestedAmount,
               preserveAccountForNetwork: true,
-              openSwap: swapWay
-                ? ({ onSwapBroadcast }) =>
-                    openOwnWay(
-                      swapWay,
-                      target,
-                      wayNeedKey,
-                      rowWays,
-                      onSwapBroadcast,
-                    )
+              openSwap: latest.current.isSwapOffered
+                ? openTopUpSwap
                 : undefined,
               onClose: callRefresh,
               showDoneButton: true,
@@ -1196,11 +1272,7 @@ export function useEarnWays({
               walletId: target.walletId,
               indexedAccountId: target.indexedAccountId,
               token: target.token,
-              // The shortfall rides along; an open need names no amount (D122)
-              amount:
-                !target.open && isEarnWayNeedShort(target)
-                  ? ceilEarnWayAmount(target.amount, target.token.decimals)
-                  : undefined,
+              amount: requestedAmount,
               disableSelector: true,
               source: 'earn',
             },
@@ -1219,10 +1291,7 @@ export function useEarnWays({
           startHeld: target.held,
         });
       } catch (error) {
-        showEarnErrorToast(
-          error,
-          intl.formatMessage({ id: ETranslations.global_failed }),
-        );
+        showFailed(error);
       } finally {
         runningRef.current = false;
       }
@@ -1230,6 +1299,8 @@ export function useEarnWays({
     [
       activeAccount.wallet?.type,
       callRefresh,
+      currencyInfo.id,
+      currencyMap,
       intl,
       isSoftwareWalletOnlyUser,
       navigation,

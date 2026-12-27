@@ -134,6 +134,7 @@ export function ManagePosition(props: IManagePositionProps) {
     marketAddress: borrowMarketAddress,
     reserveAddress: borrowReserveAddress,
     amount: amountValue,
+    isInsufficientBalance: baseState.isInsufficientBalance,
     isDisabled,
     withdrawAll: baseState.isWithdrawAll,
     repayAll: baseState.isRepayAll,
@@ -392,6 +393,7 @@ export function ManagePosition(props: IManagePositionProps) {
     amountBoxBottom,
     amountBoxTestID,
     onRefreshBalance,
+    onRefreshTokenInfo,
   } = props;
   const payWithTriggerOnPress = payWithTrigger?.onPress;
   const payWithTriggerOnKeyDown = payWithTrigger?.onKeyDown;
@@ -492,6 +494,7 @@ export function ManagePosition(props: IManagePositionProps) {
       amountBoxBottom,
       amountBoxTestID,
       onRefreshBalance,
+      onRefreshTokenInfo,
     }),
     [
       baseState,
@@ -502,6 +505,7 @@ export function ManagePosition(props: IManagePositionProps) {
       amountBoxBottom,
       amountBoxTestID,
       onRefreshBalance,
+      onRefreshTokenInfo,
     ],
   );
 

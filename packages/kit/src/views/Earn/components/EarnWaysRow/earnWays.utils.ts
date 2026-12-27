@@ -309,6 +309,37 @@ export function buildEarnWays({
 }
 
 /**
+ * The swap a top-up opens: from a balance that covers the need, else from the
+ * largest one Swap takes, naming no amount, else into the short coin alone
+ */
+export function buildEarnTopUpSwapWay({
+  need,
+  purpose,
+  sources = [],
+  support,
+}: {
+  need: IEarnWayNeed;
+  purpose: IEarnWayPurpose;
+  sources: IEarnWaySource[] | undefined;
+  support: IEarnWaysSupport;
+}): IEarnWay {
+  const findWay = (target: IEarnWayNeed, held: IEarnWaySource[]) =>
+    buildEarnWays({ need: target, purpose, sources: held, support }).find(
+      (way) => way.source,
+    );
+  const covering = findWay(need, sources);
+  if (covering) return covering;
+  const getValue = ({ amount, priceUsd }: IEarnWaySource) =>
+    (toPositive(amount)?.toNumber() ?? 0) *
+    (toPositive(priceUsd)?.toNumber() ?? 0);
+  const largest = sources
+    .toSorted((a, b) => getValue(b) - getValue(a))
+    .map((source) => findWay({ ...need, open: true }, [source]))
+    .find((way) => way !== undefined);
+  return largest ?? { key: 'swap', kind: 'swap' };
+}
+
+/**
  * A whole payment from Pay with's token on another network (12-10): all of
  * the typed amount goes to the need's network, whatever that network holds
  * already, so `amount` is the whole of it and `held` the balance it lands
@@ -418,6 +449,27 @@ export function buildEarnResumedWays({
   return { way, ways: [way, ...ways] };
 }
 
+/** A price in another currency; undefined where the rates cannot convert it. */
+export function convertEarnWayPrice({
+  price,
+  sourceCurrency,
+  targetCurrency,
+  currencyMap,
+}: {
+  price: number | string | undefined;
+  sourceCurrency: string;
+  targetCurrency: string;
+  currencyMap: Record<string, ICurrencyItem>;
+}): BigNumber | undefined {
+  const value = toPositive(price);
+  if (!value || sourceCurrency === targetCurrency) return value;
+  if (!canConvertFiat({ sourceCurrency, targetCurrency, currencyMap }))
+    return undefined;
+  return toPositive(
+    convertFiat({ value, sourceCurrency, targetCurrency, currencyMap }),
+  );
+}
+
 /**
  * The fee in native units against what the payer holds. Undefined when it
  * cannot be told: no fee, no price, or a price in a currency the rates
@@ -448,31 +500,16 @@ export function computeEarnFeeShortfall({
   isSponsored?: boolean;
 }): { fee: string; shortfall: string; priceUsd?: string } | undefined {
   const fee = toPositive(feeFiatValue);
-  const price = toPositive(nativePrice);
   const heldAmount = new BigNumber(held ?? '');
-  if (!fee || !price || !heldAmount.isFinite()) return undefined;
-  const priceCurrency = nativePriceCurrency || feeCurrency;
-  const convert = (targetCurrency: string) => {
-    if (priceCurrency === targetCurrency) return price;
-    if (
-      !canConvertFiat({
-        sourceCurrency: priceCurrency,
-        targetCurrency,
-        currencyMap,
-      })
-    )
-      return undefined;
-    return toPositive(
-      convertFiat({
-        value: price,
-        sourceCurrency: priceCurrency,
-        targetCurrency,
-        currencyMap,
-      }),
-    );
-  };
-  const feePrice = convert(feeCurrency);
-  if (!feePrice) return undefined;
+  const getPriceIn = (targetCurrency: string) =>
+    convertEarnWayPrice({
+      price: nativePrice,
+      sourceCurrency: nativePriceCurrency || feeCurrency,
+      targetCurrency,
+      currencyMap,
+    });
+  const feePrice = getPriceIn(feeCurrency);
+  if (!fee || !feePrice || !heldAmount.isFinite()) return undefined;
   const feeAmount = fee.div(feePrice);
   const reserved = toPositive(reservedNativeAmount) ?? new BigNumber(0);
   const missing = feeAmount.plus(reserved).minus(heldAmount);
@@ -482,7 +519,7 @@ export function computeEarnFeeShortfall({
       isSponsored || !missing.gt(0)
         ? '0'
         : ceilEarnWayAmount(missing, decimals),
-    priceUsd: convert(USD_CURRENCY_ID)?.toFixed(),
+    priceUsd: getPriceIn(USD_CURRENCY_ID)?.toFixed(),
   };
 }
 
@@ -534,7 +571,7 @@ export function resolveEarnFeeRowState({
   isLoading?: boolean;
   feeFiatValue: string | undefined;
   isSponsored?: boolean;
-  /** The fee's ways run a bridge or swap (phase 'funding', purpose 'fee') */
+  /** The fee's ways bring its coin from a held balance (`funding`, purpose 'fee') */
   isFunding?: boolean;
   isFeeShort?: boolean;
   /** The last estimate for what is on screen failed */

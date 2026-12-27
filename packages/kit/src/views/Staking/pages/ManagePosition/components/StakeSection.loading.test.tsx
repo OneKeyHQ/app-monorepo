@@ -257,6 +257,7 @@ const mockStakeRender = jest.fn<
       isAutoSubmitCurrent?: () => boolean;
       initialAmount?: string;
       onAmountChange?: (amount: string) => void;
+      onRefreshBalance?: () => Promise<unknown> | void;
     },
   ]
 >();
@@ -559,6 +560,7 @@ jest.mock('../../../components/UniversalStake', () => {
       isAutoSubmitCurrent,
       initialAmount,
       onAmountChange,
+      onRefreshBalance,
     }: {
       retainedTask?:
         | import('../../../earnDepositTask/useRetainedDepositTask').IRetainedDepositTask
@@ -577,6 +579,7 @@ jest.mock('../../../components/UniversalStake', () => {
       isAutoSubmitCurrent?: () => boolean;
       initialAmount?: string;
       onAmountChange?: (amount: string) => void;
+      onRefreshBalance?: () => Promise<unknown> | void;
       onConfirm?: (
         params: import('../../../earnDepositTask/types').IEarnStakeConfirmParams,
       ) => Promise<boolean>;
@@ -595,6 +598,7 @@ jest.mock('../../../components/UniversalStake', () => {
         isAutoSubmitCurrent,
         initialAmount,
         onAmountChange,
+        onRefreshBalance,
       });
       return (
         <div>
@@ -1738,6 +1742,39 @@ it('shows a wallet retry instead of an endless pay-with placeholder', async () =
   mockPayLoaded = true;
   view.rerender(makeView());
   expect(screen.queryByTestId('earn-deposit-wallet-retry')).toBeNull();
+});
+
+// OK-70234: Pendle and EtherFi spend from their own list of coins, which a
+// top-up on its way has to read again too
+it("reads the protocol's own balances again with the page's and Pay with's", async () => {
+  mockGetEarnAssetsList.mockResolvedValue({ assets: [item(eth), item(weth)] });
+  const onRefreshTokenInfo = jest.fn();
+  render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={tokenInfo}
+      protocolInfo={nativeProtocol}
+      payWith={{}}
+      onRefreshTokenInfo={onRefreshTokenInfo}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockStakeRender.mock.lastCall?.[0].balance).toBe('1'),
+  );
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [
+      { ...item(eth), balanceParsed: '7' },
+      { ...item(weth), balanceParsed: '7' },
+    ],
+  });
+  await act(async () => {
+    await mockStakeRender.mock.lastCall?.[0].onRefreshBalance?.();
+  });
+  expect(onRefreshTokenInfo).toHaveBeenCalledTimes(1);
+  expect(mockPayRefresh).toHaveBeenCalledTimes(1);
+  expect(mockStakeRender.mock.lastCall?.[0].balance).toBe('7');
+  expect(mockStakeRender.mock.lastCall?.[0].isStakeAssetLoading).toBe(false);
 });
 
 it('gives the form way to the stand-in while the external wallet owner is confirmed again', async () => {

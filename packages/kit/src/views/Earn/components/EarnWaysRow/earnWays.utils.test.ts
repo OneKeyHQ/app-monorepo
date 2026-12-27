@@ -6,6 +6,7 @@ import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 import {
   buildEarnBalanceNeed,
   buildEarnResumedWays,
+  buildEarnTopUpSwapWay,
   buildEarnTransferNeed,
   buildEarnTransferWays,
   buildEarnWays,
@@ -291,6 +292,48 @@ describe('buildEarnWays', () => {
       margin: 0,
     });
     expect(bridge.fromAmount).toBe('1');
+  });
+});
+
+describe('buildEarnTopUpSwapWay', () => {
+  const pick = (
+    sources: IEarnWaySource[] | undefined,
+    support: Partial<IEarnWaysSupport> = {},
+  ) => {
+    const { key, fromAmount } = buildEarnTopUpSwapWay({
+      need,
+      purpose: 'balance',
+      sources,
+      support: { ...everything, ...support },
+    });
+    return [key, fromAmount];
+  };
+  const small = [
+    source('eth-base', 'evm--8453', eth, '0.0001', '3000'),
+    source('usdc-op', 'evm--10', usdc, '1.5', '1'),
+    source('usdc-arb', 'evm--42161', usdc, '2', '1'),
+  ];
+
+  it('spends a balance that covers what is short', () => {
+    expect(
+      pick([...small, source('usdc-base', 'evm--8453', usdc, '50', '1')]),
+    ).toEqual(['swap:usdc-base', '3.06']);
+  });
+
+  it('spends the largest one Swap takes where none covers it, naming no amount', () => {
+    expect(pick(small)).toEqual(['swap:usdc-arb', undefined]);
+    expect(pick(small, { canSwapOn: () => false })).toEqual([
+      'swap:usdc-op',
+      undefined,
+    ]);
+  });
+
+  it('leaves what pays to Swap where nothing held can', () => {
+    expect(pick([])).toEqual(['swap', undefined]);
+    expect(pick(undefined)).toEqual(['swap', undefined]);
+    expect(
+      pick(small, { canSwapOn: () => false, canBridge: () => false }),
+    ).toEqual(['swap', undefined]);
   });
 });
 

@@ -84,8 +84,55 @@ export function useStakeAssets({
   // A newly mounted scope may have missed a transaction confirmation event.
   const forceNextRequestRef = useRef(true);
   const lastAssetsRef = useRef<
-    { isCurrent: () => boolean; assets: IEarnTokenItem[] } | undefined
+    | {
+        isCurrent: () => boolean;
+        assets: IEarnTokenItem[];
+        requestId: number;
+      }
+    | undefined
   >(undefined);
+  const requestAssets = useCallback(
+    async ({
+      scope,
+      isCurrentScope,
+      forceRefresh,
+    }: {
+      scope: typeof requestScope;
+      isCurrentScope: () => boolean;
+      forceRefresh: boolean;
+    }) => {
+      requestRef.current += 1;
+      const requestId = requestRef.current;
+      const { assets } =
+        await backgroundApiProxy.serviceStaking.getEarnAssetsList({
+          accountId: scope.accountId,
+          networkId: scope.networkId,
+          provider: scope.providerName,
+          symbol: scope.symbol ?? '',
+          vault: scope.vault || undefined,
+          action: 'stake',
+          ...(forceRefresh ? { forceRefresh: true } : {}),
+        });
+      // An answer older than the one in hand is left out
+      if (
+        isCurrentScope() &&
+        requestId > (lastAssetsRef.current?.requestId ?? 0)
+      ) {
+        lastAssetsRef.current = {
+          isCurrent: isCurrentScope,
+          assets,
+          requestId,
+        };
+      }
+      return {
+        assets,
+        scopeKey: scope.scopeKey,
+        isCurrentScope,
+        status: 'success' as const,
+      };
+    },
+    [],
+  );
 
   const result = usePromiseResult(
     async () => {
@@ -102,33 +149,14 @@ export function useStakeAssets({
       }
       const isCurrentScope = currentScope.scopeGuard.capture();
       if (!isCurrentScope()) return undefined;
-      requestRef.current += 1;
-      const requestId = requestRef.current;
       const forceRefresh = forceNextRequestRef.current;
       forceNextRequestRef.current = false;
       try {
-        const response =
-          await backgroundApiProxy.serviceStaking.getEarnAssetsList({
-            accountId: currentScope.accountId,
-            networkId: currentScope.networkId,
-            provider: currentScope.providerName,
-            symbol: currentScope.symbol,
-            vault: currentScope.vault || undefined,
-            action: 'stake',
-            ...(forceRefresh ? { forceRefresh: true } : {}),
-          });
-        if (isCurrentScope() && requestId === requestRef.current) {
-          lastAssetsRef.current = {
-            isCurrent: isCurrentScope,
-            assets: response.assets,
-          };
-        }
-        return {
-          assets: response.assets,
-          scopeKey: currentScope.scopeKey,
+        return await requestAssets({
+          scope: currentScope,
           isCurrentScope,
-          status: 'success' as const,
-        };
+          forceRefresh,
+        });
       } catch (error) {
         if (
           currentScope.onFailure === 'retain-selected-wrap' &&
@@ -149,14 +177,43 @@ export function useStakeAssets({
         };
       }
     },
-    [nativeWrapSelectedRef, requestScope],
+    [nativeWrapSelectedRef, requestAssets, requestScope],
     {
       watchLoading: true,
       revalidateOnFocus: true,
       resumeOnEffectReconnect: true,
     },
   );
-  const runAssets = result.run;
+  const { run: runAssets, setResult: setAssetsResult } = result;
+  // Reads the list again behind the one on screen, for a top-up on its way:
+  // the form doesn't go back to loading, and a failed read keeps the list
+  const refreshAssets = useCallback(async () => {
+    const scope = committedScopeRef.current;
+    const isCurrentScope = scope.scopeGuard.capture();
+    if (
+      !scope.enabled ||
+      !scope.accountId ||
+      !scope.symbol ||
+      !isCurrentScope()
+    ) {
+      return;
+    }
+    try {
+      const next = await requestAssets({
+        scope,
+        isCurrentScope,
+        forceRefresh: true,
+      });
+      if (lastAssetsRef.current?.assets === next.assets) setAssetsResult(next);
+    } catch (error) {
+      if (isCurrentScope()) {
+        defaultLogger.staking.page.workflowDiagnostic(
+          { flow: 'earn', step: 'refreshAssets', networkId: scope.networkId },
+          error,
+        );
+      }
+    }
+  }, [requestAssets, setAssetsResult]);
   const trackerRef = useRef<
     | {
         scope: typeof scopeGuard;
@@ -333,6 +390,7 @@ export function useStakeAssets({
       : undefined;
   return {
     ...result,
+    refreshAssets,
     trackSubmittedTransaction,
     scopeKey,
     wrappedToken: currentWrapped?.token,

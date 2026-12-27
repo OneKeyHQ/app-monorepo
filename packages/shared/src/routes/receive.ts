@@ -77,6 +77,9 @@ export type IModalReceiveParamList = {
         walletId: string;
         indexedAccountId: string | undefined;
         token: IToken;
+        // Forwarded to the receive QR page: what the opener needs received
+        // there (an Earn form's shortfall).
+        amount?: string;
         // Use accountId when an exchange asset is selected on networkId.
         preserveAccountForNetwork?: boolean;
         showSwapEntry?: boolean;

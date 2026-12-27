@@ -1232,6 +1232,7 @@ export function NormalManageContent({
         offerSwitch={offerSwitch}
         isEarnLending={isEarnLending}
         actionLabel={tabNames[1]}
+        onRefreshTokenInfo={onIndicatorRefresh}
       />
     </>
   );

@@ -32,6 +32,11 @@ export type IEarnWayNeed = {
   held?: string;
   /** One unit's price in USD; weighs another held coin against the need. */
   priceUsd?: string;
+  /**
+   * One unit's price in the user's currency, from a form with none in USD: the
+   * top-up's swap reads it where `priceUsd` is missing
+   */
+  price?: string;
 };
 
 /** A balance the wallet holds elsewhere. An IEarnRouterPayToken fits as is. */
@@ -50,7 +55,7 @@ export type IEarnWay = {
   /** 'card', 'receive', 'topUp', or the kind and the source's key. */
   key: string;
   kind: IEarnWayKind;
-  /** The held balance a bridge or swap spends. */
+  /** The held balance a bridge or swap spends; none where Swap picks it. */
   source?: IEarnWaySource;
   /** How much of the source to send, in display units, margin included. */
   fromAmount?: string;
@@ -90,7 +95,10 @@ export type IEarnWaysState = {
   pick: (key: string) => void;
   phase: IEarnWaysPhase;
   locked: boolean;
-  /** While a bridge or swap runs; the fee row shows it (EarnWaysFundingValue). */
+  /**
+   * While a bridge or swap from a held balance runs; the fee row shows it
+   * (EarnWaysFundingValue).
+   */
   funding: IEarnWaysFunding | undefined;
   /** The row has ways to show; never where the button opens the Receive window. */
   visible: boolean;

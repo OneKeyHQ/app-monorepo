@@ -282,6 +282,7 @@ export function ActionFooter({
             amount: amountValue,
             balance: verifiedBalance,
             opensAtZero,
+            price: state.price,
           })
         : undefined,
     [
@@ -290,6 +291,7 @@ export function ActionFooter({
       opensAtZero,
       state.accountId,
       state.networkId,
+      state.price,
       state.token,
       state.tokenInfo?.indexedAccountId,
       verifiedBalance,
@@ -332,7 +334,7 @@ export function ActionFooter({
     purpose: wayPick.purpose,
     refresh:
       wayPick.purpose === 'balance'
-        ? state.onRefreshBalance
+        ? (state.onRefreshBalance ?? state.onRefreshTokenInfo)
         : feeShortfall.refresh,
     isCurrent: externalFunds.isCurrent,
     verifyCurrent: externalFunds.verifyCurrent,
@@ -548,7 +550,7 @@ export function ActionFooter({
     canEstimate: canEstimateFee,
     feeFiatValue: estimateFeeResp?.feeFiatValue,
     isSponsored: isFeeSponsored,
-    isFunding: canUseWays && ways.phase === 'funding' && ways.purpose === 'fee',
+    isFunding: canUseWays && Boolean(ways.funding) && ways.purpose === 'fee',
     isFeeShort,
   });
   // What stands in for the fee: why it can't be paid, or the way bringing

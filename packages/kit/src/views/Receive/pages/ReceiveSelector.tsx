@@ -148,6 +148,7 @@ function ReceiveSelectorContent() {
     networkId: routeNetworkId,
     preserveAccountForNetwork,
     token,
+    amount,
     onClose,
     showSwapEntry,
     stockTopUp,
@@ -252,6 +253,7 @@ function ReceiveSelectorContent() {
           accountId,
           walletId,
           token,
+          amount,
           indexedAccountId,
           disableSelector: true,
           source: 'receiveSelector',
@@ -263,6 +265,7 @@ function ReceiveSelectorContent() {
     },
     [
       token,
+      amount,
       accountId,
       networkId,
       walletId,
