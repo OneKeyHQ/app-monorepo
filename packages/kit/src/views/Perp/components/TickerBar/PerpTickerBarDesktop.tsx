@@ -62,6 +62,7 @@ import { usePerpLatestTrade } from '../../hooks/usePerpLatestTrade';
 import { usePerpMarketForeground } from '../../hooks/usePerpMarketForeground';
 import { useShowPortfolio } from '../../hooks/useShowPortfolio';
 import { useSpotMetaMaps } from '../../hooks/useSpotMetaMaps';
+import { useIsPerpTabInFront } from '../../PerpTabLayout/perpTabLayoutState';
 import { getFundingRateTextColor } from '../../utils/styleUtils';
 import { PerpTokenSelector } from '../TokenSelector/PerpTokenSelector';
 import { FavoriteButton } from '../TokenSelector/PerpTokenSelectorRow';
@@ -731,8 +732,11 @@ function TickerBarSpotContract() {
   );
 }
 
-function TickerBarFundingRateCountdown() {
-  const countdown = useFundingCountdown();
+function TickerBarFundingRateCountdown({ inTooltip }: { inTooltip?: boolean }) {
+  const isTabInFront = useIsPerpTabInFront();
+  const countdown = useFundingCountdown(undefined, { enabled: isTabInFront });
+  if (inTooltip) return `(${countdown})`;
+
   return (
     <DebugRenderTracker
       name="TickerBarFundingRateCountdown"
@@ -755,7 +759,6 @@ const TickerBarFundingRateView = memo(
     weeklyFundingRate,
     monthlyFundingRate,
     annualizedFundingRate,
-    countdown,
     isLoading,
   }: {
     fundingRate: number;
@@ -765,7 +768,6 @@ const TickerBarFundingRateView = memo(
     weeklyFundingRate: string;
     monthlyFundingRate: string;
     annualizedFundingRate: string;
-    countdown: string;
     isLoading: boolean;
   }) => {
     const intl = useIntl();
@@ -842,7 +844,7 @@ const TickerBarFundingRateView = memo(
                               })}
                             </SizableText>
                             <SizableText size="$bodySm" color="$textSubdued">
-                              ({countdown})
+                              <TickerBarFundingRateCountdown inTooltip />
                             </SizableText>
                           </XStack>
                           <SizableText size="$bodySm" color={fundingColor}>
@@ -1008,7 +1010,6 @@ function TickerBarFundingRate() {
   const weeklyFundingRate = (fundingRate * 100 * 24 * 7).toFixed(4);
   const monthlyFundingRate = (fundingRate * 100 * 24 * 30).toFixed(4);
   const annualizedFundingRate = (fundingRate * 100 * 24 * 365).toFixed(4);
-  const countdown = useFundingCountdown();
   const isLoading = useTickerBarIsLoading();
 
   return (
@@ -1020,7 +1021,6 @@ function TickerBarFundingRate() {
       weeklyFundingRate={weeklyFundingRate}
       monthlyFundingRate={monthlyFundingRate}
       annualizedFundingRate={annualizedFundingRate}
-      countdown={countdown}
       isLoading={isLoading}
     />
   );

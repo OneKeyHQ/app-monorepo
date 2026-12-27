@@ -326,7 +326,7 @@ function PerpOrderInfoPanel() {
       case 'Open Orders':
         return <PerpOpenOrdersList />;
       case 'TWAP':
-        return <PerpTwapList />;
+        return <PerpTwapList isActive={activeTab === 'TWAP'} />;
       case 'Trades History':
         return (
           <PerpTradesHistoryList
