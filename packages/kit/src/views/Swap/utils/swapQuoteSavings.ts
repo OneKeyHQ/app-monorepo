@@ -19,7 +19,7 @@ import {
   getSwapLimitPriceKey,
   hasScaledSwapLimitPair,
 } from './swapAmountUtils';
-import { isSwapQuoteAvailable } from './swapErrorUtils';
+import { getSwapQuoteLimitError, isSwapQuoteAvailable } from './swapErrorUtils';
 
 function isPositiveDecimal(value?: string): value is string {
   // BigNumber also accepts non-decimal literals such as 0x10.
@@ -104,16 +104,30 @@ export function getSwapQuoteSavings({
     }
   }
 
-  const scope = getSwapQuoteInputScope(input);
+  const { rawFromAmount: orderPayAmount, matches } =
+    getSwapQuoteInputScope(input);
   const isBuyLimit =
     input.swapType === ESwapTabSwitchType.LIMIT &&
     quote.kind === ESwapQuoteKind.BUY;
-  const payAmount = isBuyLimit ? quote.fromAmount : scope.rawFromAmount;
+  const payAmount = isBuyLimit ? quote.fromAmount : orderPayAmount;
   if (
-    !scope.matches(quote) ||
+    !matches(quote) ||
     (isBuyLimit && !isPositiveDecimal(payAmount)) ||
     !isSwapQuoteAvailable(quote, payAmount) ||
-    hasSwapQuoteAllowanceMismatch(quote, scope.rawFromAmount)
+    hasSwapQuoteAllowanceMismatch(quote, orderPayAmount)
+  ) {
+    return undefined;
+  }
+
+  if (
+    isBuyLimit &&
+    quote.limit &&
+    orderPayAmount &&
+    orderPayAmount !== payAmount &&
+    getSwapQuoteLimitError({
+      limit: quote.limit,
+      fromTokenAmount: orderPayAmount,
+    })
   ) {
     return undefined;
   }

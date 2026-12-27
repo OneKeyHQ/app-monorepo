@@ -265,15 +265,20 @@ describe('swap savings before submission', () => {
 
   it.each([
     ['', '2', '4.70'],
-    ['0', '2', '4.70'],
-    ['9', '3', '4.70'],
+    ['0', '2', undefined],
+    ['1.99', '2.5', undefined],
+    ['3.01', '2.5', undefined],
+    ['2', '2.5', '4.70'],
+    ['3', '2.5', '4.70'],
+    ['2.5', '1.99', undefined],
+    ['2.5', '3.01', undefined],
     ['', '1.99', undefined],
     ['', '3.01', undefined],
     ['2', undefined, undefined],
     ['2', 'NaN', undefined],
     ['2', '0x2', undefined],
   ] as const)(
-    'checks buy limit savings against the quoted pay amount (draft %p, quote %p)',
+    'checks both pay amounts for buy limit savings (order %p, quote %p)',
     (fromAmount, quotedAmount, expected) => {
       const savings = getSwapQuoteSavings({
         ...input,
