@@ -267,7 +267,7 @@ const ReserveDetailsPage = () => {
       tabRoute={ETabRoutes.Earn}
       showBackButton
       header={
-        <XStack ml="auto" pr="$2">
+        <XStack ml="auto">
           <ManagersSection managers={details?.managers} />
         </XStack>
       }

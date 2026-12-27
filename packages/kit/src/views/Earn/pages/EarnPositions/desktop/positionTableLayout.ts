@@ -12,8 +12,6 @@
  * second of the figures above the table (OK-69518)
  */
 
-// The rows' own inset, the wallet table's ($2)
-const ROW_INSET = 8;
 export const PROTOCOL_TABLE_COLUMN_GAP = '$5' as const;
 // A fixed first column, so every table on a page starts its amounts at the
 // same x, with buttons or without
@@ -48,8 +46,8 @@ type IColumnProps = {
 };
 
 export type IPositionTableColumns = {
-  /** the strip's and the rows' insets */
-  inset: { pl: number; pr: number };
+  /** the room the strip and the rows keep at the right */
+  inset: { pr: number };
   /** the token and its name, and what is said of the row */
   first: IColumnProps;
   second: IColumnProps;
@@ -61,7 +59,7 @@ export type IPositionTableColumns = {
 
 export function positionTableColumns({
   hasActions,
-  endInset = ROW_INSET,
+  endInset = 0,
   isUnderFigures = false,
 }: {
   /** whether any row of the table has a button */
@@ -72,7 +70,7 @@ export function positionTableColumns({
   isUnderFigures?: boolean;
 }): IPositionTableColumns {
   return {
-    inset: { pl: ROW_INSET, pr: Math.max(endInset, ROW_INSET) },
+    inset: { pr: endInset },
     first: {
       width: isUnderFigures ? COLUMN_UNDER_FIGURES : POSITION_COLUMN_WIDTH,
       flexShrink: 0,
