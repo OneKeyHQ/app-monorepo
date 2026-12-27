@@ -7,7 +7,6 @@ import { useWindowDimensions } from 'react-native';
 import {
   Button,
   DashText,
-  EPageType,
   HeaderButtonGroup,
   HeaderIconButton,
   Icon,
@@ -36,44 +35,22 @@ import {
   useActiveAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import {
-  EJotaiContextStoreNames,
   useSettingsAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
-import {
-  ESwapSource,
-  ESwapTabSwitchType,
-} from '@onekeyhq/shared/types/swap/types';
-import type { ISwapInitParams } from '@onekeyhq/shared/types/swap/types';
 
-import {
-  SwapFromTokenHighlightContext,
-  createSwapFromTokenHighlight,
-} from '../../Swap/pages/components/SwapFromTokenHighlight';
 import {
   HOME_TRADE_COLUMN_WIDE_FROM,
   HOME_TRADE_COLUMN_WIDE_WIDTH,
   HOME_TRADE_COLUMN_WIDTH,
 } from '../types';
 
-type IEmbeddedSwapProps = {
-  storeName?: EJotaiContextStoreNames;
-  pageType?: EPageType.modal;
-  singleSwapBridgeHeader?: boolean;
-  singleSwapBridgeTitle?: string;
-  swapBridgeOnly?: boolean;
-  swapInitParams?: ISwapInitParams;
-  reviewContextKey?: string;
-  draftOwnerKey?: string;
-  draftNetworkName?: string;
-  draftNetworkId?: string;
-};
+import type { ITradeHandoff } from '../../Swap/HomeTradeForm';
 
 // The Swap card's surfaces as SwapInputContainer draws them (keep in step;
 // importing them from there would pull the form into the home's code).
@@ -272,47 +249,16 @@ function TradePanelLoading() {
   );
 }
 
-// The Market page's embedded form; loaded after the home's first paint.
-const LazyEmbeddedSwap = LazyLoad<IEmbeddedSwapProps>(
+const LazyHomeTradeForm = LazyLoad(
   () =>
     import(
-      /* webpackChunkName: "home-trade-panel" */ '../../Swap/pages/components/SwapMainLand'
-    ).then((module) => ({ default: module.default })),
+      /* webpackChunkName: "home-trade-panel" */ '../../Swap/HomeTradeForm'
+    ),
   undefined,
   <TradePanelLoading />,
 );
 
-type ITradeHandoff = {
-  params: ITokenSwapHandoffParams;
-  at: number;
-  homeNetworkId?: string;
-};
-
-function HomeTradePanel({
-  handoff,
-  homeNetworkName,
-  homeNetworkId,
-  importAccountKey,
-}: {
-  handoff?: ITradeHandoff;
-  homeNetworkName?: string;
-  homeNetworkId?: string;
-  importAccountKey?: string;
-}) {
-  const intl = useIntl();
-  const swapInitParams = useMemo<ISwapInitParams>(
-    () =>
-      handoff?.params ?? {
-        importAccountKey,
-        swapTabSwitchType: ESwapTabSwitchType.SWAP,
-        swapSource: ESwapSource.WALLET_HOME_TRADE_PANEL,
-      },
-    [handoff, importAccountKey],
-  );
-  // A row's hand-off, another home account or another home network starts the
-  // form over. Another account alone keeps the pair it finds in the store;
-  // a supported network loads that network's default pair.
-  const formKey = `${importAccountKey}:${homeNetworkId}:${handoff?.at ?? 0}`;
+function HomeTradeColumn({ children }: { children: ReactNode }) {
   const { width: windowWidth } = useWindowDimensions();
   return (
     <YStack
@@ -336,33 +282,7 @@ function HomeTradePanel({
             config={{ sceneName: EAccountSelectorSceneName.swap }}
             enabledNum={[0, 1]}
           >
-            <Stack key={formKey} width="100%">
-              {/* A form that fails to load empties the column, not the
-                  wallet. */}
-              <ErrorBoundarySimple fallback={null}>
-                <LazyEmbeddedSwap
-                  // Its own store: the token-row Swap modal can be open below
-                  // 1280 when the window grows and mounts the column.
-                  storeName={EJotaiContextStoreNames.swapHomeTradePanel}
-                  pageType={EPageType.modal}
-                  singleSwapBridgeHeader
-                  // Swap & Bridge only: no Market / Limit selector, and history
-                  // offers no trade again for Limit, TWAP or Stock orders.
-                  swapBridgeOnly
-                  singleSwapBridgeTitle={intl.formatMessage({
-                    id: ETranslations.global_swap,
-                  })}
-                  swapInitParams={swapInitParams}
-                  reviewContextKey={`home-trade-panel:${formKey}`}
-                  // The store outlives the form, so another home account has to
-                  // clear the amounts it left. The pair stays, until the home
-                  // network changes.
-                  draftOwnerKey={importAccountKey}
-                  draftNetworkName={homeNetworkName}
-                  draftNetworkId={homeNetworkId}
-                />
-              </ErrorBoundarySimple>
-            </Stack>
+            {children}
           </AccountSelectorProviderMirror>
         </YStack>
       </ScrollView>
@@ -389,25 +309,15 @@ export function HomeTradeDock({
   // All rows in this column share one selection, including single-network
   // rows which do not have an aggregate selection context.
   const latestPress = useRef<AbortController | undefined>(undefined);
-  const [selection, setSelection] = useState<{
-    handoff: ITradeHandoff;
-    highlight: boolean;
-  }>();
+  const [handoff, setHandoff] = useState<ITradeHandoff>();
   const cancelSelection = useCallback(() => {
     latestPress.current?.abort();
-    latestPress.current = undefined;
     // Leave the form intact while resolving the next token, but cancel
     // feedback for the previous press, including a still-pending outline.
-    setSelection((current) =>
+    setHandoff((current) =>
       current?.highlight ? { ...current, highlight: false } : current,
     );
   }, []);
-  const beginSelection = useCallback(() => {
-    cancelSelection();
-    const press = new AbortController();
-    latestPress.current = press;
-    return press.signal;
-  }, [cancelSelection]);
   useLayoutEffect(() => {
     if (!store || sceneName !== EAccountSelectorSceneName.home) return;
     // Selection commits before the active account reloads. A round trip
@@ -423,32 +333,28 @@ export function HomeTradeDock({
     });
   }, [cancelSelection, sceneName, store]);
   useLayoutEffect(() => {
-    setSelection(undefined);
+    setHandoff(undefined);
     return () => {
       // Invalidate outstanding checks even if the same scope comes back.
       latestPress.current?.abort();
       latestPress.current = undefined;
     };
   }, [homeNetworkId, importAccountKey, sceneName, showPanel]);
-  const handoff = selection?.handoff;
   const activeHandoff =
     handoff?.params.importAccountKey === importAccountKey &&
     handoff?.homeNetworkId === homeNetworkId
       ? handoff
       : undefined;
-  const highlight = useMemo(() => {
-    const target = activeHandoff?.params.importFromToken;
-    return target &&
-      selection?.highlight &&
-      (platformEnv.isDesktop ||
-        platformEnv.isWeb ||
-        platformEnv.isExtensionUiExpandTab)
-      ? createSwapFromTokenHighlight(target)
-      : undefined;
-  }, [activeHandoff, selection?.highlight]);
   const [, setSettings] = useSettingsAtom();
-  const handOffSwap = useCallback(
-    (params: ITokenSwapHandoffParams) => {
+  const swapHandoff = useMemo(() => {
+    if (sceneName !== EAccountSelectorSceneName.home) return undefined;
+    const beginSelection = () => {
+      cancelSelection();
+      const press = new AbortController();
+      latestPress.current = press;
+      return press.signal;
+    };
+    const handOffSwap = (params: ITokenSwapHandoffParams) => {
       // What the Swap modal does when it opens with these params: log the
       // entry, keep the derive type, and send to the user's own account.
       if (params.swapSource) {
@@ -467,37 +373,42 @@ export function HomeTradeDock({
           ? { ...v, swapToAnotherAccountSwitchOn: false }
           : v,
       );
-      setSelection({
-        handoff: { params, at: Date.now(), homeNetworkId },
+      setHandoff({
+        params,
+        at: Date.now(),
+        homeNetworkId,
         highlight: true,
       });
-    },
-    [homeNetworkId, setSettings],
-  );
-  const swapHandoff = useMemo(
-    () => ({ beginSelection, onSwap: showPanel ? handOffSwap : undefined }),
-    [beginSelection, handOffSwap, showPanel],
-  );
+    };
+    return { beginSelection, onSwap: showPanel ? handOffSwap : undefined };
+  }, [cancelSelection, homeNetworkId, sceneName, setSettings, showPanel]);
+  // A row's hand-off, another home account or another home network starts the
+  // form over. Another account alone keeps the pair it finds in the store;
+  // a supported network loads that network's default pair.
+  const formKey = `${importAccountKey}:${homeNetworkId}:${activeHandoff?.at ?? 0}`;
   return (
-    <TokenSwapHandoffContext.Provider
-      value={
-        sceneName === EAccountSelectorSceneName.home ? swapHandoff : undefined
-      }
-    >
+    <TokenSwapHandoffContext.Provider value={swapHandoff}>
       <XStack flex={1} minHeight={0}>
         {/* The content scrolls here; the column beside it stays. */}
         <YStack flex={1} minWidth={0}>
           {children}
         </YStack>
         {showPanel ? (
-          <SwapFromTokenHighlightContext.Provider value={highlight}>
-            <HomeTradePanel
-              handoff={activeHandoff}
-              homeNetworkName={activeAccount.network?.name}
-              homeNetworkId={homeNetworkId}
-              importAccountKey={importAccountKey}
-            />
-          </SwapFromTokenHighlightContext.Provider>
+          <HomeTradeColumn>
+            <Stack key={formKey} width="100%">
+              {/* A form that fails to load empties the column, not the
+                  wallet. */}
+              <ErrorBoundarySimple fallback={null}>
+                <LazyHomeTradeForm
+                  formKey={formKey}
+                  handoff={activeHandoff}
+                  homeNetworkName={activeAccount.network?.name}
+                  homeNetworkId={homeNetworkId}
+                  importAccountKey={importAccountKey}
+                />
+              </ErrorBoundarySimple>
+            </Stack>
+          </HomeTradeColumn>
         ) : null}
       </XStack>
     </TokenSwapHandoffContext.Provider>

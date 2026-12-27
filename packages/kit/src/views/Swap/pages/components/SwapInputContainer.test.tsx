@@ -13,6 +13,10 @@ import { useEffect, useState } from 'react';
 
 import { act, render } from '@testing-library/react';
 
+import {
+  SwapFromTokenHighlightContext,
+  createSwapFromTokenHighlight,
+} from '@onekeyhq/kit/src/components/SwapFromTokenHighlight';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import {
   ESwapDirectionType,
@@ -23,10 +27,6 @@ import {
   SwapAmountKeypadContext,
   createSwapAmountKeypadStore,
 } from './SwapAmountKeypadContext';
-import {
-  SwapFromTokenHighlightContext,
-  createSwapFromTokenHighlight,
-} from './SwapFromTokenHighlight';
 import SwapInputContainer from './SwapInputContainer';
 
 import type { IResolveVerifiedSwapBalanceParams } from '../../utils/swapBalanceOwnerUtils';

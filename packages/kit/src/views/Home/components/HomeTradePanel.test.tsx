@@ -5,11 +5,10 @@ import { act, render } from '@testing-library/react';
 import { createStore } from 'jotai';
 
 import { EPageType } from '@onekeyhq/components/src/hocs/PageType/pageType';
+import { SwapFromTokenHighlightContext } from '@onekeyhq/kit/src/components/SwapFromTokenHighlight';
 import { TokenSwapHandoffContext } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
 import { activeAccountEpochAtom } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-
-import { SwapFromTokenHighlightContext } from '../../Swap/pages/components/SwapFromTokenHighlight';
 
 import { HomeTradeDock } from './HomeTradePanel';
 
@@ -42,11 +41,22 @@ jest.mock('@onekeyhq/components', () => {
 // The Swap form is loaded lazily: record what the column asks of it.
 jest.mock('@onekeyhq/shared/src/lazyLoad', () => ({
   __esModule: true,
-  default: () => (props: Record<string, unknown>) => {
+  default: () =>
+    jest.requireActual<typeof import('../../Swap/HomeTradeForm')>(
+      '../../Swap/HomeTradeForm',
+    ).default,
+}));
+jest.mock('../../Swap/pages/components/SwapMainLand', () => ({
+  __esModule: true,
+  default: (props: Record<string, unknown>) => {
     mockFormProps.push(props);
     return (
       <SwapFromTokenHighlightContext.Consumer>
-        {(highlight) => (highlight ? 'has highlight' : null)}
+        {(highlight) => (
+          <div data-testid="home-swap-form">
+            {highlight ? 'has highlight' : null}
+          </div>
+        )}
       </SwapFromTokenHighlightContext.Consumer>
     );
   },
@@ -130,6 +140,19 @@ describe('the desktop home trade column', () => {
     expect(third?.aborted).toBe(false);
     view.unmount();
     expect(third?.aborted).toBe(true);
+  });
+
+  it('keeps the loaded form mounted until the next handoff commits', () => {
+    const { view, params, getHandoff, start } = renderDock();
+    start();
+    act(() => getHandoff()?.onSwap?.(params));
+    const form = view.getByTestId('home-swap-form');
+    const reviewKey = mockFormProps.at(-1)?.reviewContextKey;
+    start();
+    expect(view.getByTestId('home-swap-form')).toBe(form);
+    expect(mockFormProps.at(-1)?.reviewContextKey).toBe(reviewKey);
+    expect(mockFormProps.at(-1)?.swapInitParams).toBe(params);
+    expect(view.queryByText('has highlight')).toBeNull();
   });
 
   it('revokes pending checks when the column closes and reopens', () => {
