@@ -69,15 +69,11 @@ export function DesktopInvestmentSection({
         <EarnPositionHealthFactorRow meta={holding.meta} />
       ) : null}
       <PortfolioPendingTxsProvider value={pendingTxsValue}>
-        {/* The rows' own inset sits outside the page's edges, so their text
-            starts and ends with the title's */}
-        <YStack mx="$-2">
-          <HoldingSectionsTable
-            position={holding}
-            redeem={redeem}
-            isUnderFigures
-          />
-        </YStack>
+        <HoldingSectionsTable
+          position={holding}
+          redeem={redeem}
+          isUnderFigures
+        />
       </PortfolioPendingTxsProvider>
     </YStack>
   );

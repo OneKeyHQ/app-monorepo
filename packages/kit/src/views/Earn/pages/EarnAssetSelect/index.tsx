@@ -96,7 +96,7 @@ const ROW_INSET_WIDE = { mx: '$4', px: '$1' } as const;
 
 const formatRate = (rate: number) => `${rate.toFixed(2)}%`;
 // From the figures' right edge to the row's: the check, the menu, their gaps
-const FIGURE_END_INSET = 20 + 24 + 12 * 2;
+const FIGURE_END_INSET = { narrow: 20 + 24 + 12 * 2, wide: 20 + 26 + 12 * 2 };
 // The picked row, which the list opens on
 const SELECTED_ROW_TEST_ID = 'earn-asset-select-picked';
 const SELECTED_ROW = `[data-testid="${SELECTED_ROW_TEST_ID}"]`;
@@ -979,9 +979,8 @@ function EarnRouterAssetSelectPage() {
         size={isWide ? '$bodyMdMedium' : '$bodyMd'}
         color="$textSubdued"
         flexShrink={0}
-        // Over the figures: they end before the check's place and the
-        // menu's (20 + 24, with a 12 gap before each)
-        pr={FIGURE_END_INSET}
+        // Over the figures
+        pr={isWide ? FIGURE_END_INSET.wide : FIGURE_END_INSET.narrow}
       >
         {figureLabel}
       </SizableText>

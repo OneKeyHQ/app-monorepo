@@ -498,9 +498,7 @@ export function ReservePositionSection({
             totalEarned={totalEarned}
           />
         </XStack>
-        {/* The rows' own inset sits outside the page's edges, so their text
-            starts and ends with the title's */}
-        <YStack mt="$6" gap="$2" mx="$-2">
+        <YStack mt="$6" gap="$2">
           {supplied ? (
             <WideHolding
               title={suppliedTitle}

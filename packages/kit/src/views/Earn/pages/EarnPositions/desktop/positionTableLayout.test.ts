@@ -41,16 +41,10 @@ describe('the holding tables columns', () => {
     });
   });
 
-  it('keeps the chevron room of the total above it, never less than the row inset', () => {
-    expect(positionTableColumns({ hasActions: true }).inset).toEqual({
-      pl: 8,
-      pr: 8,
-    });
+  it('starts on the edge of the titles above it, and keeps the chevron room of a total', () => {
+    expect(positionTableColumns({ hasActions: true }).inset).toEqual({ pr: 0 });
     expect(
       positionTableColumns({ hasActions: true, endInset: 24 }).inset,
-    ).toEqual({ pl: 8, pr: 24 });
-    expect(
-      positionTableColumns({ hasActions: false, endInset: 0 }).inset.pr,
-    ).toBe(8);
+    ).toEqual({ pr: 24 });
   });
 });
