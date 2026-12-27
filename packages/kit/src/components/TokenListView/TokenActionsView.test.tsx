@@ -23,7 +23,8 @@ import type { ITokenListViewContextValue } from './TokenListViewContext';
 import type { ISwapEntryNetworks } from '../../hooks/useSwapEntryNetworks';
 
 const mockPushModal = jest.fn<void, [string, unknown]>();
-const mockResolveAccount = jest.fn<Promise<{ account: { id: string } }>, []>();
+const fundedBtcAccount = { account: { id: 'funded-btc' }, deriveType: 'BIP84' };
+const mockResolveAccount = jest.fn<Promise<typeof fundedBtcAccount>, []>();
 const mockToast = jest.fn<void, [{ title: string }]>();
 let mockNetwork = { id: 'algo--4160', name: 'Algorand', logoURI: '' };
 
@@ -55,7 +56,11 @@ jest.mock('../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceSwap: { checkSupportSwap: async () => ({}) },
-    serviceAccount: {},
+    serviceAccount: {
+      getNetworkAccountsInSameIndexedAccountIdWithDeriveTypes: async () => ({
+        networkAccounts: [await mockResolveAccount()],
+      }),
+    },
   },
 }));
 jest.mock('../../hooks/useAccountData', () => ({
@@ -83,7 +88,7 @@ jest.mock(
   () => ({ useAggregateSubTokenFiat: () => undefined }),
 );
 jest.mock('../../views/Swap/hooks/useSwapAccount', () => ({
-  resolveSwapNetworkAccount: () => mockResolveAccount(),
+  resolveSwapNetworkAccount: async () => ({ account: undefined }),
 }));
 jest.mock('./useTokenFiatField', () => ({
   useTokenBalanceMultiplier: () => undefined,
@@ -422,23 +427,45 @@ describe('TokenActionsView', () => {
   it.each(['catalog', 'account'])(
     'reselects an aggregate row while its first %s check is pending',
     async (step) => {
+      const bitcoin: ISwapNetwork = {
+        networkId: 'btc--0',
+        name: 'Bitcoin',
+        symbol: 'BTC',
+        logoURI: '',
+        supportCrossChainSwap: true,
+      };
+      const btc: IAccountToken = {
+        $key: 'btc--0_native',
+        address: '',
+        decimals: 8,
+        isNative: true,
+        name: 'Bitcoin',
+        networkId: bitcoin.networkId,
+        accountId: fundedBtcAccount.account.id,
+        symbol: 'BTC',
+      };
       const catalog = Promise.withResolvers<ISwapNetwork[]>();
-      const old = Promise.withResolvers<{ account: { id: string } }>();
-      const latest = Promise.withResolvers<{ account: { id: string } }>();
-      const match = { account: { id: 'account-1' } };
+      const old = Promise.withResolvers<typeof fundedBtcAccount>();
+      const latest = Promise.withResolvers<typeof fundedBtcAccount>();
       if (step === 'account')
         mockResolveAccount.mockReturnValueOnce(old.promise);
       mockResolveAccount.mockReturnValueOnce(latest.promise);
       const handoff = createHandoff();
       const aggregate = renderRow({
         handoff,
-        token: usdcRow,
-        aggregateMembers: [ethUsdc],
-        swapNetworks: step === 'account' ? [ethereum] : undefined,
+        token: {
+          ...btc,
+          $key: 'aggregate_BTC_',
+          address: 'aggregate_BTC_',
+          networkId: 'aggregate--0',
+          isAggregateToken: true,
+        },
+        aggregateMembers: [btc],
+        swapNetworks: step === 'account' ? [bitcoin] : undefined,
         refreshSwapNetworks: jest
           .fn()
           .mockReturnValueOnce(catalog.promise)
-          .mockResolvedValue([ethereum]),
+          .mockResolvedValue([bitcoin]),
       });
       const other = renderRow({ handoff, swapNetworks: [algorand] });
       await act(async () => {
@@ -451,16 +478,23 @@ describe('TokenActionsView', () => {
         aggregate.getState().onPress();
       });
       await act(async () => {
-        if (step === 'account') old.resolve(match);
-        else catalog.resolve([ethereum]);
+        if (step === 'account') old.resolve(fundedBtcAccount);
+        else catalog.resolve([bitcoin]);
       });
       expect(aggregate.getState().disabled).toBe(true);
       expect(handoff.onSwap).toHaveBeenCalledTimes(1);
-      await act(async () => latest.resolve(match));
+      expect(mockResolveAccount).toHaveBeenCalledTimes(
+        step === 'account' ? 2 : 1,
+      );
+      await act(async () => latest.resolve(fundedBtcAccount));
       expect(aggregate.getState().disabled).toBe(false);
       expect(handoff.onSwap).toHaveBeenCalledTimes(2);
       expect(handoff.onSwap.mock.calls[1][0]).toMatchObject({
-        importFromToken: { symbol: 'USDC' },
+        importFromToken: { symbol: 'BTC', networkId: bitcoin.networkId },
+        importFromAccount: {
+          accountId: fundedBtcAccount.account.id,
+          deriveType: fundedBtcAccount.deriveType,
+        },
       });
       expect(mockToast).not.toHaveBeenCalled();
     },
