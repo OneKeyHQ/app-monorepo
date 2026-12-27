@@ -11,7 +11,6 @@ import { useIntl } from 'react-intl';
 
 import {
   BUTTON_DISABLED_COLORS,
-  Badge,
   Button,
   DashText,
   ESwitchSize,
@@ -46,6 +45,7 @@ import {
   useSwapActions,
   useSwapDeferredQuoteAtom,
   useSwapFromTokenAmountAtom,
+  useSwapLimitPriceUseRateAtom,
   useSwapManualSelectQuoteProvidersAtom,
   useSwapProviderSupportReceiveAddressAtom,
   useSwapQuoteActionLockAtom,
@@ -53,6 +53,7 @@ import {
   useSwapQuoteCurrentSelectAtom,
   useSwapQuoteEventCompletedAtom,
   useSwapQuoteEventTotalCountAtom,
+  useSwapQuoteIntervalCountAtom,
   useSwapQuoteListAtom,
   useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
@@ -145,6 +146,7 @@ import {
 import { SwapIncognitoRecipientInput } from './SwapIncognitoRecipientInput';
 import { PercentageStageOnKeyboard } from './SwapInputContainer';
 import { SwapRecipientRow, useSwapRecipientLabels } from './SwapRecipientRow';
+import { SwapSavingsReveal } from './SwapSavingsReveal';
 import { SwapSmoothReveal } from './SwapSmoothReveal';
 import { SwapXmrPrivacyNotice } from './SwapXmrPrivacyNotice';
 
@@ -521,6 +523,8 @@ const SwapActionsState = ({
   );
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
   const swapSlippageRef = useRef(slippageItem);
+  const [limitPrice] = useSwapLimitPriceUseRateAtom();
+  const [automaticRefreshCount] = useSwapQuoteIntervalCountAtom();
   const [shouldRefreshQuote] = useSwapShouldRefreshQuoteAtom();
   const [currentEventProviderKeys] = useSwapQuoteCurrentEventProviderKeysAtom();
   const [swapProviderSupportReceiveAddress] =
@@ -1333,7 +1337,17 @@ const SwapActionsState = ({
     );
   }, [onOpenRecipientAddress, recipientLabels, shouldShowRecipientInMetaRow]);
 
-  const costSavingsComponent = useMemo(() => {
+  // A background refresh clears the current event before loading starts.
+  // Keep the slot across that gap and partial responses, never the old text.
+  const refreshingSavings =
+    automaticRefreshCount > 0 &&
+    quoteRequestMatchesCurrentInput &&
+    !shouldRefreshQuote &&
+    !quoteEventTotalCount.paused &&
+    !quoteEventTotalCount.interrupted &&
+    phase !== ESwapQuoteUiPhase.Error &&
+    (!quoteEventCompleted || quoteLoading || quoteEventFetching);
+  const savingsText = useMemo(() => {
     const savings = getSwapQuoteSavings({
       quote: currentQuoteRes,
       settledForCurrentInput:
@@ -1342,13 +1356,15 @@ const SwapActionsState = ({
       event: quoteEventTotalCount,
       providerKeys: currentEventProviderKeys,
       toAmountIsInput: toTokenAmount.isInput,
+      limitPrice,
+      scaledLimitPriceKey: quoteActionLock.scaledLimitPriceKey,
       fromToken,
       toToken,
       fromAmount: fromTokenAmount.value,
       toAmount: toTokenAmount.value,
       swapType: swapTypeSwitch,
     });
-    if (!savings) return null;
+    if (!savings) return undefined;
 
     const fee = numberFormat(savings.costSavings, {
       formatter: 'value',
@@ -1356,21 +1372,10 @@ const SwapActionsState = ({
         currency: settingsPersistAtom.currencyInfo.symbol,
       },
     });
-    return (
-      <Badge badgeSize="sm" badgeType="success" alignSelf="center" gap="$1.5">
-        <Icon name="PartyCelebrateSolid" size="$3" color="$iconSuccess" />
-        <SizableText
-          size="$bodySmMedium"
-          color="$textSuccess"
-          flexShrink={1}
-          minWidth={0}
-          textAlign="center"
-        >
-          {intl.formatMessage({ id: savings.messageId }, { fee })}
-        </SizableText>
-      </Badge>
-    );
+    return intl.formatMessage({ id: savings.messageId }, { fee });
   }, [
+    limitPrice,
+    quoteActionLock.scaledLimitPriceKey,
     currentQuoteRes,
     quoteSettledWithResult,
     phase,
@@ -1387,35 +1392,15 @@ const SwapActionsState = ({
     intl,
   ]);
 
-  // OK-58846: reveal the fee-save badge smoothly instead of letting it shove
-  // the surrounding layout; height is measured so localized or wrapped badge
-  // content can never be clipped. parentGap offsets the hosting Stack gap
-  // ("$2" = 8), which sits below the badge when it renders above the button.
-  const costSavingsAboveButtonComponent = useMemo(
+  const costSavingsComponent = useMemo(
     () => (
-      <SwapSmoothReveal
-        keepMounted
-        visible={!!costSavingsComponent}
-        parentGap={8}
-        gapSide="bottom"
-      >
-        {costSavingsComponent}
-      </SwapSmoothReveal>
+      <SwapSavingsReveal
+        text={savingsText}
+        refreshing={refreshingSavings}
+        desktopModal={isDesktopModalPage}
+      />
     ),
-    [costSavingsComponent],
-  );
-
-  const costSavingsBelowButtonComponent = useMemo(
-    () => (
-      <SwapSmoothReveal
-        keepMounted
-        visible={!!costSavingsComponent}
-        parentGap={8}
-      >
-        {costSavingsComponent}
-      </SwapSmoothReveal>
-    ),
-    [costSavingsComponent],
+    [savingsText, refreshingSavings, isDesktopModalPage],
   );
 
   let actionLabel = swapActionState.label;
@@ -1572,8 +1557,6 @@ const SwapActionsState = ({
       >
         {recipientComponent}
         <Stack gap="$2">
-          {/* In desktop modal: show savings above button; otherwise show below */}
-          {isDesktopModalPage ? costSavingsAboveButtonComponent : null}
           {xmrPrivacyNotice}
           <Button
             ref={setActionButtonElement}
@@ -1600,8 +1583,7 @@ const SwapActionsState = ({
               {actionButtonChildren}
             </SwapActionContentMotion>
           </Button>
-          {/* In regular pages and non-desktop modal: show savings below button */}
-          {!isDesktopModalPage ? costSavingsBelowButtonComponent : null}
+          {costSavingsComponent}
         </Stack>
       </Stack>
     ),
@@ -1615,8 +1597,7 @@ const SwapActionsState = ({
       isDesktopModalPage,
       recipientComponent,
       shouldShowRecipientInActionRow,
-      costSavingsAboveButtonComponent,
-      costSavingsBelowButtonComponent,
+      costSavingsComponent,
       xmrPrivacyNotice,
     ],
   );
@@ -1692,16 +1673,7 @@ const SwapActionsState = ({
     () => (
       <Page.Footer>
         <Stack p="$5" bg="$bgApp" gap="$2">
-          <SwapSmoothReveal
-            keepMounted
-            visible={!!costSavingsComponent}
-            parentGap={8}
-            gapSide="bottom"
-          >
-            <XStack width="100%" justifyContent="flex-end">
-              {costSavingsComponent}
-            </XStack>
-          </SwapSmoothReveal>
+          {costSavingsComponent}
           {xmrPrivacyNotice}
           <XStack width="100%" alignItems="center" gap="$4">
             <XStack

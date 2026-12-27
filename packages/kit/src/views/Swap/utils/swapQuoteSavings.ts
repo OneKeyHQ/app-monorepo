@@ -13,6 +13,12 @@ import {
   type IFetchQuoteResult,
 } from '@onekeyhq/shared/types/swap/types';
 
+import {
+  type ISwapLimitPriceInput,
+  getScaledSwapLimitPrice,
+  getSwapLimitPriceKey,
+  hasScaledSwapLimitPair,
+} from './swapAmountUtils';
 import { isSwapQuoteAvailable } from './swapErrorUtils';
 
 export function getSwapQuoteSavings({
@@ -22,6 +28,8 @@ export function getSwapQuoteSavings({
   event,
   providerKeys,
   toAmountIsInput,
+  limitPrice,
+  scaledLimitPriceKey,
   ...input
 }: Parameters<typeof getSwapQuoteInputScope>[0] & {
   quote?: IFetchQuoteResult;
@@ -30,6 +38,8 @@ export function getSwapQuoteSavings({
   event: ISwapQuoteEventTotalCount;
   providerKeys: string[];
   toAmountIsInput?: boolean;
+  limitPrice?: ISwapLimitPriceInput;
+  scaledLimitPriceKey?: string;
 }) {
   // A refresh can retain the previous quote with the new event ID until
   // its provider responds. The selection alone is not proof of freshness.
@@ -46,12 +56,38 @@ export function getSwapQuoteSavings({
     return undefined;
   }
 
-  // A limit order's derived amount can round back to the prior request
-  // even when the user has started editing the opposite side.
+  const { costSavings, percentageFee } = quote.fee;
+  if (!Number.isFinite(percentageFee) || percentageFee < 0) {
+    return undefined;
+  }
+
+  if (input.swapType === ESwapTabSwitchType.LIMIT) {
+    // The active amount can still match after switching sides or editing
+    // just the price, before a replacement request has started.
+    if ((quote.kind === ESwapQuoteKind.BUY) !== Boolean(toAmountIsInput)) {
+      return undefined;
+    }
+    if (!quote.isWrapped && !quote.allowanceResult) {
+      const rate = new BigNumber(limitPrice?.rate ?? '');
+      if (!rate.isFinite() || !rate.gt(0)) {
+        return undefined;
+      }
+    }
+    const price = getScaledSwapLimitPrice(
+      limitPrice ?? {},
+      input.fromToken,
+      input.toToken,
+    );
+    if (
+      (!price && hasScaledSwapLimitPair(input.fromToken, input.toToken)) ||
+      scaledLimitPriceKey !== getSwapLimitPriceKey(price)
+    ) {
+      return undefined;
+    }
+  }
+
   const scope = getSwapQuoteInputScope(input);
   if (
-    (input.swapType === ESwapTabSwitchType.LIMIT &&
-      (quote.kind === ESwapQuoteKind.BUY) !== Boolean(toAmountIsInput)) ||
     !scope.matches(quote) ||
     !isSwapQuoteAvailable(quote, scope.rawFromAmount) ||
     hasSwapQuoteAllowanceMismatch(quote, scope.rawFromAmount)
@@ -59,7 +95,6 @@ export function getSwapQuoteSavings({
     return undefined;
   }
 
-  const { costSavings, percentageFee } = quote.fee;
   // BigNumber also accepts non-decimal literals such as 0x10.
   if (!/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(costSavings)) {
     return undefined;

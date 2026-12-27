@@ -84,16 +84,14 @@ describe('swap savings before submission', () => {
     },
   );
 
-  it.each([undefined, null, '0', '', Number.NaN, -1])(
-    'does not coerce rate %p to a waiver',
+  it.each([undefined, null, '0', '', Number.NaN, Infinity, -1])(
+    'hides savings when the OneKey rate is unknown or invalid: %p',
     (percentageFee) => {
       const raw = {
         ...quote,
         fee: { ...quote.fee, percentageFee },
       } as IFetchQuoteResult;
-      expect(getSwapQuoteSavings({ ...input, quote: raw })?.messageId).toBe(
-        ETranslations.swap_fee_save,
-      );
+      expect(getSwapQuoteSavings({ ...input, quote: raw })).toBeUndefined();
     },
   );
 
@@ -136,6 +134,7 @@ describe('swap savings before submission', () => {
         swapType: ESwapTabSwitchType.LIMIT,
         quote: { ...quote, kind, protocol: EProtocolOfExchange.LIMIT },
         toAmountIsInput: kind === ESwapQuoteKind.BUY,
+        limitPrice: { fromToken, toToken, rate: '2400' },
       };
       expect(getSwapQuoteSavings(limit)?.costSavings).toBe('4.70');
       expect(
@@ -146,6 +145,63 @@ describe('swap savings before submission', () => {
       ).toBeUndefined();
     },
   );
+
+  it.each([ESwapQuoteKind.SELL, ESwapQuoteKind.BUY])(
+    'drops the previous %s savings when the limit price is cleared',
+    (kind) => {
+      const limit = {
+        ...input,
+        swapType: ESwapTabSwitchType.LIMIT,
+        quote: { ...quote, kind, protocol: EProtocolOfExchange.LIMIT },
+        toAmountIsInput: kind === ESwapQuoteKind.BUY,
+      };
+      for (const rate of [undefined, '', '0', '0.', '-1', 'NaN', 'Infinity']) {
+        expect(
+          getSwapQuoteSavings({
+            ...limit,
+            limitPrice: { fromToken, toToken, rate },
+          }),
+        ).toBeUndefined();
+      }
+    },
+  );
+
+  it('requires the current scaled limit price even before the next quote starts', () => {
+    const scaled = { ...fromToken, balanceMultiplier: '2' };
+    const limit = {
+      ...input,
+      fromToken: scaled,
+      fromAmount: '4',
+      swapType: ESwapTabSwitchType.LIMIT,
+      quote: {
+        ...quote,
+        protocol: EProtocolOfExchange.LIMIT,
+        fromTokenInfo: scaled,
+      },
+      limitPrice: { fromToken: scaled, toToken, rate: '2400' },
+      scaledLimitPriceKey: '1:2400',
+    };
+    expect(getSwapQuoteSavings(limit)?.costSavings).toBe('4.70');
+    expect(
+      getSwapQuoteSavings({
+        ...limit,
+        limitPrice: {
+          ...limit.limitPrice,
+          priceRatio: { from: '1', to: '2401' },
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      getSwapQuoteSavings({ ...limit, scaledLimitPriceKey: undefined }),
+    ).toBeUndefined();
+    expect(
+      getSwapQuoteSavings({
+        ...limit,
+        scaledLimitPriceKey: undefined,
+        limitPrice: { ...limit.limitPrice, priceRatio: { from: '0', to: '1' } },
+      }),
+    ).toBeUndefined();
+  });
 
   it.each([
     { quote: undefined },
