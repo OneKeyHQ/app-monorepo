@@ -40,6 +40,15 @@ export function usePerpsAmountInput({
         : sourceAmountBN,
     [priceBN, source.unit, sourceAmountBN],
   );
+  const tokenAmount = useMemo(
+    () =>
+      tokenAmountBN.isFinite() && tokenAmountBN.gt(0)
+        ? tokenAmountBN
+            .decimalPlaces(tokenDecimals, BigNumber.ROUND_DOWN)
+            .toFixed()
+        : '',
+    [tokenAmountBN, tokenDecimals],
+  );
   const getDisplayAmount = useCallback(
     (displayUnit: IAmountUnit, decimals = tokenDecimals) => {
       if (
@@ -67,6 +76,7 @@ export function usePerpsAmountInput({
     setAmount,
     source,
     tokenAmountBN,
+    tokenAmount,
   };
 }
 
