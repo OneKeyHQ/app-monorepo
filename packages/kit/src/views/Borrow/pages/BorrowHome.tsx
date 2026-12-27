@@ -14,6 +14,7 @@ import {
 import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { getBorrowMarketAlerts } from '@onekeyhq/kit/src/utils/borrowMarketAlerts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
@@ -29,7 +30,6 @@ import {
   isBorrowReservesPending,
 } from '../borrowDataStatus';
 import { getBorrowEarnAccountId } from '../borrowEarnAccount';
-import { getBorrowMarketAlerts } from '../borrowMarketAlerts';
 import {
   BorrowProvider,
   buildBorrowMarketKey,

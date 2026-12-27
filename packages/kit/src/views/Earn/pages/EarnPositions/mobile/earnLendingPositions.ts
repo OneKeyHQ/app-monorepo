@@ -1,6 +1,6 @@
 import BigNumber from 'bignumber.js';
 
-import { getBorrowMarketAlerts } from '@onekeyhq/kit/src/views/Borrow/borrowMarketAlerts';
+import { getBorrowMarketAlerts } from '@onekeyhq/kit/src/utils/borrowMarketAlerts';
 import { getBorrowMarketLabel } from '@onekeyhq/kit/src/views/Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '@onekeyhq/kit/src/views/Borrow/borrowMarketKey';
 import {
