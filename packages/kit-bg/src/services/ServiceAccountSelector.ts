@@ -197,6 +197,7 @@ class ServiceAccountSelector extends ServiceBase {
     selectedAccount: IAccountSelectorSelectedAccount;
     activeAccount: IAccountSelectorActiveAccountInfo;
     nonce?: number;
+    isTempWalletRemoved?: boolean;
     perfTiming?: {
       bgTotalMs: number;
       errorStages: string[];
@@ -573,6 +574,7 @@ class ServiceAccountSelector extends ServiceBase {
     return {
       activeAccount,
       selectedAccount: selectedAccountFixed,
+      ...(isTempWalletRemoved ? { isTempWalletRemoved } : {}),
       nonce,
       ...(nonce === undefined
         ? {}
