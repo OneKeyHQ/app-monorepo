@@ -1594,3 +1594,87 @@ it.each([
     );
   },
 );
+
+it.each(['recovered', 'expired'])(
+  'diagnoses history retry and waits for verified payment: %s (OK-69814)',
+  async (outcome) => {
+    jest.useFakeTimers();
+    try {
+      const order = makeOrder({ created: Date.now() + 1, status: 'success' });
+      const base = props({
+        need: { ...need, amount: '0.0091', held: '0.5' },
+        purpose: 'balance',
+        sources: [sources[0]],
+        transfer: {
+          source: sources[0],
+          fromAmount: '0.0091',
+          scope: `retry-read-${outcome}`,
+        },
+        sendTransfer: async (_, options) => {
+          options.onBroadcast(order.txInfo.txId);
+          return true;
+        },
+      });
+      const first = renderWays(base);
+      await waitFor(() => expect(first.result.current.visible).toBe(true));
+      await act(async () => {
+        await first.result.current.run();
+      });
+      first.unmount();
+      const failure = new Error('synthetic storage failure');
+      if (outcome === 'expired') mockReadHistory.mockResolvedValue(undefined);
+      else
+        mockReadHistory
+          .mockRejectedValueOnce(failure)
+          .mockRejectedValueOnce(failure)
+          .mockResolvedValue(order);
+      const reopened = renderWays({
+        ...base,
+        need: { ...need, amount: '0.0091', held: '0.8' },
+      });
+      await waitFor(() => expect(mockReadHistory).toHaveBeenCalled());
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(8000);
+      });
+      expect(mockReadHistory).toHaveBeenCalledTimes(2);
+      expect(reopened.result.current.landed).toBeUndefined();
+      if (outcome === 'expired') {
+        expect(mockWorkflowDiagnostic).not.toHaveBeenCalled();
+        await act(async () => {
+          jest.advanceTimersByTime(90 * 60_000);
+        });
+        expect(reopened.result.current.landed).toBeUndefined();
+        expect(reopened.result.current.locked).toBe(false);
+        expect(mockWorkflowDiagnostic).toHaveBeenCalledTimes(1);
+        expect(mockWorkflowDiagnostic).toHaveBeenCalledWith(
+          {
+            flow: 'funding',
+            step: 'waitForPayment',
+            reason: 'paymentWaitExpired',
+            networkId: 'evm--8453',
+          },
+          undefined,
+        );
+        reopened.unmount();
+        return;
+      }
+      expect(mockWorkflowDiagnostic).toHaveBeenCalledTimes(1);
+      expect(mockWorkflowDiagnostic).toHaveBeenCalledWith(
+        {
+          flow: 'funding',
+          step: 'restoreSwapHistory',
+          reason: 'historyReadFailed',
+          networkId: 'evm--8453',
+        },
+        failure,
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(8000);
+      });
+      await waitFor(() => expect(reopened.result.current.landed).toBe('0.001'));
+      reopened.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  },
+);

@@ -812,13 +812,29 @@ export function useEarnWays({
     // alone cannot tell us whether this payment succeeded.
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Avoid logging the same read failure every eight seconds.
+    let reportedHistoryFailure = false;
     const checkHistory = async () => {
       const stored = await backgroundApiProxy.serviceSwap
         .getSwapHistoryByTxId({
           txId,
           replacementNetworkId: fundingRun.way.source?.networkId,
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          if (active && !reportedHistoryFailure) {
+            reportedHistoryFailure = true;
+            defaultLogger.staking.page.workflowDiagnostic(
+              {
+                flow: 'funding',
+                step: 'restoreSwapHistory',
+                reason: 'historyReadFailed',
+                networkId: fundingRun.way.source?.networkId,
+              },
+              error,
+            );
+          }
+          return undefined;
+        });
       if (!active) return;
       const match =
         stored &&
@@ -878,6 +894,14 @@ export function useEarnWays({
     // A new run clears this timer, so it always ends the run it was set for.
     const timer = setTimeout(
       () => {
+        if (isOwn && run.isTransfer && !run.settleUntil) {
+          defaultLogger.staking.page.workflowDiagnostic({
+            flow: 'funding',
+            step: 'waitForPayment',
+            reason: 'paymentWaitExpired',
+            networkId: run.way.source?.networkId,
+          });
+        }
         if (isOwn) disarmFunding();
         forgetEarnSentTransfer(run.transferKey);
         setRun((current) => (current === run ? undefined : current));

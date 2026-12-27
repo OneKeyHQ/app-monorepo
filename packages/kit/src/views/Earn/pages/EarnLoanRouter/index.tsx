@@ -63,6 +63,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalRoutes,
@@ -256,6 +257,18 @@ import type {
 // collateral, then borrows
 
 type IRouteParams = IModalStakingParamList[EModalStakingRoutes.EarnLoanRouter];
+
+function onLoanAccountReadFailed(error: unknown) {
+  defaultLogger.staking.page.workflowDiagnostic(
+    {
+      flow: 'borrow',
+      step: 'verifyLoanPayment',
+      reason: 'accountReadFailed',
+    },
+    error,
+  );
+  return false;
+}
 
 const toBigNumber = (value?: string) => {
   const parsed = new BigNumber(value ?? '');
@@ -3705,7 +3718,7 @@ function EarnLoanRouterPage() {
       accountId: selectedFacts.networkAccountId,
       networkId: selectedRoute.market.networkId,
       accountAddress: selectedFacts.accountAddress,
-    }).catch(() => false);
+    }).catch(onLoanAccountReadFailed);
     if (!accountMatches || !isSendCurrent() || !isCurrentMarketList()) {
       void refresh();
       return;
@@ -4307,8 +4320,15 @@ function EarnLoanRouterPage() {
         supplyRefresh.sourcePending,
         currentHandoffScope,
       );
-    await refresh().catch(() => {
-      // Keep the Retry available until a fresh read succeeds.
+    await refresh().catch((error: unknown) => {
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'borrow',
+          step: 'retryLoanFacts',
+          reason: 'refreshFailed',
+        },
+        error,
+      );
     });
   };
   const unavailableRoute = (() => {
@@ -4859,7 +4879,7 @@ function EarnLoanRouterPage() {
         accountId: selectedFacts.networkAccountId,
         networkId: selectedRoute.market.networkId,
         accountAddress: selectedFacts.accountAddress,
-      }).catch(() => false);
+      }).catch(onLoanAccountReadFailed);
       if (!accountMatches || !isSendCurrent() || !isCurrentMarketList()) {
         void refresh();
         return false;
@@ -5025,8 +5045,15 @@ function EarnLoanRouterPage() {
       indexedAccountId: loanAccount.indexedAccountId,
       networkAccountId: landingAccountId,
     });
-    void refresh().catch(() => {
-      // The existing market retry action remains available.
+    void refresh().catch((error: unknown) => {
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'borrow',
+          step: 'refreshLoanAfterPayment',
+          reason: 'refreshFailed',
+        },
+        error,
+      );
     });
     landedHandOverRef.current = true;
     setCollateralAmount(next.toFixed());

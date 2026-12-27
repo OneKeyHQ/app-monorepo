@@ -15,6 +15,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
@@ -209,7 +210,18 @@ const readMarketPosition = (params: IPositionParams) =>
   Promise.all([
     backgroundApiProxy.serviceStaking
       .getBorrowReserves(params)
-      .catch(() => undefined),
+      .catch((error: unknown) => {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'borrow',
+            step: 'readLoanMarketPosition',
+            reason: 'reserveReadFailed',
+            networkId: params.networkId,
+          },
+          error,
+        );
+        return undefined;
+      }),
     backgroundApiProxy.serviceStaking
       .getBorrowHealthFactor(params)
       .catch(() => undefined),

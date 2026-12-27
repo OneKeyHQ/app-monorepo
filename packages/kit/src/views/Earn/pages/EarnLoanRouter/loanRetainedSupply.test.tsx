@@ -15,6 +15,7 @@ import {
 } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale/enum/translations';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 
@@ -98,6 +99,7 @@ let mockHasFailedRoutes = false;
 let mockFactsCurrent = true;
 let mockIdentityRevision = 0;
 let mockAddressMatches = true;
+const mockCheckAddress = jest.fn(async () => mockAddressMatches);
 let mockHasFacts = true;
 let mockHasAlternative = false;
 let mockOpenedKey: string | undefined;
@@ -1028,7 +1030,7 @@ jest.mock('./useLoanRouterFacts', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/views/Earn/tasks/taskAccount', () => ({
-  isTaskAccountCurrent: async () => mockAddressMatches,
+  isTaskAccountCurrent: () => mockCheckAddress(),
   isTaskAccountAddress: (
     { accountAddress }: { accountAddress: string },
     address: string,
@@ -3789,4 +3791,59 @@ it('keeps tracking a sent payment when the preview no longer backs a typed loan 
     mockMetrics.mockImplementation(defaultMetrics);
   }
   expect(mockPayWith.setPickedKey).toHaveBeenCalledWith('evm--1|VERIFIED_ETH');
+});
+
+it('reports an unavailable owner check without starting the swap (OK-69814)', async () => {
+  const log = jest.spyOn(defaultLogger.staking.page, 'workflowDiagnostic');
+  try {
+    const failure = new Error('synthetic account failure');
+    mockRun.fundedSupplyAmount = undefined;
+    mockPayWith.isSwapping = true;
+    mockCheckAddress.mockRejectedValueOnce(failure);
+    render(<EarnLoanRouter />);
+    fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+      target: { value: '10' },
+    });
+    fireEvent.click(screen.getByTestId('submit'));
+    await waitFor(() => expect(mockRefreshFacts).toHaveBeenCalled());
+    expect(mockSwap).not.toHaveBeenCalled();
+    expect(mockStart).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(
+      {
+        flow: 'borrow',
+        step: 'verifyLoanPayment',
+        reason: 'accountReadFailed',
+      },
+      failure,
+    );
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it('reports a failed market reread and keeps stale balances blocked (OK-69814)', async () => {
+  const log = jest.spyOn(defaultLogger.staking.page, 'workflowDiagnostic');
+  try {
+    const failure = new Error('synthetic balance failure');
+    mockFacts.walletBalance = '0';
+    const { finish, view, submit } = landStandaloneSwap();
+    mockRefreshFacts.mockRejectedValueOnce(failure);
+    finish();
+    mockPayWith.isSwapping = false;
+    mockPayWith.isStandaloneSwap = false;
+    view.rerender(<EarnLoanRouter />);
+    expect(submit.disabled).toBe(true);
+    await waitFor(() =>
+      expect(log).toHaveBeenCalledWith(
+        {
+          flow: 'borrow',
+          step: 'refreshLoanAfterPayment',
+          reason: 'refreshFailed',
+        },
+        failure,
+      ),
+    );
+  } finally {
+    log.mockRestore();
+  }
 });
