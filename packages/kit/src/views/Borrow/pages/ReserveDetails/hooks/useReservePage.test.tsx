@@ -123,13 +123,6 @@ jest.mock('../../../../Earn/pages/EarnLoanRouter/loanRouter.utils', () => ({
 jest.mock('../../../borrowMarketDisplayName', () => ({
   getBorrowMarketLabel: () => 'Aave Core',
 }));
-jest.mock('../../../borrowMarketKey', () => ({
-  buildBorrowMarketKey: (market: {
-    provider: string;
-    networkId: string;
-    marketAddress: string;
-  }) => [market.provider, market.networkId, market.marketAddress].join(':'),
-}));
 jest.mock('../../../borrowUtils', () => ({
   BorrowNavigation: {
     pushToBorrowManagePosition: (navigation: unknown, params: unknown) =>
@@ -289,7 +282,7 @@ it('opens the Loans window on this market and token where the page was opened on
     wide: true,
     collateral: 'WETH',
     collateralContractAddress: '0xweth',
-    routeKey: 'aave:evm--1:0xMarket|0xweth-reserve|0xusdc-reserve',
+    routeKey: 'aave:evm--1:0xmarket|0xweth-reserve|0xusdc-reserve',
   });
 });
 
@@ -335,7 +328,7 @@ it('opens the Loans sheet on this market and token on native once the Loans phas
     wide: true,
     collateral: '',
     collateralClass: 'eth',
-    marketKey: 'aave:evm--1:0xMarket',
+    marketKey: 'aave:evm--1:0xmarket',
   });
 });
 
@@ -427,14 +420,14 @@ it("opens the market's card in My portfolio (PORT-20)", () => {
   act(() => result.current.handleOpenPortfolio());
   expect(mockNavigation.push).toHaveBeenCalledWith(
     ETabEarnRoutes.EarnPositions,
-    { focusMarket: 'aave:evm--1:0xMarket', focusAt: expect.any(Number) },
+    { focusMarket: 'aave:evm--1:0xmarket', focusAt: expect.any(Number) },
   );
   mockIsModal = true;
   rerender();
   act(() => result.current.handleOpenPortfolio());
   expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
   expect(mockPushToEarnPositions).toHaveBeenCalledWith(mockNavigation, {
-    focusMarket: 'aave:evm--1:0xMarket',
+    focusMarket: 'aave:evm--1:0xmarket',
   });
 });
 

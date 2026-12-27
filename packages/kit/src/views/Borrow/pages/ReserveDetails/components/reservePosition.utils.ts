@@ -1,7 +1,7 @@
 import BigNumber from 'bignumber.js';
 
+import { getDirectoryLoanRouteKey } from '@onekeyhq/kit/src/utils/loanRouteKey';
 import { getLoanAssetType } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHome.utils';
-import { getDirectoryLoanRouteKey } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopLoans.utils';
 import type {
   EModalStakingRoutes,
   IModalStakingParamList,

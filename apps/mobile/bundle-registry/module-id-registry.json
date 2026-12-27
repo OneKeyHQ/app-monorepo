@@ -24635,6 +24635,7 @@
     "packages/kit/src/utils/getTxActionMeta.ts": 5116,
     "packages/kit/src/utils/kytRiskFactorUtils.ts": 16283,
     "packages/kit/src/utils/kytRiskLevelColorUtils.ts": 21134,
+    "packages/kit/src/utils/loanRouteKey.ts": 20660,
     "packages/kit/src/utils/loggerConfigUtils.ts": 11722,
     "packages/kit/src/utils/marketStockListingLines.ts": 22524,
     "packages/kit/src/utils/marketStockTradingHours.ts": 11874,

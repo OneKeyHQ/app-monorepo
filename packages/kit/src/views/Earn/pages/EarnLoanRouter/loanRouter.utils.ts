@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import type { ColorTokens } from '@onekeyhq/components';
+import { getDirectoryLoanRouteKey } from '@onekeyhq/kit/src/utils/loanRouteKey';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
@@ -24,7 +25,6 @@ import {
   toLoanPositionNetApy,
   toLtvFraction,
 } from '../../components/desktopHome/earnDesktopHome.utils';
-import { getDirectoryLoanRouteKey } from '../../components/desktopHome/earnDesktopLoans.utils';
 import {
   EARN_ASSET_CLASS_ORDER,
   isInAssetPick,

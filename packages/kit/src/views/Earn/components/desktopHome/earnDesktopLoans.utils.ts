@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import { getDirectoryLoanRouteKey } from '@onekeyhq/kit/src/utils/loanRouteKey';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IEarnLoanPairs } from '@onekeyhq/shared/types/earn/loanPairs';
@@ -207,27 +208,7 @@ export function collectLoanSupplyTokenIds(
   return [...ids].toSorted();
 }
 
-export function getDirectoryLoanRouteKey(
-  market: Pick<
-    IEarnLoanPairs['items'][number],
-    'provider' | 'networkId' | 'marketAddress'
-  >,
-  supply: { reserveAddress: string; symbol: string },
-  borrow: { reserveAddress: string; symbol: string },
-) {
-  const reserveKey = ({ reserveAddress, symbol }: typeof supply) =>
-    typeof reserveAddress === 'string' && reserveAddress
-      ? earnUtils.normalizeBorrowAddress({
-          networkId: market.networkId,
-          address: reserveAddress,
-        })
-      : symbol;
-  return [
-    buildBorrowMarketKey(market),
-    reserveKey(supply),
-    reserveKey(borrow),
-  ].join('|');
-}
+export { getDirectoryLoanRouteKey };
 
 export function toDirectoryLoanPair(
   item: IEarnLoanPairs['items'][number],
