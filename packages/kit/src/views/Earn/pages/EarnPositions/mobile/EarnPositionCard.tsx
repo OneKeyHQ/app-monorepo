@@ -1,5 +1,6 @@
 import { memo } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import { Icon, SizableText, Stack, XStack, YStack } from '@onekeyhq/components';
@@ -153,9 +154,9 @@ function hasEarnFigure(text?: { text?: string }) {
 /**
  * The PnL under the card value (figma 30490-21077): "+$0.84 (+1.69%)", the
  * server's numbers written as every Earn earnings figure is (signed, cents
- * from a cent up, "+$0.0053" under one), green for a gain and the text's
- * color for nothing or a loss (D391). A server that only sends the styled
- * texts (before 6.6.1) still gets them. Once My portfolio has its Total
+ * from a cent up, "+$0.0053" under one), green for a gain and red for a
+ * Pendle loss. A server that only sends the styled texts (before 6.6.1)
+ * still gets them. Once My portfolio has its Total
  * earned answer, a holding the answer covers shows its own figure; one it
  * leaves out drops the server's "Total earned" text, which counts something
  * else (BACKEND §2.2), and Pendle keeps its cost-basis PnL.
@@ -174,9 +175,11 @@ export function PositionPnlLine({
   const earnings = usePortfolioPositionEarnings();
   // A Pendle PT reads its cost-basis PnL: the server leaves fixed rates out
   // of Total earned
+  const isPendle = earnUtils.isPendleProvider({
+    providerName: position.earn.manage.provider,
+  });
   const totalEarned =
-    earnings &&
-    !earnUtils.isPendleProvider({ providerName: position.earn.manage.provider })
+    earnings && !isPendle
       ? positionTotalEarnedOf(earnings.getPosition, sources ?? [position])
       : undefined;
   const { pnl, investment } = position.earn;
@@ -187,6 +190,10 @@ export function PositionPnlLine({
     ? formatEarnEarnings(pnl.fiatValue, { currency: currencyInfo.symbol })
     : undefined;
   if (pnl && pnlDisplay) {
+    const color =
+      isPendle && new BigNumber(pnl.fiatValue).lt(0)
+        ? '$textCritical'
+        : pnlDisplay.color;
     const percent =
       pnl.percent === undefined
         ? undefined
@@ -196,15 +203,11 @@ export function PositionPnlLine({
           });
     return (
       <XStack ai="center" gap="$1">
-        <SizableText size="$bodySm" color={pnlDisplay.color} numberOfLines={1}>
+        <SizableText size="$bodySm" color={color} numberOfLines={1}>
           {hideValue ? '****' : pnlDisplay.text}
         </SizableText>
         {percent ? (
-          <SizableText
-            size="$bodySm"
-            color={pnlDisplay.color}
-            numberOfLines={1}
-          >
+          <SizableText size="$bodySm" color={color} numberOfLines={1}>
             {`(${percent})`}
           </SizableText>
         ) : null}
