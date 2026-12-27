@@ -21,6 +21,18 @@ import {
 } from './swapAmountUtils';
 import { isSwapQuoteAvailable } from './swapErrorUtils';
 
+function isPositiveDecimal(value?: string): value is string {
+  // BigNumber also accepts non-decimal literals such as 0x10.
+  if (
+    typeof value !== 'string' ||
+    !/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)
+  ) {
+    return false;
+  }
+  const amount = new BigNumber(value);
+  return amount.isFinite() && amount.gt(0);
+}
+
 export function getSwapQuoteSavings({
   quote,
   settledForCurrentInput,
@@ -50,7 +62,7 @@ export function getSwapQuoteSavings({
     event.interrupted ||
     !event.eventId ||
     quote?.eventId !== event.eventId ||
-    typeof quote.fee?.costSavings !== 'string' ||
+    !isPositiveDecimal(quote.fee?.costSavings) ||
     !hasSwapCurrentEventProvider(quote, providerKeys)
   ) {
     return undefined;
@@ -93,20 +105,16 @@ export function getSwapQuoteSavings({
   }
 
   const scope = getSwapQuoteInputScope(input);
+  const isBuyLimit =
+    input.swapType === ESwapTabSwitchType.LIMIT &&
+    quote.kind === ESwapQuoteKind.BUY;
+  const payAmount = isBuyLimit ? quote.fromAmount : scope.rawFromAmount;
   if (
     !scope.matches(quote) ||
-    !isSwapQuoteAvailable(quote, scope.rawFromAmount) ||
+    (isBuyLimit && !isPositiveDecimal(payAmount)) ||
+    !isSwapQuoteAvailable(quote, payAmount) ||
     hasSwapQuoteAllowanceMismatch(quote, scope.rawFromAmount)
   ) {
-    return undefined;
-  }
-
-  // BigNumber also accepts non-decimal literals such as 0x10.
-  if (!/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(costSavings)) {
-    return undefined;
-  }
-  const amount = new BigNumber(costSavings);
-  if (!amount.isFinite() || !amount.gt(0)) {
     return undefined;
   }
 

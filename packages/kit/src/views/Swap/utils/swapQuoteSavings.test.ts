@@ -263,6 +263,37 @@ describe('swap savings before submission', () => {
     expect(getSwapQuoteSavings({ ...input, ...change })).toBeUndefined();
   });
 
+  it.each([
+    ['', '2', '4.70'],
+    ['0', '2', '4.70'],
+    ['9', '3', '4.70'],
+    ['', '1.99', undefined],
+    ['', '3.01', undefined],
+    ['2', undefined, undefined],
+    ['2', 'NaN', undefined],
+    ['2', '0x2', undefined],
+  ] as const)(
+    'checks buy limit savings against the quoted pay amount (draft %p, quote %p)',
+    (fromAmount, quotedAmount, expected) => {
+      const savings = getSwapQuoteSavings({
+        ...input,
+        swapType: ESwapTabSwitchType.LIMIT,
+        fromAmount,
+        toAmountIsInput: true,
+        event: { ...input.event, userMarketPriceRate: '2400' },
+        limitPrice: { fromToken, toToken, rate: '2400' },
+        quote: {
+          ...quote,
+          kind: ESwapQuoteKind.BUY,
+          protocol: EProtocolOfExchange.LIMIT,
+          fromAmount: quotedAmount,
+          limit: { min: '2', max: '3' },
+        },
+      });
+      expect(savings?.costSavings).toBe(expected);
+    },
+  );
+
   it('keeps savings at an inclusive provider limit with matching allowance', () => {
     expect(
       getSwapQuoteSavings({
