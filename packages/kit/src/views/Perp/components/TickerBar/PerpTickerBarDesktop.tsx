@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  type ReactNode,
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+} from 'react';
 
 import { isString } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -732,9 +741,29 @@ function TickerBarSpotContract() {
   );
 }
 
-function TickerBarFundingRateCountdown({ inTooltip }: { inTooltip?: boolean }) {
+const FundingCountdownContext = createContext('00:00');
+
+// Share one tick across the trigger and tooltip without re-rendering the rate table.
+function FundingCountdownProvider({
+  children,
+  isLoading,
+}: {
+  children: ReactNode;
+  isLoading: boolean;
+}) {
   const isTabInFront = useIsPerpTabInFront();
-  const countdown = useFundingCountdown(undefined, { enabled: isTabInFront });
+  const countdown = useFundingCountdown(undefined, {
+    enabled: isTabInFront && !isLoading,
+  });
+  return (
+    <FundingCountdownContext.Provider value={countdown}>
+      {children}
+    </FundingCountdownContext.Provider>
+  );
+}
+
+function TickerBarFundingRateCountdown({ inTooltip }: { inTooltip?: boolean }) {
+  const countdown = useContext(FundingCountdownContext);
   if (inTooltip) return `(${countdown})`;
 
   return (
@@ -1013,16 +1042,18 @@ function TickerBarFundingRate() {
   const isLoading = useTickerBarIsLoading();
 
   return (
-    <TickerBarFundingRateView
-      fundingRate={fundingRate}
-      fundingRatePercent={fundingRatePercent}
-      hourlyFundingRate={hourlyFundingRate}
-      dailyFundingRate={dailyFundingRate}
-      weeklyFundingRate={weeklyFundingRate}
-      monthlyFundingRate={monthlyFundingRate}
-      annualizedFundingRate={annualizedFundingRate}
-      isLoading={isLoading}
-    />
+    <FundingCountdownProvider isLoading={isLoading}>
+      <TickerBarFundingRateView
+        fundingRate={fundingRate}
+        fundingRatePercent={fundingRatePercent}
+        hourlyFundingRate={hourlyFundingRate}
+        dailyFundingRate={dailyFundingRate}
+        weeklyFundingRate={weeklyFundingRate}
+        monthlyFundingRate={monthlyFundingRate}
+        annualizedFundingRate={annualizedFundingRate}
+        isLoading={isLoading}
+      />
+    </FundingCountdownProvider>
   );
 }
 

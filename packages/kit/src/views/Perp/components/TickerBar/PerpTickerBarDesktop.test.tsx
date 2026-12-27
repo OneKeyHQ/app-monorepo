@@ -119,7 +119,7 @@ jest.mock('../TokenSelector/PerpTokenSelectorRow', () => ({
   FavoriteButton: () => null,
 }));
 
-it('runs the tooltip clock only while open and pauses both clocks off tab', () => {
+it('shares the funding clock with a tooltip opened between ticks and pauses off tab', () => {
   jest.useFakeTimers({ now: new Date('2026-12-11T10:59:50Z') });
   const timers: Pick<Window, 'setInterval' | 'clearInterval'> = globalThis;
   const start = jest.spyOn(timers, 'setInterval');
@@ -138,13 +138,14 @@ it('runs the tooltip clock only while open and pauses both clocks off tab', () =
   const view = render(<PerpTickerBarDesktop />);
   const trigger = view.getByText('00:10');
   expect(liveClocks()).toBe(1);
+  act(() => jest.advanceTimersByTime(500));
   fireEvent.mouseEnter(trigger);
   expect(view.getAllByText(/00:10/)).toHaveLength(2);
-  expect(liveClocks()).toBe(2);
+  expect(liveClocks()).toBe(1);
 
   showTab(ETabRoutes.Home);
   expect(liveClocks()).toBe(0);
-  act(() => jest.advanceTimersByTime(3000));
+  act(() => jest.advanceTimersByTime(2500));
   expect(view.getAllByText(/00:10/)).toHaveLength(2);
 
   showTab(ETabRoutes.Perp);
