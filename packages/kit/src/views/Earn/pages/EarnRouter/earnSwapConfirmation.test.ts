@@ -31,6 +31,7 @@ import type {
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { getEarnFunding } from './earnFundingRegistry';
+import { buildEarnSwapToken, listPayTokens } from './earnRouter.utils';
 import {
   confirmEarnSwap,
   fetchEarnSwapQuote,
@@ -969,6 +970,83 @@ it.each<[string, ISwapToken]>([
     expect(mockFetchQuote).not.toHaveBeenCalled();
   },
 );
+
+it.each(['payer', 'receiver'])(
+  'refuses a scaled bridge %s before requesting a quote (OK-69814)',
+  async (side) => {
+    mockFetchQuote.mockRejectedValueOnce(
+      new OneKeyLocalError('unexpected quote'),
+    );
+    await expect(
+      fetchEarnSwapQuote({
+        fromToken: {
+          ...fromToken,
+          balanceMultiplier: side === 'payer' ? '1.5' : '1',
+        },
+        toToken: {
+          ...toToken,
+          networkId: 'evm--56',
+          balanceMultiplier: side === 'receiver' ? '1.5' : '1',
+        },
+        account: payer,
+        toAccount: { ...payer, networkId: 'evm--56' },
+        amount: '1',
+        standalone: true,
+      }),
+    ).rejects.toMatchObject({ reason: 'unsupported' });
+    expect(mockFetchQuote).not.toHaveBeenCalled();
+  },
+);
+
+it('rejects a standalone payer scaled only on the wallet fiat snapshot (OK-69814)', async () => {
+  const networkId = 'sol--101';
+  const [holding] = listPayTokens({
+    depositSymbol: 'USDG',
+    group: {
+      networkId,
+      tokens: [
+        {
+          $key: 'xstock',
+          networkId,
+          symbol: 'TSLAx',
+          name: 'TSLAx',
+          address: 'ScaledMint',
+          decimals: 6,
+          isNative: false,
+        },
+      ],
+      map: {
+        xstock: {
+          balance: '2000000',
+          balanceParsed: '2',
+          fiatValue: '900',
+          price: 300,
+          currency: 'usd',
+          balanceMultiplier: '1.5',
+        },
+      },
+    },
+  });
+  expect(holding.amount).toBe('3');
+  mockFetchQuote.mockRejectedValueOnce(
+    new OneKeyLocalError('unexpected quote'),
+  );
+  await expect(
+    fetchEarnSwapQuote({
+      fromToken: buildEarnSwapToken({ networkId, token: holding.token }),
+      toToken: {
+        ...toToken,
+        networkId,
+        contractAddress: 'USDGmint',
+        isNative: false,
+      },
+      amount: holding.amount,
+      account: { ...payer, networkId },
+      standalone: true,
+    }),
+  ).rejects.toMatchObject({ reason: 'unsupported' });
+  expect(mockFetchQuote).not.toHaveBeenCalled();
+});
 
 it('quotes a standalone same-network swap into a non-EVM contract token while rejecting native or scaled outputs (OK-69814)', async () => {
   const solFrom: ISwapToken = {

@@ -155,6 +155,7 @@ import { useDeferredAssetSelect } from '../EarnAssetSelect/useDeferredAssetSelec
 import { formatDoneAmount } from '../EarnRouter/EarnDepositDone';
 import { getEarnFunding } from '../EarnRouter/earnFundingRegistry';
 import {
+  buildLoanSwapOutput,
   canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   getEarnBridgeStepAmount,
@@ -4243,25 +4244,12 @@ function EarnLoanRouterPage() {
           ) {
             return false;
           }
-          const target = item.route.collateral;
-          const matchingPayToken = payWith.payTokens.find(
-            (candidate) =>
-              candidate.networkId === item.route.market.networkId &&
-              candidate.token.address !== undefined &&
-              matchesEarnDepositToken(
-                candidate.token,
-                candidate.networkId,
-                { address: target.address, isNative: !target.address },
-                item.route.market.networkId,
-              ),
-          );
-          const output = {
+          const output = buildLoanSwapOutput({
             networkId: item.route.market.networkId,
-            contractAddress: target.address,
-            isNative: !target.address,
-            decimals: target.decimals,
-            balanceMultiplier: matchingPayToken?.token.balanceMultiplier,
-          };
+            collateral: item.route.collateral,
+            heldTokens: payWith.payTokens,
+            accountId: byRoute.get(item.route.key)?.networkAccountId,
+          });
           return usesWays
             ? canVerifyEarnStandaloneSwapOutput({
                 payNetworkId: item.route.market.networkId,
@@ -4301,6 +4289,7 @@ function EarnLoanRouterPage() {
     return lead ? [lead, ...listed.filter((item) => item !== lead)] : listed;
   }, [
     activeHandoff,
+    byRoute,
     isHandoffVerified,
     isClassMode,
     isPayLoaded,
@@ -4987,7 +4976,11 @@ function EarnLoanRouterPage() {
     ) {
       setLandedTransfer({
         amount: ways.landed,
-        cap: transferCapAmount,
+        // For a standalone swap the matched order supersedes the fiat
+        // estimate. Bridges keep their existing sent-amount ceiling.
+        cap: isBridgeStep
+          ? transferCapAmount
+          : (ways.landedOrderAmount ?? transferCapAmount),
         wallet: walletScope,
         market: landingMarketKey,
         funding: fundingKey,
@@ -4997,12 +4990,14 @@ function EarnLoanRouterPage() {
   }, [
     fundingKey,
     isAdded,
+    isBridgeStep,
     isTransfer,
     landingMarketKey,
     rawCollateralAmount,
     transferCapAmount,
     walletScope,
     ways.landed,
+    ways.landedOrderAmount,
   ]);
 
   const landingDecimals = landingToken?.decimals;

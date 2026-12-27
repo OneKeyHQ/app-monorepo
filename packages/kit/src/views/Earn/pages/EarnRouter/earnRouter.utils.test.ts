@@ -310,6 +310,14 @@ describe('listPayTokens', () => {
       ['AAPLx', '5', '1132.5'],
       ['TSLAx', '3', '900'],
     ]);
+    expect(tokens.map((item) => item.token.balanceMultiplier)).toEqual([
+      '1.25',
+      '1.5',
+    ]);
+    expect(toPayTokenSwapToken(tokens[1])).toMatchObject({
+      balanceParsed: '3',
+      balanceMultiplier: '1.5',
+    });
   });
 
   it('given the symbols Earn lists, keeps only those and the network coin', () => {
@@ -715,6 +723,35 @@ describe('picks in Pay with picker', () => {
 
   describe('withPickedTokenDetails', () => {
     const wbtc = pick(swapToken('WBTC', WBTC));
+
+    it('scales the fresh raw balance once and never rescales a cached display amount (OK-69814)', () => {
+      const detail = swapToken('WBTC', WBTC, {
+        balanceParsed: '2',
+        balanceMultiplier: '1.5',
+        fiatValue: '900',
+      });
+      const scaled = withPickedTokenDetails(wbtc, detail);
+      expect(scaled).toMatchObject({
+        amount: '3',
+        token: { balanceMultiplier: '1.5' },
+        fiatValueUsd: '900',
+      });
+      expect(wbtc.token.balanceMultiplier).toBeUndefined();
+      expect(withPickedTokenDetails(scaled, detail)).toEqual(scaled);
+      expect(
+        withPickedTokenDetails(scaled, { ...detail, balanceParsed: undefined }),
+      ).toEqual(scaled);
+      expect(
+        withPickedTokenDetails(scaled, { ...detail, balanceMultiplier: '0' }),
+      ).toEqual(scaled);
+      expect(
+        withPickedTokenDetails(scaled, {
+          ...detail,
+          balanceMultiplier: '1',
+          balanceParsed: undefined,
+        }),
+      ).toMatchObject({ amount: '0', token: { balanceMultiplier: '1' } });
+    });
 
     it('takes the balance, value and price read in USD', () => {
       expect(

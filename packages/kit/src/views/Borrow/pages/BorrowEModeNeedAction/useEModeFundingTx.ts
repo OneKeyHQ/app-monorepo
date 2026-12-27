@@ -4,7 +4,10 @@ import {
   filterSwapHistoryPendingList,
   useInAppNotificationAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification';
-import { isSwapHistoryTerminalStatus } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
+import {
+  isSwapHistoryTerminalStatus,
+  matchesEarnSwapDeposit,
+} from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
@@ -102,17 +105,7 @@ export function matchesFundingIntent({
   networkId: string;
   accountId: string;
 }): boolean {
-  if (
-    intent.sourceNetworkId &&
-    history.baseInfo?.fromToken?.networkId !== intent.sourceNetworkId
-  )
-    return false;
-  if (
-    intent.txId &&
-    history.txInfo?.txId !== intent.txId &&
-    (!intent.sourceNetworkId ||
-      history.txInfo?.replacedOriginalTxId !== intent.txId)
-  )
+  if (!matchesEarnSwapDeposit(history, intent.txId, intent.sourceNetworkId))
     return false;
   const toToken = history.baseInfo?.toToken;
   if (

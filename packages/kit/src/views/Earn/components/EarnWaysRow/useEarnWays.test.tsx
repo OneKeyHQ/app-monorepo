@@ -4,7 +4,12 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { getFundingTxKey } from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEModeNeedAction/useEModeFundingTx';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
-import { isEarnTransferSent } from './earnSentTransfers';
+import {
+  buildEarnTransferKey,
+  buildEarnWayNeedKey,
+  forgetEarnSentTransfer,
+  isEarnTransferSent,
+} from './earnSentTransfers';
 import { useEarnWays } from './useEarnWays';
 
 import type { IEarnWayNeed, IEarnWaySource } from './earnWays.types';
@@ -1470,11 +1475,24 @@ it.each([true, false])(
     await waitFor(() => expect(active.result.current.phase).toBe('funding'));
     expect(active.result.current.landed).toBeUndefined();
     mockPending.swapHistoryPendingList = [other, { ...own, status: 'success' }];
+    active.rerender(base);
+    // A second form can consume the transient record while balance sync is pending.
+    if (reopen) {
+      forgetEarnSentTransfer(
+        buildEarnTransferKey({
+          needKey: buildEarnWayNeedKey('balance', need),
+          source: sources[0],
+          fromAmount: '0.0078',
+          scope: 'loan-true',
+        }),
+      );
+    }
     active.rerender({
       ...base,
       need: { ...need, amount: '0.0078', held: '0.508' },
     });
     await waitFor(() => expect(active.result.current.landed).toBe('0.001'));
+    expect(active.result.current.landedOrderAmount).toBe('0.001');
   },
 );
 
@@ -1512,9 +1530,11 @@ it.each(['success', 'failed', 'unknown'])(
         expect.objectContaining({ txId: order.txInfo.txId }),
       ),
     );
-    if (status === 'success')
+    if (status === 'success') {
       await waitFor(() => expect(reopened.result.current.landed).toBe('0.001'));
-    else {
+      expect(reopened.result.current.landedOrderAmount).toBe('0.001');
+    } else {
+      expect(reopened.result.current.landedOrderAmount).toBeUndefined();
       expect(reopened.result.current.landed).toBeUndefined();
       expect(reopened.result.current.phase).not.toBe('added');
     }

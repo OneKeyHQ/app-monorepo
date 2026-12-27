@@ -144,7 +144,13 @@ const mockPayWith = {
     key: string;
     networkId: string;
     amount: string;
-    token: { symbol: string; address?: string; isNative?: boolean };
+    accountId?: string;
+    token: {
+      symbol: string;
+      address?: string;
+      isNative?: boolean;
+      balanceMultiplier?: string;
+    };
   }[],
 };
 const mockFundingSnapshot = jest.fn((scope: string) => {
@@ -183,6 +189,7 @@ type IMockWays = {
   phase?: 'idle' | 'funding' | 'added';
   // What a whole payment across brought, once it landed
   landed?: string;
+  landedOrderAmount?: string;
   button?: { label: string; loading: boolean; disabled: boolean };
   // Buy and Receive: the form's second button, the row hidden
   secondary?: { label: string; onPress: () => void };
@@ -918,7 +925,7 @@ jest.mock('./LoanRouterParts', () => ({
     onOpenReserve,
     onSelect,
   }: {
-    items: { route: { key: string }; isBlocked: boolean }[];
+    items: { route: { key: string }; isBlocked: boolean; payPath?: string }[];
     isSettled: boolean;
     onSelect: (key: string) => void;
     onOpenReserve?: (
@@ -931,6 +938,7 @@ jest.mock('./LoanRouterParts', () => ({
       <button
         type="button"
         data-testid="loan-route-list"
+        data-pay-path={items[0]?.payPath}
         aria-label="Choose market"
         disabled={!isSettled || !items.length || items[0].isBlocked}
         onClick={() => onSelect(items[0].route.key)}
@@ -3048,7 +3056,7 @@ it('turns down a same-network swap whose output its receipt cannot prove (EARN-0
   expect(mockWaysParams.mock.lastCall?.[0]).toMatchObject({ enabled: false });
 });
 
-function landStandaloneSwap(manualLoan = false) {
+function landStandaloneSwap(manualLoan = false, priceUsd?: string) {
   if (manualLoan) {
     mockMetrics.mockImplementation(
       jest.requireActual<typeof import('./loanRouter.utils')>(
@@ -3147,6 +3155,7 @@ function landStandaloneSwap(manualLoan = false) {
   view.rerender(<EarnLoanRouter />);
   mockPayWith.payToken = {
     amount: '0',
+    ...(priceUsd ? { priceUsd } : {}),
     token: { symbol: 'SOL', decimals: 9 },
   };
   mockPayWith.estimatedSupply = '';
@@ -3162,6 +3171,7 @@ function landStandaloneSwap(manualLoan = false) {
     active: true,
     phase: 'added',
     landed: '2.45',
+    landedOrderAmount: '2.45',
     button: { label: 'Added', loading: false, disabled: false },
     run: mockWaysRun,
   };
@@ -3181,6 +3191,13 @@ function landStandaloneSwap(manualLoan = false) {
   };
   return { view, input, finish, submit };
 }
+
+it('keeps the confirmed output when a full-balance swap loses its live quote (OK-69814)', () => {
+  // 0.03901829 SOL at 6000 / 100 gives 2.3410974, below the actual fill.
+  const { input, finish } = landStandaloneSwap(false, '6000');
+  finish();
+  expect(input.value).toBe('2.45');
+});
 
 it('hands a standalone swap over to the exact contract balance (OK-69814)', () => {
   landStandaloneSwap().finish();
@@ -3845,5 +3862,37 @@ it('reports a failed market reread and keeps stale balances blocked (OK-69814)',
     );
   } finally {
     log.mockRestore();
+  }
+});
+
+it('uses the selected account’s exact collateral multiplier on the market card (OK-69814)', () => {
+  const originalAddress = mockRoute.collateral.address;
+  const address = '0x0000000000000000000000000000000000000012';
+  mockRoute.collateral.address = address;
+  const holding = (accountId: string, balanceMultiplier: string) => ({
+    accountId,
+    networkId: 'evm--1',
+    key: accountId,
+    amount: '3',
+    token: { address, symbol: 'ETH', isNative: false, balanceMultiplier },
+  });
+  try {
+    mockRun.fundedSupplyAmount = undefined;
+    mockPayWith.payTokens = [
+      holding('other-account', '1'),
+      holding('account', '1.25'),
+    ];
+    const view = render(<EarnLoanRouter />);
+    expect(
+      screen.getByTestId('loan-route-list').dataset.payPath,
+    ).toBeUndefined();
+    mockPayWith.payTokens = [
+      holding('other-account', '1.25'),
+      holding('account', '1'),
+    ];
+    view.rerender(<EarnLoanRouter />);
+    expect(screen.getByTestId('loan-route-list').dataset.payPath).toBe('swap');
+  } finally {
+    mockRoute.collateral.address = originalAddress;
   }
 });

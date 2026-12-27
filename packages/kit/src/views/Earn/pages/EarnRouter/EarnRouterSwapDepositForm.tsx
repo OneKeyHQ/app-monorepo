@@ -143,6 +143,7 @@ import { usePublishEarnOfferPreview } from './EarnOfferPreview';
 import {
   EARN_ROUTER_SWAP_IDLE,
   buildEarnSwapToken,
+  canVerifyEarnBridgeAmounts,
   canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   earnRouterSwapReducer,
@@ -1027,7 +1028,7 @@ export function EarnRouterSwapDepositForm({
   // whose receipt can't prove the delivered amount (Solana Kamino), Swap
   // brings its token in the same way first, and the deposit is the next press
   const isBridgeStep =
-    isBridge ||
+    (isBridge && canVerifyEarnBridgeAmounts(fromToken, toToken)) ||
     (!isSwappable &&
       canRunStandaloneSwap &&
       (isEarnDesktopDesignPlatform() || isPhoneSheet));
@@ -1100,6 +1101,8 @@ export function EarnRouterSwapDepositForm({
     account,
     toAccount,
     quoteTokensKey,
+    isBridgeStep,
+    isSwappable,
   ]);
   const quoteScopeGuard = useCommittedEarnScopeGuard(quoteScope);
   const quoteState =
@@ -2138,7 +2141,10 @@ export function EarnRouterSwapDepositForm({
     async (way, { onBroadcast }) => {
       const sendAmount = way.fromAmount;
       if (!account || !sendAmount || (isBridge && !toAccount)) return false;
+      const quoteIsCurrent = quoteScopeGuard.capture();
       const isSendCurrent = () =>
+        isBridgeStep &&
+        quoteIsCurrent() &&
         (isPaymentIntentCurrent?.() ?? true) &&
         (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
       try {
@@ -2198,7 +2204,9 @@ export function EarnRouterSwapDepositForm({
       currencyMap,
       navigationToTxConfirm,
       previewAttempt,
+      isBridgeStep,
       quoteScope,
+      quoteScopeGuard,
       requiresExternalOwner,
       toAccount,
       toToken,
@@ -2249,8 +2257,20 @@ export function EarnRouterSwapDepositForm({
   }>();
   useEffect(() => {
     if (isTransfer && ways.phase === 'added' && ways.landed)
-      setLandedTransfer({ amount: ways.landed, cap: transferCapAmount });
-  }, [isTransfer, transferCapAmount, ways.landed, ways.phase]);
+      setLandedTransfer({
+        amount: ways.landed,
+        cap: isBridge
+          ? transferCapAmount
+          : (ways.landedOrderAmount ?? transferCapAmount),
+      });
+  }, [
+    isBridge,
+    isTransfer,
+    transferCapAmount,
+    ways.landed,
+    ways.landedOrderAmount,
+    ways.phase,
+  ]);
   // Once it has shown as added, Pay with takes the money on the offer's
   // network with what came: no more than was sent, in the deposit's
   // decimals (the two-step table)

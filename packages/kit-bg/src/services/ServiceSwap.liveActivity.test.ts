@@ -1,6 +1,8 @@
 import axios from 'axios';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { withMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import { buildSwapLiveActivitySnapshot } from '@onekeyhq/shared/src/utils/liveActivityUtils';
 import type {
   IFetchSwapTxHistoryStatusResponse,
@@ -745,56 +747,384 @@ describe('Swap Live Activity refund polling', () => {
     );
   });
 
-  it('updates the actual pending atom and stored row when a status response changes txId', async () => {
-    jest.useRealTimers();
-    const history = createHistory();
-    history.status = ESwapTxHistoryStatus.PENDING;
-    history.crossChainStatus = undefined;
-    await inAppNotificationAtom.set((pre) => ({
-      ...pre,
-      swapHistoryPendingList: [history],
-    }));
-    const entity = new SimpleDbEntitySwapHistory();
-    let stored = JSON.stringify({
-      data: { histories: [history] },
-      updatedAt: 1,
-    });
-    entity.appStorage = {
-      ...entity.appStorage,
-      getItem: jest.fn(async () => stored),
-      setItem: jest.fn(async (_key, value) => {
-        stored = typeof value === 'string' ? value : JSON.stringify(value);
-      }),
-    };
-    const service = new ServiceSwap({
-      backgroundApi: {
-        serviceNetwork: {
-          getNetworksByIds: jest.fn().mockResolvedValue({ networks: [] }),
+  it.each([
+    { ios: true, networkId: 'btc--0' },
+    { ios: false, networkId: 'evm--8453' },
+    { ios: true, networkId: 'btc--0', replace: ESwapTxHistoryStatus.CANCELING },
+    {
+      ios: false,
+      networkId: 'evm--8453',
+      replace: ESwapTxHistoryStatus.PENDING,
+    },
+  ])(
+    'tracks provider changes on $networkId with local replacement $replace (OK-69814)',
+    async ({ ios, networkId, replace }) => {
+      jest.useRealTimers();
+      jest.replaceProperty(platformEnv, 'isNativeIOS', ios);
+      jest.replaceProperty(platformEnv, 'isDesktop', !ios);
+      jest.mocked(liveActivityRemoteTracking.isReady).mockResolvedValue(ios);
+      const history = createHistory();
+      if (!ios) {
+        history.baseInfo.fromToken = {
+          ...history.baseInfo.fromToken,
+          networkId,
+          symbol: 'ETH',
+          decimals: 18,
+        };
+        history.accountInfo.sender.networkId = networkId;
+      }
+      history.accountInfo.sender.accountId = 'wallet';
+      history.status = ESwapTxHistoryStatus.PENDING;
+      history.crossChainStatus = undefined;
+      await inAppNotificationAtom.set((pre) => ({
+        ...pre,
+        swapHistoryPendingList: [history],
+      }));
+      const entity = withMemoryStorage(new SimpleDbEntitySwapHistory());
+      await entity.setRawData({ histories: [history] });
+      const onSwapDepositReplaced = jest.fn().mockResolvedValue(undefined);
+      const service = new ServiceSwap({
+        backgroundApi: {
+          serviceNetwork: {
+            getNetworksByIds: jest.fn().mockResolvedValue({ networks: [] }),
+          },
+          serviceLiveActivity: {
+            onSwapDepositReplaced,
+            onSwapStatus: jest.fn().mockResolvedValue(undefined),
+          },
+          simpleDb: { swapHistory: entity },
         },
-        serviceLiveActivity: {
-          onSwapStatus: jest.fn().mockResolvedValue(undefined),
+      });
+      const client = axios.create();
+      const post = jest
+        .spyOn(client, 'post')
+        .mockResolvedValueOnce({
+          data: {
+            data: {
+              state: ESwapTxHistoryStatus.PENDING,
+              crossChainStatus: ESwapCrossChainStatus.TO_PENDING,
+              txId: 'server-deposit',
+            },
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            data: {
+              state: ESwapTxHistoryStatus.SUCCESS,
+              txId: 'confirmed-deposit',
+              dealReceiveAmount: '2.45',
+            },
+          },
+        });
+      jest.spyOn(service, 'getClient').mockResolvedValue(client);
+      const options = {
+        shouldScheduleNextFetch: false,
+        shouldShowToast: false,
+      };
+      await service.swapHistoryStatusRunFetch(history, options);
+      let pending = (await inAppNotificationAtom.get())
+        .swapHistoryPendingList[0];
+      expect(pending?.txInfo).toMatchObject({
+        txId: 'server-deposit',
+        replacedOriginalTxId: 'mock-deposit',
+      });
+      expect((await entity.getRawData())?.histories[0]?.txInfo).toEqual(
+        pending?.txInfo,
+      );
+      if (replace) {
+        const local = {
+          accountId: 'wallet',
+          networkId,
+          oldTxId: 'mock-deposit',
+          newTxId: 'new-wallet-deposit',
+          status: replace,
+        };
+        await service.updateSwapHistoryTx({ ...local, accountId: 'other' });
+        expect((await entity.getRawData())?.histories[0]?.txInfo.txId).toBe(
+          'server-deposit',
+        );
+        await service.updateSwapHistoryTx(local);
+        await service.updateSwapHistoryTx({ ...local, newTxId: 'stale' });
+        pending = (await inAppNotificationAtom.get()).swapHistoryPendingList[0];
+        expect(pending).toMatchObject({
+          status: replace,
+          txInfo: {
+            txId: 'new-wallet-deposit',
+            replacedOriginalTxId: 'mock-deposit',
+          },
+        });
+        expect((await entity.getRawData())?.histories[0]?.txInfo).toEqual(
+          pending?.txInfo,
+        );
+        if (ios)
+          expect(onSwapDepositReplaced).toHaveBeenCalledWith(
+            expect.objectContaining({
+              oldTxId: 'mock-deposit',
+              orderKey: 'swap:mock-service-order',
+            }),
+          );
+      }
+      if (!pending) throw new OneKeyLocalError('Missing pending deposit');
+      await service.swapHistoryStatusRunFetch(pending, options);
+      expect(post.mock.calls[1]?.[1]).toMatchObject({
+        txId: replace ? 'new-wallet-deposit' : 'server-deposit',
+        networkId,
+      });
+      const confirmed = {
+        status:
+          replace === ESwapTxHistoryStatus.CANCELING
+            ? ESwapTxHistoryStatus.CANCELED
+            : ESwapTxHistoryStatus.SUCCESS,
+        txInfo: {
+          txId: 'confirmed-deposit',
+          replacedOriginalTxId: 'mock-deposit',
         },
-        simpleDb: { swapHistory: entity },
-      },
-    });
-    jest.spyOn(service, 'fetchTxState').mockResolvedValue({
-      state: ESwapTxHistoryStatus.PENDING,
-      crossChainStatus: ESwapCrossChainStatus.TO_PENDING,
-      txId: 'server-deposit',
-    });
-    await service.swapHistoryStatusRunFetch(history, {
-      shouldScheduleNextFetch: false,
-      shouldShowToast: false,
-    });
-    expect(
-      (await inAppNotificationAtom.get()).swapHistoryPendingList[0]?.txInfo
-        .txId,
-    ).toBe('server-deposit');
-    expect((await entity.getRawData())?.histories[0]?.txInfo.txId).toBe(
-      'server-deposit',
-    );
-    jest.useFakeTimers();
-  });
+        baseInfo: { toAmount: '2.45' },
+      };
+      expect(
+        (await inAppNotificationAtom.get()).swapHistoryPendingList[0],
+      ).toMatchObject(confirmed);
+      expect((await entity.getRawData())?.histories).toMatchObject([confirmed]);
+      await expect(
+        service.getSwapHistoryByTxId({
+          txId: 'mock-deposit',
+          replacementNetworkId: networkId,
+        }),
+      ).resolves.toMatchObject(confirmed);
+      await expect(
+        service.getSwapHistoryByTxId({ txId: 'mock-deposit' }),
+      ).resolves.toBeUndefined();
+      await expect(
+        service.getSwapHistoryByTxId({
+          txId: 'mock-deposit',
+          replacementNetworkId: 'evm--10',
+        }),
+      ).resolves.toBeUndefined();
+      jest.useFakeTimers();
+    },
+  );
+
+  it.each([true, false])(
+    'keeps the other order polling after a shared settlement replacement (iOS %s)',
+    async (ios) => {
+      jest.useRealTimers();
+      jest.replaceProperty(platformEnv, 'isNativeIOS', ios);
+      jest.mocked(liveActivityRemoteTracking.isReady).mockResolvedValue(ios);
+      const order = (id: string) => {
+        const history = createHistory();
+        history.status = ESwapTxHistoryStatus.PENDING;
+        delete history.crossChainStatus;
+        history.accountInfo.sender.accountId = 'wallet';
+        history.swapInfo.orderId = id;
+        history.txInfo = {
+          ...history.txInfo,
+          useOrderId: true,
+          orderId: id,
+          txId: 'settlement',
+          walletTxId: id,
+          replacedOriginalTxId: id,
+        };
+        return history;
+      };
+      const first = order('first');
+      const second = order('second');
+      await inAppNotificationAtom.set((pre) => ({
+        ...pre,
+        swapHistoryPendingList: [first, second],
+      }));
+      const entity = withMemoryStorage(new SimpleDbEntitySwapHistory());
+      await entity.setRawData({ histories: [first, second] });
+      const onSwapDepositReplaced = jest.fn().mockResolvedValue(undefined);
+      const onSwapStatus = jest.fn().mockResolvedValue(undefined);
+      const service = new ServiceSwap({
+        backgroundApi: {
+          serviceLiveActivity: { onSwapDepositReplaced, onSwapStatus },
+          serviceNetwork: {
+            getNetworksByIds: jest.fn().mockResolvedValue({ networks: [] }),
+          },
+          simpleDb: { swapHistory: entity },
+        },
+      });
+      const client = axios.create();
+      jest.spyOn(service, 'getClient').mockResolvedValue(client);
+      const success = {
+        data: {
+          data: { state: ESwapTxHistoryStatus.SUCCESS, txId: 'settlement' },
+        },
+      };
+      jest
+        .spyOn(client, 'post')
+        .mockResolvedValue(success)
+        .mockImplementationOnce(async () => {
+          await service.updateSwapHistoryTx({
+            networkId: 'btc--0',
+            accountId: 'wallet',
+            oldTxId: 'second',
+            newTxId: 'cancel-second',
+            status: ESwapTxHistoryStatus.CANCELING,
+          });
+          return success;
+        });
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const options = {
+        shouldShowToast: false,
+        shouldScheduleNextFetch: false,
+      };
+      await service.swapHistoryStatusRunFetch(second, options);
+      await service.swapHistoryStatusRunFetch(first, options);
+      const expected = [
+        { status: ESwapTxHistoryStatus.SUCCESS, txInfo: first.txInfo },
+        {
+          status: ESwapTxHistoryStatus.CANCELING,
+          txInfo: { orderId: 'second', txId: 'cancel-second' },
+        },
+      ];
+      expect((await entity.getRawData())?.histories).toMatchObject(expected);
+      expect(
+        (await inAppNotificationAtom.get()).swapHistoryPendingList,
+      ).toMatchObject(expected);
+      if (ios) {
+        expect(onSwapStatus).toHaveBeenCalledTimes(1);
+        expect(onSwapStatus).toHaveBeenCalledWith(
+          expect.objectContaining({ history: first }),
+        );
+        expect(onSwapDepositReplaced).toHaveBeenCalledWith(
+          expect.objectContaining({
+            oldTxId: 'second',
+            orderKey: 'swap:second',
+          }),
+        );
+        expect(onSwapDepositReplaced).not.toHaveBeenCalledWith(
+          expect.objectContaining({ oldTxId: 'settlement' }),
+        );
+      }
+      jest.useFakeTimers();
+    },
+  );
+
+  it.each([
+    {
+      initial: ESwapTxHistoryStatus.PENDING,
+      late: ESwapTxHistoryStatus.PENDING,
+      final: ESwapTxHistoryStatus.SUCCESS,
+    },
+    {
+      initial: ESwapTxHistoryStatus.CANCELING,
+      late: ESwapTxHistoryStatus.SUCCESS,
+      final: ESwapTxHistoryStatus.CANCELED,
+    },
+  ])(
+    'does not let a late provider rename overwrite $final with $late',
+    async ({ initial, late, final }) => {
+      jest.useRealTimers();
+      jest.replaceProperty(platformEnv, 'isNativeIOS', false);
+      jest.mocked(liveActivityRemoteTracking.isReady).mockResolvedValue(false);
+      const history = createHistory();
+      history.status = initial;
+      if (initial === ESwapTxHistoryStatus.CANCELING)
+        history.txInfo.replacedOriginalTxId = 'original-hash';
+      delete history.crossChainStatus;
+      await inAppNotificationAtom.set((pre) => ({
+        ...pre,
+        swapHistoryPendingList: [history],
+      }));
+      const entity = withMemoryStorage(new SimpleDbEntitySwapHistory());
+      await entity.setRawData({ histories: [history] });
+      const service = new ServiceSwap({
+        backgroundApi: {
+          serviceNetwork: {
+            getNetworksByIds: jest.fn().mockResolvedValue({ networks: [] }),
+          },
+          simpleDb: { swapHistory: entity },
+        },
+      });
+      const client = axios.create();
+      const options = {
+        shouldShowToast: false,
+        shouldScheduleNextFetch: false,
+      };
+      jest.spyOn(service, 'getClient').mockResolvedValue(client);
+      const post = jest
+        .spyOn(client, 'post')
+        .mockImplementationOnce(async () => {
+          await service.swapHistoryStatusRunFetch(history, options);
+          return {
+            data: {
+              data: { state: late, txId: 'late-id' },
+            },
+          };
+        })
+        .mockResolvedValueOnce({
+          data: {
+            data: { state: ESwapTxHistoryStatus.SUCCESS, txId: 'mock-deposit' },
+          },
+        });
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      await service.swapHistoryStatusRunFetch(history, options);
+      expect(post).toHaveBeenCalledTimes(2);
+      const expected = [
+        {
+          status: final,
+          txInfo: { txId: 'mock-deposit' },
+        },
+      ];
+      expect((await entity.getRawData())?.histories).toMatchObject(expected);
+      expect(
+        (await inAppNotificationAtom.get()).swapHistoryPendingList,
+      ).toMatchObject(expected);
+      jest.useFakeTimers();
+    },
+  );
+
+  it.each([
+    {
+      response: { state: ESwapTxHistoryStatus.SUCCESS, txId: { id: 1 } },
+      message: 'Invalid swap status transaction ID',
+    },
+    {
+      response: { txId: 'bogus' },
+      message: 'Swap status response is missing or invalid',
+    },
+  ])(
+    'ignores invalid provider responses instead of detaching a payment (OK-69814): $message',
+    async ({ response, message }) => {
+      jest.mocked(liveActivityRemoteTracking.isReady).mockResolvedValue(false);
+      const history = createHistory();
+      history.status = ESwapTxHistoryStatus.PENDING;
+      history.crossChainStatus = undefined;
+      await inAppNotificationAtom.set((pre) => ({
+        ...pre,
+        swapHistoryPendingList: [history],
+      }));
+      const update = jest.fn(async (item: ISwapTxHistory) => item);
+      const service = new ServiceSwap({
+        backgroundApi: {
+          serviceNetwork: {
+            getNetworksByIds: jest.fn().mockResolvedValue({ networks: [] }),
+          },
+          simpleDb: { swapHistory: { updateSwapHistoryItemIfCurrent: update } },
+        },
+      });
+      const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const client = axios.create();
+      jest.spyOn(service, 'getClient').mockResolvedValue(client);
+      jest.spyOn(client, 'post').mockResolvedValue({
+        data: { data: response },
+      });
+      await service.swapHistoryStatusRunFetch(history, {
+        shouldScheduleNextFetch: false,
+        shouldShowToast: false,
+      });
+      expect(error).toHaveBeenCalledWith(
+        'Swap History Status Fetch Error',
+        message,
+      );
+      expect(update).not.toHaveBeenCalled();
+      expect(
+        (await inAppNotificationAtom.get()).swapHistoryPendingList,
+      ).toEqual([history]);
+    },
+  );
 
   it('preserves an Earn source failure during guarded polling without publishing provider success', async () => {
     jest.useRealTimers();
@@ -861,7 +1191,8 @@ describe('Swap Live Activity refund polling', () => {
     jest.useFakeTimers();
   });
 
-  it('continues polling under the updated txId and stops when that row is deleted', async () => {
+  it.each([true, false])('polls new IDs (live %s)', async (enabled) => {
+    jest.mocked(liveActivityRemoteTracking.isReady).mockResolvedValue(enabled);
     const history = createHistory();
     history.status = ESwapTxHistoryStatus.PENDING;
     history.crossChainStatus = undefined;

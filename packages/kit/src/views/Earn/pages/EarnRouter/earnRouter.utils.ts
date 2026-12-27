@@ -141,10 +141,11 @@ export function listPayTokens({
     ) {
       return;
     }
+    const balanceMultiplier = fiat.balanceMultiplier ?? token.balanceMultiplier;
     const amount = new BigNumber(
       tokenRebaseUtils.applyBalanceMultiplier({
         amount: fiat.balanceParsed,
-        balanceMultiplier: fiat.balanceMultiplier ?? token.balanceMultiplier,
+        balanceMultiplier,
       }),
     );
     if (!amount.isFinite() || amount.lte(0)) {
@@ -156,7 +157,11 @@ export function listPayTokens({
     const networkId = group.networkId || token.networkId || '';
     tokens.push({
       key: token.$key,
-      token,
+      // Quote eligibility must see the same multiplier as the displayed balance.
+      token:
+        token.balanceMultiplier === balanceMultiplier
+          ? token
+          : { ...token, balanceMultiplier },
       networkId,
       accountId: group.accountId,
       payerLabel: group.payerLabel,
@@ -530,6 +535,7 @@ export function toPayTokenSwapToken(item: IEarnRouterPayToken): ISwapToken {
     name: item.token.name,
     decimals: item.token.decimals,
     logoURI: item.token.logoURI,
+    balanceMultiplier: item.token.balanceMultiplier,
     balanceParsed: item.amount,
     fiatValue: item.fiatValueUsd,
     price: item.priceUsd,
@@ -712,21 +718,37 @@ export function toPickedPayToken({
 }
 
 // A pick's balance, value and price from Swap's details of the token, read
-// in USD as Pay with keeps them. What the details lack stays as picked
+// in USD as Pay with keeps them. A cached balance is usable only at its old scale.
 export function withPickedTokenDetails(
   item: IEarnRouterPayToken,
   detail: ISwapToken,
 ): IEarnRouterPayToken {
   const isUsd = (detail.currency ?? USD_CURRENCY_ID) === USD_CURRENCY_ID;
-  const amount = new BigNumber(detail.balanceParsed ?? Number.NaN);
+  // Wallet supplies raw units. A cached pick is already in display units.
+  const balanceMultiplier = tokenRebaseUtils.pickBalanceMultiplier({
+    balanceMultiplier: detail.balanceMultiplier,
+    info: item.token,
+  });
+  const amount = new BigNumber(
+    tokenRebaseUtils.applyBalanceMultiplier({
+      amount: detail.balanceParsed,
+      balanceMultiplier,
+    }) ?? Number.NaN,
+  );
   const value = new BigNumber(detail.fiatValue ?? Number.NaN);
   const price = new BigNumber(detail.price ?? Number.NaN);
-  let nextAmount = item.amount;
+  let nextAmount = tokenRebaseUtils.equalBalanceMultipliers(
+    item.token.balanceMultiplier,
+    balanceMultiplier,
+  )
+    ? item.amount
+    : '0';
   if (amount.isFinite()) {
     nextAmount = amount.gt(0) ? amount.toFixed() : '0';
   }
   return {
     ...item,
+    token: { ...item.token, balanceMultiplier },
     amount: nextAmount,
     fiatValueUsd:
       isUsd && value.isFinite() ? value.toFixed() : item.fiatValueUsd,
@@ -1081,6 +1103,38 @@ export function buildEarnSwapToken({
   };
 }
 
+// Cards and executable loan quotes must check the same destination holding.
+// A missing holding is normal when buying collateral for the first time.
+export function buildLoanSwapOutput({
+  networkId,
+  collateral,
+  heldTokens,
+  accountId,
+}: {
+  networkId: string;
+  collateral: Pick<
+    IAccountToken,
+    'address' | 'decimals' | 'symbol' | 'name' | 'logoURI'
+  >;
+  heldTokens: IEarnRouterPayToken[];
+  accountId?: string;
+}) {
+  const target = { address: collateral.address, isNative: !collateral.address };
+  const matches = (item: IEarnRouterPayToken) =>
+    matchesEarnDepositToken(item.token, item.networkId, target, networkId);
+  const holding =
+    heldTokens.find((item) => item.accountId === accountId && matches(item)) ??
+    heldTokens.find((item) => !item.accountId && matches(item));
+  return buildEarnSwapToken({
+    networkId,
+    token: {
+      ...collateral,
+      isNative: target.isNative,
+      balanceMultiplier: holding?.token.balanceMultiplier,
+    },
+  });
+}
+
 function isSameSwapToken(quoteToken: ISwapTokenBase, token: ISwapTokenBase) {
   if (quoteToken.networkId !== token.networkId) {
     return false;
@@ -1199,6 +1253,21 @@ export const isEarnBridge = ({
   fromToken: { networkId: string };
   toToken: { networkId: string };
 }) => fromToken.networkId !== toToken.networkId;
+
+// Bridge amounts are passed to Swap in raw token units and measured from
+// wallet balance growth. Display-scaled balances cannot be used for either.
+export function canVerifyEarnBridgeAmounts(
+  fromToken: Pick<ISwapTokenBase, 'balanceMultiplier'>,
+  toToken: Pick<ISwapTokenBase, 'balanceMultiplier'>,
+) {
+  return (
+    tokenRebaseUtils.equalBalanceMultipliers(
+      fromToken.balanceMultiplier,
+      '1',
+    ) &&
+    tokenRebaseUtils.equalBalanceMultipliers(toToken.balanceMultiplier, '1')
+  );
+}
 
 const EVM_TOKEN_ADDRESS = /^0x[0-9a-f]{40}$/i;
 

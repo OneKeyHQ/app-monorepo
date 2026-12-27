@@ -176,9 +176,22 @@ export async function refreshPickedPayToken({
       accountAddress,
       accountId,
       contractAddress: item.token.address,
+      balanceMultiplier: item.token.balanceMultiplier,
       currency: USD_CURRENCY_ID,
     });
-    const detail = details?.[0];
+    const detail = details?.find(
+      (candidate) =>
+        candidate.decimals === item.token.decimals &&
+        matchesEarnDepositToken(
+          item.token,
+          networkId,
+          {
+            address: candidate.contractAddress,
+            isNative: candidate.isNative ?? !candidate.contractAddress,
+          },
+          candidate.networkId,
+        ),
+    );
     if (
       owner &&
       (!owner.isCurrent() ||

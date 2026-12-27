@@ -1,6 +1,9 @@
 import { act, renderHook } from '@testing-library/react-native';
 
-import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
+import {
+  EProtocolOfExchange,
+  ESwapTxHistoryStatus,
+} from '@onekeyhq/shared/types/swap/types';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
 import {
@@ -69,6 +72,34 @@ describe('matchesFundingIntent', () => {
 
   it('matches a swap delivering the funding token to this account', () => {
     expect(match(buildHistory())).toBe(true);
+  });
+
+  it('only follows the signed payment across local and provider replacements (OK-69814)', () => {
+    const history = buildHistory();
+    history.baseInfo.fromToken = {
+      ...history.baseInfo.toToken,
+      contractAddress: '0xpay',
+    };
+    history.txInfo = {
+      txId: 'shared-settlement',
+      walletTxId: 'speed-up',
+      replacedOriginalTxId: 'original',
+      sender: 'sender',
+      receiver: 'receiver',
+    };
+    const follows = (txId: string) =>
+      matchesFundingIntent({
+        history,
+        intent: { ...intent, sourceNetworkId: NETWORK_ID, txId },
+        networkId: NETWORK_ID,
+        accountId: ACCOUNT_ID,
+      });
+    expect(follows('shared-settlement')).toBe(false);
+    expect(follows('speed-up')).toBe(true);
+    expect(follows('original')).toBe(true);
+    history.protocol = EProtocolOfExchange.PRIVATE_SEND;
+    expect(follows('original')).toBe(false);
+    expect(match(history)).toBe(false);
   });
 
   it('ignores address casing on EVM, while preserving case on Base58 chains like Solana', () => {

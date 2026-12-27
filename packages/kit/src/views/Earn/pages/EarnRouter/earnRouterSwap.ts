@@ -75,6 +75,7 @@ import {
   readEarnTxReceipt,
 } from './earnFundingTxReaders';
 import {
+  canVerifyEarnBridgeAmounts,
   canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   capEarnSwapCredit,
@@ -177,7 +178,11 @@ export function fetchEarnSwapQuote({
         payNetworkId: fromToken.networkId,
         token: toToken,
       });
-  if (!isBridge && !canVerifySameNetworkOutput) {
+  if (
+    isBridge
+      ? !canVerifyEarnBridgeAmounts(fromToken, toToken)
+      : !canVerifySameNetworkOutput
+  ) {
     return Promise.reject(new EarnSwapError('unsupported'));
   }
   const receiver = isBridge ? toAccount : account;
@@ -1477,14 +1482,18 @@ export async function reconcileEarnSwapFunding({
       }
     }
   }
+  // A provider may rename the history row. Only follow it on the source
+  // network; the wallet's own hash still determines the receipt below.
   let history = await backgroundApiProxy.serviceSwap.getSwapHistoryByTxId({
     txId: sourceTxId,
+    replacementNetworkId: account.networkId,
   });
   // History moves a replaced swap's entry along to the newest hash
   for (const { txId: replacedBy } of replacements.toReversed()) {
     if (history) break;
     history = await backgroundApiProxy.serviceSwap.getSwapHistoryByTxId({
       txId: replacedBy,
+      replacementNetworkId: account.networkId,
     });
   }
   if (
@@ -1509,6 +1518,7 @@ export async function reconcileEarnSwapFunding({
     if (!restored) return current;
     history = await backgroundApiProxy.serviceSwap.getSwapHistoryByTxId({
       txId: current.txId,
+      replacementNetworkId: account.networkId,
     });
   }
   if (

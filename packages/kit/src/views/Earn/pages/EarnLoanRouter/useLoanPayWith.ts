@@ -52,6 +52,8 @@ import {
 } from '../EarnRouter/earnPayWithPickerData';
 import {
   buildEarnSwapToken,
+  buildLoanSwapOutput,
+  canVerifyEarnBridgeAmounts,
   canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   findPayToken,
@@ -565,19 +567,9 @@ export function useLoanPayWith({
   const toToken = useMemo(
     () =>
       collateral && networkId
-        ? buildEarnSwapToken({
-            networkId,
-            token: {
-              address: collateral.address,
-              decimals: collateral.decimals,
-              symbol: collateral.symbol,
-              name: collateral.name,
-              logoURI: collateral.logoURI,
-              isNative: !collateral.address,
-            },
-          })
+        ? buildLoanSwapOutput({ networkId, collateral, heldTokens, accountId })
         : undefined,
-    [collateral, networkId],
+    [accountId, collateral, heldTokens, networkId],
   );
   const fundingKey = useMemo(() => {
     if (!route || !fromAccount || !account || !fromToken || !toToken) return '';
@@ -668,9 +660,16 @@ export function useLoanPayWith({
     !isBridging &&
     !canVerifyCombinedSwapOutput &&
     canRunStandaloneSwap;
-  const canVerifySwapOutput =
-    isBridging || canVerifyCombinedSwapOutput || canRunStandaloneSwap;
-  const scope = useCommittedEarnScopeGuard(fundingKey);
+  const canVerifySwapOutput = isBridging
+    ? Boolean(
+        fromToken && toToken && canVerifyEarnBridgeAmounts(fromToken, toToken),
+      )
+    : canVerifyCombinedSwapOutput || canRunStandaloneSwap;
+  // A refreshed multiplier may invalidate an in-flight quote without changing
+  // the recovery key for payments that already went out.
+  const scope = useCommittedEarnScopeGuard(
+    JSON.stringify([fundingKey, canVerifySwapOutput]),
+  );
   const releaseFundedSwap = useCallback(async () => {
     if (fundingKey && getEarnFunding(fundingKey)?.status === 'funded') {
       await releaseEarnFunding(fundingKey);
@@ -833,6 +832,7 @@ export function useLoanPayWith({
   const isQuoteFor = (value: string) =>
     quoteState.amount === value && quoteState.tokensKey === tokensKey;
   const quoteFor = (value: string) =>
+    canVerifySwapOutput &&
     (!pay.isExternalOwner || pay.owner?.isCurrent()) &&
     quoteState.quoteAmount === value &&
     quoteState.quoteTokensKey === tokensKey &&
@@ -1179,8 +1179,9 @@ export function useLoanPayWith({
   useEffect(() => {
     runRef.current?.abort();
     setSwapPhase('idle');
+    setIsRecheckingFunding(false);
     return () => runRef.current?.abort();
-  }, [fundingKey]);
+  }, [scope]);
   // What pays stays the pick while a payment it starts is out (a swap, or
   // the whole payment across, 12-10): a balance spent to zero, or what lands
   // on the market's network, leaves Pay with where it was
@@ -1659,6 +1660,7 @@ export function useLoanPayWith({
         ) => Promise<boolean>;
       },
     ) => {
+      if (!scope.isCurrent()) return false;
       const sendAmount = way.fromAmount;
       if (
         !sendAmount ||
@@ -1668,6 +1670,7 @@ export function useLoanPayWith({
         !fromToken ||
         !toToken ||
         !isPayerBound ||
+        !canVerifySwapOutput ||
         (isBridging && !toAccount)
       ) {
         releaseHeldPayer();
@@ -1744,6 +1747,7 @@ export function useLoanPayWith({
     [
       account,
       amountKey,
+      canVerifySwapOutput,
       currencyInfo,
       currencyMap,
       fromAccount,

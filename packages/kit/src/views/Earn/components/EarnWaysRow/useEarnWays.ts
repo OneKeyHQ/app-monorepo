@@ -114,7 +114,7 @@ type IEarnWayRun = {
    * (12-10): it lands no more than this (Swap writes that over the quote
    * where the service reports it)
    */
-  deliveredAmount?: string;
+  delivery?: { amount: string; matched: boolean };
   /**
    * The order taken up from Swap history when the form opened again. It is
    * followed there alone: no intent was armed for it.
@@ -271,9 +271,14 @@ function getGrowth(now: string | undefined, before: string | undefined) {
   return grown.gt(0) ? grown.toFixed() : undefined;
 }
 
-function getPositiveAmount(value: string | undefined) {
-  const amount = new BigNumber(value ?? '');
-  return amount.isFinite() && amount.gt(0) ? amount.toFixed() : undefined;
+// Freeze the evidence before the balance indexer catches up. A second form
+// can consume the sent-transfer entry while this form is still settling.
+function getDelivery(history?: ISwapTxHistory, txId?: string) {
+  if (history?.status !== ESwapTxHistoryStatus.SUCCESS) return undefined;
+  const amount = new BigNumber(history.baseInfo.toAmount ?? Number.NaN);
+  return amount.isFinite() && amount.gt(0)
+    ? { amount: amount.toFixed(), matched: Boolean(txId) }
+    : undefined;
 }
 
 // An order to the short coin already on its way as the form opens: no
@@ -571,7 +576,10 @@ export function useEarnWays({
   }, [isNeedCovered, needKey]);
 
   const [addedAt, setAddedAt] = useState<number>();
-  const [landed, setLanded] = useState<string>();
+  const [landing, setLanded] = useState<{
+    amount: string;
+    orderAmount?: string;
+  }>();
   const stopRun = useCallback(() => {
     setRun(undefined);
     disarmFunding();
@@ -687,9 +695,14 @@ export function useEarnWays({
       const isOver = order
         ? isSwapHistoryTerminalStatus(order.status)
         : !sent.txId;
-      const isDelivered = order?.status === ESwapTxHistoryStatus.SUCCESS;
+      const delivery = getDelivery(order, sent.txId);
       // Failed while the form was gone: nothing comes to wait on
-      if (order && isOver && !isDelivered) {
+      if (
+        order &&
+        isOver &&
+        (order.status !== ESwapTxHistoryStatus.SUCCESS ||
+          (sent.txId && !delivery))
+      ) {
         forgetEarnSentTransfer(sentKey);
         return;
       }
@@ -710,9 +723,7 @@ export function useEarnWays({
             ...(isOver
               ? {
                   settleUntil: Date.now() + SETTLE_MS,
-                  deliveredAmount: isDelivered
-                    ? getPositiveAmount(order?.baseInfo.toAmount)
-                    : undefined,
+                  delivery,
                 }
               : undefined),
           },
@@ -784,13 +795,10 @@ export function useEarnWays({
     const txId = readEarnSentTransfer(fundingRun.transferKey)?.txId;
     const settle = (history?: ISwapTxHistory) => {
       const delivered = history?.status === ESwapTxHistoryStatus.SUCCESS;
-      const deliveredAmount =
-        delivered && fundingRun.isTransfer
-          ? getPositiveAmount(history.baseInfo.toAmount)
-          : undefined;
+      const delivery = getDelivery(history, txId);
       if (
         fundingRun.isTransfer &&
-        ((history && !delivered) || (txId && !deliveredAmount))
+        ((history && !delivered) || (txId && !delivery))
       ) {
         forgetEarnSentTransfer(fundingRun.transferKey);
         stopRun();
@@ -799,7 +807,7 @@ export function useEarnWays({
         setRun({
           ...fundingRun,
           settleUntil: Date.now() + SETTLE_MS,
-          deliveredAmount,
+          delivery,
         });
       }
       callRefresh();
@@ -941,13 +949,16 @@ export function useEarnWays({
       if (!grown) return;
       stopRun();
       forgetEarnSentTransfer(run.transferKey);
-      // No more than the order received: money landing beside it stays out
-      const { deliveredAmount } = run;
-      setLanded(
-        deliveredAmount && new BigNumber(grown).gt(deliveredAmount)
-          ? deliveredAmount
-          : grown,
-      );
+      // Keep the receipt with the balance delta. A spent payer may no
+      // longer have a live quote by the time the form consumes it.
+      const { delivery } = run;
+      setLanded({
+        amount:
+          delivery && new BigNumber(grown).gt(delivery.amount)
+            ? delivery.amount
+            : grown,
+        orderAmount: delivery?.matched ? delivery.amount : undefined,
+      });
       setAddedAt(Date.now());
       return;
     }
@@ -1302,7 +1313,8 @@ export function useEarnWays({
     secondary,
     buttonsOnly: isOutsideOnly,
     runWay: runByKey,
-    landed,
+    landed: landing?.amount,
+    landedOrderAmount: landing?.orderAmount,
     networkNames: currentAvailability?.networkNames ?? {},
   };
 }
