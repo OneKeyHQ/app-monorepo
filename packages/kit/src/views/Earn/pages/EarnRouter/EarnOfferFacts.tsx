@@ -373,6 +373,7 @@ export function EarnOfferFacts({
   name,
   disabled = false,
   isPhoneStrip = false,
+  hideWithdrawalFact = false,
 }: {
   offer: IEarnDesktopHoldOffer;
   symbol: string;
@@ -392,6 +393,8 @@ export function EarnOfferFacts({
   // its end share one, and the whole strip is the way to the vault page
   // with no mark of its own
   isPhoneStrip?: boolean;
+  // Keep the guide focused on the deposit while preserving the vault's tips.
+  hideWithdrawalFact?: boolean;
 }) {
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
@@ -486,7 +489,7 @@ export function EarnOfferFacts({
       </FactCell>,
     );
   }
-  if (withdrawal || withdrawFact) {
+  if (!hideWithdrawalFact && (withdrawal || withdrawFact)) {
     cells.push(
       <FactCell
         key="withdraw"

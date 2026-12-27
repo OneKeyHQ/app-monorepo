@@ -47,6 +47,7 @@ const mockFormProps: Array<{
   identity?: string;
   balance?: string;
   initialAmount?: string;
+  preserveSubmittedAmount?: boolean;
   amountSlot?: ReactNode;
   isDisabled?: boolean;
   onConfirm?: (params: {
@@ -433,6 +434,7 @@ describe('EarnWithdrawOrderForm (STAKE-03)', () => {
         identity: 'stake-first',
         balance: '3',
         initialAmount: '3',
+        preserveSubmittedAmount: true,
         isDisabled: false,
         // D397: the stakes stand where the amount box stands
         listsStakesInPlace: true,
@@ -757,6 +759,7 @@ describe('EarnWithdrawOrderForm (STAKE-03)', () => {
           identity: 'stake-first',
           balance: '3',
           initialAmount: undefined,
+          preserveSubmittedAmount: false,
           // A partial withdrawal keeps the amount box, under the stakes
           listsStakesInPlace: false,
         }),
