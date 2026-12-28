@@ -1695,6 +1695,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     refresh: refreshHolding,
   } = useDetailHoldingPosition({
     identity: holdingIdentity,
+    sharedCurrency: platformEnv.isDesktop ? detailCurrencyId : undefined,
     earnAccount: protocolInfo?.earnAccount,
     enabled: true,
   });

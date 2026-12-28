@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -10,8 +10,12 @@ import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/ear
 import type { IProtocolInfo } from '@onekeyhq/shared/types/staking';
 
 import { useEarnAccountKey } from '../../../hooks/useEarnAccountKey';
-import { earnPortfolioAccountScope } from '../../../utils/portfolioAccountScope';
 import {
+  earnPortfolioAccountScope,
+  earnPositionCacheKey,
+} from '../../../utils/portfolioAccountScope';
+import {
+  getReadOnlyPortfolioPositions,
   holdingPositionsOf,
   positionsScopeKey,
 } from '../../EarnPositions/mobile/earnPortfolioPositions.utils';
@@ -32,20 +36,24 @@ import type { IEarnHoldingIdentity } from '../../EarnPositions/mobile/earnPortfo
 export function useDetailHoldingPosition({
   identity,
   earnAccount,
+  sharedCurrency,
   enabled,
 }: {
   identity: IEarnHoldingIdentity;
   earnAccount: IProtocolInfo['earnAccount'];
+  sharedCurrency?: string;
   enabled: boolean;
 }) {
   const intl = useIntl();
   const { activeAccount } = useActiveAccount({ num: 0 });
-  const accountScope = earnPortfolioAccountScope({
+  const owner = earnPortfolioAccountScope({
     account: activeAccount.account,
     indexedAccountId:
       activeAccount.account?.indexedAccountId ||
       activeAccount.indexedAccount?.id,
   });
+  const shared = sharedCurrency !== undefined;
+  const accountScope = earnPositionCacheKey(owner, sharedCurrency);
   const accountScopeRef = useRef({ value: accountScope, generation: 0 });
   if (accountScopeRef.current.value !== accountScope) {
     accountScopeRef.current = {
@@ -54,14 +62,22 @@ export function useDetailHoldingPosition({
     };
   }
   const accountGeneration = accountScopeRef.current.generation;
-  const earnAccountKey = useEarnAccountKey();
+  const walletKey = useEarnAccountKey();
+  const earnAccountKey = earnPositionCacheKey(walletKey, sharedCurrency);
   const [cache, setCache] = useEarnPortfolioPositionsAtom();
+  const bucket = earnAccountKey ? cache[earnAccountKey] : undefined;
+  const current = bucket?.accountScope === accountScope ? bucket : undefined;
+  const latest = useRef(current);
+  useLayoutEffect(() => {
+    latest.current = current;
+  }, [current]);
   const [fresh, setFresh] = useState<
     | {
         accountScope: string;
         accountGeneration: number;
         scopeKey: string;
         response: IEarnPortfolioPositionsResponse;
+        prior?: IEarnPortfolioPositionsResponse;
       }
     | undefined
   >();
@@ -95,6 +111,7 @@ export function useDetailHoldingPosition({
     }
     readIdRef.current += 1;
     const readId = readIdRef.current;
+    const prior = latest.current?.scopes[scopeKey];
     try {
       const response =
         await backgroundApiProxy.serviceStaking.getPortfolioPositions({
@@ -107,26 +124,47 @@ export function useDetailHoldingPosition({
       if (
         accountScopeRef.current.generation !== accountGeneration ||
         scopeKeyRef.current !== scopeKey ||
-        readId !== readIdRef.current
+        readId !== readIdRef.current ||
+        (shared && latest.current?.scopes[scopeKey] !== prior)
       ) {
         return;
       }
-      setFresh({ accountScope, accountGeneration, scopeKey, response });
+      // Use the shared bucket as the single source once Portfolio owns
+      // this scope. A direct detail entry can still load a scope of its own.
+      const publishToPortfolio =
+        shared &&
+        prior &&
+        !response.errors.length &&
+        latest.current?.requestedScopes?.some(({ key }) => key === scopeKey);
+      setFresh(
+        publishToPortfolio
+          ? undefined
+          : { accountScope, accountGeneration, scopeKey, response, prior },
+      );
+      if (shared && !publishToPortfolio) return;
       if (earnAccountKey) {
         setCache((prev) => {
           if (accountScopeRef.current.generation !== accountGeneration)
             return prev;
-          const bucket = prev[earnAccountKey];
+          const cached = prev[earnAccountKey];
+          // A detail can update one existing position. It cannot discover
+          // scopes, remove a failure, or replace a more recent portfolio read.
+          if (
+            shared &&
+            (cached?.accountScope !== accountScope ||
+              cached.scopes[scopeKey] !== prior ||
+              !cached.requestedScopes?.some(({ key }) => key === scopeKey))
+          )
+            return prev;
+          const existing =
+            cached?.accountScope === accountScope ? cached : undefined;
           return {
             ...prev,
             [earnAccountKey]: {
+              ...existing,
               accountScope,
-              failures:
-                bucket?.accountScope === accountScope
-                  ? bucket.failures
-                  : undefined,
               scopes: {
-                ...(bucket?.accountScope === accountScope ? bucket.scopes : {}),
+                ...existing?.scopes,
                 [scopeKey]: response,
               },
             },
@@ -146,6 +184,7 @@ export function useDetailHoldingPosition({
     provider,
     publicKey,
     earnAccountKey,
+    shared,
     setCache,
   ]);
 
@@ -157,14 +196,16 @@ export function useDetailHoldingPosition({
     // stands in, so the page opens on the card at once; once it has, only
     // this scope's cache does, so an address the wallet moved away from (a
     // derive path change) never fills in for the one the page is on.
-    const bucket = earnAccountKey ? cache[earnAccountKey] : undefined;
-    const scopes = bucket?.accountScope === accountScope ? bucket.scopes : {};
+    const scopes = current?.scopes ?? {};
     let responses: IEarnPortfolioPositionsResponse[];
     if (
       fresh &&
       fresh.accountScope === accountScope &&
       fresh.accountGeneration === accountGeneration &&
-      fresh.scopeKey === scopeKey
+      fresh.scopeKey === scopeKey &&
+      // A newer shared response (including an empty withdrawal result)
+      // takes precedence over this page's last successful read.
+      (!shared || scopes[fresh.scopeKey] === fresh.prior)
     ) {
       responses = [fresh.response];
     } else if (scopeKey) {
@@ -172,8 +213,15 @@ export function useDetailHoldingPosition({
     } else {
       responses = Object.values(scopes);
     }
+    const sources = holdingPositionsOf(responses, identity);
+    const retained =
+      shared && current
+        ? getReadOnlyPortfolioPositions(scopes, current.failures)
+        : undefined;
     return buildHoldingView({
-      sources: holdingPositionsOf(responses, identity),
+      sources: retained?.size
+        ? sources.filter((position) => !retained.has(position))
+        : sources,
       provider,
       translate: (id: ETranslations) => intl.formatMessage({ id }),
     });
@@ -183,8 +231,8 @@ export function useDetailHoldingPosition({
     accountScope,
     accountGeneration,
     scopeKey,
-    earnAccountKey,
-    cache,
+    shared,
+    current,
     identity,
     provider,
     intl,

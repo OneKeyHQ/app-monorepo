@@ -688,9 +688,7 @@ export function EarnDesktopHome({
       totalFiatValue={totalFiatValue}
       hasUnpricedPosition={hasUnavailableTotal}
       isValueUpdating={isValueUpdating}
-      hasPricedPrincipal={
-        (hasPricedPrincipal && !hasHeroReadError) || canShowPartialNetWorth
-      }
+      hasPricedPrincipal={hasPricedPrincipal}
       earnings24h={earnings24h}
       totalEarned={totalEarned}
       isTotalEarnedPaused={!isActive}

@@ -5,6 +5,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPortfolioInvestment } from '@onekeyhq/shared/types/staking';
 
 import { useEarnHomeSelectionRequest } from '../../hooks/useEarnHomeSelectionRequest';
@@ -66,6 +67,9 @@ jest.mock('../../earnPhoneRollout', () => ({ useEarnPhonePhase: () => false }));
 jest.mock('../../earnUtils', () => ({ EarnNavigation: {} }));
 let mockWide = true;
 jest.mock('../../hooks/useEarnLayout', () => ({
+  ...jest.requireActual<typeof import('../../hooks/useEarnLayout')>(
+    '../../hooks/useEarnLayout',
+  ),
   useIsEarnDesktopDesign: () => mockWide,
 }));
 jest.mock('../EarnHomeBanner', () => ({}));
@@ -687,6 +691,29 @@ describe('net worth when the home changes readers', () => {
     isLoaded: false,
   };
   const hero = () => screen.getByTestId('hero').dataset;
+  it('keeps the same Electron balance visible on resize during a silent refresh and hides it on a loan failure', () => {
+    const desktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      mockMarkets.mockReturnValue(markets([loan('3')]));
+      const view = render(<Home data={settled} value="37" />);
+      expect(hero()).toMatchObject({ loading: 'false', value: '34' });
+      mockWide = false;
+      mockMarkets.mockReturnValue({ ...markets([loan('3')]), isLoaded: false });
+      view.rerender(
+        <Home
+          data={{ ...settled, isLoading: true, hasSettledRead: false }}
+          value="37"
+        />,
+      );
+      expect(hero()).toMatchObject({ loading: 'false', value: '34' });
+      mockMarkets.mockReturnValue(markets([loan('3', true)]));
+      view.rerender(<Home data={settled} value="37" />);
+      expect(hero()).toMatchObject({ priced: 'false', error: 'true' });
+    } finally {
+      platformEnv.isDesktop = desktop;
+    }
+  });
 
   it('waits for both reads on resize, including a refresh of cached principal', () => {
     mockMarkets.mockReturnValue(markets([loan('3')]));

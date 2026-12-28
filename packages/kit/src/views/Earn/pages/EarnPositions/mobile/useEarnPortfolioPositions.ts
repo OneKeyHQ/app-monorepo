@@ -30,7 +30,10 @@ import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/ear
 import { useEarnAccountKey } from '../../../hooks/useEarnAccountKey';
 import { isEarnDesktopDesignPlatform } from '../../../hooks/useEarnLayout';
 import { normalizeTaskAccountAddress } from '../../../tasks/taskAddress';
-import { earnPortfolioAccountScope } from '../../../utils/portfolioAccountScope';
+import {
+  earnPortfolioAccountScope,
+  earnPositionCacheKey,
+} from '../../../utils/portfolioAccountScope';
 
 import {
   EMPTY_POSITIONS_RESPONSE,
@@ -53,6 +56,8 @@ type IPositionRead = {
   request: IPositionsRequest;
   positionRevision: number;
   reusable: boolean;
+  // Only subscribers to the very same settlement may join a forced read.
+  settlement?: IRefreshOptions;
   completedAt?: number;
   promise: Promise<IEarnPortfolioPositionsResponse>;
 };
@@ -172,17 +177,19 @@ function readPositionScope({
   key,
   request,
   reuseRead,
+  settlement,
 }: {
   accountScope: string;
   reads: IPositionReads;
   key: string;
   request: IPositionsRequest;
   reuseRead: boolean;
+  settlement?: IRefreshOptions;
 }) {
   const previous = reads.get(key);
   if (
-    reuseRead &&
     previous &&
+    (reuseRead || (settlement && settlement === previous.settlement)) &&
     isReusableRead(previous) &&
     (previous.completedAt === undefined ||
       Date.now() - previous.completedAt < POSITION_REOPEN_FRESH_MS)
@@ -194,6 +201,7 @@ function readPositionScope({
     accountScope,
     request,
     positionRevision,
+    settlement,
     reusable: true,
     promise: backgroundApiProxy.serviceStaking
       .getPortfolioPositions(request)
@@ -276,7 +284,7 @@ export function useEarnPortfolioPositions({
   sharedCurrency,
 }: {
   isActive: boolean;
-  /** Wide Home and Portfolio share the ledger-inclusive, fiat-valued view. */
+  /** Desktop Home and Portfolio share the ledger-inclusive, fiat-valued view. */
   sharedCurrency?: string;
 }) {
   const { activeAccount } = useActiveAccount({ num: 0 });
@@ -286,7 +294,7 @@ export function useEarnPortfolioPositions({
     account?.indexedAccountId || indexedAccount?.id || '';
   const owner = earnPortfolioAccountScope({ account, indexedAccountId });
   const shared = sharedCurrency !== undefined;
-  const accountKey = shared ? stableStringify([owner, sharedCurrency]) : owner;
+  const accountKey = earnPositionCacheKey(owner, sharedCurrency);
   const [discovered, setDiscovered] = useState<{
     accountKey: string;
     requests: IPositionsRequest[];
@@ -299,10 +307,7 @@ export function useEarnPortfolioPositions({
     paused ? stableStringify(['paused', accountKey]) : accountKey,
   );
   const walletKey = useEarnAccountKey();
-  const earnAccountKey =
-    shared && walletKey
-      ? stableStringify([walletKey, sharedCurrency])
-      : walletKey;
+  const earnAccountKey = earnPositionCacheKey(walletKey, sharedCurrency);
   const [cache, setCache] = useEarnPortfolioPositionsAtom();
   const cacheRef = useRef(cache);
   const bucket = earnAccountKey ? cache[earnAccountKey] : undefined;
@@ -457,6 +462,11 @@ export function useEarnPortfolioPositions({
       const fullRead = !isPartial && !retryFailedScopes;
       const desktopPositions = isEarnDesktopDesignPlatform();
       const canReuse = automatic && desktopPositions;
+      // Home and a pushed Portfolio can both receive the same event. Compare
+      // event identity, never just provider or time: a later settlement (or
+      // manual refresh) must supersede the pending read.
+      const settlement =
+        shared && options && 'orderId' in options ? options : undefined;
       const reads = readsFor(cacheRef.current);
       if (desktopPositions && !automatic) {
         const matches = (read: IPositionRead) =>
@@ -467,7 +477,8 @@ export function useEarnPortfolioPositions({
           (!retryFailedScopes ||
             failuresRef.current.scopes.get(read.request.key)?.failure);
         for (const read of reads.values()) {
-          if (matches(read)) read.reusable = false;
+          if (matches(read) && (!settlement || settlement !== read.settlement))
+            read.reusable = false;
         }
         for (const response of resultsRef.current.values()) {
           const record = verifiedResponses.get(response);
@@ -679,6 +690,7 @@ export function useEarnPortfolioPositions({
                       key,
                       request,
                       reuseRead: canReuse,
+                      settlement,
                     })
                   : undefined;
                 const response = await (read?.promise ??

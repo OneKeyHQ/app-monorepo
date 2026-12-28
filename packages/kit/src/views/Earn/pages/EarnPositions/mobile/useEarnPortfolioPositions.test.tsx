@@ -133,7 +133,11 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
-import { useEarnHomePortfolio } from '../../../hooks/useEarnHomePortfolio';
+import {
+  useEarnHoldingInvestments,
+  useEarnHomePortfolio,
+} from '../../../hooks/useEarnHomePortfolio';
+import { useEarnServerOrderRefresh } from '../../../hooks/useEarnServerOrderRefresh';
 
 import { position as makePosition, token } from './earnPositionModel.fixtures';
 import { useEarnPortfolioPositions } from './useEarnPortfolioPositions';
@@ -1386,7 +1390,6 @@ describe('useEarnPortfolioPositions read order', () => {
 
   it.each([
     { surface: 'native', native: true, desktop: false, wide: false },
-    { surface: 'narrow Electron', native: false, desktop: true, wide: false },
     {
       surface: 'narrow web or extension',
       native: false,
@@ -1465,28 +1468,167 @@ describe('useEarnPortfolioPositions read order', () => {
     },
   );
 
-  it('waits for the wide home to revalidate cached principal after narrowing', async () => {
+  const balance = (amount: string) => ({
+    positions: {
+      'evm--1': [
+        makePosition({
+          networkId: 'evm--1',
+          chain: 'evm',
+          protocol: 'morpho',
+          protocolName: 'Morpho',
+          category: 'yield',
+          groupId: 'live',
+          name: 'USDC',
+          earn: { symbol: 'USDC', vault: '0xA' },
+          assets: [token({ symbol: 'USDC', amount, price: 1 })],
+        }),
+      ],
+    },
+    protocolSummaries: [],
+    errors: [],
+  });
+
+  it('keeps one Electron reader across resizes and still refreshes on demand and on settlement', async () => {
     platformEnv.isDesktop = true;
     const view = renderHook(() => useEarnHomePortfolio({ isActive: true }));
-    const balance = (amount: string) => ({
-      positions: {
-        'evm--1': [
-          makePosition({
-            networkId: 'evm--1',
-            chain: 'evm',
-            protocol: 'morpho',
-            protocolName: 'Morpho',
-            category: 'yield',
-            groupId: 'live',
-            name: 'USDC',
-            earn: { symbol: 'USDC', vault: '0xA' },
-            assets: [token({ symbol: 'USDC', amount, price: 1 })],
-          }),
-        ],
-      },
-      protocolSummaries: [],
-      errors: [],
+    const finish = async (index: number, amount: string) => {
+      await act(async () => {
+        reads[index].resolve(balance(amount));
+        await flush();
+      });
+      expect(view.result.current.earnTotalFiatValue.toFixed()).toBe(amount);
+    };
+    await act(flush);
+    await finish(0, '10');
+    const discoveries = accountReads.length;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 21_000);
+    try {
+      for (const wide of [false, true, false]) {
+        mockWide = wide;
+        view.rerender({});
+        await act(flush);
+        expect(view.result.current.hasSettledRead).toBe(true);
+        expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10');
+        expect(mockLegacyPortfolio).toHaveBeenLastCalledWith({
+          isActive: false,
+          syncOverview: false,
+        });
+        expect(accountReads).toHaveLength(discoveries);
+        expect(reads).toHaveLength(1);
+      }
+      await act(async () => {
+        void view.result.current.refresh();
+        await flush();
+      });
+      expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10');
+      await finish(1, '25');
+      await act(async () => {
+        appEventBus.emit(EAppEventBusNames.EarnServerOrderSettled, {
+          accountId: 'acc-1',
+          indexedAccountId: 'idx-1',
+          provider: 'morpho',
+          networkId: 'evm--1',
+          orderId: 'resize-order',
+          status: 'success',
+        });
+        await flush();
+      });
+      mockWide = true;
+      view.rerender({});
+      await finish(2, '32');
+      expect(reads).toHaveLength(3);
+    } finally {
+      clock.mockRestore();
+      view.unmount();
+    }
+  });
+
+  it('projects the Electron holdings page from Home without a second account refresh', async () => {
+    platformEnv.isDesktop = true;
+    mockWide = false;
+    const home = renderHook(() => useEarnHomePortfolio({ isActive: true }));
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(balance('10'));
+      await flush();
     });
+    mockInitialCache = mockLatestCache;
+    const holdings = renderHook(() => useEarnHoldingInvestments(true, false));
+    expect(holdings.result.current[0].totalFiatValue).toBe('10');
+    await act(async () => {
+      appEventBus.emit(EAppEventBusNames.AccountDataUpdate, {
+        isManualRefresh: true,
+        refreshSource: 'home-header',
+      });
+      await flush();
+    });
+    expect(reads).toHaveLength(2);
+    await act(async () => {
+      reads[1].resolve(balance('15'));
+      await flush();
+    });
+    expect(home.result.current.earnTotalFiatValue.toFixed()).toBe('15');
+    holdings.unmount();
+    home.unmount();
+  });
+
+  it('shares one settlement across mounted Home and Portfolio without reusing a prior order', async () => {
+    platformEnv.isDesktop = true;
+    mockWide = false;
+    const home = renderHook(() => useEarnHomePortfolio({ isActive: true }));
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(balance('10'));
+      await flush();
+    });
+    mockInitialCache = mockLatestCache;
+    const list = renderHook(() => {
+      const portfolio = useEarnPortfolioPositions({
+        isActive: true,
+        sharedCurrency: 'usd',
+      });
+      useEarnServerOrderRefresh({
+        accountId: 'acc-1',
+        onRefresh: (order) => {
+          void portfolio.refresh(order);
+        },
+      });
+      return portfolio;
+    });
+    await act(flush);
+    expect(reads).toHaveLength(1);
+    const settle = async (orderId: string) => {
+      await act(async () => {
+        appEventBus.emit(EAppEventBusNames.EarnServerOrderSettled, {
+          accountId: 'acc-1',
+          indexedAccountId: 'idx-1',
+          provider: 'morpho',
+          networkId: 'evm--1',
+          orderId,
+          status: 'success',
+        });
+        await flush();
+      });
+    };
+    await settle('first');
+    expect(reads).toHaveLength(2);
+    await settle('second');
+    expect(reads).toHaveLength(3);
+    await act(async () => {
+      reads[2].resolve(balance('32'));
+      await flush();
+      reads[1].resolve(balance('17'));
+      await flush();
+    });
+    expect(home.result.current.earnTotalFiatValue.toFixed()).toBe('32');
+    expect(amountsOf(list.result.current.response)).toEqual(['32']);
+    list.unmount();
+    home.unmount();
+  });
+
+  it('waits for the wide web home to revalidate cached principal after narrowing', async () => {
+    platformEnv.isDesktop = false;
+    const view = renderHook(() => useEarnHomePortfolio({ isActive: true }));
     await act(flush);
     await act(async () => {
       reads[0].resolve(balance('10'));
