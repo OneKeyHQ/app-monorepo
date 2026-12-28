@@ -326,12 +326,12 @@ describe('position TP/SL confirmation', () => {
     }
   });
 
-  it('keeps the partial amount shortcuts in simple mode', () => {
+  it('omits keypad shortcuts for partial amounts in simple mode', () => {
     mockRoute.tradingUiMode = 'simple';
     render(modalAtMid('1830'));
     fireEvent.click(screen.getByRole('checkbox'));
     expect(screen.getByLabelText('Partial amount').dataset.shortcutCount).toBe(
-      '3',
+      '0',
     );
   });
 

@@ -19,7 +19,18 @@ jest.mock('react-native-reanimated', () => ({
     Text: 'Text',
   },
   makeMutable: (value: number) => ({ value }),
-  useAnimatedStyle: () => ({}),
+  useSharedValue: (value: string[]) => {
+    const { useRef } = jest.requireActual<typeof import('react')>('react');
+    return useRef({ value }).current;
+  },
+  interpolateColor: (value: number, range: number[], colors: string[]) =>
+    value === range[1] ? colors[1] : colors[0],
+  useDerivedValue: (read: () => number) => ({
+    get value() {
+      return read();
+    },
+  }),
+  useAnimatedStyle: (style: () => object) => style(),
 }));
 
 jest.mock('@onekeyhq/components', () => ({
@@ -31,8 +42,8 @@ jest.mock('@onekeyhq/components', () => ({
   Icon: () => null,
   getSharedButtonStyles: () => ({ sharedFrameStyles: {} }),
   useTheme: () => ({
-    bgStrong: {},
-    bgPrimary: {},
+    bgStrong: { val: 'inactive' },
+    bgPrimary: { val: 'active' },
     text: {},
     textInverse: {},
   }),
@@ -40,6 +51,58 @@ jest.mock('@onekeyhq/components', () => ({
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: { ui: { button: { click: jest.fn() } } },
 }));
+
+it('keeps a newly inserted Hot tab inactive while progress still points at the old All index', () => {
+  const indexDecimal = makeMutable(1);
+  const categories = (ids: string[]) => (
+    <SimpleMarketCategories
+      tabs={ids.map((tabId) => ({ tabId, name: tabId }))}
+      selectedId="perps"
+      onSelect={jest.fn()}
+      indexDecimal={indexDecimal}
+    />
+  );
+  const view = render(categories(['favorites', 'perps']));
+  view.rerender(categories(['favorites', 'hot', 'newlist', 'perps']));
+  expect(view.getByTestId('perps-simple-category-hot')).toHaveStyle({
+    backgroundColor: 'inactive',
+  });
+  expect(view.getByTestId('perps-simple-category-perps')).toHaveStyle({
+    backgroundColor: 'active',
+  });
+});
+
+it('tracks the swiping page IDs after a tab insertion until the pager reorders', () => {
+  const indexDecimal = makeMutable(0);
+  const original = ['favorites', 'perps'];
+  const updated = ['favorites', 'hot', 'perps'];
+  const categories = (ids: string[], progressPageIds: string[]) => (
+    <SimpleMarketCategories
+      tabs={ids.map((tabId) => ({ tabId, name: tabId }))}
+      selectedId="favorites"
+      onSelect={jest.fn()}
+      indexDecimal={indexDecimal}
+      progressPageIds={progressPageIds}
+    />
+  );
+  const view = render(categories(original, original));
+  view.rerender(categories(updated, original));
+  indexDecimal.value = 1;
+  view.rerender(categories(updated, original));
+  expect(view.getByTestId('perps-simple-category-hot')).toHaveStyle({
+    backgroundColor: 'inactive',
+  });
+  expect(view.getByTestId('perps-simple-category-perps')).toHaveStyle({
+    backgroundColor: 'active',
+  });
+  indexDecimal.value = 2;
+  view.rerender(categories(updated, updated));
+  // Re-read the animated style after the effect publishes the new slots.
+  view.rerender(categories(updated, updated));
+  expect(view.getByTestId('perps-simple-category-perps')).toHaveStyle({
+    backgroundColor: 'active',
+  });
+});
 
 it.each(['tap', 'swipe'])(
   'keeps favorites visible through late layout and resumes centering on %s',

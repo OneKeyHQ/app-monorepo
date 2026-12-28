@@ -73,8 +73,16 @@ function createStockDetailState(): ReturnType<typeof useStockDetail> {
   };
 }
 
+const openStockDetail: IMarketStockPublicDetail = {
+  ...publicStockDetail,
+  marketStatus: { isOpen: true },
+};
+
 let mockStockDetailState = createStockDetailState();
 let mockStockSelectionPending = false;
+let mockIdentityResolutionError = false;
+let mockIdentityResolutionPending = false;
+const mockRetryIdentityResolution = jest.fn();
 let mockUseRealStockDetail = false;
 let mockChartMode: 'simple' | 'pro' = 'simple';
 let mockProSourceAvailable = false;
@@ -88,6 +96,7 @@ const mockSimpleChart = jest.fn<
   null,
   [
     {
+      priceMode?: 'share' | 'token';
       onPriceUpdate?: (price: number | undefined) => void;
       onRangeChange?: (
         change: IStockSimpleChartRangeChange | undefined,
@@ -252,6 +261,7 @@ jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockSimpleChart/StockSimpleChart',
   () => ({
     StockSimpleChartContent: (props: {
+      priceMode?: 'share' | 'token';
       onPriceUpdate?: (price: number | undefined) => void;
       onRangeChange?: (
         change: IStockSimpleChartRangeChange | undefined,
@@ -297,10 +307,25 @@ jest.mock(
     const actual = jest.requireActual<
       typeof import('@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext')
     >('@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext');
+    const { useStockPriceSourceState } = jest.requireActual<
+      typeof import('@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/stockPriceSourceState')
+    >(
+      '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/stockPriceSourceState',
+    );
     return {
       ...actual,
-      useStockDetail: () =>
-        mockUseRealStockDetail ? actual.useStockDetail() : mockStockDetailState,
+      useStockDetail: () => {
+        const real = actual.useStockDetail();
+        const priceSource = useStockPriceSourceState({
+          stockId: mockStockDetailState.stockId,
+          stockDetail: mockStockDetailState.stockDetail,
+          isStockDetailError: mockStockDetailState.isStockDetailError,
+          isMarketStatusFresh: mockStockDetailState.isStockDetailReady,
+        });
+        return mockUseRealStockDetail
+          ? real
+          : { ...mockStockDetailState, priceSource };
+      },
     };
   },
 );
@@ -332,6 +357,9 @@ jest.mock('./SwapStockMarketData', () => ({
 jest.mock('./SwapStockMarketProvider', () => ({
   useSwapStockSelection: () => ({
     stockSelectionPending: mockStockSelectionPending,
+    identityResolutionError: mockIdentityResolutionError,
+    identityResolutionPending: mockIdentityResolutionPending,
+    retryIdentityResolution: mockRetryIdentityResolution,
     loadingScopes: { tradeTarget: mockStockSelectionPending },
   }),
 }));
@@ -476,6 +504,7 @@ describe('Swap Stock trade target price', () => {
 describe('Swap Stock chart and headline price ownership', () => {
   beforeEach(() => {
     mockStockDetailState = createStockDetailState();
+    mockStockDetailState.stockDetail = openStockDetail;
     mockStockDetailState.isStockDetailReady = true;
     mockStockSelectionPending = false;
     mockChartMode = 'simple';
@@ -492,6 +521,98 @@ describe('Swap Stock chart and headline price ownership', () => {
   afterEach(() => {
     mockChartMode = 'simple';
     mockProSourceAvailable = false;
+    mockIdentityResolutionError = false;
+    mockIdentityResolutionPending = false;
+  });
+
+  it.each([
+    [false, 'token', '343.17'],
+    [true, 'share', '340.97'],
+  ] as const)(
+    'opens on the Market default when isOpen=%s and keeps a manual choice',
+    (isOpen, defaultMode, price) => {
+      mockStockDetailState.stockDetail = {
+        ...publicStockDetail,
+        marketStatus: { isOpen },
+      };
+      const { rerender } = render(<SwapStockMarketPanel />);
+      const drawnMode = () => mockSimpleChart.mock.calls.at(-1)?.[0].priceMode;
+      expect(drawnMode()).toBe(defaultMode);
+      expect(screen.getByTestId('swap-stock-price').textContent).toContain(
+        price,
+      );
+
+      const manualMode = isOpen ? 'token' : 'share';
+      fireEvent.click(
+        screen.getByTestId(`swap-stock-price-mode-${manualMode}`),
+      );
+      mockStockDetailState.stockDetail = {
+        ...mockStockDetailState.stockDetail,
+      };
+      rerender(<SwapStockMarketPanel />);
+      expect(drawnMode()).toBe(manualMode);
+    },
+  );
+
+  it('draws neither quote until the market status picks one', () => {
+    mockStockDetailState.stockDetail = undefined;
+    mockStockDetailState.isStockDetailReady = false;
+    const { rerender } = render(<SwapStockMarketPanel />);
+    expect(mockSimpleChart).not.toHaveBeenCalled();
+    expect(screen.queryByText('343.17')).toBeNull();
+    expect(screen.queryByTestId('swap-stock-chart-range-1D')).toBeNull();
+
+    mockStockDetailState.stockDetail = publicStockDetail;
+    mockStockDetailState.isStockDetailReady = true;
+    rerender(<SwapStockMarketPanel />);
+    expect(mockSimpleChart.mock.calls.at(-1)?.[0].priceMode).toBe('token');
+  });
+
+  it.each([
+    ['simple', false],
+    ['simple', true],
+    ['pro', false],
+    ['pro', true],
+  ] as const)(
+    'draws neither quote in %s mode while the stock identity resolves (failed: %s)',
+    (chartMode, failed) => {
+      mockChartMode = chartMode;
+      mockProSourceAvailable = true;
+      mockStockDetailState.stockId = undefined;
+      mockStockDetailState.stockDetail = undefined;
+      mockStockDetailState.isStockDetailReady = false;
+      mockIdentityResolutionPending = true;
+      const { rerender } = render(<SwapStockMarketPanel />);
+      expect(mockSimpleChart).not.toHaveBeenCalled();
+      expect(mockProChart).not.toHaveBeenCalled();
+      expect(screen.queryByText('343.17')).toBeNull();
+      expect(screen.queryByTestId('swap-stock-chart-range-1D')).toBeNull();
+
+      mockIdentityResolutionPending = false;
+      if (failed) {
+        mockIdentityResolutionError = true;
+      } else {
+        mockStockDetailState.stockId = 'AAPL';
+        mockStockDetailState.stockDetail = openStockDetail;
+        mockStockDetailState.isStockDetailReady = true;
+      }
+      rerender(<SwapStockMarketPanel />);
+      expect(screen.getByTestId('swap-stock-price').textContent).toContain(
+        failed ? '343.17' : '340.97',
+      );
+      expect(
+        chartMode === 'simple' ? mockSimpleChart : mockProChart,
+      ).toHaveBeenCalled();
+    },
+  );
+
+  it('shows only the token price when the share quote failed', () => {
+    mockStockDetailState.stockDetail = undefined;
+    mockStockDetailState.isStockDetailReady = false;
+    mockStockDetailState.isStockDetailError = true;
+    render(<SwapStockMarketPanel />);
+    expect(mockSimpleChart.mock.calls.at(-1)?.[0].priceMode).toBe('token');
+    expect(screen.queryByTestId('swap-stock-price-mode-share')).toBeNull();
   });
 
   it('keeps the toolbar outside the resizable chart in Simple and Pro modes', () => {
@@ -763,13 +884,28 @@ describe.each(['mobile', 'desktop', 'web', 'extension'] as const)(
 
     beforeEach(() => {
       mockStockDetailState = createStockDetailState();
+      mockStockDetailState.stockDetail = openStockDetail;
       mockStockSelectionPending = false;
       platformEnv.isDesktop = surface === 'desktop';
       platformEnv.isWeb = surface === 'web';
     });
 
     afterEach(() => {
+      mockIdentityResolutionError = false;
+      mockRetryIdentityResolution.mockClear();
       Object.assign(platformEnv, initialPlatformEnv);
+    });
+
+    it('retries the identity lookup when the stock could not be resolved', () => {
+      mockStockDetailState.stockId = undefined;
+      mockStockDetailState.stockDetail = undefined;
+      mockIdentityResolutionError = true;
+      renderSurface();
+
+      expect(screen.queryByTestId('swap-stock-status-loading')).toBeNull();
+      fireEvent.click(screen.getByTestId('swap-stock-status-retry'));
+      expect(mockRetryIdentityResolution).toHaveBeenCalledTimes(1);
+      expect(mockStockDetailState.retryStockDetail).not.toHaveBeenCalled();
     });
 
     it('waits for authoritative status on every surface', () => {
@@ -792,7 +928,8 @@ describe.each(['mobile', 'desktop', 'web', 'extension'] as const)(
       mockStockDetailState.isStockDetailReady = true;
       renderSurface();
 
-      // Mobile trade quotes the token only; desktop opens on the share price.
+      // Mobile trade quotes the token only; desktop opens on the share price
+      // while the market is open.
       expect(
         screen
           .getByTestId('stock-status')
@@ -814,7 +951,8 @@ describe.each(['mobile', 'desktop', 'web', 'extension'] as const)(
       const tokenDays = () =>
         screen.getByTestId('stock-status').getAttribute('data-token-days');
 
-      // Mobile trade quotes the token only; desktop opens on the share price.
+      // Mobile trade quotes the token only; desktop opens on the share price
+      // while the market is open.
       expect(tokenDays()).toBe(surface === 'mobile' ? '7 × 24' : 'none');
       if (surface !== 'mobile') {
         fireEvent.click(screen.getByTestId('swap-stock-price-mode-token'));

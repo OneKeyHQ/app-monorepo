@@ -1,4 +1,4 @@
-import { resolveDisplayedPriceChange } from './stockMobilePriceChange';
+import { resolveDisplayedPriceChange } from './displayedPriceChange';
 
 describe('resolveDisplayedPriceChange', () => {
   it('keeps a reported share-price move at two decimals', () => {

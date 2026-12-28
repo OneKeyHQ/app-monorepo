@@ -106,9 +106,16 @@ export const SwapProviderSelectContent = ({
     [rawActiveFromTokenAmount, activeProviderSort, quoteListForDisplay],
   );
 
+  const quoteContextKey = `${activeFromToken?.networkId ?? ''}-${
+    activeFromToken?.contractAddress ?? ''
+  }-${activeToToken?.networkId ?? ''}-${
+    activeToToken?.contractAddress ?? ''
+  }-${rawActiveFromTokenAmount ?? ''}`;
   const { availableList, unavailableList, unavailable } = useSwapProviderGroups(
     sortedQuoteList,
     rawActiveFromTokenAmount,
+    quoteContextKey,
+    Boolean(isQuoteFetching),
   );
   const sectionData = useMemo(() => {
     const sections: { type: ESwapProviderStatus; data: IFetchQuoteResult[] }[] =
@@ -138,7 +145,7 @@ export const SwapProviderSelectContent = ({
       section: { type: ESwapProviderStatus };
       index: number;
     }) => {
-      const disabled = section.type === ESwapProviderStatus.UNAVAILABLE;
+      const isUnavailable = section.type === ESwapProviderStatus.UNAVAILABLE;
       const selected = Boolean(
         item.info.provider === selectedProviderInfo?.provider &&
         item.info.providerName === selectedProviderInfo?.providerName,
@@ -154,8 +161,10 @@ export const SwapProviderSelectContent = ({
       return (
         <SwapProviderListItem
           testID={SwapTestIDs.providerItem(item.info.providerName)}
-          ref={disabled && index === 0 ? unavailable.firstItemRef : undefined}
-          onPress={!disabled ? () => onSelectQuote(item) : undefined}
+          ref={
+            isUnavailable && index === 0 ? unavailable.firstItemRef : undefined
+          }
+          onPress={!isUnavailable ? () => onSelectQuote(item) : undefined}
           selected={selected}
           autoOpenRoute={autoOpenRoute}
           autoOpenRouteTrigger={autoOpenRouteTrigger}
@@ -165,7 +174,7 @@ export const SwapProviderSelectContent = ({
           toToken={activeToToken}
           providerResult={item}
           currencySymbol={currencySymbol}
-          disabled={disabled}
+          isUnavailable={isUnavailable}
         />
       );
     },

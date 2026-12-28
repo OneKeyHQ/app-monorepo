@@ -210,7 +210,7 @@ function PerpDesktopLayout() {
             alignItems="stretch"
           >
             <YStack flex={1} h="100%">
-              <PerpOrderInfoPanel />
+              <PerpOrderInfoPanel isVisible={!chartExpanded} />
             </YStack>
             {accountPanel}
           </XStack>

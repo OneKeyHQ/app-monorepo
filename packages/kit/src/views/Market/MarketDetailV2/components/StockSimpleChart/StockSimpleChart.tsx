@@ -26,6 +26,7 @@ import type {
 
 import { useReportMarketSimpleChartRangeChange } from '../../hooks/MarketSimpleChartRangeChangeContext';
 import { useStockDetail } from '../../hooks/StockDetailContext';
+import { useStockShareTitleQuote } from '../../hooks/StockShareTitleQuoteContext';
 import { useMarketKlineLivePrice } from '../../hooks/useMarketKlineLivePrice';
 import { useTokenDetail } from '../../hooks/useTokenDetail';
 import { resolveMarketKlineLivePriceEnabled } from '../../utils/marketKlineLivePrice';
@@ -51,9 +52,11 @@ import {
   isStockSimpleChartSessionRunning,
   isStockSimpleChartSessionSeriesCurrent,
   resolveStockSimpleChartBucketSeconds,
+  resolveStockSimpleChartCloseReference,
   resolveStockSimpleChartDisplayPoints,
   resolveStockSimpleChartHeadlinePreviousClose,
   resolveStockSimpleChartLivePrice,
+  resolveStockSimpleChartMarketSession,
   resolveStockSimpleChartMinRefreshMs,
   resolveStockSimpleChartPreviousClose,
   resolveStockSimpleChartPulseLastPoint,
@@ -61,9 +64,11 @@ import {
   resolveStockSimpleChartRequestScope,
   resolveStockSimpleChartSessionEnd,
   resolveStockSimpleChartTrend,
+  shouldEndStockSimpleChartOnLatestTrade,
   shouldMergeStockSimpleChartLivePrice,
   shouldStoreStockSimpleChartSeries,
 } from './stockSimpleChartData';
+import { StockSimpleChartRangeChangeLabel } from './StockSimpleChartRangeChangeLabel';
 import {
   buildStockSimpleChartSeriesCacheKey,
   getFreshStockSimpleChartSeries,
@@ -79,6 +84,7 @@ import {
 
 import type { IStockSimpleChartSeries } from './stockSimpleChartSeriesCache';
 import type { IStockSimpleChartSessionLabels } from './stockSimpleChartSessions';
+import type { IStockShareTitleQuote } from '../../utils/stockShareTitleQuote';
 
 export type { IStockSimpleChartRange } from './stockSimpleChartData';
 
@@ -138,9 +144,11 @@ type IStockSimpleChartProps = {
 export function StockSimpleChart(props: IStockSimpleChartProps) {
   const { isNative, networkId, tokenAddress, tokenDetail } = useTokenDetail();
   const { stockDetail, stockId } = useStockDetail();
+  const shareTitleQuote = useStockShareTitleQuote();
   return (
     <StockSimpleChartContent
       {...props}
+      shareTitleQuote={shareTitleQuote}
       updateMarketDetail
       isNative={isNative}
       networkId={networkId}
@@ -181,8 +189,12 @@ export function StockSimpleChartContent({
   tokenDetail,
   stockDetail,
   stockId,
+  shareTitleQuote,
   updateMarketDetail = false,
 }: IStockSimpleChartProps & {
+  // The title's own share prices. With them the title stays on the quote, so
+  // the chart reports the range move itself.
+  shareTitleQuote?: IStockShareTitleQuote;
   updateMarketDetail?: boolean;
   retainPreviousRange?: boolean;
   retainOnRemount?: boolean;
@@ -671,7 +683,17 @@ export function StockSimpleChartContent({
       priceMode: requestPriceMode,
       range: displayedRange,
     }) ?? getStockSimpleChartFallbackBucketSeconds(displayedChartState.data);
-  const marketSession = stockDetail?.marketStatus?.session;
+  const titleQuote = requestPriceMode === 'share' ? shareTitleQuote : undefined;
+  const marketSession = resolveStockSimpleChartMarketSession({
+    quoteSession: stockDetail?.marketStatus?.session,
+    titleQuote,
+  });
+  const latestTrade = titleQuote?.latest;
+  const closeReference = resolveStockSimpleChartCloseReference({
+    marketSession,
+    stockDetail,
+    titleQuote,
+  });
   const nowSeconds = Math.floor(Date.now() / 1000);
   const rawActiveSessionWindow = getStockSimpleChartActiveSessionWindow({
     nowSeconds,
@@ -741,13 +763,23 @@ export function StockSimpleChartContent({
     range: displayedRange,
     session: displayedSession,
     sessionsSupported: displayedSessionsSupported,
-    stockDetail,
+    stockDetail: closeReference,
   });
   const headlinePreviousClose = resolveStockSimpleChartHeadlinePreviousClose({
     isTradingDay,
     priceMode: requestPriceMode,
     session: displayedSession,
-    stockDetail,
+    stockDetail: closeReference,
+  });
+  const endsOnLatestTrade = shouldEndStockSimpleChartOnLatestTrade({
+    isSessionSeriesCurrent,
+    marketSession,
+    nowSeconds,
+    points: displayedChartState.data,
+    range: displayedRange,
+    session: displayedSession,
+    tradedAt: latestTrade?.time,
+    tradeSession: latestTrade?.session,
   });
   const shouldMergeLivePrice = shouldMergeStockSimpleChartLivePrice({
     isSessionSeriesCurrent,
@@ -764,18 +796,28 @@ export function StockSimpleChartContent({
   const pulseLastPoint =
     active &&
     !isListingPaused &&
-    (shouldMergeLivePrice || isSessionLive || isRangeLive) &&
+    !titleQuote?.isHalted &&
+    latestTrade?.isCurrent !== false &&
+    (endsOnLatestTrade ||
+      shouldMergeLivePrice ||
+      isSessionLive ||
+      isRangeLive) &&
     resolveStockSimpleChartPulseLastPoint({
       stockDetail,
       stockId,
       tokenStock: tokenDetail?.stock,
     });
+  const tailTrade = endsOnLatestTrade ? latestTrade : undefined;
+  const tailTradePrice = tailTrade?.price;
+  const tailTradeTime = tailTrade?.time;
   const chartData = useMemo(
     () =>
       resolveStockSimpleChartDisplayPoints({
         intervalSeconds,
-        livePrice: shouldMergeLivePrice ? livePrice : undefined,
-        nowSeconds: Math.floor(Date.now() / 1000),
+        livePrice:
+          tailTradePrice ?? (shouldMergeLivePrice ? livePrice : undefined),
+        // The newest trade keeps its own time: it can be hours or days old.
+        nowSeconds: tailTradeTime ?? Math.floor(Date.now() / 1000),
         points: applyStockSimpleChartClosingPrice({
           livePrice,
           points: displayedChartState.data,
@@ -792,6 +834,8 @@ export function StockSimpleChartContent({
       requestPriceMode,
       shouldMergeLivePrice,
       stockDetail?.priceUpdatedAt,
+      tailTradePrice,
+      tailTradeTime,
     ],
   );
 
@@ -969,6 +1013,11 @@ export function StockSimpleChartContent({
   }
 
   const hasChartPlaceholder = Boolean(chartPlaceholder);
+  // The range's move is read beside its line, so it ends where the line does.
+  const sharePrice =
+    titleQuote && !displayedSession
+      ? chartData.at(-1)?.[1]?.toString()
+      : (latestTrade?.price ?? stockDetail?.price);
   const rangeChange = useMemo(
     () =>
       hasChartPlaceholder
@@ -981,7 +1030,7 @@ export function StockSimpleChartContent({
             priceMode: requestPriceMode,
             range: displayedRange,
             session: displayedSession,
-            sharePrice: stockDetail?.price,
+            sharePrice,
           }),
     [
       chartData,
@@ -991,7 +1040,7 @@ export function StockSimpleChartContent({
       headlinePreviousClose,
       isTradingDay,
       requestPriceMode,
-      stockDetail?.price,
+      sharePrice,
     ],
   );
   const reportRangeChange = useReportMarketSimpleChartRangeChange();
@@ -1101,6 +1150,9 @@ export function StockSimpleChartContent({
             onChartShown && !chartPlaceholder ? handleChartDrawn : undefined
           }
         />
+      ) : null}
+      {titleQuote && rangeChange && !displayedSession ? (
+        <StockSimpleChartRangeChangeLabel change={rangeChange} />
       ) : null}
       {placeholder}
     </Stack>

@@ -163,9 +163,11 @@ export function matchesTwapFundingAccount(
 export async function resolveSwapTargetNetworkAccount<TAccount>({
   getDeriveType,
   getNetworkAccount,
+  isMissingAccount,
 }: {
   getDeriveType: () => Promise<IAccountDeriveTypes>;
   getNetworkAccount: (deriveType: IAccountDeriveTypes) => Promise<TAccount>;
+  isMissingAccount?: (error: unknown) => boolean;
 }) {
   let deriveType: IAccountDeriveTypes;
   try {
@@ -179,7 +181,8 @@ export async function resolveSwapTargetNetworkAccount<TAccount>({
       account: await getNetworkAccount(deriveType),
       deriveType,
     };
-  } catch {
+  } catch (error) {
+    if (isMissingAccount && !isMissingAccount(error)) throw error;
     return {
       account: undefined,
       deriveType,

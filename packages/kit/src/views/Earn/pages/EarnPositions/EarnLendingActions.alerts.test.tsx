@@ -141,6 +141,30 @@ it("puts each of the market's warnings on one line of the card in its severity's
   expect(screen.queryByRole('button')).toBeNull();
 });
 
+it('shows one line per visible message and severity within a position', () => {
+  const warning = { title: { text: 'Risk' }, badge: 'warning' } as const;
+  const position: IEarnLendingMarketRef = {
+    ...market,
+    summary: {
+      hasHistory: false,
+      alerts: [
+        warning,
+        { ...warning, description: { text: 'More details' } },
+        { title: { text: '' }, description: warning.title, badge: 'warning' },
+        { ...warning, badge: 'critical' },
+      ],
+    },
+  };
+  render(
+    <LendingCardScope market={position}>
+      <LendingAlerts />
+    </LendingCardScope>,
+  );
+  expect(screen.getAllByText('Risk').map((line) => line.dataset.color)).toEqual(
+    ['$textCaution', '$textCritical'],
+  );
+});
+
 it('draws nothing for a market with no warnings', () => {
   const { container } = render(
     <LendingCardScope

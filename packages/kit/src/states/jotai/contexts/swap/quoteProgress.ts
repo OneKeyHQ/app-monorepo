@@ -53,6 +53,8 @@ type ISwapQuoteProgressState = {
 
 export type ISwapQuoteEventTotalCount = {
   count: number;
+  /** The limit rate sent with this event, before any later form edits. */
+  userMarketPriceRate?: string;
   eventId?: string;
   totalQuoteCountReceived?: boolean;
   paused?: boolean;
