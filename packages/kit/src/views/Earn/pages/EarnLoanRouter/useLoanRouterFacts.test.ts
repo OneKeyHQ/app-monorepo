@@ -1,6 +1,7 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import {
+  getLoanForPositionLtv,
   getLoanLtvBar,
   getLoanRouteMetrics,
   hasLoanSupplySettled,
@@ -22,6 +23,18 @@ const mockGetAddress = jest.fn<Promise<string>, [unknown]>();
 const mockGetEarnAccount = jest.fn<Promise<unknown>, [unknown]>();
 const mockGetDBAccount = jest.fn<Promise<unknown>, [unknown]>();
 const mockGetAllAccounts = jest.fn<Promise<unknown>, [unknown]>();
+let mockCurrency = 'usd';
+let mockCnyRate = '7';
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  settingsPersistAtom: {
+    get: async () => ({ currencyInfo: { id: mockCurrency } }),
+  },
+  currencyPersistAtom: {
+    get: async () => ({
+      currencyMap: { usd: { value: '1' }, cny: { value: mockCnyRate } },
+    }),
+  },
+}));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
@@ -49,6 +62,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 
 beforeEach(() => {
+  mockCurrency = 'usd';
+  mockCnyRate = '7';
   mockDetails.mockReset().mockResolvedValue(undefined);
   mockGetReserves.mockReset();
   mockGetEarnAccount.mockReset();
@@ -509,6 +524,368 @@ describe('the WETH wallet balance', () => {
   });
 });
 
+describe('additional collateral against account borrowing power', () => {
+  function prepare({
+    net = '-9',
+    buffer = '0.01',
+    factor = '1',
+    available = '0',
+    displayAmount = '',
+    currency = 'usd',
+    price = '1',
+    maxLtv = '90',
+    liquidity = '1000',
+    omitNet = false,
+    omitBuffer = false,
+    oraclePriceUsd = '',
+  } = {}) {
+    mockCurrency = currency;
+    mockGetEarnAccount.mockResolvedValue({
+      accountId: 'account',
+      accountAddress: '0xowner',
+    });
+    mockGetAddress.mockResolvedValue('0xowner');
+    mockGetReserves.mockResolvedValue({
+      supplied: {
+        assets: [
+          {
+            reserveAddress: 'other',
+            token: { symbol: 'OTHER' },
+            suppliedAmount: { number: '10', fiatValue: '10' },
+            usageAsCollateral: true,
+          },
+        ],
+      },
+      borrowed: {
+        assets: [
+          {
+            reserveAddress: 'usdc',
+            token: { symbol: 'USDC' },
+            borrowedAmount: { number: '9', fiatValue: '9' },
+            borrowFactor: '1',
+          },
+        ],
+      },
+      supply: {
+        assets: [
+          {
+            reserveAddress: 'wbtc',
+            token: { symbol: 'WBTC' },
+            maxLtv,
+            canBeCollateral: true,
+          },
+        ],
+      },
+      borrow: {
+        ...(!omitNet && { netBorrowPowerUsd: net }),
+        ...(!omitBuffer && { bufferRatio: buffer }),
+        assets: [
+          {
+            reserveAddress: 'usdc',
+            token: { symbol: 'USDC' },
+            borrowFactor: factor,
+            available: displayAmount
+              ? { amount: displayAmount, fiatValue: available }
+              : { number: available, fiatValue: available },
+          },
+        ],
+      },
+    });
+    mockDetails.mockResolvedValue({
+      oraclePrice: price,
+      ...(oraclePriceUsd && { oraclePriceUsd }),
+      liquidity,
+      supply: {
+        canBeCollateral: true,
+        maxLtv: { text: { text: '90%' } },
+        liquidationLtv: { text: { text: '95%' } },
+      },
+    });
+  }
+
+  const read = (marketRoute = route) =>
+    readRouteFacts({
+      route: marketRoute,
+      account: { accountId: 'account' },
+      reads: createLoanReads(),
+    });
+
+  it('pays down the deficit before counting new capacity and applies the reserve once', async () => {
+    prepare();
+    const facts = await read();
+    const metrics = (collateralAmount: string) =>
+      getLoanRouteMetrics({
+        route,
+        facts,
+        collateralAmount,
+        borrowAmount: '0.1',
+      });
+    expect(metrics('1').maxBorrow).toBe(0);
+    expect(metrics('').supplyThreshold).toBe('10.00');
+    expect(metrics('1').supplyThreshold).toBe('10.00');
+    expect(metrics('1').maxLtv).toBeCloseTo(0.9 / 11);
+    expect(metrics('10').maxBorrow).toBe(0);
+    expect(metrics('20').maxBorrow).toBe(8.91);
+    expect(metrics('20').supplyThreshold).toBeUndefined();
+    expect(metrics('20').maxLtv).toBeCloseTo(17.91 / 30);
+  });
+
+  it('does not treat a filtered debt row as a debt-free market', async () => {
+    prepare();
+    mockGetReserves.mockResolvedValueOnce({
+      supplied: { assets: [] },
+      borrowed: { assets: [], hasDroppedAssets: true },
+      supply: { assets: [] },
+      borrow: { assets: [], netBorrowPowerUsd: '-9', bufferRatio: '0.01' },
+    });
+    expect(await read()).toBeUndefined();
+  });
+
+  it('rejects an excess loan before a supply is built', async () => {
+    prepare();
+    const reads = createLoanReads();
+    const position = await readLoanRoutePosition({
+      reads,
+      route,
+      networkAccountId: 'account',
+    });
+    if (!position) throw new OneKeyLocalError('Missing test position');
+    const canSupply = (borrowAmount: string) =>
+      canSupplyForLoan({
+        reads,
+        route,
+        accountId: 'account',
+        expectedAccountAddress: '0xowner',
+        position,
+        collateralAmount: '20',
+        borrowAmount,
+      });
+    await expect(canSupply('8.910001')).resolves.toBe(false);
+    await expect(canSupply('8.91')).resolves.toBe(true);
+  });
+
+  it('keeps the pre-supply deficit and oracle prices on one exchange rate', async () => {
+    prepare({ currency: 'cny', price: '7', oraclePriceUsd: '1' });
+    const reads = createLoanReads();
+    const position = await readLoanRoutePosition({
+      route,
+      networkAccountId: 'account',
+      reads,
+    });
+    if (!position) throw new OneKeyLocalError('Missing test position');
+    mockCnyRate = '7.01';
+    const check = (borrowAmount: string) =>
+      canSupplyForLoan({
+        route,
+        accountId: 'account',
+        expectedAccountAddress: '0xowner',
+        position,
+        reads,
+        collateralAmount: '20',
+        borrowAmount,
+      });
+    await expect(check('8.92')).resolves.toBe(false);
+    await expect(check('8.91')).resolves.toBe(true);
+  });
+
+  it('falls back to fiat value instead of the rounded amount when number is missing', async () => {
+    prepare({ net: '1.25', available: '1.22999', displayAmount: '1.23' });
+    const facts = await read();
+    const metrics = getLoanRouteMetrics({
+      route,
+      facts,
+      collateralAmount: '10',
+      borrowAmount: '10.14',
+    });
+    expect(metrics.availableAmount).toBe('10.13999');
+    expect(metrics.block?.kind).toBe('maxLtv');
+  });
+
+  it('uses the Kamino elevation group factor and converts the USD deficit to the requested currency', async () => {
+    prepare({ currency: 'cny', price: '7', factor: '1.25', buffer: '0' });
+    const kamino = {
+      ...route,
+      market: { ...route.market, networkId: 'sol--101', provider: 'kamino' },
+    };
+    const facts = await read(kamino);
+    const metrics = getLoanRouteMetrics({
+      route: kamino,
+      facts,
+      collateralAmount: '20',
+      borrowAmount: '',
+    });
+    expect(metrics.maxBorrow).toBe(7.2);
+  });
+
+  it('preserves already buffered capacity and applies the account max LTV to new collateral', async () => {
+    prepare({ available: '5', net: '5.0505051', maxLtv: '81' });
+    const facts = await read();
+    const metrics = getLoanRouteMetrics({
+      route,
+      facts,
+      collateralAmount: '100',
+      borrowAmount: '',
+    });
+    expect(metrics.maxBorrow).toBe(85.19);
+  });
+
+  it('rounds the constant threshold up to cents and uses unrounded oracle prices', async () => {
+    prepare({
+      currency: 'cny',
+      price: '7',
+      oraclePriceUsd: '1.0001',
+      maxLtv: '81',
+    });
+    const facts = await read();
+    const quote = (collateralAmount: string) =>
+      getLoanRouteMetrics({ route, facts, collateralAmount, borrowAmount: '' });
+    expect(quote('').supplyThreshold).toBe('77.78');
+    expect(quote('8').supplyThreshold).toBe('77.78');
+    expect(quote('12').availableAmount).toBe('0.71369');
+  });
+
+  it.each(['0', '2.123456789'])(
+    'caps the available amount by liquidity %s without changing max LTV',
+    async (liquidity) => {
+      prepare({ liquidity });
+      const facts = await read();
+      const metrics = getLoanRouteMetrics({
+        route,
+        facts,
+        collateralAmount: '20',
+        borrowAmount: '8',
+      });
+      expect(metrics.maxBorrow).toBe(Number(liquidity));
+      expect(metrics.availableAmount).toBe(
+        liquidity === '0' ? '0' : '2.123456',
+      );
+      expect(metrics.maxLtv).toBeCloseTo(17.91 / 30);
+      expect(metrics.block?.kind).toBe('liquidity');
+    },
+  );
+
+  it('caps an intermediate slider amount at liquidity without changing typed amounts or risk LTV', async () => {
+    prepare({ liquidity: '2' });
+    const facts = await read();
+    const metrics = getLoanRouteMetrics({
+      route,
+      facts,
+      collateralAmount: '20',
+      borrowAmount: '6',
+    });
+    expect(metrics.maxLtv).toBeCloseTo(0.597);
+    expect(metrics.availableAmount).toBe('2');
+    expect(metrics.block?.kind).toBe('liquidity');
+    const plan = {
+      availableAmount: metrics.availableAmount,
+      collateralValue: 10,
+      debtValue: 9,
+      newCollateralValue: 20,
+      borrowPrice: 1,
+      decimals: 6,
+    };
+    expect(getLoanForPositionLtv({ ...plan, ltv: 0.5 })).toBe('2');
+    expect(getLoanForPositionLtv({ ...plan, ltv: 0.35 })).toBe('1.5');
+    expect(getLoanForPositionLtv({ ...plan, ltv: 0.597 })).toBe('2');
+    expect(
+      getLoanForPositionLtv({
+        ...plan,
+        ltv: 0.5,
+        collateralValue: 0,
+        debtValue: 0,
+      }),
+    ).toBe('2');
+  });
+
+  it.each([
+    { omitNet: true },
+    { omitBuffer: true },
+    { buffer: '1' },
+    { buffer: '-0.01' },
+    { factor: '0' },
+    { net: 'invalid' },
+    { maxLtv: '101' },
+    { price: '1', currency: 'missing' },
+  ])(
+    'does not assume missing credit or a zero buffer for %o',
+    async (input) => {
+      prepare(input);
+      const facts = await read();
+      const quote = (borrowAmount: string) =>
+        getLoanRouteMetrics({
+          route,
+          facts,
+          collateralAmount: '20',
+          borrowAmount,
+        });
+      expect(quote('1').block?.kind).toBe('dataUnavailable');
+      expect(quote('1').maxBorrow).toBeUndefined();
+      expect(quote('1').availableAmount).toBeUndefined();
+      expect(quote('').block).toBeUndefined();
+    },
+  );
+
+  it('keeps the deficit visible when an older server omits its buffer', async () => {
+    prepare({ omitBuffer: true });
+    const facts = await read();
+    const metrics = getLoanRouteMetrics({
+      route,
+      facts,
+      collateralAmount: '1',
+      borrowAmount: '0.1',
+    });
+    expect(metrics.availableAmount).toBe('0');
+    expect(metrics.supplyThreshold).toBe('10.00');
+    expect(metrics.block?.kind).toBe('maxLtv');
+  });
+
+  it('does not turn an LTV draft into a supply-only plan when credit becomes unknown', async () => {
+    prepare({ net: '0', omitBuffer: true });
+    const position = await read();
+    if (!position) throw new OneKeyLocalError('Missing test position');
+    const facts = { ...position, collateralValue: 0, debtValue: 0 };
+    const preview = (collateralAmount: string, ltvStage: number) =>
+      getLoanRouteMetrics({
+        route,
+        facts,
+        collateralAmount,
+        borrowAmount: '',
+        ltvStage,
+      });
+    expect(preview('', 0).maxLtv).toBeUndefined();
+    expect(preview('20', 0.5).block?.kind).toBe('dataUnavailable');
+    expect(preview('20', 0).block).toBeUndefined();
+  });
+
+  it('blocks an outstanding LTV target when liquidity drops to zero', async () => {
+    prepare({ liquidity: '0' });
+    const facts = await read();
+    const metrics = getLoanRouteMetrics({
+      route,
+      facts,
+      collateralAmount: '20',
+      borrowAmount: '',
+      ltvStage: 0.5,
+    });
+    expect(metrics.availableAmount).toBe('0');
+    expect(metrics.block?.kind).toBe('liquidity');
+  });
+
+  it('does not offer a supply threshold for zero-LTV collateral', async () => {
+    prepare({ maxLtv: '0' });
+    const facts = await read();
+    const metrics = getLoanRouteMetrics({
+      route,
+      facts,
+      collateralAmount: '20',
+      borrowAmount: '1',
+    });
+    expect(metrics.supplyThreshold).toBeUndefined();
+    expect(metrics.maxBorrow).toBe(0);
+    expect(metrics.block?.kind).toBe('maxLtv');
+  });
+});
+
 function prepareLoanOwner() {
   mockGetEarnAccount.mockResolvedValueOnce({
     accountId: 'account',
@@ -668,6 +1045,7 @@ it.each([
       .mockResolvedValueOnce({ oraclePrice: '1', liquidity: '2.45M' });
     await expect(
       canSupplyForLoan({
+        reads: createLoanReads(),
         route: userRoute,
         accountId: 'account',
         expectedAccountAddress: owner,
@@ -762,6 +1140,7 @@ it('refuses a loan that leans on collateral switched off, not a supply alone', a
       })
       .mockResolvedValueOnce({ oraclePrice: '1', liquidity: '2.45M' });
     return canSupplyForLoan({
+      reads: createLoanReads(),
       route,
       accountId: 'account',
       expectedAccountAddress: '0xowner',
