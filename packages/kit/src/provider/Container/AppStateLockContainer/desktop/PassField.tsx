@@ -1,6 +1,6 @@
-// PROTO(unlock) — the passcode field of the lock screen, dev-only. Everything it does is today's
-// (Password/components/PasswordVerify.tsx, copied: Touch ID, wrong passcodes, the wait after too many); only what it looks
-// like is new: shadcn's input group. What it has to say goes on a line of its own under it, so nothing moves.
+// The passcode's field on the desktop's lock screen. What it does is what the shared one does
+// (components/Password/components/PasswordVerify.tsx: Touch ID, wrong passcodes, the wait after too many), and a change there
+// belongs here too; what it looks like is the desktop's own. What it has to say goes on a line under it, so nothing moves.
 import {
   useCallback,
   useEffect,
@@ -23,6 +23,11 @@ import {
 } from '@onekeyhq/components/src/desktop/ui/input-group';
 import { Spinner } from '@onekeyhq/components/src/desktop/ui/spinner';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useClearInputValueAfterVerified } from '@onekeyhq/kit/src/components/Password/hooks/useClearInputValueAfterVerified';
+import { useBiometricAuthInfo } from '@onekeyhq/kit/src/hooks/useBiometricAuthInfo';
+import { useHandleAppStateActive } from '@onekeyhq/kit/src/hooks/useHandleAppStateActive';
+import { inAppStateLockDialogProps } from '@onekeyhq/kit/src/views/Setting/hooks';
 import { usePasswordPersistManualLockStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -33,23 +38,15 @@ import {
   EPasswordVerifyStatus,
 } from '@onekeyhq/shared/types/password';
 
-import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
-import { useBiometricAuthInfo } from '../../hooks/useBiometricAuthInfo';
-import { useHandleAppStateActive } from '../../hooks/useHandleAppStateActive';
-import { inAppStateLockDialogProps } from '../../views/Setting/hooks';
-import { useClearInputValueAfterVerified } from '../Password/hooks/useClearInputValueAfterVerified';
+import { takeEarly, typedEarly } from './firstFrame';
 
-import { takeEarly, typedEarly } from './Boot';
-import { unlock, useUnlock } from './store';
-
-import type { IView } from './store';
 import type { AuthenticationType } from 'expo-local-authentication';
 
 type IBiometricCheckResult = 'unchanged' | 'changed' | 'unavailable';
 
 const SHAKE = ['0', '-7px', '6px', '-4px', '2px', '0'];
 
-export interface IFieldProps {
+interface IPassFieldProps {
   authType: AuthenticationType[];
   isEnable: boolean;
   disableInput?: boolean;
@@ -72,23 +69,15 @@ export interface IFieldProps {
   inAppStateLock?: boolean;
 }
 
-export interface IPasswordVerifyForm {
+interface IPasswordVerifyForm {
   password: string;
   passCode: string;
 }
 
 // Under this a check is not worth a word: a spinner that comes and goes in 50ms is only a flicker.
 const LATE = 150;
-const FILLED = new Set<IView | undefined>([
-  'typing',
-  'checking',
-  'wrong',
-  'warned',
-  'paused',
-  'passed',
-]);
 
-export function Field({
+export function PassField({
   pageMode,
   inAppStateLock,
   isEnable,
@@ -101,7 +90,7 @@ export function Field({
   onPasswordChange,
   onInputPasswordAuth,
   onShowSecureStorageDetails,
-}: IFieldProps) {
+}: IPassFieldProps) {
   const intl = useIntl();
   const form = useForm<IPasswordVerifyForm>({
     mode: 'onSubmit',
@@ -391,7 +380,7 @@ export function Field({
 
   const submitPassword = useCallback(async () => {
     if (!form.getValues('password')) {
-      // An empty submit is not an attempt. Like 1Password, Enter on the empty
+      // An empty submit is not an attempt. As in the shared one, Enter on the empty
       // field runs the biometric action shown in its place instead, also
       // during a passcode cooldown, when that action stays available. On
       // phones the return key mostly just closes the keyboard, so it doesn't.
@@ -418,79 +407,39 @@ export function Field({
     void submitPassword();
   }, [submitPassword]);
 
-  // How it looks. The panel can hold a state still (view); what it does is only ever the real one.
-  const { view } = useUnlock();
-  const isAt = (at: EPasswordVerifyStatus, ...views: IView[]) =>
-    view ? views.includes(view) : status.value === at;
-  const count = view
-    ? Number(FILLED.has(view)) * 8
-    : (passwordInput?.length ?? 0);
-  const isVerifying = isAt(
-    EPasswordVerifyStatus.VERIFYING,
-    'finger',
-    'checking',
-  );
+  const count = passwordInput?.length ?? 0;
+  const isVerifying = status.value === EPasswordVerifyStatus.VERIFYING;
   // With nothing typed it is the finger that is being waited for.
   const isAsking = isVerifying && !count;
   const isChecking = isVerifying && !isAsking;
-  const isVerified = isAt(EPasswordVerifyStatus.VERIFIED, 'passed');
-  const isError = isAt(EPasswordVerifyStatus.ERROR, 'warned', 'paused');
-  const isWrong = isError || isAt(EPasswordVerifyStatus.RETRY, 'wrong');
+  const isVerified = status.value === EPasswordVerifyStatus.VERIFIED;
+  const isError = status.value === EPasswordVerifyStatus.ERROR;
+  const isWrong = isError || status.value === EPasswordVerifyStatus.RETRY;
   // Closing the system's own prompt is not a mistake.
-  const isRefused = isWrong && Boolean(view ?? status.message);
+  const isRefused = isWrong && Boolean(status.message);
   const [isLate, setIsLate] = useState(false);
   useEffect(() => {
     if (!isChecking) return undefined;
-    const timer = setTimeout(() => setIsLate(true), view ? 0 : LATE);
+    const timer = setTimeout(() => setIsLate(true), LATE);
     return () => {
       clearTimeout(timer);
       setIsLate(false);
     };
-  }, [isChecking, view]);
-  // Filled in only to be looked at: it is not in the form, so it can't be sent.
-  useLayoutEffect(() => {
-    const input = groupRef.current?.querySelector('input');
-    if (!input || !view) return undefined;
-    form.setValue('password', '');
-    input.value = FILLED.has(view) ? 'passcode' : '';
-    if (view !== 'start' && view !== 'slow') input.focus();
-    if (view === 'wrong' || view === 'warned') input.select();
-    return () => {
-      input.value = '';
-      requestAnimationFrame(() => input.focus());
-    };
-  }, [form, view]);
+  }, [isChecking]);
   const { ref: registerRef, ...registered } = form.register('password', {
     onChange: onPasswordChange,
   });
   const label = intl.formatMessage({
     id: ETranslations.auth_enter_your_passcode,
   });
-  const shown: Partial<Record<IView, string>> = {
-    wrong: intl.formatMessage({ id: ETranslations.auth_passcode_retry__msg }),
-    warned: intl.formatMessage(
-      { id: ETranslations.auth_passcode_reset_warning__msg },
-      { count: 3 },
-    ),
-  };
-  shown.paused = shown.warned;
-  const said = view
-    ? shown[view]
-    : (isWrong ? status.message : undefined) ||
-      (isEnable && biometricCheckResult === 'unavailable'
-        ? intl.formatMessage(
-            { id: ETranslations.auth_biometric_failed },
-            { biometric: authTitle },
-          )
-        : undefined);
-  // How long to wait does not hide how many are left.
-  const wait =
-    view === 'paused'
+  const said =
+    (isWrong ? status.message : undefined) ||
+    (isEnable && biometricCheckResult === 'unavailable'
       ? intl.formatMessage(
-          { id: ETranslations.auth_passcode_cooldown },
-          { cooldowntime: '5' },
+          { id: ETranslations.auth_biometric_failed },
+          { biometric: authTitle },
         )
-      : !view && alertText;
+      : undefined);
 
   // Chromium puts the caret at the start when the type changes, and what is typed next would go there. It does so at the next layout,
   // so that is asked for first.
@@ -522,7 +471,7 @@ export function Field({
         { transform: SHAKE.map((x) => `translateX(${x})`) },
         { duration: 320, easing: 'ease-out' },
       );
-  }, [isRefused, status, view]);
+  }, [isRefused, status]);
 
   let hint = label;
   if (isVerified && count) hint = '•'.repeat(count);
@@ -571,7 +520,7 @@ export function Field({
           size="icon-xs"
           type="submit"
           aria-label={intl.formatMessage({ id: ETranslations.global_unlock })}
-          disabled={view ? view === 'paused' : confirmBtnDisabled}
+          disabled={confirmBtnDisabled}
           data-testid="verifying-password"
         >
           <Glyph name="arrowRight" />
@@ -587,18 +536,9 @@ export function Field({
       data-wrong={isWrong ? '' : undefined}
       data-asking={isAsking ? '' : undefined}
       data-dots={isVerified && count ? '' : undefined}
-      onKeyDownCapture={(event) => {
-        if (!view || event.metaKey || event.ctrlKey || event.key === 'Tab')
-          return;
-        // Anyone who types wants the real one.
-        if (event.key === 'Enter') event.preventDefault();
-        unlock.set({ view: undefined });
-        const input = groupRef.current?.querySelector('input');
-        if (input) input.value = '';
-      }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!view) void submitPassword();
+        void submitPassword();
       }}
     >
       <InputGroup ref={groupRef}>
@@ -633,7 +573,8 @@ export function Field({
         data-error={isError ? '' : undefined}
       >
         {said}
-        {wait ? <span className="unl-until">{wait}</span> : null}
+        {/* How long to wait does not hide how many are left. */}
+        {alertText ? <span className="unl-until">{alertText}</span> : null}
         {onShowSecureStorageDetails ? (
           // A plain button of the desktop's own: it has the DOM's test id.
           // oxlint-disable-next-line onekey/require-testid

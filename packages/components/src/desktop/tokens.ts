@@ -33,7 +33,7 @@ export const RADIUS = {
 } as const;
 
 // Text is the app's own SizableText: these sizes, by these names. Nothing sets a size by hand but a name being typed in its
-// row (14) and the count on the bell (9).
+// row (14), the count on the bell (9), and on the lock screen the passcode (15) and what is said under it (13).
 export const TEXT = {
   $bodySm: 12,
   $bodyMd: 14,
@@ -41,7 +41,7 @@ export const TEXT = {
   $bodyLgMedium: 16,
   $headingMd: 16,
 } as const;
-export const TEXT_BY_HAND = [14, 9] as const;
+export const TEXT_BY_HAND = [14, 9, 15, 13] as const;
 
 // Every icon's size, and the avatar's at the sidebar's foot.
 export const ICON = 18;
@@ -69,10 +69,12 @@ export const LEFT_WITH_MENU = {
 // Motion. What answers the pointer or the keyboard has none; only what comes, goes or moves does.
 //   out    comes in or slides by itself
 //   move   the sidebar and what follows its edge
+//   lock   the lock's door: it starts at once and glides
 // A fade is the plain ease-out.
 export const EASE = {
   out: 'cubic-bezier(0.23, 1, 0.32, 1)',
   move: 'cubic-bezier(0.645, 0.045, 0.355, 1)',
+  lock: 'cubic-bezier(0.36, 0.03, 0.12, 1)',
 } as const;
 export const MS = {
   fade: 150,
@@ -92,6 +94,17 @@ export const MS = {
   'load-rest': 200,
   // Before the sidebar's edge lights up under the pointer.
   'edge-wait': 100,
+  // The lock's door opening, and fading instead where motion is to be spared.
+  'lock-open': 960,
+  'lock-open-still': 200,
+  // Touch ID's button while the finger is waited for.
+  'lock-finger': 900,
+  // A start that is slower than this shows that the field is coming, by a ring that turns; and what comes with the field.
+  'lock-slow': 600,
+  'lock-slow-in': 200,
+  'lock-turn': 1000,
+  'lock-turn-still': 2400,
+  'lock-ready': 180,
 } as const;
 
 // How small a button gets while it is pressed: felt more than seen.
@@ -102,6 +115,8 @@ export const LAYER = {
   cover: 11,
   sidebar: 12,
   tools: 13,
+  // The lock's door before the app is there: over everything the page may bring.
+  'first-frame': 2_147_483_000,
 } as const;
 
 // Fills by what they are for, each made of the app's own colors; text and icons use the app's names as they are.
@@ -111,6 +126,7 @@ export const LAYER = {
 //   selected  the open one of a list; also anything pressed or whose menu is open, and a button under the pointer in
 //             something already lit
 //   field     what is typed in; in-field, a button in it that has no fill of its own
+//   lock-field  the passcode's field, on the lock's own wall
 //   raised    what stands up from where it sits; on a dark page a shadow is lost, so it is lighter there instead
 //   solid-text  the app's text color lets what is under it through; as a background (shadcn's tooltip) it has to be solid
 // Selected and pressed are the app's 6%. Hover is halfway between --neutral2 and that (4.2%): --neutral2 alone (2.4%)
@@ -124,6 +140,7 @@ export const FILL: Record<string, IThemed> = {
   field: 'var(--neutral3)',
   'field-hover': 'color-mix(in srgb, var(--neutral3), var(--neutral4))',
   'field-pressed': 'var(--neutral4)',
+  'lock-field': { light: '#fff', dark: '#2b2b2b' },
   'in-field-hover': 'var(--neutral3)',
   'in-field-pressed': 'var(--neutral4)',
   raised: { light: 'var(--bg)', dark: 'var(--neutral5)' },

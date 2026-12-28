@@ -11,6 +11,7 @@ import { OAUTH_CALLBACK_DESKTOP_CHANNEL } from '@onekeyhq/shared/src/consts/auth
 import type { IFetchStreamRequest } from '@onekeyhq/shared/types/fetchStream';
 
 import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
+import { paintLockFirstFrame } from './libs/lockFirstFrame';
 import { createNativeQrScannerBridge } from './libs/nativeQrScannerPreload';
 import {
   installShellSelectAll,
@@ -192,6 +193,7 @@ if (
   globalThis.window.opener === null &&
   process.argv.includes(WALLET_SHELL_PRELOAD_ARGUMENT)
 ) {
+  paintLockFirstFrame();
   const selectAll = installShellSelectAll(document, {
     isMac: platformInfo.platform === 'darwin',
     selectInWebview: () => {

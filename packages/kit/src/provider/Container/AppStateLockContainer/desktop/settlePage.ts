@@ -1,14 +1,9 @@
-// PROTO(unlock) — the opening, dev-only (12-25): every unlock should lift the heart, and take no longer. So the leaves
-// start at once and glide, nothing is dimmed, and the page settles back from a little nearer as they part.
-export const OPENS = 960;
-export const OPENS_STILL = 200;
-export const GLIDE = 'cubic-bezier(0.36, 0.03, 0.12, 1)';
+import { EASE, MS } from '@onekeyhq/components/src/desktop/tokens';
+
 const NEARER = 1.03;
 
-export const isStill = () =>
-  globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-// The page is the app's, outside the lock: it is moved from here and left as it was.
+// As the door opens the page behind it settles back from a little nearer. The page is the app's, outside the lock: it is moved
+// from here and left as it was.
 export function settlePage(lock: HTMLElement | null) {
   // The lock is in a layer of its own beside it.
   const page = Array.from(document.body.children)
@@ -29,7 +24,12 @@ export function settlePage(lock: HTMLElement | null) {
       transform: [`scale(${NEARER})`, 'none'],
       transformOrigin: ['50% 40%', '50% 40%'],
     },
-    { id: 'unl-page', duration: OPENS, easing: GLIDE, fill: 'backwards' },
+    {
+      id: 'unl-page',
+      duration: MS['lock-open'],
+      easing: EASE.lock,
+      fill: 'backwards',
+    },
   );
   return () => move?.cancel();
 }

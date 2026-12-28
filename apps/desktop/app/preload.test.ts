@@ -4,6 +4,7 @@ import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
 
 const mockOn = jest.fn<void, unknown[]>();
 const mockInstallShellSelectAll = jest.fn(() => jest.fn());
+const mockPaintLockFirstFrame = jest.fn<void, []>();
 
 jest.mock('electron', () => ({
   contextBridge: { exposeInMainWorld: jest.fn() },
@@ -14,6 +15,10 @@ jest.mock('electron', () => ({
 }));
 jest.mock('./libs/shellSelectAll', () => ({
   installShellSelectAll: () => mockInstallShellSelectAll(),
+}));
+
+jest.mock('./libs/lockFirstFrame', () => ({
+  paintLockFirstFrame: () => mockPaintLockFirstFrame(),
 }));
 
 const originalMainFrame = Object.getOwnPropertyDescriptor(
@@ -37,7 +42,7 @@ it.each([
   ['popup with inherited wallet arguments', true, false, {}, true],
   ['child frame', true, false, null, false],
 ] as const)(
-  'scopes Select All preload to the wallet shell in %s',
+  "scopes Select All and the lock's first frame to the wallet shell in %s",
   async (name, hasWalletArgument, isTray, opener, isMainFrame) => {
     jest.clearAllMocks();
     jest.replaceProperty(
@@ -73,6 +78,9 @@ it.each([
 
     const expectedInstallations = name === 'wallet shell' ? 1 : 0;
     expect(mockInstallShellSelectAll).toHaveBeenCalledTimes(
+      expectedInstallations,
+    );
+    expect(mockPaintLockFirstFrame).toHaveBeenCalledTimes(
       expectedInstallations,
     );
     expect(

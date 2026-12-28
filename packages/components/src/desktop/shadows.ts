@@ -20,8 +20,19 @@ export const SHADOWS = {
 // The line around whatever floats. It follows the text color, so it turns light in dark mode.
 export const RING_COLOR = 'color-mix(in oklab, var(--text) 10%, transparent)';
 
+// The line around what the keyboard is on, on the lock screen: finer than shadcn's. Small is for a button in a field.
+const focus = (color: string, line: string, glow: string, wide: number) =>
+  `0 0 0 1px ${line}, 0 0 0 ${wide}px color-mix(in srgb, ${color} ${glow}, transparent)`;
+const TEXT_LINE = 'color-mix(in srgb, var(--text) 32%, transparent)';
+const FOCUS = {
+  focus: focus('var(--text)', TEXT_LINE, '9%', 4),
+  'focus-small': focus('var(--text)', TEXT_LINE, '9%', 3),
+  'focus-wrong': focus('#e5484d', 'var(--borderCritical, #e5484d)', '16%', 4),
+} as const;
+
 export const SHADOW_VARS = [
   `--ws-ring-color: ${RING_COLOR};`,
   '--ws-ring: 0 0 0 1px var(--ws-ring-color);',
+  ...Object.entries(FOCUS).map(([k, v]) => `--ws-${k}: ${v};`),
   ...Object.entries(SHADOWS).map(([k, v]) => `--ws-shadow-${k}: ${v};`),
 ].join(' ');

@@ -3,6 +3,7 @@
 import { BROWSER_CSS } from './browserCss';
 import { FRAME_CSS } from './frameCss';
 import { HEAD } from './head';
+import { LOCK_CSS } from './lock/lockCss';
 import { SEARCH_CSS } from './searchCss';
 import { SHADOW_VARS } from './shadows';
 import { MENU_VARS, ROOT_VARS, fillVars } from './tokens';
@@ -30,7 +31,11 @@ export function putStyles() {
     document.head.appendChild(
       Object.assign(document.createElement('style'), { id: ID }),
     );
-  style.textContent = [FOUNDATION_CSS, FRAME_CSS, BROWSER_CSS, SEARCH_CSS].join(
-    '\n',
-  );
+  style.textContent = [
+    FOUNDATION_CSS,
+    FRAME_CSS,
+    BROWSER_CSS,
+    SEARCH_CSS,
+    LOCK_CSS,
+  ].join('\n');
 }

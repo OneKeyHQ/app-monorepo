@@ -1,4 +1,4 @@
-// PROTO(unlock) — the words, as the pen goes: made by desktop-70/unlock/hand/hand.py, not by hand here.
+// The words on the lock's glass, as the pen goes: made by a script from its strokes, not by hand here.
 // Baseline 0, x-height 100; `from` and `span` are where on its way the pen is.
 import type { IHour } from './hours';
 

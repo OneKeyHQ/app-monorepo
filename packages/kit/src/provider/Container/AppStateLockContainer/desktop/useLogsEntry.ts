@@ -1,7 +1,4 @@
-// PROTO(unlock) — the way out for someone who can't get in, as on the shipped lock (OK-56874): ten clicks on the mark send the
-// logs to support. Nothing shows it, on purpose. With Touch ID it asks for that first, so nobody passing by can.
 import { useRef } from 'react';
-import type { PropsWithChildren } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -10,7 +7,9 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 const CLICKS = 10;
 
-export function Support({ children }: PropsWithChildren) {
+// The way in for whoever is locked out and is asked for the logs, as on the shipped lock (AppStateLock.tsx): ten clicks on
+// the mark, and Touch ID where there is one.
+export function useLogsEntry() {
   const intl = useIntl();
   const clicksRef = useRef(0);
   const isAskingRef = useRef(false);
@@ -24,7 +23,7 @@ export function Support({ children }: PropsWithChildren) {
       )
         return;
       const { showExportLogsDialog } =
-        await import('../../views/Setting/pages/Tab/exportLogs/showExportLogsDialog');
+        await import('@onekeyhq/kit/src/views/Setting/pages/Tab/exportLogs/showExportLogsDialog');
       showExportLogsDialog({
         title: intl.formatMessage({
           id: ETranslations.settings_upload_state_logs,
@@ -35,18 +34,10 @@ export function Support({ children }: PropsWithChildren) {
       isAskingRef.current = false;
     }
   };
-  return (
-    <span
-      role="presentation"
-      style={{ display: 'contents' }}
-      onClick={() => {
-        clicksRef.current += 1;
-        if (clicksRef.current < CLICKS) return;
-        clicksRef.current = 0;
-        void sendLogs();
-      }}
-    >
-      {children}
-    </span>
-  );
+  return () => {
+    clicksRef.current += 1;
+    if (clicksRef.current < CLICKS) return;
+    clicksRef.current = 0;
+    void sendLogs();
+  };
 }
