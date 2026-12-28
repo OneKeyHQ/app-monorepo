@@ -107,7 +107,7 @@ const mockSetProtectionRate = (rate: typeof mockProtectionRate) => {
 };
 let mockPriceProtectionEdited = false;
 let mockPriceProtectionConfirmed:
-  | { orderKey: string; maxPercent: number }
+  | { orderKey: string; maxPercent: number; confirmedAtMs: number }
   | undefined;
 let mockToTokenAmount = { value: '', isInput: false };
 const mockUserAddress = '0x99f0000000000000000000000000000000000001';
@@ -568,6 +568,58 @@ describe('useSwapTwapQuote', () => {
     expect(result.current.q.protectionRate?.rate).toBe('1502');
   });
 
+  it('tracks both checkbox directions and keeps only the latest valid check time', async () => {
+    const interaction = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapInteraction',
+    );
+    mockTotal('0.0025');
+    const { result, rerender } = renderHook(() =>
+      useSwapTwapQuote({ visitId: 'visit' }),
+    );
+    await flushQuoteDebounce();
+    act(() => result.current.handlePriceProtectionChange(50));
+    rerender();
+    const toggle = (checked: boolean) => {
+      jest.setSystemTime(Date.now() + 1000);
+      const changedAtMs = Date.now();
+      act(() => result.current.setPriceProtectionConfirmed(checked));
+      rerender();
+      return changedAtMs;
+    };
+    const first = toggle(true);
+    expect(result.current.priceProtectionConfirmedAtMs).toBe(first);
+    const undo = toggle(false);
+    expect(result.current.priceProtectionConfirmedAtMs).toBeUndefined();
+    expect(result.current.formError).toBe(
+      ESwapTwapFormError.PROTECTION_NOT_CONFIRMED,
+    );
+    const last = toggle(true);
+    expect(result.current.priceProtectionConfirmedAtMs).toBe(last);
+    const common = { visitId: 'visit', protectionRange: 50 };
+    expect(interaction.mock.calls.map(([event]) => event)).toEqual([
+      {
+        ...common,
+        action: 'protectionConfirm',
+        checked: true,
+        changedAtMs: first,
+      },
+      {
+        ...common,
+        action: 'protectionUncheck',
+        checked: false,
+        changedAtMs: undo,
+      },
+      {
+        ...common,
+        action: 'protectionConfirm',
+        checked: true,
+        changedAtMs: last,
+      },
+    ]);
+    interaction.mockRestore();
+  });
+
   it('preserves a locked minimum through equivalent percent edits and polls up to the confirmed ceiling', async () => {
     const poll = mockTotal('0.0025');
     const { result, rerender } = renderHook(useForm);
@@ -590,6 +642,7 @@ describe('useSwapTwapQuote', () => {
     expect(result.current.input.percent).toBe('20.1');
     act(() => result.current.q.setPriceProtectionConfirmed(true));
     rerender();
+    const confirmedAtMs = Date.now();
     const locked = minimum();
     expect(locked).toBeDefined();
     expect(locked).not.toBe(original);
@@ -600,6 +653,7 @@ describe('useSwapTwapQuote', () => {
       await poll(total);
       rerender();
       expect(result.current.q.priceProtectionConfirmed).toBe(true);
+      expect(result.current.q.priceProtectionConfirmedAtMs).toBe(confirmedAtMs);
       expect(result.current.input.rate).toBe('1501.8');
       expect(minimum()).toBe(locked);
       expect(result.current.q.quote?.raw.quoteResultCtx).toMatchObject({
@@ -608,6 +662,7 @@ describe('useSwapTwapQuote', () => {
     }
     await poll('0.00251');
     expect(result.current.q.priceProtectionConfirmed).toBe(false);
+    expect(result.current.q.priceProtectionConfirmedAtMs).toBeUndefined();
     expect(result.current.q.formError).toBe(
       ESwapTwapFormError.PROTECTION_NOT_CONFIRMED,
     );
@@ -656,6 +711,7 @@ describe('useSwapTwapQuote', () => {
       if (field === 'account') mockAccountId = 'other';
       rerender();
       expect(result.current.priceProtectionConfirmed).toBe(false);
+      expect(result.current.priceProtectionConfirmedAtMs).toBeUndefined();
       expect(mockPriceProtectionConfirmed).toBeUndefined();
     },
   );
