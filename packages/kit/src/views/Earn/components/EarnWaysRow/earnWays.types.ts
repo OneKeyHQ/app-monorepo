@@ -122,6 +122,8 @@ export type IEarnWaysState = {
    * grew by once its order was over
    */
   landed?: string;
+  /** Positive output of the matched, successful payment, before the balance cap. */
+  landedOrderAmount?: string;
   /** Network names by id, for the row's labels. */
   networkNames: Record<string, string>;
 };

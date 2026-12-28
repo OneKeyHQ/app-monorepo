@@ -10,6 +10,19 @@ import ReserveDetailsNativePage from './index.native';
 let mockGtMd = true;
 let mockIsModalPage = false;
 let mockSheetsPhaseOn = false;
+let mockRouteParams: Record<string, unknown> = {
+  networkId: 'evm--1',
+  provider: 'aave',
+  marketAddress: '0xmarket',
+  reserveAddress: '0xreserve',
+  symbol: 'USDC',
+  logoURI: 'https://example.test/usdc.png',
+};
+let mockSelectedAccount: {
+  othersWalletAccountId?: string;
+  indexedAccountId?: string;
+} = { indexedAccountId: 'idx-1' };
+const mockUseBorrowReserveDetailData = jest.fn<unknown, [unknown]>();
 const mockPushToBorrowManagePosition = jest.fn();
 const mockPageProps = jest.fn();
 const mockUseReservePageInProviders = jest.fn();
@@ -96,6 +109,10 @@ jest.mock('@onekeyhq/components', () => {
     useShare: () => ({ shareText: jest.fn() }),
   };
 });
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {},
+}));
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
   AccountSelectorProviderMirror: ({ children }: { children?: ReactNode }) => (
     <>{children}</>
@@ -110,14 +127,15 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
   useAppRoute: () => ({
-    params: {
-      networkId: 'evm--1',
-      provider: 'aave',
-      marketAddress: '0xmarket',
-      reserveAddress: '0xreserve',
-      symbol: 'USDC',
-      logoURI: 'https://example.test/usdc.png',
-    },
+    params: mockRouteParams,
+  }),
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useActiveAccount: () => ({
+    activeAccount: { indexedAccount: { id: 'idx-1' } },
+  }),
+  useSelectedAccount: () => ({
+    selectedAccount: mockSelectedAccount,
   }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -177,20 +195,18 @@ jest.mock('./components/DetailsPart', () => ({
   DetailsPart: () => <div data-testid="details-part" />,
 }));
 jest.mock('./hooks/useBorrowReserveDetailData', () => ({
-  useBorrowReserveDetailData: () => ({
-    earnAccount: {
-      account: { id: 'acc-1', indexedAccountId: 'idx-1' },
-    },
-    details: {
-      borrow: { canBeBorrowed: true },
-    },
-    reserveToken: {
-      symbol: 'USDC',
-      logoURI: 'https://example.test/usdc.png',
-    },
-    isLoading: false,
-    refreshData: jest.fn(),
-  }),
+  useReserveAccountScope: (
+    scopeParams: Parameters<
+      typeof import('./hooks/useBorrowReserveDetailData').useReserveAccountScope
+    >[0],
+  ) =>
+    jest
+      .requireActual<typeof import('./hooks/useBorrowReserveDetailData')>(
+        './hooks/useBorrowReserveDetailData',
+      )
+      .useReserveAccountScope(scopeParams),
+  useBorrowReserveDetailData: (params: unknown) =>
+    mockUseBorrowReserveDetailData(params),
 }));
 jest.mock('./hooks/useReservePage', () => ({
   useReservePage: () => {
@@ -213,6 +229,29 @@ describe('ReserveDetails/index.native', () => {
     mockSheetsPhaseOn = false;
     insideEarnProvider = false;
     insidePeriodProvider = false;
+    mockRouteParams = {
+      networkId: 'evm--1',
+      provider: 'aave',
+      marketAddress: '0xmarket',
+      reserveAddress: '0xreserve',
+      symbol: 'USDC',
+      logoURI: 'https://example.test/usdc.png',
+    };
+    mockSelectedAccount = { indexedAccountId: 'idx-1' };
+    mockUseBorrowReserveDetailData.mockImplementation(() => ({
+      earnAccount: {
+        account: { id: 'acc-1', indexedAccountId: 'idx-1' },
+      },
+      details: {
+        borrow: { canBeBorrowed: true },
+      },
+      reserveToken: {
+        symbol: 'USDC',
+        logoURI: 'https://example.test/usdc.png',
+      },
+      isLoading: false,
+      refreshData: jest.fn(),
+    }));
   });
 
   it('enables Page scrolling and renders Supply/Borrow footer actions on wide iPad while sheets are off', () => {
@@ -260,5 +299,45 @@ describe('ReserveDetails/index.native', () => {
       insideEarnProvider: true,
       insidePeriodProvider: true,
     });
+  });
+
+  it('follows live selectedAccount on non-modal native legacy page instead of frozen route account params (OK-70212)', () => {
+    mockRouteParams = {
+      ...mockRouteParams,
+      accountId: 'frozen-acc-1',
+      indexedAccountId: 'idx-1',
+    };
+    mockSelectedAccount = { indexedAccountId: 'idx-2' };
+    mockUseBorrowReserveDetailData.mockImplementation(() => ({
+      earnAccount: {
+        account: { id: 'acc-2', indexedAccountId: 'idx-2' },
+      },
+      details: {
+        borrow: { canBeBorrowed: true },
+      },
+      reserveToken: {
+        symbol: 'USDC',
+        logoURI: 'https://example.test/usdc.png',
+      },
+      isLoading: false,
+      refreshData: jest.fn(),
+    }));
+
+    render(<ReserveDetailsNativePage />);
+    expect(mockUseBorrowReserveDetailData).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        accountId: undefined,
+        indexedAccountId: 'idx-2',
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId('borrow-reserve-footer-supply'));
+    expect(mockPushToBorrowManagePosition).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        accountId: 'acc-2',
+        indexedAccountId: 'idx-2',
+      }),
+    );
   });
 });

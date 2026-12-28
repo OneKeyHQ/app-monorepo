@@ -2164,6 +2164,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
                 eventId,
                 count: totalQuoteCount,
                 totalQuoteCountReceived: true,
+                userMarketPriceRate: event.params.userMarketPriceRate,
               });
               const currentEventProviderKeys = get(
                 swapQuoteCurrentEventProviderKeysAtom(),

@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useLoanRouterFacts } from './useLoanRouterFacts';
@@ -347,4 +348,49 @@ it('pauses only the timed read while another page covers the window', async () =
   mockRouteFocused = true;
   view.rerender({ routes: [route, other] });
   expect(mockSetStopPolling).toHaveBeenLastCalledWith(false);
+});
+
+it('reports a failed reserve read once for shared routes and recovers on refresh (OK-69814)', async () => {
+  const log = jest.spyOn(defaultLogger.staking.page, 'workflowDiagnostic');
+  try {
+    const failure = new Error('synthetic reserve failure');
+    mockReserves
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValue(reserves('2'));
+    const routes = [
+      route,
+      { ...route, key: 'same-market' },
+      {
+        ...route,
+        key: 'another',
+        market: { ...route.market, marketAddress: 'another' },
+      },
+    ];
+    const view = renderHook(() => useLoanRouterFacts({ routes }));
+    await waitFor(() => expect(view.result.current.hasFailedRoutes).toBe(true));
+    expect(mockReserves).toHaveBeenCalledTimes(2);
+    expect(view.result.current.byRoute.has('market')).toBe(false);
+    expect(view.result.current.byRoute.has('same-market')).toBe(false);
+    expect(view.result.current.byRoute.has('another')).toBe(true);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      {
+        flow: 'borrow',
+        step: 'readLoanMarketPosition',
+        reason: 'reserveReadFailed',
+        networkId: 'evm--1',
+      },
+      failure,
+    );
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(view.result.current.hasFailedRoutes).toBe(false);
+    expect(view.result.current.byRoute.get('market')?.collateralSupplied).toBe(
+      2,
+    );
+    expect(log).toHaveBeenCalledTimes(1);
+  } finally {
+    log.mockRestore();
+  }
 });

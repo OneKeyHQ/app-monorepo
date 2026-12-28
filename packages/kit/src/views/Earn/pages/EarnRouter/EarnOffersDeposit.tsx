@@ -1165,18 +1165,32 @@ function EarnOffersDepositContent({
         return payToken;
       }
       const offerNetworkId = getOfferNetworkId(offer);
-      // Another token pays there through a swap, which only an EVM
-      // network's receipt proves
+      // Another token pays there through a swap where an EVM receipt proves it,
+      // or in two steps where the standalone ways run for a contract token
+      const hasContractDepositToken =
+        offer.kind === 'lending'
+          ? Boolean(offer.offer.tokenAddress?.trim())
+          : Boolean(offer.catalogOffer?.token?.address?.trim());
+      const canSwapOnCardNetwork =
+        networkUtils.isEvmNetwork({ networkId: offerNetworkId }) ||
+        (isAcrossNetworks && hasContractDepositToken);
       const paysOnCardNetwork =
         held.includes(offerNetworkId) &&
         (paySymbol.toLowerCase() === offerSymbol.toLowerCase() ||
-          networkUtils.isEvmNetwork({ networkId: offerNetworkId }));
+          canSwapOnCardNetwork);
       return {
         symbol: paySymbol,
         networkId: paysOnCardNetwork ? offerNetworkId : held[0],
       };
     },
-    [classPaySymbol, heldNetworksOf, payToken, pickedClass, tokenSymbol],
+    [
+      classPaySymbol,
+      heldNetworksOf,
+      isAcrossNetworks,
+      payToken,
+      pickedClass,
+      tokenSymbol,
+    ],
   );
   // What comes before a card's deposit: a bridge where Pay with's token is
   // on another network than the card's (a swap on the way if it's another
@@ -1947,8 +1961,11 @@ function EarnOffersDepositContent({
     isGuideOffer: Boolean(selected && isGuideVaultOffer(selected)),
     tokenLogoURI: selectedLogo,
   });
-  const { stripCard: guideStripCard, onStripPress: onGuideStripPress } =
-    guideWindow;
+  const {
+    isGuidedDeposit,
+    stripCard: guideStripCard,
+    onStripPress: onGuideStripPress,
+  } = guideWindow;
   // The strip at the guide's last step ends the guide as it opens the
   // offer's page (D172)
   const handleGuideStripDetails = useCallback(
@@ -1983,6 +2000,7 @@ function EarnOffersDepositContent({
         offer,
         symbol: tokenSymbol,
         isShown: isSelected,
+        hideWithdrawalFact: isSelected && isGuidedDeposit,
         logoURI: face?.logoURI,
         name: face ? face.subtitle || face.name : undefined,
         onDetails:
@@ -2029,6 +2047,7 @@ function EarnOffersDepositContent({
       handleGuideStripDetails,
       handleOpenDetails,
       intl,
+      isGuidedDeposit,
       isPhoneSheet,
       isRunning,
       networkAssets?.catalogRows,
