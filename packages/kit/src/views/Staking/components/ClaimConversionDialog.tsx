@@ -1,7 +1,3 @@
-import { useSyncExternalStore } from 'react';
-
-import { useIntl } from 'react-intl';
-
 import { Dialog, Spinner, YStack } from '@onekeyhq/components';
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -10,8 +6,6 @@ import type { IStakeClaimBaseParams } from '@onekeyhq/shared/types/staking';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 
-import { StakeProgress } from './StakeProgress';
-
 import type { IntlShape } from 'react-intl';
 
 /**
@@ -19,10 +13,9 @@ import type { IntlShape } from 'react-intl';
  * vault pays USDu, and the server converts it back to USDT without anything
  * to sign. Figma "Unitas USDT claim and convert", 31083-28765.
  *
- * One dialog carries the wait. After a first claim it walks two steps: the
- * claim landing on-chain, then the conversion. A retry (USDu already in the
- * wallet) has no claim step and shows the spinner alone. The dialog can be
- * closed: that only dismisses the UI wait. Background polling still publishes
+ * The claim has already been sent when this dialog opens. Both a first
+ * conversion and a retry show the same wait. Closing the dialog only
+ * dismisses the UI wait. Background polling still publishes
  * settlement so the position refreshes, without prompting again. Left open, it ends in a result:
  * success, a failure that names the server's reason and offers another try,
  * or a notice that it is taking long and finishes in the background.
@@ -33,61 +26,6 @@ export type IClaimConversionOutcome =
   | 'failed'
   | 'timeout'
   | 'dismissed';
-
-type IConversionStep = 'claim' | 'convert';
-
-type IStepStore = {
-  get: () => IConversionStep;
-  set: (step: IConversionStep) => void;
-  subscribe: (listener: () => void) => () => void;
-};
-
-/** The dialog is shown imperatively; this is how the wait moves its step line. */
-function createStepStore(initial: IConversionStep): IStepStore {
-  let step = initial;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => step,
-    set: (next) => {
-      step = next;
-      listeners.forEach((listener) => listener());
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
-
-function ConversionProgress({
-  store,
-  withClaimStep,
-  symbol,
-}: {
-  store: IStepStore;
-  withClaimStep: boolean;
-  symbol: string;
-}) {
-  const intl = useIntl();
-  const step = useSyncExternalStore(store.subscribe, store.get, store.get);
-  return (
-    <YStack ai="center" gap="$4" py="$5">
-      <Spinner size="large" />
-      {withClaimStep ? (
-        <StakeProgress
-          currentStep={step === 'claim' ? 1 : 2}
-          step1LabelId={ETranslations.earn_claim}
-          step2Label={intl.formatMessage(
-            { id: ETranslations.earn_convert_step__action },
-            { symbol },
-          )}
-        />
-      ) : null}
-    </YStack>
-  );
-}
 
 type IAttemptResult =
   | { kind: 'success'; amount?: string }
@@ -103,8 +41,6 @@ export type IClaimConversionParams = {
   symbol: string;
   /** what the success line names when the order does not say */
   amount: string;
-  /** a first claim walks "1. Claim → 2. Convert"; a retry has no claim step */
-  withClaimStep: boolean;
 };
 
 /** One wait under the progress dialog, until it settles or the user closes it. */
@@ -112,9 +48,7 @@ async function runAttempt({
   intl,
   request,
   symbol,
-  withClaimStep,
 }: Omit<IClaimConversionParams, 'amount'>): Promise<IAttemptResult> {
-  const store = createStepStore(withClaimStep ? 'claim' : 'convert');
   let closedByUs = false;
   let onDismissed: () => void = () => {};
   const dismissed = new Promise<IAttemptResult>((resolve) => {
@@ -130,11 +64,9 @@ async function runAttempt({
     disableDrag: true,
     showFooter: false,
     renderContent: (
-      <ConversionProgress
-        store={store}
-        withClaimStep={withClaimStep}
-        symbol={symbol}
-      />
+      <YStack ai="center" py="$5">
+        <Spinner size="large" />
+      </YStack>
     ),
     onClose: () => {
       if (!closedByUs) {
@@ -145,7 +77,7 @@ async function runAttempt({
 
   const wait = async (): Promise<IAttemptResult> => {
     // Right after a claim the server has nothing to convert until the claim
-    // is mined; the request retries until then, which is the Claim step.
+    // is mined; the request retries until then.
     const accepted =
       await backgroundApiProxy.serviceStaking.requestServerExecutedClaim(
         request,
@@ -156,7 +88,6 @@ async function runAttempt({
     if (accepted.status === 'timeout') {
       return { kind: 'timeout' };
     }
-    store.set('convert');
     const settled =
       await backgroundApiProxy.serviceStaking.waitForServerExecutedOrder({
         networkId: request.networkId,
@@ -225,25 +156,17 @@ function showResult({
 
 /**
  * Converts under the dialog and reports how it ended. A failure offers
- * another try, which reruns the conversion alone: by then the claim has
- * landed, so the step line is gone. Resolves once the result dialog, if any,
- * is closed.
+ * another try, which reruns the conversion alone. Resolves once the result
+ * dialog, if any, is closed.
  */
 export async function runClaimConversion({
   intl,
   request,
   symbol,
   amount,
-  withClaimStep,
 }: IClaimConversionParams): Promise<IClaimConversionOutcome> {
-  let showClaimStep = withClaimStep;
   for (;;) {
-    const result = await runAttempt({
-      intl,
-      request,
-      symbol,
-      withClaimStep: showClaimStep,
-    });
+    const result = await runAttempt({ intl, request, symbol });
     if (result.kind === 'dismissed') {
       return 'dismissed';
     }
@@ -300,6 +223,5 @@ export async function runClaimConversion({
     if (!retry) {
       return 'failed';
     }
-    showClaimStep = false;
   }
 }

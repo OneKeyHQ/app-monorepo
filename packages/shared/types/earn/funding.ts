@@ -89,6 +89,8 @@ export type IEarnFundingState = (
 export type IEarnFundingChange =
   | ({
       type: 'claim';
+      // Checked only while claiming. No relationship to persist or consume.
+      conflictScopes?: string[];
       group?: string;
       startsGroup?: true;
       attemptId: string;

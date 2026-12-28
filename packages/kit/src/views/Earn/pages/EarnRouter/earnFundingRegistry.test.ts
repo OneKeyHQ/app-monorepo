@@ -159,6 +159,23 @@ it('publishes what storage holds after a cancellation that failed', async () => 
   expect(getEarnFunding(scope)).toEqual(replacement);
 });
 
+it('checks alternate scopes at the last durable claim before sending', async () => {
+  const scope = 'new-supply';
+  const conflictScopes = ['old-supply'];
+  mockChange.mockResolvedValue({ applied: false, funding: null });
+  const reservation = reserveEarnFunding(scope, { conflictScopes });
+  if (!reservation) throw new OneKeyLocalError('Missing reservation');
+  await expect(reservation.markUnknown()).rejects.toBeInstanceOf(
+    EarnFundingUnavailableError,
+  );
+  expect(mockChange).toHaveBeenCalledWith(
+    scope,
+    expect.objectContaining({ type: 'claim', conflictScopes }),
+  );
+  await reservation.release();
+  expect(isEarnFundingHeld(scope)).toBe(false);
+});
+
 it('turns a claim down as unavailable when the store refuses it', async () => {
   const scope = 'refused-claim';
   mockChange.mockResolvedValue({

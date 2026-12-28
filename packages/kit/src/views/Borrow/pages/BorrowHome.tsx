@@ -14,6 +14,7 @@ import {
 import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { getBorrowMarketAlerts } from '@onekeyhq/kit/src/utils/borrowMarketAlerts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
@@ -196,9 +197,8 @@ const BorrowHomeContent = memo(
     });
     const visibleEModeStatus = isEModeStatusError ? null : eModeStatus;
     const healthFactorAlerts = overviewData.healthFactorData?.alerts;
-    // Keep the actionable health-factor alert alongside the summary metric.
     const alerts = useMemo(
-      () => [...(reserves.data?.alerts ?? []), ...(healthFactorAlerts ?? [])],
+      () => getBorrowMarketAlerts(reserves.data?.alerts, healthFactorAlerts),
       [reserves.data?.alerts, healthFactorAlerts],
     );
     const accountId = activeAccount.account?.id ?? '';

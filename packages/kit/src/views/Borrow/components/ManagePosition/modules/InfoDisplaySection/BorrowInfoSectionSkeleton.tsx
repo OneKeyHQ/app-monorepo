@@ -1,6 +1,9 @@
+import BigNumber from 'bignumber.js';
 import { StyleSheet } from 'react-native';
 
 import { Divider, Skeleton, XStack, YStack } from '@onekeyhq/components';
+import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
+import { useIsEarnWideDesktop } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 
 import { useBorrowReserveFormScope } from '../../reserveFormScope';
 
@@ -44,10 +47,20 @@ function InfoRowSkeleton({
 
 export function BorrowInfoSectionSkeleton({
   action,
+  amountValue,
+  showApyDetail = true,
+  showSwapOrBridge,
 }: {
   action: IBorrowActionType;
+  amountValue?: string;
+  showApyDetail?: boolean;
+  showSwapOrBridge?: boolean;
 }) {
   const formScope = useBorrowReserveFormScope();
+  const isEarnPhoneSheet = useIsEarnPhoneSheet();
+  const isDesktopDesign = useIsEarnWideDesktop();
+  const usesWaysDesign = isDesktopDesign || isEarnPhoneSheet;
+  const effectiveShowSwapOrBridge = showSwapOrBridge ?? !usesWaysDesign;
   // A reserve's own page lists every side's rows plainly, so its loading
   // does too
   if (formScope) {
@@ -59,24 +72,32 @@ export function BorrowInfoSectionSkeleton({
       />
     );
   }
-  const primaryRowCount = action === 'borrow' || action === 'repay' ? 2 : 1;
-  let secondaryRowCount = 1;
+  const amountBN =
+    amountValue === undefined ? undefined : new BigNumber(amountValue);
+  const hasPositiveAmount =
+    amountBN === undefined ? true : !amountBN.isNaN() && amountBN.gt(0);
+  const primaryRowCount =
+    (action === 'borrow' || action === 'repay') && hasPositiveAmount ? 2 : 1;
+  let secondaryRowCount = 0;
   if (action === 'supply') {
-    secondaryRowCount = 3;
+    secondaryRowCount =
+      (showApyDetail ? 1 : 0) + 1 + (effectiveShowSwapOrBridge ? 1 : 0);
+  } else if (action === 'borrow') {
+    secondaryRowCount = showApyDetail ? 1 : 0;
   } else if (action === 'repay') {
-    secondaryRowCount = 2;
-  } else if (action === 'withdraw') {
-    secondaryRowCount = 0;
+    secondaryRowCount = effectiveShowSwapOrBridge ? 1 : 0;
   }
   const showSecondaryInfo = secondaryRowCount > 0;
-  const hasTallLastRow = action === 'supply' || action === 'repay';
+  const hasTallLastRow =
+    effectiveShowSwapOrBridge && (action === 'supply' || action === 'repay');
 
   return (
     <YStack
       testID="borrow-info-section-skeleton"
       width="100%"
-      p="$3.5"
+      px="$3.5"
       pt="$5"
+      pb={hasTallLastRow ? '$3.5' : '$5'}
       borderRadius="$3"
       borderWidth={StyleSheet.hairlineWidth}
       borderColor="$borderSubdued"
@@ -86,7 +107,7 @@ export function BorrowInfoSectionSkeleton({
           <InfoRowSkeleton key={`primary-${index}`} highlight />
         ))}
       </YStack>
-      {showSecondaryInfo ? <Divider my="$5" /> : null}
+      {primaryRowCount > 0 && showSecondaryInfo ? <Divider my="$5" /> : null}
       {showSecondaryInfo ? (
         <YStack gap="$6">
           {Array.from({ length: secondaryRowCount }).map((_, index) => (

@@ -1,15 +1,24 @@
 import BigNumber from 'bignumber.js';
 
 import type { ColorTokens } from '@onekeyhq/components';
+import { getDirectoryLoanRouteKey } from '@onekeyhq/kit/src/utils/loanRouteKey';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
-import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
+import {
+  EBorrowProviderEnum,
+  type IBorrowMarketItem,
+} from '@onekeyhq/shared/types/staking';
+import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 
 import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
-import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
+import {
+  filterUnsupportedAaveNativeReserveAssets,
+  shouldUseAaveNativeGateway,
+} from '../../../Borrow/components/borrowNativeReserve.utils';
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import {
   EARN_DESKTOP_LOAN_LTV,
@@ -21,7 +30,6 @@ import {
   toLoanPositionNetApy,
   toLtvFraction,
 } from '../../components/desktopHome/earnDesktopHome.utils';
-import { getDirectoryLoanRouteKey } from '../../components/desktopHome/earnDesktopLoans.utils';
 import {
   EARN_ASSET_CLASS_ORDER,
   isInAssetPick,
@@ -29,6 +37,8 @@ import {
   matchesAssetPickContract,
   scopeAssetSelectTokens,
 } from '../EarnAssetSelect/earnAssetSelect.utils';
+
+import { isAaveWrappedNativeCollateralRoute } from './loanWrappedFunding';
 
 import type { ILoanLtvTone } from './loanLtvBar.types';
 import type { IHealthFactorDetail } from '../../../Borrow/components/healthFactorValueColor';
@@ -177,6 +187,10 @@ function addOption({
 function getMarketAssets(
   { market, reserves }: IEarnDesktopMarketReserves,
   directoryRouteKey?: string,
+  keepDirectorySides: { collateral?: boolean; borrow?: boolean } = {
+    collateral: true,
+    borrow: true,
+  },
 ) {
   if (!reserves) {
     return { collateral: [], borrow: [] };
@@ -192,13 +206,21 @@ function getMarketAssets(
   const target = directoryRouteKey?.startsWith(marketPrefix)
     ? directoryRouteKey.slice(marketPrefix.length).split('|')
     : undefined;
-  const collateral = dropWrappedTwins(available, target?.[0], market.networkId);
+  const collateral = dropWrappedTwins(
+    available,
+    keepDirectorySides.collateral ? target?.[0] : undefined,
+    market.networkId,
+  );
   const loans = filterUnsupportedAaveNativeReserveAssets({
     assets: reserves.borrow?.assets,
     networkId: market.networkId,
     providerName: market.provider,
   }).filter(isBorrowAssetVisible);
-  const borrow = dropWrappedTwins(loans, target?.[1], market.networkId);
+  const borrow = dropWrappedTwins(
+    loans,
+    keepDirectorySides.borrow ? target?.[1] : undefined,
+    market.networkId,
+  );
   return { collateral, borrow };
 }
 
@@ -283,6 +305,13 @@ export function changeLoanPickNetwork(
     : { ...pick, networkId };
 }
 
+const WRAPPED_SOL_MINT = 'So11111111111111111111111111111111111111112';
+const isWrappedSolBorrow = (pick: IEarnAssetPick) =>
+  pick.kind === 'token' &&
+  pick.networkId === getNetworkIdsMap().sol &&
+  pick.symbol === 'SOL' &&
+  pick.contractAddress === WRAPPED_SOL_MINT;
+
 /**
  * Every market and pair the two picks take in: a token on a side, or any
  * token of a kind there, on the picks' network or on every network. Never a
@@ -294,9 +323,11 @@ export function buildLoanRoutesForPicks({
   borrow,
   stableSymbols,
   directoryRouteKey,
+  borrowReserveKey,
 }: {
   markets: IEarnDesktopMarketReserves[];
   directoryRouteKey?: string;
+  borrowReserveKey?: string;
   collateral: IEarnAssetPick;
   borrow: IEarnAssetPick;
   stableSymbols: Set<string>;
@@ -304,12 +335,13 @@ export function buildLoanRoutesForPicks({
   const routes: ILoanRoute[] = [];
   markets.forEach((entry) => {
     // The public directory lists WETH separately even where ETH is also
-    // available. Keep that route when the user explicitly picked its row.
+    // available. Keep each explicit token side when the user switches the
+    // opposite side to an asset class.
     const explicitPair = collateral.kind === 'token' && borrow.kind === 'token';
-    const assets = getMarketAssets(
-      entry,
-      explicitPair ? directoryRouteKey : undefined,
-    );
+    const assets = getMarketAssets(entry, directoryRouteKey, {
+      collateral: collateral.kind === 'token',
+      borrow: borrow.kind === 'token',
+    });
     const { networkId } = entry.market;
     const supplied = assets.collateral.filter((asset) =>
       isInAssetPick({
@@ -320,15 +352,29 @@ export function buildLoanRoutesForPicks({
         stableSymbols,
       }),
     );
-    const lent = assets.borrow.filter((asset) =>
-      isInAssetPick({
+    const lent = assets.borrow.filter((asset) => {
+      if (borrowReserveKey && isWrappedSolBorrow(borrow)) {
+        return (
+          asset.token.symbol === 'SOL' &&
+          asset.token.networkId === networkId &&
+          asset.token.decimals === 9 &&
+          (asset.token.address === '' ||
+            asset.token.address === WRAPPED_SOL_MINT) &&
+          entry.market.provider.toLowerCase() === EBorrowProviderEnum.Kamino &&
+          Boolean(asset.reserveAddress) &&
+          borrow.networkId === networkId &&
+          borrowReserveKey ===
+            `${buildBorrowMarketKey(entry.market)}|${asset.reserveAddress}`
+        );
+      }
+      return isInAssetPick({
         symbol: asset.token.symbol,
         contractAddress: asset.token.address,
         networkId,
         pick: borrow,
         stableSymbols,
-      }),
-    );
+      });
+    });
     supplied.forEach((supply) => {
       lent.forEach((loan) => {
         if (
@@ -448,10 +494,10 @@ export function buildLoanSelectTokens({
 }): IEarnAssetSelectToken[] {
   const bySymbol = new Map<string, IEarnAssetSelectToken>();
   markets.forEach((entry) => {
-    const assets = getMarketAssets(
-      entry,
-      collateral?.kind === 'class' ? undefined : directoryRouteKey,
-    );
+    const assets = getMarketAssets(entry, directoryRouteKey, {
+      collateral: collateral?.kind !== 'class',
+      borrow: true,
+    });
     if (side === 'supply') {
       assets.collateral.forEach((asset) => {
         const lendsAgainst = assets.borrow.some(
@@ -718,18 +764,35 @@ export function getLoanBorrowOptions({
 export function pickLoanBorrowPick({
   markets,
   directoryRouteKey,
+  borrowReserveKey,
   collateral,
   current,
   stableSymbols,
   networkId,
 }: {
   directoryRouteKey?: string;
+  borrowReserveKey?: string;
   markets: IEarnDesktopMarketReserves[];
   collateral: IEarnAssetPick;
   current: IEarnAssetPick;
   stableSymbols: Set<string>;
   networkId?: string;
 }): IEarnAssetPick | undefined {
+  // Native reserves do not appear in the selector's contract list.
+  if (
+    borrowReserveKey &&
+    isWrappedSolBorrow(current) &&
+    current.networkId === networkId &&
+    buildLoanRoutesForPicks({
+      markets,
+      directoryRouteKey,
+      borrowReserveKey,
+      collateral,
+      borrow: current,
+      stableSymbols,
+    }).length
+  )
+    return current;
   const lent = scopeAssetSelectTokens(
     buildLoanSelectTokens({
       markets,
@@ -1599,32 +1662,55 @@ export function hasLoanSupplySettled({
   );
 }
 
-export function loanOperationKey(
-  {
-    route,
-    networkAccountId,
-    accountAddress,
-  }: {
-    route: ILoanRoute;
-    networkAccountId: string;
-    accountAddress: string;
-  },
-  step: 'approval' | 'supply' | 'delegation' | 'borrow',
-) {
-  const networkId = route.market.networkId;
-  return JSON.stringify([
-    'loan-operation',
-    step,
-    networkAccountId,
-    networkId,
-    normalizeTaskAccountAddress(networkId, accountAddress),
-    route.market.provider.toLowerCase(),
-    normalizeTaskAccountAddress(networkId, route.market.marketAddress),
-    normalizeTaskAccountAddress(
+type ILoanOperationOwner = {
+  route: ILoanRoute;
+  networkAccountId: string;
+  accountAddress: string;
+};
+
+type ILoanOperationStep = 'approval' | 'supply' | 'delegation' | 'borrow';
+
+// Always claim the shared native scope for new Aave supplies. Older builds
+// could use the ERC20 scope, including in a borrow's source receipt. Read
+// that exact scope from either entrance and settle it in place.
+export function loanOperationKeys(
+  { route, networkAccountId, accountAddress }: ILoanOperationOwner,
+  step: ILoanOperationStep,
+): [string] | [string, string] {
+  const { market, collateral } = route;
+  const { networkId } = market;
+  const key = (reserve: string) =>
+    JSON.stringify([
+      'loan-operation',
+      step,
+      networkAccountId,
       networkId,
-      step === 'borrow' || step === 'delegation'
-        ? route.borrow.reserveAddress
-        : route.collateral.reserveAddress,
-    ),
-  ]);
+      normalizeTaskAccountAddress(networkId, accountAddress),
+      market.provider.toLowerCase(),
+      normalizeTaskAccountAddress(networkId, market.marketAddress),
+      normalizeTaskAccountAddress(networkId, reserve),
+    ]);
+  if (step === 'borrow' || step === 'delegation')
+    return [key(route.borrow.reserveAddress)];
+  if (isAaveWrappedNativeCollateralRoute(route))
+    return [key(''), key(collateral.reserveAddress)];
+  if (
+    !collateral.address &&
+    shouldUseAaveNativeGateway({
+      networkId,
+      providerName: market.provider,
+      reserveAddress: collateral.reserveAddress,
+    })
+  ) {
+    const wrapped = wrappedTokens.find((item) => item.networkId === networkId);
+    if (wrapped) return [key(''), key(wrapped.address)];
+  }
+  return [key(collateral.reserveAddress)];
+}
+
+export function loanOperationKey(
+  owner: ILoanOperationOwner,
+  step: ILoanOperationStep,
+) {
+  return loanOperationKeys(owner, step)[0];
 }
