@@ -93,6 +93,7 @@ describe('ServiceSetting.clearCacheOnApp', () => {
           localNFTs: { clearRawData: jest.fn() },
           customTokens: { clearRawData: jest.fn() },
         },
+        serviceToken: { clearAccountTokensRuntimeCache: jest.fn() },
         servicePrivacyChain: { clearLocalWalletCaches },
       },
     });
@@ -112,59 +113,56 @@ describe('ServiceSetting.clearCacheOnApp', () => {
     expect(clearLocalWalletCaches).toHaveBeenCalledTimes(1);
   });
 
-  it('clears aggregateToken, localTokens, localNFTs, runtime token caches, and emits RefreshTokenList when clearing tokenAndNFT', async () => {
-    const order: string[] = [];
-    const clearAccountTokensRuntimeCache = jest.fn(async () => {
-      order.push('runtimeCache');
-    });
-    const clearLocalTokens = jest.fn(async () => {
-      order.push('localTokens');
-    });
-    const clearAggregateToken = jest.fn(async () => {
-      order.push('aggregateToken');
-    });
-    const clearLocalNFTs = jest.fn(async () => {
-      order.push('localNFTs');
-    });
-    const emitSpy = jest.spyOn(appEventBus, 'emit');
-    const service = new ServiceSetting({
-      backgroundApi: {
-        simpleDb: {
-          appStatus: {},
-          localTokens: { clearRawData: clearLocalTokens },
-          aggregateToken: { clearRawData: clearAggregateToken },
-          localNFTs: { clearRawData: clearLocalNFTs },
+  it.each([true, false])(
+    'refreshes once after clearing selected token data (customToken=%s)',
+    async (customToken) => {
+      const order: string[] = [];
+      const record = (step: string) => async () => {
+        await Promise.resolve();
+        order.push(step);
+      };
+      const onRefresh = () => {
+        order.push('refresh');
+      };
+      const service = new ServiceSetting({
+        backgroundApi: {
+          simpleDb: {
+            appStatus: {},
+            localTokens: { clearRawData: record('localTokens') },
+            aggregateToken: { clearRawData: record('aggregateToken') },
+            localNFTs: { clearRawData: record('localNFTs') },
+            customTokens: { clearRawData: record('customTokens') },
+          },
+          serviceToken: {
+            clearAccountTokensRuntimeCache: record('runtimeCache'),
+          },
+          servicePrivacyChain: { clearLocalWalletCaches: record('privacy') },
         },
-        serviceToken: {
-          clearAccountTokensRuntimeCache,
-        },
-        servicePrivacyChain: {
-          clearLocalWalletCaches: jest.fn().mockResolvedValue(undefined),
-        },
-      },
-    });
-
-    try {
-      await service.clearCacheOnApp({
-        ...oneKeyIdOnlyValues,
-        oneKeyId: false,
-        tokenAndNFT: true,
       });
 
-      expect(order).toEqual([
-        'runtimeCache',
-        'localTokens',
-        'aggregateToken',
-        'localNFTs',
-      ]);
-      expect(emitSpy).toHaveBeenCalledWith(
-        EAppEventBusNames.RefreshTokenList,
-        undefined,
-      );
-    } finally {
-      emitSpy.mockRestore();
-    }
-  });
+      appEventBus.on(EAppEventBusNames.RefreshTokenList, onRefresh);
+      try {
+        await service.clearCacheOnApp({
+          ...oneKeyIdOnlyValues,
+          oneKeyId: false,
+          tokenAndNFT: true,
+          customToken,
+        });
+        expect(order).toEqual([
+          'runtimeCache',
+          'localTokens',
+          'aggregateToken',
+          'localNFTs',
+          'privacy',
+          ...(customToken ? ['customTokens'] : []),
+          'runtimeCache',
+          'refresh',
+        ]);
+      } finally {
+        appEventBus.off(EAppEventBusNames.RefreshTokenList, onRefresh);
+      }
+    },
+  );
 
   it('marks OneKey ID logout failures for automatic toast and preserves the error', async () => {
     const error = new OneKeyLocalError('OneKey ID session read failed');

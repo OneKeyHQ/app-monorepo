@@ -354,11 +354,10 @@ class ServiceSetting extends ServiceBase {
     if (values.tokenAndNFT) {
       // clear token and nft (runtime caches first so stale snapshots cannot
       // serve cleared balances before the next home refresh completes)
-      await this.backgroundApi.serviceToken?.clearAccountTokensRuntimeCache?.();
+      await this.backgroundApi.serviceToken.clearAccountTokensRuntimeCache();
       await this.backgroundApi.simpleDb.localTokens.clearRawData();
       await this.backgroundApi.simpleDb.aggregateToken.clearRawData();
       await this.backgroundApi.simpleDb.localNFTs.clearRawData();
-      appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
     }
     if (values.transactionHistory) {
       // clear transaction history
@@ -413,6 +412,11 @@ class ServiceSetting extends ServiceBase {
     if (values.serverNetworks) {
       await this.backgroundApi.simpleDb.serverNetwork.clearRawData();
       await this.backgroundApi.simpleDb.recentNetworks.clearRawData();
+    }
+    if (values.tokenAndNFT) {
+      // Reads during cleanup may have repopulated Home with old custom tokens.
+      await this.backgroundApi.serviceToken.clearAccountTokensRuntimeCache();
+      appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
     }
     if (values.perpsData) {
       // Recovery exit for a perp record IndexedDB can no longer read. Runtime
