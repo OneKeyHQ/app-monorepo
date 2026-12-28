@@ -6070,6 +6070,7 @@
   "scan.screen_blurred_for_security": "เราทำให้หน้าจอของคุณเบลอเพื่อความปลอดภัย แต่จะไม่ส่งผลต่อการสแกน",
   "scan.select_a_photo": "เลือกรูปภาพ",
   "scan.show_qr_code_steps": "หากต้องการแสดง QR Code ของคุณ ให้ไปที่ Connect App Wallet > QR Code > OneKey Wallet บนอุปกรณ์ของคุณ",
+  "scan_flashlight__title": "ไฟฉาย",
   "scan_qr_code_to_verify_details": "สแกนรหัส QR ด้วยอุปกรณ์ของคุณเพื่อตรวจสอบรายละเอียด",
   "scan_to_create_an_address": "สแกนเพื่อสร้างที่อยู่",
   "scanning_text": "การสแกน",

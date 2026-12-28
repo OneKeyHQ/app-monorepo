@@ -6070,6 +6070,7 @@
   "scan.screen_blurred_for_security": "Ми розмитили ваш екран для безпеки, але це не вплине на ваше сканування",
   "scan.select_a_photo": "Виберіть фото",
   "scan.show_qr_code_steps": "Щоб показати свій QR-код, перейдіть до Connect App Wallet > QR Code > OneKey Wallet на своєму пристрої",
+  "scan_flashlight__title": "Ліхтарик",
   "scan_qr_code_to_verify_details": "Відскануйте QR-код своїм пристроєм, щоб перевірити деталі.",
   "scan_to_create_an_address": "Скануйте, щоб створити адресу",
   "scanning_text": "Сканування",

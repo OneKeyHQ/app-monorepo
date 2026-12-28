@@ -6070,6 +6070,7 @@
   "scan.screen_blurred_for_security": "Wir haben Ihren Bildschirm aus Sicherheitsgründen verschwommen dargestellt, aber das beeinträchtigt Ihren Scan nicht",
   "scan.select_a_photo": "Wählen Sie ein Foto aus",
   "scan.show_qr_code_steps": "Um Ihren QR-Code anzuzeigen, gehen Sie zu Connect App Wallet > QR Code > OneKey Wallet auf Ihrem Gerät",
+  "scan_flashlight__title": "Taschenlampe",
   "scan_qr_code_to_verify_details": "Scannen Sie den QR-Code mit Ihrem Gerät, um die Details zu überprüfen.",
   "scan_to_create_an_address": "Scannen, um eine Adresse zu erstellen",
   "scanning_text": "Scannen",

@@ -6070,6 +6070,7 @@
   "scan.screen_blurred_for_security": "Abbiamo sfocato il tuo schermo per sicurezza, ma non influirà sulla tua scansione",
   "scan.select_a_photo": "Seleziona una foto",
   "scan.show_qr_code_steps": "Per mostrare il tuo codice QR, vai su Connect App Wallet > Codice QR > OneKey Wallet sul tuo dispositivo",
+  "scan_flashlight__title": "Torcia",
   "scan_qr_code_to_verify_details": "Scansiona il codice QR con il tuo dispositivo per verificare i dettagli.",
   "scan_to_create_an_address": "Scansiona per creare un indirizzo",
   "scanning_text": "Scansione",

@@ -6070,6 +6070,7 @@
   "scan.screen_blurred_for_security": "हमने आपकी सुरक्षा के लिए आपकी स्क्रीन को धुंधला कर दिया है, लेकिन इससे आपके स्कैन पर कोई प्रभाव नहीं पड़ेगा",
   "scan.select_a_photo": "एक फ़ोटो चुनें",
   "scan.show_qr_code_steps": "अपना QR कोड दिखाने के लिए, अपने उपकरण पर Connect App Wallet > QR Code > OneKey Wallet पर जाएं",
+  "scan_flashlight__title": "टॉर्च",
   "scan_qr_code_to_verify_details": "अपने उपकरण के साथ QR कोड स्कैन करें और विवरणों की पुष्टि करें।",
   "scan_to_create_an_address": "पता बनाने के लिए स्कैन करें",
   "scanning_text": "स्कैनिंग",

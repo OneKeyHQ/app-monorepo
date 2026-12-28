@@ -6070,6 +6070,7 @@
   "scan.screen_blurred_for_security": "আমরা আপনার স্ক্রিনটি নিরাপত্তির জন্য ঝাপসা করেছি, কিন্তু এটি আপনার স্ক্যানের উপর কোনও প্রভাব ফেলবে না",
   "scan.select_a_photo": "একটি ছবি নির্বাচন করুন",
   "scan.show_qr_code_steps": "আপনার QR কোড দেখানোর জন্য, আপনার ডিভাইসে Connect App Wallet > QR Code > OneKey Wallet এ যান",
+  "scan_flashlight__title": "ফ্ল্যাশলাইট",
   "scan_qr_code_to_verify_details": "আপনার ডিভাইস দিয়ে QR কোডটি স্ক্যান করুন বিস্তারিত তথ্য যাচাই করতে।",
   "scan_to_create_an_address": "ঠিকানা তৈরি করতে স্ক্যান করুন",
   "scanning_text": "স্ক্যানিং",

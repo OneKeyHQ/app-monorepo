@@ -6075,6 +6075,7 @@ export enum ETranslations {
   scan_screen_blurred_for_security = 'scan.screen_blurred_for_security',
   scan_select_a_photo = 'scan.select_a_photo',
   scan_show_qr_code_steps = 'scan.show_qr_code_steps',
+  scan_flashlight__title = 'scan_flashlight__title',
   scan_qr_code_to_verify_details = 'scan_qr_code_to_verify_details',
   scan_to_create_an_address = 'scan_to_create_an_address',
   scanning_text = 'scanning_text',

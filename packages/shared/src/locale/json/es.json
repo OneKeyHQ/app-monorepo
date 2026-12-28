@@ -6070,6 +6070,7 @@
   "scan.screen_blurred_for_security": "Hemos difuminado tu pantalla por seguridad, pero esto no afectará tu escaneo",
   "scan.select_a_photo": "Seleccione una foto",
   "scan.show_qr_code_steps": "Para mostrar tu código QR, ve a Connect App Wallet > Código QR > OneKey Wallet en tu dispositivo",
+  "scan_flashlight__title": "Linterna",
   "scan_qr_code_to_verify_details": "Escanee el código QR con su dispositivo para verificar los detalles.",
   "scan_to_create_an_address": "Escanea para crear una dirección",
   "scanning_text": "Exploración",

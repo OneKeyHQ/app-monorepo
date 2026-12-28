@@ -3,7 +3,12 @@
 import { StrictMode, createRef } from 'react';
 
 import { useNavigation } from '@react-navigation/native';
-import { act, render } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen as testScreen,
+} from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
@@ -12,7 +17,13 @@ import { ScanCamera } from './index.native';
 import type { IScanCameraRef, IScanFocusRequest } from './types';
 import type { IMultiQrSymbol } from '../../utils/multiQrSymbols';
 
+type ITorchListener = (
+  generation: number,
+  available: boolean,
+  enabled: boolean,
+) => void;
 type IViewProps = {
+  hybridRef: (view: unknown) => void;
   active: boolean;
   cameraId?: string;
   frozen?: boolean;
@@ -43,6 +54,40 @@ let mockViewProps: IViewProps | undefined;
 let mockViewMounts = 0;
 let mockViewUnmounts = 0;
 
+let mockAppStateChange: (state: string) => void;
+jest.mock('react-native', () => ({
+  AppState: {
+    addEventListener: (_name: string, listener: typeof mockAppStateChange) => {
+      mockAppStateChange = listener;
+      return { remove: jest.fn() };
+    },
+  },
+}));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/shared/src/locale', () => ({
+  ETranslations: { scan_flashlight__title: 'Flashlight' },
+}));
+jest.mock('@onekeyhq/components', () => ({
+  IconButton: (props: {
+    accessibilityLabel: string;
+    role: string;
+    'aria-checked': boolean;
+    icon: string;
+    onPress: () => void;
+  }) => (
+    <button
+      type="button"
+      role={props.role}
+      aria-label={props.accessibilityLabel}
+      aria-checked={props['aria-checked']}
+      onClick={props.onPress}
+    >
+      {props.icon}
+    </button>
+  ),
+}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNativeIOSMacCatalyst: false },
@@ -106,6 +151,114 @@ beforeEach(() => {
   mockViewProps = undefined;
   mockViewMounts = 0;
   mockViewUnmounts = 0;
+});
+
+function attachTorch() {
+  const setTorch = jest.fn();
+  const setTorchListener = jest.fn<void, [ITorchListener]>();
+  act(() => view().hybridRef({ setTorch, setTorchListener }));
+  const listener = setTorchListener.mock.calls[0][0];
+  return {
+    setTorch,
+    report: (...args: Parameters<ITorchListener>) =>
+      act(() => listener(...args)),
+  };
+}
+
+test('torch follows the device while live frames keep the same capture', () => {
+  useTestNavigation(createNavigation());
+  const scan = jest.fn();
+  render(<ScanCamera handleScanResult={scan} />);
+  const { onFrameText } = view();
+  const torch = attachTorch();
+  torch.report(1, true, false);
+  expect(testScreen.queryByRole('switch')).toBeNull();
+  act(() => view().onReady(1, 'back'));
+  torch.report(1, true, false);
+  const button = testScreen.getByRole('switch', {
+    name: 'Flashlight',
+    checked: false,
+  });
+  expect(button.textContent).toBe('NoFlashOutline');
+  fireEvent.click(button);
+  expect(torch.setTorch).toHaveBeenCalledWith(1, true);
+  torch.report(1, true, false);
+  expect(button.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(button);
+  torch.report(1, true, true);
+  expect(button.getAttribute('aria-checked')).toBe('true');
+  expect(button.textContent).toBe('FlashSolid');
+  onFrameText('demo', 1);
+  fireEvent.click(button);
+  expect(torch.setTorch).toHaveBeenLastCalledWith(1, false);
+  torch.report(1, true, false);
+  expect(view().onFrameText).toBe(onFrameText);
+  expect(mockViewMounts).toBe(1);
+  expect(scan.mock.calls).toEqual([['demo']]);
+});
+
+test('legacy views, missing flash, retired camera and errors hide the switch', () => {
+  useTestNavigation(createNavigation());
+  const { rerender } = render(<ScanCamera cameraId="missing" />);
+  act(() => {
+    view().hybridRef({});
+    view().onReady(1);
+  });
+  expect(view()).not.toHaveProperty('torch');
+  expect(testScreen.queryByRole('switch')).toBeNull();
+  const torch = attachTorch();
+  torch.report(1, false, false);
+  expect(testScreen.queryByRole('switch')).toBeNull();
+  torch.report(1, true, true);
+  rerender(<ScanCamera focusRequest={{ id: 1, x: 0.5, y: 0.5 }} />);
+  expect(view().cameraId).toBe('');
+  rerender(<ScanCamera />);
+  expect(view().focusRequest).toEqual({ id: 0, x: -1, y: -1 });
+  act(() => view().onReady(2, 'front'));
+  torch.report(1, true, true);
+  expect(testScreen.queryByRole('switch')).toBeNull();
+  act(() => view().onReady(3, 'back'));
+  torch.report(3, true, true);
+  act(() => view().onError('permission-denied', '', 3));
+  torch.report(3, true, true);
+  expect(testScreen.queryByRole('switch')).toBeNull();
+});
+
+test('background, freeze, blur and disposal retire torch state', () => {
+  const navigation = createNavigation();
+  useTestNavigation(navigation);
+  const ref = createRef<IScanCameraRef>();
+  const { rerender } = render(<ScanCamera ref={ref} />);
+  const torch = attachTorch();
+  act(() => view().onReady(1));
+  torch.report(1, true, true);
+  act(() => mockAppStateChange('background'));
+  expect(torch.setTorch).toHaveBeenCalledWith(1, false);
+  torch.report(1, false, false);
+  expect(testScreen.queryByRole('switch')).toBeNull();
+  act(() => mockAppStateChange('active'));
+  torch.report(1, true, false);
+  expect(testScreen.getByRole('switch', { checked: false })).toBeTruthy();
+  rerender(<ScanCamera ref={ref} frozen />);
+  expect(testScreen.queryByRole('switch')).toBeNull();
+  rerender(<ScanCamera ref={ref} frozen={false} />);
+  torch.report(1, true, true);
+  navigation.isFocused.mockReturnValue(false);
+  act(() => navigation.emit('blur'));
+  expect(view().active).toBe(false);
+  expect(testScreen.queryByRole('switch')).toBeNull();
+  navigation.isFocused.mockReturnValue(true);
+  act(() => navigation.emit('focus'));
+  const resumed = attachTorch();
+  act(() => view().onReady(1));
+  torch.report(1, true, true);
+  expect(testScreen.queryByRole('switch')).toBeNull();
+  resumed.report(1, true, false);
+  expect(testScreen.getByRole('switch', { checked: false })).toBeTruthy();
+  act(() => ref.current?.dispose());
+  resumed.report(1, true, true);
+  expect(testScreen.queryByRole('switch')).toBeNull();
+  expect(view().active).toBe(false);
 });
 
 test('parent dismissal pauses at once and a cancelled gesture resumes the same camera', () => {

@@ -6070,6 +6070,7 @@
   "scan.screen_blurred_for_security": "セキュリティのために画面をぼかしていますが、スキャンには影響しません",
   "scan.select_a_photo": "写真を選択",
   "scan.show_qr_code_steps": "QRコードを表示するには、デバイスでConnect App Wallet > QR Code > OneKey Walletに移動してください",
+  "scan_flashlight__title": "フラッシュライト",
   "scan_qr_code_to_verify_details": "デバイスでQRコードをスキャンして詳細を確認してください。",
   "scan_to_create_an_address": "スキャンしてアドレスを作成",
   "scanning_text": "スキャニング",

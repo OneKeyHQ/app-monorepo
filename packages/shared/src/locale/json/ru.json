@@ -6070,6 +6070,7 @@
   "scan.screen_blurred_for_security": "Мы размыли ваш экран для безопасности, но это не повлияет на ваше сканирование",
   "scan.select_a_photo": "Выберите фотографию",
   "scan.show_qr_code_steps": "Чтобы показать свой QR-код, перейдите в Connect App Wallet > QR Code > OneKey Wallet на вашем устройстве",
+  "scan_flashlight__title": "Фонарик",
   "scan_qr_code_to_verify_details": "Отсканируйте QR-код с помощью вашего устройства, чтобы проверить детали.",
   "scan_to_create_an_address": "Сканируйте, чтобы создать адрес",
   "scanning_text": "Сканирование",

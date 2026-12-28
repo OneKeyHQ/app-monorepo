@@ -167,6 +167,7 @@ jest.mock('../components', () => {
       mockResetCapture = props.onResetAnimationData;
       React.useImperativeHandle(ref, () => ({
         dispose: () => mockCloseOrder.push('dispose'),
+        turnOffTorch: () => mockCloseOrder.push('torch-off'),
       }));
       return (
         <div
@@ -262,7 +263,10 @@ test.each([
   await waitFor(() => expect(mockRouteCallback).toHaveBeenCalledTimes(1));
   const [{ onResultDismiss }] = mockRouteCallback.mock.calls[0];
 
-  if (parserOwnsClose) expect(onResultDismiss?.()).toBe(true);
+  if (parserOwnsClose) {
+    expect(onResultDismiss?.()).toBe(true);
+    expect(mockCloseOrder).toEqual(['dispose']);
+  }
   const [, beforeRemove] = mockAddListener.mock.calls[0];
   beforeRemove();
   unmount();
@@ -293,6 +297,7 @@ test('accepts one photo scan from picker launch through parsing', async () => {
   const albumButton = screen.getByTestId(ScanQrCodeTestIDs.openPhotoBtn);
   fireEvent.click(albumButton);
   fireEvent.click(albumButton);
+  expect(mockCloseOrder).toEqual(['torch-off']);
   await act(async () => picker.resolve({ canceled: false, uri: 'image' }));
   fireEvent.click(albumButton);
   await act(async () => decode.resolve('photo code'));

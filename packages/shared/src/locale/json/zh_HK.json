@@ -6070,6 +6070,7 @@
   "scan.screen_blurred_for_security": "爲了安全起見，我們已對屏幕進行模糊處理，但這不會影響您的掃描。",
   "scan.select_a_photo": "選擇一張圖片",
   "scan.show_qr_code_steps": "要顯示您的二維碼，請在您的裝置上前往「連接 App 錢包」>「 二維碼」>「OneKey Wallet」",
+  "scan_flashlight__title": "電筒",
   "scan_qr_code_to_verify_details": "使用您的裝置掃描二維碼以驗證詳細資訊",
   "scan_to_create_an_address": "掃描以創建地址",
   "scanning_text": "掃描",
