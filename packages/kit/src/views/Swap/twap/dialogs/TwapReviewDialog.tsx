@@ -73,7 +73,6 @@ import {
 } from '../../utils/swapReviewRebuildStateMachine';
 import {
   createTwapSubmissionTracker,
-  getProtectionRange,
   getTwapTradeFields,
 } from '../utils/twapAnalytics';
 import {
@@ -737,7 +736,7 @@ function TwapReviewDialogContent({
       numberOfParts: snapshot.numberOfParts,
       intervalSeconds: snapshot.intervalSeconds,
       protectionMode: snapshot.protectionMode,
-      protectionRange: getProtectionRange(snapshot.priceProtectionPercent),
+      protectionRange: snapshot.priceProtectionPercent,
       highProtectionConfirmed: snapshot.highProtectionConfirmed,
     });
     const failed = phase === ESwapReviewRebuildPhase.Error;

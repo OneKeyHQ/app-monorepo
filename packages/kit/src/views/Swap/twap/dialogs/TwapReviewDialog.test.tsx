@@ -280,12 +280,14 @@ const built = {
 function openReview({
   native = false,
   accountId = 'hd-1--evm--1',
+  priceProtectionPercent = 5,
   receivingAddress,
   quoteShowTip,
   swapSource,
 }: {
   native?: boolean;
   accountId?: string;
+  priceProtectionPercent?: number;
   receivingAddress?: string;
   quoteShowTip?: IQuoteTip;
   swapSource?: ESwapSource;
@@ -304,7 +306,7 @@ function openReview({
       fromAmount: native ? '1' : '10',
       numberOfParts: 2,
       intervalSeconds: 300,
-      priceProtectionPercent: 5,
+      priceProtectionPercent,
       quote: {
         quoteShowTip,
         provider: SWAP_TWAP_PROVIDER,
@@ -326,6 +328,18 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockWindowHeight = 800;
 });
+
+it.each([0.01, 40, 50, 80, 99.99])(
+  'reports the exact protection percentage %s when review opens',
+  (priceProtectionPercent) => {
+    const open = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewOpen');
+    mockPrepare.mockReturnValueOnce(
+      Promise.withResolvers<ISwapTwapPreparedPlan>().promise,
+    );
+    openReview({ priceProtectionPercent });
+    expect(open.mock.calls[0][0].protectionRange).toBe(priceProtectionPercent);
+  },
+);
 
 it('times the visible tip separately while preparing the review in parallel', async () => {
   jest.useFakeTimers();
@@ -477,7 +491,7 @@ it('blocks creation after preparation fails and allows it after a successful reo
     swapType: 'TWAP',
     numberOfParts: 2,
     intervalSeconds: 300,
-    protectionRange: '5to15',
+    protectionRange: 5,
   });
   expect(ready.mock.calls.map(([event]) => event.status)).toEqual([
     'error',

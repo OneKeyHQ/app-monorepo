@@ -35,13 +35,8 @@ export type ISwapReviewOpen = Omit<ISwapReviewAnalyticsContext, 'orderId'> & {
   numberOfParts?: number;
   intervalSeconds?: number;
   protectionMode?: 'default' | 'percent' | 'rate';
-  protectionRange?:
-    | 'below1'
-    | '1to5'
-    | '5to15'
-    | '15to25'
-    | '25to40'
-    | '40plus';
+  // Exact TWAP percentage (50 means 50%). Older clients sent range labels.
+  protectionRange?: number;
   highProtectionConfirmed?: boolean;
   isAddReceiveAddress?: boolean;
   openDelayMs: number;
