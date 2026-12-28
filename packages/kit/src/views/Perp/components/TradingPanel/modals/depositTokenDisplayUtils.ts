@@ -5,23 +5,44 @@ import type { IPerpsDepositToken } from '@onekeyhq/kit-bg/src/states/jotai/atoms
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { MIN_DEPOSIT_AMOUNT } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
+import { isPerpsDirectDepositToken } from '../../../hooks/usePerpDepositUtils';
+
+// Bridge2 credits native Arbitrum USDC by transfer quantity, independent of its USD price.
+export const MIN_DIRECT_DEPOSIT_USDC = 5;
+
+export function meetsDirectDepositMinimum(tokenAmount: string) {
+  const amount = new BigNumber(tokenAmount);
+  return amount.isFinite() && amount.gte(MIN_DIRECT_DEPOSIT_USDC);
+}
+
 export function getPerpsDepositMinimumCheck({
   inputAmount,
   isUsdInput,
-  tokenPrice,
-  tokenDecimals,
+  token,
+  tokenAmount,
 }: {
   inputAmount: string;
   isUsdInput: boolean;
-  tokenPrice?: string;
-  tokenDecimals?: number;
+  token:
+    | Pick<
+        IPerpsDepositToken,
+        'networkId' | 'contractAddress' | 'price' | 'decimals'
+      >
+    | undefined;
+  tokenAmount: string;
 }) {
-  const tokenPriceBN = new BigNumber(tokenPrice || '0');
+  const tokenPriceBN = new BigNumber(token?.price || '0');
   if (!tokenPriceBN.isFinite() || tokenPriceBN.lte(0)) {
     return {
       value: false,
       minFromTokenAmount: '-',
     };
+  }
+
+  if (isPerpsDirectDepositToken(token)) {
+    return meetsDirectDepositMinimum(tokenAmount)
+      ? { value: true }
+      : { value: false, minFromTokenAmount: String(MIN_DIRECT_DEPOSIT_USDC) };
   }
 
   const inputAmountBN = new BigNumber(inputAmount || '0');
@@ -41,7 +62,7 @@ export function getPerpsDepositMinimumCheck({
     value: false,
     minFromTokenAmount: minFromTokenAmount
       .decimalPlaces(
-        Math.min(Number(tokenDecimals ?? 0), 8),
+        Math.min(Number(token?.decimals ?? 0), 8),
         BigNumber.ROUND_UP,
       )
       .toFixed(),
