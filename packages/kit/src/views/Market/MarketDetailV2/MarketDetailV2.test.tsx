@@ -41,6 +41,7 @@ const mockModule = (path: string, known: Record<string, unknown> = {}) =>
   './hooks/useMarketDetailChartMode',
   './hooks/useMarketDetailTabBarVisibility',
   './hooks/usePendingMarketAsset',
+  './hooks/StockShareTitleQuoteContext',
   './hooks/useSyncMarketWidgetQuote',
   './layouts/MarketDetailResponsiveLayout',
   './utils/marketDetailPagePreload',
