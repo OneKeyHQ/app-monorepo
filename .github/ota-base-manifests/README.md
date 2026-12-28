@@ -26,6 +26,13 @@ updates. Each manual PR can cover all three platforms. Repeat both steps only
 for platforms whose shipped build changes, even when the version stays the same.
 Routine OTA updates reuse the existing pins.
 
+**Replacing a build on `release/*`?** First check the approval file for the
+same version and platform on `x`. A missing file is allowed. If `x` approves
+a different build, CI skips archival on push and rejects manual retries.
+Ensure the replacement source commit is in the target branch history, then
+update the conflicting approval through a reviewed PR to `x` before pinning
+the replacement. You can use the archive produced by that merge.
+
 ### Verify the release build
 
 Open [release-ota-base-archive](https://github.com/OneKeyHQ/app-monorepo/actions/workflows/release-ota-base-archive.yml)
