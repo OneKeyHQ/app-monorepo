@@ -2413,6 +2413,41 @@ it('previews and submits a retained supply continuation as borrow only', () => {
   view.unmount();
 });
 
+it('lets the user reduce a retained loan only within refreshed borrowing power', () => {
+  mockDesktopDesign = true;
+  mockFacts = { ...mockFacts, borrowableNow: 0 };
+  const { getLoanRouteMetrics } =
+    jest.requireActual<typeof import('./loanRouter.utils')>(
+      './loanRouter.utils',
+    );
+  mockMetrics.mockImplementation(getLoanRouteMetrics);
+  try {
+    const view = render(<EarnLoanRouter />);
+    const submit = screen.getByTestId<HTMLButtonElement>('submit');
+    const borrow = screen.getByTestId<HTMLInputElement>(
+      'earn-loan-borrow-input',
+    );
+    fireEvent.change(borrow, { target: { value: '0.7462' } });
+    expect(borrow.disabled).toBe(false);
+    expect(borrow.value).toBe('0.7462');
+    expect(submit.disabled).toBe(true);
+
+    mockFacts = { ...mockFacts, borrowableNow: 0.6 };
+    view.rerender(<EarnLoanRouter />);
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(borrow, { target: { value: '0.5' } });
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    expect(mockStart).toHaveBeenCalledWith(
+      expect.objectContaining({ collateralAmount: '0', borrowAmount: '0.5' }),
+      expect.any(Function),
+    );
+    expect(mockSwap).not.toHaveBeenCalled();
+  } finally {
+    mockMetrics.mockImplementation(defaultMetrics);
+  }
+});
+
 it('clears a newly retained supply before publishing its preview and restores editing when it clears', () => {
   mockRun.fundedSupplyAmount = undefined;
   const view = render(
