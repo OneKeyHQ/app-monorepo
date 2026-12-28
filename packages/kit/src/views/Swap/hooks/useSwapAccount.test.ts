@@ -1760,6 +1760,7 @@ describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)',
         await result.current.history.refreshOrders();
       });
       expect(result.current.history.loading).toBe(true);
+      expect(result.current.history.selectedId).toBe('hd-wallet--0');
       expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
       expect(mockGetNetworkAccount).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -2245,6 +2246,7 @@ describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)',
       await act(async () => {});
       expect(mockRefreshTwapOrders).not.toHaveBeenCalled();
       expect(result.current.loading).toBe(true);
+      expect(result.current.selectedId).toBeUndefined();
       const updatedAddress = `0x${'b2'.repeat(20)}`;
       mockAccounts[0] = {
         ...mockAccounts[0],
@@ -2257,6 +2259,8 @@ describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)',
       };
       rerender();
       await act(async () => {});
+      expect(result.current.selectedId).toBe(account.indexedAccountId);
+      expect(result.current.selectedEvmDeriveType).toBe('ledgerLegacy');
       expect(mockRefreshTwapOrders.mock.calls).toEqual([
         [{ userAddress: updatedAddress }],
       ]);

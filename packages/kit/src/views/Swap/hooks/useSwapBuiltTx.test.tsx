@@ -513,7 +513,9 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
     it('clears the submitted recipient and amounts without hiding the entry', () => {
       const { store, consume } = reviewTwap();
       expect(store.get(swapToAnotherAccountAddressAtom())).toBe(recipient);
-      act(consume);
+      act(() => {
+        expect(consume()).toBe(true);
+      });
       expect(mockRecipientSettings).toEqual({
         swapToAnotherAccountSwitchOn: false,
         swapEnableRecipientAddress: true,
@@ -532,7 +534,7 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
       const { store, consume, isFocusedRef, rerender } = reviewTwap();
       isFocusedRef.current = false;
       rerender();
-      act(consume);
+      act(() => void consume());
       expect(
         store.get(swapToAnotherAccountAddressAtom()).address,
       ).toBeUndefined();
@@ -546,7 +548,7 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
       const { store, consume, isFocusedRef, rerender } = reviewTwap();
       isFocusedRef.current = false;
       rerender();
-      act(consume);
+      act(() => void consume());
       act(() => store.set(swapToAnotherAccountAddressAtom(), { ...recipient }));
       isFocusedRef.current = true;
       rerender();
@@ -563,7 +565,7 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
       mockRecipientSettings.swapToAnotherAccountSwitchOn = false;
       mockToAccountId = mockFromAccountId;
       rerender();
-      act(consume);
+      act(() => void consume());
       expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
       expect(store.get(swapToTokenAmountAtom()).value).toBe('');
       mockRecipientSettings.swapToAnotherAccountSwitchOn = true;
@@ -588,7 +590,9 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
         store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.STOCK);
         store.set(swapFromTokenAmountAtom(), stockInput);
       });
-      act(consume);
+      act(() => {
+        expect(consume()).toBe(false);
+      });
       expect(store.get(swapFromTokenAmountAtom())).toBe(stockInput);
       expect(store.get(swapToAnotherAccountAddressAtom())).toBe(recipient);
       expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
@@ -872,7 +876,7 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
           [submitted],
           [replacement],
         ]);
-        act(consumeInput);
+        act(() => void consumeInput());
         expect(mockClearSwapRecipientSelection.mock.calls).toEqual([
           [submitted],
         ]);
@@ -891,7 +895,7 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
 
       it('clears only the local draft without a selection ID', () => {
         const { store, consume } = reviewTwap();
-        act(consume);
+        act(() => void consume());
         expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);
         expect(mockClearSwapRecipientSelection).not.toHaveBeenCalled();
         expect(
@@ -919,7 +923,7 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
       act(() => {
         store.set(swapTwapProtectionRateAtom(), { ...target, rate: '1500.01' });
       });
-      act(consumeInput);
+      act(() => void consumeInput());
       expect(store.get(swapFromTokenAmountAtom()).value).toBe('1');
       expect(store.get(swapToAnotherAccountAddressAtom())).toBe(recipient);
     });
@@ -927,7 +931,7 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
     it('clears a submitted fixed rate order even if a refreshed quote changes its percentage', () => {
       const { store, consumeInput } = reviewWithFixedRate();
       act(() => store.set(swapTwapPriceProtectionPercentAtom(), (v) => v + 1));
-      act(consumeInput);
+      act(() => void consumeInput());
       expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
       expect(
         store.get(swapToAnotherAccountAddressAtom()).address,
@@ -1015,7 +1019,9 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
       const { store, consume } = review;
       act(() => change(review));
       const amount = store.get(swapFromTokenAmountAtom());
-      act(consume);
+      act(() => {
+        expect(consume()).toBe(false);
+      });
       expect(store.get(swapFromTokenAmountAtom())).toBe(amount);
       expect(store.get(swapToAnotherAccountAddressAtom())).toEqual(recipient);
       expect(mockRecipientSettings.swapToAnotherAccountSwitchOn).toBe(true);

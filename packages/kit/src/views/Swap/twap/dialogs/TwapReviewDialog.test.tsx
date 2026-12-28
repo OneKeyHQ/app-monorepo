@@ -42,6 +42,7 @@ import {
 import { showTwapReviewDialog } from './TwapReviewDialog';
 
 let mockDismissReview: () => void;
+const mockDismissStart = jest.fn();
 let mockWindowHeight = 800;
 jest.mock('react-native', () => ({
   ...jest.requireActual<typeof import('react-native')>('react-native'),
@@ -65,9 +66,11 @@ jest.mock('@onekeyhq/components', () => {
       ),
       show: ({
         renderContent,
+        onCloseStart,
         onClose,
       }: {
         renderContent: ReactElement;
+        onCloseStart?: () => void;
         onClose: () => void;
       }) => {
         const { unmount } = render(
@@ -76,6 +79,7 @@ jest.mock('@onekeyhq/components', () => {
           </IntlProvider>,
         );
         mockDismissReview = () => {
+          onCloseStart?.();
           unmount();
           onClose();
         };
@@ -297,6 +301,7 @@ function openReview({
   showTwapReviewDialog({
     title: 'Review',
     onOrderCreated: mockCreated,
+    onDismissStart: mockDismissStart,
     snapshot: {
       swapSource,
       accountId,
@@ -414,6 +419,7 @@ it('suppresses a late build error from a closed review', async () => {
   mockPrepare.mockReturnValueOnce(stale.promise);
   openReview();
   mockDismissReview();
+  expect(mockDismissStart).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledWith(
     expect.objectContaining({ closeStage: 'loading', closeReason: 'user' }),
@@ -683,6 +689,7 @@ describe('native TWAP wrap', () => {
     await submit();
     expect(mockSend).not.toHaveBeenCalled();
     expect(mockCreated).toHaveBeenCalledWith({ createTxId });
+    expect(mockDismissStart).not.toHaveBeenCalled();
     expect(report).toHaveBeenCalledTimes(1);
     expect(report).toHaveBeenCalledWith(
       expect.objectContaining({ stage: 'persist', status: 'recorded' }),
