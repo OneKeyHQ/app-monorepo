@@ -290,43 +290,65 @@ jobs:
           echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
           echo "Building platform: ${{ matrix.platform }}"
 
-      - name: Download pinned QA daily before checkout
-        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          python3 - <<'PY'
-          import hashlib, json, os, pathlib, shutil, urllib.request
-          from urllib.parse import urlsplit
-          platform = os.environ['PLATFORM']
-          build_id, digest = {
-              'ios': ('f54c55c3-e9a8-484c-880f-2a7da7b68b9b', '0bd9af5e8509ffa39c6e7aa389b556fdec4cb49bb269a2f0e42b028b3cd67445'),
-              'android': ('6656a59e-99bc-44c5-b48f-a6313bee7e60', 'd7b1eb09c4e3fddab61b7ddbbebf75cb167bd6aa5efe4c0a5dee8c75686123d1'),
-          }[platform]
-          query = 'query { builds { byId(buildId: "' + build_id + '") { id status platform artifacts { buildUrl } } } }'
-          req = urllib.request.Request('https://api.expo.dev/graphql', data=json.dumps({'query':query}).encode(), headers={'Content-Type':'application/json', 'Authorization':'Bearer ' + os.environ.pop('EXPO_TOKEN')})
-          with urllib.request.urlopen(req,timeout=45) as resp:
-              build = json.load(resp)['data']['builds']['byId']
-          if build['id'] != build_id or build['platform'].lower() != platform or build['status'] != 'FINISHED':
-              raise SystemExit('Unexpected QA daily provenance')
-          url = build['artifacts']['buildUrl']
-          if urlsplit(url).scheme != 'https' or urlsplit(url).hostname not in ('expo.dev','expo.io','artifacts.eascdn.net'):
-              raise SystemExit('Unexpected EAS archive host')
-          dest = pathlib.Path(os.environ['RUNNER_TEMP'])/'qa-shell'
-          with urllib.request.urlopen(url,timeout=180) as resp, dest.open('xb') as out:
-              shutil.copyfileobj(resp,out)
-          with dest.open('rb') as f:
-              if hashlib.file_digest(f,'sha256').hexdigest()!=digest:
-                  raise SystemExit('Unexpected QA daily digest')
-          print('6.9.0 daily verified', platform, digest)
-          PY
-
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
           ref: ${{ inputs.checkout_ref || '' }}
+
+      - name: Set up Node for QA download
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+
+      - name: Install locked EAS CLI
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
+        working-directory: .github/tools/eas-cli
+        run: node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
+
+      - name: Download pinned QA daily with EAS CLI
+        if: ${{ inputs.qa_daily && inputs.checkout_ref == github.sha && github.repository == 'OneKeyHQ/app-monorepo' && github.ref == 'refs/heads/test/ota-690-31250720' && github.event_name == 'workflow_dispatch' && github.actor == 'huhuanming' }}
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const { createHash } = require('node:crypto');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const platform = process.env.PLATFORM;
+          const [id, digest] = {
+            ios: ['f54c55c3-e9a8-484c-880f-2a7da7b68b9b', '0bd9af5e8509ffa39c6e7aa389b556fdec4cb49bb269a2f0e42b028b3cd67445'],
+            android: ['6656a59e-99bc-44c5-b48f-a6313bee7e60', 'd7b1eb09c4e3fddab61b7ddbbebf75cb167bd6aa5efe4c0a5dee8c75686123d1'],
+          }[platform];
+          const raw = execFileSync(process.execPath, [
+            '../../.github/tools/eas-cli/node_modules/eas-cli/bin/run', 'build:view', id, '--json',
+          ], { encoding: 'utf8', stdio: ['ignore','pipe','inherit'], maxBuffer: 8*1024*1024 });
+          delete process.env.EXPO_TOKEN;
+          const build = JSON.parse(raw.slice(raw.indexOf('{')));
+          if (build.id !== id || build.platform.toLowerCase() !== platform || build.status !== 'FINISHED') {
+            throw new Error('Unexpected QA daily provenance');
+          }
+          const url = new URL(build.artifacts.buildUrl);
+          if (url.protocol !== 'https:' || !['expo.dev','expo.io','artifacts.eascdn.net'].includes(url.hostname)) {
+            throw new Error('Unexpected EAS archive host');
+          }
+          const dest = path.join(process.env.RUNNER_TEMP,'qa-shell');
+          try {
+            execFileSync('curl', ['--fail','--silent','--location','--proto','=https','--proto-redir','=https','--retry','2','--max-time','240','--output',dest,url.href]);
+          } catch {
+            throw new Error('Failed to download pinned daily from EAS');
+          }
+          if (createHash('sha256').update(fs.readFileSync(dest)).digest('hex') !== digest) {
+            throw new Error('Unexpected QA daily digest');
+          }
+          console.log('6.9.0 daily verified', platform, digest);
+          NODE
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync

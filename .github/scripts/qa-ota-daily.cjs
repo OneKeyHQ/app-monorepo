@@ -155,6 +155,10 @@ function verify() {
     '-d',
     diffExtractedDir,
   ]);
+  // Reconstruction removes the manifest once it has checked every file.
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(diffExtractedDir, 'diff-manifest.json'), 'utf8'),
+  );
   const receipt = reconstructFromDiffBundle({
     appType,
     appVersion,
@@ -172,9 +176,6 @@ function verify() {
     dest,
   ]);
   assert.equal(receipt.metadataSha256, hash(path.join(dest, 'metadata.json')));
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(diffExtractedDir, 'diff-manifest.json'), 'utf8'),
-  );
   console.log({
     appType,
     ...receipt,
