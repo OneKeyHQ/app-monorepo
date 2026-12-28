@@ -1,5 +1,7 @@
 # Pinned Official OTA Base Manifests
 
+[手动提基线 PR 与发版参数说明](./MANUAL.zh-CN.md) · Manual pin PRs do not require a GitHub App.
+
 This directory stores **CODEOWNERS-reviewed, immutable digest records** that bind
 each shipped app shell `(appVersion, platform)` (`>= 6.8.0`) to its exact
 official GHCR OCI base artifact (`ghcr.io/onekeyhq/ota-base-bundle@sha256:...`):

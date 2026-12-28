@@ -1,5 +1,7 @@
 # Official OTA Base Release Approval Records (iOS, Android & Desktop)
 
+[手动提基线 PR 与发版参数说明](../ota-base-manifests/MANUAL.zh-CN.md) · Manual pin PRs do not require a GitHub App.
+
 Live publication of official iOS, Android, and Desktop OTA base bundles to GHCR
 (`ghcr.io/onekeyhq/ota-base-bundle:v<appVersion>-<platform>-<12hex>`, pinned by
 immutable `@sha256:...` manifest digest) via
