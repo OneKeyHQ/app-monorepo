@@ -807,6 +807,21 @@ export function useSwapTwapQuote({
     runFetchQuote,
   ]);
 
+  // Silent polls keep the last review quote. Its fee must disappear even
+  // when the failed request or the previous quote has an empty error string.
+  let quoteFeeStatus: 'ready' | 'refreshing' | undefined;
+  if (
+    quote &&
+    !quoteExpired &&
+    canFetchQuote &&
+    isFocused &&
+    !paused &&
+    fetchError?.contextKey !== contextKey
+  ) {
+    quoteFeeStatus =
+      autoRefreshActive && !quoteLoading ? 'ready' : 'refreshing';
+  }
+
   let protectionMode: 'rate' | 'percent' | 'default' = 'default';
   if (protectionRate) protectionMode = 'rate';
   else if (priceProtectionEdited && !pairChanged) protectionMode = 'percent';
@@ -838,6 +853,7 @@ export function useSwapTwapQuote({
     setPriceProtectionConfirmed,
     quote,
     quoteExpired,
+    quoteFeeStatus,
     displayQuote,
     quoteLoading,
     quoteError,

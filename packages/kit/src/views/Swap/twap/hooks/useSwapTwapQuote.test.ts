@@ -1283,6 +1283,34 @@ describe('useSwapTwapQuote', () => {
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['Network error', ''])(
+    'hides old fees during a silent poll and after a failure (%s)',
+    async (message) => {
+      const next = Promise.withResolvers<ISwapTwapQuoteResult>();
+      mockFetchTwapQuote
+        .mockImplementationOnce(async (params) => ({
+          ...buildScheduledQuote(params),
+          errorMessage: '',
+        }))
+        .mockReturnValueOnce(next.promise);
+      const { result } = renderHook(() => useSwapTwapQuote());
+      await flushQuoteDebounce();
+      expect(result.current.quoteFeeStatus).toBe('ready');
+      const previous = result.current.quote;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      expect(result.current.quote).toBe(previous);
+      expect(result.current.quoteLoading).toBe(false);
+      expect(result.current.quoteFeeStatus).toBe('refreshing');
+      await act(async () => {
+        next.reject(new Error(message));
+      });
+      expect(result.current.quote).toBe(previous);
+      expect(result.current.quoteFeeStatus).toBeUndefined();
+    },
+  );
+
   it('ignores a manual refresh that lands after review paused quoting', async () => {
     mockFetchTwapQuote.mockImplementation(async (params) =>
       buildScheduledQuote(params),

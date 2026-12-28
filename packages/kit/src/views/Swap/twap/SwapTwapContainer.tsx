@@ -204,6 +204,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     setPriceProtectionConfirmed,
     quote,
     quoteExpired,
+    quoteFeeStatus,
     displayQuote,
     quoteLoading,
     quoteError,
@@ -484,6 +485,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         fromAmount={fromAmount}
         quote={quote}
         quoteExpired={quoteExpired}
+        quoteFeeStatus={quoteFeeStatus}
         quoteLoading={quoteLoading}
         quoteError={quoteError}
         formError={
