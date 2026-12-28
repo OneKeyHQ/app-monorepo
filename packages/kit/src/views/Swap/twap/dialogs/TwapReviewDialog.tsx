@@ -73,7 +73,6 @@ import {
 } from '../../utils/swapReviewRebuildStateMachine';
 import {
   createTwapSubmissionTracker,
-  getProtectionRange,
   getTwapTradeFields,
 } from '../utils/twapAnalytics';
 import {
@@ -100,7 +99,7 @@ export interface ITwapReviewSnapshot {
   protectionMode?: ISwapReviewOpen['protectionMode'];
   walletType?: string;
   createFrom?: 'modal' | 'swapPage';
-  highProtectionConfirmed?: boolean;
+  highProtectionConfirmedAtMs?: number;
   storeName: EJotaiContextStoreNames;
   accountId: string;
   userAddress: string;
@@ -190,6 +189,7 @@ async function waitForApproval(networkId: string, txId: string) {
 
 function TwapReviewDialogContent({
   analytics,
+  beginAttempt,
   snapshot,
   onOrderCreated,
   onDismiss,
@@ -198,6 +198,7 @@ function TwapReviewDialogContent({
   onOrderCreated: (order: ISwapTwapLocalOrder) => void;
   onDismiss: () => void;
   analytics: ISwapReviewAnalytics;
+  beginAttempt: ReturnType<typeof createTwapSubmissionTracker>;
 }) {
   const intl = useIntl();
   const { height: windowHeight } = useWindowDimensions();
@@ -717,10 +718,6 @@ function TwapReviewDialogContent({
     isSwapReviewConfirmBlocked(phase) ||
     Boolean(gasShortfallInfo);
   const visibleTip = tipConfirmed ? undefined : resolvedQuoteShowTip;
-  const beginAttempt = useMemo(
-    () => createTwapSubmissionTracker(analytics.context().reviewSessionId),
-    [analytics],
-  );
   useLayoutEffect(() => {
     if (visibleTip) {
       analytics.tipShown();
@@ -736,9 +733,6 @@ function TwapReviewDialogContent({
       supportPreBuild: true,
       numberOfParts: snapshot.numberOfParts,
       intervalSeconds: snapshot.intervalSeconds,
-      protectionMode: snapshot.protectionMode,
-      protectionRange: getProtectionRange(snapshot.priceProtectionPercent),
-      highProtectionConfirmed: snapshot.highProtectionConfirmed,
     });
     const failed = phase === ESwapReviewRebuildPhase.Error;
     const prepared = phase === ESwapReviewRebuildPhase.Ready;
@@ -1362,9 +1356,22 @@ export function showTwapReviewDialog({
   onOrderCreated: (order: ISwapTwapLocalOrder) => void;
   onClose?: () => void;
 }) {
+  const { highProtectionConfirmedAtMs } = snapshot;
+  const twapProtection = {
+    protectionMode: snapshot.protectionMode,
+    protectionRange: snapshot.priceProtectionPercent,
+    ...(highProtectionConfirmedAtMs === undefined
+      ? { highProtectionConfirmed: false }
+      : { highProtectionConfirmed: true, highProtectionConfirmedAtMs }),
+  };
   const analytics = createSwapReviewAnalytics({
     swapSource: snapshot.swapSource,
+    twapProtection,
   });
+  const beginAttempt = createTwapSubmissionTracker(
+    analytics.context().reviewSessionId,
+    twapProtection,
+  );
   const dialog = Dialog.show({
     title,
     disableDrag: true,
@@ -1386,6 +1393,7 @@ export function showTwapReviewDialog({
         <SwapProviderMirror storeName={snapshot.storeName}>
           <TwapReviewDialogContent
             analytics={analytics}
+            beginAttempt={beginAttempt}
             snapshot={snapshot}
             onDismiss={() => {
               void dialog.close();

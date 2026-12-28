@@ -19,35 +19,36 @@ export type ISwapReviewStage =
 
 export type ISwapReviewCloseReason = 'user' | 'focusLost' | 'reviewChanged';
 
-export type ISwapReviewOpen = Omit<ISwapReviewAnalyticsContext, 'orderId'> & {
-  swapProvider: string;
-  swapType: string;
-  sourceChain: string;
-  receivedChain: string;
-  sourceTokenSymbol: string;
-  receivedTokenSymbol: string;
-  createFrom: string;
-  walletType: string;
-  supportPreBuild: boolean;
-  // TWAP resolves approval during preparation, after the dialog opens.
-  needApprove?: boolean;
-  visitId?: string;
-  numberOfParts?: number;
-  intervalSeconds?: number;
+export type ITwapProtectionAnalytics = {
   protectionMode?: 'default' | 'percent' | 'rate';
-  protectionRange?:
-    | 'below1'
-    | '1to5'
-    | '5to15'
-    | '15to25'
-    | '25to40'
-    | '40plus';
-  highProtectionConfirmed?: boolean;
-  isAddReceiveAddress?: boolean;
-  openDelayMs: number;
-  // Time spent on the optional pre-review tip, included in openDelayMs.
-  tipWaitMs?: number;
+  // Exact TWAP percentage (50 means 50%). Older clients sent range labels.
+  protectionRange: number;
+  highProtectionConfirmed: boolean;
+  // Unix milliseconds of the last valid check, independent of review and retry times.
+  highProtectionConfirmedAtMs?: number;
 };
+
+export type ISwapReviewOpen = Omit<ISwapReviewAnalyticsContext, 'orderId'> &
+  Partial<ITwapProtectionAnalytics> & {
+    swapProvider: string;
+    swapType: string;
+    sourceChain: string;
+    receivedChain: string;
+    sourceTokenSymbol: string;
+    receivedTokenSymbol: string;
+    createFrom: string;
+    walletType: string;
+    supportPreBuild: boolean;
+    // TWAP resolves approval during preparation, after the dialog opens.
+    needApprove?: boolean;
+    visitId?: string;
+    numberOfParts?: number;
+    intervalSeconds?: number;
+    isAddReceiveAddress?: boolean;
+    openDelayMs: number;
+    // Time spent on the optional pre-review tip, included in openDelayMs.
+    tipWaitMs?: number;
+  };
 
 export type ISwapReviewReady = ISwapReviewAnalyticsContext &
   Partial<Record<`${ISwapReviewStage}Ms`, number>> & {
@@ -61,10 +62,11 @@ export type ISwapReviewReady = ISwapReviewAnalyticsContext &
     message?: string;
   };
 
-export type ISwapReviewConfirm = ISwapReviewAnalyticsContext & {
-  sinceOpenMs: number;
-  sinceReadyMs?: number;
-};
+export type ISwapReviewConfirm = ISwapReviewAnalyticsContext &
+  Partial<ITwapProtectionAnalytics> & {
+    sinceOpenMs: number;
+    sinceReadyMs?: number;
+  };
 
 export type ISwapReviewClose = Omit<ISwapReviewAnalyticsContext, 'orderId'> & {
   closeStage: 'loading' | 'ready' | 'error';
