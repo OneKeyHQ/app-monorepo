@@ -170,6 +170,23 @@ function matchesFailedPackageSnapshot(
   );
 }
 
+type IReleasePolicy = {
+  decision: ReturnType<typeof resolveUpdateDecision>;
+  releaseInfo: IResponseAppUpdateInfo;
+};
+
+function forceRelaxationFacts(
+  current: IAppUpdateInfo,
+  { decision, releaseInfo }: IReleasePolicy,
+) {
+  return {
+    kind: decision.decision,
+    forced: current.updateStrategy === EUpdateStrategy.force,
+    known: releaseInfo.updateStrategy !== undefined,
+    nextForce: releaseInfo.updateStrategy === EUpdateStrategy.force,
+  };
+}
+
 function matchesExpectedUpdateSnapshot(
   current: IAppUpdateInfo,
   expected: IAppUpdateInfo,
@@ -687,11 +704,13 @@ class ServiceAppUpdate extends ServiceBase {
   // path: resetToBuiltInBundle → checkpoint → restart.
   // Returns true if the task was scheduled, false if skipped.
   private async scheduleRollbackToBuiltinTask({
+    policy,
     existingTask,
     reason,
     requestSeq,
     appVersion,
   }: {
+    policy: IReleasePolicy;
     existingTask?: IPendingInstallTask;
     reason: string;
     requestSeq: number;
@@ -727,13 +746,14 @@ class ServiceAppUpdate extends ServiceBase {
       },
     };
     return withQuitRevocation(() =>
-      this.withdrawBundleRelease(existingTask, rollback),
+      this.withdrawBundleRelease(policy, existingTask, rollback),
     );
   }
 
   // Called under appShellTargetMutex. An empty OTA list only retires the
   // current app's OTA unless a builtin rollback must take the install slot.
   private async withdrawBundleRelease(
+    policy: IReleasePolicy,
     task?: IPendingInstallTask,
     rollback?: IPendingInstallTask,
   ) {
@@ -747,9 +767,8 @@ class ServiceAppUpdate extends ServiceBase {
       snapshot.latestVersion === platformEnv.version &&
       !!snapshot.jsBundleVersion &&
       snapshot.jsBundleVersion !== String(platformEnv.bundleVersion);
-    if (!rollback && ((task && !bundleTask) || (!bundleTask && !currentBundle)))
-      return false;
-
+    if (!rollback && task && !bundleTask) return false;
+    const retire = !!rollback || bundleTask || currentBundle;
     let expected = task;
     if (
       rollback &&
@@ -769,15 +788,29 @@ class ServiceAppUpdate extends ServiceBase {
     }
     let committed = false;
     await updateStore.set((prev) => {
-      if (
-        !matchesExpectedUpdateSnapshot(prev, snapshot) ||
-        !replacePendingTask(expected, rollback)
-      )
-        return prev;
+      if (!matchesExpectedUpdateSnapshot(prev, snapshot)) return prev;
+      const owned = retire
+        ? replacePendingTask(expected, rollback)
+        : pendingTaskMatches(expected);
+      if (!owned) return prev;
       committed = true;
-      if (!rollback && !currentBundle) return prev;
+      // An open force page reads the returned strategy even when there is
+      // no OTA to retire. Use the same rule as normal release discovery.
+      const next = Machine.flow(
+        'RelaxForce',
+        forceRelaxationFacts(prev, policy),
+        {
+          false: () => prev,
+          true: () => ({
+            ...prev,
+            updateStrategy: policy.releaseInfo.updateStrategy,
+            updateAt: Date.now(),
+          }),
+        },
+      );
+      if (!rollback && !currentBundle) return next;
       return {
-        ...prev,
+        ...next,
         status: EAppUpdateStatus.done,
         jsBundleVersion: undefined,
         jsBundle: undefined,
@@ -5179,13 +5212,9 @@ class ServiceAppUpdate extends ServiceBase {
               {
                 hold,
                 preserve,
-                relax: Machine.rules.RelaxForce({
-                  kind: decision.decision,
-                  forced: prev.updateStrategy === EUpdateStrategy.force,
-                  known: releaseInfo.updateStrategy !== undefined,
-                  nextForce:
-                    releaseInfo.updateStrategy === EUpdateStrategy.force,
-                }),
+                relax: Machine.rules.RelaxForce(
+                  forceRelaxationFacts(prev, { decision, releaseInfo }),
+                ),
               },
               {
                 Keep: () => keep(prev.updateStrategy),
@@ -5443,6 +5472,7 @@ class ServiceAppUpdate extends ServiceBase {
             {
               onQueueBuiltin: async () => {
                 const stored = await this.scheduleRollbackToBuiltinTask({
+                  policy: { decision, releaseInfo },
                   existingTask: pendingTask,
                   reason: 'jsBundleCount_is_zero',
                   requestSeq,
@@ -5471,7 +5501,10 @@ class ServiceAppUpdate extends ServiceBase {
           Schedule: schedule,
           Withdraw: async () => {
             await this.appShellTargetMutex.runExclusive(() =>
-              this.withdrawBundleRelease(pendingTask),
+              this.withdrawBundleRelease(
+                { decision, releaseInfo },
+                pendingTask,
+              ),
             );
             return updateStore.get();
           },

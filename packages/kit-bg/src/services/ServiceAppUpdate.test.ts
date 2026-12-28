@@ -5511,6 +5511,49 @@ describe('ServiceAppUpdate state transitions', () => {
       });
     });
 
+    test.each([
+      ['shell', EUpdateStrategy.manual, EUpdateStrategy.manual],
+      ['OTA', EUpdateStrategy.manual, EUpdateStrategy.manual],
+      ['rollback', EUpdateStrategy.manual, EUpdateStrategy.manual],
+      ['OTA', EUpdateStrategy.silent, EUpdateStrategy.silent],
+      ['OTA', undefined, EUpdateStrategy.force],
+      ['shell', EUpdateStrategy.force, EUpdateStrategy.force],
+    ] as const)(
+      'empty OTA refresh reconciles the open force page for %s with strategy %s',
+      async (target, updateStrategy, expected) => {
+        const { BundleUpdate } = jest.requireMock<{
+          BundleUpdate: { getJsBundlePath: jest.Mock };
+        }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+        BundleUpdate.getJsBundlePath.mockResolvedValueOnce(
+          target === 'rollback' ? '/custom/bundle.js' : '',
+        );
+        const shell = target === 'shell';
+        resetAtom({
+          latestVersion: shell ? '2.0.0' : '1.0.0',
+          jsBundleVersion: shell ? undefined : '5',
+          status: EAppUpdateStatus.notify,
+          updateStrategy: EUpdateStrategy.force,
+          updateAt: 0,
+        });
+        mockLatestInfo({
+          version: '1.0.0',
+          jsBundleCount: 0,
+          updateStrategy,
+        });
+
+        const response = await service.fetchAppUpdateInfo(true);
+
+        expect(response.updateStrategy).toBe(expected);
+        expect(atomValue.updateStrategy).toBe(expected);
+        expect(atomValue.status).toBe(
+          shell ? EAppUpdateStatus.notify : EAppUpdateStatus.done,
+        );
+        expect(pendingInstallTaskValue?.targetBundleVersion).toBe(
+          target === 'rollback' ? '0' : undefined,
+        );
+      },
+    );
+
     test.each([0, 1, undefined])(
       'only an explicit empty set stops an active OTA (count=%s)',
       async (jsBundleCount) => {
