@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import {
@@ -297,9 +298,16 @@ export function useEarnHomeModel({
         .plus(visibleLending.interest24h)
         .toFixed()
     : undefined;
+  const hasCurrentDesktopOwner = Boolean(
+    activeAccount.ready &&
+    isAccountAligned &&
+    (!wallet.isExternalOwner || (wallet.ownerToken && wallet.isOwnerCurrent())),
+  );
+  // The catalog reads individual deposits independently of the hero.
+  const showAccountPositions = !platformEnv.isDesktop || hasCurrentDesktopOwner;
   const portfolioDeposits = useMemo(
-    () => sumPortfolioDeposits(investments),
-    [investments],
+    () => sumPortfolioDeposits(showAccountPositions ? investments : []),
+    [investments, showAccountPositions],
   );
   // The rewards ready to claim now, the largest first
   const claimableRewards = useMemo(
@@ -358,21 +366,31 @@ export function useEarnHomeModel({
     hasPartialPrincipal ||
     portfolioData.principalRead === 'failed' ||
     portfolioData.principalRead === 'airdropIncomplete';
-  // On web a resize can switch readers. A cached principal can
-  // still be 'complete' while the new reader is rebuilding its rows. Do not
-  // show or publish either subtotal as net worth during that handoff.
-  const [settledReader, setSettledReader] = useState<boolean | undefined>(
-    usesDesktopEarnReads(previousDesktopDesign ?? desktopCatalog),
+  // Electron keeps one reader across widths, but changes owner on account
+  // switches. Cached principal can be 'complete' before that owner's new
+  // positions and debt have both arrived. Web still switches readers on resize.
+  // The selector may already have B's markets while positions still belong
+  // to A. Never settle B with that combination, even on a cache hit.
+  const desktopOwner = hasCurrentDesktopOwner
+    ? accountMarkets.accountScope
+    : undefined;
+  const reader = platformEnv.isDesktop ? desktopOwner : desktopReads;
+  const [settledReader, setSettledReader] = useState<
+    string | boolean | undefined
+  >(
+    platformEnv.isDesktop
+      ? reader
+      : usesDesktopEarnReads(previousDesktopDesign ?? desktopCatalog),
   );
   const isChangingReader =
-    settledReader !== desktopReads &&
+    settledReader !== reader &&
     !hasNoWallet &&
     (!positionsSettled ||
       portfolioData.hasSettledRead === false ||
       portfolioData.isLoading ||
       (!accountMarkets.isLoaded && !accountMarkets.hasError));
-  // A second resize before settlement must also wait for both sources.
-  const nextReader = isChangingReader ? undefined : desktopReads;
+  // Returning to A before B settles must also wait for both sources.
+  const nextReader = isChangingReader ? undefined : reader;
   if (settledReader !== nextReader) setSettledReader(nextReader);
 
   const hasUnavailableTotal =
@@ -389,11 +407,6 @@ export function useEarnHomeModel({
     valuedSupply > 0 ||
     valuedDebt.gt(0) ||
     new BigNumber(displayTotalFiatValue ?? 0).gt(0);
-  const hasCurrentDesktopOwner = Boolean(
-    activeAccount.ready &&
-    isAccountAligned &&
-    (!wallet.isExternalOwner || (wallet.ownerToken && wallet.isOwnerCurrent())),
-  );
   const isValueUpdating = isHomeSubtotalUpdating({
     canDisplay: hasCurrentDesktopOwner && !hasNoWallet && !isChangingReader,
     hasPricedPrincipal,
@@ -582,7 +595,9 @@ export function useEarnHomeModel({
     earnings24h,
     portfolioDeposits,
     claimableRewards,
-    positionReadState: portfolioData.positionReadState,
+    positionReadState: showAccountPositions
+      ? portfolioData.positionReadState
+      : undefined,
     rewardsReadOnly:
       !portfolioData.positionClaims &&
       portfolioData.principalRead === 'failed' &&

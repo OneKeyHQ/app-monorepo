@@ -1572,6 +1572,68 @@ describe('useEarnPortfolioPositions read order', () => {
     home.unmount();
   });
 
+  it.each(['success', 'failure', 'refresh', 'newer order'])(
+    'waits for the new Electron account when an order replaces an initial read (%s)',
+    async (outcome) => {
+      platformEnv.isDesktop = true;
+      const home = renderHook(() => useEarnHomePortfolio({ isActive: true }));
+      await act(flush);
+      await act(async () => {
+        reads[0].resolve(balance('10'));
+        await flush();
+      });
+      mockAccountId = 'acc-2';
+      mockIndexedAccountId = 'idx-2';
+      home.rerender(undefined);
+      await act(flush);
+      expect(home.result.current.hasSettledRead).toBe(false);
+      const settle = async (orderId: string) =>
+        act(async () => {
+          appEventBus.emit(EAppEventBusNames.EarnServerOrderSettled, {
+            accountId: 'acc-2',
+            indexedAccountId: 'idx-2',
+            provider: 'morpho',
+            networkId: 'evm--1',
+            orderId,
+            status: 'success',
+          });
+          await flush();
+        });
+      await settle('first');
+      expect(reads).toHaveLength(3);
+      if (outcome === 'newer order') await settle('second');
+      await act(async () => {
+        reads[1].resolve(balance('12'));
+        await flush();
+      });
+      expect(home.result.current.hasSettledRead).toBe(false);
+      const superseded = outcome === 'refresh' || outcome === 'newer order';
+      if (superseded) {
+        await act(async () => {
+          if (outcome === 'refresh') void home.result.current.refresh();
+          await flush();
+          reads[3].resolve(balance('31'));
+          await flush();
+        });
+        expect(home.result.current.hasSettledRead).toBe(true);
+      }
+      await act(async () => {
+        if (outcome === 'failure') reads[2].reject(new Error('offline'));
+        else reads[2].resolve(balance('25'));
+        await flush();
+      });
+      expect(home.result.current.hasSettledRead).toBe(true);
+      if (outcome === 'failure') {
+        expect(home.result.current.principalRead).toBe('failed');
+      } else {
+        expect(home.result.current.earnTotalFiatValue.toFixed()).toBe(
+          superseded ? '31' : '25',
+        );
+      }
+      home.unmount();
+    },
+  );
+
   it('shares one settlement across mounted Home and Portfolio without reusing a prior order', async () => {
     platformEnv.isDesktop = true;
     mockWide = false;

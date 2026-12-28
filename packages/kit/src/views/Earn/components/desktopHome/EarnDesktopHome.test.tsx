@@ -124,7 +124,13 @@ jest.mock('./EarnDesktopBorrowTab', () => ({
   useEarnDesktopOpenLoanPair: jest.fn(),
 }));
 jest.mock('./EarnDesktopEarnTab', () => ({
-  EarnDesktopEarnTab: () => <div>Earn panel</div>,
+  EarnDesktopEarnTab: ({
+    positionReadState,
+  }: Pick<typeof portfolioData, 'positionReadState'>) => (
+    <div data-deposit={positionReadState?.('morpho', 'evm--1', 'USDC')}>
+      Earn panel
+    </div>
+  ),
 }));
 jest.mock('./EarnDesktopGuideController', () => ({
   EarnDesktopGuideController: () => null,
@@ -174,9 +180,10 @@ function loan(fiatValue: string, accountDataUnavailable = false, amount = '1') {
   };
 }
 
-function markets(loans: ReturnType<typeof loan>[] = []) {
+function markets(loans: ReturnType<typeof loan>[] = [], accountScope = 'A') {
   const hasError = loans.some((entry) => entry.accountDataUnavailable);
   return {
+    accountScope,
     entries: loans,
     loans,
     hasPositionSnapshot: !hasError,
@@ -186,13 +193,14 @@ function markets(loans: ReturnType<typeof loan>[] = []) {
 }
 
 const mockMarkets = jest.fn(markets);
+let mockAccountAligned = true;
 // What the holdings read adds, as the tests set it
 const mockHold = jest.fn((): Record<string, unknown> => ({}));
 
 jest.mock('./useEarnDesktopHoldData', () => ({
   useEarnDesktopOpenHoldRow: jest.fn(),
   useEarnDesktopHoldData: () => ({
-    isAccountAligned: true,
+    isAccountAligned: mockAccountAligned,
     marketList: [],
     accountMarkets: mockMarkets(),
     wallet: { isLoaded: true },
@@ -280,6 +288,7 @@ const position = (
 
 beforeEach(() => {
   mockWide = true;
+  mockAccountAligned = true;
   jest.mocked(publishHomeNetWorth).mockClear();
   mockMarkets.mockReturnValue(markets());
   mockAssets.mockReturnValue({});
@@ -691,6 +700,115 @@ describe('net worth when the home changes readers', () => {
     isLoaded: false,
   };
   const hero = () => screen.getByTestId('hero').dataset;
+  describe('Electron account switches', () => {
+    const desktop = platformEnv.isDesktop;
+    beforeEach(() => {
+      platformEnv.isDesktop = true;
+    });
+    afterEach(() => {
+      platformEnv.isDesktop = desktop;
+    });
+
+    it('does not settle B with A positions when the selected account changes ahead of the active account', () => {
+      const accountA = { ...settled, positionReadState: () => 37 };
+      const view = render(<Home data={accountA} value="37" />);
+      const table = () => screen.getByText('Earn panel').dataset;
+      expect(table().deposit).toBe('37');
+      jest.mocked(publishHomeNetWorth).mockClear();
+      mockAccountAligned = false;
+      mockMarkets.mockReturnValue(markets([], 'B'));
+      view.rerender(<Home data={accountA} value="37" />);
+      expect(hero().loading).toBe('true');
+      expect(table().deposit).toBeUndefined();
+      mockAccountAligned = true;
+      view.rerender(
+        <Home data={{ ...settled, hasSettledRead: false }} value="8" />,
+      );
+      expect(hero().loading).toBe('true');
+      expect(publishHomeNetWorth).not.toHaveBeenCalled();
+      view.rerender(
+        <Home data={{ ...settled, hasSettledRead: true }} value="12" />,
+      );
+      expect(hero()).toMatchObject({ loading: 'false', value: '12' });
+    });
+
+    it('waits for the new Electron account on both a cold switch and a cached return', () => {
+      const view = render(<Home data={settled} value="37" />);
+      expect(hero()).toMatchObject({ loading: 'false', value: '37' });
+      jest.mocked(publishHomeNetWorth).mockClear();
+
+      mockMarkets.mockReturnValue({ ...waitingMarkets, accountScope: 'B' });
+      const partial = {
+        ...portfolioData,
+        isLoading: true,
+        hasSettledRead: false,
+        investments: [position('native', '8')],
+      };
+      view.rerender(<Home data={partial} value="8" />);
+      expect(hero()).toMatchObject({ loading: 'true', empty: 'false' });
+      mockMarkets.mockReturnValue(markets([loan('3')], 'B'));
+      mockWide = false;
+      view.rerender(<Home data={partial} value="8" />);
+      expect(hero().loading).toBe('true');
+      expect(publishHomeNetWorth).not.toHaveBeenCalled();
+
+      const complete = (value: string) => ({
+        ...settled,
+        investments: [position('native', value)],
+        hasSettledRead: true,
+      });
+      view.rerender(<Home data={complete('15')} value="15" />);
+      expect(hero()).toMatchObject({ loading: 'false', value: '12' });
+      jest.mocked(publishHomeNetWorth).mockClear();
+
+      mockMarkets.mockReturnValue(markets());
+      view.rerender(
+        <Home data={{ ...settled, hasSettledRead: false }} value="37" />,
+      );
+      expect(hero().loading).toBe('true');
+      mockMarkets.mockReturnValue({ ...markets(), isLoaded: false });
+      view.rerender(<Home data={complete('38')} value="38" />);
+      expect(hero().loading).toBe('true');
+      expect(publishHomeNetWorth).not.toHaveBeenCalled();
+      mockMarkets.mockReturnValue(markets([loan('4')]));
+      view.rerender(<Home data={complete('38')} value="38" />);
+      expect(hero()).toMatchObject({ loading: 'false', value: '34' });
+      expect(publishHomeNetWorth).toHaveBeenCalledWith(
+        expect.objectContaining({ value: '34' }),
+      );
+    });
+
+    it('waits on a rapid Electron return and exits loading on debt failure or verified empty results', () => {
+      const view = render(<Home data={settled} value="37" />);
+      jest.mocked(publishHomeNetWorth).mockClear();
+      mockMarkets.mockReturnValue({ ...waitingMarkets, accountScope: 'B' });
+      view.rerender(<Home />);
+      mockMarkets.mockReturnValue(markets());
+      view.rerender(
+        <Home data={{ ...settled, hasSettledRead: false }} value="37" />,
+      );
+      expect(hero().loading).toBe('true');
+      expect(publishHomeNetWorth).not.toHaveBeenCalled();
+      mockMarkets.mockReturnValue(markets([loan('1', true)]));
+      view.rerender(<Home data={settled} value="37" />);
+      expect(hero()).toMatchObject({
+        loading: 'false',
+        error: 'true',
+        priced: 'false',
+      });
+      expect(publishHomeNetWorth).not.toHaveBeenCalled();
+      mockMarkets.mockReturnValue(markets([], 'B'));
+      view.rerender(
+        <Home data={{ ...settled, investments: [], hasSettledRead: false }} />,
+      );
+      expect(hero()).toMatchObject({ loading: 'true', empty: 'false' });
+      view.rerender(
+        <Home data={{ ...settled, investments: [], hasSettledRead: true }} />,
+      );
+      expect(hero()).toMatchObject({ loading: 'false', empty: 'true' });
+    });
+  });
+
   it('keeps the same Electron balance visible on resize during a silent refresh and hides it on a loan failure', () => {
     const desktop = platformEnv.isDesktop;
     platformEnv.isDesktop = true;

@@ -23,6 +23,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
@@ -362,10 +363,9 @@ export function useEarnPortfolioPositions({
     failureState.accountKey === accountKey
       ? failureState.hasError
       : hasFailures(seedFailures(cached, cachedFailures));
-  // Bumped by a full refresh and on unmount: every read started before is
-  // stale. A partial refresh rides alongside whatever is in flight, so a
-  // claim's refresh of one provider never cancels a full load.
-  const requestIdRef = useRef(0);
+  // A full refresh or unmount retires the previous group. Partial reads
+  // can replace a provider's response without cancelling the other providers.
+  const readGroupRef = useRef(new Map<string, number>());
   const hasCompleteRead = useRef(false);
   // Reads of one scope land in the order they were sent: a read takes the
   // next number as it goes out, and a scope records the number of the read
@@ -489,11 +489,9 @@ export function useEarnPortfolioPositions({
       if (!isActive) return;
       if (desktopPositions) observePositionChanges();
       if (fullRead) {
-        requestIdRef.current += 1;
+        readGroupRef.current = new Map();
       }
-      const requestId = requestIdRef.current;
-      const isStale = () =>
-        requestId !== requestIdRef.current || !accountScope.isCurrent();
+      const group = readGroupRef.current;
       if (!accountId && !indexedAccountId) {
         resultsRef.current.clear();
         failuresRef.current.discovery = false;
@@ -504,6 +502,20 @@ export function useEarnPortfolioPositions({
         setIsLoadingState(false);
         return;
       }
+      // A settlement can replace a provider during an Electron account load.
+      // Wait for the latest read of each affected provider, not a retired order.
+      sentSeqRef.current += 1;
+      const discoverySeq = sentSeqRef.current;
+      const joinsRead =
+        fullRead || (platformEnv.isDesktop && shared && group.size > 0);
+      const channel = fullRead
+        ? 'all'
+        : stableStringify([options?.provider, options?.networkId]);
+      if (joinsRead) group.set(channel, discoverySeq);
+      const isStale = () =>
+        group !== readGroupRef.current ||
+        !accountScope.isCurrent() ||
+        (joinsRead && group.get(channel) !== discoverySeq);
       // Only an empty page shows the spinner; cached rows stay on screen
       // while the scopes behind them refresh.
       if (
@@ -514,8 +526,6 @@ export function useEarnPortfolioPositions({
         setIsLoadingState(true);
       }
       try {
-        sentSeqRef.current += 1;
-        const discoverySeq = sentSeqRef.current;
         let assets: Awaited<
           ReturnType<
             typeof backgroundApiProxy.serviceStaking.getAvailableAssetsV2
@@ -757,9 +767,10 @@ export function useEarnPortfolioPositions({
           hasCompleteRead.current = true;
         }
       } finally {
-        if (fullRead && !isStale()) {
-          setSettledScope(accountScope);
-          setIsLoadingState(false);
+        if (joinsRead && !isStale()) {
+          group.delete(channel);
+          if (!group.size) setSettledScope(accountScope);
+          if (fullRead) setIsLoadingState(false);
         }
       }
     },
@@ -852,7 +863,7 @@ export function useEarnPortfolioPositions({
   useEffect(
     () => () => {
       // Unmount: no in-flight scope may publish into a page that is gone.
-      requestIdRef.current += 1;
+      readGroupRef.current = new Map();
     },
     [],
   );
