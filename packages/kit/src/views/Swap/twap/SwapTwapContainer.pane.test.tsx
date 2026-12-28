@@ -51,7 +51,8 @@ const mockHistoryOrders = [
 let mockOrders: ISwapTwapLocalOrder[] = [];
 let mockDesktop = false;
 let mockPayer = 'payer';
-let mockSelectedId = 'payer';
+let mockSelectedId: string | undefined = 'payer';
+let mockSelectedDerivation: string | undefined;
 let mockReview: Parameters<
   typeof import('./dialogs/TwapReviewDialog').showTwapReviewDialog
 >[0];
@@ -213,7 +214,13 @@ jest.mock('../components/SwapThirdPartyNotice', () => ({
 jest.mock('../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => ({
     address: 'sender',
-    accountInfo: { account: { id: mockPayer } },
+    deriveType: 'default',
+    accountInfo: {
+      account: {
+        id: mockPayer,
+        indexedAccountId: mockSelectedDerivation ? 'index' : undefined,
+      },
+    },
   }),
 }));
 jest.mock('../pages/components/SwapAmountKeypadContext', () => ({
@@ -412,6 +419,7 @@ jest.mock('./hooks/useSwapTwapOrders', () => ({
   ),
   useSwapTwapOrders: () => ({
     selectedId: mockSelectedId,
+    selectedEvmDeriveType: mockSelectedDerivation,
     loading: false,
     getOrderFunding: jest.fn(),
     refreshOrders: mockRefreshOrders,
@@ -474,6 +482,7 @@ function container(
       {...entry}
       captureReviewInput={captureReviewInput}
       payer={mockPayer}
+      selectedId={mockSelectedId}
       orders={mockOrders}
       visit={visit}
       visible
@@ -512,6 +521,7 @@ describe('the TWAP orders on a tablet', () => {
     mockOrders = [];
     mockPayer = 'payer';
     mockSelectedId = 'payer';
+    mockSelectedDerivation = undefined;
     mockConsumeInput.mockReset().mockReturnValue(true);
     mockPoints = mockDefaultPoints;
   });
@@ -749,6 +759,11 @@ describe('the TWAP orders on a tablet', () => {
     isBroadcasted: true,
   };
 
+  function openReview() {
+    fireEvent.click(screen.getByTestId('form-error'));
+    return mockReview;
+  }
+
   it.each([
     ['phone', undefined, 'Positions'],
     ['phone', undefined, 'SwapOrderHistory'],
@@ -759,8 +774,7 @@ describe('the TWAP orders on a tablet', () => {
     const view = render(container(pane));
     fireEvent.click(screen.getByText(initial));
     view.rerender(container(pane, '1', false, protectionQuote('1')));
-    fireEvent.click(screen.getByTestId('form-error'));
-    const { onOrderCreated } = mockReview;
+    const { onOrderCreated } = openReview();
     act(() => onOrderCreated(createdOrder));
     view.rerender(container(pane));
     expect(selected()).toBe('SwapProOpenOrders');
@@ -778,8 +792,8 @@ describe('the TWAP orders on a tablet', () => {
     const view = render(container(undefined));
     fireEvent.click(screen.getByText('SwapOrderHistory'));
     view.rerender(container(undefined, '1', false, protectionQuote('1')));
-    fireEvent.click(screen.getByTestId('form-error'));
-    act(() => mockReview.onClose?.());
+    const { onClose } = openReview();
+    act(() => onClose?.());
     view.rerender(container(undefined));
     act(() => {
       appEventBus.emit(EAppEventBusNames.SwapLimitOrderBuildSuccess, undefined);
@@ -788,6 +802,25 @@ describe('the TWAP orders on a tablet', () => {
     expect(mockConsumeInput).not.toHaveBeenCalled();
     expect(mockRefreshOrders).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['other', undefined, 'SwapOrderHistory'],
+    [undefined, undefined, 'SwapOrderHistory'],
+    ['index', 'ledgerLive', 'SwapOrderHistory'],
+    ['index', 'default', 'SwapProOpenOrders'],
+  ] as const)(
+    'checks selection %s and derivation %s against the payer at review time',
+    (id, derivation, expected) => {
+      mockSelectedId = id;
+      mockSelectedDerivation = derivation;
+      render(container(UPRIGHT, '1', false, protectionQuote('1')));
+      fireEvent.click(screen.getByText('SwapOrderHistory'));
+      const { onOrderCreated } = openReview();
+      act(() => onOrderCreated(createdOrder));
+      expect(selected()).toBe(expected);
+      expect(mockRefreshOrders).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it.each([
     'payer',
@@ -800,20 +833,18 @@ describe('the TWAP orders on a tablet', () => {
   ])('ignores a late selection after a change to the %s', (change) => {
     const review = () => container(UPRIGHT, '1', false, protectionQuote('1'));
     const view = render(review());
-    fireEvent.click(screen.getByTestId('form-error'));
-    const { onOrderCreated } = mockReview;
+    const { onOrderCreated, onDismissStart, onClose } = openReview();
     if (change === 'payer') {
       mockPayer = 'other';
       view.rerender(review());
       mockPayer = 'payer';
     }
-    if (change === 'pending account') mockSelectedId = 'other';
-    if (change === 'closing') act(() => mockReview.onDismissStart?.());
+    if (change === 'pending account') mockSelectedId = undefined;
+    if (change === 'closing') act(() => onDismissStart?.());
     if (change === 'visit') visit = createTwapVisit();
     if (change === 'draft') mockConsumeInput.mockReturnValueOnce(false);
-    if (change === 'closed') act(() => mockReview.onClose?.());
-    if (change === 'new review')
-      fireEvent.click(screen.getByTestId('form-error'));
+    if (change === 'closed') act(() => onClose?.());
+    if (change === 'new review') openReview();
     view.rerender(review());
     fireEvent.click(screen.getByText('SwapOrderHistory'));
     act(() => onOrderCreated(createdOrder));
@@ -826,8 +857,8 @@ describe('the TWAP orders on a tablet', () => {
     { userAddress: 'another' },
   ])('does not select a draft or another payer’s order (%p)', (overrides) => {
     render(container(UPRIGHT, '1', false, protectionQuote('1')));
-    fireEvent.click(screen.getByTestId('form-error'));
-    act(() => mockReview.onOrderCreated({ ...createdOrder, ...overrides }));
+    const { onOrderCreated } = openReview();
+    act(() => onOrderCreated({ ...createdOrder, ...overrides }));
     expect(selected()).toBe('Positions');
   });
 

@@ -48,6 +48,10 @@ import LimitOrderList from './LimitOrderList';
 import SwapMarketHistoryList from './SwapMarketHistoryList';
 import SwapProPositionsList from './SwapProPositionsList';
 
+export type ISelectOrderTab = (
+  tab: ETabName.SwapProOpenOrders | ETabName.SwapOrderHistory,
+) => void;
+
 interface ISwapProTabListContainerProps {
   onTokenPress: (token: ISwapToken) => void;
   onOpenOrdersClick?: (item: IFetchLimitOrderRes) => void;
@@ -114,6 +118,7 @@ const SwapProTabLists = memo(
     tradingTabs: ReturnType<typeof useMobileTradingTabs<ETabName>>;
   }) => {
     const [swapTypeSwitch] = useSwapTypeSwitchAtom();
+    const isTwap = swapTypeSwitch === ESwapTabSwitchType.TWAP;
     const [swapNetworks] = useSwapNetworksAtom();
     const [shouldRenderLists, setShouldRenderLists] = useState(false);
     const {
@@ -127,10 +132,7 @@ const SwapProTabLists = memo(
     );
     // TWAP shares the Swap positions and lists only those it can sell.
     const listedPositionTokens = useMemo(() => {
-      if (
-        swapTypeSwitch !== ESwapTabSwitchType.TWAP ||
-        !hasTwapNetworkFlags(swapNetworks)
-      ) {
+      if (!isTwap || !hasTwapNetworkFlags(swapNetworks)) {
         return positionTokenList;
       }
       const twapNetworkIds = new Set(
@@ -141,7 +143,7 @@ const SwapProTabLists = memo(
       return positionTokenList.filter((token) =>
         twapNetworkIds.has(token.networkId),
       );
-    }, [positionTokenList, swapNetworks, swapTypeSwitch]);
+    }, [positionTokenList, swapNetworks, isTwap]);
     const focusSwapPro = useMemo(
       () => isSwapProModeActive(swapTypeSwitch, platformEnv.isNative),
       [swapTypeSwitch],
@@ -150,8 +152,7 @@ const SwapProTabLists = memo(
       showLimitOrders ||
       Boolean(customOpenOrdersContent) ||
       (platformEnv.isNative &&
-        (swapTypeSwitch === ESwapTabSwitchType.LIMIT ||
-          swapTypeSwitch === ESwapTabSwitchType.TWAP));
+        (swapTypeSwitch === ESwapTabSwitchType.LIMIT || isTwap));
     const tabs = useMemo(
       () =>
         showOpenOrdersTab
@@ -182,7 +183,7 @@ const SwapProTabLists = memo(
         setActiveTab(tab);
         const selected = analyticsTabs[tab];
         if (!selected) return;
-        if (swapTypeSwitch === ESwapTabSwitchType.TWAP) {
+        if (isTwap) {
           logTwapOrderAction({
             action: 'switchTab',
             source: 'native',
@@ -201,12 +202,8 @@ const SwapProTabLists = memo(
           });
         }
       },
-      [activeTab, focusSwapPro, setActiveTab, swapTypeSwitch],
+      [activeTab, focusSwapPro, setActiveTab, isTwap],
     );
-
-    const changeTabToLimitOrderList = useCallback(() => {
-      setActiveTab(ETabName.SwapProOpenOrders);
-    }, [setActiveTab]);
 
     // Where the Open orders tab only exists in Limit or TWAP mode, switching the
     // mode away while it is active falls back to Positions, so a valid tab stays
@@ -218,18 +215,14 @@ const SwapProTabLists = memo(
     }, [showOpenOrdersTab, activeTab, setActiveTab]);
 
     useEffect(() => {
-      if (swapTypeSwitch === ESwapTabSwitchType.TWAP) return;
-      appEventBus.on(
-        EAppEventBusNames.SwapLimitOrderBuildSuccess,
-        changeTabToLimitOrderList,
-      );
+      if (isTwap) return;
+      const showOrders = () => setActiveTab(ETabName.SwapProOpenOrders);
+      const event = EAppEventBusNames.SwapLimitOrderBuildSuccess;
+      appEventBus.on(event, showOrders);
       return () => {
-        appEventBus.off(
-          EAppEventBusNames.SwapLimitOrderBuildSuccess,
-          changeTabToLimitOrderList,
-        );
+        appEventBus.off(event, showOrders);
       };
-    }, [changeTabToLimitOrderList, swapTypeSwitch]);
+    }, [isTwap, setActiveTab]);
 
     // Defer heavy list components only while initial position data is pending.
     useEffect(() => {
@@ -318,18 +311,11 @@ const SwapProTabListContainer = memo(function SwapProTabListContainer({
   ...props
 }: ISwapProTabListContainerProps & {
   hidden?: boolean;
-  orderTabRef?: Ref<(tab: 'open' | 'history') => void>;
+  orderTabRef?: Ref<ISelectOrderTab>;
 }) {
   const tradingTabs = useMobileTradingTabs<ETabName>(ETabName.Positions);
   const { setActiveTab } = tradingTabs;
-  useImperativeHandle(
-    orderTabRef,
-    () => (tab: 'open' | 'history') =>
-      setActiveTab(
-        tab === 'open' ? ETabName.SwapProOpenOrders : ETabName.SwapOrderHistory,
-      ),
-    [setActiveTab],
-  );
+  useImperativeHandle(orderTabRef, () => setActiveTab, [setActiveTab]);
   return hidden ? null : (
     <SwapProTabLists {...props} tradingTabs={tradingTabs} />
   );

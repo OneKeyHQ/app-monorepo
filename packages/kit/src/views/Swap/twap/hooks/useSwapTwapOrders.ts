@@ -588,7 +588,9 @@ export function useSwapTwapOrders({
   const onRetry = retryOwner ?? (emptyOffline ? retryEmptyLoad : undefined);
 
   return {
-    selectedId,
+    // The form payer can be ready while the order list is still resolving.
+    selectedId: selection.aligned ? selectedId : undefined,
+    selectedEvmDeriveType,
     onRetry,
     openOrders,
     historyOrders,
