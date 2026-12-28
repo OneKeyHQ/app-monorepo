@@ -170,10 +170,16 @@ const NativeWebView = forwardRef(
         // is a defense-in-depth guard against direct postMessage calls.
         if (!disableBridge) {
           try {
+            // On iOS a message comes with the address of its frame, and counts
+            // under that address only.
             const origin =
               verifiedIOSOrigin ||
-              uriUtils.getOriginFromUrl({ url: url || src });
-            if (origin) {
+              uriUtils.getOriginFromUrl({
+                url: platformEnv.isNativeIOS ? url : url || src,
+              });
+            // 'null' is no site. It counts only for the app's own files, which
+            // are loaded through `source`.
+            if (origin && (origin !== 'null' || props.source)) {
               jsBridge.receive(data, { origin });
             }
           } catch (_error) {
