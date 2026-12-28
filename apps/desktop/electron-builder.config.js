@@ -13,16 +13,21 @@ module.exports = {
   ...baseElectronBuilderConfig,
   'dmg': {
     'sign': false,
+    'title': '${productName}',
+    // The window takes its size from the background's 1x picture (800x432);
+    // the icon positions below are drawn to match it.
+    'iconSize': 200,
+    'iconTextSize': 16,
     'contents': [
       {
-        'x': 410,
-        'y': 175,
+        'x': 600,
+        'y': 206,
         'type': 'link',
         'path': '/Applications',
       },
       {
-        'x': 130,
-        'y': 175,
+        'x': 200,
+        'y': 206,
         'type': 'file',
       },
     ],
