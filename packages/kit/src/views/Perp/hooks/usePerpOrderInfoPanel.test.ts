@@ -1,6 +1,6 @@
 /* eslint-disable import/first */
 
-import { renderHook } from '@testing-library/react-native';
+import { act, renderHook } from '@testing-library/react-native';
 
 import type { IUserFunding } from '@onekeyhq/shared/types/hyperliquid';
 
@@ -25,6 +25,8 @@ const mockUsePromiseResult = jest.fn<IMockPromiseResultReturn, unknown[]>();
 let mockCurrentAccount: { accountAddress?: string } = {
   accountAddress: '0xAbC',
 };
+const mockLoadTradesHistory = jest.fn<undefined, unknown[]>();
+let mockIsPairOverOtherTab = false;
 let mockQueryLoading = false;
 let mockQueryResult: IMockFundingHistoryResult = {
   accountAddress: '0xabc',
@@ -41,8 +43,8 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsActiveAccountAtom: () => [mockCurrentAccount],
-  usePerpsTradesHistoryDataAtom: jest.fn(),
-  usePerpsTradesHistoryRefreshHookAtom: jest.fn(),
+  usePerpsTradesHistoryDataAtom: () => [undefined],
+  usePerpsTradesHistoryRefreshHookAtom: () => [{ refreshHook: 0 }],
 }));
 
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
@@ -56,13 +58,25 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceHyperliquid: {
       getUserFundingHistory: (args: { accountAddress: string }) =>
         mockGetUserFundingHistory(args),
+      loadTradesHistory: (...args: unknown[]) => mockLoadTradesHistory(...args),
+    },
+    serviceHyperliquidSubscription: {
+      refreshSubscriptionForUserFills: jest.fn(),
     },
   },
 }));
 
 jest.mock('../../../hooks/useListenTabFocusState', () => jest.fn());
+jest.mock('../PerpTabLayout/perpTabLayoutState', () => ({
+  getIsPerpPairOverOtherTab: () => mockIsPairOverOtherTab,
+}));
 
-import { usePerpUserFundingHistory } from './usePerpOrderInfoPanel';
+import useListenTabFocusState from '../../../hooks/useListenTabFocusState';
+
+import {
+  usePerpTradesHistory,
+  usePerpUserFundingHistory,
+} from './usePerpOrderInfoPanel';
 
 const fundingRecord: IUserFunding = {
   time: 1,
@@ -76,6 +90,32 @@ const fundingRecord: IUserFunding = {
     nSamples: null,
   },
 };
+
+describe('usePerpTradesHistory', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it.each([
+    ['the Perps tab in front', true, false, true],
+    ['a pair over another tab', false, true, true],
+    ['another tab in front', false, false, false],
+  ])('reloads after a fill with %s', async (...args) => {
+    const [, isTabInFront, isPairOverOtherTab, isReloaded] = args;
+    jest.useFakeTimers();
+    mockLoadTradesHistory.mockClear();
+    mockIsPairOverOtherTab = isPairOverOtherTab;
+    jest
+      .mocked(useListenTabFocusState)
+      .mockImplementation((_tab, callback) =>
+        callback(isTabInFront, false, undefined),
+      );
+    renderHook(() => usePerpTradesHistory());
+    await act(() => jest.advanceTimersByTimeAsync(300));
+    const reload = [mockCurrentAccount.accountAddress, { force: true }];
+    expect(mockLoadTradesHistory.mock.calls.slice(1)).toEqual(
+      isReloaded ? [reload] : [],
+    );
+  });
+});
 
 describe('usePerpUserFundingHistory', () => {
   beforeEach(() => {

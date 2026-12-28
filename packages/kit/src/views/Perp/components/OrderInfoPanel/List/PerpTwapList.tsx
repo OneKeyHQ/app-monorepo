@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
 
 import BigNumber from 'bignumber.js';
 import { type IntlShape, useIntl } from 'react-intl';
@@ -58,6 +64,7 @@ import type {
 import { useEnsureTradingEnabled } from '../../../hooks/useEnableTradingWithDepositFallback';
 import { usePerpTwapHistoryViewAllUrl } from '../../../hooks/usePerpOrderInfoPanel';
 import { usePerpsAccountScopedActiveTwapOrders } from '../../../hooks/usePerpsAccountScopedActiveTwapOrders';
+import { useIsPerpTabInFront } from '../../../PerpTabLayout/perpTabLayoutState';
 import { PERP_TEXT_ACTION_HOVER_STYLE } from '../../../utils/styleUtils';
 import { OrderInfoSubTabs } from '../Components/OrderInfoSubTabs';
 import { PerpDesktopEmptyState } from '../Components/PerpDesktopEmptyState';
@@ -1288,6 +1295,7 @@ function TwapFillRow({
 }
 
 interface IPerpTwapListProps {
+  isActive?: boolean;
   isMobile?: boolean;
   onSwitchInstrument?: (coin: string) => void;
   disableListScroll?: boolean;
@@ -1296,6 +1304,7 @@ interface IPerpTwapListProps {
 }
 
 function PerpTwapList({
+  isActive = true,
   isMobile,
   onSwitchInstrument,
   disableListScroll,
@@ -1312,7 +1321,8 @@ function PerpTwapList({
   const [spotPairDisplayNameMap] = useSpotPairDisplayNameMapAtom();
   const [activeTab, setActiveTab] = useState<ITwapPanelTab>(initialTab);
   const [currentListPage, setCurrentListPage] = useState(1);
-  const [now, setNow] = useState(Date.now());
+  const isTabInFront = useIsPerpTabInFront();
+  const [now, setNow] = useState(Date.now);
   const [builderFeeRate, setBuilderFeeRate] = useState<number | undefined>();
   const { onViewAllUrl } = usePerpTwapHistoryViewAllUrl();
   const enabledTabsSet = useMemo(
@@ -1352,13 +1362,16 @@ function PerpTwapList({
   const { twapOrders, historyRows, activeRuntimeInfoById } =
     usePerpsAccountScopedActiveTwapOrders(currentAccountAddress);
 
-  useEffect(() => {
-    if (activeTab !== 'active' || twapOrders.length === 0) {
+  const shouldTick =
+    isTabInFront && isActive && activeTab === 'active' && twapOrders.length > 0;
+  useLayoutEffect(() => {
+    if (!shouldTick) {
       return undefined;
     }
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [activeTab, twapOrders.length]);
+  }, [shouldTick]);
 
   const sliceFills = useMemo(() => {
     if (

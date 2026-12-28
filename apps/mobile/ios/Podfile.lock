@@ -357,8 +357,6 @@ PODS:
     - Yoga
   - ExpoSecureStore (58.0.2):
     - ExpoModulesCore
-  - ExpoSharing (58.0.19):
-    - ExpoModulesCore
   - ExpoSplashScreen (58.0.10):
     - ExpoModulesCore
   - ExpoWebBrowser (58.0.6):
@@ -2392,7 +2390,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-native-list (6.9.0-22):
+  - react-native-native-list (6.9.0-29):
     - hermes-engine
     - NitroModules
     - OneKeyImage
@@ -3451,6 +3449,30 @@ PODS:
     - ReactNativeNativeLogger
     - SSZipArchive (= 2.5.5)
     - Yoga
+  - ReactNativeSharing (6.9.0-24):
+    - hermes-engine
+    - NitroModules
+    - RCTRequired
+    - RCTTypeSafety
+    - React-bridging
+    - React-callinvoker
+    - React-Core
+    - React-cxxstableapi
+    - React-debug
+    - React-Fabric
+    - React-featureflags
+    - React-graphics
+    - React-ImageManager
+    - React-jsi
+    - React-NativeModulesApple
+    - React-RCTFabric
+    - React-renderercss
+    - React-rendererdebug
+    - React-utils
+    - ReactCodegen
+    - ReactCommon/turbomodule/core
+    - ReactNativeDependencies
+    - Yoga
   - ReactNativeSplashScreen (6.9.0-22):
     - hermes-engine
     - NitroModules
@@ -4158,7 +4180,6 @@ DEPENDENCIES:
   - ExpoNotifications (from `../../../node_modules/expo-notifications/ios`)
   - ExpoScreenOrientation (from `../../../node_modules/expo-screen-orientation/ios`)
   - ExpoSecureStore (from `../../../node_modules/expo-secure-store/ios`)
-  - ExpoSharing (from `../../../node_modules/expo-sharing/ios`)
   - ExpoSplashScreen (from `../../../node_modules/expo-splash-screen/ios`)
   - ExpoWebBrowser (from `../../../node_modules/expo-web-browser/ios`)
   - fast_float (from `build/rndeps-facades/fast_float`)
@@ -4293,6 +4314,7 @@ DEPENDENCIES:
   - "ReactNativePerfStats (from `../../../node_modules/@onekeyfe/react-native-perf-stats`)"
   - "ReactNativePhotoLibrary (from `../../../node_modules/@onekeyfe/react-native-photo-library`)"
   - "ReactNativeRangeDownloader (from `../../../node_modules/@onekeyfe/react-native-range-downloader`)"
+  - "ReactNativeSharing (from `../../../node_modules/@onekeyfe/react-native-sharing`)"
   - "ReactNativeSplashScreen (from `../../../node_modules/@onekeyfe/react-native-splash-screen`)"
   - ReactNativeVideo (from `../../../node_modules/react-native-video`)
   - ReactNativeZipArchive (from `../../../node_modules/react-native-zip-archive`)
@@ -4430,8 +4452,6 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/expo-screen-orientation/ios"
   ExpoSecureStore:
     :path: "../../../node_modules/expo-secure-store/ios"
-  ExpoSharing:
-    :path: "../../../node_modules/expo-sharing/ios"
   ExpoSplashScreen:
     :path: "../../../node_modules/expo-splash-screen/ios"
   ExpoWebBrowser:
@@ -4699,6 +4719,8 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/@onekeyfe/react-native-photo-library"
   ReactNativeRangeDownloader:
     :path: "../../../node_modules/@onekeyfe/react-native-range-downloader"
+  ReactNativeSharing:
+    :path: "../../../node_modules/@onekeyfe/react-native-sharing"
   ReactNativeSplashScreen:
     :path: "../../../node_modules/@onekeyfe/react-native-splash-screen"
   ReactNativeVideo:
@@ -4799,7 +4821,6 @@ SPEC CHECKSUMS:
   ExpoNotifications: b2f5a3a301a48a546ee3156f8633055b8a15fd93
   ExpoScreenOrientation: c2fb343675bb3bff3809692ef3d94b28a0d05a49
   ExpoSecureStore: 64e1fe78b5b0a1edb61beff044bb2cad03084f9c
-  ExpoSharing: 50a4b4e2686aa32214ffa1cbf1999b3db86f35e6
   ExpoSplashScreen: fd71780cf74d7a8fdbf5f81eb07e7af78eb9485a
   ExpoWebBrowser: 2999ed3f2ee8c06985cb37b4ac566328ca0e4c7a
   fast_float: 7c925d1cebf8328d4018d061f49377e9f887e3b4
@@ -4880,7 +4901,7 @@ SPEC CHECKSUMS:
   react-native-compat: 3daa09b83589170412693b46ff289f868ac9bd8e
   react-native-document-picker: 58a3a5797bb334a2c4dad0583416057657a0c44f
   react-native-keyboard-controller: 8e4aaae6b15664bda1cf867ab1720213cbf52492
-  react-native-native-list: 51981825ffa8a78534350ec3c0c2895f3f50c91f
+  react-native-native-list: 53af6928e221c88df4797718b115f98363fb1bfc
   react-native-netinfo: aac21e38ce217d5625187e3388fba2ff22a422d1
   react-native-pager-view: 087f4053f0381d95c83dfd774c4b470d45142246
   react-native-quick-base64: 3f24d3c28843c94ac266b2d7b3afb3c32e86196f
@@ -4944,6 +4965,7 @@ SPEC CHECKSUMS:
   ReactNativePerfStats: 36f0e0013a0ca817f38f84954fc7010508d456f9
   ReactNativePhotoLibrary: 0d9cd1b50cf106cade474ccb3573fc277ada9182
   ReactNativeRangeDownloader: dca7dde65582aa33302afceab7fb58097839edd1
+  ReactNativeSharing: 14fe736a93c148d1d10026cc3f23e0e1d5972fc0
   ReactNativeSplashScreen: 4cc9e7a6636d8a863e8514d4511cbff4973cb673
   ReactNativeVideo: ee48d1215824c90c1e4e0b12f807ee09e8e38a5e
   ReactNativeZipArchive: f7da31b31a0aabc06841cb9ce8155181d06bd447

@@ -35,6 +35,7 @@ import {
   tryDispatchPageThemeMessage,
 } from '../../utils/pageThemeColor';
 import { showTabBar } from '../../utils/tabBarUtils';
+import { closeWebPage } from '../../utils/webPageTrip';
 import BlockAccessView from '../BlockAccessView';
 import { PAGE_DRAWS_UNDER_BROWSER_BAR } from '../MobileBrowser/browserChrome';
 
@@ -349,9 +350,11 @@ function WebContent({
           url={blockedUrl}
           urlValidateState={urlValidateState}
           onCloseTab={() => {
-            closeWebTab({ tabId: id, entry: 'BlockView' });
-            setCurrentWebTab(null);
-            showTabBar();
+            void closeWebPage(() => {
+              closeWebTab({ tabId: id, entry: 'BlockView' });
+              setCurrentWebTab(null);
+              showTabBar();
+            });
           }}
           // onContinue={() => {
           //   addUrlToPhishingCache({ url: phishingUrlRef.current });

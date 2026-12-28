@@ -29,11 +29,13 @@ const EMPTY_DATA: IMarketStockPublicItem[] = [];
 
 type IMobileMarketStockFlatListProps = {
   selectedCategoryId: string;
+  isTabActive?: boolean;
   shouldSuppressItemPress?: () => boolean;
 };
 
 function MobileMarketStockFlatListImpl({
   selectedCategoryId,
+  isTabActive,
   shouldSuppressItemPress,
 }: IMobileMarketStockFlatListProps) {
   const intl = useIntl();
@@ -55,6 +57,7 @@ function MobileMarketStockFlatListImpl({
     refresh,
   } = useMarketStockList({
     category: selectedCategoryId === 'all' ? undefined : selectedCategoryId,
+    isTabActive,
   });
 
   const handleItemPress = useCallback(

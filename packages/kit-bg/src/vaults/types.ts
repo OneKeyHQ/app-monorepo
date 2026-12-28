@@ -738,7 +738,6 @@ export type ITransferInfo = {
 
   hexData?: string; // evm tx hex data
   pqAccountAddress?: string;
-  pqFunding?: boolean;
 
   xrpMemoFields?: IXrpMemoField[]; // https://xrpl.org/docs/references/protocol/transactions/common-fields#memos-field
 
@@ -961,6 +960,8 @@ export type ISignTransactionPrefetchedCredentials = {
 
 export type ISignAndSendTransactionParams = ISignTransactionParams;
 export type ISignTransactionParams = ISignTransactionParamsBase & {
+  // Request-local to the background. Never included in the provider payload.
+  externalSendAttempt?: { dispatched: boolean };
   password: string;
   deviceParams: IDeviceSharedCallParams | undefined;
   // addressEncoding other derive address

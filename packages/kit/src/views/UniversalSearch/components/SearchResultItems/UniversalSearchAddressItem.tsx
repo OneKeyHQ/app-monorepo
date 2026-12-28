@@ -19,6 +19,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import type {
   EUniversalSearchSource,
   IUniversalSearchAddress,
@@ -208,6 +209,10 @@ export function UniversalSearchAddressItem({
         networkId: network.id,
         contextNetworkId,
       });
+      // Bare 32-byte hex is the format of a private key too: not kept.
+      if (isHex64KeyFormat(addressInfo.displayAddress)) {
+        return;
+      }
       setTimeout(() => {
         universalSearchActions.current.addIntoRecentSearchList({
           id: `${addressInfo.displayAddress}-${network.id || ''}-${

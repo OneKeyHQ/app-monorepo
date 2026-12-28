@@ -1,6 +1,12 @@
-import type { IUsdcWithdrawFeeQuote } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
+import {
+  type IUsdcWithdrawFeeQuote,
+  USDC_WITHDRAW_DESTINATIONS,
+} from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
-import { formatUsdcWithdrawFeeText } from './withdrawFeeDisplayUtils';
+import {
+  formatUsdcWithdrawFeeText,
+  getWithdrawFeeState,
+} from './withdrawFeeDisplayUtils';
 
 const cctpQuote: IUsdcWithdrawFeeQuote = {
   components: [
@@ -127,13 +133,96 @@ describe('formatUsdcWithdrawFeeText', () => {
     ).toBe('≈ $1.01');
   });
 
-  it('does not show the preview while the account reserve is unknown', () => {
+  it('shows an estimate while the account reserve is unknown', () => {
     expect(
       formatUsdcWithdrawFeeText({
         feeQuote: cctpQuote,
         reserve: undefined,
         includeReserve: true,
       }),
-    ).toBeUndefined();
+    ).toBe('≈ $0.21');
+  });
+});
+
+describe('withdrawal preview and submission readiness', () => {
+  const [ethereum, , , arbitrum, , hyperEvm] = USDC_WITHDRAW_DESTINATIONS;
+  const preview = {
+    destination: arbitrum,
+    route: 'cctp' as const,
+    routeReady: false,
+  };
+  const reserve = { reserve: '0.01', isEstimate: false };
+  const confirmed = { ...preview, reserve, routeReady: true, quote: cctpQuote };
+
+  it('uses the destination fallback and minimum gas while the form is cold', () => {
+    expect(getWithdrawFeeState(preview)).toMatchObject({
+      feeText: '≈ $0.21',
+      ready: false,
+    });
+    expect(
+      getWithdrawFeeState({ ...preview, destination: ethereum }),
+    ).toMatchObject({
+      feeText: '≈ $1.21',
+      ready: false,
+    });
+  });
+
+  it('shows a cached quote immediately without authorizing the amount', () => {
+    const state = getWithdrawFeeState({
+      ...preview,
+      destination: ethereum,
+      cachedQuote: cctpQuote,
+      routeReady: true,
+      reserve,
+    });
+    expect(state.feeText).toBe('≈ $0.21');
+    expect(state.ready).toBe(false);
+    expect(state.cctpFee).toBeUndefined();
+  });
+
+  it('requires a confirmed route, forwarding fee and matching reserve for CCTP', () => {
+    expect(getWithdrawFeeState(confirmed)).toMatchObject({
+      ready: true,
+      feeText: '< $0.21',
+      cctpFee: '0.2',
+    });
+    for (const change of [
+      { routeReady: false },
+      { reserve: undefined },
+      { reserve: { reserve: '1.01', isEstimate: true } },
+      {
+        quote: {
+          ...cctpQuote,
+          components: cctpQuote.components.map((item) => ({
+            ...item,
+            isEstimate: true as const,
+          })),
+        },
+      },
+    ]) {
+      const state = getWithdrawFeeState({ ...confirmed, ...change });
+      expect(state.ready).toBe(false);
+      expect(state.feeText).toMatch(/^≈ /);
+    }
+  });
+
+  it('ignores CCTP data for the bridge and HyperEVM', () => {
+    const bridge = { ...confirmed, route: 'bridge' as const };
+    expect(getWithdrawFeeState(bridge)).toMatchObject({
+      ready: true,
+      feeText: '$1.00',
+    });
+    expect(getWithdrawFeeState({ ...bridge, routeReady: false })).toMatchObject(
+      { ready: false, feeText: '≈ $1.00' },
+    );
+    expect(
+      getWithdrawFeeState({ ...bridge, destination: ethereum }).ready,
+    ).toBe(false);
+    expect(
+      getWithdrawFeeState({ ...preview, destination: hyperEvm }),
+    ).toMatchObject({ ready: false, feeText: '≈ $0.01' });
+    expect(
+      getWithdrawFeeState({ ...bridge, destination: hyperEvm }),
+    ).toMatchObject({ ready: true, feeText: '< $0.01' });
   });
 });

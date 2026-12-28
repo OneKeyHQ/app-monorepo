@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -35,9 +35,13 @@ import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUt
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { isSwapUsdStableSymbol } from '../../utils/swapStableSymbolUtils';
 import { useTwapPairRateChart } from '../hooks/useTwapPairRateChart';
 import { logTwapInteraction } from '../utils/twapAnalytics';
-import { resolveTwapMarketRate } from '../utils/twapDisplayUtils';
+import {
+  getTwapPairKey,
+  resolveTwapMarketRate,
+} from '../utils/twapDisplayUtils';
 
 import type { ITwapPairRateRange } from '../hooks/useTwapPairRateChart';
 import type { resolveTwapChartProtection } from '../utils/twapDisplayUtils';
@@ -63,6 +67,57 @@ function getPriceFormat(low: number, high: number) {
   };
 }
 
+function isExponentialRate(value: number) {
+  return value > 0 && (value < 1e-7 || value >= 1e9);
+}
+
+function formatLocalizedRate(
+  value: number,
+  significantDigits: number,
+  _locale: string,
+) {
+  return isExponentialRate(value)
+    ? value.toExponential(significantDigits - 1)
+    : formatLocalizedNumberString(
+        new BigNumber(value).precision(significantDigits).toFixed(),
+      );
+}
+
+// Geist Mono lacks the narrow non-breaking space used for French grouping.
+function axisText(text: string) {
+  return text.replaceAll('\u202f', '\u00a0');
+}
+
+// The canvas sizes each badge from its text. Keep the exponent or the
+// first significant digit intact, and count the ellipsis as one digit slot.
+function formatAxisLabels(market: string, bound: string, minimumWidth: number) {
+  if (market.length === bound.length && market.length >= minimumWidth)
+    return { market, bound };
+  const decimal = formatLocalizedNumberString('0.1')[1];
+  const dot = bound.indexOf(decimal);
+  const minimum =
+    dot < 0 || bound.includes('e')
+      ? bound.length
+      : Math.min(bound.length, Math.max(dot + 3, bound.search(/[1-9]/) + 2));
+  let width = Math.max(market.length, minimum, minimumWidth);
+  // A whole number needs two slots for the separator and the first zero.
+  const whole = (text: string) =>
+    !text.includes(decimal) && !text.includes('e');
+  if (
+    [market, bound].some((text) => whole(text) && text.length === width - 1)
+  ) {
+    width += whole(market) && whole(bound) ? 2 : 1;
+  }
+  const fit = (text: string) => {
+    const gap = width - text.length;
+    if (!gap) return text;
+    if (gap < 0) return `${text.slice(0, width - 1)}…`;
+    if (text.includes('e')) return text.replace('e', `${'0'.repeat(gap)}e`);
+    return (whole(text) ? text + decimal : text).padEnd(width, '0');
+  };
+  return { market: fit(market), bound: fit(bound) };
+}
+
 // Align with the default 584px form, excluding the notice below the card.
 // The tabs, rate header, range controls and spacing take 170px.
 const DESKTOP_RATE_HEIGHT = 584 - 170;
@@ -80,6 +135,8 @@ type ITwapRateChartProps = {
   visitId?: string;
   fromToken?: ISwapToken;
   toToken?: ISwapToken;
+  tokenDetailsPending: boolean;
+  initialProtectionPending?: boolean;
   protection: ReturnType<typeof resolveTwapChartProtection>;
   toIsBase: boolean;
   onReverse: () => void;
@@ -88,6 +145,8 @@ type ITwapRateChartProps = {
 export function TwapPairRateChart({
   fromToken,
   toToken,
+  tokenDetailsPending,
+  initialProtectionPending,
   protection,
   toIsBase,
   onReverse,
@@ -102,18 +161,24 @@ export function TwapPairRateChart({
   const theme = useTheme();
   const [range, setRange] = useState<ITwapPairRateRange>('1W');
   const [plotWidth, setPlotWidth] = useState(0);
-  const [edgeLabelWidth, setEdgeLabelWidth] = useState(0);
-  const {
-    points: rates,
-    pending,
-    failed,
-    retry,
-  } = useTwapPairRateChart({
-    marketRate: resolveTwapMarketRate({ fromToken, toToken }),
+  const marketRate = resolveTwapMarketRate({ fromToken, toToken });
+  const chart = useTwapPairRateChart({
+    marketRate,
     fromToken,
     toToken,
     range,
   });
+  // Wait for the initial scale only. Editing or retrying a quote must
+  // never replace an already visible chart with a skeleton.
+  const pairKey = getTwapPairKey(fromToken, toToken);
+  const drawnPair = useRef<string | undefined>(undefined);
+  const waitingForRate =
+    !!chart.points &&
+    drawnPair.current !== pairKey &&
+    ((!marketRate && tokenDetailsPending) || initialProtectionPending);
+  const rates = waitingForRate ? undefined : chart.points;
+  const pending = chart.pending || waitingForRate;
+  const { failed, retry } = chart;
   const base = toIsBase ? toToken : fromToken;
   const unit = toIsBase ? fromToken : toToken;
   const points = useMemo<IMarketTokenChart | undefined>(
@@ -123,16 +188,10 @@ export function TwapPairRateChart({
   const first = points?.[0]?.[1];
   const last = points?.at(-1)?.[1];
   const hasData = !!points && points.length > 1 && !!first && !!last;
+  useEffect(() => {
+    if (hasData) drawnPair.current = pairKey;
+  }, [hasData, pairKey]);
   const limit = hasData ? protection?.price : undefined;
-  // A manually typed estimate can have many more digits than fit on a phone.
-  const compactEstimate =
-    platformEnv.isNative &&
-    protection?.estimated &&
-    (protection.priceText?.length ?? 0) > 14;
-  const boundText =
-    protection?.priceText && !compactEstimate
-      ? formatLocalizedNumberString(protection.priceText)
-      : undefined;
   const { low, high, plotScale, plotPoints, format } = useMemo(() => {
     let min = Infinity;
     let max = -Infinity;
@@ -160,22 +219,44 @@ export function TwapPairRateChart({
     };
   }, [points]);
   const { formatBase, significantDigits } = format;
-  const formatRate = useMemo(() => {
-    const formatter = new Intl.NumberFormat(intl.locale, {
-      maximumSignificantDigits: significantDigits,
-    });
-    return (value: number) =>
-      value > 0 && (value < 1e-7 || value >= 1e9)
-        ? value.toExponential(significantDigits - 1)
-        : formatter.format(value);
-  }, [intl.locale, significantDigits]);
-  const plotLimit = limit === undefined ? undefined : limit * plotScale;
-  const formatChartValue = useCallback(
+  // Quotes and ticks must use the same separators even with limited ICU support.
+  const formatRate = useCallback(
     (value: number) =>
-      boundText && value === plotLimit
-        ? boundText
-        : formatRate(value / plotScale),
-    [boundText, plotLimit, formatRate, plotScale],
+      formatLocalizedRate(value, significantDigits, intl.locale),
+    [intl.locale, significantDigits],
+  );
+  const marketLabel = hasData ? formatRate(last) : '--';
+  const plotLimit = limit === undefined ? undefined : limit * plotScale;
+  const plotLast = plotPoints?.at(-1)?.[1];
+  const priceText = protection?.priceText;
+  const stablePair =
+    isSwapUsdStableSymbol(fromToken?.symbol) &&
+    isSwapUsdStableSymbol(toToken?.symbol);
+  const labels = useMemo(() => {
+    let bound = marketLabel;
+    if (limit && limit !== last) {
+      bound =
+        priceText && !isExponentialRate(limit)
+          ? formatLocalizedNumberString(priceText)
+          : formatRate(limit);
+    }
+    return formatAxisLabels(
+      axisText(marketLabel),
+      axisText(bound),
+      stablePair ? 6 : 0,
+    );
+  }, [formatRate, last, limit, marketLabel, priceText, stablePair]);
+  const formatChartValue = useCallback(
+    (value: number) => formatRate(value / plotScale),
+    [formatRate, plotScale],
+  );
+  const formatAxisValue = useCallback(
+    (value: number) => {
+      if (value === plotLast) return labels.market;
+      if (value === plotLimit) return labels.bound;
+      return axisText(formatChartValue(value));
+    },
+    [labels, plotLast, plotLimit, formatChartValue],
   );
   // Keep at least a third of the vertical range for the market itself.
   const padding = (high - low) * 2;
@@ -237,10 +318,9 @@ export function TwapPairRateChart({
     theme.textInverse.val,
   ]);
 
+  const compactRate = platformEnv.isNative || platformEnv.isWebMobile;
   const rateText =
-    base && unit
-      ? `1 ${base.symbol} = ${hasData ? formatRate(last) : '--'} ${unit.symbol}`
-      : '';
+    base && unit ? `1 ${base.symbol} = ${marketLabel} ${unit.symbol}` : '';
   return (
     <YStack gap="$3" testID="twap-desktop-rate">
       <XStack alignItems="center" gap="$2" flexWrap="wrap">
@@ -266,14 +346,12 @@ export function TwapPairRateChart({
             }}
             flexShrink={1}
             minWidth={0}
+            minHeight={compactRate ? undefined : 28}
             testID="twap-rate-direction"
           >
             <SizableText
-              size={
-                platformEnv.isNative || platformEnv.isWebMobile
-                  ? '$headingMd'
-                  : '$headingXl'
-              }
+              size={compactRate ? '$headingMd' : '$headingLg'}
+              fontWeight="500"
               numberOfLines={1}
               flexShrink={1}
             >
@@ -298,10 +376,11 @@ export function TwapPairRateChart({
             data={plotPoints}
             height={edge ? chartHeight - EDGE_LABEL_HEIGHT : chartHeight}
             valueFormatter={formatChartValue}
+            axisValueFormatter={formatAxisValue}
+            monospaceAxis
             compactPriceAxis={platformEnv.isNative}
             timeScaleRightOffsetPixels={platformEnv.isNative ? 4 : undefined}
             onPlotWidthChange={setPlotWidth}
-            priceScaleMinimumWidth={edge ? edgeLabelWidth : undefined}
             priceFormatBase={formatBase}
             trend={last >= first ? 'up' : 'down'}
             showCurrentPriceLabel
@@ -339,6 +418,7 @@ export function TwapPairRateChart({
                 />
               </Stack>
               <SizableText
+                $platform-web={{ zIndex: 1 }}
                 alignSelf="flex-start"
                 size="$bodySmMedium"
                 lineHeight={EDGE_LABEL_HEIGHT}
@@ -352,16 +432,7 @@ export function TwapPairRateChart({
                 {protectionTitle}
               </SizableText>
             </Stack>
-            <XStack
-              alignItems="center"
-              flexShrink={0}
-              pr="$1"
-              onLayout={({ nativeEvent }) =>
-                setEdgeLabelWidth(
-                  Math.ceil(nativeEvent.layout.width) - ARROW_OVERHANG,
-                )
-              }
-            >
+            <XStack alignItems="center" flex={1} minWidth={0} pr="$1">
               <SizableText
                 width={ARROW_WIDTH}
                 size="$bodyXsMedium"
@@ -369,8 +440,14 @@ export function TwapPairRateChart({
               >
                 {edge === 'top' ? '↑' : '↓'}
               </SizableText>
-              <SizableText size="$bodyXsMedium" color="$textSubdued">
-                {boundText ?? formatRate(limit)}
+              <SizableText
+                size="$bodyXsMedium"
+                fontFamily="$monoRegular"
+                color="$textSubdued"
+                numberOfLines={1}
+                flexShrink={1}
+              >
+                {labels.bound}
               </SizableText>
             </XStack>
           </XStack>

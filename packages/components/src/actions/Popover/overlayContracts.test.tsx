@@ -41,6 +41,7 @@ const mockNativeMeasureCallbacks: Array<
   (x: number, y: number, width: number, height: number) => void
 > = [];
 const mockScrollViewMargins: Array<number | string | undefined> = [];
+const mockScrollViewNestedScroll: Array<boolean | undefined> = [];
 const mockPlatformEnv = platformEnv as unknown as {
   isNativeIOS: boolean;
   isNative: boolean;
@@ -123,11 +124,13 @@ jest.mock('../../layouts/ScrollView', () => ({
   ScrollView: ({
     children,
     mb,
+    nestedScrollEnabled,
     onContentSizeChange,
     innerViewRef,
   }: {
     children?: ReactNode;
     mb?: number | string;
+    nestedScrollEnabled?: boolean;
     onContentSizeChange?: (w: number, h: number) => void;
     innerViewRef?: {
       current: {
@@ -147,6 +150,7 @@ jest.mock('../../layouts/ScrollView', () => ({
     const contentSizeChangeRef = React.useRef(onContentSizeChange);
     contentSizeChangeRef.current = onContentSizeChange;
     mockScrollViewMargins.push(mb);
+    mockScrollViewNestedScroll.push(nestedScrollEnabled);
     React.useLayoutEffect(() => {
       if (innerViewRef) {
         innerViewRef.current = {
@@ -200,6 +204,7 @@ jest.mock('./useNativePortalLifecycle', () => ({
 jest.mock('../../content/Keyboard', () => ({
   Keyboard: { dismissWithDelay: jest.fn() },
 }));
+jest.mock('../../content/SheetGrabber', () => ({ SheetGrabber: () => null }));
 jest.mock('../../content/GlassButtonCapsule', () => ({
   GlassButtonCapsule: ({ children }: { children?: ReactNode }) => children,
 }));
@@ -273,6 +278,7 @@ beforeEach(() => {
   mockPlatformEnv.isNativeIOS = true;
   mockNativeMeasureCallbacks.length = 0;
   mockScrollViewMargins.length = 0;
+  mockScrollViewNestedScroll.length = 0;
 });
 function resolveNativeMeasure(
   callback: (x: number, y: number, width: number, height: number) => void,
@@ -442,6 +448,52 @@ it('keeps the content margin on Android fitted sheets', async () => {
     expect(screen.getByTestId('native-sheet').dataset.height).toBe('120'),
   );
   expect(mockScrollViewMargins.at(-1)).toBe(20);
+});
+it.each([
+  // Android's sheet only takes drags its scroll view does not claim.
+  { showHeader: false, contentHeight: 100, nestedScroll: false },
+  { showHeader: false, contentHeight: 5000, nestedScroll: true },
+  { showHeader: true, contentHeight: 100, nestedScroll: true },
+])(
+  'lets a headerless edge sheet be dragged by content that fits (header: $showHeader, height: $contentHeight)',
+  async ({ showHeader, contentHeight, nestedScroll }) => {
+    mockPlatformEnv.isNativeIOS = false;
+    mockNativeContentHeight = contentHeight;
+    render(
+      <NativePopover
+        open
+        title="More"
+        showHeader={showHeader}
+        nativeSheetVariant="edge"
+        renderTrigger={null}
+        renderContent={<input aria-label="Edge content" />}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('native-sheet').dataset.open).toBe('true'),
+    );
+    expect(mockScrollViewNestedScroll.at(-1)).toBe(nestedScroll);
+  },
+);
+it('keeps an open headerless edge sheet draggable while new content is measured', async () => {
+  const FirstContent = () => <div>First</div>;
+  const NextContent = () => <div>Next</div>;
+  const renderSheet = (renderContent: () => ReactNode) => (
+    <NativePopover
+      open
+      title="More"
+      showHeader={false}
+      nativeSheetVariant="edge"
+      renderTrigger={null}
+      renderContent={renderContent}
+    />
+  );
+  const view = render(renderSheet(FirstContent));
+  await waitFor(() => expect(mockScrollViewNestedScroll.at(-1)).toBe(false));
+  mockScrollViewNestedScroll.length = 0;
+  view.rerender(renderSheet(NextContent));
+  expect(mockScrollViewNestedScroll.length).toBeGreaterThan(0);
+  expect(mockScrollViewNestedScroll).not.toContain(true);
 });
 it('keeps the bottom inset margin inside percent sheets', () => {
   render(

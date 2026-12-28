@@ -22,12 +22,12 @@ import {
   Toast,
   YStack,
   useDeepCompareEffect,
-  useIsKeyboardShown,
 } from '@onekeyhq/components';
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
-import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
+import { useIsKeyboardOrKeypadShown } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
@@ -42,6 +42,7 @@ import {
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
@@ -142,6 +143,8 @@ import { usePublishEarnOfferPreview } from './EarnOfferPreview';
 import {
   EARN_ROUTER_SWAP_IDLE,
   buildEarnSwapToken,
+  canVerifyEarnBridgeAmounts,
+  canVerifyEarnStandaloneSwapOutput,
   canVerifyEarnSwapOutput,
   earnRouterSwapReducer,
   getEarnBridgeStepAmount,
@@ -608,6 +611,7 @@ export type IEarnRouterSwapDepositToken = {
   address: string;
   decimals: number;
   isNative?: boolean;
+  balanceMultiplier?: string;
   /** The decimals the provider takes, where they differ from the token's */
   inputDecimals?: number;
 };
@@ -759,7 +763,7 @@ export function EarnRouterSwapDepositForm({
   const isWide = useIsEarnDesktopDesign();
   const isPhoneSheet = useIsEarnPhoneSheet();
   // The phone panel's Details give way to the keyboard (P491)
-  const isKeyboardShown = useIsKeyboardShown();
+  const isKeyboardShown = useIsKeyboardOrKeypadShown();
   const [{ currencyInfo, useGasAccountByDefault }] = useSettingsPersistAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   // The paying side: Pay with's token's network and account, else the
@@ -894,9 +898,11 @@ export function EarnRouterSwapDepositForm({
   const onChangeAmount = useCallback(
     (text: string) => {
       const value = fillLeadingZero(text);
-      if (validateAmountInputForStaking(value, payToken.token.decimals)) {
-        setAmount(value);
+      if (!validateAmountInputForStaking(value, payToken.token.decimals)) {
+        return false;
       }
+      setAmount(value);
+      return true;
     },
     [payToken.token.decimals],
   );
@@ -1000,6 +1006,15 @@ export function EarnRouterSwapDepositForm({
   const isFundingRouteAvailable =
     !isBridge &&
     canVerifyEarnSwapOutput({ payNetworkId: fromNetworkId, token: toToken });
+  const canRunStandaloneSwap =
+    !isBridge &&
+    !tokenRebaseUtils.isScalingBalanceMultiplier(
+      payToken.token.balanceMultiplier,
+    ) &&
+    canVerifyEarnStandaloneSwapOutput({
+      payNetworkId: fromNetworkId,
+      token: toToken,
+    });
   const isSwappable =
     supportsSwapFunding &&
     isFundingRouteAvailable &&
@@ -1009,13 +1024,13 @@ export function EarnRouterSwapDepositForm({
   // With no combined order across networks, the bridge is a step of its own:
   // the ways row runs it for what the offer's network lacks, then the offer's
   // own form deposits (PHONE-BUILD-PLAN Phase 1, the two-step table). Where
-  // the protocol runs the deposit itself (Unitas), no combined order can
-  // follow a swap on its own network either: Swap brings its token in the
-  // same way first, and the deposit is the next press (12-10)
+  // the protocol runs the deposit itself (Unitas), or on a non-EVM network
+  // whose receipt can't prove the delivered amount (Solana Kamino), Swap
+  // brings its token in the same way first, and the deposit is the next press
   const isBridgeStep =
-    isBridge ||
-    (!supportsSwapFunding &&
-      isFundingRouteAvailable &&
+    (isBridge && canVerifyEarnBridgeAmounts(fromToken, toToken)) ||
+    (!isSwappable &&
+      canRunStandaloneSwap &&
       (isEarnDesktopDesignPlatform() || isPhoneSheet));
 
   // USD to the currency the app shows
@@ -1086,6 +1101,8 @@ export function EarnRouterSwapDepositForm({
     account,
     toAccount,
     quoteTokensKey,
+    isBridgeStep,
+    isSwappable,
   ]);
   const quoteScopeGuard = useCommittedEarnScopeGuard(quoteScope);
   const quoteState =
@@ -1168,6 +1185,7 @@ export function EarnRouterSwapDepositForm({
         toAccount,
         signal: controller.signal,
         distinguishQuoteErrors: true,
+        standalone: isBridgeStep,
       })
         .then((quote) => {
           if (!isCurrent()) return;
@@ -1202,6 +1220,7 @@ export function EarnRouterSwapDepositForm({
     amount,
     canQuote,
     externalOwner,
+    isBridgeStep,
     isIdle,
     previewAttempt,
     quoteScope,
@@ -2018,7 +2037,7 @@ export function EarnRouterSwapDepositForm({
   );
   const landedBalance =
     payTokens?.find((item) => item.isDepositToken)?.amount ?? '0';
-  const bridgeStepAmount = isBridgeStep
+  const priceBridgeStepAmount = isBridgeStep
     ? getEarnBridgeStepAmount({
         amount,
         paySymbol: payToken.token.symbol,
@@ -2027,6 +2046,16 @@ export function EarnRouterSwapDepositForm({
         depositPriceUsd: depositToken.priceUsd,
       })
     : undefined;
+  const liveQuotedDeposit = depositAmount || undefined;
+  const transferCapAmount =
+    priceBridgeStepAmount && liveQuotedDeposit
+      ? BigNumber.maximum(priceBridgeStepAmount, liveQuotedDeposit).toFixed()
+      : (priceBridgeStepAmount ?? liveQuotedDeposit);
+  // Keep a positive need amount once a transfer is sent or resumed, even when
+  // the paying balance drops to 0 or USD prices are unavailable in another
+  // display currency (CNY/EUR)
+  const bridgeStepAmount =
+    transferCapAmount ?? (isBridgeStep && hasAmount ? amount : undefined);
   // Pay with's token holds the amount: the payment goes across. Short of
   // it, that token comes in first, on its own network (P443). Short by this
   // very payment, sent before the window closed, it stays on it (12-10)
@@ -2112,7 +2141,10 @@ export function EarnRouterSwapDepositForm({
     async (way, { onBroadcast }) => {
       const sendAmount = way.fromAmount;
       if (!account || !sendAmount || (isBridge && !toAccount)) return false;
+      const quoteIsCurrent = quoteScopeGuard.capture();
       const isSendCurrent = () =>
+        isBridgeStep &&
+        quoteIsCurrent() &&
         (isPaymentIntentCurrent?.() ?? true) &&
         (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
       try {
@@ -2172,7 +2204,9 @@ export function EarnRouterSwapDepositForm({
       currencyMap,
       navigationToTxConfirm,
       previewAttempt,
+      isBridgeStep,
       quoteScope,
+      quoteScopeGuard,
       requiresExternalOwner,
       toAccount,
       toToken,
@@ -2217,32 +2251,41 @@ export function EarnRouterSwapDepositForm({
   const onBridgeLandedRef = useRef(onBridgeLanded);
   onBridgeLandedRef.current = onBridgeLanded;
   // What the payment brought, from its landing until Pay with takes it
-  const [landedAmount, setLandedAmount] = useState<string>();
+  const [landedTransfer, setLandedTransfer] = useState<{
+    amount: string;
+    cap?: string;
+  }>();
   useEffect(() => {
     if (isTransfer && ways.phase === 'added' && ways.landed)
-      setLandedAmount(ways.landed);
-  }, [isTransfer, ways.landed, ways.phase]);
+      setLandedTransfer({
+        amount: ways.landed,
+        cap: isBridge
+          ? transferCapAmount
+          : (ways.landedOrderAmount ?? transferCapAmount),
+      });
+  }, [
+    isBridge,
+    isTransfer,
+    transferCapAmount,
+    ways.landed,
+    ways.landedOrderAmount,
+    ways.phase,
+  ]);
   // Once it has shown as added, Pay with takes the money on the offer's
   // network with what came: no more than was sent, in the deposit's
   // decimals (the two-step table)
   useEffect(() => {
-    if (!landedAmount || ways.phase === 'added') return;
-    setLandedAmount(undefined);
+    if (!landedTransfer || ways.phase === 'added') return;
+    setLandedTransfer(undefined);
     if (isPaymentIntentCurrent?.() === false) return;
-    const sent = new BigNumber(bridgeStepAmount ?? '');
-    let next = new BigNumber(landedAmount);
+    const sent = new BigNumber(landedTransfer.cap ?? '');
+    let next = new BigNumber(landedTransfer.amount);
     if (sent.isFinite() && sent.gt(0) && next.gt(sent)) next = sent;
     next = next.decimalPlaces(depositDecimals, BigNumber.ROUND_DOWN);
     if (next.gt(0)) onBridgeLandedRef.current?.(next.toFixed());
-  }, [
-    bridgeStepAmount,
-    depositDecimals,
-    isPaymentIntentCurrent,
-    landedAmount,
-    ways.phase,
-  ]);
+  }, [depositDecimals, isPaymentIntentCurrent, landedTransfer, ways.phase]);
   // Landed, until Pay with takes it: the button stays as added
-  const isHandingOver = Boolean(landedAmount) && ways.phase !== 'added';
+  const isHandingOver = Boolean(landedTransfer) && ways.phase !== 'added';
   const isBusy = !isIdle || isReconciling;
   // The window around the form holds still meanwhile
   useReportEarnFormRunning(isBusy);
@@ -2356,6 +2399,19 @@ export function EarnRouterSwapDepositForm({
     payToken.token.decimals,
     payToken.token.isNative,
   ]);
+  // Typed as the deposit form's amount (UniversalStake): Pay with changes the
+  // token, not the keypad
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad: platformEnv.isNative && !isActionInline,
+    testIDPrefix: 'earn-swap-deposit-amount',
+    value: typedAmount,
+    onChange: onChangeAmount,
+    maxDecimals: payToken.token.decimals,
+    balance: payToken.amount,
+    onSelectStage: handleSelectPercentage,
+    tokenSymbol: payToken.token.symbol,
+    disabled: isLocked,
+  });
 
   // One press runs the swap, as "Approve and Deposit" runs both of its
   // steps; the deposit form carries on from there. The guide's preview takes
@@ -2483,7 +2539,7 @@ export function EarnRouterSwapDepositForm({
     confirmText = isBridge
       ? copy.bridgeAnd(actionLabel)
       : copy.swapAnd(actionLabel);
-  } else if (!isFundingRouteAvailable) {
+  } else if (!isSwappable) {
     confirmText = intl.formatMessage({
       id: ETranslations.global_not_available,
     });
@@ -2491,7 +2547,7 @@ export function EarnRouterSwapDepositForm({
   if (overridesState && !effectiveFooterOverride.isSwitchWait) {
     confirmText = effectiveFooterOverride.text;
   }
-  if (canReconcile || (canResume && isBridge)) {
+  if (canReconcile || (canResume && !isFundingRouteAvailable)) {
     confirmText = intl.formatMessage({ id: ETranslations.global_refresh });
   } else if (canResume) {
     confirmText = actionLabel;
@@ -2928,11 +2984,12 @@ export function EarnRouterSwapDepositForm({
 
   // What goes into the vault, under what pays for it; more than the
   // balance says so in its place, in red. Brought in by a pick in Pay with,
-  // it grows in under the box
+  // it grows in under the box (decided once, as the alert's is)
+  const [depositLineFromStart] = useState(!revealsDepositLine);
   const amountLines = (
     <HeightTransition
       duration={DEPOSIT_LINE_MS}
-      skipInitialAnimation={!revealsDepositLine}
+      skipInitialAnimation={depositLineFromStart}
     >
       <YStack pt="$2">
         {isInsufficient ? (
@@ -3064,7 +3121,7 @@ export function EarnRouterSwapDepositForm({
     (retainedFunding?.status === 'submitted' ||
       retainedFunding?.status === 'unknown');
   return (
-    <StakingFormWrapper>
+    <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
       <YStack>
         {showFundingNotice ? (
           <Notice
@@ -3074,45 +3131,48 @@ export function EarnRouterSwapDepositForm({
             title={intl.formatMessage({ id: ETranslations.global_pending })}
           />
         ) : null}
-        <StakingAmountInput
-          // What is paid: the deposit is the line under it (12-10)
-          title={payBoxTitle}
-          disabled={isLocked}
-          keepControlsVisible={isWide && isBusy}
-          hasError={isInsufficient}
-          value={typedAmount}
-          onChange={onChangeAmount}
-          onBlur={onBlurAmount}
-          tokenSelectorTriggerProps={{
-            selectedTokenImageUri: payToken.token.logoURI,
-            selectedTokenSymbol: payToken.token.symbol,
-            selectedNetworkImageUri: network?.logoURI,
-            disabled: isLocked,
-            showDisabledChevron: isWide && isBusy,
-            onPress: onOpenPayWith,
-            ...buildKeyboardPressProps(
-              isLocked
-                ? undefined
-                : (onOpenPayWithFromKeyboard ?? onOpenPayWith),
-            ),
-            ...payWithTrigger,
-          }}
-          balanceProps={{
-            value: payToken.amount,
-            onPress: isLocked || !canUseMax ? undefined : handleMax,
-          }}
-          inputProps={{ placeholder: '0', autoFocus: !isLocked }}
-          valueProps={{
-            value: payFiat,
-            // "$0.00" before an amount, as on the Swap page
-            currency: currencyInfo.symbol,
-          }}
-          enableMaxAmount={canUseMax}
-          onSelectPercentageStage={handleSelectPercentage}
-          bottomContent={amountBoxBottom}
-          boxTestID={amountBoxTestID}
-          onRefreshBalance={onRefreshBalance}
-        />
+        {amountKeypad.renderAmountBox(
+          <StakingAmountInput
+            // What is paid: the deposit is the line under it (12-10)
+            title={payBoxTitle}
+            disabled={isLocked}
+            keepControlsVisible={isWide && isBusy}
+            hasError={isInsufficient}
+            value={typedAmount}
+            onChange={onChangeAmount}
+            onBlur={onBlurAmount}
+            tokenSelectorTriggerProps={{
+              selectedTokenImageUri: payToken.token.logoURI,
+              selectedTokenSymbol: payToken.token.symbol,
+              selectedNetworkImageUri: network?.logoURI,
+              disabled: isLocked,
+              showDisabledChevron: isWide && isBusy,
+              onPress: onOpenPayWith,
+              ...buildKeyboardPressProps(
+                isLocked
+                  ? undefined
+                  : (onOpenPayWithFromKeyboard ?? onOpenPayWith),
+              ),
+              ...payWithTrigger,
+            }}
+            balanceProps={{
+              value: payToken.amount,
+              onPress: isLocked || !canUseMax ? undefined : handleMax,
+            }}
+            inputProps={{ placeholder: '0', autoFocus: !isLocked }}
+            valueProps={{
+              value: payFiat,
+              // "$0.00" before an amount, as on the Swap page
+              currency: currencyInfo.symbol,
+            }}
+            enableMaxAmount={canUseMax}
+            onSelectPercentageStage={handleSelectPercentage}
+            bottomContent={amountBoxBottom}
+            boxTestID={amountBoxTestID}
+            onRefreshBalance={onRefreshBalance}
+            {...amountKeypad.inputProps}
+          />,
+        )}
         {listsOffersInline ? null : amountLines}
       </YStack>
       {/* The protocol stays under the amount; what typing brings up goes
@@ -3185,14 +3245,8 @@ export function EarnRouterSwapDepositForm({
         }
         confirmText={confirmText}
         confirmButtonProps={confirmButtonProps}
-        keyboardStage={
-          <PercentageStageOnKeyboard
-            onSelectPercentageStage={
-              isLocked ? undefined : handleSelectPercentage
-            }
-            reserveSpaceUntilKeyboardShown={!isLocked}
-          />
-        }
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
       />
       {isCompact && summary && !(isPhoneSheet && isKeyboardShown) ? (
         <EarnFormSummaryPart part="details">{summary}</EarnFormSummaryPart>

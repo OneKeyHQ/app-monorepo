@@ -20,11 +20,23 @@ const mockDetails = jest.fn<Promise<unknown>, [unknown]>();
 const mockGetReserves = jest.fn<Promise<unknown>, [unknown]>();
 const mockGetAddress = jest.fn<Promise<string>, [unknown]>();
 const mockGetEarnAccount = jest.fn<Promise<unknown>, [unknown]>();
+const mockGetDBAccount = jest.fn<Promise<unknown>, [unknown]>();
+const mockGetAllAccounts = jest.fn<Promise<unknown>, [unknown]>();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceAccount: {
       getAccountAddressForApi: (params: unknown) => mockGetAddress(params),
+      getDBAccount: (params: unknown) => mockGetDBAccount(params),
+      getWallet: async ({ walletId }: { walletId: string }) => ({
+        id: walletId,
+      }),
+      checkAccountNetworkNotSupported: async () => ({ networkImpl: 'sol' }),
+      getDbAccountIdFromIndexedAccountId: async () => 'sol-account',
+      getAllAccounts: (params: unknown) => mockGetAllAccounts(params),
+    },
+    serviceNetwork: {
+      getGlobalDeriveTypeOfNetwork: async () => 'default',
     },
     serviceStaking: {
       getBorrowReserves: (params: unknown) => mockGetReserves(params),
@@ -40,6 +52,8 @@ beforeEach(() => {
   mockDetails.mockReset().mockResolvedValue(undefined);
   mockGetReserves.mockReset();
   mockGetEarnAccount.mockReset();
+  mockGetDBAccount.mockReset();
+  mockGetAllAccounts.mockReset();
   mockGetAddress.mockReset();
 });
 
@@ -89,6 +103,75 @@ const route: ILoanRoute = {
     borrowFactor: 1,
   },
 };
+
+describe('a Kamino market without a resolved account', () => {
+  const networkId = 'sol--101';
+  const kamino = {
+    ...route,
+    market: { ...route.market, provider: 'kamino', networkId },
+    collateral: { ...route.collateral, symbol: 'USDC', networkId },
+    borrow: { ...route.borrow, symbol: 'EURC', networkId },
+  };
+  const read = (account: { accountId: string; indexedAccountId?: string }) =>
+    readRouteFacts({ route: kamino, account, reads: createLoanReads() });
+  const accountId = 'watching--evm--owner';
+  const indexed = { accountId: '', indexedAccountId: 'hd-1--0' };
+
+  beforeEach(() => {
+    mockGetEarnAccount.mockResolvedValue(null);
+  });
+
+  it('blocks an EVM-only account but still reads the public market', async () => {
+    mockGetDBAccount.mockResolvedValue({ id: accountId, impl: 'evm' });
+    const facts = await read({ accountId });
+    expect(facts?.hasAccount).toBe(false);
+    expect(facts?.createAddress).toBeUndefined();
+    expect(mockGetReserves).not.toHaveBeenCalled();
+    expect(mockDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps guest previews available without manufacturing an account', async () => {
+    const facts = await read({ accountId: '' });
+    expect(facts?.hasAccount).toBe(true);
+    expect(facts?.networkAccountId).toBeUndefined();
+    expect(mockGetEarnAccount).not.toHaveBeenCalled();
+  });
+
+  it('offers creation only when the indexed account really lacks an address', async () => {
+    mockGetAllAccounts.mockResolvedValue({ accounts: [] });
+    const facts = await read(indexed);
+    expect(facts?.hasAccount).toBe(false);
+    expect(facts?.createAddress).toEqual({
+      walletId: 'hd-1',
+      indexedAccountId: indexed.indexedAccountId,
+      networkId,
+      deriveType: 'default',
+    });
+    mockGetAllAccounts.mockResolvedValue({ accounts: [{ id: 'sol-account' }] });
+    await expect(read(indexed)).resolves.toBeUndefined();
+  });
+
+  it('does not offer Solana address creation on BTC-only hardware', async () => {
+    mockGetAllAccounts.mockResolvedValue({ accounts: [] });
+    const facts = await read({ accountId: '', indexedAccountId: 'hw-1--0' });
+    expect(facts?.hasAccount).toBe(false);
+    expect(facts?.createAddress).toBeUndefined();
+  });
+
+  it('treats a lookup error or an unresolved compatible account as retryable', async () => {
+    mockGetEarnAccount.mockRejectedValueOnce(new OneKeyLocalError('offline'));
+    await expect(read({ accountId })).resolves.toBeUndefined();
+    mockGetEarnAccount.mockResolvedValueOnce(undefined);
+    mockGetDBAccount.mockResolvedValue({ id: accountId, impl: 'evm' });
+    await expect(read({ accountId })).resolves.toBeUndefined();
+    mockGetDBAccount.mockResolvedValue({ id: accountId, impl: 'sol' });
+    await expect(read({ accountId })).resolves.toBeUndefined();
+    mockGetAllAccounts.mockRejectedValue(
+      new OneKeyLocalError('DB unavailable'),
+    );
+    await expect(read(indexed)).resolves.toBeUndefined();
+  });
+});
 
 it('binds facts and the position request to the same verified address', async () => {
   mockGetEarnAccount.mockResolvedValueOnce({
@@ -254,6 +337,105 @@ it('reads the exact WETH wallet balance separately from the native ETH balance',
   expect(mockGetReserves).toHaveBeenLastCalledWith(
     expect.objectContaining({ accountId: 'account', networkId: 'evm--1' }),
   );
+});
+
+it('reads Aave native gateway balance and supplied ETH position for a WETH directory route', async () => {
+  const wethAddress = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+  const wethCollateral = {
+    ...route.collateral,
+    address: wethAddress,
+    reserveAddress: wethAddress,
+    symbol: 'WETH',
+    decimals: 18,
+  };
+  mockGetReserves.mockResolvedValueOnce({
+    supplied: {
+      assets: [
+        {
+          reserveAddress: '',
+          token: { address: '', symbol: 'ETH', decimals: 18 },
+          suppliedAmount: {
+            number: '0.00125',
+            amount: '0.001',
+            fiatValue: '4',
+          },
+          liquidationLtv: '83',
+          canBeCollateral: true,
+          usageAsCollateral: false,
+        },
+      ],
+    },
+    borrowed: { assets: [] },
+    borrow: { assets: [] },
+    supply: {
+      assets: [
+        {
+          reserveAddress: '',
+          token: { address: '', symbol: 'ETH', decimals: 18 },
+          walletBalance: { number: '0.5', amount: '0.5' },
+        },
+        {
+          reserveAddress: wethAddress,
+          token: { address: wethAddress, symbol: 'WETH', decimals: 18 },
+          walletBalance: { amount: '0' },
+        },
+      ],
+    },
+  });
+  const position = await readLoanRoutePosition({
+    route: { ...route, collateral: wethCollateral },
+    networkAccountId: 'account',
+  });
+  expect(position).toMatchObject({
+    collateralSupplied: '0.00125',
+    collateralOff: true,
+    walletBalance: '0',
+    wrappedWalletBalance: { address: '', amount: '0.5' },
+  });
+  expect(
+    hasLoanSupplySettled({
+      before: '0',
+      amount: '0.00125',
+      current: position?.collateralSupplied,
+    }),
+  ).toBe(true);
+
+  // Non-Aave providers do not alias native ETH supplied rows onto WETH routes
+  mockGetReserves.mockResolvedValueOnce({
+    supplied: {
+      assets: [
+        {
+          reserveAddress: '',
+          token: { address: '', symbol: 'ETH', decimals: 18 },
+          suppliedAmount: { number: '0.00125', amount: '0.001' },
+        },
+      ],
+    },
+    borrowed: { assets: [] },
+    borrow: { assets: [] },
+    supply: {
+      assets: [
+        {
+          reserveAddress: '',
+          token: { address: '', symbol: 'ETH', decimals: 18 },
+          walletBalance: { amount: '0.5' },
+        },
+      ],
+    },
+  });
+  await expect(
+    readLoanRoutePosition({
+      route: {
+        ...route,
+        market: { ...route.market, provider: 'morpho' },
+        collateral: wethCollateral,
+      },
+      networkAccountId: 'account',
+    }),
+  ).resolves.toMatchObject({
+    collateralSupplied: '0',
+    wrappedWalletBalance: undefined,
+  });
 });
 
 it('reads the raw supplied number, not the amount rounded for display', async () => {
@@ -600,4 +782,36 @@ it('refuses a loan that leans on collateral switched off, not a supply alone', a
       { ...position, collateralOff: undefined },
     ),
   ).resolves.toBe(true);
+});
+
+it('keeps an explicitly disabled account reserve unavailable for borrowing', async () => {
+  const market = { ...route.market, provider: 'kamino', networkId: 'sol--101' };
+  mockGetReserves.mockResolvedValueOnce({
+    borrow: {
+      assets: [
+        {
+          reserveAddress: 'SolReserve',
+          token: { symbol: 'SOL' },
+          canBeBorrowed: false,
+        },
+      ],
+    },
+  });
+  const position = await readLoanRoutePosition({
+    route: {
+      ...route,
+      market,
+      borrow: {
+        ...route.borrow,
+        networkId: market.networkId,
+        symbol: 'SOL',
+        address: '',
+        reserveAddress: 'SolReserve',
+        decimals: 9,
+      },
+    },
+    networkAccountId: 'account',
+    expectedAccountAddress: 'AbC',
+  });
+  expect(position?.canBorrowHere).toBe(false);
 });

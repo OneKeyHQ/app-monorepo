@@ -58,6 +58,7 @@ import { useMedia } from '../../hooks/useStyle';
 import { Stack } from '../../primitives';
 import { ImperativeOverlayMountBody } from '../../shared/imperativeOverlayMount';
 import { usableWindowBottom } from '../../utils/usableWindowBottom';
+import { hardwareWindow } from '../Dialog/dialogInstances';
 
 import { dynamicIslandRect } from './dynamicIsland';
 
@@ -1075,6 +1076,12 @@ export function MorphOverlay<T>({
   }, [dragAllowed, dragEnabled]);
   const blocking = modal || scrim;
   const ownsFocus = !platformEnv.isNative && blocking && pose !== 'hidden';
+  // The wall below is not in the overlay store, where open dialogs are found.
+  useLayoutEffect(
+    () =>
+      platformEnv.isDesktop && ownsFocus ? hardwareWindow.acquire() : undefined,
+    [ownsFocus],
+  );
   // The capsule's close button rides outside the measured row, so the
   // box simply widens by the button when the grant arrives — no
   // re-measure, and the row's words never rebuild for it.

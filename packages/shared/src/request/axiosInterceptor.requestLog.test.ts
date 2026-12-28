@@ -90,9 +90,11 @@ jest.mock('lodash', () => ({
   debounce: <T>(fn: T) => fn,
 }));
 
-const SWAP_ENDPOINT = 'https://swap.onekey.test';
+const SWAP_ENDPOINT = 'https://swap.onekeytest.com';
 const TOKEN_DETAIL_PATH = '/swap/v1/token/detail';
-const NETWORKS_PATH = '/swap/v1/networks';
+const PROVIDERS_PATH = '/swap/v1/providers/list';
+// A line holds the first three parts of the path.
+const PROVIDERS_LOGGED = `${SWAP_ENDPOINT}/swap/v1/providers`;
 // The master private key of BIP32 test vector 1, a published test vector. With
 // `0x` it has the form of an Aptos token contract.
 const HEX_64 =
@@ -312,15 +314,15 @@ describe('the request log of the lookup by contract address', () => {
 
   it('logs the status and the code of a failed request to another endpoint, and not the message', async () => {
     const lines = await requestLogOf({
-      path: NETWORKS_PATH,
+      path: PROVIDERS_PATH,
       fetch: answerWith(400, { code: 4000, message: 'bad request' }),
     });
 
     expect(lines).toEqual([
-      `axios:get:${NETWORKS_PATH}, requestId: request-1`,
-      `fetch:GET:${SWAP_ENDPOINT}${NETWORKS_PATH}, requestId: request-1`,
-      `fetch:GET:${SWAP_ENDPOINT}${NETWORKS_PATH}:400, requestId: request-1, responseCode: 0, errorMessage: `,
-      `axios:get:${NETWORKS_PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
+      `axios:get:${PROVIDERS_LOGGED}, requestId: request-1`,
+      `fetch:GET:${PROVIDERS_LOGGED}, requestId: request-1`,
+      `fetch:GET:${PROVIDERS_LOGGED}:400, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:get:${PROVIDERS_LOGGED}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
     ]);
   });
 
@@ -379,7 +381,7 @@ describe('the request log of the lookup by contract address', () => {
 
     it('keeps the codes of another endpoint as before', async () => {
       await requestLogOf({
-        path: NETWORKS_PATH,
+        path: PROVIDERS_PATH,
         fetch: answerWith(400, { code: 'BAD_REQUEST', message: 'bad request' }),
       });
 
@@ -395,6 +397,7 @@ describe('the request log of the lookup by contract address', () => {
 describe('the request log of the Add Token lookup', () => {
   const TOKEN_SEARCH_PATH = '/wallet/v1/account/token/search';
   const TOKEN_SEARCH_BATCH_PATH = '/wallet/v1/account/token/search-batch';
+  const TOKEN_SEARCH_BATCH_LOGGED = `${SWAP_ENDPOINT}/wallet/v1/account`;
   // The Add Token form's lookup on Starknet, where the form takes 32-byte hex.
   const SEARCH_BODY = {
     networkId: 'starknet--0x534e5f4d41494e',
@@ -465,10 +468,10 @@ describe('the request log of the Add Token lookup', () => {
     });
 
     expect(lines).toEqual([
-      `axios:post:${TOKEN_SEARCH_BATCH_PATH}, requestId: request-1`,
-      `fetch:POST:${SWAP_ENDPOINT}${TOKEN_SEARCH_BATCH_PATH}, requestId: request-1`,
-      `fetch:POST:${SWAP_ENDPOINT}${TOKEN_SEARCH_BATCH_PATH}:400, requestId: request-1, responseCode: 0, errorMessage: `,
-      `axios:post:${TOKEN_SEARCH_BATCH_PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
+      `axios:post:${TOKEN_SEARCH_BATCH_LOGGED}, requestId: request-1`,
+      `fetch:POST:${TOKEN_SEARCH_BATCH_LOGGED}, requestId: request-1`,
+      `fetch:POST:${TOKEN_SEARCH_BATCH_LOGGED}:400, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:post:${TOKEN_SEARCH_BATCH_LOGGED}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
     ]);
   });
 });
@@ -479,8 +482,10 @@ describe('the request log of a service that repeats the account address in its m
   const ADDRESS = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
   // The account details lookup, with the address in its query.
   const ACCOUNT_PATH = '/wallet/v1/account/get-account';
+  const ACCOUNT_LOGGED = `${SWAP_ENDPOINT}/wallet/v1/account`;
   // The deposit history lookup, whose client leaves error codes to its caller.
   const DEPOSIT_PATH = '/wallet/v1/perp/unifold/deposit-executions';
+  const DEPOSIT_LOGGED = `${SWAP_ENDPOINT}/wallet/v1/perp`;
   const ANSWER_REPEATING_THE_ADDRESS = {
     code: 4000,
     message: `account ${ADDRESS} not found`,
@@ -505,10 +510,10 @@ describe('the request log of a service that repeats the account address in its m
       });
 
       expect(lines).toEqual([
-        `axios:get:${ACCOUNT_PATH}, requestId: request-1`,
-        `fetch:GET:${SWAP_ENDPOINT}${ACCOUNT_PATH}, requestId: request-1`,
-        `fetch:GET:${SWAP_ENDPOINT}${ACCOUNT_PATH}:${status}, requestId: request-1, responseCode: 0, errorMessage: `,
-        `axios:get:${ACCOUNT_PATH}:${status}, requestId: request-1, responseCode: 4000, errorMessage: `,
+        `axios:get:${ACCOUNT_LOGGED}, requestId: request-1`,
+        `fetch:GET:${ACCOUNT_LOGGED}, requestId: request-1`,
+        `fetch:GET:${ACCOUNT_LOGGED}:${status}, requestId: request-1, responseCode: 0, errorMessage: `,
+        `axios:get:${ACCOUNT_LOGGED}:${status}, requestId: request-1, responseCode: 4000, errorMessage: `,
       ]);
       expectNoAddressInTheLog('accountAddress');
     },
@@ -535,10 +540,10 @@ describe('the request log of a service that repeats the account address in its m
     });
 
     expect(lines).toEqual([
-      `axios:get:${DEPOSIT_PATH}, requestId: request-1`,
-      `fetch:GET:${SWAP_ENDPOINT}${DEPOSIT_PATH}, requestId: request-1`,
-      `fetch:GET:${SWAP_ENDPOINT}${DEPOSIT_PATH}:200, requestId: request-1, responseCode: 0, errorMessage: `,
-      `axios:get:${DEPOSIT_PATH}:200, requestId: request-1, responseCode: 4000, errorMessage: `,
+      `axios:get:${DEPOSIT_LOGGED}, requestId: request-1`,
+      `fetch:GET:${DEPOSIT_LOGGED}, requestId: request-1`,
+      `fetch:GET:${DEPOSIT_LOGGED}:200, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:get:${DEPOSIT_LOGGED}:200, requestId: request-1, responseCode: 4000, errorMessage: `,
     ]);
     expectNoAddressInTheLog('recipientAddress');
     // The caller reads the message from the answer, as before.
@@ -561,7 +566,7 @@ describe('the request log of a service that repeats the account address in its m
     });
 
     expect(lines).toContain(
-      `axios:get:${DEPOSIT_PATH}:${status}, requestId: request-1, responseCode: , errorMessage: `,
+      `axios:get:${DEPOSIT_LOGGED}:${status}, requestId: request-1, responseCode: , errorMessage: `,
     );
     expectNoAddressInTheLog('recipientAddress');
     // The caller gets the answer with its code.
@@ -589,6 +594,7 @@ describe('the request log of a service that repeats the account address in its m
 
 describe('empty-body adapter responses (e.g. SNI non-2xx)', () => {
   const LIQUIDATION_MAP_PATH = '/utility/v2/market/perps/liquidation-map';
+  const LIQUIDATION_MAP_LOGGED = `${SWAP_ENDPOINT}/utility/v2/market`;
   const createEmptyBodyAdapter =
     (
       status: number,
@@ -681,7 +687,7 @@ describe('empty-body adapter responses (e.g. SNI non-2xx)', () => {
       data: null,
     });
     expect(lines).toContain(
-      `axios:get:${LIQUIDATION_MAP_PATH}:204, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:get:${LIQUIDATION_MAP_LOGGED}:204, requestId: request-1, responseCode: 0, errorMessage: `,
     );
   });
 
@@ -712,7 +718,7 @@ describe('empty-body adapter responses (e.g. SNI non-2xx)', () => {
         data: responseData,
       });
       expect(lines).toContain(
-        `axios:get:${LIQUIDATION_MAP_PATH}:503, requestId: request-1, responseCode: 0, errorMessage: `,
+        `axios:get:${LIQUIDATION_MAP_LOGGED}:503, requestId: request-1, responseCode: 0, errorMessage: `,
       );
     },
   );
@@ -737,7 +743,7 @@ describe('empty-body adapter responses (e.g. SNI non-2xx)', () => {
         data: null,
       });
       expect(lines).toContain(
-        `axios:get:${LIQUIDATION_MAP_PATH}:503, requestId: , responseCode: 0, errorMessage: `,
+        `axios:get:${LIQUIDATION_MAP_LOGGED}:503, requestId: , responseCode: 0, errorMessage: `,
       );
     } finally {
       checkRequestIsOneKeyDomain.mockResolvedValue(true);

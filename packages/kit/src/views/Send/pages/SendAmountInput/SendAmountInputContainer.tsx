@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 
+import { EDeviceType } from '@onekeyfe/hd-shared';
 import {
   useFocusEffect,
   useIsFocused,
@@ -76,6 +77,7 @@ import {
   AmountKeypadShortcut,
   AmountRejectShake,
   useAmountKeypadFit,
+  useKeyboardOverKeypad,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
@@ -132,6 +134,13 @@ import type {
   IAccountDeriveInfo,
   ITransferInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
+import {
+  PQ_ETH_LIMIT,
+  PQ_MOCK_USDC_LIMIT,
+  PQ_PAYMENT_ADDRESS,
+  PQ_SEPOLIA,
+  PQ_SEPOLIA_NETWORK_ID,
+} from '@onekeyhq/shared/src/config/pqSepolia';
 import { POLLING_INTERVAL_FOR_TOKEN } from '@onekeyhq/shared/src/consts/walletConsts';
 import {
   IMPL_STARKNET,
@@ -143,6 +152,10 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import {
+  blurFocusedInput,
+  hideKeyboardKeepingFocus,
+} from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -268,6 +281,9 @@ const MOBILE_AMOUNT_BOTTOM_INFO_GAP_TOKEN = '$3';
 // what an iPhone SE has with 48pt keys, where the amount still has room
 // above and below it
 const KEYPAD_MIN_AMOUNT_ROOM = 240;
+// The system keyboard typing the message carries the slot and the amount card
+// (68pt): the message stops 20pt above the card, where it sits without it
+const KEYPAD_SCROLL_BOTTOM_OFFSET = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 100;
 // Keeps the hint row's height with nothing in it
 const EMPTY_HINT_ROW = '\u200B';
 // MOTION_EASE_IN_OUT as CSS: turning private send on (large screens) unfolds
@@ -1598,7 +1614,52 @@ function SendAmountInputContainer({
     ? selectedSendPool?.spendableParsed
     : '0';
 
+  const { result: pqWalletId } = usePromiseResult(async () => {
+    if (
+      networkId !== PQ_SEPOLIA_NETWORK_ID ||
+      !accountUtils.isHwWallet({ walletId })
+    )
+      return undefined;
+    const device = await backgroundApiProxy.serviceAccount.getWalletDeviceSafe({
+      walletId,
+    });
+    return device?.deviceType === EDeviceType.Pro2 ? walletId : undefined;
+  }, [networkId, walletId]);
+  const pqLimit = useMemo(() => {
+    if (
+      !walletId ||
+      walletId !== pqWalletId ||
+      networkId !== PQ_SEPOLIA_NETWORK_ID ||
+      isNFT ||
+      !tokenDetails ||
+      sendMode !== ESendMode.PUBLIC ||
+      txMessage
+    )
+      return undefined;
+    const preset = PQ_SEPOLIA;
+    if (tokenDetails.info.isNative) {
+      return recipientAddress?.toLowerCase() ===
+        preset?.relayerAddress?.toLowerCase()
+        ? undefined
+        : PQ_ETH_LIMIT;
+    }
+    return tokenDetails.info.address?.toLowerCase() ===
+      preset?.tokenAddress?.toLowerCase()
+      ? PQ_MOCK_USDC_LIMIT
+      : undefined;
+  }, [
+    walletId,
+    pqWalletId,
+    networkId,
+    isNFT,
+    tokenDetails,
+    sendMode,
+    txMessage,
+    recipientAddress,
+  ]);
+
   const maxBalance = useMemo(() => {
+    if (pqLimit) return pqLimit;
     if (usesPrivateBalance) return privateAvailable ?? '0';
     if (!tokenDetails) return '0';
     // `??` (not `||`) so a genuine "0" subtotal is kept, not replaced by the
@@ -1623,6 +1684,7 @@ function SendAmountInputContainer({
       }) ?? balance
     );
   }, [
+    pqLimit,
     privateAvailable,
     usesPrivateBalance,
     selectedUtxoTotalAmount,
@@ -1638,9 +1700,10 @@ function SendAmountInputContainer({
     // Backend may report "--" for an unknown price, which parses to NaN. Guard
     // the multiplication so an unknown price cannot produce a NaN fiat amount.
     const priceBN = new BigNumber(tokenDetails.price ?? 0);
-    const spendable = usesPrivateBalance
-      ? maxBalance
-      : (selectedUtxoTotalAmount ?? sourcePoolSpendableParsed);
+    const spendable =
+      pqLimit || usesPrivateBalance
+        ? maxBalance
+        : (selectedUtxoTotalAmount ?? sourcePoolSpendableParsed);
     if (
       spendable !== undefined &&
       priceBN.isFinite() &&
@@ -1648,7 +1711,11 @@ function SendAmountInputContainer({
     ) {
       return new BigNumber(spendable).times(priceBN).toFixed();
     }
-    if (usesPrivateBalance || sourcePoolSpendableParsed !== undefined)
+    if (
+      pqLimit ||
+      usesPrivateBalance ||
+      sourcePoolSpendableParsed !== undefined
+    )
       return '0';
     return tokenDetails.fiatValue ?? '0';
   }, [
@@ -1656,6 +1723,7 @@ function SendAmountInputContainer({
     selectedUtxoTotalAmount,
     sourcePoolSpendableParsed,
     usesPrivateBalance,
+    pqLimit,
     maxBalance,
   ]);
 
@@ -2780,6 +2848,7 @@ function SendAmountInputContainer({
   );
   const showBuyButton = useMemo(
     () =>
+      !pqLimit &&
       !starknetPrivacyKind &&
       isInsufficientBalance &&
       !isNFT &&
@@ -2787,6 +2856,7 @@ function SendAmountInputContainer({
       isBuySupported &&
       !(isWatchingWallet && !platformEnv.isDev),
     [
+      pqLimit,
       starknetPrivacyKind,
       isInsufficientBalance,
       isNFT,
@@ -2797,6 +2867,7 @@ function SendAmountInputContainer({
   );
   const showSwapButton = useMemo(
     () =>
+      !pqLimit &&
       !starknetPrivacyKind &&
       isInsufficientBalance &&
       !isNFT &&
@@ -2805,6 +2876,7 @@ function SendAmountInputContainer({
       !!sendSwapFromToken &&
       !(isWatchingWallet && !platformEnv.isDev),
     [
+      pqLimit,
       starknetPrivacyKind,
       isInsufficientBalance,
       isNFT,
@@ -3196,6 +3268,11 @@ function SendAmountInputContainer({
 
   const handleAmountInputFocus = useCallback(() => {
     setIsAmountInputFocused(true);
+    // The amount is typed on the keypad: Android would leave the message's
+    // keyboard up in its place, iOS puts it away
+    if (platformEnv.isNativeAndroid && isInAppKeypadRef.current) {
+      hideKeyboardKeepingFocus();
+    }
     // Auto-collapse quote details only on small screens where vertical space
     // is limited; large screens keep the expanded state while typing.
     if (shouldUsePrivateSendQuoteCollapse && !media.gtMd) {
@@ -4122,6 +4199,7 @@ function SendAmountInputContainer({
               from: account.address,
               to: submitRecipientAddress,
               amount: transferAmount,
+              ...(pqLimit ? { pqAccountAddress: PQ_PAYMENT_ADDRESS } : {}),
               nftInfo:
                 isNFT && nftDetails
                   ? {
@@ -4228,6 +4306,7 @@ function SendAmountInputContainer({
       currentUtxoSelectionStrategy,
       selectedSendPool?.key,
       isSendPoolReady,
+      pqLimit,
       selectedUtxoTotalAmount,
       displayTxMessageForm,
       form,
@@ -4547,7 +4626,11 @@ function SendAmountInputContainer({
         }
         // Only the system input needs dismissal. The keypad keeps focus
         // across modes so external keyboards can continue editing.
-        if (platformEnv.isNativeAndroid && !isInAppKeypadRef.current) {
+        if (isInAppKeypadRef.current) {
+          // The message hides with public mode, so its keyboard goes too. The
+          // amount isn't an RN input: this leaves its focus alone.
+          blurFocusedInput();
+        } else if (platformEnv.isNativeAndroid) {
           // Apply the unfocused layout in the same render as the new mode;
           // the native blur callback can arrive after that render.
           setIsAmountInputFocused(false);
@@ -5045,6 +5128,9 @@ function SendAmountInputContainer({
   const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({
     minAmountRoom: KEYPAD_MIN_AMOUNT_ROOM,
   });
+  // The message is typed on the system keyboard, which takes the keypad's
+  // place while it's up (OK-70176)
+  const { liftStyle, keysStyle } = useKeyboardOverKeypad(keypadSize);
   // Bumped to shake the amount when it refuses a key or a paste
   const [amountRejectTick, setAmountRejectTick] = useState(0);
   // Typed digits roll in and out (the Perps amount animation); amounts set
@@ -5453,6 +5539,9 @@ function SendAmountInputContainer({
     (isPrivateSendNativeToken && privateSendMaxInputAmount === undefined);
 
   const renderBalanceRowContent = useCallback(() => {
+    const pqLimitLabel = intl.locale.startsWith('zh')
+      ? 'PQ 单笔测试上限'
+      : 'PQ test limit per payment';
     // While loading, only the balance gives way: line for line as tall as
     // the label and balance it stands in for, so the card keeps its height,
     // and the private send switch and Max (disabled) keep their places
@@ -5547,7 +5636,9 @@ function SendAmountInputContainer({
               }
               color="$textSubdued"
             >
-              {intl.formatMessage({ id: ETranslations.global_available })}
+              {pqLimit
+                ? pqLimitLabel
+                : intl.formatMessage({ id: ETranslations.global_available })}
             </SizableText>
             <XStack alignItems="center" mt="$0.5">
               <NumberSizeableText
@@ -5632,6 +5723,7 @@ function SendAmountInputContainer({
     );
   }, [
     applyMax,
+    pqLimit,
     balanceInfoContent,
     intl,
     isBalanceRowLoading,
@@ -6274,10 +6366,14 @@ function SendAmountInputContainer({
     showBalanceCardRow,
   ]);
 
+  const insufficientLabel = intl.locale.startsWith('zh')
+    ? '超过 PQ 单笔测试上限'
+    : 'Above PQ test limit';
+  const balanceLabel = pqLimit
+    ? insufficientLabel
+    : intl.formatMessage({ id: ETranslations.insufficient_funds__action });
   const footerConfirmText = isInsufficientBalance
-    ? intl.formatMessage({
-        id: ETranslations.insufficient_funds__action,
-      })
+    ? balanceLabel
     : intl.formatMessage({
         id: ETranslations.send_preview_button,
       });
@@ -6966,7 +7062,11 @@ function SendAmountInputContainer({
           showsVerticalScrollIndicator={false}
           style={{ flex: 1 }}
           contentContainerStyle={{ flexGrow: 1 }}
-          bottomOffset={KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET}
+          bottomOffset={
+            isInAppKeypad
+              ? KEYPAD_SCROLL_BOTTOM_OFFSET
+              : KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET
+          }
         >
           <YStack
             px="$5"
@@ -7084,27 +7184,40 @@ function SendAmountInputContainer({
             </AmountKeypadShortcut>
           ))}
         >
-          <AmountKeypad
-            testID="send-amount-keypad"
-            size={keypadSize}
-            value={keypadAmountValue}
-            editor={amountEditor}
-            onChange={handleKeypadAmountChange}
-            maxDecimals={keypadMaxDecimals}
-            onReject={handleAmountReject}
-            disabled={isSubmitting}
-            accessibilityAnnouncement={
-              isUseFiat
-                ? `${currencySymbol}${keypadAmountValue || '0'}`
-                : `${keypadAmountValue || '0'} ${tokenSymbol ?? ''}`
-            }
-          />
+          <Animated.View style={keysStyle}>
+            <AmountKeypad
+              testID="send-amount-keypad"
+              size={keypadSize}
+              value={keypadAmountValue}
+              editor={amountEditor}
+              onChange={handleKeypadAmountChange}
+              maxDecimals={keypadMaxDecimals}
+              onReject={handleAmountReject}
+              disabled={isSubmitting}
+              accessibilityAnnouncement={
+                isUseFiat
+                  ? `${currencySymbol}${keypadAmountValue || '0'}`
+                  : `${keypadAmountValue || '0'} ${tokenSymbol ?? ''}`
+              }
+            />
+          </Animated.View>
         </AmountKeypadPanel>
       ) : (
         renderFooterActions
       )}
     </>
   );
+  const footerProps = isInAppKeypad
+    ? {
+        disableKeyboardAnimation: true,
+        children: (
+          <Animated.View style={liftStyle}>
+            {/* Rising, it covers the end of the body */}
+            <Stack bg="$bgApp">{footerContent}</Stack>
+          </Animated.View>
+        ),
+      }
+    : { children: footerContent };
   // Keep the direct footer until a private mode reset completes if support
   // changes while the page is open.
   const useDirectFooter =
@@ -7116,7 +7229,7 @@ function SendAmountInputContainer({
       safeAreaEnabled
       directFooter={
         platformEnv.isNativeAndroid
-          ? { enabled: useDirectFooter, children: footerContent }
+          ? { enabled: useDirectFooter, ...footerProps }
           : undefined
       }
     >
@@ -7142,7 +7255,7 @@ function SendAmountInputContainer({
 
       {renderPageBody}
 
-      {useDirectFooter ? null : <Page.Footer>{footerContent}</Page.Footer>}
+      {useDirectFooter ? null : <Page.Footer {...footerProps} />}
     </Page>
   );
 }

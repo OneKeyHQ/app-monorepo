@@ -22,6 +22,7 @@ import {
   resolveVerifiedTwapSpender,
   resolveVerifiedTwapWrappedToken,
 } from './swapTwapContract';
+import { matchesTwapPartUid } from './swapTwapProof';
 
 const iface = new Interface([
   'function create((address handler, bytes32 salt, bytes staticInput) params, bool dispatch)',
@@ -398,6 +399,81 @@ describe('swapTwapContract', () => {
         tx: buildCreateTx(),
       }),
     ).toThrow('order identity mismatch');
+  });
+
+  test('only invalidates verified parts of this exact Shed schedule', () => {
+    const plan = decodeTwapStaticInput(encodeStaticInput());
+    const hash = computeComposableCowOrderHash({
+      twapSalt: SALT,
+      twapStaticInput: encodeStaticInput(),
+    });
+    const identity = { funder: USER, owner: SHED, salt: SALT, authEpoch: '0' };
+    // Fixed CoW order vectors (independently packed with viem). The third
+    // digest has the right terms but a validity window outside this schedule.
+    const first =
+      '0xa7359660b8aeee60e94a8e44c54f69ae02c7217eb3fa7bd6e56e0b6d38d3caad49c42cd9f2d5c46844d499ab8eccaaa594312a0a6b190c0f';
+    const second =
+      '0x3210f0405f52bebe69681f3192a2a2424b64bb630c54c5ec08b9bfb734f1fde549c42cd9f2d5c46844d499ab8eccaaa594312a0a6b191a1f';
+    const outside =
+      '0xcd5d223b1a5d7e02556b93ef1ac7ab340dc131043589581704f49fef9f71fcef49c42cd9f2d5c46844d499ab8eccaaa594312a0a6b19606f';
+    const settlement = new Interface([
+      'function invalidateOrder(bytes orderUid)',
+    ]);
+    const call = (target: string, callData: string) => ({
+      target,
+      value: 0,
+      callData,
+      allowFailure: false,
+      isDelegateCall: false,
+    });
+    const revoke = call(
+      COMPOSABLE_COW_POLLER_ADDRESS,
+      revokeIface.encodeFunctionData('revokeFromShed', [
+        COW_TWAP_HANDLER_ADDRESS,
+        USER,
+        SHED,
+        SALT,
+        0,
+      ]),
+    );
+    const remove = call(
+      COMPOSABLE_COW_ADDRESS,
+      iface.encodeFunctionData('remove', [hash]),
+    );
+    const invalidate = (uid: string) =>
+      call(
+        '0x9008D19f58AAbD9eD0D60971565AA8510560ab41',
+        settlement.encodeFunctionData('invalidateOrder', [uid]),
+      );
+    const verify = (calls: ReturnType<typeof call>[], networkId = 'evm--1') =>
+      assertTwapRemoveTx(
+        {
+          to: SHED,
+          value: '0',
+          data: shedIface.encodeFunctionData('trustedExecuteHooks', [calls]),
+        },
+        hash,
+        {
+          ...identity,
+          isPartUid: (uid) => matchesTwapPartUid(uid, plan, networkId, SHED),
+        },
+      );
+    const valid = [revoke, remove, invalidate(first)];
+    expect(() => verify(valid)).not.toThrow();
+    expect(() => verify([...valid, invalidate(second)])).not.toThrow();
+    expect(() => verify(valid, 'evm--8453')).toThrow();
+    for (const bad of [
+      [...valid, invalidate(first)],
+      [revoke, remove, invalidate(outside)],
+      [revoke, remove, invalidate(first.replace('0xa7', '0xb7'))],
+      [revoke, remove, invalidate(first.slice(0, -2))],
+      [revoke, remove, { ...invalidate(first), target: BUY }],
+      [revoke, remove, { ...invalidate(first), allowFailure: true }],
+      [revoke, remove, { ...invalidate(first), isDelegateCall: true }],
+      [revoke, remove, { ...invalidate(first), value: 1 }],
+      [revoke, invalidate(first), remove],
+    ])
+      expect(() => verify(bad)).toThrow();
   });
 
   test('remove tx must call ComposableCoW.remove with the expected tuple order hash', () => {

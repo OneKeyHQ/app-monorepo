@@ -4,7 +4,11 @@ import type {
   IPrizeCountry,
 } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
-import { carryOverAnswer, pickDefaultCountry } from './utils';
+import {
+  carryOverAnswer,
+  checkPrizeAddress,
+  pickDefaultCountry,
+} from './utils';
 
 const COUNTRIES: IPrizeCountry[] = [
   { code: 'US', name: 'United States', dialCode: '+1' },
@@ -14,6 +18,41 @@ const COUNTRIES: IPrizeCountry[] = [
   { code: 'AT', name: 'Austria', dialCode: '+43' },
   { code: 'BR', name: 'Brazil', dialCode: '+55' },
 ];
+
+describe('checkPrizeAddress', () => {
+  const FILLED = { country: 'CN', city: 'c', line1: 'l' };
+
+  // Same boundaries as the claim server (checked against it).
+  it.each([
+    ['region', 200],
+    ['city', 200],
+    ['line1', 200],
+    ['line2', 200],
+    ['postalCode', 64],
+  ] as const)('limits %s to %d characters', (part, max) => {
+    const tooLong = (text: string) =>
+      checkPrizeAddress({ ...FILLED, [part]: text }).tooLong;
+    expect(tooLong('a'.repeat(max))).toEqual([]);
+    expect(tooLong('a'.repeat(max + 1))).toEqual([part]);
+    expect(tooLong(` ${'a'.repeat(max)}  `)).toEqual([]);
+  });
+
+  it('counts like the server: a Chinese character as 1, an emoji as 2', () => {
+    const tooLong = (line1: string) =>
+      checkPrizeAddress({ ...FILLED, line1 }).tooLong;
+    expect(tooLong('\u6d4b'.repeat(200))).toEqual([]);
+    expect(tooLong('\u6d4b'.repeat(201))).toEqual(['line1']);
+    expect(tooLong('\u{1f600}'.repeat(100))).toEqual([]);
+    expect(tooLong('\u{1f600}'.repeat(101))).toEqual(['line1']);
+  });
+
+  it('needs a city only where addresses have one', () => {
+    const missing = (country: string) =>
+      checkPrizeAddress({ country, city: ' ', line1: '' }).missing;
+    expect(missing('CN')).toEqual(['city', 'line1']);
+    expect(missing('HK')).toEqual(['line1']);
+  });
+});
 
 describe('pickDefaultCountry', () => {
   it.each([

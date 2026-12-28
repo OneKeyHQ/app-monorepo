@@ -3,6 +3,7 @@ import { Semaphore } from 'async-mutex';
 import {
   Toast,
   getIsInPageTwoColumn,
+  isNativeTablet,
   rootNavigationRef,
   switchTabAsync,
 } from '@onekeyhq/components';
@@ -142,6 +143,13 @@ export async function navigateToPerps({
     }
     const simpleMode = !perpTabShowWeb && (await isPerpsSimpleModeEnabled());
     if (!isCurrentNavigation()) return;
+    // On a phone the simple mode's pair is a modal of its own, which opens over
+    // the page the user is on: closing it returns there. A notification comes
+    // from no page and brings up the Perps tab first.
+    const keepsCurrentPage =
+      simpleMode &&
+      !isNativeTablet() &&
+      source !== EPerpPageEnterSource.Notification;
     if (simpleMode) {
       // Both the modal navigator and its screen are lazy on first entry.
       // Warm them during target preparation without blocking navigation.
@@ -221,7 +229,7 @@ export async function navigateToPerps({
     };
     let navigationCommitted = false;
     try {
-      if (entryRouteKey && !dismissOverlays) {
+      if (entryRouteKey && !dismissOverlays && !keepsCurrentPage) {
         const result = perpTabShowWeb
           ? dismissDiscoveryMarketDetailForTrade(
               entryRouteKey,
@@ -253,12 +261,15 @@ export async function navigateToPerps({
       }
       // A modal detail can cover the source tab until switchTab pops it.
       const origin = simpleMode ? getTabLocation() : undefined;
+      const shownTab = keepsCurrentPage
+        ? ((origin?.tab as ETabRoutes | undefined) ?? targetTab)
+        : targetTab;
       if (dismissOverlays) {
-        await switchTabAsync(targetTab, {
+        await switchTabAsync(shownTab, {
           shouldContinue: isCurrentRequest,
         });
         if (!isCurrentRequest()) return;
-      } else {
+      } else if (!keepsCurrentPage) {
         navigation.switchTab(targetTab);
       }
       navigationCommitted = true;
@@ -268,7 +279,7 @@ export async function navigateToPerps({
           isCurrentRequest() &&
           top?.name === ERootRoutes.Main &&
           (!origin?.main || top.key === origin.main.key) &&
-          tab === targetTab
+          tab === shownTab
         );
       };
       // The focused Simple detail owns the switch and cancels it on blur.
@@ -276,7 +287,7 @@ export async function navigateToPerps({
       if (simpleMode) {
         // Popping the entry modal can expose Main before its tabs mount.
         // A different modal or a user-selected tab cancels the request.
-        if (!isCurrentTarget()) {
+        if ((dismissOverlays || !keepsCurrentPage) && !isCurrentTarget()) {
           const result = await waitForPerpsRoute(isCurrentTarget, () => {
             if (!isCurrentRequest() || !origin) return false;
             const { top, main, tab } = getTabLocation();

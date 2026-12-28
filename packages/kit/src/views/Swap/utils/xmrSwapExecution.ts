@@ -264,11 +264,7 @@ export function assertXmrSwapBalance({
   if (locked.isFinite() && locked.gt(0)) {
     throw new XmrSwapPreflightError(
       intl.formatMessage(
-        {
-          id: 'error_privacy_funds_not_yet_spendable' as ETranslations,
-          defaultMessage:
-            '{amount} {symbol} not yet spendable. Received funds and change unlock in about 20 minutes.',
-        },
+        { id: ETranslations.swap_xmr_funds_locked__msg },
         { amount: locked.toFixed(), symbol: 'XMR' },
       ),
     );

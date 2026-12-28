@@ -112,6 +112,39 @@ describe('USDC withdrawal reserve', () => {
     });
   });
 
+  it('reuses only the same address for five minutes even when the wallet ID stays the same', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    const read = () =>
+      service.getUsdcWithdrawReserve({ userAccountId: 'wallet-a' });
+    try {
+      await read();
+      getAddress.mockResolvedValueOnce(`0x${'b'.repeat(40)}`);
+      preTransferCheck.mockResolvedValueOnce({ ...response, fee: '0' });
+      await expect(read()).resolves.toMatchObject({ reserve: '0.01' });
+      now.mockReturnValue(1000 + 299_999);
+      getAddress.mockResolvedValueOnce(`0x${'A'.repeat(40)}`);
+      await expect(read()).resolves.toMatchObject({ reserve: '1' });
+      expect(preTransferCheck).toHaveBeenCalledTimes(2);
+      now.mockReturnValue(1000 + 300_000);
+      await read();
+      expect(preTransferCheck).toHaveBeenCalledTimes(3);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('does not retain restricted or malformed results', async () => {
+    preTransferCheck
+      .mockResolvedValueOnce({ ...response, isSanctioned: true })
+      .mockResolvedValueOnce({});
+    const read = () =>
+      service.getUsdcWithdrawReserve({ userAccountId: 'wallet-a' });
+    await expect(read()).resolves.toBeUndefined();
+    await expect(read()).resolves.toBeUndefined();
+    await expect(read()).resolves.toMatchObject({ reserve: '1' });
+    expect(preTransferCheck).toHaveBeenCalledTimes(3);
+  });
+
   it('returns the resolved wallet identity on every refresh', async () => {
     await service.getUsdcWithdrawReserve({ userAccountId: 'wallet-a' });
     const nextAddress = `0x${'b'.repeat(40)}`;

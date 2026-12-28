@@ -390,6 +390,8 @@ export class ExternalControllerEvm extends ExternalControllerBase {
         'evmWalletConnect sendTransaction ERROR: wcChain not found',
       );
     }
+    if (params.externalSendAttempt)
+      params.externalSendAttempt.dispatched = true;
     const txid = await provider.request<string>({
       args: {
         method,
@@ -553,6 +555,8 @@ export class ExternalControllerEvm extends ExternalControllerBase {
     );
     // TODO check isAuthorized, check address matched, check network matched and request chain switch
     const provider = await connector.getProvider();
+    if (params.externalSendAttempt)
+      params.externalSendAttempt.dispatched = true;
     const txid = await provider.request({
       method,
       params: callParams as any,

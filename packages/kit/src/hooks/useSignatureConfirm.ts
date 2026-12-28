@@ -21,7 +21,7 @@ import type {
   ITransferPayload,
   IWrappedInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
-import { PQ_SEPOLIA_NETWORK_ID } from '@onekeyhq/shared/src/config/pqDemo';
+import { PQ_SEPOLIA_NETWORK_ID } from '@onekeyhq/shared/src/config/pqSepolia';
 import {
   InvalidLightningPaymentRequest,
   OneKeyLocalError,
@@ -611,7 +611,9 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           transferPayload,
           signOnly,
           useFeeInTx,
-          feeInfoEditable,
+          feeInfoEditable: unsignedTxs[0]?.transfersInfo?.[0]?.pqAccountAddress
+            ? false
+            : feeInfoEditable,
           gasAccountScenario,
           ...(popStack !== undefined ? { popStack } : {}),
           ...(transactionStep ? { transactionStep } : {}),

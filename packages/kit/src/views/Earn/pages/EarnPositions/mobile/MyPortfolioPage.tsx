@@ -96,7 +96,6 @@ import {
   countEarnPositionsByNetwork,
   filterEarnProtocolsByNetworks,
   sumEarnClaimableRewards,
-  sumEarnPendingRewards,
 } from './earnPositionModel';
 import {
   failedLendingMarketKeys,
@@ -816,22 +815,19 @@ export function MyPortfolioPage({
     () => buildEarnPendingRewardGroups(visibleProtocols),
     [visibleProtocols],
   );
-  // Product rule: the header Rewards figure equals what the Claimable and
-  // Pending lists add up to, filter aside — the ledger totals are over every
-  // network, so the protocol part is summed over every protocol too.
+  // Count claimable rewards across the wallet, independent of the selected
+  // stage, network filter and ledger pagination.
   const rewardsHeaderFiat = useMemo(
     () =>
       sumRewardsHeaderFiat({
         ledgerRewardsFiatValue: rewardsError
           ? undefined
-          : rewardsTotals?.rewards,
+          : rewardsTotals?.claimable,
         borrowRewardsValue: batchRewards?.claimableFiat,
-        positionRewardsValue:
-          sumEarnClaimableRewards(view.protocols) +
-          sumEarnPendingRewards(view.protocols),
+        positionRewardsValue: sumEarnClaimableRewards(view.protocols),
       }),
     [
-      rewardsTotals?.rewards,
+      rewardsTotals?.claimable,
       rewardsError,
       view.protocols,
       batchRewards?.claimableFiat,
@@ -869,7 +865,7 @@ export function MyPortfolioPage({
   const handleRedeem = useCallback(
     async (
       target: IEarnPositionManageTarget,
-      { byOrder }: { byOrder: boolean },
+      { byOrder, tokenImageUri }: { byOrder: boolean; tokenImageUri?: string },
     ) => {
       const onSuccess = () => {
         void refreshAll({ provider: target.provider });
@@ -880,6 +876,7 @@ export function MyPortfolioPage({
           params: {
             networkId: target.networkId,
             symbol: target.symbol,
+            tokenImageUri,
             provider: target.provider,
             vault: target.vault,
             tab: 'withdraw',
@@ -1028,6 +1025,10 @@ export function MyPortfolioPage({
       selectedNetworkIds={selectedNetworkIds}
       networkAssetCounts={networkAssetCounts}
       countLabel={intl.formatMessage({ id: ETranslations.earn_positions })}
+      allNetworksCount={Object.values(networkAssetCounts).reduce(
+        (total, count) => total + count,
+        0,
+      )}
       onSelectionChange={setSelectedNetworkIds}
       variant="compact"
       PillComponent={tableLayout ? NetworkFilterPill : undefined}
@@ -1081,7 +1082,7 @@ export function MyPortfolioPage({
         {
           key: 'rewards',
           label: intl.formatMessage({
-            id: ETranslations.earn_rewards,
+            id: ETranslations.referral_earnings__title,
           }),
           figure: rewardsTabFigure,
         },

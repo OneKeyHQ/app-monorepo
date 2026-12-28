@@ -116,26 +116,29 @@ function EarnRiskWarningContent({
           the Terms of Use link) sits next to a bare checkbox; the whole row
           toggles, while the link handles its own press */}
       <XStack
-        gap={isDesktopDesignPlatform ? '$1' : '$3'}
+        gap="$2"
         ai="flex-start"
         onPress={() => setAgreed(!agreed)}
         userSelect="none"
       >
         <Checkbox
           testID="earn-risk-warning-checkbox"
+          my="$0"
           value={agreed}
           onChange={(value) => setAgreed(Boolean(value))}
           shouldStopPropagation={isDesktopDesignPlatform}
-          containerProps={
-            isDesktopDesignPlatform
+          containerProps={{
+            py: '$0',
+            flexShrink: 0,
+            ...(isDesktopDesignPlatform
               ? {
-                  role: 'checkbox',
+                  role: 'checkbox' as const,
                   'aria-checked': agreed,
                   'aria-labelledby': acknowledgementId,
                   ...desktopKeyboardProps(toggleAgreed),
                 }
-              : undefined
-          }
+              : undefined),
+          }}
         />
         <SizableText
           id={isDesktopDesignPlatform ? acknowledgementId : undefined}

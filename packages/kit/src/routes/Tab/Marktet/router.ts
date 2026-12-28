@@ -31,7 +31,8 @@ const MarketDetail = LazyLoadPage(
   () => import('../../../views/Market/LegacyMarketDetailRoute'),
 );
 
-const MarketDetailV2 = createMarketDetailV2Route(
+// On a phone the stacks of Wallet and Discover show this page as well.
+export const MarketDetailV2 = createMarketDetailV2Route(
   createElement(MarketDetailV2LoadingFallback),
 );
 

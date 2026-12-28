@@ -25,6 +25,12 @@ export const blurFocusedInput = () => {
   Keyboard.dismiss();
 };
 
+// Put the keyboard away without moving the focus, for an input with its own
+// keypad: on Android the last input's keyboard stays up when that gets focus.
+export const hideKeyboardKeepingFocus = () => {
+  void KeyboardController.dismiss({ keepFocus: true });
+};
+
 export const dismissKeyboardWithDelay = async (delayMs = 80) => {
   await KeyboardController.dismiss();
   await new Promise((resolve) => setTimeout(resolve, delayMs));

@@ -1,13 +1,17 @@
 /** @jest-environment jsdom */
 
+import { TextDecoder, TextEncoder } from 'util';
+
 import { act, cleanup, render } from '@testing-library/react';
 
+import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import MessageConfirmActions from './MessageConfirmActions';
 
 const mockFooterActions = jest.fn();
 const mockSignMessage = jest.fn(async (_params: unknown) => '0xsigned');
+const mockDappReject = jest.fn();
 let mockIsAccepted = false;
 // The new page's footer: nothing to wait for, nothing found.
 const mockGuardReady = {
@@ -61,7 +65,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useDappApproveAction', () => ({
   __esModule: true,
-  default: () => ({ resolve: jest.fn(), reject: jest.fn() }),
+  default: () => ({ resolve: jest.fn(), reject: mockDappReject }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: () => ({ result: undefined }),
@@ -125,16 +129,22 @@ describe('MessageConfirmActions on the new page', () => {
   });
   afterEach(cleanup);
 
-  const confirm = async (state: Partial<typeof mockGuardReady>) => {
+  const confirm = async (
+    state: Partial<typeof mockGuardReady>,
+    {
+      networkId = 'evm--1',
+      unsignedMessage = {
+        type: EMessageTypesEth.PERSONAL_SIGN,
+        message: '0x00',
+      },
+    }: { networkId?: string; unsignedMessage?: IUnsignedMessage } = {},
+  ) => {
     mockGuard = { ...mockGuardReady, ...state };
     render(
       <MessageConfirmActions
         accountId="hd-1--0"
-        networkId="evm--1"
-        unsignedMessage={{
-          type: EMessageTypesEth.PERSONAL_SIGN,
-          message: '0x00',
-        }}
+        networkId={networkId}
+        unsignedMessage={unsignedMessage}
         securityCheckConfirmation="none"
         securityCheckAcknowledgementKey="message-1"
         isNewLayout
@@ -166,5 +176,66 @@ describe('MessageConfirmActions on the new page', () => {
     mockIsAccepted = true;
     await confirm({ isCard: true, isTickNeeded: true });
     expect(mockSignMessage).toHaveBeenCalledTimes(1);
+  });
+
+  describe('typed data, checked for real', () => {
+    const signer = '0x52908400098527886E0F7030069857D2E4169EE7';
+    const typedData = (chainId: number): IUnsignedMessage => {
+      const message = JSON.stringify({
+        types: {
+          EIP712Domain: [
+            { name: 'name', type: 'string' },
+            { name: 'chainId', type: 'uint256' },
+          ],
+          Permit: [{ name: 'value', type: 'uint256' }],
+        },
+        primaryType: 'Permit',
+        domain: { name: 'Token', chainId },
+        message: { value: '1' },
+      });
+      return {
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message,
+        payload: [signer, message],
+      };
+    };
+
+    beforeEach(() => {
+      // The real validator's dependencies need these and jsdom has neither.
+      Object.assign(globalThis, { TextDecoder, TextEncoder });
+      const mocked = jest.requireMock<{
+        validateTypedSignMessageDataV3V4: jest.Mock;
+      }>('@onekeyhq/shared/src/utils/messageUtils');
+      const actual = jest.requireActual<
+        typeof import('@onekeyhq/shared/src/utils/messageUtils')
+      >('@onekeyhq/shared/src/utils/messageUtils');
+      mocked.validateTypedSignMessageDataV3V4.mockImplementation(
+        actual.validateTypedSignMessageDataV3V4,
+      );
+    });
+
+    it('signs nothing for a chain other than the page’s, and tells the DApp', async () => {
+      await confirm(
+        {},
+        { networkId: 'evm--11155111', unsignedMessage: typedData(1) },
+      );
+      expect(mockSignMessage).not.toHaveBeenCalled();
+      expect(mockDappReject).toHaveBeenCalledWith({
+        error: expect.objectContaining({
+          message: expect.stringContaining(
+            'must match the active chainId "11155111"',
+          ),
+        }),
+      });
+    });
+
+    it('signs for the page’s chain', async () => {
+      await confirm(
+        {},
+        { networkId: 'evm--11155111', unsignedMessage: typedData(11_155_111) },
+      );
+      expect(mockSignMessage).toHaveBeenCalledTimes(1);
+      expect(mockDappReject).not.toHaveBeenCalled();
+    });
   });
 });

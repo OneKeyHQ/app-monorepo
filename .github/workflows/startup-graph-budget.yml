@@ -2,6 +2,8 @@ name: Startup Graph Budget Check
 
 on:
   workflow_dispatch:
+  merge_group:
+    types: [checks_requested]
   pull_request:
     branches:
       - x
@@ -36,18 +38,19 @@ jobs:
       run_ext: ${{ steps.filter.outputs.run_ext }}
     steps:
       - name: Checkout repository for diff detection
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         uses: actions/checkout@v4
         with:
           fetch-depth: 2
           lfs: false
-          persist-credentials: false
+          persist-credentials: ${{ github.event_name == 'merge_group' }}
 
       - name: Determine affected startup budget platforms
         id: filter
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
 
@@ -58,14 +61,31 @@ jobs:
             echo "run_ext=true" >> "$GITHUB_OUTPUT"
           }
 
-          if [ "$EVENT_NAME" != "pull_request" ]; then
+          DIFF_BASE=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            DIFF_BASE="HEAD^1"
+          elif [ "$EVENT_NAME" = "merge_group" ]; then
+            if [ -z "$MERGE_GROUP_BASE_SHA" ]; then
+              echo "::warning::Missing merge_group base_sha; falling back to all 4 platforms."
+              enable_all
+              exit 0
+            fi
+            if ! git cat-file -e "${MERGE_GROUP_BASE_SHA}^{commit}" 2>/dev/null; then
+              if ! git fetch --no-tags --depth=1 origin "$MERGE_GROUP_BASE_SHA" 2>/dev/null; then
+                echo "::warning::Failed to fetch merge_group base_sha ${MERGE_GROUP_BASE_SHA}; falling back to all 4 platforms."
+                enable_all
+                exit 0
+              fi
+            fi
+            DIFF_BASE="$MERGE_GROUP_BASE_SHA"
+          else
             enable_all
             echo "### Startup Graph Budget: full 4-platform run ($EVENT_NAME)" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
-          if ! CHANGED_FILES=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null); then
-            echo "::warning::Failed to compute PR diff; falling back to all 4 platforms."
+          if ! CHANGED_FILES=$(git -c core.quotePath=false diff --no-renames --name-only "$DIFF_BASE" HEAD 2>/dev/null); then
+            echo "::warning::Failed to compute diff against ${DIFF_BASE}; falling back to all 4 platforms."
             enable_all
             exit 0
           fi
@@ -135,11 +155,17 @@ jobs:
   native-startup-graph-budget:
     name: Native
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_native == 'true'
+    if: ${{ always() && !cancelled() && needs.detect-changes.result != 'cancelled' && (needs.detect-changes.result != 'success' || needs.detect-changes.outputs.run_native == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
+      - name: Verify platform detection succeeded
+        if: needs.detect-changes.result != 'success'
+        run: |
+          echo "::error::detect-changes job did not succeed (${{ needs.detect-changes.result }}); refusing to skip Native startup budget check."
+          exit 1
+
       - uses: actions/checkout@v4
         with:
           # Repo .gitattributes defines no Git LFS filters; keep lfs: false to avoid extra probes.
@@ -227,11 +253,17 @@ jobs:
   web-startup-graph-budget:
     name: Web
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_web == 'true'
+    if: ${{ always() && !cancelled() && needs.detect-changes.result != 'cancelled' && (needs.detect-changes.result != 'success' || needs.detect-changes.outputs.run_web == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
+      - name: Verify platform detection succeeded
+        if: needs.detect-changes.result != 'success'
+        run: |
+          echo "::error::detect-changes job did not succeed (${{ needs.detect-changes.result }}); refusing to skip Web startup budget check."
+          exit 1
+
       - uses: actions/checkout@v4
         with:
           lfs: false
@@ -335,11 +367,17 @@ jobs:
   desktop-startup-budget:
     name: Desktop
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_desktop == 'true'
+    if: ${{ always() && !cancelled() && needs.detect-changes.result != 'cancelled' && (needs.detect-changes.result != 'success' || needs.detect-changes.outputs.run_desktop == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
+      - name: Verify platform detection succeeded
+        if: needs.detect-changes.result != 'success'
+        run: |
+          echo "::error::detect-changes job did not succeed (${{ needs.detect-changes.result }}); refusing to skip Desktop startup budget check."
+          exit 1
+
       - uses: actions/checkout@v4
         with:
           lfs: false
@@ -399,11 +437,17 @@ jobs:
   ext-build-budget:
     name: Extension
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_ext == 'true'
+    if: ${{ always() && !cancelled() && needs.detect-changes.result != 'cancelled' && (needs.detect-changes.result != 'success' || needs.detect-changes.outputs.run_ext == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
+      - name: Verify platform detection succeeded
+        if: needs.detect-changes.result != 'success'
+        run: |
+          echo "::error::detect-changes job did not succeed (${{ needs.detect-changes.result }}); refusing to skip Extension startup budget check."
+          exit 1
+
       - uses: actions/checkout@v4
         with:
           lfs: false

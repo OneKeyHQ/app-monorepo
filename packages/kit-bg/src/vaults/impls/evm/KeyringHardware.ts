@@ -8,12 +8,9 @@ import {
   buildSignedTxFromSignatureEvm,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm';
 import {
-  PQ_DEMO_ALGORITHM,
-  PQ_DEMO_PUBLIC_KEY_BYTES,
-  assertPQFixedHexBytes,
-  isPQDemoEligiblePath,
+  isPQEligiblePath,
   parseSepoliaPQTransfer,
-} from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
+} from '@onekeyhq/core/src/chains/evm/sdkEvm/pqSepolia';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type {
@@ -24,7 +21,10 @@ import type {
   IUnsignedMessageEth,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
-import { PQ_SEPOLIA_CHAIN_ID } from '@onekeyhq/shared/src/config/pqDemo';
+import {
+  PQ_PAYMENT_ADDRESS,
+  PQ_SEPOLIA_CHAIN_ID,
+} from '@onekeyhq/shared/src/config/pqSepolia';
 import { NotImplemented, OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   convertDeviceError,
@@ -37,7 +37,7 @@ import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import type { IDeviceSharedCallParams } from '@onekeyhq/shared/types/device';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
-import { executeEvmPQDualSignTransaction } from '../../../services/ServiceHardware/pqDevnetManager';
+import { signSponsoredPayment } from '../../../services/ServiceHardware/pqSponsored';
 import { buildOneKeyEip712Hashes } from '../../../utils/onekeyEip712';
 import { KeyringHardwareBase } from '../../base/KeyringHardwareBase';
 
@@ -101,73 +101,36 @@ export class KeyringHardware extends KeyringHardwareBase {
     const numericChainId = Number(chainId);
     const { unsignedTx } = params;
     const pqAccount = unsignedTx.transfersInfo?.[0]?.pqAccountAddress;
-    if (numericChainId === PQ_SEPOLIA_CHAIN_ID && pqAccount) {
+    if (pqAccount) {
       const { dbDevice, deviceCommonParams } = checkIsDefined(
         params.deviceParams,
       );
       const encodedTx = unsignedTx.encodedTx as IEncodedTxEvm;
       const transfer = parseSepoliaPQTransfer(encodedTx);
       if (
+        numericChainId !== PQ_SEPOLIA_CHAIN_ID ||
+        pqAccount !== PQ_PAYMENT_ADDRESS ||
         !unsignedTx.isInternalTransfer ||
         unsignedTx.transfersInfo?.length !== 1 ||
         unsignedTx.revokeDelegation ||
         params.signOnly ||
         dbDevice.deviceType !== EDeviceType.Pro2 ||
-        !isPQDemoEligiblePath(path) ||
+        !isPQEligiblePath(path) ||
         !transfer ||
-        transfer.recipientAddress.toLowerCase() === pqAccount.toLowerCase()
+        transfer.recipientAddress.toLowerCase() !==
+          unsignedTx.transfersInfo[0].to.toLowerCase()
       ) {
         throw new OneKeyLocalError('Invalid Pro 2 PQ transfer');
       }
-      return executeEvmPQDualSignTransaction({
+      return signSponsoredPayment({
         sdk,
         connectId: dbDevice.connectId || '',
         deviceId: dbDevice.deviceId,
         expectedOwnerAddress: await this.vault.getAccountAddress(),
         accountPath: path,
-        chainId: numericChainId,
-        ...transfer,
-        encodedTx,
-        settings: {
-          protocolMode: 'pq_digest',
-          deploymentsByChainId: {
-            [PQ_SEPOLIA_CHAIN_ID]: { accountAddress: pqAccount },
-          },
-        },
+        transfer,
         deviceCommonParams,
       });
-    }
-    if (
-      numericChainId === PQ_SEPOLIA_CHAIN_ID &&
-      unsignedTx.transfersInfo?.[0]?.pqFunding
-    ) {
-      const { dbDevice, deviceCommonParams } = checkIsDefined(
-        params.deviceParams,
-      );
-      if (
-        dbDevice.deviceType !== EDeviceType.Pro2 ||
-        params.signOnly ||
-        !unsignedTx.isInternalTransfer
-      ) {
-        throw new OneKeyLocalError('Invalid Pro 2 PQ funding request');
-      }
-      // A deposit is irreversible. Check the USB command before signing it.
-      // EVM signing clears this temporary session, so never register this key.
-      const probe = await convertDeviceResponse(async () =>
-        sdk.pqGetPublicKey(dbDevice.connectId || '', dbDevice.deviceId, {
-          ...deviceCommonParams,
-          keepSession: false,
-        }),
-      );
-      if (probe.algorithm !== PQ_DEMO_ALGORITHM) {
-        throw new OneKeyLocalError('Unsupported Pro 2 PQ algorithm');
-      }
-      assertPQFixedHexBytes(
-        probe.publicKey,
-        PQ_DEMO_PUBLIC_KEY_BYTES,
-        'publicKey',
-      );
-      assertPQFixedHexBytes(probe.sessionId, 16, 'sessionId');
     }
     if (unsignedTx.revokeDelegation) {
       const { dbDevice, deviceCommonParams } = checkIsDefined(

@@ -108,6 +108,7 @@ const SwapHistoryListModal = ({
     openOrders: twapOpenOrders,
     historyOrders: twapHistoryOrders,
     loading: twapOrdersLoading,
+    onRetry: retryTwapOrders,
     warningsByOrderId: twapWarningsByOrderId,
     getOrderFunding: getTwapOrderFunding,
   } = useSwapTwapOrders({
@@ -569,8 +570,9 @@ const SwapHistoryListModal = ({
   // Same stack as the history list, as for Limit, so Trade again can close
   // both and land on the prefilled form.
   const handleOpenTwapOrderDetail = useCallback(
-    (order: ISwapTwapLocalOrder) => {
+    (order: ISwapTwapLocalOrder, onViewHistory: () => void) => {
       navigation.push(EModalSwapRoutes.TwapOrderDetail, {
+        onViewHistory,
         orderId: order.id,
         orderItem: order,
         initialFunding: getTwapOrderFunding(order),
@@ -621,6 +623,7 @@ const SwapHistoryListModal = ({
     historyBodyContent = (
       <TwapOrderListDialogBody
         loading={twapOrdersLoading}
+        onRetry={retryTwapOrders}
         openOrders={twapOpenOrders}
         historyOrders={twapHistoryOrders}
         warningsByOrderId={twapWarningsByOrderId}

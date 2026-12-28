@@ -6,6 +6,9 @@ broadcast, including ordinary and Gas Account retry attempts.
 */
 /* cspell:ignore Infini */
 
+// No browser wallet discovery in the provider boundary tests.
+jest.mock('@wagmi/core', () => ({}));
+
 jest.mock('p-limit', () => ({
   __esModule: true,
   default: () => (fn: () => unknown) => fn(),
@@ -136,7 +139,7 @@ import {
   SimpleDbEntityBroadcastRecords,
 } from '../dbs/simple/entity/SimpleDbEntityBroadcastRecords';
 // eslint-disable-next-line import-js/order, import/first
-import type { ITransferPayload } from '../vaults/types';
+import type { ISignTransactionParams, ITransferPayload } from '../vaults/types';
 // eslint-disable-next-line import-js/order, import/first
 import { vaultFactory } from '../vaults/factory';
 // eslint-disable-next-line import-js/order, import/first
@@ -738,6 +741,195 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
       Object.assign(vault, { verifyTxId: evm.verifyTxId.bind(evm) });
       return { ...fixture, post, getHeaders };
     }
+
+    function trackCancellation(
+      backgroundApi: ReturnType<typeof makeWrapService>['backgroundApi'],
+    ) {
+      const record = jest.fn().mockResolvedValue(undefined);
+      Object.assign(backgroundApi, {
+        serviceSwap: {
+          withTwapCancellation: async (
+            _orderId: string,
+            _networkId: string,
+            _accountId: string,
+            submit: (save: (txId: string) => Promise<void>) => Promise<unknown>,
+          ) => submit(record),
+        },
+      });
+      return record;
+    }
+
+    test.each([
+      ['disconnected', false],
+      ['rejected', false],
+      ['lost response', false],
+      ['lost response', true],
+      ['post-send failure', true],
+    ] as const)(
+      'protects an external cancellation on %s (WalletConnect=%s)',
+      async (reason, walletConnect) => {
+        const { ExternalControllerEvm } =
+          await import('../connectors/chains/evm/ExternalControllerEvm');
+        const { ExternalConnectorWalletConnect } =
+          await import('../connectors/chains/walletconnect/ExternalConnectorWalletConnect');
+        const { service, vault, backgroundApi } = makeWrapService();
+        const record = trackCancellation(backgroundApi);
+        const request = jest.fn().mockResolvedValue(localTx.txid);
+        const getOrCreateProvider = jest.fn().mockResolvedValue({ request });
+        Object.assign(backgroundApi, {
+          serviceWalletConnect: { dappSide: { getOrCreateProvider } },
+        });
+        const connector = new ExternalConnectorWalletConnect({
+          backgroundApi: service.backgroundApi,
+          connectionInfo: {
+            walletConnect: { topic: 'fixture', peerMeta: undefined },
+          },
+        });
+        const ctrl = ExternalControllerEvm.prototype;
+        jest.spyOn(ctrl, 'getWcChain').mockResolvedValue('eip155:1');
+        const account = {
+          id: 'external--60--injected--wallet',
+          name: 'External',
+          impl: 'evm',
+          address: '',
+          addresses: {},
+          coinType: '60',
+          connectedAddresses: {},
+          connectionInfoRaw: undefined,
+          path: '',
+          pub: '',
+          selectedAddress: {},
+          type: undefined,
+        };
+        vault.signTransaction.mockImplementationOnce(
+          (tx: ISignTransactionParams) => {
+            const payload = { account, networkId, params: tx, connector };
+            return walletConnect
+              ? ctrl.sendTransactionByWalletConnect(payload)
+              : ctrl.sendTransaction(payload);
+          },
+        );
+        if (reason === 'disconnected') {
+          getOrCreateProvider.mockRejectedValueOnce(new Error('disconnected'));
+        } else if (reason === 'post-send failure') {
+          backgroundApi.serviceDevSetting.getDevSetting.mockRejectedValueOnce(
+            new Error('unavailable'),
+          );
+        } else {
+          request.mockRejectedValueOnce(
+            reason === 'rejected' ? { code: 4001 } : new Error('lost response'),
+          );
+        }
+        await expect(
+          service.signAndSendTransaction({
+            ...params,
+            isTwapWrap: false,
+            accountId: account.id,
+            twapCancelOrderId: 'test-order',
+          }),
+        ).rejects.toBeDefined();
+        expect(getOrCreateProvider).toHaveBeenCalledTimes(1);
+        expect(request).toHaveBeenCalledTimes(
+          reason === 'disconnected' ? 0 : 1,
+        );
+        if (reason === 'rejected' || reason === 'disconnected') {
+          expect(record).not.toHaveBeenCalled();
+        } else {
+          expect(record).toHaveBeenCalledWith(
+            reason === 'post-send failure' ? localTx.txid : '',
+          );
+        }
+      },
+    );
+
+    test.each([false, true])(
+      'releases only the first explicit cancel admission refusal (retry=%s)',
+      async (retry) => {
+        const { service, vault, backgroundApi, post } = makeWrapService();
+        trackCancellation(backgroundApi);
+        if (retry) {
+          vault.checkShouldRetryBroadcastTx.mockResolvedValueOnce(true);
+          post.mockRejectedValueOnce(new Error('timeout'));
+        }
+        post.mockRejectedValueOnce(new OneKeyServerApiError({ code: 40_049 }));
+        const error = await service
+          .signAndSendTransaction({
+            ...params,
+            isTwapWrap: false,
+            twapCancelOrderId: 'test-order',
+          })
+          .catch((e: unknown) => e);
+        if (retry)
+          expect(getBroadcastTxContext(error, networkId)?.txId).toBe(
+            localTx.txid,
+          );
+        else
+          expect(error).toHaveProperty(
+            'data.swapReviewSigningFailedBeforeBroadcast',
+            true,
+          );
+      },
+    );
+
+    test.each([
+      'wrong hash',
+      'missing hash',
+      'custom RPC report failure',
+      'accepted record failure',
+      'sign only',
+    ])(
+      'persists the verified cancellation hash before dispatch even on %s',
+      async (reason) => {
+        const { service, vault, backgroundApi, post, broadcastRecords } =
+          makeWrapService();
+        const record = trackCancellation(backgroundApi);
+        if (reason === 'sign only') {
+          backgroundApi.serviceDevSetting.getDevSetting.mockResolvedValue({
+            enabled: true,
+            settings: { alwaysSignOnlySendTx: true },
+          });
+        } else if (reason === 'custom RPC report failure') {
+          backgroundApi.serviceCustomRpc.getCustomRpcForNetwork.mockResolvedValueOnce(
+            { enabled: true, rpc: 'https://rpc.invalid' },
+          );
+          Object.assign(vault, {
+            broadcastTransactionFromCustomRpc: jest
+              .fn()
+              .mockResolvedValueOnce(localTx),
+          });
+          post.mockRejectedValueOnce(
+            new OneKeyServerApiError({ code: 40_024 }),
+          );
+        } else if (reason === 'accepted record failure') {
+          jest
+            .spyOn(broadcastRecords, 'updateRecord')
+            .mockRejectedValueOnce(new Error('storage offline'));
+        } else {
+          post.mockResolvedValueOnce({
+            data: {
+              data: { result: reason === 'wrong hash' ? otherHash : '' },
+            },
+          });
+        }
+        await expect(
+          service.signAndSendTransaction({
+            ...params,
+            isTwapWrap: false,
+            twapCancelOrderId: 'test-order',
+          }),
+        ).rejects.toThrow();
+        if (reason === 'sign only') {
+          expect(record).not.toHaveBeenCalled();
+          expect(post).not.toHaveBeenCalled();
+          return;
+        }
+        expect(record).toHaveBeenCalledWith(localTx.txid);
+        expect(record.mock.invocationCallOrder[0]).toBeLessThan(
+          post.mock.invocationCallOrder[0],
+        );
+        expect(vault.signTransaction).toHaveBeenCalledTimes(1);
+      },
+    );
 
     async function expectUncertainWrap(
       fixture: ReturnType<typeof makeWrapService>,

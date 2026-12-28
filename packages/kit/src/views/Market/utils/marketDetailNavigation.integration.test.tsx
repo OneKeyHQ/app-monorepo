@@ -15,8 +15,8 @@ import { act, render } from '@testing-library/react';
 import { ERootRoutes, ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
-  isCurrentMarketTabRoute,
   openOrReplaceMarketDetailRoute,
+  resolveMarketDetailTab,
 } from './marketDetailNavigation';
 
 import type { ParamListBase } from '@react-navigation/core';
@@ -121,8 +121,12 @@ it('knows that a navigation to the open detail route keeps its page', () => {
       .getRootState()
       .routes.find((route) => route.name === ERootRoutes.Main)?.state?.routes;
   const pageKey = getRoutes()?.[0].key;
-  expect(isCurrentMarketTabRoute(ETabMarketRoutes.MarketDetailV2)).toBe(true);
-  expect(isCurrentMarketTabRoute(ETabMarketRoutes.TabMarket)).toBe(false);
+  expect(
+    resolveMarketDetailTab(ETabMarketRoutes.MarketDetailV2).isPageReused,
+  ).toBe(true);
+  expect(resolveMarketDetailTab(ETabMarketRoutes.TabMarket).isPageReused).toBe(
+    false,
+  );
 
   act(() =>
     mockNavigationRef.navigate(ERootRoutes.Main, {

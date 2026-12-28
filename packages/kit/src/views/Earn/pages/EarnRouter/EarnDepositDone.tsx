@@ -1,22 +1,20 @@
 import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
 
-import { Icon, Page, SizableText, YStack } from '@onekeyhq/components';
+import { Icon, SizableText, YStack } from '@onekeyhq/components';
 import {
   ANIMATE_ONLY_OPACITY,
   ANIMATE_ONLY_OPACITY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
+import {
+  DeFiActionTxConfirmResultContent,
+  showDeFiActionTxConfirmDialog,
+} from '@onekeyhq/kit/src/components/DeFi/DeFiActionTxConfirmResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
-import { EarnFooterFade } from '../../../Staking/components/EarnFooterFade';
-import {
-  EARN_FULL_WIDTH_BUTTONS,
-  EARN_HALF_BUTTON,
-} from '../../../Staking/components/EarnFormFooter';
 import { EarnOutcomeRow } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
-import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 
 import { EarnDoneReceiptRow } from './EarnDoneReceiptRow';
 
@@ -33,6 +31,14 @@ export type IEarnDepositDoneInfo = {
   provider?: string;
   // The result the form showed for the amount
   outcome?: IEarnOutcome;
+  // Transaction context for the shared result dialog's live status and explorer link
+  txid?: string;
+  networkId?: string;
+  accountId?: string;
+  expectedAccountAddress?: string;
+  // Set when a server-executed order dialog already presented the unified result
+  skipDepositDoneDialog?: boolean;
+  serverOrderNavigatedToPortfolio?: boolean;
 };
 
 const CHECK_ENTER_STYLE = { opacity: 0, scale: 0.8 } as const;
@@ -97,9 +103,54 @@ export function EarnDoneHeader({
   );
 }
 
-// The deposit modal once the deposit is out: what went where, and the
-// result the form showed for it, as receipt rows on every platform (P416).
-// Closed only by its own buttons
+export function EarnDepositDoneReceipt({
+  info,
+}: {
+  info: Pick<
+    IEarnDepositDoneInfo,
+    'amount' | 'symbol' | 'target' | 'targetLogoURI' | 'outcome'
+  >;
+}) {
+  const copy = useEarnDesktopHomeCopy();
+  const deposited = formatDoneAmount(info.amount, info.symbol);
+  const description = info.target
+    ? copy.depositedTo(deposited, info.target)
+    : deposited;
+  // The hosting Dialog already animates its card entrance; skip nested Tamagui
+  // enterStyle opacity transitions that can stay at 0 on repeated overlay opens.
+  const outcomeRow = info.outcome?.values.length ? (
+    <YStack px="$3.5">
+      <EarnOutcomeRow
+        testID="earn-deposit-done-outcome"
+        outcome={info.outcome}
+        fadesIn={false}
+      />
+    </YStack>
+  ) : null;
+
+  return (
+    <YStack
+      w="100%"
+      bg="$bgSubdued"
+      borderRadius="$3"
+      py="$2.5"
+      mt="$1"
+      gap="$2"
+    >
+      <EarnDoneReceiptRow
+        target={info.target}
+        targetLogoURI={info.targetLogoURI}
+        amount={deposited}
+        accessibilityLabel={description}
+        animated={false}
+      />
+      {outcomeRow}
+    </YStack>
+  );
+}
+
+// Compact Earn deposit result built on the shared DeFi / Swap Review Order
+// result component, with receipt rows and stacked primary/secondary actions.
 export function EarnDepositDone({
   info,
   onPortfolio,
@@ -110,76 +161,54 @@ export function EarnDepositDone({
   onDone: () => void;
 }) {
   const intl = useIntl();
-  const copy = useEarnDesktopHomeCopy();
-  const reduceMotion = useReducedMotion();
-  const isWide = useIsEarnDesktopDesign();
-  const buttonProps = isWide
-    ? { ...EARN_HALF_BUTTON, minHeight: 50 }
-    : EARN_HALF_BUTTON;
-  const deposited = formatDoneAmount(info.amount, info.symbol);
-  const description = info.target
-    ? copy.depositedTo(deposited, info.target)
-    : deposited;
-  const outcomeRow = info.outcome?.values.length ? (
-    <YStack
-      px="$3.5"
-      {...(reduceMotion
-        ? null
-        : {
-            transition: 'fast',
-            animateOnly: ANIMATE_ONLY_OPACITY,
-            enterStyle: TEXT_ENTER_STYLE,
-          })}
-    >
-      <EarnOutcomeRow
-        testID="earn-deposit-done-outcome"
-        outcome={info.outcome}
-      />
-    </YStack>
-  ) : null;
   return (
-    <>
-      <YStack px="$5" pt="$5" pb="$5" gap={isWide ? '$7' : '$8'}>
-        <EarnDoneHeader />
-        <YStack gap="$2" ml="$0.5" mr="$-0.5">
-          <EarnDoneReceiptRow
-            target={info.target}
-            targetLogoURI={info.targetLogoURI}
-            amount={deposited}
-            accessibilityLabel={description}
-          />
-          {outcomeRow}
-        </YStack>
-      </YStack>
-      <Page.Footer>
-        <EarnFooterFade fadesIn>
-          <Page.FooterActions
-            pr={isWide ? 18 : undefined}
-            pb={isWide ? '$2.5' : undefined}
-            onCancelText={intl.formatMessage({
-              id: ETranslations.earn_my_portfolio__title,
-            })}
-            onCancel={onPortfolio}
-            onConfirmText={intl.formatMessage({
-              id: ETranslations.global_done,
-            })}
-            onConfirm={onDone}
-            buttonContainerProps={
-              isWide
-                ? { ...EARN_FULL_WIDTH_BUTTONS, gap: '$3.5' }
-                : EARN_FULL_WIDTH_BUTTONS
-            }
-            cancelButtonProps={{
-              ...buttonProps,
-              testID: 'earn-deposit-done-portfolio',
-            }}
-            confirmButtonProps={{
-              ...buttonProps,
-              testID: 'earn-deposit-done',
-            }}
-          />
-        </EarnFooterFade>
-      </Page.Footer>
-    </>
+    <DeFiActionTxConfirmResultContent
+      accountId={info.accountId}
+      networkId={info.networkId}
+      expectedAccountAddress={info.expectedAccountAddress}
+      txid={info.txid}
+      actionsLayout="column"
+      confirmButtonTestID="earn-deposit-done"
+      secondaryAction={{
+        label: intl.formatMessage({
+          id: ETranslations.earn_my_portfolio__title,
+        }),
+        onPress: onPortfolio,
+        testID: 'earn-deposit-done-portfolio',
+      }}
+      onDone={() => onDone()}
+    >
+      <EarnDepositDoneReceipt info={info} />
+    </DeFiActionTxConfirmResultContent>
   );
+}
+
+export function showEarnDepositDoneDialog({
+  info,
+  portfolioLabel,
+  onPortfolio,
+  onDone,
+}: {
+  info: IEarnDepositDoneInfo;
+  portfolioLabel: string;
+  onPortfolio: () => void;
+  onDone?: () => void;
+}) {
+  return showDeFiActionTxConfirmDialog({
+    accountId: info.accountId,
+    networkId: info.networkId,
+    expectedAccountAddress: info.expectedAccountAddress,
+    txid: info.txid,
+    allowWithoutTxid: true,
+    resolveOnClose: true,
+    actionsLayout: 'column',
+    confirmButtonTestID: 'earn-deposit-done',
+    secondaryAction: {
+      label: portfolioLabel,
+      onPress: onPortfolio,
+      testID: 'earn-deposit-done-portfolio',
+    },
+    onDone,
+    children: <EarnDepositDoneReceipt info={info} />,
+  });
 }

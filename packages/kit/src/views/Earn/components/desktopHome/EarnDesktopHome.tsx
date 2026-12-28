@@ -310,6 +310,7 @@ export function EarnDesktopHome({
     hasPrincipalError,
     hasUnavailableTotal,
     hasPricedPrincipal,
+    canShowPartialNetWorth,
     isValueUpdating,
     isEmptyPortfolio,
     arePositionsSettled,
@@ -543,6 +544,13 @@ export function EarnDesktopHome({
       (!canShowPortfolioValue || !onRefresh)) ? (
       <EarnAccountMarketsError
         testID="earn-home-data-retry"
+        title={
+          canShowPartialNetWorth
+            ? intl.formatMessage({
+                id: ETranslations.subsidy_records_partial__msg,
+              })
+            : undefined
+        }
         onRetry={async () => {
           await Promise.all([
             ...(accountMarkets.hasError ? [accountMarkets.refresh()] : []),
@@ -677,8 +685,9 @@ export function EarnDesktopHome({
       totalFiatValue={totalFiatValue}
       hasUnpricedPosition={hasUnavailableTotal}
       isValueUpdating={isValueUpdating}
-      // Missing debt can turn a subtotal into an overstatement of net worth.
-      hasPricedPrincipal={hasPricedPrincipal && !hasHeroReadError}
+      hasPricedPrincipal={
+        (hasPricedPrincipal && !hasHeroReadError) || canShowPartialNetWorth
+      }
       earnings24h={earnings24h}
       totalEarned={totalEarned}
       isTotalEarnedPaused={!isActive}

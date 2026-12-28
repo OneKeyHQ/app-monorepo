@@ -336,6 +336,37 @@ describe('MobileSelectorSearchTokenRow price change', () => {
   });
 });
 
+it.each([
+  [
+    'a wide row with liquidity',
+    { tableLayout: true, showTradeButton: true },
+    1,
+  ],
+  [
+    'a wide row without liquidity',
+    { tableLayout: true, showTradeButton: true },
+    0,
+  ],
+  ['a wide row of a list that does not ask for it', { tableLayout: true }, 0],
+  ['a narrow row', { showTradeButton: true }, 0],
+])('offers trading on %s only as expected', (name, props, count) => {
+  const onPress = jest.fn();
+  render(
+    <MobileSelectorSearchTokenRow
+      item={{
+        ...searchToken,
+        liquidity: name.includes('without') ? 0 : 1000,
+      }}
+      onPress={onPress}
+      {...props}
+    />,
+  );
+  const buttons = screen.queryAllByTestId('market-token-row-trade-btn-AAPLx');
+  expect(buttons).toHaveLength(count);
+  buttons.forEach((button) => fireEvent.click(button));
+  expect(onPress.mock.calls.length > 0).toBe(count > 0);
+});
+
 describe('MobileSelectorWatchlistList', () => {
   beforeEach(() => {
     mockRefreshWatchListV2.mockClear();

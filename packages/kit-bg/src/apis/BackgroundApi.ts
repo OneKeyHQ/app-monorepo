@@ -15,6 +15,7 @@ import { createLazyServiceProxy } from './lazyServiceProxy';
 
 import type { IBackgroundApi } from './IBackgroundApi';
 import type { ILazyServiceProxy } from './lazyServiceProxy';
+import type ServiceAppUpdate from '../services/ServiceAppUpdate';
 import type ServiceBinanceDeposit from '../services/ServiceBinanceDeposit';
 import type ServiceCloudBackup from '../services/ServiceCloudBackup';
 import type ServiceDemo from '../services/ServiceDemo';
@@ -25,6 +26,7 @@ import type ServiceHyperliquidSubscription from '../services/ServiceHyperLiquid/
 import type ServiceHyperliquidWallet from '../services/ServiceHyperLiquid/ServiceHyperliquidWallet';
 import type ServiceIdentityExit from '../services/ServiceIdentityExit/ServiceIdentityExit';
 import type ServiceLiveActivity from '../services/ServiceLiveActivity';
+import type ServicePendingInstallTask from '../services/servicePendingInstallTask';
 import type ServiceStaking from '../services/ServiceStaking';
 import type ServiceStarknetPrivacy from '../services/ServiceStarknetPrivacy';
 import type ServiceSwap from '../services/ServiceSwap';
@@ -634,24 +636,18 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     return value;
   }
 
-  get serviceAppUpdate() {
-    const ServiceAppUpdate =
-      require('../services/ServiceAppUpdate') as typeof import('../services/ServiceAppUpdate');
-    const value = new ServiceAppUpdate.default({
-      backgroundApi: this,
-    });
-    Object.defineProperty(this, 'serviceAppUpdate', { value });
-    return value;
+  get serviceAppUpdate(): ILazyServiceProxy<ServiceAppUpdate> {
+    return this.buildLazyService(
+      'serviceAppUpdate',
+      () => import('../services/ServiceAppUpdate'),
+    );
   }
 
-  get servicePendingInstallTask() {
-    const ServicePendingInstallTask =
-      require('../services/servicePendingInstallTask') as typeof import('../services/servicePendingInstallTask');
-    const value = new ServicePendingInstallTask.default({
-      backgroundApi: this,
-    });
-    Object.defineProperty(this, 'servicePendingInstallTask', { value });
-    return value;
+  get servicePendingInstallTask(): ILazyServiceProxy<ServicePendingInstallTask> {
+    return this.buildLazyService(
+      'servicePendingInstallTask',
+      () => import('../services/servicePendingInstallTask'),
+    );
   }
 
   get serviceSpotlight() {

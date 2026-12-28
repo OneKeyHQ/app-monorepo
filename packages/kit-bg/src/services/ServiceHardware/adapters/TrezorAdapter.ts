@@ -1082,8 +1082,9 @@ export class TrezorAdapter
   async searchDevices(
     options?: IThirdPartyHardwareSearchOptions,
   ): Promise<DeviceInfo[]> {
+    await this.ensureDesktopBleSearchPermission(options?.transportType);
     const startedAt = Date.now();
-    if (options?.resetSession) {
+    if (options?.resetSession && options.transportType !== 'ble') {
       (
         this.hw as IHardwareWallet & {
           resetState?: () => void;
@@ -1135,6 +1136,7 @@ export class TrezorAdapter
   async searchDeviceTargets(
     options?: IThirdPartyHardwareSearchOptions,
   ): Promise<IThirdPartyHardwareSearchTarget[]> {
+    await this.ensureDesktopBleSearchPermission(options?.transportType);
     const targets = await this.hw.searchDeviceTargets(options);
     return targets.map((target) => ({
       ...target,
@@ -1384,6 +1386,7 @@ export class TrezorAdapter
   }
 
   async reset(): Promise<void> {
+    this.stopWatchingDesktopBluetoothAvailability();
     defaultLogger.hardware.sdkLog.log('[3rdPartyHW][Trezor] reset()');
     this._abortPendingDeviceNotFoundRecovery();
     const operationId = this.activeOperationId;

@@ -15,13 +15,17 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowBalanceRawAmount } from '../../../Borrow/components/borrowBalance.utils';
 import { shouldUseAaveNativeGateway } from '../../../Borrow/components/borrowNativeReserve.utils';
+import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import {
   countsAsLoanCollateral,
+  isSameLoanAsset,
   readLoanHealth,
   summarizeLoanPosition,
   summarizeLoanPositionYield,
@@ -35,6 +39,7 @@ import {
   isSameReserve,
   parseLoanFigure,
 } from './loanRouter.utils';
+import { isAaveWrappedNativeCollateralRoute } from './loanWrappedFunding';
 
 import type { ILoanRoute, ILoanRouteFacts } from './loanRouter.utils';
 
@@ -75,8 +80,10 @@ export async function getLoanNetworkAccountId({
   account: ILoanRouterAccount;
   networkId: string;
 }) {
-  const resolved = await getLoanNetworkAccount({ account, networkId });
-  return resolved?.accountId;
+  const resolved = await getLoanNetworkAccount({ account, networkId }).catch(
+    () => undefined,
+  );
+  return resolved?.accountId || undefined;
 }
 
 async function getLoanNetworkAccount({
@@ -89,19 +96,79 @@ async function getLoanNetworkAccount({
   if (!account.accountId && !account.indexedAccountId) {
     return undefined;
   }
-  const earnAccount = await backgroundApiProxy.serviceStaking
-    .getEarnAccount({
-      accountId: account.accountId,
-      networkId,
-      indexedAccountId: account.indexedAccountId,
-    })
-    .catch(() => undefined);
-  return earnAccount?.accountId
-    ? {
-        accountId: earnAccount.accountId,
-        accountAddress: earnAccount.accountAddress || undefined,
-      }
-    : undefined;
+  return backgroundApiProxy.serviceStaking.getEarnAccount({
+    accountId: account.accountId,
+    networkId,
+    indexedAccountId: account.indexedAccountId,
+  });
+}
+
+// getEarnAccount can return null for both a missing address and a failed
+// read. Only offer a wallet action when the stored account confirms it.
+async function readMarketAccount(
+  account: ILoanRouterAccount,
+  networkId: string,
+): Promise<
+  | Pick<
+      ILoanRouteFacts,
+      'hasAccount' | 'createAddress' | 'networkAccountId' | 'accountAddress'
+    >
+  | undefined
+> {
+  const { accountId, indexedAccountId } = account;
+  // Guests can preview the public market until they connect a wallet.
+  if (!accountId && !indexedAccountId) return { hasAccount: true };
+  const resolved = await getLoanNetworkAccount({ account, networkId });
+  if (resolved !== null) {
+    if (!resolved?.accountId || !resolved.accountAddress) return undefined;
+    return {
+      hasAccount: true,
+      networkAccountId: resolved.accountId,
+      accountAddress: resolved.accountAddress,
+    };
+  }
+  const { serviceAccount, serviceNetwork } = backgroundApiProxy;
+  if (accountId) {
+    const stored = await serviceAccount.getDBAccount({ accountId });
+    return stored.id === accountId &&
+      !accountUtils.isAccountCompatibleWithNetwork({
+        account: stored,
+        networkId,
+      })
+      ? { hasAccount: false }
+      : undefined;
+  }
+  if (!indexedAccountId) return undefined;
+  const { walletId } = accountUtils.parseIndexedAccountId({ indexedAccountId });
+  if (!accountUtils.isIndexedAccountWallet({ walletId })) return undefined;
+  const [deriveType, wallet] = await Promise.all([
+    serviceNetwork.getGlobalDeriveTypeOfNetwork({ networkId }),
+    serviceAccount.getWallet({ walletId }),
+  ]);
+  if (
+    wallet?.id !== walletId ||
+    accountUtils.isWalletDeprecatedOrMocked(wallet)
+  ) {
+    return undefined;
+  }
+  const target = { indexedAccountId, networkId, deriveType };
+  const id = await serviceAccount.getDbAccountIdFromIndexedAccountId(target);
+  const { accounts } = await serviceAccount.getAllAccounts({ ids: [id] });
+  if (accounts.some((entry) => entry.id === id)) return undefined;
+  if (
+    accountUtils.isHwOrQrWallet({ walletId }) &&
+    (await serviceAccount.checkAccountNetworkNotSupported({
+      walletId,
+      activeNetworkId: networkId,
+    }))
+  ) {
+    return { hasAccount: false };
+  }
+  if (accountUtils.isQrWallet({ walletId })) {
+    const settings = await serviceNetwork.getVaultSettings({ networkId });
+    if (!settings.qrAccountEnabled) return { hasAccount: false };
+  }
+  return { hasAccount: false, createAddress: { walletId, ...target } };
 }
 
 export type ILoanRoutePosition = Omit<
@@ -143,7 +210,18 @@ const readMarketPosition = (params: IPositionParams) =>
   Promise.all([
     backgroundApiProxy.serviceStaking
       .getBorrowReserves(params)
-      .catch(() => undefined),
+      .catch((error: unknown) => {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'borrow',
+            step: 'readLoanMarketPosition',
+            reason: 'reserveReadFailed',
+            networkId: params.networkId,
+          },
+          error,
+        );
+        return undefined;
+      }),
     backgroundApiProxy.serviceStaking
       .getBorrowHealthFactor(params)
       .catch(() => undefined),
@@ -169,7 +247,7 @@ export function createLoanReads() {
   return {
     networkAccount: (account: ILoanRouterAccount, networkId: string) =>
       once(`account|${networkId}`, () =>
-        getLoanNetworkAccount({ account, networkId }),
+        readMarketAccount(account, networkId).catch(() => undefined),
       ),
     reserveDetails: (
       params: IMarketParams & {
@@ -234,6 +312,15 @@ export async function readLoanRoutePosition({
     reserveAddress: route.collateral.reserveAddress,
     symbol: route.collateral.symbol,
   };
+  const isAaveWrappedNative = isAaveWrappedNativeCollateralRoute(route);
+  const suppliedAssets = reserves.supplied?.assets ?? [];
+  const hasExactCollateralSupplied = suppliedAssets.some((asset) =>
+    isSameReserve(
+      { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
+      collateralKey,
+      market.networkId,
+    ),
+  );
   const borrowKey = {
     reserveAddress: route.borrow.reserveAddress,
     symbol: route.borrow.symbol,
@@ -243,7 +330,7 @@ export async function readLoanRoutePosition({
   let invalidCollateralAmount = false;
   let collateralWeighted = 0;
   let collateralOff: true | undefined;
-  (reserves.supplied?.assets ?? []).forEach((asset) => {
+  suppliedAssets.forEach((asset) => {
     const value = toNumber(asset.suppliedAmount?.fiatValue);
     // Off as collateral (a switch, or an asset that never counts)
     const weighted = countsAsLoanCollateral(asset)
@@ -255,7 +342,12 @@ export async function readLoanRoutePosition({
         { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
         collateralKey,
         market.networkId,
-      )
+      ) ||
+      (isAaveWrappedNative &&
+        !hasExactCollateralSupplied &&
+        asset.reserveAddress === '' &&
+        !asset.token.address &&
+        isSameLoanAsset(asset.token.symbol, route.collateral.symbol))
     ) {
       const supplied = new BigNumber(
         getBorrowBalanceRawAmount(asset.suppliedAmount) ?? '',
@@ -286,12 +378,14 @@ export async function readLoanRoutePosition({
     summarizeLoanPositionYield(reserves);
   // With an account the list holds only what it can borrow here: Aave's
   // E-Mode leaves out the assets outside its category
-  const lent = (reserves.borrow?.assets ?? []).find((asset) =>
-    isSameReserve(
-      { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
-      borrowKey,
-      market.networkId,
-    ),
+  const lent = (reserves.borrow?.assets ?? []).find(
+    (asset) =>
+      isBorrowAssetVisible(asset) &&
+      isSameReserve(
+        { reserveAddress: asset.reserveAddress, symbol: asset.token.symbol },
+        borrowKey,
+        market.networkId,
+      ),
   );
   const supplyAssets = reserves.supply?.assets ?? [];
   const held = supplyAssets.find((asset) =>
@@ -301,31 +395,41 @@ export async function readLoanRoutePosition({
       market.networkId,
     ),
   );
-  const wrapped =
+  let wrapped: typeof supplyAssets = [];
+  if (
     !route.collateral.address &&
     shouldUseAaveNativeGateway({
       networkId: market.networkId,
       providerName: market.provider,
       reserveAddress: route.collateral.reserveAddress,
     })
-      ? supplyAssets.filter(
-          ({ token, reserveAddress }) =>
-            token.address.toLowerCase() === reserveAddress.toLowerCase() &&
-            token.decimals === route.collateral.decimals &&
-            checkWrappedTokenPair({
-              fromToken: {
-                networkId: market.networkId,
-                contractAddress: token.address,
-                isNative: false,
-              },
-              toToken: {
-                networkId: market.networkId,
-                contractAddress: '',
-                isNative: true,
-              },
-            }),
-        )
-      : [];
+  ) {
+    wrapped = supplyAssets.filter(
+      ({ token, reserveAddress }) =>
+        token.address.toLowerCase() === reserveAddress.toLowerCase() &&
+        token.decimals === route.collateral.decimals &&
+        checkWrappedTokenPair({
+          fromToken: {
+            networkId: market.networkId,
+            contractAddress: token.address,
+            isNative: false,
+          },
+          toToken: {
+            networkId: market.networkId,
+            contractAddress: '',
+            isNative: true,
+          },
+        }),
+    );
+  } else if (isAaveWrappedNative) {
+    wrapped = supplyAssets.filter(
+      ({ token, reserveAddress }) =>
+        reserveAddress === '' &&
+        token.address === '' &&
+        token.decimals === route.collateral.decimals &&
+        isSameLoanAsset(token.symbol, route.collateral.symbol),
+    );
+  }
   const wrappedAsset = wrapped.length === 1 ? wrapped[0] : undefined;
   const wrappedAmount = new BigNumber(
     getBorrowBalanceRawAmount(wrappedAsset?.walletBalance) ?? '',
@@ -461,20 +565,20 @@ export async function readRouteFacts({
     marketAddress: market.marketAddress,
   };
   const networkAccount = await reads.networkAccount(account, market.networkId);
-  const networkAccountId = networkAccount?.accountId;
-  if (networkAccount && !networkAccount.accountAddress) return undefined;
+  if (!networkAccount) return undefined;
+  const { networkAccountId, accountAddress } = networkAccount;
   const [risk, position] = await Promise.all([
     readLoanRisk({
       route,
       reads,
       accountId: networkAccountId,
-      expectedAccountAddress: networkAccount?.accountAddress,
+      expectedAccountAddress: accountAddress,
     }),
-    networkAccount
+    networkAccountId
       ? readLoanRoutePosition({
           route,
-          networkAccountId: networkAccount.accountId,
-          expectedAccountAddress: networkAccount.accountAddress,
+          networkAccountId,
+          expectedAccountAddress: accountAddress,
           reads,
         })
       : undefined,
@@ -493,7 +597,7 @@ export async function readRouteFacts({
     const status = await reads.eModeStatus({
       ...marketParams,
       accountId: networkAccountId,
-      expectedAccountAddress: networkAccount?.accountAddress,
+      expectedAccountAddress: accountAddress,
     });
     if (status?.eModeId) {
       eModeLabel = status.categories.find(
@@ -501,22 +605,16 @@ export async function readRouteFacts({
       )?.label;
     }
   }
-  if (networkAccount?.accountAddress) {
+  if (networkAccountId && accountAddress) {
     const matches = await isTaskAccountCurrent({
-      accountId: networkAccount.accountId,
+      accountId: networkAccountId,
       networkId: market.networkId,
-      accountAddress: networkAccount.accountAddress,
+      accountAddress,
     }).catch(() => false);
     if (!matches) return undefined;
   }
   return {
-    // With no wallet at all every market shows its rates, and the window's
-    // button connects one (demo 10-29)
-    hasAccount:
-      Boolean(networkAccountId) ||
-      (!account.accountId && !account.indexedAccountId),
-    networkAccountId,
-    accountAddress: networkAccount?.accountAddress,
+    ...networkAccount,
     ...risk,
     weightedCollateral: position?.weightedCollateral ?? 0,
     debt: position?.debt ?? 0,

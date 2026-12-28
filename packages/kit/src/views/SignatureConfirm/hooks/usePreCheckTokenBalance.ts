@@ -100,7 +100,7 @@ function usePreCheckTokenBalance({
         );
       }
 
-      // Only the shortfall leaves the signer account, plus fees for both txs.
+      // The shared Sepolia test allowance pays the full amount.
       if (pqOwnerAmount !== undefined)
         nativeTokenTransferBN = new BigNumber(pqOwnerAmount);
       const nativeTokenBalanceBN = new BigNumber(nativeTokenInfo.balance);

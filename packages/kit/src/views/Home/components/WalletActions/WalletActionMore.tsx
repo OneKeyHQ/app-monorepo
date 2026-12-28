@@ -70,10 +70,13 @@ import { WalletPortfolioSpotlight } from './WalletPortfolioSpotlight';
 const handleOpen = () => defaultLogger.wallet.walletMore.walletMoreOpened();
 
 // The grid fills a full-width sheet, like a Dialog. On tablets too: the panel
-// anchored to the button there is too narrow for three columns.
+// anchored to the button there is too narrow for the tiles. No header: "More"
+// only repeats the button just pressed, above section titles of the same size;
+// the sheet closes by its grabber, the backdrop or Android back.
 const WALLET_MORE_GRID_SHEET_OPTIONS = {
   nativeSheetVariant: 'edge',
   nativePresentation: 'sheet',
+  showHeader: false,
 } as const;
 
 type IWalletActionDustSweepProps = {

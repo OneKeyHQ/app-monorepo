@@ -17,12 +17,16 @@ import type {
   ITradingViewNativeLiquidationMapComponent,
   ITradingViewNativeLiquidationMapHover,
   ITradingViewNativePriceUpdateData,
+  ITradingViewNativeProps,
   ITradingViewNativeReferenceLineAction,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import { tradingViewNativeHyperliquidGateway } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/tradingViewNativeHyperliquidGateway';
 import { TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/liquidationMapScene';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -33,6 +37,7 @@ import {
   formatPerpLiquidationMapWhatIfLabels,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapSettings,
+  getPerpLiquidationMapSnapshotStart,
   getPerpLiquidationMapWhatIf,
 } from '../utils/perpLiquidationMap';
 
@@ -48,11 +53,19 @@ import type {
   IPerpLiquidationMapTradedPriceRange,
 } from '../utils/perpLiquidationMap';
 
+// A chart that stays open gets each snapshot sooner than this. An older one was
+// taken before the chart opened, or while the computer slept.
+const MISSED_PRICES_MIN_AGE_MS = 60_000;
 const EMPTY_COMPONENTS: ITradingViewNativeChartComponentNode[] = [];
 const EMPTY_GROUPS: IPerpLiquidationMapBucketGroup[] = [];
-// The what-if line starts 1% above the price, as the provider's does.
+// The what-if line starts 1% above the price, as the provider's does. Out of
+// view there, it starts halfway from the price to the upper end of the view, or
+// to the lower one where that is too near for both prices on the axis.
 const WHAT_IF_START_RATIO = 1.01;
+const WHAT_IF_MIN_ROOM_PX = 40;
 const WHAT_IF_LABEL_OFFSET = 10;
+
+type IRangeHandler = NonNullable<ITradingViewNativeProps['onPriceRangeDrawn']>;
 
 interface IMapSource {
   coin: string;
@@ -101,7 +114,7 @@ export function usePerpsNativeChartLiquidationMap(
   const theme = useTheme();
   const themeName = useThemeName();
   const guideColor = theme.text.val;
-  const noDataColor = theme.textSubdued.val;
+  const noteColor = theme.textSubdued.val;
   const activeInstrument = useActivePerpsChartInstrument();
   const { coin, mode } = target ?? activeInstrument;
   const isOffered = mode === 'perp' && !!coin;
@@ -137,7 +150,14 @@ export function usePerpsNativeChartLiquidationMap(
   // for the market and snapshot the map had last, without a render, and
   // counted once that snapshot is back.
   const unseenPricesRef = useRef<
-    { coin: string; snapshotId: string; prices: number[] } | undefined
+    | {
+        coin: string;
+        snapshotId: string;
+        prices: number[];
+        /** Whether `addMissedPrices` has looked, which it does once. */
+        isChecked: boolean;
+      }
+    | undefined
   >(undefined);
   useLayoutEffect(() => {
     mapSourceRef.current = mapSource;
@@ -150,6 +170,7 @@ export function usePerpsNativeChartLiquidationMap(
         coin: mapSource.coin,
         snapshotId,
         prices: [],
+        isChecked: false,
       };
     }
   }, [mapSource]);
@@ -166,6 +187,17 @@ export function usePerpsNativeChartLiquidationMap(
     undefined,
   );
   const [whatIf, setWhatIf] = useState<{ coin: string; price: number }>();
+  const [whatIfStart, setWhatIfStart] = useState<typeof whatIf>();
+  // The prices in view, without a render: only another interval causes one.
+  const priceRangeRef = useRef<Parameters<IRangeHandler>[0]>(undefined);
+  const [drawnInterval, setDrawnInterval] = useState<number>();
+  const handlePriceRangeDrawn = useCallback<IRangeHandler>(
+    (range, interval) => {
+      priceRangeRef.current = range;
+      setDrawnInterval(interval);
+    },
+    [],
+  );
   const [whatIfReference, setWhatIfReference] = useState<{
     coin: string;
     price: number;
@@ -248,13 +280,51 @@ export function usePerpsNativeChartLiquidationMap(
     },
     [coin, isEnabled, isWhatIfShown],
   );
+  // A chart that opened after the snapshot was taken missed the prices in
+  // between. Unless one of its candles opened with the snapshot, the exchange's
+  // 1m candles tell them, asked for once for each market and snapshot. Their
+  // own memory takes the answer, so a late one never reaches another map.
+  const addMissedPrices = useCallback(async () => {
+    const source = mapSourceRef.current;
+    const candles = candlesRef.current;
+    const unseen = unseenPricesRef.current;
+    if (source?.coin !== coin || !candles?.length) return;
+    if (!unseen || unseen.isChecked) return;
+    unseen.isChecked = true;
+    const { asOf } = source.snapshot;
+    const now = Date.now();
+    const timeFrom = getPerpLiquidationMapSnapshotStart(asOf);
+    if (now - asOf < MISSED_PRICES_MIN_AGE_MS) return;
+    if (candles.some(({ t }) => t === timeFrom)) return;
+    try {
+      const { points } = await tradingViewNativeHyperliquidGateway.fetchCandles(
+        {
+          coin,
+          environment: 'mainnet',
+          interval: '1m',
+          timeFrom,
+          timeTo: Math.floor(now / 1000),
+          waitOutRateLimit: false,
+        },
+      );
+      unseen.prices.push(...points.flatMap(({ h, l }) => [h, l]));
+      const latestPrice = latestPriceRef.current;
+      if (latestPrice?.coin === coin) handlePriceUpdate(latestPrice);
+    } catch (error) {
+      // The amounts stay as they are.
+      defaultLogger.app.error.log(
+        `Perps liquidation map candles failed: ${toPlainErrorObject(error).name}`,
+      );
+    }
+  }, [coin, handlePriceUpdate]);
   // Switched on, or with a new snapshot, the map does not wait for a price to
   // leave out what was already traded through. Before paint, so no total
   // counts it.
   useLayoutEffect(() => {
     const latestPrice = latestPriceRef.current;
     if (mapSource && latestPrice?.coin === coin) handlePriceUpdate(latestPrice);
-  }, [coin, handlePriceUpdate, mapSource]);
+    void addMissedPrices();
+  }, [addMissedPrices, coin, handlePriceUpdate, mapSource]);
   // The chart reports a price before it has the candle that came with it, so
   // a new high or low is taken from the candle once it is there.
   const handleCandles = useCallback(
@@ -262,8 +332,9 @@ export function usePerpsNativeChartLiquidationMap(
       candlesRef.current = candles;
       const latestPrice = latestPriceRef.current;
       if (candles && latestPrice?.coin === coin) handlePriceUpdate(latestPrice);
+      void addMissedPrices();
     },
-    [coin, handlePriceUpdate],
+    [addMissedPrices, coin, handlePriceUpdate],
   );
 
   // The chart hands the hovered range straight to the card, so a pointer move
@@ -318,12 +389,32 @@ export function usePerpsNativeChartLiquidationMap(
         : undefined,
     [tradedHigh, tradedLow],
   );
+  // Where a line nobody moved starts, found as it turns on and for another
+  // interval. Zooming and panning leave it in place.
+  useLayoutEffect(() => {
+    const markPrice = mapSourceRef.current?.markPrice;
+    const range = priceRangeRef.current;
+    if (!isWhatIfShown || !isCurrentSource || !markPrice || !range) return;
+    const { maxPrice, minPrice, priceChartHeight } = range;
+    const usual = markPrice * WHAT_IF_START_RATIO;
+    const isUsualInView = usual >= minPrice && usual <= maxPrice;
+    const latest = latestPriceRef.current;
+    const price = latest?.coin === coin ? latest.price : markPrice;
+    // The axis can go on below zero, where no price is.
+    const bottom = Math.max(0, minPrice);
+    const from = Math.min(maxPrice, Math.max(bottom, price));
+    const pixel = (maxPrice - minPrice) / priceChartHeight;
+    const minRoom = Math.min(WHAT_IF_MIN_ROOM_PX * pixel, from - bottom);
+    const start = (from + (maxPrice - from >= minRoom ? maxPrice : bottom)) / 2;
+    setWhatIfStart(
+      isUsualInView || start <= 0 ? undefined : { coin, price: start },
+    );
+  }, [coin, drawnInterval, isCurrentSource, isWhatIfShown]);
   let whatIfPrice: number | undefined;
   if (isWhatIfShown && isCurrentSource && mapSource) {
     whatIfPrice =
-      whatIf?.coin === coin
-        ? whatIf.price
-        : mapSource.markPrice * WHAT_IF_START_RATIO;
+      [whatIf, whatIfStart].find((line) => line?.coin === coin)?.price ??
+      mapSource.markPrice * WHAT_IF_START_RATIO;
   }
   const whatIfLineId = `perp-liquidation-map-what-if-${coin}`;
   const whatIfReferencePrice =
@@ -362,18 +453,22 @@ export function usePerpsNativeChartLiquidationMap(
       // A rail on the left keeps its strip while the map is on its way: the
       // candles beside it stay in place when the map arrives.
       const isLeftRail = settings.layout === 'rail' && settings.side === 'left';
+      const emptyNote = {
+        backgroundColor,
+        color: noteColor,
+        text: intl.formatMessage({
+          id: hasNoData
+            ? ETranslations.perp_liquidation_map_no_data__desc
+            : ETranslations.perp_liquidation_map_none_in_view__desc,
+        }),
+      };
       if (hasNoData || (isEnabled && isLeftRail && groups.length === 0)) {
-        const text = intl.formatMessage({
-          id: ETranslations.perp_liquidation_map_no_data__desc,
-        });
         return [
           {
             id,
             type: 'liquidationMap',
             props: {
-              emptyNote: hasNoData
-                ? { backgroundColor, color: noDataColor, text }
-                : undefined,
+              emptyNote: hasNoData ? emptyNote : undefined,
               groups,
               // No strip for a market without a map.
               layout: hasNoMarket ? undefined : settings.layout,
@@ -404,6 +499,7 @@ export function usePerpsNativeChartLiquidationMap(
                     : undefined,
               }
             : undefined,
+          emptyNote,
           groupIndex:
             groupIndex !== undefined && groupIndex >= 0
               ? groupIndex
@@ -468,7 +564,7 @@ export function usePerpsNativeChartLiquidationMap(
       intl,
       isEnabled,
       longColor,
-      noDataColor,
+      noteColor,
       settings.changes,
       settings.cumulative,
       settings.cumulativeStyle,
@@ -515,6 +611,7 @@ export function usePerpsNativeChartLiquidationMap(
     card,
     chartComponents,
     onLiquidationMapHover: handleHover,
+    onPriceRangeDrawn: handlePriceRangeDrawn,
     onPriceUpdate: isOffered ? handlePriceUpdate : undefined,
     /** The id of the what-if line while it shows, for routing its drag. */
     whatIfLineId: whatIfPrice === undefined ? undefined : whatIfLineId,

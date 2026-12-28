@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Badge,
+  Button,
   Icon,
   NATIVE_HIT_SLOP,
   NumberSizeableText,
@@ -26,6 +27,7 @@ import {
 } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/utils/marketWatchlistRowKind';
 import { MarketTestIDs } from '@onekeyhq/kit/src/views/Market/testIDs';
 import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { getTokenPriceChangeStyle } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -44,6 +46,7 @@ import {
   TOKEN_SELECTOR_NAME_GAP,
   TOKEN_SELECTOR_ROW_HEIGHT,
   TOKEN_SELECTOR_STAR_COLUMN_WIDTH,
+  TOKEN_SELECTOR_TRADE_COLUMN_WIDTH,
 } from './constants';
 import { SelectorTokenStar } from './selectorStar';
 import { SelectorPriceChangeCell } from './selectorTable';
@@ -74,6 +77,8 @@ interface IMarketTokenSelectorRowProps {
   subtitleVariant?: IMarketTokenSelectorSubtitleVariant;
   columns: IMarketTokenSelectorColumns;
   nameColumnWidth?: number;
+  /** Ends the row with a trade button, left out without liquidity. */
+  showTradeButton?: boolean;
 }
 
 const PRICE_LARGE_THRESHOLD = 1_000_000;
@@ -96,6 +101,7 @@ const MarketTokenSelectorRow = memo(
     subtitleVariant = 'name',
     columns,
     nameColumnWidth = TOKEN_SELECTOR_NAME_COLUMN_WIDTH,
+    showTradeButton,
   }: IMarketTokenSelectorRowProps) => {
     const { copyText } = useClipboard();
 
@@ -418,6 +424,24 @@ const MarketTokenSelectorRow = memo(
             {renderMetric(metric)}
           </XStack>
         ))}
+        {showTradeButton ? (
+          <XStack
+            width={TOKEN_SELECTOR_TRADE_COLUMN_WIDTH}
+            flexShrink={0}
+            px={TOKEN_SELECTOR_COLUMN_PADDING}
+            justifyContent="flex-end"
+          >
+            {item.liquidity ? (
+              <Button
+                testID={MarketTestIDs.tokenRowTradeBtn(item.symbol)}
+                size="small"
+                onPress={handlePress}
+              >
+                {intl.formatMessage({ id: ETranslations.global_trade })}
+              </Button>
+            ) : null}
+          </XStack>
+        ) : null}
       </XStack>
     );
   },

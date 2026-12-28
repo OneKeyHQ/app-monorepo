@@ -66,6 +66,12 @@ export type IPageFooterProps = PropsWithChildren<
      * @default container
      */
     safeAreaBottomMode?: IPageFooterSafeAreaBottomMode;
+    /** @platform native
+     * @description The system keyboard covers the footer, which stays at the page's bottom, instead of pushing it up.
+     * The page still ends at the keyboard's top, so all of its content can be scrolled into view.
+     * @default false
+     */
+    coveredByKeyboard?: boolean;
   }
 >;
 

@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 
 import { Banner, Skeleton, Stack } from '@onekeyhq/components';
 import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IDiscoveryBanner } from '@onekeyhq/shared/types/discovery';
 
 import { useBannerData } from '../../hooks/useBannerData';
@@ -84,6 +85,9 @@ export function DashboardBanner({
       <Banner
         // The swiper reads its height once, when it mounts.
         key={height}
+        // Set on the banner, not on its slides: a slide is inert while it moves,
+        // so its own cursor would turn into an arrow at every change of slide.
+        cursor={platformEnv.isNative ? undefined : 'pointer'}
         autoplayEnabled={autoplayEnabled}
         onBannerClose={closeAllBanners}
         showCloseButton

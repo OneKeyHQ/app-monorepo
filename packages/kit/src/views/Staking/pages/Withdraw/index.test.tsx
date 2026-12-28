@@ -1,10 +1,10 @@
 /** @jest-environment jsdom */
 import { Component } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import WithdrawPage from '.';
 
-import { render, waitFor } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 
 import {
   accountSelectorStorageReadyAtom,
@@ -19,16 +19,29 @@ import type {
   IDBWallet,
 } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms/jotaiContextStoreMap';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IModalStakingParamList } from '@onekeyhq/shared/src/routes';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IEarnToken } from '@onekeyhq/shared/types/staking';
+
+// Native reads wait for an idle moment, which jsdom doesn't have
+Object.assign(globalThis, {
+  requestIdleCallback: (callback: () => void) => setTimeout(callback, 0),
+  cancelIdleCallback: clearTimeout,
+});
 
 const mockGetAccount = jest.fn<Promise<{ address: string }>, [unknown]>();
 const mockEstimateFee = jest.fn<Promise<{ feeFiatValue: string }>, [unknown]>();
 const mockGetEarnAccount = jest.fn<Promise<unknown>, [unknown]>();
 const mockFetchTokensDetails = jest.fn<Promise<unknown[]>, [unknown]>();
 const mockFeeShortfallParams = jest.fn<void, [unknown]>();
+let mockActionInline = true;
+type IPageScrollProps = {
+  onTouchStart?: (event: unknown) => void;
+  keyboardShouldPersistTaps?: string;
+};
+let mockPageScrollProps: IPageScrollProps | undefined;
 
 const nativeEth: IEarnToken = {
   uniqueKey: 'evm--1_native',
@@ -88,10 +101,22 @@ jest.mock('@onekeyhq/components', () => {
     useMedia: () => ({}),
     useNetInfo: () => ({ isRawInternetReachable: true }),
     usePreventRemove: () => undefined,
-    Page: Object.assign(Box, {
-      Header: ({ title }: { title?: string }) => <h1>{title}</h1>,
-      Body: Box,
-    }),
+    Page: Object.assign(
+      ({
+        children,
+        scrollProps,
+      }: {
+        children?: ReactNode;
+        scrollProps?: IPageScrollProps;
+      }) => {
+        mockPageScrollProps = scrollProps;
+        return <div>{children}</div>;
+      },
+      {
+        Header: ({ title }: { title?: string }) => <h1>{title}</h1>,
+        Body: Box,
+      },
+    ),
     Button: ({
       children,
       onPress,
@@ -213,18 +238,8 @@ jest.mock('@onekeyhq/shared/src/errors/utils/errorToastUtils', () => ({
   default: { toastIfError: () => undefined, showToastOfError: () => undefined },
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
-  PercentageStageOnKeyboard: () => null,
   calcPercentBalance: () => '0',
 }));
-jest.mock(
-  '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus',
-  () => ({
-    useAmountInputFocus: () => ({
-      isAmountFocused: false,
-      onAmountFocusChange: () => undefined,
-    }),
-  }),
-);
 jest.mock(
   '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable',
   () => ({ buildKeyboardPressProps: () => undefined }),
@@ -288,15 +303,17 @@ jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
   }),
 }));
 jest.mock('../../components/EarnFormFooter', () => ({
-  EarnFormFooter: () => null,
-  useIsEarnActionInline: () => true,
+  EarnFormFooter: ({ keypadRaised }: { keypadRaised?: boolean }) => (
+    <div data-testid="form-footer" data-keypad-raised={keypadRaised} />
+  ),
+  useIsEarnActionInline: () => mockActionInline,
 }));
-// The in-app keypad is native only, so these renders never show it
+// The in-app keypad's own suites cover its keys: here, whether it's up
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
   AmountKeypad: () => null,
   AmountKeypadPanel: () => null,
   AmountKeypadShortcut: () => null,
-  AmountRejectShake: () => null,
+  AmountRejectShake: ({ children }: { children?: ReactNode }) => children,
 }));
 jest.mock('../../components/CalculationList', () => ({
   CalculationListItem: () => null,
@@ -331,8 +348,23 @@ jest.mock('../../components/StakeProgress', () => ({
   StakeProgress: () => null,
 }));
 jest.mock('../../components/StakingAmountInput', () => ({
-  StakingAmountInput: ({ value }: { value: string }) => (
-    <input aria-label="amount" readOnly value={value} />
+  StakingAmountInput: ({
+    value,
+    keypad,
+    onKeypadFocusChange,
+  }: {
+    value: string;
+    keypad?: { editor: { fieldRef: unknown } };
+    onKeypadFocusChange?: (focused: boolean) => void;
+  }) => (
+    <input
+      aria-label="amount"
+      readOnly
+      value={value}
+      ref={keypad?.editor.fieldRef as Ref<HTMLInputElement>}
+      onFocus={() => onKeypadFocusChange?.(true)}
+      onBlur={() => onKeypadFocusChange?.(false)}
+    />
   ),
   useOnBlurAmountValue: () => () => undefined,
 }));
@@ -450,4 +482,32 @@ it('hands a priced EVM fee estimate to the fee shortfall check', async () => {
     { timeout: 3000 },
   );
   expect(renderErrors).toEqual([]);
+});
+
+// OK-70031: raised, the in-app keypad covers the button, so a touch anywhere
+// on the page but the amount puts it away
+it('puts the raised in-app keypad away on a touch elsewhere on the page', async () => {
+  const initialNative = platformEnv.isNative;
+  platformEnv.isNative = true;
+  mockActionInline = false;
+  mockRouteParams.allowPartialWithdraw = true;
+  try {
+    const view = render(<WithdrawPage />);
+    const amount = view.getByLabelText('amount');
+    const footer = view.getByTestId('form-footer');
+    act(() => amount.focus());
+    expect(footer.dataset.keypadRaised).toBe('true');
+    // A press on another control is that control's too
+    expect(mockPageScrollProps?.keyboardShouldPersistTaps).toBe('handled');
+    act(() =>
+      mockPageScrollProps?.onTouchStart?.({ nativeEvent: { timestamp: 1 } }),
+    );
+    expect(footer.dataset.keypadRaised).toBe('false');
+    expect(document.activeElement).not.toBe(amount);
+    await act(async () => undefined);
+  } finally {
+    platformEnv.isNative = initialNative;
+    mockActionInline = true;
+    mockRouteParams.allowPartialWithdraw = undefined;
+  }
 });

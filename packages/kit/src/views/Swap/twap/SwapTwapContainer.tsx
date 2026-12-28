@@ -19,14 +19,17 @@ import {
   Keyboard,
   ScrollView,
   SizableText,
-  Stack,
   XStack,
   YStack,
   useMedia,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
+import { ETabName } from '@onekeyhq/kit/src/components/tradingTabNames';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useSwapActions } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import {
+  useSwapActions,
+  useSwapTwapSettledTokenKeysAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
@@ -60,7 +63,9 @@ import {
   useSwapHistoryScrollToTop,
   useSwapHistoryTradeAgainHandler,
 } from '../pages/components/SwapHistoryTradeAgainContext';
-import SwapProTabListContainer from '../pages/components/SwapProTabListContainer';
+import SwapProTabListContainer, {
+  type ISelectOrderTab,
+} from '../pages/components/SwapProTabListContainer';
 import SwapQuoteInput from '../pages/components/SwapQuoteInput';
 import SwapTipsContainer from '../pages/components/SwapTipsContainer';
 import {
@@ -96,6 +101,7 @@ import {
   logTwapInteraction,
   logTwapOrderAction,
 } from './utils/twapAnalytics';
+import { getTwapTokenKey } from './utils/twapTokenKey';
 
 import type { ISwapRatePanelTab } from '../components/SwapOrderTabsPanel';
 import type { ISwapFormPane } from '../utils/swapTradePaneLayout';
@@ -110,7 +116,7 @@ interface ISwapTwapContainerProps {
   swapSource?: ESwapSource;
   captureReviewInput: (receivingAddress: string) => {
     isCurrent: () => boolean;
-    consumeInput: () => void;
+    consumeInput: () => boolean;
   };
   pageType?: EPageType;
   storeName: EJotaiContextStoreNames;
@@ -169,6 +175,8 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const [rateChartOpen, setRateChartOpen] = useState(false);
+  const mobileOrderTabRef = useRef<ISelectOrderTab>(null);
+  const mobileReviewRef = useRef<() => boolean>(null);
   const [desktopTab, setDesktopTab] = useState<ISwapRatePanelTab>('rate');
 
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
@@ -196,6 +204,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     protectionQuotePending,
     handlePriceProtectionChange,
     priceProtectionConfirmed,
+    priceProtectionConfirmedAtMs,
     setPriceProtectionConfirmed,
     quote,
     quoteExpired,
@@ -229,7 +238,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const {
     openOrders,
     historyOrders,
+    selectedId,
+    selectedEvmDeriveType,
     loading: ordersLoading,
+    onRetry: retryTwapOrders,
     warningsByOrderId,
     getOrderFunding,
     refreshOrders,
@@ -279,15 +291,34 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           analyticsSource: platformEnv.isNative ? 'native' : 'desktop',
           storeName,
           onTradeAgain: handleApplyTradeAgain,
+          onViewHistory: () => {
+            setDesktopTab('history');
+            mobileOrderTabRef.current?.(ETabName.SwapOrderHistory);
+          },
         },
       });
     },
     [getOrderFunding, handleApplyTradeAgain, navigation, storeName],
   );
 
+  const payer = fromAddressInfo.accountInfo?.account;
+  const accountId = payer?.id;
+  const userAddress = fromAddressInfo.address;
+  // Lock and signing overlays hide the page without ending the TWAP visit.
+  const canSelectOrders =
+    (visible || !!visit) &&
+    selectedId === (payer?.indexedAccountId || accountId) &&
+    (!selectedEvmDeriveType ||
+      selectedEvmDeriveType === fromAddressInfo.deriveType);
+  // Returning to the same payer or visit must not revive a previous review.
+  useLayoutEffect(
+    () => () => {
+      mobileReviewRef.current = null;
+    },
+    [canSelectOrders, accountId, userAddress, visit, entryRequestId],
+  );
+
   const handleReviewPress = useCallback(() => {
-    const accountId = fromAddressInfo.accountInfo?.account?.id;
-    const userAddress = fromAddressInfo.address;
     if (
       invalidProtection ||
       !accountId ||
@@ -303,7 +334,13 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     }
     const receivingAddress = toAddressInfo.address || userAddress;
     const { isCurrent, consumeInput } = captureReviewInput(receivingAddress);
+    let handled = false;
+    mobileReviewRef.current = canSelectOrders ? isCurrent : null;
+    const releaseMobileReview = () => {
+      if (mobileReviewRef.current === isCurrent) mobileReviewRef.current = null;
+    };
     const closeReview = () => {
+      releaseMobileReview();
       if (isCurrent()) setReviewOpen(false);
     };
     dismissKeyboard();
@@ -327,18 +364,30 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         swapSource,
         walletType: fromAddressInfo.activeAccount?.wallet?.type,
         protectionMode,
-        highProtectionConfirmed: priceProtectionConfirmed,
+        highProtectionConfirmedAtMs: priceProtectionConfirmedAtMs,
         createFrom: pageType === EPageType.modal ? 'modal' : 'swapPage',
         quote,
       },
+      onDismissStart: releaseMobileReview,
       onClose: closeReview,
       onOrderCreated: (createdOrder) => {
+        if (handled) return;
+        handled = true;
+        const selectOpen =
+          mobileReviewRef.current === isCurrent &&
+          createdOrder.isBroadcasted &&
+          createdOrder.accountId === accountId &&
+          createdOrder.userAddress.toLowerCase() === userAddress.toLowerCase();
         closeReview();
-        consumeInput();
-        appEventBus.emit(
-          EAppEventBusNames.SwapLimitOrderBuildSuccess,
-          undefined,
-        );
+        const consumed = consumeInput();
+        if (!platformEnv.isNative) {
+          appEventBus.emit(
+            EAppEventBusNames.SwapLimitOrderBuildSuccess,
+            undefined,
+          );
+        } else if (selectOpen && consumed) {
+          mobileOrderTabRef.current?.(ETabName.SwapProOpenOrders);
+        }
         void refreshOrders({ createdOrder });
       },
     });
@@ -347,11 +396,12 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     visit,
     swapSource,
     fromAddressInfo.activeAccount?.wallet?.type,
-    priceProtectionConfirmed,
+    priceProtectionConfirmedAtMs,
     protectionMode,
     pageType,
-    fromAddressInfo.accountInfo?.account?.id,
-    fromAddressInfo.address,
+    accountId,
+    userAddress,
+    canSelectOrders,
     fromAmount,
     fromToken,
     intervalSeconds,
@@ -422,8 +472,13 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     <SwapThirdPartyNotice />
   ) : null;
 
+  const [settledTokenKeys] = useSwapTwapSettledTokenKeysAtom();
   const rateChartProps = {
     visitId: visit?.visitId,
+    initialProtectionPending: protectionQuotePending && !displayQuote,
+    tokenDetailsPending:
+      settledTokenKeys.from !== getTwapTokenKey(fromToken) ||
+      settledTokenKeys.to !== getTwapTokenKey(toToken),
     fromToken,
     toToken,
     protection: protectionInput.protection,
@@ -568,6 +623,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 chart: rateChart,
               }}
               loading={ordersLoading}
+              onRetry={retryTwapOrders}
               openOrders={openOrders}
               historyOrders={historyOrders}
               warningsByOrderId={warningsByOrderId}
@@ -587,6 +643,22 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />
   );
 
+  const hideMobileLists = !pane && hasPositiveAmount;
+  const renderMobileOrders = (type: 'open' | 'history') => {
+    if (hideMobileLists) return undefined;
+    return (
+      <YStack flexGrow={1} pt="$3">
+        <TwapOrderList
+          type={type}
+          loading={ordersLoading}
+          onRetry={retryTwapOrders}
+          orders={type === 'open' ? openOrders : historyOrders}
+          warningsByOrderId={type === 'open' ? warningsByOrderId : undefined}
+          onOrderPress={handleOpenOrderDetail}
+        />
+      </YStack>
+    );
+  };
   const page = (
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
@@ -620,21 +692,16 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             <SwapTwoPaneSide pane={pane} pt={pane.topInset ? '$1' : '$0'}>
               {isBesidePane ? (
                 <YStack gap="$3" flex={1}>
-                  <XStack alignItems="center">
-                    <Stack
-                      testID="swap-twap-ipad-rate-title"
-                      px="$2.5"
-                      py="$1"
-                      borderRadius="$3"
-                      bg="$bgStrong"
-                    >
-                      <SizableText size="$bodyLgMedium" color="$text">
-                        {intl.formatMessage({
-                          id: ETranslations.swap_twap_price_protection__title,
-                        })}
-                      </SizableText>
-                    </Stack>
-                  </XStack>
+                  <SizableText
+                    testID="swap-twap-ipad-rate-title"
+                    size="$bodyLgMedium"
+                    color="$text"
+                    py="$1"
+                  >
+                    {intl.formatMessage({
+                      id: ETranslations.swap_twap_price_protection__title,
+                    })}
+                  </SizableText>
                   {rateChart}
                 </YStack>
               ) : null}
@@ -648,33 +715,16 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         )}
 
         {/* A tablet keeps the lists below the form, as the swap form does. */}
-        {platformEnv.isNative && (pane || !hasPositiveAmount) ? (
-          <YStack pt="$2">
+        {platformEnv.isNative ? (
+          <YStack pt="$2" display={hideMobileLists ? 'none' : 'flex'}>
             <SwapProTabListContainer
+              hidden={hideMobileLists}
+              orderTabRef={mobileOrderTabRef}
               onTokenPress={pane ? handlePositionPress : onTokenPress}
               supportNetworksList={supportNetworksList}
               supportNetworksReady={supportNetworksReady}
-              customOpenOrdersContent={
-                <YStack flexGrow={1} pt="$3">
-                  <TwapOrderList
-                    type="open"
-                    loading={ordersLoading}
-                    orders={openOrders}
-                    warningsByOrderId={warningsByOrderId}
-                    onOrderPress={handleOpenOrderDetail}
-                  />
-                </YStack>
-              }
-              customOrderHistoryContent={
-                <YStack flexGrow={1} pt="$3">
-                  <TwapOrderList
-                    type="history"
-                    loading={ordersLoading}
-                    orders={historyOrders}
-                    onOrderPress={handleOpenOrderDetail}
-                  />
-                </YStack>
-              }
+              customOpenOrdersContent={renderMobileOrders('open')}
+              customOrderHistoryContent={renderMobileOrders('history')}
             />
           </YStack>
         ) : null}

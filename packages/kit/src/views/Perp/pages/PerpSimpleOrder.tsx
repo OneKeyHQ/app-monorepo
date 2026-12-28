@@ -121,6 +121,7 @@ import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
+import { exitPerpPairModal } from '../PerpTabLayout/perpTabLayoutState';
 import { shouldShowOrderConfirm } from '../utils/aggressiveLimitPrice';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 import {
@@ -414,7 +415,11 @@ function SimpleOrderContent() {
     focused &&
     getPerpsTradingUiMode(perpsSettings.mobileTradingMode) === 'simple';
   const marketFocus = useSimpleMarketFocus(route.params.coin, pageActive);
-  const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
+  const { popStack, popToTop } = navigation;
+  const exitSimpleMode = useCallback(
+    () => (isModal ? exitPerpPairModal(popStack) : popToTop()),
+    [isModal, popStack, popToTop],
+  );
   useEffect(() => {
     if (!focused || pageActive || submitting) return;
     if (!simpleAvailable) {

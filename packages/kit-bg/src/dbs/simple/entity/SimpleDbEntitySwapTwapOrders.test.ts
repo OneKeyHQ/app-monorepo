@@ -158,6 +158,18 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
     });
   });
 
+  it('does not overwrite a concurrent cancellation while importing an unseen order', async () => {
+    const store = createIsolatedStore();
+    const first = new SimpleDbEntitySwapTwapOrders(store);
+    const second = new SimpleDbEntitySwapTwapOrders(store);
+    const order = buildOrder('concurrent');
+    await first.upsertOrder(order);
+    const cancelTxId = `0x${'12'.repeat(32)}`;
+    await first.patchOrder(order.id, { cancelTxId });
+    await second.upsertOrder(order, { onlyIfMissing: true });
+    expect((await second.getOrder(order.id))?.cancelTxId).toBe(cancelTxId);
+  });
+
   it('stores, filters by case-insensitive owner and network, and patches orders', async () => {
     const entity = createIsolatedEntity();
     const orderEth = buildOrder('order-eth', { createdAt: 100 });

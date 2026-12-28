@@ -291,7 +291,6 @@ export function useWalletBoundReferralCode({
           await backgroundApiProxy.serviceReferralCode.setCachedInviteCode('');
           defaultLogger.referral.page.referralBindingCompleted({
             referralCode,
-            address: walletInfo.address,
             networkId: walletInfo.networkId,
             source,
           });

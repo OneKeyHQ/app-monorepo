@@ -20,16 +20,10 @@ import type { IWalletMoreItemKey } from '@onekeyhq/shared/src/logger/scopes/wall
 
 import { RiskApprovalsDot } from './RiskApprovalsDot';
 
-// Explicit widths: some items sit inside a selector trigger wrapper, where a
-// percentage or flex width would collapse. `isRow`: the only tile of its row,
-// laid out as a low full-width bar.
-export type IWalletMoreTileFrame = { width: number; isRow: boolean };
-
-// Set by the grid layout only; without it, items are ActionList rows.
-export const WalletMoreGridContext = createContext<Map<
-  string,
-  IWalletMoreTileFrame
-> | null>(null);
+// The tile width in points, set by the grid layout only; without it, items are
+// ActionList rows. Explicit, because some items sit inside a selector trigger
+// wrapper, where a percentage or flex width would collapse.
+export const WalletMoreGridContext = createContext<number | null>(null);
 
 // Set by the menu around each entry: its key, and how its item reports that it
 // is on screen.
@@ -55,11 +49,17 @@ const noopClose = () => {};
 const TILE_PRESS_STYLE = { bg: '$bgStrongActive' } as const;
 
 // Quieter than the entry's own icon: it repeats on every Prime entry.
-function WalletMorePrimeMark({ itemTestID }: { itemTestID?: string }) {
+function WalletMorePrimeMark({
+  size = '$4',
+  itemTestID,
+}: {
+  size?: '$4' | '$4.5';
+  itemTestID?: string;
+}) {
   return (
     <Icon
       name="PrimeOutline"
-      size="$4"
+      size={size}
       color="$iconDisabled"
       testID={itemTestID ? `${itemTestID}-prime-mark` : undefined}
     />
@@ -79,9 +79,7 @@ function WalletMoreGridTile({
   showDot,
   dotTestID,
 }: IWalletMoreItemProps & { showPrimeMark: boolean }) {
-  const { entryKey } = useContext(WalletMoreEntryContext);
-  const frame = useContext(WalletMoreGridContext)?.get(entryKey ?? '');
-  const isRow = Boolean(frame?.isRow);
+  const width = useContext(WalletMoreGridContext) ?? undefined;
   const pressable = !disabled || allowPressWhenDisabled;
   const handlePress = useCallback(async () => {
     const trackingId = trackID || testID;
@@ -94,28 +92,9 @@ function WalletMoreGridTile({
     }
   }, [onClose, onPress, testID, trackID]);
 
-  const iconNode = icon ? (
-    // Glyphs leave about 3pt of air in their 24pt box; pull the box out so the
-    // strokes, not the box, line up with the label.
-    <Icon name={icon} size="$6" color="$text" ml={-2} />
-  ) : null;
-  const labelNode = (
-    <SizableText
-      size="$bodyMdMedium"
-      color="$text"
-      // Three lines: several languages do not fit most labels in two.
-      numberOfLines={isRow ? 1 : 3}
-      flexShrink={1}
-      flexGrow={isRow ? 1 : undefined}
-      // A little more room for long words before they break.
-      mr={isRow ? undefined : '$-1'}
-    >
-      {label}
-    </SizableText>
-  );
   let markNode: ReactNode = null;
   if (showPrimeMark) {
-    markNode = <WalletMorePrimeMark itemTestID={testID} />;
+    markNode = <WalletMorePrimeMark size="$4.5" itemTestID={testID} />;
   } else if (showDot) {
     // The margin stands in for the air around the Prime glyph in its box, so
     // dot and mark sit at the same distance from the corner.
@@ -130,19 +109,17 @@ function WalletMoreGridTile({
     );
   }
 
-  const Container = isRow ? XStack : YStack;
   return (
-    <Container
+    <YStack
       testID={testID}
-      width={frame?.width}
-      minHeight={isRow ? 52 : 96}
-      p="$3"
+      width={width}
+      minHeight={104}
+      p="$4"
       // The last line's descender space adds to the padding below the label;
       // take some back so the space above the icon and below the label match.
-      pb={isRow ? undefined : '$2.5'}
-      gap={isRow ? '$3' : '$2'}
-      alignItems={isRow ? 'center' : undefined}
-      justifyContent={isRow ? undefined : 'space-between'}
+      pb="$3.5"
+      gap="$2"
+      justifyContent="space-between"
       bg="$bgStrong"
       borderRadius="$4"
       borderCurve="continuous"
@@ -154,23 +131,27 @@ function WalletMoreGridTile({
       aria-disabled={disabled && !allowPressWhenDisabled}
       userSelect="none"
     >
-      {isRow ? (
-        <>
-          {iconNode}
-          {labelNode}
-          {markNode}
-        </>
-      ) : (
-        <>
-          {/* The mark sits in the corner, its top level with the icon's. */}
-          <XStack justifyContent="space-between" alignItems="flex-start">
-            {iconNode}
-            {markNode}
-          </XStack>
-          {labelNode}
-        </>
-      )}
-    </Container>
+      {/* The mark sits in the corner, its top level with the icon's. */}
+      <XStack justifyContent="space-between" alignItems="flex-start">
+        {icon ? (
+          // Glyphs leave about 3.5pt of air in their 28pt box; pull the box out
+          // so the strokes, not the box, line up with the label.
+          <Icon name={icon} size="$7" color="$text" ml={-3} />
+        ) : null}
+        {markNode}
+      </XStack>
+      <SizableText
+        size="$headingMd"
+        color="$text"
+        // Three lines: several languages do not fit most labels in two.
+        numberOfLines={3}
+        flexShrink={1}
+        // A little more room for long words before they break.
+        mr="$-2"
+      >
+        {label}
+      </SizableText>
+    </YStack>
   );
 }
 

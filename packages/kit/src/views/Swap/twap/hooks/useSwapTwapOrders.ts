@@ -3,18 +3,29 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import {
+  useAccountSelectorStorageInitDoneAtom,
+  useActiveAccount,
+  useIsAccountSelectorActiveAccountInitDone,
+  useSelectedAccount,
+} from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useSwapTwapOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
+import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   getCurrentVisibilityState,
   onVisibilityStateChange,
 } from '@onekeyhq/shared/src/utils/appVisibility';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   getSwapTwapOrderRetainedAllowance,
+  isSwapTwapHistoryOrder,
   isSwapTwapOrderEnded,
   shouldListSwapTwapOrder,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
+import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapLocalOrder,
@@ -94,6 +105,113 @@ function buildOrderFundingKey(order: ISwapTwapLocalOrder) {
   ].join('__');
 }
 
+function getTwapActiveId(
+  active: IAccountSelectorActiveAccountInfo,
+  selected: ReturnType<typeof useSelectedAccount>['selectedAccount'],
+) {
+  if (selected.indexedAccountId) return active.indexedAccount?.id;
+  if (active.account?.id) return active.account.id;
+  // A compatible EVM DB record alone cannot confirm the standalone wallet
+  // when the independent wallet read failed on a non-EVM network.
+  if (
+    active.dbAccount?.impl === IMPL_EVM &&
+    active.dbAccount.id === selected.othersWalletAccountId &&
+    !active.isOthersWallet
+  ) {
+    return undefined;
+  }
+  return active.dbAccount?.id;
+}
+
+function useTwapOrderSelection(enabled: boolean) {
+  const [storageReady] = useAccountSelectorStorageInitDoneAtom();
+  const activeReady = useIsAccountSelectorActiveAccountInitDone(0);
+  const { selectedAccount } = useSelectedAccount({ num: 0 });
+  const { activeAccount } = useActiveAccount({ num: 0 });
+  const selectedId =
+    selectedAccount.indexedAccountId || selectedAccount.othersWalletAccountId;
+  const selectedEvmDeriveType =
+    selectedAccount.indexedAccountId &&
+    networkUtils.isEvmNetwork({ networkId: selectedAccount.networkId })
+      ? selectedAccount.deriveType
+      : undefined;
+  const ready = storageReady && activeReady && activeAccount.ready;
+
+  // A ready snapshot with no identity can be either a transition or a failed
+  // selector build. Recheck through the same wallet/removal guards, without
+  // publishing a replacement payer to other Swap surfaces.
+  const request = useMemo(() => {
+    const hasIdentity = getTwapActiveId(activeAccount, selectedAccount);
+    return enabled && ready && selectedId && !hasIdentity
+      ? { selectedAccount }
+      : undefined;
+  }, [activeAccount, enabled, ready, selectedAccount, selectedId]);
+  const [recovery, setRecovery] = useState<{
+    request: NonNullable<typeof request>;
+    activeAccount?: typeof activeAccount;
+    removed?: boolean;
+  }>();
+  const current =
+    request && recovery?.request === request ? recovery : undefined;
+  useEffect(() => {
+    if (!request || current) return;
+    let cancelled = false;
+    void backgroundApiProxy.serviceAccountSelector
+      .buildActiveAccountInfoFromSelectedAccount({
+        selectedAccount: request.selectedAccount,
+        sceneName: EAccountSelectorSceneName.swap,
+      })
+      .then(({ activeAccount: rebuilt, isTempWalletRemoved }) => {
+        if (!cancelled) {
+          setRecovery({
+            request,
+            activeAccount: rebuilt,
+            removed: isTempWalletRemoved,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRecovery({ request });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [current, request]);
+  const retry = useCallback(() => {
+    setRecovery((previous) => (previous === current ? undefined : previous));
+  }, [current]);
+
+  const candidate = current?.activeAccount ?? activeAccount;
+  const activeId = getTwapActiveId(candidate, selectedAccount);
+  const aligned =
+    ready &&
+    candidate.ready &&
+    !!selectedId &&
+    !current?.removed &&
+    selectedId === activeId &&
+    (!selectedAccount.networkId ||
+      !candidate.network?.id ||
+      selectedAccount.networkId === candidate.network.id) &&
+    (!selectedEvmDeriveType ||
+      selectedEvmDeriveType === candidate.deriveType) &&
+    (!current ||
+      !selectedAccount.indexedAccountId ||
+      !selectedAccount.walletId ||
+      selectedAccount.walletId === candidate.wallet?.id);
+  return {
+    selectedAccount,
+    selectedId,
+    selectedEvmDeriveType,
+    aligned,
+    recovered: aligned ? current?.activeAccount : undefined,
+    pending:
+      !storageReady ||
+      !activeReady ||
+      Boolean(selectedId && !aligned && !current),
+    retry: current && !aligned && !current.removed ? retry : undefined,
+  };
+}
+
 export function useSwapTwapOrders({
   enabled = true,
   watchForNewOrders = true,
@@ -102,9 +220,38 @@ export function useSwapTwapOrders({
   watchForNewOrders?: boolean;
 } = {}) {
   const isFocused = useRouteIsFocused();
-  const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
-  const userAddress = fromAddressInfo.address;
-  const accountId = fromAddressInfo.accountInfo?.account?.id;
+  const selection = useTwapOrderSelection(enabled);
+  const { selectedAccount, selectedId, selectedEvmDeriveType } = selection;
+  const orderAccount = useSwapAddressInfo(ESwapDirectionType.FROM, {
+    networkScope: enabled ? 'twapOrders' : 'trade',
+    twapSelectionPending: enabled && !selection.aligned,
+    twapSelectedNetworkId: selectedAccount.networkId,
+    twapRecoveredAccount: selection.recovered,
+  });
+  const account = selection.aligned
+    ? orderAccount.accountInfo?.account
+    : undefined;
+  const resolvedId = selectedAccount.indexedAccountId
+    ? account?.indexedAccountId
+    : account?.id;
+  const staleAccount =
+    account &&
+    (selectedId !== resolvedId ||
+      (selectedEvmDeriveType &&
+        selectedEvmDeriveType !== orderAccount.deriveType));
+  const ownerPending =
+    selection.pending ||
+    Boolean(
+      selection.aligned &&
+      (orderAccount.isAccountLookupPending || staleAccount),
+    );
+  const userAddress =
+    selectedId && account && !ownerPending ? orderAccount.address : undefined;
+  const accountId = account?.id;
+  const retryOwner =
+    enabled && isFocused && selectedId && !ownerPending
+      ? (selection.retry ?? orderAccount.retryAccountLookup)
+      : undefined;
 
   const [lastOrders, setOrders] = useSwapTwapOrdersAtom();
   // The store outlives the TWAP tab. Only this visit can validate its open rows.
@@ -138,8 +285,7 @@ export function useSwapTwapOrders({
       generation: number,
     ) => {
       const openItems = currentOrders.filter(
-        (order) =>
-          !isSwapTwapOrderEnded(order.lastState?.status) && !order.cancelTxId,
+        (order) => !isSwapTwapHistoryOrder(order) && !order.cancelTxId,
       );
       if (!openItems.length) {
         if (generation === requestIdRef.current) {
@@ -193,7 +339,10 @@ export function useSwapTwapOrders({
       createdOrder,
     }: { initial?: boolean; createdOrder?: ISwapTwapLocalOrder } = {}) => {
       const targetAddress = latestAddressRef.current;
-      if (!targetAddress) return [];
+      if (!targetAddress) {
+        if (!createdOrder) retryOwner?.();
+        return [];
+      }
       const owner = targetAddress.toLowerCase();
       if (createdOrder && createdOrder.userAddress.toLowerCase() !== owner) {
         return [];
@@ -261,7 +410,7 @@ export function useSwapTwapOrders({
       );
       return refreshed;
     },
-    [accountId, refreshOpenOrderFunding, setOrders],
+    [accountId, refreshOpenOrderFunding, retryOwner, setOrders],
   );
 
   // A detail modal pauses polling, but it doesn't invalidate this wallet's rows.
@@ -309,12 +458,18 @@ export function useSwapTwapOrders({
 
   const hasOpenOrders = useMemo(
     () =>
-      orders.some((order) => !isSwapTwapOrderEnded(order.lastState?.status)),
+      orders.some(
+        (order) =>
+          !isSwapTwapOrderEnded(order.lastState?.status) ||
+          Boolean(order.swapOrderId && order.cancelTxId && !order.manualCancel),
+      ),
     [orders],
   );
   // History-only snapshots already have a stable empty open tab.
   const loading = Boolean(
-    enabled && address && (!orders.length || hasOpenOrders) && needsInitialLoad,
+    enabled &&
+    (ownerPending ||
+      (address && (!orders.length || hasOpenOrders) && needsInitialLoad)),
   );
 
   let pollIntervalMs: number | undefined;
@@ -325,7 +480,10 @@ export function useSwapTwapOrders({
   }
 
   useEffect(() => {
-    if (!focusedAddress || !pollIntervalMs || needsInitialLoad) {
+    if (
+      !pollIntervalMs ||
+      (!retryOwner && (!focusedAddress || needsInitialLoad))
+    ) {
       return;
     }
     let cancelled = false;
@@ -342,21 +500,22 @@ export function useSwapTwapOrders({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [focusedAddress, needsInitialLoad, pollIntervalMs, refreshOrders]);
+  }, [
+    focusedAddress,
+    needsInitialLoad,
+    pollIntervalMs,
+    refreshOrders,
+    retryOwner,
+  ]);
 
   const openOrders = useMemo(
     () =>
-      loading
-        ? []
-        : orders.filter(
-            (order) => !isSwapTwapOrderEnded(order.lastState?.status),
-          ),
+      loading ? [] : orders.filter((order) => !isSwapTwapHistoryOrder(order)),
     [orders, loading],
   );
 
   const historyOrders = useMemo(
-    () =>
-      orders.filter((order) => isSwapTwapOrderEnded(order.lastState?.status)),
+    () => orders.filter(isSwapTwapHistoryOrder),
     [orders],
   );
 
@@ -365,7 +524,7 @@ export function useSwapTwapOrders({
       if (
         order.userAddress.toLowerCase() !== address ||
         order.cancelTxId ||
-        isSwapTwapOrderEnded(order.lastState?.status)
+        isSwapTwapHistoryOrder(order)
       ) {
         return undefined;
       }
@@ -415,7 +574,24 @@ export function useSwapTwapOrders({
     return result;
   }, [getOrderFunding, nowMs, openOrders]);
 
+  // An empty offline seed cannot confirm that the wallet has no orders.
+  const retryEmptyLoad = useCallback(() => {
+    if (!address || latestAddressRef.current?.toLowerCase() !== address) return;
+    setLoad({ address, phase: 'cached', orders: [] });
+    void refreshOrders({ initial: true });
+  }, [address, refreshOrders]);
+  const emptyOffline =
+    focusedAddress &&
+    load?.address === address &&
+    load?.phase === 'local' &&
+    !orders.length;
+  const onRetry = retryOwner ?? (emptyOffline ? retryEmptyLoad : undefined);
+
   return {
+    // The form payer can be ready while the order list is still resolving.
+    selectedId: selection.aligned ? selectedId : undefined,
+    selectedEvmDeriveType,
+    onRetry,
     openOrders,
     historyOrders,
     nowMs,

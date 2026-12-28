@@ -4,6 +4,7 @@ import type { IFetchStreamRequester } from './fetchStream';
 import type { ILocaleSymbol } from '../src/locale';
 import type { ITrayAction, ITrayData } from '../src/types/desktop/tray';
 import type { EBleDisconnectReason } from '@onekeyfe/hd-shared';
+import type { ThirdPartyBleApi } from '@onekeyfe/hwk-desktop-noble-ble';
 import type { Contexts } from '@sentry/core';
 import type { Systeminformation } from 'systeminformation';
 
@@ -75,7 +76,12 @@ export type INobleBleApi = {
   }>;
 };
 
+export type IThirdPartyBleDesktopApi = ThirdPartyBleApi & {
+  onAvailabilityChanged?: (handler: (state: string) => void) => () => void;
+};
+
 export type IDesktopApiLegacy = IDesktopApiGlobal & {
+  thirdPartyBle?: IThirdPartyBleDesktopApi;
   qrScanner?: IDesktopQrScanner;
   // Older binaries omit this capability and cannot consume UA bridge headers.
   supportsCustomUserAgent?: boolean;

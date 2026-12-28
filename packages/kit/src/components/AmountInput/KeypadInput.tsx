@@ -10,6 +10,7 @@ import {
   getFontSize,
 } from '@onekeyhq/components';
 import type { IInputProps, IInputRef } from '@onekeyhq/components';
+import { InputAddOnItem } from '@onekeyhq/components/src/forms/Input/InputAddOnItem';
 import { getSharedInputStyles } from '@onekeyhq/components/src/forms/Input/sharedStyles';
 
 import type { IFixedAmountKeypad } from '.';
@@ -49,7 +50,9 @@ export const KeypadInput = forwardRef<
       borderColor={shared.borderColor}
       {...props.containerProps}
     >
-      {leftAddOnProps?.renderContent}
+      {leftAddOnProps ? (
+        <InputAddOnItem {...leftAddOnProps} size={size} error={props.error} />
+      ) : null}
       {leftIconName ? (
         <Icon name={leftIconName} size="$5" ml="$1" color="$iconSubdued" />
       ) : null}

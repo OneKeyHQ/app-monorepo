@@ -184,22 +184,31 @@ class ProviderApiStellar extends ProviderApiBase {
       throw web3Errors.provider.unauthorized();
     }
 
-    // Get network passphrase from params or derive from Vault context
-    let resolvedNetworkPassphrase = networkPassphrase;
-    if (!resolvedNetworkPassphrase && networkId && accountId) {
-      const vault = (await vaultFactory.getVault({
-        networkId,
-        accountId,
-      })) as Vault;
-      resolvedNetworkPassphrase = await vault.getNetworkPassphrase();
+    if (!networkId || !accountId) {
+      throw web3Errors.provider.unauthorized();
+    }
+
+    // The passphrase is the only thing that binds a Stellar signature to a
+    // network, and the confirm page names the connected one. It always comes
+    // from that network: a DApp naming another one would have the user approve
+    // on the network shown and sign for the other.
+    const vault = (await vaultFactory.getVault({
+      networkId,
+      accountId,
+    })) as Vault;
+    const connectedNetworkPassphrase = await vault.getNetworkPassphrase();
+    if (networkPassphrase && networkPassphrase !== connectedNetworkPassphrase) {
+      throw web3Errors.rpc.invalidParams(
+        'networkPassphrase does not match the connected Stellar network',
+      );
     }
 
     // Prepare encoded transaction with Stellar-specific data
-    const encodedTx = {
+    const encodedTx: IEncodedTxStellar = {
       xdr,
-      networkPassphrase: resolvedNetworkPassphrase,
+      networkPassphrase: connectedNetworkPassphrase,
       isFromDapp: true,
-    } as IEncodedTxStellar;
+    };
 
     if (submit) {
       // Sign and send transaction
@@ -207,8 +216,8 @@ class ProviderApiStellar extends ProviderApiBase {
         await this.backgroundApi.serviceDApp.openSignAndSendTransactionModal({
           request,
           encodedTx,
-          accountId: accountId ?? '',
-          networkId: networkId ?? '',
+          accountId,
+          networkId,
           signOnly: false,
         });
 
@@ -223,8 +232,8 @@ class ProviderApiStellar extends ProviderApiBase {
       await this.backgroundApi.serviceDApp.openSignAndSendTransactionModal({
         request,
         encodedTx,
-        accountId: accountId ?? '',
-        networkId: networkId ?? '',
+        accountId,
+        networkId,
         signOnly: true,
       });
 

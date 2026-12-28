@@ -116,6 +116,7 @@ export interface ISwapTwapBuildTxResult {
   twapStaticInput: string;
   singleOrderHash: string;
   orderId: string;
+  swapOrderId?: string;
 }
 
 export interface ISwapTwapPreparedPlan {
@@ -137,18 +138,24 @@ export interface ISwapTwapOrderTokenInfo {
   logoURI?: string;
 }
 
-// Part item on a `/swap/v1/twap-orders` list row (amounts in atoms, times in seconds).
-export interface ISwapTwapOrderPart {
+// Pending windows on the list are a projection of the detailed parts.
+export interface ISwapTwapFundingWindow {
   index: number;
   validFrom: number;
   validTo: number;
+  sellAmount: string;
+  executedSellAmount: string;
+}
+
+export interface ISwapTwapOrderPart extends ISwapTwapFundingWindow {
   orderUid: string;
+  orderSupportUrl?: string;
   status: ESwapTwapPartStatus;
   reason?: ESwapTwapPartSkipReason;
-  sellAmount: string;
   buyAmount: string;
-  executedSellAmount: string;
   executedBuyAmount: string;
+  // Already in buy-token units, unlike the atomic amounts above.
+  surplus?: string;
 }
 
 export interface ISwapTwapOrderState {
@@ -172,6 +179,9 @@ export interface ISwapTwapOrderState {
   cowEventId?: string;
   fromTokenInfo?: ISwapTwapOrderTokenInfo;
   toTokenInfo?: ISwapTwapOrderTokenInfo;
+  skippedParts?: number;
+  hasPartActivity?: boolean;
+  fundingWindows?: ISwapTwapFundingWindow[];
   parts: ISwapTwapOrderPart[];
 }
 
@@ -212,6 +222,10 @@ export interface ISwapTwapLocalOrder {
   createTxConfirmedAt?: number;
   isBroadcasted?: boolean;
   everActiveOnChain?: boolean;
+  // The service's build-tx ID is distinct from the local schedule key.
+  swapOrderId?: string;
+  twapSupportUrl?: string;
+  manualCancel?: boolean;
   cancelTxId?: string;
   lastState?: ISwapTwapOrderState;
   lastStateUpdatedAt?: number;

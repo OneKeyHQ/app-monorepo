@@ -101,6 +101,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
 });
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type { IReferralBindSource } from '@onekeyhq/shared/src/logger/scopes/referral/scenes/page';
 
 import { useWalletBoundReferralCode } from './useWalletBoundReferralCode';
 
@@ -480,9 +482,11 @@ describe('useWalletBoundReferralCode.confirmBindReferralCode', () => {
   async function confirmBind({
     onBound,
     onSuccess,
+    source,
   }: {
     onBound: () => Promise<void>;
     onSuccess: () => void;
+    source?: IReferralBindSource;
   }) {
     const { result } = renderHook(() => useWalletBoundReferralCode());
     let error: unknown;
@@ -495,6 +499,7 @@ describe('useWalletBoundReferralCode.confirmBindReferralCode', () => {
           suppressErrorToast: true,
           onBound,
           onSuccess,
+          source,
         });
       } catch (e) {
         error = e;
@@ -534,5 +539,32 @@ describe('useWalletBoundReferralCode.confirmBindReferralCode', () => {
     expect(onBound).not.toHaveBeenCalled();
     expect(onSuccess).not.toHaveBeenCalled();
     expect(bg().setWalletReferralCode).not.toHaveBeenCalled();
+  });
+
+  it('reports the completed bind without the wallet address', async () => {
+    const emitLog = jest
+      .spyOn(defaultLogger.referral.page, '_emitLog')
+      .mockImplementation(() => undefined);
+    const onSuccess = jest.fn();
+
+    const { error } = await confirmBind({
+      onBound: jest.fn(async () => undefined),
+      onSuccess,
+      source: 'settings',
+    });
+
+    expect(error).toBeUndefined();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(bg().boundReferralCodeWithSignedMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ address: '0xabc' }),
+    );
+    expect(emitLog.mock.calls).toEqual([
+      [
+        'referralBindingCompleted',
+        [{ referralCode: 'R7EKUT', networkId: 'evm--1', source: 'settings' }],
+        expect.anything(),
+      ],
+    ]);
+    emitLog.mockRestore();
   });
 });

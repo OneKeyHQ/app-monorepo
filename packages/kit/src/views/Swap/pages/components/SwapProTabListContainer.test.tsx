@@ -1,10 +1,12 @@
 /** @jest-environment jsdom */
 
+import { createRef } from 'react';
 import type { PropsWithChildren } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import type { ITradingTabsProps } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
+import { ETabName } from '@onekeyhq/kit/src/components/tradingTabNames';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -14,7 +16,9 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
-import SwapProTabListContainer from './SwapProTabListContainer';
+import SwapProTabListContainer, {
+  type ISelectOrderTab,
+} from './SwapProTabListContainer';
 
 let mockTab = ESwapTabSwitchType.SWAP;
 let mockNetworks: Partial<ISwapNetwork>[] = [];
@@ -122,6 +126,7 @@ const selectedTab = () =>
 
 describe('SwapProTabListContainer', () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     jest.useFakeTimers();
     mockTab = ESwapTabSwitchType.SWAP;
     mockNetworks = [];
@@ -189,6 +194,27 @@ describe('SwapProTabListContainer', () => {
       expect(screen.queryByText('positions: ETH')).toBeNull();
     },
   );
+
+  it('returns to the mobile TWAP history tab on Done', () => {
+    mockTab = ESwapTabSwitchType.TWAP;
+    const orderTabRef = createRef<ISelectOrderTab>();
+    render(
+      <SwapProTabListContainer
+        onTokenPress={jest.fn()}
+        supportNetworksList={[]}
+        supportNetworksReady
+        orderTabRef={orderTabRef}
+        customOpenOrdersContent={<span>open</span>}
+        customOrderHistoryContent={<span>history</span>}
+      />,
+    );
+    fireEvent.click(screen.getByText('SwapProOpenOrders'));
+    expect(selectedTab()).toBe('SwapProOpenOrders');
+    act(() => {
+      orderTabRef.current?.(ETabName.SwapOrderHistory);
+    });
+    expect(selectedTab()).toBe('SwapOrderHistory');
+  });
 
   it('reports only actual TWAP order tab changes', () => {
     const log = jest.spyOn(defaultLogger.swap.swapTwap, 'swapTwapOrderAction');

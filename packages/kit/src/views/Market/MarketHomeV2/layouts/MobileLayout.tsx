@@ -478,6 +478,7 @@ function MobileLayoutComponent({
     ],
   );
 
+  const currentActiveTabName = activeTabName || selectedTabName;
   const pages: IAppPagerPage[] = [
     ...(showWatchlistTab
       ? [
@@ -487,6 +488,10 @@ function MobileLayoutComponent({
             children: (
               <MobileMarketWatchlistFlatList
                 selectedFilter={watchlistFilter}
+                isTabActive={currentActiveTabName === watchlistTabName}
+                enableWebSocket={
+                  isFocused && currentActiveTabName === watchlistTabName
+                }
                 onEmptyStateChange={setWatchlistShowsEmptyState}
               />
             ),
@@ -498,17 +503,20 @@ function MobileLayoutComponent({
         filterBarProps.categories,
         item.categoryId,
       );
+      const isCurrentTabActive = currentActiveTabName === item.tabName;
       let tabContent;
       if (item.categoryId === MARKET_TOP_COINS_CATEGORY_ID) {
         tabContent = (
           <MobileMarketTopCoinsFlatList
             selectedCategoryId={selectedTopCoinsCategoryId}
+            isTabActive={isCurrentTabActive}
           />
         );
       } else if (isStockCategory) {
         tabContent = (
           <MobileMarketStockFlatList
             selectedCategoryId={selectedStockCategoryId}
+            isTabActive={isCurrentTabActive}
           />
         );
       } else {
@@ -517,6 +525,8 @@ function MobileLayoutComponent({
             networkId={selectedNetworkId}
             selectedCategory={item.categoryId}
             timeRange={filterBarProps.timeRange}
+            isTabActive={isCurrentTabActive}
+            enableWebSocket={isFocused && isCurrentTabActive}
             onStockDataChange={handleStockDataChange}
           />
         );
@@ -535,6 +545,7 @@ function MobileLayoutComponent({
             children: (
               <MobileMarketPerpsFlatList
                 selectedCategoryId={selectedCategoryId}
+                isTabActive={currentActiveTabName === perpsTabName}
               />
             ),
           },

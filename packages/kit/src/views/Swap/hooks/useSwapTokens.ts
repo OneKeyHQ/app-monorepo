@@ -61,6 +61,7 @@ import {
   useSwapTokenListRequestsAtom,
   useSwapTokenMapAtom,
 } from '../../../states/jotai/contexts/swap';
+import { buildSwapBalanceAccountIdentity } from '../utils/swapBalanceOwnerUtils';
 import {
   buildSwapNetworkReadyKey,
   isSwapNetworkCacheCompatible,
@@ -1114,7 +1115,23 @@ export function useSwapSelectedTokenInfo({
   );
 
   const balanceAccountId = swapAddressInfo.accountInfo?.account?.id;
+  const balanceIndexedAccountId =
+    swapAddressInfo.accountInfo?.indexedAccount?.id;
+  const balanceDbAccountId = swapAddressInfo.accountInfo?.dbAccount?.id;
   const balanceNetworkId = swapAddressInfo.networkId;
+  const balanceAccountAddress = swapAddressInfo.address;
+  const isBalanceAddressReady = swapAddressInfo.isAddressInfoReady;
+  const isBalanceSourceAccountUnresolved =
+    swapAddressInfo.isImportedSourceAccountUnresolved;
+  const balanceDeriveType =
+    swapAddressInfo.activeAccount?.deriveType ??
+    swapAddressInfo.accountInfo?.deriveType;
+  const balanceWalletId =
+    swapAddressInfo.activeAccount?.wallet?.id ??
+    swapAddressInfo.accountInfo?.wallet?.id;
+  const balanceActiveAccountIdentity = buildSwapBalanceAccountIdentity(
+    swapAddressInfo.activeAccount,
+  );
   useEffect(() => {
     if (
       !isFocused ||
@@ -1245,7 +1262,16 @@ export function useSwapSelectedTokenInfo({
   }, [
     isFocused,
     type,
-    swapAddressInfo,
+    balanceAccountAddress,
+    balanceAccountId,
+    balanceActiveAccountIdentity,
+    balanceDbAccountId,
+    balanceDeriveType,
+    balanceIndexedAccountId,
+    balanceNetworkId,
+    balanceWalletId,
+    isBalanceAddressReady,
+    isBalanceSourceAccountUnresolved,
     swapAddressInfoTo.accountInfo?.deriveType,
     selectorNetwork,
     token?.networkId,

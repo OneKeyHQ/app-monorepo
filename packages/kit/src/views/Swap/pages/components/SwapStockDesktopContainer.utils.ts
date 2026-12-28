@@ -6,6 +6,7 @@ import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  ESwapStockChannelAsyncStatus,
   ESwapStockChannelStage,
   ESwapStockTradeSide,
 } from '../../hooks/swapStockChannelUtils';
@@ -86,24 +87,24 @@ export function isStockChartRequestReady({
   return chartCacheReady && !coinGeckoIdLoading;
 }
 
-export function getStockDisabledActionButtonProps(
-  tradeSide: ESwapStockTradeSide,
-  channelStage: ESwapStockChannelStage,
-) {
-  if (channelStage === ESwapStockChannelStage.CheckingMarketStatus) {
-    return undefined;
-  }
-
-  return {
-    bg:
-      tradeSide === ESwapStockTradeSide.Sell
-        ? '$bgCriticalStrong'
-        : '$bgSuccessStrong',
-    color: '$textOnColor',
-    disabledStyle: {
-      opacity: 0.6,
-    },
-  } as const;
+export function isStockActionChannelInitializing({
+  channelStage,
+  payTokenStatus,
+  stockAmountMetadataPending = false,
+  stockTokenStatus,
+}: {
+  channelStage: ESwapStockChannelStage;
+  payTokenStatus: ESwapStockChannelAsyncStatus;
+  stockAmountMetadataPending?: boolean;
+  stockTokenStatus: ESwapStockChannelAsyncStatus;
+}) {
+  return (
+    stockTokenStatus === ESwapStockChannelAsyncStatus.Initializing ||
+    payTokenStatus === ESwapStockChannelAsyncStatus.Initializing ||
+    channelStage === ESwapStockChannelStage.CheckingMarketStatus ||
+    (channelStage === ESwapStockChannelStage.Ready &&
+      stockAmountMetadataPending)
+  );
 }
 
 export function isStockMarketPanelLoadingStage(

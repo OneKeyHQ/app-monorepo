@@ -1,6 +1,7 @@
 import axios from 'axios';
 
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
+import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 
 import ServiceSwap from './ServiceSwap';
 
@@ -258,4 +259,220 @@ describe('ServiceSwap token detail errors', () => {
       );
     },
   );
+
+  describe('Wallet lookup timing', () => {
+    const accountAddress = 'account-address';
+    const accountId = 'account-id';
+    const setup = (
+      swapToken: {
+        networkId: string;
+        contractAddress: string;
+        decimals: number;
+      },
+      extraParams: { skipWalletEnrichment?: boolean } = {},
+    ) => {
+      const fetchTokensDetails = jest.fn().mockResolvedValue([
+        {
+          info: {
+            address: swapToken.contractAddress,
+            networkId: swapToken.networkId,
+            decimals: swapToken.decimals,
+          },
+          balanceParsed: '10',
+          balanceMultiplier: '1.5',
+        },
+      ]);
+      const service = new ServiceSwap({
+        backgroundApi: {
+          serviceToken: { fetchTokensDetails },
+          serviceAccount: {
+            getAccountAddressForApi: jest
+              .fn()
+              .mockResolvedValue(accountAddress),
+            getAccountXpub: jest.fn().mockResolvedValue(undefined),
+          },
+          serviceAccountProfile: {
+            _getWalletTypeHeader: jest.fn().mockResolvedValue({}),
+          },
+          serviceSetting: {
+            getEffectiveInscriptionProtection: jest
+              .fn()
+              .mockResolvedValue(false),
+          },
+        },
+      });
+      const client = axios.create();
+      let answerSwap: (() => void) | undefined;
+      let failSwap: ((error: Error) => void) | undefined;
+      let swapRequested: (() => void) | undefined;
+      const swapRequest = new Promise<void>((resolve) => {
+        swapRequested = resolve;
+      });
+      jest.spyOn(client, 'get').mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            answerSwap = () => resolve({ data: { data: [swapToken] } });
+            failSwap = reject;
+            swapRequested?.();
+          }),
+      );
+      jest.spyOn(service, 'getClient').mockResolvedValue(client);
+      const operation = service.fetchSwapTokenDetails({
+        networkId: swapToken.networkId,
+        contractAddress: swapToken.contractAddress,
+        accountAddress,
+        accountId,
+        ...extraParams,
+      });
+      return {
+        fetchTokensDetails,
+        operation,
+        swapRequest,
+        answerSwap: () => answerSwap?.(),
+        failSwap: (error: Error) => failSwap?.(error),
+      };
+    };
+    const solToken = {
+      networkId: 'sol--101',
+      contractAddress: 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh',
+      decimals: 8,
+    };
+
+    it('asks Wallet for a Solana token before Swap has answered, and only once', async () => {
+      const { fetchTokensDetails, operation, swapRequest, answerSwap } =
+        setup(solToken);
+      await swapRequest;
+      expect(fetchTokensDetails).toHaveBeenCalledTimes(1);
+      answerSwap();
+      await expect(operation).resolves.toEqual([
+        { ...solToken, balanceParsed: '10', balanceMultiplier: '1.5' },
+      ]);
+      expect(fetchTokensDetails).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not ask Wallet about an EVM token that carries no multiplier', async () => {
+      const evmToken = {
+        networkId: 'evm--56',
+        contractAddress: '0xabcdef',
+        decimals: 18,
+      };
+      const { fetchTokensDetails, operation, swapRequest, answerSwap } =
+        setup(evmToken);
+      await swapRequest;
+      answerSwap();
+      await expect(operation).resolves.toEqual([evmToken]);
+      expect(fetchTokensDetails).not.toHaveBeenCalled();
+    });
+
+    it('does not ask Wallet early when skipWalletEnrichment is true', async () => {
+      const { fetchTokensDetails, operation, swapRequest, answerSwap } = setup(
+        solToken,
+        { skipWalletEnrichment: true },
+      );
+      await swapRequest;
+      expect(fetchTokensDetails).not.toHaveBeenCalled();
+      answerSwap();
+      await expect(operation).resolves.toEqual([solToken]);
+      expect(fetchTokensDetails).not.toHaveBeenCalled();
+    });
+
+    it('reports no detail when Swap fails after the Wallet lookup started', async () => {
+      const { fetchTokensDetails, operation, swapRequest, failSwap } =
+        setup(solToken);
+      fetchTokensDetails.mockRejectedValue(new Error('Wallet unavailable'));
+      await swapRequest;
+      failSwap(new Error('Swap unavailable'));
+      await expect(operation).resolves.toEqual([]);
+    });
+
+    it('skips the parallel Wallet lookup when a newer same-direction request canceled it during preparation', async () => {
+      const fetchTokensDetails = jest.fn().mockResolvedValue([
+        {
+          info: {
+            address: 'second-mint',
+            networkId: 'sol--101',
+            decimals: 8,
+          },
+          balanceParsed: '10',
+          balanceMultiplier: '1.5',
+        },
+      ]);
+      const service = new ServiceSwap({
+        backgroundApi: {
+          serviceToken: { fetchTokensDetails },
+          serviceAccount: {
+            getAccountAddressForApi: jest
+              .fn()
+              .mockResolvedValue(accountAddress),
+            getAccountXpub: jest.fn().mockResolvedValue(undefined),
+          },
+          serviceAccountProfile: {
+            _getWalletTypeHeader: jest.fn().mockResolvedValue({}),
+          },
+          serviceSetting: {
+            getEffectiveInscriptionProtection: jest
+              .fn()
+              .mockResolvedValue(false),
+          },
+        },
+      });
+      const dispatchedContracts: string[] = [];
+      const client = axios.create({
+        adapter: async (config) => {
+          if (config.signal?.aborted) {
+            throw new axios.CanceledError('canceled');
+          }
+          const contract = String(
+            (config.params as { contractAddress?: string })?.contractAddress ??
+              '',
+          );
+          dispatchedContracts.push(contract);
+          return {
+            data: {
+              data: [
+                {
+                  networkId: 'sol--101',
+                  contractAddress: contract,
+                  decimals: 8,
+                },
+              ],
+            },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config,
+          };
+        },
+      });
+      jest.spyOn(service, 'getClient').mockResolvedValue(client);
+      const load = (contractAddress: string) =>
+        service.fetchSwapTokenDetails({
+          networkId: 'sol--101',
+          contractAddress,
+          direction: ESwapDirectionType.FROM,
+          accountId,
+          accountAddress,
+        });
+
+      const [first, second] = await Promise.all([
+        load('first-mint'),
+        load('second-mint'),
+      ]);
+      expect(first).toEqual([]);
+      expect(second).toEqual([
+        {
+          networkId: 'sol--101',
+          contractAddress: 'second-mint',
+          decimals: 8,
+          balanceParsed: '10',
+          balanceMultiplier: '1.5',
+        },
+      ]);
+      expect(dispatchedContracts).toEqual(['second-mint']);
+      expect(fetchTokensDetails).toHaveBeenCalledTimes(1);
+      expect(fetchTokensDetails).toHaveBeenCalledWith(
+        expect.objectContaining({ contractList: ['second-mint'] }),
+      );
+    });
+  });
 });

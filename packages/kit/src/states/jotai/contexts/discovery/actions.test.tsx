@@ -83,6 +83,7 @@ jest.mock('@onekeyhq/components', () => ({
     },
   },
   switchTabAsync: jest.fn(async () => undefined),
+  isNativeTablet: () => false,
 }));
 
 const mockSwitchTabAsync = switchTabAsync as jest.MockedFunction<
@@ -188,6 +189,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       isWalletSecretSearchInput: (input: string) =>
         mockIsWalletSecretSearchInput(input),
     },
+    serviceSetting: { setSelectedBrowserTab: jest.fn(async () => undefined) },
   },
 }));
 
