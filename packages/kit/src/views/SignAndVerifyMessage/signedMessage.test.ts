@@ -1,0 +1,76 @@
+import {
+  formatSignedMessage,
+  inferBitcoinFormat,
+  parseInsertedMessage,
+  parseSignedMessage,
+} from './signedMessage';
+
+const fields = {
+  message: '  first\n\n-----BEGIN SIGNATURE-----\nlast  ',
+  address: 'address',
+  signature: 'signature',
+};
+const block = formatSignedMessage({ ...fields, network: 'BITCOIN' });
+
+describe('Copy all → Verify message', () => {
+  test.each(['BITCOIN', 'ETHEREUM', 'SOLANA'])(
+    'preserves %s message bytes and trims only the other fields',
+    (network) => {
+      const text = formatSignedMessage({
+        ...fields,
+        address: '  address  ',
+        signature: ' signature ',
+        network,
+      });
+      expect(parseSignedMessage(text)).toEqual(fields);
+      expect(
+        parseSignedMessage(` \n${text.replaceAll('\n', '\r\n')}\n`),
+      ).toEqual(fields);
+    },
+  );
+  test.each([
+    'Hello OneKey',
+    `prefix ${block}`,
+    `${block} trailing`,
+    block.slice(0, -1),
+    block.replace('END BITCOIN', 'END SOLANA'),
+    block.replace('address', ' '),
+    block.replace('signature', ''),
+    block.replace('address\n', ''),
+    block.replaceAll('BITCOIN', 'OTHER'),
+    `${block}\n${block}`,
+  ])('leaves ordinary and incomplete pastes alone (%#)', (text) => {
+    expect(parseSignedMessage(text)).toBeUndefined();
+    expect(parseInsertedMessage('', text)).toBeUndefined();
+  });
+  test.each([
+    ['', block],
+    ['old', block],
+    ['old', `o${block}ld`],
+    ['old', `o${block}d`],
+    ['old', `${block}old`],
+    ['old', `old${block}`],
+  ])(
+    'extracts a native insertion or selection replacement (%#)',
+    (old, text) => {
+      expect(parseInsertedMessage(old, text)).toEqual(fields);
+    },
+  );
+  test.each([26, 27, 42, 43])(
+    'checks the compact signature header %i',
+    (header) => {
+      const signature = Buffer.alloc(65, header).toString('base64');
+      expect(inferBitcoinFormat(signature, false)).toBe(
+        header >= 27 && header <= 42 ? 'bip137' : 'bip322',
+      );
+      expect(inferBitcoinFormat(signature, true)).toBe('bip322');
+    },
+  );
+  test('distinguishes a witness signature and preserves empty defaults', () => {
+    expect(
+      inferBitcoinFormat(Buffer.alloc(107, 32).toString('base64'), false),
+    ).toBe('bip322');
+    expect(inferBitcoinFormat('', false)).toBe('bip137');
+    expect(inferBitcoinFormat('', true)).toBe('bip322');
+  });
+});
