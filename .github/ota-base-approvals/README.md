@@ -1,6 +1,6 @@
 # Official OTA Base Release Approval Records (iOS, Android & Desktop)
 
-[手动提基线 PR 与发版参数说明](../ota-base-manifests/MANUAL.zh-CN.md) · Manual pin PRs do not require a GitHub App.
+[Manual baseline PRs and workflow inputs](../ota-base-manifests/README.md#manual-baseline-prs)
 
 Live publication of official iOS, Android, and Desktop OTA base bundles to GHCR
 (`ghcr.io/onekeyhq/ota-base-bundle:v<appVersion>-<platform>-<12hex>`, pinned by
@@ -125,29 +125,6 @@ Supported `<platform>` values: `ios`, `android`, `desktop`.
      and `ONEKEY_ALLOW_SKIP_GPG_VERIFICATION` disabled.
   5. The SHA-256 of the downloaded `.ipa` / `.aab` binary strictly equals
      `packageSha256` in the approval record before any GHCR upload occurs.
-
-## Publication Flow
-
-1. **Dry-run verification** (optional pre-check): Run
-   `release-ota-base-archive.yml` manually on `x` or `release/*` with
-   `dry_run: true` for the target `platform`, `app_version`, `source_commit`,
-   and `eas_build_id` (mobile) or `desktop_release_run_id` (desktop). Record the
-   verified `packageSha256` printed in the summary.
-2. **Formal release confirmation PR**: Once the release build has been confirmed
-   for production, open a PR targeting `x` or `release/*` adding
-   `.github/ota-base-approvals/v<appVersion>-<platform>.json` (one or all three
-   platforms may be merged together) with `approvedBy` set to the reviewing
-   approver's GitHub handle, obtain `@OneKeyHQ/big-fe-reviewer` approval on the
-   final PR head, and merge.
-3. **Automatic archival & digest-pin PR**: Merging onto `x` or `release/*`
-   automatically triggers `release-ota-base-archive.yml`, resolves the added or
-   modified approval target(s), pauses for `ota-base-archive-publish`
-   environment approval, verifies provenance + builds/extracts the base bundle,
-   pushes to GHCR via `GITHUB_TOKEN`, and opens/updates the single-file
-   digest-pin PR to `x` for `.github/ota-base-manifests/v<appVersion>-<platform>.json`.
-4. **Human CODEOWNERS review & merge**: Review and manually merge the generated
-   digest-pin PR on `x` (see [../ota-base-manifests/README.md](../ota-base-manifests/README.md)).
-   Manual `workflow_dispatch` remains available for retries and dry-runs.
 
 ## Record Schemas (`schemaVersion: 1`)
 
