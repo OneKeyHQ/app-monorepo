@@ -23417,6 +23417,7 @@
     "packages/kit/src/components/AppUpdate/AppUpdateForeground.tsx": 6570,
     "packages/kit/src/components/AppUpdate/commandClient.ts": 10474,
     "packages/kit/src/components/AppUpdate/index.ts": 20045,
+    "packages/kit/src/components/AppUpdate/releaseAssessment.ts": 19504,
     "packages/kit/src/components/AppUpdate/transferMachine.ts": 5513,
     "packages/kit/src/components/AppUpdate/updateAnalytics.ts": 2603,
     "packages/kit/src/components/AppUpdate/updateDialogs.tsx": 2402,

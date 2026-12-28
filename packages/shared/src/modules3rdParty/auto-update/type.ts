@@ -114,7 +114,9 @@ export interface IUpdateProgressUpdate extends IDownloadProgressScope {
 
 export type IUseDownloadProgress = (scope?: IDownloadProgressScope) => number;
 
-export type IClearPackage = () => Promise<void>;
+export type IClearPackage = (options?: {
+  cancelIncoming?: boolean;
+}) => Promise<void>;
 
 export type IManualInstallPackage = (
   params: IUpdateDownloadedEvent & { buildNumber: string },
@@ -134,6 +136,7 @@ export interface IAppUpdate {
       IDownloadPackageParams,
       'latestVersion' | 'downloadUrl'
     >,
+    options?: { forCacheClear?: boolean },
   ) => Promise<void>;
   manualInstallPackage: IManualInstallPackage;
   clearPackage: IClearPackage;

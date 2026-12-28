@@ -6,6 +6,15 @@ import {
   EUpdateStrategy,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import type {
+  CommandMessage,
+  CommandReply,
+} from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { registerUpdateDetailsHost } from './updateDetailsHost';
@@ -22,6 +31,8 @@ const mockMessage = jest.fn();
 const mockLocalInfo = jest.fn<Promise<IAppUpdateInfo | undefined>, []>(
   async () => undefined,
 );
+let mockCommands: string | null = null;
+let mockAfterReply: ((reply: CommandReply) => void) | undefined;
 let mockLocked = false;
 let mockProtected = false;
 const mockDialog = jest.fn((props: { onClose?: () => void }) => ({
@@ -81,12 +92,24 @@ jest.mock('../../background/instance/backgroundApiProxy', () => {
   const { createCommandHost } = jest.requireActual<
     typeof import('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions')
   >('@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions');
+  const host = createCommandHost({
+    load: async () => mockCommands,
+    compareAndSet: async (previous, next) => {
+      if (mockCommands !== previous) return false;
+      mockCommands = next;
+      return true;
+    },
+  });
   return {
     __esModule: true,
     default: {
       serviceAppUpdate: {
         getUpdateInfo: () => mockLocalInfo(),
-        runUpdateStep: createCommandHost(),
+        runUpdateStep: async (message: CommandMessage) => {
+          const reply = await host(message);
+          mockAfterReply?.(reply);
+          return reply;
+        },
       },
       serviceSetting: {
         getEnableAutoDownloadAppUpdate: () => mockAutoDownload(),
@@ -96,7 +119,12 @@ jest.mock('../../background/instance/backgroundApiProxy', () => {
 });
 jest.mock('./useAppUpdate', () => ({
   useAppUpdateInfo: () => ({
-    checkForUpdates: mockCheck,
+    checkForUpdates: async () => {
+      const release: { response?: IAppUpdateInfo; isNeedUpdate: boolean } =
+        await mockCheck();
+      if (release.response) mockLocalInfo.mockResolvedValue(release.response);
+      return release;
+    },
     onUpdateActionWithInfo: mockAction,
     downloadPackage: mockDownload,
     data: mockInfo,
@@ -106,11 +134,16 @@ jest.mock('./useAppUpdate', () => ({
     strategy === EUpdateStrategy.seamless,
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
-  defaultLogger: { update: { app: { log: jest.fn() } } },
+  defaultLogger: {
+    app: { appUpdate: { log: jest.fn() } },
+    update: { app: { log: jest.fn() } },
+  },
 }));
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockCommands = null;
+  mockAfterReply = undefined;
   mockLocked = false;
   mockProtected = false;
   mockLocalInfo.mockResolvedValue(undefined);
@@ -201,7 +234,7 @@ test.each([EUpdateStrategy.manual, EUpdateStrategy.silent])(
     await act(async () => {
       await result.current();
     });
-    expect(mockAction).toHaveBeenCalledWith(response);
+    expect(mockAction).toHaveBeenCalledWith(response, expect.any(Function));
     expect(mockDownload).not.toHaveBeenCalled();
     expect(mockDialog).not.toHaveBeenCalled();
   },
@@ -370,7 +403,7 @@ test.each([
     await act(async () => {
       await result.current();
     });
-    expect(mockAction).toHaveBeenCalledWith(response);
+    expect(mockAction).toHaveBeenCalledWith(response, expect.any(Function));
     expect(mockDialog).not.toHaveBeenCalled();
   },
 );
@@ -395,4 +428,132 @@ test('ignores update menu checks outside desktop', async () => {
   expect(mockCheck).not.toHaveBeenCalled();
   expect(mockDialog).not.toHaveBeenCalled();
   expect(mockLoading).not.toHaveBeenCalled();
+});
+
+test.each([EUpdateStrategy.silent, EUpdateStrategy.seamless])(
+  'preference failure offers retry for %s',
+  async (updateStrategy) => {
+    mockCheck.mockResolvedValueOnce({
+      isNeedUpdate: true,
+      response: {
+        ...mockInfo,
+        status: EAppUpdateStatus.notify,
+        updateStrategy,
+      },
+    });
+    mockAutoDownload.mockRejectedValueOnce(new Error('settings unavailable'));
+    const { result } = renderHook(useDesktopUpdateMenu);
+    await act(async () => {
+      await result.current();
+    });
+    expect(mockDialog).toHaveBeenCalledWith(
+      expect.objectContaining({ onConfirmText: ETranslations.global_retry }),
+    );
+    expect(mockLoadingClose).toHaveBeenCalledTimes(1);
+    expect(mockDownload).not.toHaveBeenCalled();
+  },
+);
+test('a lock during a preference read stops the check without retrying', async () => {
+  mockCheck.mockResolvedValueOnce({
+    isNeedUpdate: true,
+    response: {
+      ...mockInfo,
+      status: EAppUpdateStatus.notify,
+      updateStrategy: EUpdateStrategy.silent,
+    },
+  });
+  mockAutoDownload.mockImplementationOnce(async () => {
+    mockLocked = true;
+    return true;
+  });
+  const { result } = renderHook(useDesktopUpdateMenu);
+  await act(async () => {
+    await result.current();
+  });
+  expect(mockAutoDownload).toHaveBeenCalledTimes(1);
+  expect(mockDialog).not.toHaveBeenCalled();
+  expect(mockDownload).not.toHaveBeenCalled();
+});
+
+test.each(['lock', 'secure', 'replace'])(
+  'discards results if %s happens on the last command reply',
+  async (change) => {
+    let interrupted = false;
+    mockAfterReply = (reply) => {
+      if (
+        reply.kind !== 'action' ||
+        !['onShowUpToDate', 'onShowForced'].includes(reply.method)
+      )
+        return;
+      interrupted = true;
+      mockLocked = change === 'lock';
+      mockProtected = change === 'secure';
+      if (change === 'replace')
+        mockLocalInfo.mockResolvedValue({
+          ...mockInfo,
+          latestVersion: '100.0.0',
+        });
+    };
+    const force = change !== 'secure';
+    mockCheck.mockResolvedValueOnce({
+      isNeedUpdate: force,
+      response: {
+        ...mockInfo,
+        status: force ? EAppUpdateStatus.notify : EAppUpdateStatus.done,
+        updateStrategy: force ? EUpdateStrategy.force : EUpdateStrategy.manual,
+      },
+    });
+    const { result } = renderHook(useDesktopUpdateMenu);
+    await act(async () => {
+      await result.current();
+    });
+    expect(interrupted).toBe(true);
+    expect(mockDialog).not.toHaveBeenCalled();
+    expect(mockAction).not.toHaveBeenCalled();
+  },
+);
+
+test.each([false, true])(
+  'cache clearing retires an in-flight check without presenting stale results (host lost=%s)',
+  async (lost) => {
+    mockCheck.mockImplementationOnce(async () => {
+      appEventBus.emitToSelf({
+        type: EAppEventBusNames.CancelAppUpdateTransfer,
+        payload: undefined,
+      });
+      if (lost) mockCommands = null;
+      return {
+        isNeedUpdate: false,
+        response: { ...mockInfo, status: EAppUpdateStatus.done },
+      };
+    });
+    const { result } = renderHook(useDesktopUpdateMenu);
+    await act(async () => {
+      await result.current();
+    });
+    expect(mockDialog).not.toHaveBeenCalled();
+    expect(mockLoadingClose).toHaveBeenCalledTimes(1);
+    mockCheck.mockResolvedValueOnce({
+      isNeedUpdate: false,
+      response: { ...mockInfo, status: EAppUpdateStatus.done },
+    });
+    await act(async () => {
+      await result.current();
+    });
+    expect(mockDialog).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('a command storage error shows a guarded retry', async () => {
+  mockAfterReply = () => {
+    mockAfterReply = undefined;
+    throw new OneKeyLocalError('storage unavailable');
+  };
+  const { result } = renderHook(useDesktopUpdateMenu);
+  await act(async () => {
+    await result.current();
+  });
+  expect(mockDialog).toHaveBeenCalledWith(
+    expect.objectContaining({ onConfirmText: ETranslations.global_retry }),
+  );
 });

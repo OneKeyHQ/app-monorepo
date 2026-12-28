@@ -41,7 +41,11 @@ import {
   useClipboard,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { useAppUpdateInfo } from '@onekeyhq/kit/src/components/AppUpdate';
+import {
+  renderSettingsVersionItem,
+  renderVersionNotice,
+  useAppUpdateInfo,
+} from '@onekeyhq/kit/src/components/AppUpdate';
 import { UniversalContainerWithSuspense } from '@onekeyhq/kit/src/components/BiologyAuthComponent/container/UniversalContainer';
 import { useKeylessWallet } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -70,10 +74,7 @@ import {
   EAppUpdateStatus,
   displayAppUpdateVersion,
   displayFullVersion,
-  resolveUpdateDecision,
 } from '@onekeyhq/shared/src/appUpdate';
-import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
-import { wireMode } from '@onekeyhq/shared/src/appUpdate/policy';
 import { ELockDuration } from '@onekeyhq/shared/src/consts/appAutoLockConsts';
 import {
   EAppEventBusNames,
@@ -554,53 +555,49 @@ export function ListVersionItem(props: ICustomElementProps) {
   const { iconProps, titleProps, logItemClick } = props;
   const { isMobileLayout } = useSettingsLayout();
   const appUpdateInfo = useAppUpdateInfo();
-  const handleToUpdatePreviewPage = useCallback(() => {
+  const handleUpdate = useCallback(() => {
     logItemClick?.();
+    if (appUpdateInfo.data.status === EAppUpdateStatus.manualInstall) {
+      appUpdateInfo.onUpdateActionDirect();
+      return;
+    }
     appUpdateInfo.toUpdatePreviewPage();
   }, [appUpdateInfo, logItemClick]);
   const handleViewReleaseInfo = useCallback(() => {
     logItemClick?.();
     appUpdateInfo.onViewReleaseInfo();
   }, [appUpdateInfo, logItemClick]);
-  return Machine.flow(
-    'SettingsVersionItem',
-    {
-      needUpdate: appUpdateInfo.isNeedUpdate,
-      mode: wireMode(appUpdateInfo.data.updateStrategy),
-      ready: appUpdateInfo.data.status === EAppUpdateStatus.ready,
-    },
-    {
-      Upgrade: () => (
-        <TabSettingsListItem
-          {...props}
-          onPress={handleToUpdatePreviewPage}
-          iconProps={{ ...iconProps, color: '$textSuccess' }}
-          titleProps={{ ...titleProps, color: '$textSuccess' }}
-          drillIn
-        >
+  return renderSettingsVersionItem(appUpdateInfo, {
+    Upgrade: () => (
+      <TabSettingsListItem
+        {...props}
+        onPress={handleUpdate}
+        iconProps={{ ...iconProps, color: '$textSuccess' }}
+        titleProps={{ ...titleProps, color: '$textSuccess' }}
+        drillIn
+      >
+        <ListItem.Text
+          primary={
+            <Badge badgeType="success" badgeSize="lg">
+              {displayAppUpdateVersion(appUpdateInfo.data)}
+            </Badge>
+          }
+          align="right"
+        />
+      </TabSettingsListItem>
+    ),
+    Current: () => (
+      <TabSettingsListItem {...props} onPress={handleViewReleaseInfo} drillIn>
+        {isMobileLayout ? null : (
           <ListItem.Text
-            primary={
-              <Badge badgeType="success" badgeSize="lg">
-                {displayAppUpdateVersion(appUpdateInfo.data)}
-              </Badge>
-            }
+            primaryTextProps={props?.valueTextProps ?? props?.titleProps}
+            primary={platformEnv.version}
             align="right"
           />
-        </TabSettingsListItem>
-      ),
-      Current: () => (
-        <TabSettingsListItem {...props} onPress={handleViewReleaseInfo} drillIn>
-          {isMobileLayout ? null : (
-            <ListItem.Text
-              primaryTextProps={props?.valueTextProps ?? props?.titleProps}
-              primary={platformEnv.version}
-              align="right"
-            />
-          )}
-        </TabSettingsListItem>
-      ),
-    },
-  );
+        )}
+      </TabSettingsListItem>
+    ),
+  });
 }
 
 export function AutoLockListItem({
@@ -843,35 +840,20 @@ function useAppVersionDetails() {
     );
   }, [copyText, versionString]);
   const formattedVersion = upperFirst(versionString);
-  const versionDecision = useMemo(
-    () =>
-      resolveUpdateDecision({
-        currentAppVersion: platformEnv.version,
-        currentBundleVersion: platformEnv.bundleVersion,
-        remoteAppVersion: appUpdateInfo.latestVersion,
-        remoteBundleVersion: appUpdateInfo.jsBundleVersion,
-        allowRollback:
-          !!appUpdateInfo.isRollbackTarget &&
-          appUpdateInfo.status !== EAppUpdateStatus.done,
-      }).decision,
-    [
-      appUpdateInfo.isRollbackTarget,
-      appUpdateInfo.jsBundleVersion,
-      appUpdateInfo.latestVersion,
-      appUpdateInfo.status,
-    ],
-  );
+  const { latestVersion, jsBundleVersion } = appUpdateInfo;
   const renderUpToDateNotice = useCallback(
     (render: () => ReactNode, hidden = false) =>
-      Machine.flow(
-        'VersionUpToDate',
-        { decision: versionDecision, hidden },
+      renderVersionNotice(
         {
-          true: render,
-          false: () => null,
+          hidden,
+          missing: !latestVersion,
+          sameApp: latestVersion === platformEnv.version,
+          sameBundle:
+            !jsBundleVersion || jsBundleVersion === platformEnv.bundleVersion,
         },
+        render,
       ),
-    [versionDecision],
+    [latestVersion, jsBundleVersion],
   );
 
   return {

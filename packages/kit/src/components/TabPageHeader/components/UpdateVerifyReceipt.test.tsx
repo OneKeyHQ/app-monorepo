@@ -78,24 +78,25 @@ test('shows percentage while the Node total is unknown', () => {
   expect(view.getByText('25%')).toBeTruthy();
 });
 
-test.each([EAppUpdateStatus.downloadASC, EAppUpdateStatus.ready])(
-  'retains the completed size without progress events at %s',
-  (status) => {
-    const view = render(
-      <UpdateVerifyReceipt
-        data={{
-          status,
-          updateStrategy: EUpdateStrategy.manual,
-          updateAt: 0,
-          fileSize: 80 * 1024 * 1024,
-        }}
-        progress={{ percent: 0, total: 0, transferred: 0 }}
-        reducedMotion={false}
-      />,
-    );
-    expect(view.getByText('80 MB')).toBeTruthy();
-  },
-);
+test.each([
+  EAppUpdateStatus.downloadASC,
+  EAppUpdateStatus.ready,
+  EAppUpdateStatus.manualInstall,
+])('retains the completed size without progress events at %s', (status) => {
+  const view = render(
+    <UpdateVerifyReceipt
+      data={{
+        status,
+        updateStrategy: EUpdateStrategy.manual,
+        updateAt: 0,
+        fileSize: 80 * 1024 * 1024,
+      }}
+      progress={{ percent: 0, total: 0, transferred: 0 }}
+      reducedMotion={false}
+    />,
+  );
+  expect(view.getByText('80 MB')).toBeTruthy();
+});
 
 test('prefers Node size to API fileSize after download completes', () => {
   const view = render(

@@ -194,7 +194,7 @@ test('update entry points dispatch through Machine', () => {
       'updateDialogs.tsx',
       'updateStrategy.ts',
     ].map((name) => `kit/src/components/AppUpdate/${name}`),
-    'kit/src/components/TabPageHeader/components/HeaderUpdateButton.tsx',
+    'kit/src/components/TabPageHeader/components/HeaderUpdateButton.desktop.tsx',
     'kit/src/components/TabPageHeader/components/UpdateCapsule.desktop.tsx',
     'kit/src/components/TabPageHeader/components/UpdateVerifyReceipt.tsx',
     'kit/src/views/AppUpdate/pages/DownloadVerify.tsx',
@@ -213,4 +213,30 @@ test('update entry points dispatch through Machine', () => {
       ),
     ),
   ).toEqual([]);
+});
+
+test('web header and settings keep OTA dispatch behind the platform boundary', () => {
+  for (const file of [
+    'components/TabPageHeader/components/HeaderUpdateButton.tsx',
+    'views/Setting/pages/Tab/CustomElement.tsx',
+    'components/AppUpdate/index.web-only.ts',
+  ]) {
+    const source = readFileSync(
+      resolve(__dirname, '../../../kit/src', file),
+      'utf8',
+    );
+    const imports = parse(source, {
+      sourceType: 'module',
+      plugins: ['typescript', 'jsx'],
+    }).program.body.flatMap((node) =>
+      node.type === 'ImportDeclaration' && node.importKind !== 'type'
+        ? [node.source.value]
+        : [],
+    );
+    expect(
+      imports.filter((path) =>
+        /appUpdate\/(formal|policy)|\.desktop$/.test(path),
+      ),
+    ).toEqual([]);
+  }
 });

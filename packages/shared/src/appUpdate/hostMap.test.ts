@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 interface IExtractedWarning {
@@ -53,6 +54,26 @@ describe('extract-host-map deterministic AST scanner', () => {
 
     expect(hostMap.policyName).toBe('UpdatePolicy');
     expect(hostMap.scannedFiles).toBeGreaterThanOrEqual(30);
+
+    const required = readFileSync(
+      resolve(__dirname, 'formal/required-entries.txt'),
+      'utf8',
+    )
+      .trim()
+      .split(/\s+/);
+    expect(
+      required.filter((key) => !hostMap.entries[key.replace('.', ':')]?.length),
+    ).toEqual([]);
+    for (const event of ['Startup', 'Unlocked']) {
+      expect(hostMap.entries[`AwaitUnlock:${event}`]).toContainEqual(
+        expect.objectContaining({
+          file: expect.stringMatching(/AppUpdateForeground\.tsx$/),
+        }),
+      );
+    }
+    expect(hostMap.entries['Store:Cancel']).toEqual(
+      hostMap.entries['Offer:Cancel'],
+    );
 
     // Core stateful entrypoints and rules are mapped to concrete TS locations.
     expect(hostMap.entries['Assess:Check']?.length).toBeGreaterThanOrEqual(1);

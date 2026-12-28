@@ -106,7 +106,7 @@ import {
   completionStore,
   launchStorage,
   readTask,
-  retireOpenCommandSessions,
+  retireTransferCommandSessions,
   updateStore,
 } from './appUpdateStorage';
 import ServiceBase from './ServiceBase';
@@ -115,6 +115,7 @@ import {
   FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX,
   MAX_FULL_FLOW_RETRY,
   PLACEHOLDER_SIGNATURE,
+  getMatchingInstallerUrl,
   getPendingInstallTask,
   getTargetKey,
   pendingTaskMatches,
@@ -1015,31 +1016,36 @@ class ServiceAppUpdate extends ServiceBase {
     );
   }
 
+  private frozenTarget(info: IAppUpdateInfo, key: string): IAppUpdateInfo {
+    if (this.bootFailed(info, key)) return info;
+    const now = Date.now();
+    return {
+      ...info,
+      downloadRetryExhausted: true,
+      freezeUntil: now + FAILED_RECOVERY_FREEZE_MS,
+      ignoredTargets: {
+        ...info.ignoredTargets,
+        [key]: {
+          reason: 'DOWNLOAD_RETRY_EXHAUSTED',
+          createdAt: now,
+          expiresAt: now + FAILED_RECOVERY_IGNORE_TTL_MS,
+        },
+      },
+    };
+  }
+
   private async freezeExhaustedTarget(
     info: IAppUpdateInfo,
     key: string | null,
   ) {
     if (!key) return PolicyEvent.Superseded as const;
-    const now = Date.now();
     let frozen = false;
     try {
       await updateStore.set((p) => {
-        if (!matchesRecoverySnapshot(p, info) || this.bootFailed(p, key))
-          return p;
-        frozen = true;
-        return {
-          ...p,
-          downloadRetryExhausted: true,
-          freezeUntil: now + FAILED_RECOVERY_FREEZE_MS,
-          ignoredTargets: {
-            ...p.ignoredTargets,
-            [key]: {
-              reason: 'DOWNLOAD_RETRY_EXHAUSTED',
-              createdAt: now,
-              expiresAt: now + FAILED_RECOVERY_IGNORE_TTL_MS,
-            },
-          },
-        };
+        if (!matchesRecoverySnapshot(p, info)) return p;
+        const next = this.frozenTarget(p, key);
+        frozen = next !== p;
+        return next;
       });
     } catch (error) {
       defaultLogger.app.appUpdate.log(
@@ -1061,6 +1067,7 @@ class ServiceAppUpdate extends ServiceBase {
       retryable: boolean;
       exhausted: boolean;
     },
+    onFreeze = () => this.freezeExhaustedTarget(info, key),
   ): Promise<IRecoveryStep | null> {
     const state = await runFromSnapshot(
       PolicyState.Recovery,
@@ -1085,7 +1092,7 @@ class ServiceAppUpdate extends ServiceBase {
                 getUpdateFileType(info) === EUpdateFileType.jsBundle,
               )
             : PolicyEvent.Superseded,
-        onFreeze: () => this.freezeExhaustedTarget(info, key),
+        onFreeze,
       },
       (error, method) => {
         defaultLogger.app.appUpdate.log(
@@ -1218,6 +1225,71 @@ class ServiceAppUpdate extends ServiceBase {
     },
   );
 
+  private foregroundControl(info: IAppUpdateInfo, now: number) {
+    const target = this.computeUpdateTargetKey(info);
+    const ignored = target ? info.ignoredTargets?.[target] : undefined;
+    return {
+      forced: info.updateStrategy === EUpdateStrategy.force,
+      ignored: !!ignored && ignored.expiresAt > now,
+      boot: ignored?.reason === 'BOOT_FAILED',
+      frozen: (info.freezeUntil ?? 0) > now,
+    };
+  }
+
+  private async resumePendingQuitInstall(
+    expected: IAppUpdateInfo,
+    task?: IPendingInstallTask | null,
+  ) {
+    if (
+      !platformEnv.isDesktop ||
+      task?.type !== EPendingInstallTaskType.appInstall ||
+      task.status !== EPendingInstallTaskStatus.pending
+    )
+      return;
+    // Withdrawal revokes the Electron intent before clearing the persisted
+    // target. Re-read both under the same lock, after startup has settled.
+    await this.appShellTargetMutex.runExclusive(async () => {
+      const info = await updateStore.get();
+      if (
+        !pendingTaskMatches(task) ||
+        !matchesExpectedUpdateSnapshot(info, expected)
+      )
+        return;
+      await Machine.flow('Control', this.foregroundControl(info, Date.now()), {
+        Freeze: () => undefined,
+        Ignore: () => undefined,
+        Allow: () =>
+          Machine.flow(
+            'ResumeDesktop',
+            {
+              desktop: !!platformEnv.isDesktop,
+              ready:
+                info.status === EAppUpdateStatus.ready &&
+                task.payload?.channel === 'direct' &&
+                task.payload.updateStrategy === info.updateStrategy &&
+                isMatchingDownloadedRelease(info, false) &&
+                task.targetAppVersion === info.latestVersion &&
+                task.payload.latestVersion === info.latestVersion &&
+                !!getMatchingInstallerUrl(info, task.payload),
+              shell: getUpdateFileType(info) === EUpdateFileType.appShell,
+              forced: info.updateStrategy === EUpdateStrategy.force,
+              store: isStoreUpdateChannel(info),
+              installed: !!isFirstLaunchAfterUpdated(info),
+            },
+            {
+              false: () => undefined,
+              true: () =>
+                AppUpdate.prepareQuitInstall?.(info).catch((error: unknown) => {
+                  defaultLogger.app.appUpdate.log(
+                    `Quit handoff unavailable: ${getUpdateError(error, 'install').code}`,
+                  );
+                }),
+            },
+          ),
+      });
+    });
+  }
+
   // This is called by a mounted foreground effect only. It must never gate
   // local entry selection or the native splash.
   @backgroundMethod()
@@ -1249,20 +1321,12 @@ class ServiceAppUpdate extends ServiceBase {
             ? candidate.type === EPendingInstallTaskType.jsBundleSwitch &&
               candidate.targetBundleVersion === info.jsBundleVersion
             : candidate.type === EPendingInstallTaskType.appInstall);
-        const target = this.computeUpdateTargetKey(info);
-        const ignored = target ? info.ignoredTargets?.[target] : undefined;
         const now = Date.now();
         const expiredManualWindow =
           !bundle &&
           info.updateStrategy === EUpdateStrategy.manual &&
           typeof this.startupTask?.expiresAt === 'number' &&
           this.startupTask.expiresAt <= now;
-        const controlFacts = {
-          forced: info.updateStrategy === EUpdateStrategy.force,
-          ignored: !!ignored && ignored.expiresAt > now,
-          boot: ignored?.reason === 'BOOT_FAILED',
-          frozen: (info.freezeUntil ?? 0) > now,
-        };
         const installed = !!isFirstLaunchAfterUpdated(info);
         return Machine.flow(
           'ForegroundOwner',
@@ -1277,43 +1341,13 @@ class ServiceAppUpdate extends ServiceBase {
                   EPendingInstallTaskStatus.appliedWaitingVerify),
             retired: matches(this.startupTask) && !matches(task),
             manualExpired: expiredManualWindow,
-            control: Machine.rules.Control(controlFacts),
+            control: Machine.rules.Control(this.foregroundControl(info, now)),
           },
           {
-            Wait: () =>
-              Machine.flow('Control', controlFacts, {
-                Freeze: () => undefined,
-                Ignore: () => undefined,
-                Allow: () =>
-                  Machine.flow(
-                    'ResumeDesktop',
-                    {
-                      desktop: !!platformEnv.isDesktop,
-                      ready:
-                        info.status === EAppUpdateStatus.ready &&
-                        matches(task) &&
-                        task?.status === EPendingInstallTaskStatus.pending &&
-                        isMatchingDownloadedRelease(info, bundle),
-                      shell: !bundle,
-                      forced: info.updateStrategy === EUpdateStrategy.force,
-                      store: isStoreUpdateChannel(info),
-                      installed,
-                    },
-                    {
-                      false: () => undefined,
-                      true: async () => {
-                        await AppUpdate.prepareQuitInstall?.(info).catch(
-                          (error: unknown) => {
-                            defaultLogger.app.appUpdate.log(
-                              `Quit handoff unavailable: ${getUpdateError(error, 'install').code}`,
-                            );
-                          },
-                        );
-                        return undefined;
-                      },
-                    },
-                  ),
-              }),
+            Wait: async () => {
+              await this.resumePendingQuitInstall(info, task);
+              return undefined;
+            },
             Inspect: async () => {
               await Machine.flow(
                 'DesktopHost',
@@ -2880,72 +2914,91 @@ class ServiceAppUpdate extends ServiceBase {
         return false;
       const failed = await prepare(snapshot);
       const publish = async (downloading: boolean) => {
-        let committedSnapshot: IAppUpdateInfo | undefined;
-        let targetKey: string | null = null;
-        let exhausted = false;
+        let committed = false;
         let shouldArmTimer = false;
-        const retryable = isRetryableUpdateError(safeError);
         await this.appShellTargetMutex.runExclusive(async () => {
-          await updateStore.set((prev) => {
-            if (!matchesFailedPackageSnapshot(prev, failed)) return prev;
-            clearTimeout(downloadTimeoutId);
-            clearTimeout(failedRecoveryTimerId);
-            targetKey = this.computeUpdateTargetKey(prev);
-            let nextFullFlow = prev.fullFlowRetryByTarget;
-            if (downloading && terminal && targetKey) {
-              const storageKey = `${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${targetKey}`;
-              const nextCount =
-                this.getFailedRecoveryCount(prev, targetKey) + 1;
-              failedRecoveryRetryCount.set(targetKey, nextCount);
-              const now = Date.now();
-              nextFullFlow = {
-                ...prev.fullFlowRetryByTarget,
-                [storageKey]: { count: nextCount, updatedAt: now },
+          const current = await updateStore.get();
+          if (!matchesFailedPackageSnapshot(current, failed)) return;
+          const key =
+            downloading && terminal
+              ? this.computeUpdateTargetKey(current)
+              : null;
+          const count = key ? this.getFailedRecoveryCount(current, key) + 1 : 0;
+          const status =
+            EAppUpdateStatus[Machine.rules.WriteFailure({ stage })];
+          // Publish the failure, charge and any freeze together. A failed write
+          // must not advance the in-memory budget or stop the watchdog.
+          const commit = async (freeze: boolean) => {
+            let owned = false;
+            let frozen = false;
+            await updateStore.set((prev) => {
+              if (!matchesFailedPackageSnapshot(prev, current)) return prev;
+              owned = true;
+              const next: IAppUpdateInfo = {
+                ...prev,
+                status,
+                errorText:
+                  getUpdateErrorI18nKey(safeError) ??
+                  ETranslations.global_update_failed,
+                updateError: safeError,
+                ...(downloading && { downloadRetryExhausted: terminal }),
               };
-              exhausted = nextCount >= MAX_FAILED_RECOVERY_RETRY;
+              if (!key) return next;
+              next.fullFlowRetryByTarget = {
+                ...prev.fullFlowRetryByTarget,
+                [`${FAILED_TRANSFER_RECOVERY_RETRY_KEY_PREFIX}${key}`]: {
+                  count,
+                  updatedAt: Date.now(),
+                },
+              };
+              if (!freeze) return next;
+              const result = this.frozenTarget(next, key);
+              frozen = result !== next;
+              return result;
+            });
+            if (owned) {
+              committed = true;
+              if (key) failedRecoveryRetryCount.set(key, count);
+              clearTimeout(downloadTimeoutId);
+              clearTimeout(failedRecoveryTimerId);
             }
-            const next: IAppUpdateInfo = {
-              ...prev,
-              status: EAppUpdateStatus[Machine.rules.WriteFailure({ stage })],
-              errorText:
-                getUpdateErrorI18nKey(safeError) ??
-                ETranslations.global_update_failed,
-              updateError: safeError,
-              fullFlowRetryByTarget: nextFullFlow,
-              ...(downloading && { downloadRetryExhausted: terminal }),
-            };
-            committedSnapshot = next;
-            return next;
-          });
-          if (!committedSnapshot) return;
-          const snapshotForRecovery = committedSnapshot;
+            return frozen
+              ? (PolicyEvent.Frozen as const)
+              : (PolicyEvent.Superseded as const);
+          };
           await Machine.flow(
             'FailureTimer',
             {
               downloading,
-              terminal: !!terminal,
-              exhausted,
-              retryable,
+              terminal,
+              exhausted: count >= MAX_FAILED_RECOVERY_RETRY,
+              retryable: isRetryableUpdateError(safeError),
             },
             {
               Freeze: async () => {
-                await this.recoverReceipt(snapshotForRecovery, targetKey, {
-                  status: snapshotForRecovery.status,
-                  timer: true,
-                  retryable: true,
-                  exhausted: true,
-                });
+                await this.recoverReceipt(
+                  current,
+                  key,
+                  {
+                    status,
+                    timer: true,
+                    retryable: true,
+                    exhausted: true,
+                  },
+                  () => commit(true),
+                );
               },
               Arm: async () => {
+                await commit(false);
                 shouldArmTimer = true;
               },
               Stop: async () => {
-                shouldArmTimer = false;
+                await commit(false);
               },
             },
           );
         });
-        if (!committedSnapshot) return false;
+        if (!committed) return false;
         const fallbackCode =
           stage === 'verifyASC' ? 'SIGNATURE_INVALID' : 'SHA256_MISMATCH';
         this.reportOtaTelemetry({
@@ -4382,84 +4435,92 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async clearCache(): Promise<{ cleared: boolean }> {
-    return this.appShellTargetMutex.runExclusive(async () => {
-      const slot = await installerMutex.runExclusive(async () =>
-        this.installerSlot(!!(await readUiInstaller())),
-      );
-      return Machine.flow('InstallerSlot', slot, {
-        Wait: async () => ({ cleared: false }),
-        Acquire: async () => {
-          const snapshot = await updateStore.get();
-          await AppUpdate.prepareQuitInstall?.(undefined).catch(
-            () => undefined,
-          );
-          let staged = false;
-          try {
-            await AppUpdate.clearPackage();
-          } catch (error) {
-            staged =
-              !!platformEnv.isDesktop &&
-              getUpdateFileType(snapshot) === EUpdateFileType.appShell &&
-              getUpdateError(error, 'cleanup').code ===
-                EUpdateErrorCode.installFailed;
-            defaultLogger.app.appUpdate.log(
-              `clearCache: AppUpdate.clearPackage failed: ${
-                (error as Error)?.message ?? String(error)
-              }`,
-            );
-          }
-          return Machine.flow(
-            'ClearCache',
-            { staged },
-            {
-              Keep: async () => ({ cleared: false }),
-              Reset: async () => {
-                const seed =
-                  PolicyState[
-                    Machine.rules.WithdrawSeed({
-                      pending: !!readTask(),
-                      status: snapshot.status,
-                    })
-                  ];
-                await runFromSnapshot(seed, PolicyEvent.Withdraw, {
-                  onRetire: async () => {
-                    this.recoveryOffer = undefined;
-                    failedRecoveryRetryCount.clear();
-                    await retireOpenCommandSessions();
-                    await this.cancelTransferUnlocked(() => true, true);
-                    appEventBus.emit(
-                      EAppEventBusNames.CancelAppUpdateTransfer,
-                      undefined,
+    return this.appShellTargetMutex.runExclusive(() =>
+      installerMutex.runExclusive(async () => {
+        const slot = this.installerSlot(!!(await readUiInstaller()));
+        return Machine.flow('InstallerSlot', slot, {
+          Wait: async () => ({ cleared: false }),
+          Acquire: async () => {
+            const snapshot = await updateStore.get();
+            let staged = false;
+            try {
+              await AppUpdate.prepareQuitInstall?.(undefined, undefined, {
+                forCacheClear: true,
+              });
+            } catch (error) {
+              // A failed host preflight must not retire a staged install.
+              staged = true;
+              defaultLogger.app.appUpdate.log(
+                `clearCache: preflight failed: ${getUpdateError(error, 'install').code}`,
+              );
+            }
+            return Machine.flow(
+              'ClearCache',
+              { staged },
+              {
+                Keep: async () => ({ cleared: false }),
+                Reset: async () => {
+                  const seed =
+                    PolicyState[
+                      Machine.rules.WithdrawSeed({
+                        pending: !!readTask(),
+                        status: snapshot.status,
+                      })
+                    ];
+                  await runFromSnapshot(seed, PolicyEvent.Withdraw, {
+                    onRetire: async () => {
+                      this.recoveryOffer = undefined;
+                      failedRecoveryRetryCount.clear();
+                      await retireTransferCommandSessions();
+                      await this.cancelTransferUnlocked(() => true, true);
+                      appEventBus.emit(
+                        EAppEventBusNames.CancelAppUpdateTransfer,
+                        undefined,
+                      );
+                      return null;
+                    },
+                  });
+                  clearTimeout(downloadTimeoutId);
+                  try {
+                    await AppUpdate.clearPackage({ cancelIncoming: true });
+                  } catch (error) {
+                    const { code } = getUpdateError(error, 'cleanup');
+                    defaultLogger.app.appUpdate.log(
+                      `clearCache: AppUpdate.clearPackage failed: ${code}`,
                     );
-                    return null;
-                  },
-                });
-                clearTimeout(downloadTimeoutId);
-                await this.resetDownloadAttemptBudget();
-                try {
-                  await BundleUpdate.clearDownload();
-                } catch (error) {
-                  defaultLogger.app.appUpdate.log(
-                    `clearCache: BundleUpdate.clearDownload failed: ${
-                      (error as Error)?.message ?? String(error)
-                    }`,
-                  );
-                }
-                await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
-                // reset() below schedules an immediate fetchAppUpdateInfo(forceUpdate=false)
-                // which would hit getAppLatestInfo's 5-min in-memory cache and replay the
-                // release the user just asked us to clear straight back onto the atom.
-                this.cachedUpdateInfo = undefined;
-                this.updateAt = 0;
-                void this.fetchAppChangeLog.clear();
-                await this.resetUnlocked();
-                return { cleared: true };
+                    // Older hosts only report staging at physical cleanup.
+                    if (
+                      platformEnv.isDesktop &&
+                      code === EUpdateErrorCode.installFailed
+                    )
+                      return { cleared: false };
+                  }
+                  await this.resetDownloadAttemptBudget();
+                  try {
+                    await BundleUpdate.clearDownload();
+                  } catch (error) {
+                    defaultLogger.app.appUpdate.log(
+                      `clearCache: BundleUpdate.clearDownload failed: ${
+                        (error as Error)?.message ?? String(error)
+                      }`,
+                    );
+                  }
+                  await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
+                  // reset() below schedules an immediate fetchAppUpdateInfo(forceUpdate=false)
+                  // which would hit getAppLatestInfo's 5-min in-memory cache and replay the
+                  // release the user just asked us to clear straight back onto the atom.
+                  this.cachedUpdateInfo = undefined;
+                  this.updateAt = 0;
+                  void this.fetchAppChangeLog.clear();
+                  await this.resetUnlocked();
+                  return { cleared: true };
+                },
               },
-            },
-          );
-        },
-      });
-    });
+            );
+          },
+        });
+      }),
+    );
   }
 
   fetchAppChangeLog = memoizee(

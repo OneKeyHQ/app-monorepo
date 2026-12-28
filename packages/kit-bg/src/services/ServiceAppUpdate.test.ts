@@ -3222,6 +3222,38 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(service.updateAt).toBe(0);
     });
 
+    test('withdraws the attempt and cancels foreground work before deleting either cache', async () => {
+      const { AppUpdate, BundleUpdate } = jest.requireMock<{
+        AppUpdate: { clearPackage: jest.Mock };
+        BundleUpdate: { clearDownload: jest.Mock };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const calls: string[] = [];
+      const onCancel = () =>
+        calls.push(atomValue.currentUpdateAttemptId ?? 'retired');
+      appEventBus.on(EAppEventBusNames.CancelAppUpdateTransfer, onCancel);
+      try {
+        resetAtom({
+          latestVersion: '2.0.0',
+          status: EAppUpdateStatus.downloadPackage,
+          currentUpdateAttemptId: 'active',
+        });
+        AppUpdate.clearPackage.mockImplementationOnce(async () => {
+          calls.push('package');
+        });
+        BundleUpdate.clearDownload.mockImplementationOnce(async () => {
+          calls.push('bundle');
+        });
+        jest.spyOn(service, 'fetchAppUpdateInfo').mockResolvedValue(atomValue);
+        await expect(service.clearCache()).resolves.toEqual({ cleared: true });
+        expect(AppUpdate.clearPackage).toHaveBeenCalledWith({
+          cancelIncoming: true,
+        });
+        expect(calls).toEqual(['retired', 'package', 'bundle']);
+      } finally {
+        appEventBus.off(EAppEventBusNames.CancelAppUpdateTransfer, onCancel);
+      }
+    });
+
     test('withdraws and retires active transfers, pending tasks, recovery offers, and open command sessions across seeds', async () => {
       const {
         Event: PolicyEvent,
@@ -3242,6 +3274,15 @@ describe('ServiceAppUpdate state transitions', () => {
           currentUpdateAttemptId: 'inflight-attempt-1',
           updateStrategy: EUpdateStrategy.silent,
         });
+        await expect(
+          service.runUpdateStep({
+            policy: operationPolicy,
+            id: 'concurrent-assess',
+            kind: 'open',
+            state: PolicyState.Assess,
+            command: PolicyEvent.Check,
+          }),
+        ).resolves.toMatchObject({ kind: 'action', method: 'onReadRelease' });
         const openReply = await service.runUpdateStep({
           policy: operationPolicy,
           id: 'session-inflight-1',
@@ -3258,6 +3299,21 @@ describe('ServiceAppUpdate state transitions', () => {
         expect(cancelEvents).toHaveLength(1);
         expect(atomValue.status).toBe(EAppUpdateStatus.done);
         expect(atomValue.currentUpdateAttemptId).toBeUndefined();
+
+        await expect(
+          service.runUpdateStep({
+            policy: operationPolicy,
+            id: 'concurrent-assess',
+            kind: 'return',
+            method: 'onReadRelease',
+            step: 1,
+            result: PolicyEvent.Stale,
+          }),
+        ).resolves.toMatchObject({
+          kind: 'done',
+          state: PolicyState.Stopped,
+          event: PolicyEvent.Stale,
+        });
 
         // Retired command session rejects late return messages with Conflict, and late download receipt cannot write back
         await expect(
@@ -3339,6 +3395,27 @@ describe('ServiceAppUpdate state transitions', () => {
         expect(atomValue.status).toBe(EAppUpdateStatus.ready);
         await service.releaseUiInstall(leaseId!);
 
+        resetPendingTask({
+          status: EPendingInstallTaskStatus.pending,
+          type: EPendingInstallTaskType.appInstall,
+          targetAppVersion: '2.0.0',
+        });
+        AppUpdate.prepareQuitInstall.mockRejectedValueOnce(
+          buildUpdateError({
+            code: EUpdateErrorCode.installFailed,
+            step: 'install',
+          }),
+        );
+        await expect(service.clearCache()).resolves.toEqual({ cleared: false });
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(
+          undefined,
+          undefined,
+          { forCacheClear: true },
+        );
+        expect(AppUpdate.clearPackage).not.toHaveBeenCalled();
+        expect(pendingInstallTaskValue).toBeDefined();
+        expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+
         AppUpdate.clearPackage.mockRejectedValueOnce(
           buildUpdateError({
             code: EUpdateErrorCode.installFailed,
@@ -3346,7 +3423,7 @@ describe('ServiceAppUpdate state transitions', () => {
           }),
         );
         await expect(service.clearCache()).resolves.toEqual({ cleared: false });
-        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(undefined);
+        expect(pendingInstallTaskValue).toBeDefined();
         expect(atomValue.status).toBe(EAppUpdateStatus.ready);
       } finally {
         platformEnv.isDesktop = prevDesktop;
@@ -6846,6 +6923,52 @@ describe('ServiceAppUpdate failedRecoveryTimer retry limit', () => {
 
     await jest.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
     expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+  });
+
+  test('commits the third terminal failure and its cooldown together, including after a rejected write', async () => {
+    const { updateStore } =
+      jest.requireActual<typeof import('./appUpdateStorage')>(
+        './appUpdateStorage',
+      );
+    const target = '1.0.0:403';
+    const key = `transfer:${target}`;
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '403',
+      status: EAppUpdateStatus.downloadPackage,
+      currentUpdateAttemptId: 'final',
+      updateStrategy: EUpdateStrategy.silent,
+      fullFlowRetryByTarget: { [key]: { count: 2, updatedAt: Date.now() } },
+    });
+    const fail = () =>
+      service.downloadPackageFailed(
+        { code: EUpdateErrorCode.networkError, step: 'download' },
+        { attemptId: 'final', terminal: true },
+      );
+    const writer = jest
+      .spyOn(updateStore, 'set')
+      .mockRejectedValueOnce(new Error('storage unavailable'));
+    try {
+      await expect(fail()).resolves.toBe(false);
+      expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackage);
+      expect(atomValue.fullFlowRetryByTarget?.[key]?.count).toBe(2);
+      expect(atomValue.freezeUntil).toBeFalsy();
+      writer.mockClear();
+      await expect(fail()).resolves.toBe(true);
+      expect(writer).toHaveBeenCalledTimes(1);
+    } finally {
+      writer.mockRestore();
+    }
+    const restarted = createService();
+    await restarted.reconcileAppShellPackage();
+    await jest.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+    expect(atomValue.fullFlowRetryByTarget?.[key]?.count).toBe(3);
+    expect(atomValue.downloadRetryExhausted).toBe(true);
+    expect(atomValue.freezeUntil).toBeGreaterThan(Date.now());
+    expect(atomValue.ignoredTargets?.[target]?.reason).toBe(
+      'DOWNLOAD_RETRY_EXHAUSTED',
+    );
+    await expect(restarted.canDownloadCurrentTarget()).resolves.toBe(false);
   });
 
   test.each(['write', 'replace'])(

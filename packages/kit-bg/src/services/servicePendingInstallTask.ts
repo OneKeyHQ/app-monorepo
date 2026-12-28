@@ -115,6 +115,27 @@ export function getTargetKey(taskOrTarget: {
   return `${taskOrTarget.targetAppVersion}:${taskOrTarget.targetBundleVersion}`;
 }
 
+// Startup and quit must agree on the exact receipt owned by the queued installer.
+export function getMatchingInstallerUrl(
+  appInfo: IAppUpdateInfo,
+  payload: IAppUpdateInstallTaskPayload,
+) {
+  const receipt = appInfo.downloadedEvent;
+  const sha512 = shellReceiptDigest(payload, receipt);
+  if (
+    !receipt?.downloadUrl ||
+    receipt.downloadUrl !== payload.downloadUrl ||
+    !sameSha256(receipt.sha256, payload.sha256) ||
+    receipt.sha512 !== sha512 ||
+    receipt.signature !== payload.signature ||
+    (appInfo.sha256 && !sameSha256(appInfo.sha256, payload.sha256)) ||
+    (appInfo.sha512 && appInfo.sha512 !== sha512) ||
+    receipt.latestVersion !== payload.latestVersion
+  )
+    return undefined;
+  return receipt.downloadUrl;
+}
+
 export async function readNativeBuildIdentity(): Promise<{
   nativeAppVersion: string | undefined;
   nativeBuildNumber: string | undefined;
@@ -2358,18 +2379,8 @@ class ServicePendingInstallTask {
         });
       }
       const appInfo = await updateStore.get();
-      const downloadUrl = appInfo.downloadedEvent?.downloadUrl;
-      const sha512 = shellReceiptDigest(payload, appInfo.downloadedEvent);
-      if (
-        !downloadUrl ||
-        downloadUrl !== payload.downloadUrl ||
-        !sameSha256(appInfo.downloadedEvent?.sha256, payload.sha256) ||
-        appInfo.downloadedEvent?.sha512 !== sha512 ||
-        appInfo.downloadedEvent?.signature !== payload.signature ||
-        (appInfo.sha256 && !sameSha256(appInfo.sha256, payload.sha256)) ||
-        (appInfo.sha512 && appInfo.sha512 !== sha512) ||
-        appInfo.downloadedEvent?.latestVersion !== payload.latestVersion
-      ) {
+      const downloadUrl = getMatchingInstallerUrl(appInfo, payload);
+      if (!downloadUrl) {
         throw createUpdateError({
           code: EUpdateErrorCode.packageMissing,
           step: 'install',
@@ -3005,15 +3016,6 @@ class ServicePendingInstallTask {
               ? ((rawTask as { status?: unknown }).status ?? null)
               : null,
         });
-        const logNoTask = () => {
-          defaultLogger.app.appUpdate.pendingTaskValidation({
-            traceId,
-            requestSeq,
-            isValid: false,
-            invalidReason: 'no_task',
-            ...this.buildTaskLogFields(null),
-          });
-        };
         const isCrashedBundleTask =
           !!failedOta &&
           !!rawTask &&
@@ -3021,16 +3023,24 @@ class ServicePendingInstallTask {
           rawTask.type === EPendingInstallTaskType.jsBundleSwitch &&
           rawTask.targetAppVersion === failedOta.appVersion &&
           rawTask.targetBundleVersion === failedOta.bundleVersion;
-        if (failedOta && (!rawTask || isCrashedBundleTask)) {
-          if (!rawTask) {
-            logNoTask();
-          } else {
-            started = true;
-            processedTaskSnapshot = rawTask;
-          }
+        if (isCrashedBundleTask) {
+          started = true;
+          processedTaskSnapshot = rawTask;
           return PolicyEvent.BootFailed as const;
         }
         if (!rawTask) {
+          const noTask = () => {
+            defaultLogger.app.appUpdate.pendingTaskValidation({
+              traceId,
+              requestSeq,
+              isValid: false,
+              invalidReason: 'no_task',
+              ...this.buildTaskLogFields(null),
+            });
+            return failedOta
+              ? (PolicyEvent.BootFailed as const)
+              : (PolicyEvent.NoTask as const);
+          };
           if (platformEnv.isDesktop) {
             const appInfo = await updateStore.get();
             return Machine.flow(
@@ -3049,10 +3059,7 @@ class ServicePendingInstallTask {
                   appInfo.readyAt + PENDING_INSTALL_TASK_TTL_MS > Date.now(),
               },
               {
-                false: () => {
-                  logNoTask();
-                  return PolicyEvent.NoTask as const;
-                },
+                false: noTask,
                 true: () => {
                   // Older clients could persist ready without a pending task.
                   // Defer migration mutation to onMigrateLegacy.
@@ -3062,8 +3069,7 @@ class ServicePendingInstallTask {
               },
             );
           }
-          logNoTask();
-          return PolicyEvent.NoTask as const;
+          return noTask();
         }
         started = true;
         processedTaskSnapshot = rawTask as Partial<IPendingInstallTask>;
@@ -3252,6 +3258,8 @@ class ServicePendingInstallTask {
           return null;
         },
         onMigrateLegacy: async () => {
+          // A prior OTA failure quarantines only that bundle. A verified
+          // desktop installer still owns its original startup window.
           await ensureControlCleaned();
           if (!legacyAppInfo) return PolicyEvent.Rejected as const;
           await this.syncPendingInstallTaskWithReleaseInfo({

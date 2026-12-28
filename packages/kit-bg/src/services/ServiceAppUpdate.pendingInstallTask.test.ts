@@ -359,6 +359,144 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
     expect(pendingTaskValue).toBeUndefined();
   });
 
+  const installer = {
+    latestVersion: '2.0.0',
+    downloadUrl: 'https://cdn.onekey.so/OneKey-2.0.0.zip',
+    sha256: 'b'.repeat(64),
+  };
+
+  test.each([
+    [false, 'reset'],
+    [true, 'reset'],
+    [false, 'downgrade'],
+    [true, 'downgrade'],
+  ] as const)(
+    'foreground recovery cannot re-arm a revoked quit install (mac=%s, %s)',
+    async (isMac, operation) => {
+      const env = require('@onekeyhq/shared/src/platformEnv').default;
+      const {
+        AppUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const prevMac = env.isDesktopMac;
+      env.isDesktopMac = isMac;
+      const revoked = Promise.withResolvers<void>();
+      const reply = Promise.withResolvers<void>();
+      try {
+        resetAppUpdateState({
+          ...installer,
+          status: EAppUpdateStatus.verifyPackage,
+          updateStrategy: EUpdateStrategy.silent,
+          downloadedEvent: installer,
+        });
+        await expect(service.readyToInstall()).resolves.toBe('Published');
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(1);
+        jest.spyOn(service, 'canRestartForUpdate').mockResolvedValue(false);
+        mockReleaseInfoForFetch({
+          ...installer,
+          version: installer.latestVersion,
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        // Electron revokes the intent before the renderer receives its IPC reply.
+        AppUpdate.prepareQuitInstall.mockImplementationOnce(() => {
+          revoked.resolve();
+          return reply.promise;
+        });
+        const withdraw =
+          operation === 'reset'
+            ? service.reset()
+            : service.fetchAppUpdateInfo(true);
+        await revoked.promise;
+        const launch = service.reconcileForeground();
+        await jest.advanceTimersByTimeAsync(0);
+        reply.resolve();
+        await Promise.all([withdraw, launch]);
+        expect(appUpdateState.status).toBe(
+          operation === 'reset'
+            ? EAppUpdateStatus.done
+            : EAppUpdateStatus.notify,
+        );
+        expect(pendingTaskValue).toBeUndefined();
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(2);
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenLastCalledWith(
+          undefined,
+          {
+            latestVersion: installer.latestVersion,
+            downloadUrl: installer.downloadUrl,
+          },
+        );
+      } finally {
+        reply.resolve();
+        env.isDesktopMac = prevMac;
+      }
+    },
+  );
+
+  test.each(['receipt', 'strategy'])(
+    'a pending installer cannot re-arm a different %s for the same version',
+    async (changed) => {
+      const {
+        AppUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      resetAppUpdateState({
+        ...installer,
+        status: EAppUpdateStatus.verifyPackage,
+        updateStrategy: EUpdateStrategy.silent,
+        downloadedEvent: installer,
+      });
+      await expect(service.readyToInstall()).resolves.toBe('Published');
+      AppUpdate.prepareQuitInstall.mockClear();
+      jest.spyOn(service, 'canRestartForUpdate').mockResolvedValue(false);
+      const replacement = { ...installer, sha256: 'c'.repeat(64) };
+      resetAppUpdateState({
+        ...appUpdateState,
+        ...(changed === 'receipt'
+          ? { ...replacement, downloadedEvent: replacement }
+          : { updateStrategy: EUpdateStrategy.manual }),
+      });
+      await service.reconcileForeground();
+      expect(pendingTaskValue?.status).toBe('pending');
+      expect(AppUpdate.prepareQuitInstall).not.toHaveBeenCalled();
+    },
+  );
+
+  test('a previous OTA crash does not suppress an unrelated legacy desktop installer', async () => {
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const previous = globalThis.desktopApi;
+    Object.assign(globalThis, {
+      desktopApi: { processStartAt: Date.now() - 1000 },
+    });
+    try {
+      failedOtaTarget = { appVersion: '1.0.0', bundleVersion: '9' };
+      const readyAt = Date.now() - 60_000;
+      resetAppUpdateState({
+        ...installer,
+        status: EAppUpdateStatus.ready,
+        updateStrategy: EUpdateStrategy.manual,
+        readyAt,
+        downloadedEvent: installer,
+      });
+      await service.reconcileForeground();
+      expect(appUpdateState.ignoredTargets?.['1.0.0:9']?.reason).toBe(
+        'BOOT_FAILED',
+      );
+      expect(AppUpdate.installPackage).toHaveBeenCalledTimes(1);
+      expect(AppUpdate.installPackage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          latestVersion: installer.latestVersion,
+          installSource: 'startup',
+        }),
+      );
+      expect(pendingTaskValue).toMatchObject({
+        createdAt: readyAt,
+        status: 'applied_waiting_verify',
+      });
+    } finally {
+      globalThis.desktopApi = previous;
+    }
+  });
+
   test('a stale package loss cannot invalidate a later release', async () => {
     setReadyState({ status: EAppUpdateStatus.ready });
     const expected = appUpdateState;

@@ -537,6 +537,7 @@ function resetAllMocks() {
 
   // OK-58962: these are module-level and leak across tests if not reset —
   // a stale `true` here would silently defer every later first-launch test.
+  mockPlatformEnv.isExtension = false;
   mockPlatformEnv.isExtensionUiStandaloneWindow = false;
   mockPlatformEnv.isExtensionUiSidePanel = false;
   sidePanelUiState.hasReceivedPushedModal = false;
@@ -627,7 +628,19 @@ describe('Utility functions', () => {
   });
 
   describe('isShowAppUpdateUIWhenUpdating', () => {
-    test('seamless strategy always returns false', () => {
+    test.each([EUpdateStrategy.silent, EUpdateStrategy.seamless])(
+      'manual install is actionable after automatic delivery (%s)',
+      (updateStrategy) => {
+        expect(
+          isShowAppUpdateUIWhenUpdating({
+            updateStrategy,
+            updateStatus: EAppUpdateStatus.manualInstall,
+          }),
+        ).toBe(true);
+      },
+    );
+
+    test('seamless ready stays hidden', () => {
       expect(
         isShowAppUpdateUIWhenUpdating({
           updateStrategy: EUpdateStrategy.seamless,
@@ -647,7 +660,7 @@ describe('Utility functions', () => {
       }
     });
 
-    test('silent strategy only surfaces at ready so background retries and self-healing stay imperceptible', () => {
+    test('silent retries stay hidden until a package is ready', () => {
       expect(
         isShowAppUpdateUIWhenUpdating({
           updateStrategy: EUpdateStrategy.silent,
@@ -665,7 +678,6 @@ describe('Utility functions', () => {
         EAppUpdateStatus.verifyPackage,
         EAppUpdateStatus.verifyPackageFailed,
         EAppUpdateStatus.updateIncomplete,
-        EAppUpdateStatus.manualInstall,
         EAppUpdateStatus.failed,
       ]) {
         expect(
@@ -4714,124 +4726,133 @@ describe('useAppUpdateInfo useEffect', () => {
       },
     );
 
-    test('mid-session periodic sync promptForce event opens mandatory force update preview', async () => {
-      mockPlatformEnv.isDesktop = true;
-      setAtom({
-        status: EAppUpdateStatus.done,
-        latestVersion: '1.0.0',
-        updateStrategy: EUpdateStrategy.manual,
-      });
-      svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
-
-      const hooks = requireFreshHooks();
-      const hook = renderHook(() => hooks.useAppUpdateInfo(false, true));
-      await act(async () => {
-        await jest.runAllTimersAsync();
-      });
-      nav.pushFullModal.mockClear();
-
-      setAtom({
-        status: EAppUpdateStatus.notify,
-        latestVersion: '3.0.0',
-        updateStrategy: EUpdateStrategy.force,
-        downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
-      });
-      await act(async () => {
-        appEventBus.emitToSelf({
-          type: EAppEventBusNames.StartAutoDownloadUpdate,
-          payload: {
-            decision: 'appShellUpdate',
-            intent: updateIntent(mockAtomHolder.value),
-            promptForce: true,
-          },
+    test.each(['desktop', 'extension', 'sidePanel'])(
+      'mid-session periodic sync promptForce event opens mandatory force update preview on %s',
+      async (surface) => {
+        mockPlatformEnv.isDesktop = surface === 'desktop';
+        mockPlatformEnv.isExtension = surface !== 'desktop';
+        mockPlatformEnv.isExtensionUiSidePanel = surface === 'sidePanel';
+        setAtom({
+          status: EAppUpdateStatus.done,
+          latestVersion: '1.0.0',
+          updateStrategy: EUpdateStrategy.manual,
         });
-        await jest.runAllTimersAsync();
-      });
+        svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
 
-      expect(nav.pushFullModal).toHaveBeenCalledWith(
-        'AppUpdateModal',
-        expect.objectContaining({
-          screen: 'UpdatePreview',
-          params: expect.objectContaining({
-            latestVersion: '3.0.0',
-            isForceUpdate: true,
-          }),
-        }),
-      );
-      hook.unmount();
-    });
+        const hooks = requireFreshHooks();
+        const hook = renderHook(() => hooks.useAppUpdateInfo(false, true));
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+        nav.pushFullModal.mockClear();
 
-    test('rejects stale promptForce when status already left notify or intent changed before scheduled navigation', async () => {
-      mockPlatformEnv.isDesktop = true;
-      setAtom({
-        status: EAppUpdateStatus.done,
-        latestVersion: '1.0.0',
-        updateStrategy: EUpdateStrategy.manual,
-      });
-      svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
+        setAtom({
+          status: EAppUpdateStatus.notify,
+          latestVersion: '3.0.0',
+          updateStrategy: EUpdateStrategy.force,
+          downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
+        });
+        await act(async () => {
+          appEventBus.emitToSelf({
+            type: EAppEventBusNames.StartAutoDownloadUpdate,
+            payload: {
+              decision: 'appShellUpdate',
+              intent: updateIntent(mockAtomHolder.value),
+              promptForce: true,
+            },
+          });
+          await jest.runAllTimersAsync();
+        });
 
-      const hooks = requireFreshHooks();
-      const hook = renderHook(() => hooks.useAppUpdateInfo(false, true));
-      await act(async () => {
-        await jest.runAllTimersAsync();
-      });
-      nav.pushFullModal.mockClear();
-
-      // Case 1: status is already downloadPackage when promptForce arrives
-      const activeDownload = {
-        status: EAppUpdateStatus.downloadPackage,
-        latestVersion: '3.0.0',
-        updateAt: 0,
-        updateStrategy: EUpdateStrategy.force,
-        downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
-      };
-      setAtom(activeDownload);
-      await act(async () => {
-        appEventBus.emitToSelf({
-          type: EAppEventBusNames.StartAutoDownloadUpdate,
-          payload: {
-            decision: 'appShellUpdate',
-            intent: updateIntent({
-              ...activeDownload,
-              status: EAppUpdateStatus.notify,
+        expect(nav.pushFullModal).toHaveBeenCalledWith(
+          'AppUpdateModal',
+          expect.objectContaining({
+            screen: 'UpdatePreview',
+            params: expect.objectContaining({
+              latestVersion: '3.0.0',
+              isForceUpdate: true,
             }),
-            promptForce: true,
-          },
-        });
-        await jest.runAllTimersAsync();
-      });
-      expect(nav.pushFullModal).not.toHaveBeenCalled();
+          }),
+        );
+        hook.unmount();
+      },
+    );
 
-      // Case 2: status was notify at dispatch, but moved to downloadPackage before scheduled UI callback runs
-      const notifySnap = {
-        status: EAppUpdateStatus.notify,
-        latestVersion: '3.0.0',
-        updateAt: 0,
-        updateStrategy: EUpdateStrategy.force,
-        downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
-      };
-      setAtom(notifySnap);
-      svc.getUpdateInfo
-        .mockResolvedValueOnce(notifySnap)
-        .mockResolvedValueOnce({
-          ...notifySnap,
+    test.each(['desktop', 'extension'])(
+      'rejects stale promptForce when status already left notify or intent changed before scheduled navigation on %s',
+      async (surface) => {
+        mockPlatformEnv.isDesktop = surface === 'desktop';
+        mockPlatformEnv.isExtension = surface === 'extension';
+        setAtom({
+          status: EAppUpdateStatus.done,
+          latestVersion: '1.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
+
+        const hooks = requireFreshHooks();
+        const hook = renderHook(() => hooks.useAppUpdateInfo(false, true));
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+        nav.pushFullModal.mockClear();
+
+        // Case 1: status is already downloadPackage when promptForce arrives
+        const activeDownload = {
           status: EAppUpdateStatus.downloadPackage,
-          currentUpdateAttemptId: 'started-meanwhile',
+          latestVersion: '3.0.0',
+          updateAt: 0,
+          updateStrategy: EUpdateStrategy.force,
+          downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
+        };
+        setAtom(activeDownload);
+        await act(async () => {
+          appEventBus.emitToSelf({
+            type: EAppEventBusNames.StartAutoDownloadUpdate,
+            payload: {
+              decision: 'appShellUpdate',
+              intent: updateIntent({
+                ...activeDownload,
+                status: EAppUpdateStatus.notify,
+              }),
+              promptForce: true,
+            },
+          });
+          await jest.runAllTimersAsync();
         });
-      await act(async () => {
-        appEventBus.emitToSelf({
-          type: EAppEventBusNames.StartAutoDownloadUpdate,
-          payload: {
-            decision: 'appShellUpdate',
-            intent: updateIntent(notifySnap),
-            promptForce: true,
-          },
+        expect(nav.pushFullModal).not.toHaveBeenCalled();
+
+        // Case 2: status was notify at dispatch, but moved to downloadPackage before scheduled UI callback runs
+        const notifySnap = {
+          status: EAppUpdateStatus.notify,
+          latestVersion: '3.0.0',
+          updateAt: 0,
+          updateStrategy: EUpdateStrategy.force,
+          downloadUrl: 'https://cdn.onekey.so/app-3.0.0.dmg',
+        };
+        setAtom(notifySnap);
+        svc.getUpdateInfo
+          .mockResolvedValueOnce(notifySnap)
+          .mockResolvedValueOnce({
+            ...notifySnap,
+            status: EAppUpdateStatus.downloadPackage,
+            currentUpdateAttemptId: 'started-meanwhile',
+          });
+        await act(async () => {
+          appEventBus.emitToSelf({
+            type: EAppEventBusNames.StartAutoDownloadUpdate,
+            payload: {
+              decision: 'appShellUpdate',
+              intent: updateIntent(notifySnap),
+              promptForce: true,
+            },
+          });
+          await jest.runAllTimersAsync();
         });
-        await jest.runAllTimersAsync();
-      });
-      expect(nav.pushFullModal).not.toHaveBeenCalled();
-      hook.unmount();
-    });
+        expect(nav.pushFullModal).not.toHaveBeenCalled();
+        hook.unmount();
+      },
+    );
 
     test('web-only useAppUpdateInfo toUpdatePreviewPage activates waiting Service Worker and reloads', async () => {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -5633,7 +5654,7 @@ describe('onUpdateAction', () => {
     const hooks = requireFreshHooks();
     const { result } = renderHook(() => hooks.useAppUpdateInfo(false, false));
     act(() => {
-      result.current.onUpdateActionWithInfo({
+      void result.current.onUpdateActionWithInfo({
         ...mockAtomHolder.value,
         status: EAppUpdateStatus.notify,
         latestVersion: '3.0.0',
@@ -5659,6 +5680,28 @@ describe('onUpdateAction', () => {
     );
   });
 
+  test('a delayed menu preview rechecks eligibility immediately before navigation', async () => {
+    setAtom({
+      status: EAppUpdateStatus.notify,
+      latestVersion: '3.0.0',
+      updateStrategy: EUpdateStrategy.force,
+    });
+    const hooks = requireFreshHooks();
+    const { result } = renderHook(() => hooks.useAppUpdateInfo(false, false));
+    const canOpen = jest.fn(async () => false);
+    await act(async () => {
+      const pending = result.current.onUpdateActionWithInfo(
+        mockAtomHolder.value,
+        canOpen,
+      );
+      await jest.runAllTimersAsync();
+      await pending;
+    });
+    expect(canOpen).toHaveBeenCalledWith(mockAtomHolder.value);
+    expect(nav.pushFullModal).not.toHaveBeenCalled();
+    expect(nav.pushModal).not.toHaveBeenCalled();
+  });
+
   test('a newly checked force snapshot opens the full update preview', async () => {
     setAtom({
       status: EAppUpdateStatus.done,
@@ -5668,7 +5711,7 @@ describe('onUpdateAction', () => {
     const hooks = requireFreshHooks();
     const { result } = renderHook(() => hooks.useAppUpdateInfo(false, false));
     act(() => {
-      result.current.onUpdateActionWithInfo({
+      void result.current.onUpdateActionWithInfo({
         ...mockAtomHolder.value,
         status: EAppUpdateStatus.notify,
         latestVersion: '3.0.0',

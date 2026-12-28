@@ -39,7 +39,7 @@ export const HOST_SOURCE_FILES = [
   'packages/kit/src/components/AppUpdate/updateRetry.ts',
   'packages/kit/src/components/AppUpdate/updateDialogs.tsx',
   'packages/kit/src/components/AppUpdate/updateStrategy.ts',
-  'packages/kit/src/components/TabPageHeader/components/HeaderUpdateButton.tsx',
+  'packages/kit/src/components/TabPageHeader/components/HeaderUpdateButton.desktop.tsx',
   'packages/kit/src/components/TabPageHeader/components/UpdateCapsule.desktop.tsx',
   'packages/kit/src/components/TabPageHeader/components/UpdateVerifyReceipt.tsx',
   'packages/kit/src/views/AppUpdate/pages/DownloadVerify.tsx',
@@ -137,6 +137,45 @@ function extractEnumMember(node) {
   return null;
 }
 
+// Expand finite, immutable choices. Unknown expressions must not create
+// entrypoints just because another host uses the same command.
+function entryChoices(path) {
+  const { node } = path;
+  const member = extractEnumMember(node);
+  if (member) return [member];
+  if (path.isConditionalExpression()) {
+    return [
+      ...new Set([
+        ...entryChoices(path.get('consequent')),
+        ...entryChoices(path.get('alternate')),
+      ]),
+    ];
+  }
+  if (!path.isIdentifier()) return [];
+  const binding = path.scope.getBinding(node.name);
+  if (!binding?.constant) return [];
+  if (binding.path.isVariableDeclarator()) {
+    const init = binding.path.get('init');
+    if (init.isConditionalExpression()) return entryChoices(init);
+    if (
+      init.isMemberExpression() &&
+      init.node.computed &&
+      getCalleeText(init.node.object) === 'PolicyState' &&
+      getCalleeText(init.node.property) === 'Machine.rules.WithdrawSeed'
+    ) {
+      return ['Pending', 'Ready', 'RetryDownload', 'Recovery'];
+    }
+  }
+  const annotation = binding.identifier.typeAnnotation?.typeAnnotation;
+  if (annotation?.type !== 'TSUnionType') return [];
+  return annotation.types.flatMap((type) => {
+    const name = type.typeName;
+    return name?.type === 'TSQualifiedName' && name.left.name === 'PolicyEvent'
+      ? [name.right.name]
+      : [];
+  });
+}
+
 function enclosingFunctionName(path) {
   let cur = path.getFunctionParent();
   while (cur) {
@@ -232,7 +271,7 @@ const NESTED_MACHINE_PATTERNS = [
 
 const EVENT_BUS_PATTERNS = [
   ['appEventBus.emit', '广播全局 EventBus 异步事件'],
-  ['retireOpenCommandSessions', '强制作废所有打开的命令会话'],
+  ['retireTransferCommandSessions', '仅作废未完成的传输及重试命令会话'],
   ['cancelTransfer', '中止在途下载/验签传输任务'],
 ];
 
@@ -498,9 +537,10 @@ export function extractHostMap({
           baseName === 'runLocal' ||
           baseName === 'createOwner'
         ) {
-          const [seedArg, cmdArg] = path.node.arguments;
-          const seed = extractEnumMember(seedArg);
-          const cmd = extractEnumMember(cmdArg);
+          const args = path.get('arguments');
+          if (args.length < 2) return;
+          const seeds = entryChoices(args[0]);
+          const commands = entryChoices(args[1]);
           const fnContext = enclosingFunctionName(path);
           const record = {
             file: relFile,
@@ -509,27 +549,11 @@ export function extractHostMap({
             context: fnContext,
             excerpt: buildExcerpt(lines, line, Math.min(endLine, line + 8), 8),
           };
-          if (seed && cmd) {
-            addEntry(`${seed}:${cmd}`, record);
-          } else if (cmd === 'Withdraw') {
-            for (const s of ['Pending', 'Ready', 'RetryDownload', 'Recovery']) {
-              addEntry(`${s}:Withdraw`, {
+          for (const seed of seeds) {
+            for (const cmd of commands) {
+              addEntry(`${seed}:${cmd}`, {
                 ...record,
-                dynamicSeed: 'WithdrawSeed',
-              });
-            }
-          } else if (cmd === 'Startup') {
-            for (const s of ['Pending', 'Cold']) {
-              addEntry(`${s}:Startup`, {
-                ...record,
-                dynamicSeed: 'Pending|Cold',
-              });
-            }
-          } else if (cmd === 'Accept') {
-            for (const s of ['Store', 'ForcedStore']) {
-              addEntry(`${s}:Accept`, {
-                ...record,
-                dynamicSeed: 'Store|ForcedStore',
+                ...(seeds.length > 1 && { dynamicSeed: seeds.join('|') }),
               });
             }
           }

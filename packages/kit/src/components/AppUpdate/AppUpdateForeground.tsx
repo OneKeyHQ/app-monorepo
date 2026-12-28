@@ -50,10 +50,7 @@ import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { runAfterTokensDone } from '../../hooks/useRunAfterTokensDone';
 import { whenAppUnlocked } from '../../utils/passwordUtils';
-import {
-  prepareFeaturedDialog,
-  tryShowFeaturedDialog,
-} from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
+import { prepareFeaturedDialog } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
 import { runFromSnapshot } from './commandClient';
 import { runReleaseAssessment } from './releaseAssessment';
@@ -264,8 +261,12 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       guard?: { expectedIntent: string; requireNotify?: boolean },
     ) => {
       scheduleUpdateUi(async () => {
-        const currentAppUpdateInfo =
+        const snapshot =
           await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        const showFeatured = await prepareFeaturedDialog(true, snapshot);
+        const currentAppUpdateInfo = showFeatured
+          ? await backgroundApiProxy.serviceAppUpdate.getUpdateInfo()
+          : snapshot;
         await Machine.flow(
           'GuardRevision',
           {
@@ -278,7 +279,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           {
             Discard: async () => undefined,
             Commit: async () => {
-              if (await tryShowFeaturedDialog(true)) return;
+              if (showFeatured) {
+                showFeatured();
+                return;
+              }
               const pushModal = isFull
                 ? navigation.pushFullModal
                 : navigation.pushModal;
@@ -1149,8 +1153,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                       !disposed &&
                       !!capturedIntent &&
                       capturedIntent === updateIntent(info) &&
-                      info.status === EAppUpdateStatus.notify &&
-                      !!(platformEnv.isNative || platformEnv.isDesktop),
+                      info.status === EAppUpdateStatus.notify,
                     release: {
                       response: info,
                       isNeedUpdate: !!evaluation.shouldUpdate,

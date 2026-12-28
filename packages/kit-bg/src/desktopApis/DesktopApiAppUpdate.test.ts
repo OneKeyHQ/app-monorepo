@@ -704,6 +704,40 @@ test('clearing update cache cancels an active download and a new download waits 
   expect((await newDownload)?.downloadUrl).toBe(downloadUrl);
 });
 
+test('Settings cleanup rejects late package and ASC requests instead of starting them after deletion', async () => {
+  const { api, params } = await preparePackage('darwin');
+  const clear = api.clearUpdateCache({ cancelIncoming: true });
+  const download = api.downloadPackage({
+    downloadUrl: artifactUrlFor('darwin', '6.0.0'),
+    latestVersion: '6.0.0',
+    sha256: mockSha256,
+  });
+  const asc = api.downloadASC(params);
+  await Promise.all([
+    clear,
+    expect(download).rejects.toThrow('"code":"CANCELLED"'),
+    expect(asc).rejects.toThrow('"code":"CANCELLED"'),
+  ]);
+  expect(api.downloadedEvent).toBeUndefined();
+});
+
+test('Settings cleanup also retires requests queued during routine cleanup', async () => {
+  const api = createApi('darwin');
+  const routine = api.clearUpdateCache();
+  const queued = api.downloadPackage({
+    downloadUrl: artifactUrlFor('darwin', '6.0.0'),
+    latestVersion: '6.0.0',
+    sha256: mockSha256,
+  });
+  const settings = api.clearUpdateCache({ cancelIncoming: true });
+  await Promise.all([
+    routine,
+    settings,
+    expect(queued).rejects.toThrow('"code":"CANCELLED"'),
+  ]);
+  expect(mockDownloadNodeFile).not.toHaveBeenCalled();
+});
+
 test('clearing update cache cancels a stalled ASC request', async () => {
   const { api, params } = await preparePackage('darwin');
   delete process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION;
@@ -862,6 +896,10 @@ test('macOS staged package cannot be cleared and remains installable', async () 
     stageMacUpdate: (record: { downloadedFile: string }) => Promise<void>;
   };
   await internal.stageMacUpdate(internal.readRecord());
+  await expect(
+    api.prepareQuitInstall(undefined, undefined, { forCacheClear: true }),
+  ).rejects.toThrow('"code":"INSTALL_FAILED"');
+  await expect(api.prepareQuitInstall(undefined)).resolves.toBeUndefined();
   await expect(api.clearUpdateCache()).rejects.toThrow(
     '"code":"INSTALL_FAILED"',
   );

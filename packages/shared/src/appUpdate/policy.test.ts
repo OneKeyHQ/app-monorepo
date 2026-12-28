@@ -680,43 +680,33 @@ describe('update checkpoints and action dispatch', () => {
     expect(Machine.rules.PreviewHelp({ forced: true })).toBe(true);
     expect(Machine.rules.PreviewHelp({ forced: false })).toBe(false);
 
-    // VersionUpToDate treats staleRemote (remote older or initial 0.0.0) and invalidRemote (empty) as up to date
+    const matching = {
+      missing: false,
+      sameApp: true,
+      sameBundle: true,
+      hidden: false,
+    };
+    expect(Machine.rules.VersionUpToDate(matching)).toBe(true);
+    expect(Machine.rules.VersionUpToDate({ ...matching, sameApp: false })).toBe(
+      false,
+    );
     expect(
-      Machine.rules.VersionUpToDate({ decision: 'staleRemote', hidden: false }),
-    ).toBe(true);
-    expect(
-      Machine.rules.VersionUpToDate({ decision: 'none', hidden: false }),
-    ).toBe(true);
+      Machine.rules.VersionUpToDate({ ...matching, sameBundle: false }),
+    ).toBe(false);
+    expect(Machine.rules.VersionUpToDate({ ...matching, hidden: true })).toBe(
+      false,
+    );
     expect(
       Machine.rules.VersionUpToDate({
-        decision: 'invalidRemote',
-        hidden: false,
+        ...matching,
+        missing: true,
+        sameApp: false,
       }),
     ).toBe(true);
-    expect(
-      Machine.rules.VersionUpToDate({ decision: 'none', hidden: true }),
-    ).toBe(false);
-    expect(
-      Machine.rules.VersionUpToDate({
-        decision: 'appShellUpdate',
-        hidden: false,
-      }),
-    ).toBe(false);
-    expect(
-      Machine.rules.VersionUpToDate({
-        decision: 'jsBundleUpgrade',
-        hidden: false,
-      }),
-    ).toBe(false);
-    expect(
-      Machine.rules.VersionUpToDate({
-        decision: 'jsBundleRollback',
-        hidden: false,
-      }),
-    ).toBe(false);
 
     expect(
       Machine.rules.SettingsVersionItem({
+        manualInstall: false,
         needUpdate: true,
         mode: 'Silent',
         ready: false,
@@ -724,6 +714,7 @@ describe('update checkpoints and action dispatch', () => {
     ).toBe('Current');
     expect(
       Machine.rules.SettingsVersionItem({
+        manualInstall: false,
         needUpdate: true,
         mode: 'Silent',
         ready: true,
@@ -742,6 +733,23 @@ describe('update checkpoints and action dispatch', () => {
       autoDownload: true,
     };
     expect(Machine.rules.HeaderSurface(baseHeader)).toBe('CapsuleIdle');
+    for (const mode of ['Silent', 'Seamless'] as const) {
+      expect(
+        Machine.rules.HeaderSurface({
+          ...baseHeader,
+          mode,
+          manualInstall: true,
+        }),
+      ).toBe('Button');
+      expect(
+        Machine.rules.SettingsVersionItem({
+          needUpdate: true,
+          mode,
+          ready: false,
+          manualInstall: true,
+        }),
+      ).toBe('Upgrade');
+    }
     expect(
       Machine.rules.HeaderSurface({ ...baseHeader, autoDownload: false }),
     ).toBe('CapsuleActive');

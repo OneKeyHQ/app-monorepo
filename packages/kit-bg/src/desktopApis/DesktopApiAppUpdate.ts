@@ -397,7 +397,7 @@ class DesktopApiAppUpdate {
 
   private metadataGeneration = 0;
 
-  private cacheClearPromise?: Promise<void>;
+  private cacheClear?: { promise: Promise<void>; cancelIncoming: boolean };
 
   private macFeedServer?: http.Server;
 
@@ -733,7 +733,10 @@ class DesktopApiAppUpdate {
       : { status: EAppUpdatePackageAvailabilityStatus.notPrepared };
   }
 
-  async clearUpdateCache(): Promise<void> {
+  async clearUpdateCache(options?: {
+    cancelIncoming?: boolean;
+  }): Promise<void> {
+    const cancelIncoming = !!options?.cancelIncoming;
     if (this.installInProgress || this.macStagedIdentity) {
       throw createUpdateError({
         code: EUpdateErrorCode.installFailed,
@@ -743,14 +746,15 @@ class DesktopApiAppUpdate {
     this.quitInstallParams = undefined;
     this.preparingQuitInstall = undefined;
     this.quitInstallGeneration += 1;
-    if (this.cacheClearPromise) {
+    if (this.cacheClear) {
+      if (cancelIncoming) this.cacheClear.cancelIncoming = true;
       try {
-        return await this.cacheClearPromise;
+        return await this.cacheClear.promise;
       } catch (error) {
         throw wrapAppUpdateOperationError(error, 'cleanup');
       }
     }
-    this.cacheClearPromise = (async () => {
+    const promise = (async () => {
       this.activeController?.abort();
       this.metadataGeneration += 1;
       this.metadataControllers.forEach((controller) => controller.abort());
@@ -787,12 +791,24 @@ class DesktopApiAppUpdate {
         // Ignore if legacy cache path is unavailable.
       }
     })();
+    this.cacheClear = { promise, cancelIncoming };
     try {
-      await this.cacheClearPromise;
+      await promise;
     } catch (error) {
       throw wrapAppUpdateOperationError(error, 'cleanup');
     } finally {
-      this.cacheClearPromise = undefined;
+      this.cacheClear = undefined;
+    }
+  }
+
+  // Routine cleanup may queue a fresh download. Settings withdraws the
+  // current transfer, including already queued calls waiting on that cleanup.
+  private async waitForCacheClear(step: 'download' | 'downloadASC') {
+    const clearing = this.cacheClear;
+    if (!clearing) return;
+    if (!clearing.cancelIncoming) await clearing.promise;
+    if (clearing.cancelIncoming) {
+      throw createUpdateError({ code: EUpdateErrorCode.cancelled, step });
     }
   }
 
@@ -848,7 +864,7 @@ class DesktopApiAppUpdate {
   private async downloadPackageInternal(
     params: IDesktopDownloadPackageParams,
   ): Promise<IUpdateDownloadedEvent | null> {
-    if (this.cacheClearPromise) await this.cacheClearPromise;
+    if (this.cacheClear) await this.waitForCacheClear('download');
     if (this.installInProgress) {
       throw createUpdateError({
         code: EUpdateErrorCode.installFailed,
@@ -1052,7 +1068,7 @@ class DesktopApiAppUpdate {
   private async downloadASCInternal(
     params: IInstallUpdateParams,
   ): Promise<boolean> {
-    if (this.cacheClearPromise) await this.cacheClearPromise;
+    if (this.cacheClear) await this.waitForCacheClear('downloadASC');
     if (this.installInProgress) {
       throw createUpdateError({
         code: EUpdateErrorCode.installFailed,
@@ -1373,7 +1389,7 @@ class DesktopApiAppUpdate {
     this.installInProgress = true;
     try {
       // Drain cache clearing/downloads before reading the package to install.
-      if (this.cacheClearPromise) await this.cacheClearPromise;
+      if (this.cacheClear) await this.cacheClear.promise;
       await this.activeDownload;
       this.metadataGeneration += 1;
       this.metadataControllers.forEach((controller) => controller.abort());
@@ -1408,7 +1424,7 @@ class DesktopApiAppUpdate {
     }
     this.installInProgress = true;
     try {
-      if (this.cacheClearPromise) await this.cacheClearPromise;
+      if (this.cacheClear) await this.cacheClear.promise;
       await this.activeDownload;
       this.metadataGeneration += 1;
       this.metadataControllers.forEach((controller) => controller.abort());
@@ -1433,9 +1449,13 @@ class DesktopApiAppUpdate {
       IInstallUpdateParams,
       'latestVersion' | 'downloadUrl'
     >,
+    options?: { forCacheClear?: boolean },
   ): Promise<void> {
     if (!params) {
-      if (this.installInProgress) {
+      if (
+        this.installInProgress ||
+        (options?.forCacheClear && this.macStagedIdentity)
+      ) {
         throw createUpdateError({
           code: EUpdateErrorCode.installFailed,
           step: 'install',

@@ -49,23 +49,32 @@ export const commandStorage: CommandStorage = {
     }),
 };
 
-export async function retireOpenCommandSessions() {
+export async function retireTransferCommandSessions() {
   await write(async () => {
     const raw = await appStorage.getItem(commandKey);
     if (!raw) return;
     try {
       const saved = JSON.parse(raw) as {
         policy?: string;
-        records?: Array<{ pending?: unknown }>;
+        records?: Array<{ command?: string; pending?: unknown }>;
       };
       if (!saved || !Array.isArray(saved.records)) return;
-      const retained = saved.records.filter((item) => !item?.pending);
+      // These commands own the single foreground transfer and its retry
+      // subcommands. Independent checks and completion receipts must survive.
+      const retained = saved.records.filter(
+        (item) =>
+          !item?.pending ||
+          (item.command !== 'Transfer' &&
+            item.command !== 'Transport' &&
+            item.command !== 'Renew'),
+      );
       if (retained.length === saved.records.length) return;
       await appStorage.setItem(
         commandKey,
         JSON.stringify({ ...saved, records: retained }),
       );
-    } catch {
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
       await appStorage.removeItem(commandKey);
     }
   });

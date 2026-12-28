@@ -46,6 +46,7 @@ Assessment == {
     Force |-> <<"Forced","ShowForced">>, Silent |-> <<"Preference","ReadPreference">>,
     Seamless |-> <<"Preference","ReadPreference">>]),
   Row("Preference", {"ReadPreference"}, [
+    Offline |-> <<"CheckOffline","HandleCheckOffline">>,
     AutoOff |-> <<"OptIn","ShowOptIn">>, Enabled |-> Enqueue,
     ShowDetails |-> <<"Stopped","ShowUpdateDetails">>, Rejected |-> Stop]),
   Input("OptIn", [Accept |-> Enqueue, AutoEnabled |-> Enqueue, Cancel |-> Stop]),
@@ -401,7 +402,7 @@ ReleasePath(f) ==
       IN IF effect = "RequestTransfer" THEN "ReadArtifact" ELSE effect
 TaskGateEvent(f) == IF f.conflict THEN "Withdrawn" ELSE IF f.expired THEN "Expired" ELSE IF f.quarantined THEN "BootFailed" ELSE IF f.missing THEN "Missing" ELSE "Allowed"
 RollbackChoice(f) == IF ~f.older THEN "OtherTarget" ELSE IF f.alreadyBuiltin THEN "AlreadyBuiltin" ELSE "OlderCustom"
-VisibleUI(silent,seamless,ready) == ~seamless /\ (~silent \/ ready)
+VisibleUI(silent,seamless,ready,manual) == manual \/ (~seamless /\ (~silent \/ ready))
 ReceiptSteps == {"none","download","verifyASC","verifyPackage","install"}
 VerifyReceiptState(f) ==
   LET integrity == f.code \in {"INTEGRITY_FAILED","SECURITY_REJECTED"}
@@ -415,12 +416,13 @@ VerifyReceiptState(f) ==
                     \/ postVerifyFailed \/ signatureFailed \/ contentFailed
       signed == f.status \in {"verifyPackage","verifyPackageFailed","ready"}
                 \/ postVerifyFailed \/ contentFailed
-  IN CASE f.row = "download" ->
+  IN CASE f.status = "manualInstall" -> "done"
+     [] f.status # "manualInstall" /\ f.row = "download" ->
        IF downloadFailed THEN IF ~f.retrying \/ integrity THEN "failed" ELSE "processing"
        ELSE IF f.status = "downloadPackage" THEN "processing"
        ELSE IF downloaded THEN "done"
        ELSE "pending"
-     [] f.row = "signature" ->
+     [] f.status # "manualInstall" /\ f.row = "signature" ->
        IF signatureFailed THEN "failed"
        ELSE IF f.status \in {"downloadASC","verifyASC"}
             \/ (f.retrying /\ f.status \in {"downloadASCFailed","verifyASCFailed"}) THEN "processing"
@@ -808,7 +810,8 @@ MachineRules == [
     IF f.status \notin {"failed","updateIncomplete"} THEN "Hidden"
     ELSE IF f.location THEN "Location" ELSE IF f.status = "updateIncomplete" THEN "Missing" ELSE "Failure"],
   Capsule |-> [f \in [status:Wire,shell:BOOLEAN,integrity:BOOLEAN,exhausted:BOOLEAN,retryable:BOOLEAN] |->
-    IF f.status = "notify" THEN "Offer" ELSE IF f.status = "ready" THEN "Ready"
+    IF f.status = "manualInstall" THEN "Manual"
+    ELSE IF f.status = "notify" THEN "Offer" ELSE IF f.status = "ready" THEN "Ready"
     ELSE IF f.status \in ChecksOnly THEN "Verify"
     ELSE IF f.status \notin Failures THEN "Download"
     ELSE IF f.shell /\ f.integrity THEN "SecurityError"
@@ -820,17 +823,17 @@ MachineRules == [
   HeaderSurface |-> [f \in [needUpdate:BOOLEAN,shell:BOOLEAN,mode:WireModes,
                             ready:BOOLEAN,done:BOOLEAN,manualInstall:BOOLEAN,store:BOOLEAN,source:BOOLEAN,autoDownload:BOOLEAN] |->
     LET capsule == f.shell /\ f.mode # "Force" /\ ~f.manualInstall /\ ~f.store /\ f.source
-        visible == VisibleUI(f.mode = "Silent",f.mode = "Seamless",f.ready)
+        visible == VisibleUI(f.mode = "Silent",f.mode = "Seamless",f.ready,f.manualInstall)
     IN IF capsule \/ f.done THEN
          IF capsule /\ f.needUpdate /\ (visible \/ (f.mode = "Silent" /\ ~f.autoDownload))
          THEN "CapsuleActive"
          ELSE "CapsuleIdle"
        ELSE IF f.needUpdate /\ visible THEN "Button"
        ELSE "Hidden"],
-  VersionUpToDate |-> [f \in [decision:ReleaseKinds,hidden:BOOLEAN] |->
-    ~f.hidden /\ f.decision \in {"none","staleRemote","invalidRemote"}],
-  SettingsVersionItem |-> [f \in [needUpdate:BOOLEAN,mode:WireModes,ready:BOOLEAN] |->
-    IF f.needUpdate /\ VisibleUI(f.mode = "Silent",f.mode = "Seamless",f.ready) THEN "Upgrade" ELSE "Current"],
+  VersionUpToDate |-> [f \in [missing:BOOLEAN,sameApp:BOOLEAN,sameBundle:BOOLEAN,hidden:BOOLEAN] |->
+    ~f.hidden /\ (f.missing \/ (f.sameApp /\ f.sameBundle))],
+  SettingsVersionItem |-> [f \in [needUpdate:BOOLEAN,mode:WireModes,ready:BOOLEAN,manualInstall:BOOLEAN] |->
+    IF f.needUpdate /\ VisibleUI(f.mode = "Silent",f.mode = "Seamless",f.ready,f.manualInstall) THEN "Upgrade" ELSE "Current"],
   PreviewHelp |-> [f \in [forced:BOOLEAN] |-> f.forced],
   PreviewAction |-> [f \in [extension:BOOLEAN,shell:BOOLEAN,store:BOOLEAN,source:BOOLEAN] |->
     IF f.extension THEN "HelpLink" ELSE IF f.shell /\ f.store THEN "Store" ELSE IF f.source THEN "Transfer" ELSE "Ignore"],
@@ -961,7 +964,8 @@ MachineRules == [
     IF ~f.same \/ ~f.notify \/ f.store \/ ~(f.auto \/ f.rollback) THEN "Ignore"
     ELSE IF f.desktopShell THEN "CheckPreference" ELSE "Start"],
   ShowError |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN] |-> ~f.silent /\ ~f.seamless],
-  Visible |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN,ready:BOOLEAN] |-> VisibleUI(f.silent,f.seamless,f.ready)],
+  Visible |-> [f \in [silent:BOOLEAN,seamless:BOOLEAN,ready:BOOLEAN,manualInstall:BOOLEAN] |->
+    VisibleUI(f.silent,f.seamless,f.ready,f.manualInstall)],
   ClearCache |-> [f \in [staged:BOOLEAN] |-> IF f.staged THEN "Keep" ELSE "Reset"],
   WithdrawSeed |-> [f \in [pending:BOOLEAN,status:Wire] |->
     IF f.pending THEN "Pending"
@@ -1097,12 +1101,17 @@ PolicyChecks ==
   /\ (\A f \in DOMAIN MachineRules.PreviewAction :
         f.extension => MachineRules.PreviewAction[f] = "HelpLink")
   /\ (\A f \in DOMAIN MachineRules.VersionUpToDate :
-        (f.decision \in Upgrades => ~MachineRules.VersionUpToDate[f]) /\
-        ((~f.hidden /\ f.decision = "staleRemote") => MachineRules.VersionUpToDate[f]))
+        (MachineRules.VersionUpToDate[f] => ~f.hidden) /\
+        ((~f.missing /\ (~f.sameApp \/ ~f.sameBundle)) => ~MachineRules.VersionUpToDate[f]))
   /\ (\A f \in DOMAIN MachineRules.HeaderSurface :
-        (f.mode = "Seamless" /\ ~f.done) => MachineRules.HeaderSurface[f] \notin {"CapsuleActive","Button"})
+        ((f.mode = "Seamless" /\ ~f.done /\ ~f.manualInstall) => MachineRules.HeaderSurface[f] \notin {"CapsuleActive","Button"}) /\
+        ((f.needUpdate /\ ~f.done /\ f.manualInstall) => MachineRules.HeaderSurface[f] = "Button"))
+  /\ (\A f \in DOMAIN MachineRules.SettingsVersionItem :
+        (f.needUpdate /\ f.manualInstall) => MachineRules.SettingsVersionItem[f] = "Upgrade")
+  /\ (\A f \in DOMAIN MachineRules.Capsule :
+        f.status = "manualInstall" => MachineRules.Capsule[f] = "Manual")
   /\ (\A f \in DOMAIN MachineRules.VerifyReceipt :
-        (f.status = "ready" /\ f.code = "UNKNOWN" /\ f.step = "none") => MachineRules.VerifyReceipt[f] = "done")
+        (f.status \in {"ready","manualInstall"} /\ f.code = "UNKNOWN" /\ f.step = "none") => MachineRules.VerifyReceipt[f] = "done")
   /\ (\A f \in DOMAIN MachineRules.ResumeDesktop :
         MachineRules.ResumeDesktop[f] <=> (f.desktop /\ f.ready /\ f.shell /\ ~f.forced /\ ~f.store /\ ~f.installed))
 

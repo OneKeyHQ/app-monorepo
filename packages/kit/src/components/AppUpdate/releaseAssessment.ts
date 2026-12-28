@@ -10,6 +10,8 @@ import {
   State as PolicyState,
 } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { wireMode } from '@onekeyhq/shared/src/appUpdate/policy';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { getUpdateError } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 
 import { runFromSnapshot } from './commandClient';
 import { isAutoUpdateStrategy } from './updateStrategy';
@@ -145,8 +147,11 @@ export async function runReleaseAssessment(options: IReleaseAssessmentOptions) {
             menuDetails: !!options.manual && menuDetails,
           })
         ];
-      } catch {
-        return PolicyEvent.Rejected;
+      } catch (error) {
+        defaultLogger.app.appUpdate.log(
+          `app-update ReadPreference failed: ${getUpdateError(error, 'download').code}`,
+        );
+        return PolicyEvent.Offline;
       }
     },
     onShowOffer: async () => {
