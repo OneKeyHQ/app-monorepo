@@ -60,6 +60,10 @@ import {
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
 
+// Use part of the divider gap below the row to contain the rotating spinner
+// and the explorer button's hit area without increasing the scroll height.
+const webStatusRowSpacing = { mt: '$-1.5', pb: '$1.5' } as const;
+
 export function TwapCancelDialog({
   order,
   accountId,
@@ -362,7 +366,11 @@ export function TwapCancelDialog({
         ? '取消请求已确认，待 CoW Swap 更新最终状态'
         : 'Cancellation request confirmed. Waiting for the final order status from CoW Swap.';
       return (
-        <XStack alignItems="center" gap="$2">
+        <XStack
+          alignItems="center"
+          gap="$2"
+          $platform-web={webStatusRowSpacing}
+        >
           <Icon name="CheckRadioSolid" size="$4" color="$iconSuccess" />
           <SizableText flexShrink={1} size="$bodySm" color="$textSubdued">
             {ended
@@ -378,7 +386,11 @@ export function TwapCancelDialog({
     }
     if (pending)
       return (
-        <XStack alignItems="center" gap="$2">
+        <XStack
+          alignItems="center"
+          gap="$2"
+          $platform-web={webStatusRowSpacing}
+        >
           <Spinner size="small" />
           <SizableText flexShrink={1} size="$bodySm" color="$textSubdued">
             {intl.locale?.startsWith('zh')
