@@ -841,15 +841,25 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(read).not.toHaveBeenCalled();
 
       // Ready desktop appShell target reads previous build number and tolerates probe failure.
-      resetAtom({
+      const shellReceipt = {
         latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/release.zip',
+      };
+      resetAtom({
+        ...shellReceipt,
         status: EAppUpdateStatus.ready,
+        downloadedEvent: shellReceipt,
       });
       const shellSnapshot = await service.getUpdateInfo();
       reconcile.mockResolvedValueOnce(shellSnapshot);
-      await expect(service.reconcileForeground()).resolves.toEqual(
-        shellSnapshot,
-      );
+      const reconciled = await service.reconcileForeground();
+      expect(reconciled).toEqual({
+        ...shellSnapshot,
+        installSource: 'quit',
+        lastRequestSeq: expect.any(Number),
+        readyAt: undefined,
+      });
+      expect(reconciled).toEqual(await service.getUpdateInfo());
       expect(read).toHaveBeenCalledTimes(1);
       expect(reconcile).toHaveBeenCalledTimes(2);
       expect(process).toHaveBeenCalledTimes(1);

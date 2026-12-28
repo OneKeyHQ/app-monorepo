@@ -110,6 +110,7 @@ jest.mock('@onekeyhq/shared/src/modules3rdParty/auto-update', () => ({
     downloadASC: jest.fn(async () => undefined),
     installPackage: jest.fn(async () => true),
     clearPackage: jest.fn(async () => undefined),
+    preflightMacInstall: jest.fn(async () => undefined),
     prepareQuitInstall: jest.fn(async () => undefined),
   },
   BundleUpdate: {
@@ -1545,68 +1546,152 @@ describe('syncPendingInstallTaskWithReleaseInfo', () => {
     },
   );
 
-  test('Windows/Linux manual ready older than 7-day queue window retires startup task without blocking reconcileForeground', async () => {
-    const day = 24 * 60 * 60 * 1000;
-    const readyAt = Date.now() - 8 * day;
-    setReadyState({
-      status: EAppUpdateStatus.ready,
-      latestVersion: '2.0.0',
-      jsBundleVersion: undefined,
-      updateStrategy: EUpdateStrategy.manual,
-      readyAt,
-      downloadUrl: 'feedUrl',
-      downloadedEvent: {
+  test.each([false, true])(
+    'Desktop (isMac=%s) manual ready older than 7-day queue window retires startup task and re-arms quit install',
+    async (isMac) => {
+      const env = require('@onekeyhq/shared/src/platformEnv').default;
+      const {
+        AppUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const prevMac = env.isDesktopMac;
+      env.isDesktopMac = isMac;
+      AppUpdate.preflightMacInstall = jest.fn(async () => undefined);
+      AppUpdate.prepareQuitInstall = jest.fn(async () => undefined);
+      const day = 24 * 60 * 60 * 1000;
+      const readyAt = Date.now() - 8 * day;
+      const artifactUrl = isMac
+        ? 'https://cdn.onekey.so/OneKey-2.0.0.zip'
+        : 'https://cdn.onekey.so/app-2.0.0.exe';
+      setReadyState({
+        status: EAppUpdateStatus.ready,
         latestVersion: '2.0.0',
-        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
-      },
-    });
-    pendingTaskValue = {
-      taskId: 'appShell:2.0.0:direct',
-      revision: 1,
-      action: 'install-app-update',
-      type: 'app-install' as any,
-      targetAppVersion: '2.0.0',
-      targetBundleVersion: '1',
-      scheduledEnvAppVersion: '1.0.0',
-      scheduledEnvBundleVersion: '1',
-      scheduledEnvBuildNumber: '100',
-      createdAt: readyAt,
-      expiresAt: readyAt + 7 * day,
-      retryCount: 0,
-      status: 'pending' as any,
-      payload: {
-        latestVersion: '2.0.0',
+        jsBundleVersion: undefined,
         updateStrategy: EUpdateStrategy.manual,
-        channel: 'direct',
-        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
-      },
-    };
-    jest
-      .spyOn(service, 'reconcileAppShellPackage')
-      .mockImplementation(async () => appUpdateState);
+        readyAt,
+        downloadUrl: artifactUrl,
+        downloadedEvent: {
+          latestVersion: '2.0.0',
+          downloadUrl: artifactUrl,
+        },
+      });
+      pendingTaskValue = {
+        taskId: 'appShell:2.0.0:direct',
+        revision: 1,
+        action: 'install-app',
+        type: 'app-install' as any,
+        targetAppVersion: '2.0.0',
+        targetBundleVersion: '1',
+        scheduledEnvAppVersion: '1.0.0',
+        scheduledEnvBundleVersion: '1',
+        createdAt: readyAt,
+        expiresAt: readyAt + 7 * day,
+        retryCount: 0,
+        status: 'pending' as any,
+        payload: {
+          latestVersion: '2.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+          channel: 'direct',
+          downloadUrl: artifactUrl,
+        },
+      };
+      jest
+        .spyOn(service, 'reconcileAppShellPackage')
+        .mockImplementation(async () => appUpdateState);
 
-    // First cold start after 7-day expiry: expires pending task and still returns ready snapshot.
-    const firstInfo = await service.reconcileForeground();
-    expect(pendingTaskValue).toBeUndefined();
-    expect(firstInfo).toMatchObject({
-      latestVersion: '2.0.0',
-      status: EAppUpdateStatus.ready,
-      readyAt,
-    });
+      try {
+        // First cold start after 7-day expiry: expires pending task, re-arms quit install, and returns ready snapshot.
+        const firstInfo = await service.reconcileForeground();
+        expect(pendingTaskValue).toBeUndefined();
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(1);
+        expect(firstInfo).toMatchObject({
+          latestVersion: '2.0.0',
+          status: EAppUpdateStatus.ready,
+          readyAt,
+        });
 
-    // Subsequent cold start with no pending task: still returns ready snapshot without manufacturing a task.
-    const secondService = createService();
-    jest
-      .spyOn(secondService, 'reconcileAppShellPackage')
-      .mockImplementation(async () => appUpdateState);
-    const secondInfo = await secondService.reconcileForeground();
-    expect(pendingTaskValue).toBeUndefined();
-    expect(secondInfo).toMatchObject({
-      latestVersion: '2.0.0',
-      status: EAppUpdateStatus.ready,
-      readyAt,
-    });
-  });
+        // Subsequent cold start with no pending task: still re-arms quit install without manufacturing a task.
+        const secondService = createService();
+        jest
+          .spyOn(secondService, 'reconcileAppShellPackage')
+          .mockImplementation(async () => appUpdateState);
+        const secondInfo = await secondService.reconcileForeground();
+        expect(pendingTaskValue).toBeUndefined();
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(2);
+        expect(secondInfo).toMatchObject({
+          latestVersion: '2.0.0',
+          status: EAppUpdateStatus.ready,
+          readyAt,
+        });
+      } finally {
+        env.isDesktopMac = prevMac;
+      }
+    },
+  );
+
+  test.each([false, true])(
+    'Desktop (isMac=%s) active pending app-install task deferred at startup still re-arms quit install',
+    async (isMac) => {
+      const env = require('@onekeyhq/shared/src/platformEnv').default;
+      const {
+        AppUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const prevMac = env.isDesktopMac;
+      env.isDesktopMac = isMac;
+      AppUpdate.prepareQuitInstall = jest.fn(async () => undefined);
+      jest.spyOn(service, 'canRestartForUpdate').mockResolvedValue(false);
+      const now = Date.now();
+      const artifactUrl = isMac
+        ? 'https://cdn.onekey.so/OneKey-2.0.0.zip'
+        : 'https://cdn.onekey.so/app-2.0.0.exe';
+      setReadyState({
+        status: EAppUpdateStatus.ready,
+        latestVersion: '2.0.0',
+        jsBundleVersion: undefined,
+        updateStrategy: EUpdateStrategy.manual,
+        readyAt: now - 60_000,
+        downloadUrl: artifactUrl,
+        downloadedEvent: {
+          latestVersion: '2.0.0',
+          downloadUrl: artifactUrl,
+        },
+      });
+      pendingTaskValue = {
+        taskId: 'appShell:2.0.0:direct',
+        revision: 1,
+        action: 'install-app',
+        type: 'app-install' as any,
+        targetAppVersion: '2.0.0',
+        targetBundleVersion: '1',
+        scheduledEnvAppVersion: '1.0.0',
+        scheduledEnvBundleVersion: '1',
+        createdAt: now - 60_000,
+        expiresAt: now + 600_000,
+        retryCount: 0,
+        status: 'pending' as any,
+        payload: {
+          latestVersion: '2.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+          channel: 'direct',
+          downloadUrl: artifactUrl,
+        },
+      };
+
+      try {
+        const result = await service.reconcileForeground();
+        expect(result).toBeUndefined();
+        expect(pendingTaskValue?.status).toBe('pending');
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(1);
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(
+          expect.objectContaining({
+            latestVersion: '2.0.0',
+            downloadUrl: artifactUrl,
+          }),
+        );
+      } finally {
+        env.isDesktopMac = prevMac;
+      }
+    },
+  );
 
   test('frozen target blocks app-install scheduling', async () => {
     setReadyState({

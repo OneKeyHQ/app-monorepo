@@ -768,8 +768,8 @@ MachineRules == [
     f.same /\ ~f.done /\ ~f.ready /\ ~f.notify],
   RetainReceipt |-> [f \in [status:Wire] |-> f.status = "downloadPackageFailed"],
   SignatureTarget |-> [f \in [status:Wire] |-> f.status \in {"verifyASC","verifyASCFailed"}],
-  ResumeDesktop |-> [f \in [desktop:BOOLEAN,mac:BOOLEAN,ready:BOOLEAN,shell:BOOLEAN,forced:BOOLEAN,store:BOOLEAN,installed:BOOLEAN] |->
-    f.desktop /\ ~f.mac /\ f.ready /\ f.shell /\ ~f.forced /\ ~f.store /\ ~f.installed],
+  ResumeDesktop |-> [f \in [desktop:BOOLEAN,ready:BOOLEAN,shell:BOOLEAN,forced:BOOLEAN,store:BOOLEAN,installed:BOOLEAN] |->
+    f.desktop /\ f.ready /\ f.shell /\ ~f.forced /\ ~f.store /\ ~f.installed],
   ConfirmDialog |-> [f \in [extension:BOOLEAN,shell:BOOLEAN,store:BOOLEAN] |->
     IF ~f.extension /\ f.shell /\ f.store THEN "Store" ELSE "CheckLive"],
   LivePage |-> [f \in [status:Wire] |-> IF f.status = "ready" THEN "Verified" ELSE "Preview"],
@@ -1103,6 +1103,8 @@ PolicyChecks ==
         (f.mode = "Seamless" /\ ~f.done) => MachineRules.HeaderSurface[f] \notin {"CapsuleActive","Button"})
   /\ (\A f \in DOMAIN MachineRules.VerifyReceipt :
         (f.status = "ready" /\ f.code = "UNKNOWN" /\ f.step = "none") => MachineRules.VerifyReceipt[f] = "done")
+  /\ (\A f \in DOMAIN MachineRules.ResumeDesktop :
+        MachineRules.ResumeDesktop[f] <=> (f.desktop /\ f.ready /\ f.shell /\ ~f.forced /\ ~f.store /\ ~f.installed))
 
 Terminal(s) == s \in {"Completed","Stopped","TransportDone"}
 ValidDecision(s,e,r) ==

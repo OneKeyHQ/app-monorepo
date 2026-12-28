@@ -1257,10 +1257,17 @@ class ServiceAppUpdate extends ServiceBase {
           info.updateStrategy === EUpdateStrategy.manual &&
           typeof this.startupTask?.expiresAt === 'number' &&
           this.startupTask.expiresAt <= now;
+        const controlFacts = {
+          forced: info.updateStrategy === EUpdateStrategy.force,
+          ignored: !!ignored && ignored.expiresAt > now,
+          boot: ignored?.reason === 'BOOT_FAILED',
+          frozen: (info.freezeUntil ?? 0) > now,
+        };
+        const installed = !!isFirstLaunchAfterUpdated(info);
         return Machine.flow(
           'ForegroundOwner',
           {
-            installed: !!isFirstLaunchAfterUpdated(info),
+            installed,
             ready: info.status === EAppUpdateStatus.ready,
             owned:
               matches(task) &&
@@ -1270,15 +1277,43 @@ class ServiceAppUpdate extends ServiceBase {
                   EPendingInstallTaskStatus.appliedWaitingVerify),
             retired: matches(this.startupTask) && !matches(task),
             manualExpired: expiredManualWindow,
-            control: Machine.rules.Control({
-              forced: info.updateStrategy === EUpdateStrategy.force,
-              ignored: !!ignored && ignored.expiresAt > now,
-              boot: ignored?.reason === 'BOOT_FAILED',
-              frozen: (info.freezeUntil ?? 0) > now,
-            }),
+            control: Machine.rules.Control(controlFacts),
           },
           {
-            Wait: () => undefined,
+            Wait: () =>
+              Machine.flow('Control', controlFacts, {
+                Freeze: () => undefined,
+                Ignore: () => undefined,
+                Allow: () =>
+                  Machine.flow(
+                    'ResumeDesktop',
+                    {
+                      desktop: !!platformEnv.isDesktop,
+                      ready:
+                        info.status === EAppUpdateStatus.ready &&
+                        matches(task) &&
+                        task?.status === EPendingInstallTaskStatus.pending &&
+                        isMatchingDownloadedRelease(info, bundle),
+                      shell: !bundle,
+                      forced: info.updateStrategy === EUpdateStrategy.force,
+                      store: isStoreUpdateChannel(info),
+                      installed,
+                    },
+                    {
+                      false: () => undefined,
+                      true: async () => {
+                        await AppUpdate.prepareQuitInstall?.(info).catch(
+                          (error: unknown) => {
+                            defaultLogger.app.appUpdate.log(
+                              `Quit handoff unavailable: ${getUpdateError(error, 'install').code}`,
+                            );
+                          },
+                        );
+                        return undefined;
+                      },
+                    },
+                  ),
+              }),
             Inspect: async () => {
               await Machine.flow(
                 'DesktopHost',
