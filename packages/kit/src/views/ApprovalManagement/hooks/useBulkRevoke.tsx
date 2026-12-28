@@ -27,6 +27,7 @@ import {
 import { EModalApprovalManagementRoutes } from '@onekeyhq/shared/src/routes/approvalManagement';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 import approvalUtils from '@onekeyhq/shared/src/utils/approvalUtils';
+import { promiseAllSettledSlidingWindow } from '@onekeyhq/shared/src/utils/promiseAllSettledSlidingWindow';
 import type { IAddressInfo } from '@onekeyhq/shared/types/address';
 import type {
   IApproval,
@@ -47,6 +48,8 @@ import { usePrimeFeatureAccess } from '../../Prime/hooks/usePrimeFeatureAccess';
 import { getRevokeConfirmTransferPayload } from '../utils/revokeConfirmUtils';
 
 import type { IHasId } from '../../../hooks/useLinkedList';
+
+const BUILD_REVOKE_TXS_CONCURRENCY = 3;
 
 function useBulkRevoke() {
   const intl = useIntl();
@@ -303,32 +306,45 @@ function useBulkRevoke() {
           });
         }
 
-        for (const revokeInfo of revokeInfos) {
-          const {
-            accountId,
-            networkId,
-            owner,
-            spender,
-            amount,
-            tokenInfo,
-            permit2Info,
-          } = revokeInfo;
-          const unsignedTx =
-            await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
-              networkId,
+        // Several are built at a time, so the list opens sooner and a tx
+        // that expires (TRON) is younger when its turn comes. The txs keep
+        // the order of the selection.
+        const builtTxs = await promiseAllSettledSlidingWindow(
+          revokeInfos.map((revokeInfo) => async () => {
+            const {
               accountId,
-              approveInfo: {
-                owner,
-                spender,
-                amount,
-                tokenInfo,
-                permit2Info,
-              },
-              withoutNonce: true,
-              withUuid: true,
-            });
-          unsignedTxs.push(unsignedTx as IUnsignedTxPro & IHasId);
-        }
+              networkId,
+              owner,
+              spender,
+              amount,
+              tokenInfo,
+              permit2Info,
+            } = revokeInfo;
+            const unsignedTx =
+              await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx(
+                {
+                  networkId,
+                  accountId,
+                  approveInfo: {
+                    owner,
+                    spender,
+                    amount,
+                    tokenInfo,
+                    permit2Info,
+                  },
+                  withoutNonce: true,
+                  withUuid: true,
+                },
+              );
+            return unsignedTx as IUnsignedTxPro & IHasId;
+          }),
+          { concurrency: BUILD_REVOKE_TXS_CONCURRENCY },
+        );
+        builtTxs.forEach((unsignedTx) => {
+          if (unsignedTx) {
+            unsignedTxs.push(unsignedTx);
+          }
+        });
       } catch (error) {
         setIsBuildingRevokeTxs(false);
         throw error;

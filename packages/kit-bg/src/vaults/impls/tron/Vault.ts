@@ -1960,6 +1960,25 @@ export default class Vault extends VaultBase {
     };
   }
 
+  // The node refuses a tx once it is past its expiration, which is
+  // TRON_TX_EXPIRATION_TIME after the tx was built. Approvals that are revoked
+  // together are built together and signed one after another, so a later one
+  // can be past it when its turn comes. An approve is built again from its
+  // approveInfo; everything else of the tx stays, the uuid included, so what
+  // was recorded or offered for this tx still matches it.
+  override async refreshExpiringUnsignedTx({
+    unsignedTx,
+  }: {
+    unsignedTx: IUnsignedTxPro;
+  }): Promise<IUnsignedTxPro> {
+    const { approveInfo } = unsignedTx;
+    if (!approveInfo) {
+      return unsignedTx;
+    }
+    const encodedTx = await this.buildEncodedTx({ approveInfo });
+    return { ...unsignedTx, encodedTx };
+  }
+
   override async preActionsBeforeConfirm({
     unsignedTxs,
   }: {

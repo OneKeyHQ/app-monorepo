@@ -3,14 +3,29 @@
 import { act, renderHook } from '@testing-library/react';
 
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import approvalUtils from '@onekeyhq/shared/src/utils/approvalUtils';
+import type { IContractApproval } from '@onekeyhq/shared/types/approval';
+import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { useBulkRevoke } from './useBulkRevoke';
 
-import type { IHasId } from '../../../hooks/useLinkedList';
+import type { IHasId, LinkedDeck } from '../../../hooks/useLinkedList';
 
 const mockPush = jest.fn<void, unknown[]>();
 const mockPushOwnConfirmSheet = jest.fn<void, unknown[]>();
 const mockPreActionsBeforeConfirm = jest.fn<Promise<unknown>, unknown[]>();
+type IPrepareTxParams = {
+  accountId: string;
+  networkId: string;
+  approveInfo: { tokenInfo: { address: string } };
+  withoutNonce?: boolean;
+  withUuid?: boolean;
+};
+const mockPrepareSendConfirmUnsignedTx = jest.fn<
+  Promise<unknown>,
+  [IPrepareTxParams]
+>();
 let mockIsConfirmSheetEnabled = false;
 
 jest.mock('react-intl', () => {
@@ -43,6 +58,14 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceSignatureConfirm: {
       preActionsBeforeConfirm: (...args: unknown[]) =>
         mockPreActionsBeforeConfirm(...args),
+    },
+    serviceAccount: {
+      getAccountAddressForApi: async () =>
+        'TOwnerAddressMixedCase1111111111111',
+    },
+    serviceSend: {
+      prepareSendConfirmUnsignedTx: (params: IPrepareTxParams) =>
+        mockPrepareSendConfirmUnsignedTx(params),
     },
   },
 }));
@@ -94,6 +117,7 @@ beforeEach(() => {
   mockPushOwnConfirmSheet.mockReset();
   mockPreActionsBeforeConfirm.mockReset();
   mockPreActionsBeforeConfirm.mockResolvedValue(undefined);
+  mockPrepareSendConfirmUnsignedTx.mockReset();
   mockIsConfirmSheetEnabled = false;
 });
 
@@ -307,5 +331,137 @@ describe('useBulkRevoke: revoking one by one', () => {
 
     expect(mockPush).not.toHaveBeenCalled();
     expect(mockPushOwnConfirmSheet).not.toHaveBeenCalled();
+  });
+});
+
+// The selected approvals are built into txs before the list or the confirm
+// page opens. On TRON each build asks the node, and the tx starts to expire
+// from then on.
+describe('useBulkRevoke: building the revoke txs', () => {
+  const SPENDER = 'TSpenderAddressMixedCase1111111111';
+  const tokenAddresses = Array.from(
+    { length: 7 },
+    (_, index) => `TToken${index}`,
+  );
+
+  function selection() {
+    const contractApproval = {
+      accountId: TRON_ACCOUNT,
+      networkId: TRON,
+      contractAddress: SPENDER,
+      approvals: tokenAddresses.map((tokenAddress) => ({
+        networkId: TRON,
+        tokenAddress,
+        spenderAddress: SPENDER,
+      })),
+    } as unknown as IContractApproval;
+    const selectedTokens: Record<string, boolean> = {};
+    const tokenMap: Record<string, { price: string; info: IToken }> = {};
+    tokenAddresses.forEach((tokenAddress) => {
+      selectedTokens[
+        approvalUtils.buildSelectedTokenKey({
+          accountId: TRON_ACCOUNT,
+          networkId: TRON,
+          contractAddress: SPENDER,
+          tokenAddress,
+        })
+      ] = true;
+      tokenMap[
+        approvalUtils.buildTokenMapKey({ networkId: TRON, tokenAddress })
+      ] = {
+        price: '1',
+        info: {
+          address: tokenAddress,
+          decimals: 6,
+          isNative: false,
+          name: tokenAddress,
+          symbol: tokenAddress,
+        },
+      };
+    });
+    return {
+      selectedTokens,
+      tokenMap,
+      contractMap: {},
+      approvals: [contractApproval],
+    };
+  }
+
+  function queuedTokenAddresses() {
+    const { unsignedTxQueue } = confirmParams() as {
+      unsignedTxQueue: LinkedDeck<IUnsignedTxPro & IHasId>;
+    };
+    return unsignedTxQueue.toArray().map((queuedTx) => queuedTx.uuid);
+  }
+
+  it('builds a few at a time and keeps the order of the selection', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    mockPrepareSendConfirmUnsignedTx.mockImplementation(
+      async ({ accountId, networkId, approveInfo }) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        const index = tokenAddresses.indexOf(approveInfo.tokenInfo.address);
+        // Later txs answer sooner, so an order kept by arrival would differ.
+        await new Promise((resolve) => {
+          setTimeout(resolve, (tokenAddresses.length - index) * 3);
+        });
+        inFlight -= 1;
+        return {
+          uuid: approveInfo.tokenInfo.address,
+          accountId,
+          networkId,
+          encodedTx: {},
+          approveInfo,
+        };
+      },
+    );
+    const { result } = renderHook(() => useBulkRevoke());
+
+    await act(async () => {
+      await result.current.navigationToBulkRevokeProcess(selection());
+    });
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    expect(mockPrepareSendConfirmUnsignedTx).toHaveBeenCalledTimes(7);
+    expect(maxInFlight).toBe(3);
+    expect(queuedTokenAddresses()).toEqual(tokenAddresses);
+    // No nonce is taken here: it is read when the tx is signed.
+    mockPrepareSendConfirmUnsignedTx.mock.calls.forEach(([params]) => {
+      expect(params).toMatchObject({ withoutNonce: true, withUuid: true });
+    });
+    expect(result.current.isBuildingRevokeTxs).toBe(false);
+  });
+
+  it('opens nothing when a tx cannot be built', async () => {
+    mockPrepareSendConfirmUnsignedTx.mockImplementation(
+      async ({ approveInfo }) => {
+        if (approveInfo.tokenInfo.address === tokenAddresses[1]) {
+          throw new OneKeyLocalError('build failed');
+        }
+        return { uuid: approveInfo.tokenInfo.address, encodedTx: {} };
+      },
+    );
+    const { result } = renderHook(() => useBulkRevoke());
+
+    let error: unknown;
+    await act(async () => {
+      try {
+        await result.current.navigationToBulkRevokeProcess(selection());
+      } catch (e) {
+        error = e;
+      }
+    });
+
+    expect((error as Error).message).toBe('build failed');
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockPushOwnConfirmSheet).not.toHaveBeenCalled();
+    expect(result.current.isBuildingRevokeTxs).toBe(false);
+    // The rest of the selection is not built once one has failed.
+    expect(mockPrepareSendConfirmUnsignedTx.mock.calls.length).toBeLessThan(7);
   });
 });

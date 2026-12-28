@@ -128,6 +128,7 @@ import {
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
+import { showNextQueuedTx } from '../../utils/txQueue';
 import {
   ConfirmFooterBox,
   useConfirmFooterOverProps,
@@ -1333,12 +1334,11 @@ function TxConfirmActions(props: IProps) {
       }
 
       if (isQueueMode && unsignedTxQueue && unsignedTxQueue.size > 1) {
-        unsignedTxQueue.removeCurrent();
-        if (unsignedTxQueue.current) {
-          // The next request is unread from the same render, so the button can't send it before it is read.
-          updateDecodedTxsInit(false);
-          updateUnsignedTxs([unsignedTxQueue.current]);
-        }
+        void showNextQueuedTx({
+          unsignedTxQueue,
+          updateDecodedTxsInit,
+          updateUnsignedTxs,
+        });
         return;
       }
 
@@ -1574,11 +1574,11 @@ function TxConfirmActions(props: IProps) {
   const handleOnCancel = useCallback(
     (close: () => void, closePageStack: () => void) => {
       if (isQueueMode && unsignedTxQueue && unsignedTxQueue.size > 1) {
-        unsignedTxQueue.removeCurrent();
-        if (unsignedTxQueue.current) {
-          updateDecodedTxsInit(false);
-          updateUnsignedTxs([unsignedTxQueue.current]);
-        }
+        void showNextQueuedTx({
+          unsignedTxQueue,
+          updateDecodedTxsInit,
+          updateUnsignedTxs,
+        });
         return;
       }
 

@@ -754,6 +754,15 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     return Promise.resolve(undefined);
   }
 
+  // Asked shortly before an unsigned tx that was built some time ago is shown
+  // for signing or signed. A network whose txs expire builds the tx again
+  // here. The default keeps the tx as it is.
+  async refreshExpiringUnsignedTx(params: {
+    unsignedTx: IUnsignedTxPro;
+  }): Promise<IUnsignedTxPro> {
+    return Promise.resolve(params.unsignedTx);
+  }
+
   async buildEstimateFeeParams({
     encodedTx,
   }: {

@@ -290,6 +290,26 @@ function BulkRevoke() {
           },
         }));
 
+        // The txs were built together before this page opened, and a network
+        // may refuse a tx that was built too long ago (TRON, ten minutes). The
+        // tx is refreshed when its turn comes, under the same uuid; most
+        // networks return it as it is.
+        let updatedTx = tx;
+        try {
+          updatedTx =
+            await backgroundApiProxy.serviceSend.refreshExpiringUnsignedTx({
+              accountId: tx.accountId,
+              networkId: tx.networkId,
+              unsignedTx: tx,
+            });
+        } catch {
+          // The tx as built before goes on; the node has the last word.
+        }
+
+        if (!(await waitUntilInProgress())) {
+          break;
+        }
+
         const accountAddress =
           await backgroundApiProxy.serviceAccount.getAccountAddressForApi({
             networkId: tx.networkId,
@@ -304,7 +324,7 @@ function BulkRevoke() {
           await backgroundApiProxy.serviceGas.buildEstimateFeeParams({
             accountId: tx.accountId,
             networkId: tx.networkId,
-            encodedTx: tx.encodedTx,
+            encodedTx: updatedTx.encodedTx,
           });
 
         const resp = await backgroundApiProxy.serviceGas.estimateFee({
@@ -331,7 +351,7 @@ function BulkRevoke() {
         const feeResult = calculateFeeForSend({
           feeInfo,
           nativeTokenPrice: resp.common.nativeTokenPrice ?? 0,
-          txSize: tx.txSize,
+          txSize: updatedTx.txSize,
           estimateFeeParams,
         });
 
@@ -379,7 +399,7 @@ function BulkRevoke() {
 
         const isFeeInfoOverflow =
           await backgroundApiProxy.serviceSend.preCheckIsFeeInfoOverflow({
-            encodedTx: tx.encodedTx,
+            encodedTx: updatedTx.encodedTx,
             feeAmount: feeResult.totalNative,
             feeTokenSymbol: feeInfo.common.nativeSymbol,
             networkId: tx.networkId,
@@ -404,9 +424,7 @@ function BulkRevoke() {
           continue;
         }
 
-        let updatedTx = tx;
-
-        if (isUndefined(tx.nonce)) {
+        if (isUndefined(updatedTx.nonce)) {
           const nonce = await backgroundApiProxy.serviceSend.getNextNonce({
             accountId: tx.accountId,
             networkId: tx.networkId,
@@ -415,7 +433,7 @@ function BulkRevoke() {
           updatedTx = await backgroundApiProxy.serviceSend.updateUnsignedTx({
             networkId: tx.networkId,
             accountId: tx.accountId,
-            unsignedTx: tx,
+            unsignedTx: updatedTx,
             nonceInfo: { nonce },
             feeInfo,
           });

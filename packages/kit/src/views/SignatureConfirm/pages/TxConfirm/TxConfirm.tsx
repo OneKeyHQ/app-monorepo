@@ -156,6 +156,7 @@ import {
   keepWalletSendTokenImage,
 } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { showNextQueuedTx } from '../../utils/txQueue';
 
 import { TxConfirmState, useTxConfirmDecodedTxs } from './TxConfirmState';
 
@@ -1407,12 +1408,11 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     if (!unsignedTxQueue || unsignedTxQueue.size <= 1) {
       return;
     }
-    unsignedTxQueue.removeCurrent();
-    if (unsignedTxQueue.current) {
-      // The next request is unread from the same render, so the button can't send it before it is read.
-      updateDecodedTxsInit(false);
-      updateUnsignedTxs([unsignedTxQueue.current]);
-    }
+    void showNextQueuedTx({
+      unsignedTxQueue,
+      updateDecodedTxsInit,
+      updateUnsignedTxs,
+    });
   }, [unsignedTxQueue, updateDecodedTxsInit, updateUnsignedTxs]);
   const isQueueSkipShown =
     isNewLayoutPage &&

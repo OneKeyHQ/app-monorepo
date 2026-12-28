@@ -481,6 +481,29 @@ describe('ServiceSend.batchSignAndSendTransaction sentTxsTrackingId', () => {
     expect(getVault).not.toHaveBeenCalled();
   });
 
+  test('an expiring tx is refreshed by the vault of its own account and network', async () => {
+    const { service } = makeService();
+    const unsignedTx = makeApproveTx('revoke-1');
+    const refreshed = { ...unsignedTx, encodedTx: { txID: 'fresh' } };
+    const refreshExpiringUnsignedTx = jest.fn().mockResolvedValue(refreshed);
+    const getVault = vaultFactory.getVault as unknown as jest.Mock;
+    getVault.mockClear();
+    getVault.mockResolvedValue({ refreshExpiringUnsignedTx });
+
+    await expect(
+      service.refreshExpiringUnsignedTx({
+        accountId: 'hd-1--tron',
+        networkId: 'tron--0x2b6653dc',
+        unsignedTx,
+      }),
+    ).resolves.toBe(refreshed);
+    expect(getVault).toHaveBeenCalledWith({
+      accountId: 'hd-1--tron',
+      networkId: 'tron--0x2b6653dc',
+    });
+    expect(refreshExpiringUnsignedTx).toHaveBeenCalledWith({ unsignedTx });
+  });
+
   test('tracking is scoped to its id and opt-in', async () => {
     const { service, signAndSend } = makeService();
     const params: IBatchParams = {

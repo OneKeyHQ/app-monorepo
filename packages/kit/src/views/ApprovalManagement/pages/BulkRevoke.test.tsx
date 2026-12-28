@@ -50,6 +50,23 @@ jest.mock('../../Prime/components/PrimeFreeTrialRemainingHint', () => ({
 const mockPopStack = jest.fn();
 const mockBatchSignAndSendTransaction = jest.fn<Promise<unknown>, unknown[]>();
 const mockGetNextNonce = jest.fn<Promise<number>, unknown[]>(async () => 1);
+type IRefreshTxParams = {
+  accountId: string;
+  networkId: string;
+  unsignedTx: IUnsignedTxPro;
+};
+// As most networks answer: the tx as it is.
+const mockKeepTx = async ({ unsignedTx }: IRefreshTxParams) => unsignedTx;
+const mockRefreshExpiringUnsignedTx = jest.fn<
+  Promise<IUnsignedTxPro>,
+  [IRefreshTxParams]
+>(mockKeepTx);
+const mockBuildEstimateFeeParams = jest.fn(
+  async ({ encodedTx }: { encodedTx: unknown }) => ({
+    encodedTx,
+    estimateFeeParams: undefined,
+  }),
+);
 // Every string rendered through SizableText, so a test can assert on frames
 // that are already gone by the time waitFor settles (e.g. a stale progress
 // index painted for one render).
@@ -123,12 +140,9 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
       getAccountAddressForApi: jest.fn(async () => '0xaccount'),
     },
     serviceGas: {
-      buildEstimateFeeParams: jest.fn(
-        async ({ encodedTx }: { encodedTx: unknown }) => ({
-          encodedTx,
-          estimateFeeParams: undefined,
-        }),
-      ),
+      buildEstimateFeeParams: (
+        ...args: Parameters<typeof mockBuildEstimateFeeParams>
+      ) => mockBuildEstimateFeeParams(...args),
       estimateFee: jest.fn(async () => ({
         common: {
           baseFee: '0',
@@ -149,6 +163,8 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
       ),
       batchSignAndSendTransaction: (...args: unknown[]) =>
         mockBatchSignAndSendTransaction(...args),
+      refreshExpiringUnsignedTx: (params: IRefreshTxParams) =>
+        mockRefreshExpiringUnsignedTx(params),
     },
   },
 }));
@@ -254,6 +270,29 @@ function createTx(uuid: string): IUnsignedTxPro {
   } as unknown as IUnsignedTxPro;
 }
 
+const TRON = 'tron--0x2b6653dc';
+const TRON_ACCOUNT = "hd-1--m/44'/195'/0'/0/0";
+
+// A revoke on TRON as it is queued: built before the page opened.
+function createTronTx(uuid: string): IUnsignedTxPro {
+  return {
+    uuid,
+    accountId: TRON_ACCOUNT,
+    networkId: TRON,
+    encodedTx: { txID: `stale-${uuid}` },
+    approveInfo: { spender: 'TSpender', amount: '0' },
+  } as unknown as IUnsignedTxPro;
+}
+
+const signResultOf = (uuid: string) => [{ signedTx: { txid: `txid-${uuid}` } }];
+
+// The txs handed to signing, in the order they were handed.
+function signedUnsignedTxs() {
+  return mockBatchSignAndSendTransaction.mock.calls.map(
+    ([params]) => (params as { unsignedTxs: IUnsignedTxPro[] }).unsignedTxs[0],
+  );
+}
+
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -300,6 +339,7 @@ beforeEach(() => {
   });
   mockBatchSignAndSendTransaction.mockReset();
   mockGetNextNonce.mockReset().mockResolvedValue(1);
+  mockRefreshExpiringUnsignedTx.mockReset().mockImplementation(mockKeepTx);
   mockRenderedTexts.length = 0;
 });
 
@@ -558,5 +598,126 @@ describe('BulkRevoke cancel / retry', () => {
     expect(screen.getByTestId('revoke-item-tx-1').textContent).toBe(
       ERevokeTxStatus.Failed,
     );
+  });
+});
+
+// The txs are built together before the page opens and signed one after
+// another. A TRON tx is refused by the node ten minutes after it was built, so
+// each is refreshed when its turn comes.
+describe('BulkRevoke: a tx that expires', () => {
+  it('signs each TRON revoke as it was refreshed at its own turn, under the same uuid', async () => {
+    mockRefreshExpiringUnsignedTx.mockImplementation(
+      async ({ unsignedTx }) =>
+        ({
+          ...unsignedTx,
+          encodedTx: { txID: `fresh-${unsignedTx.uuid ?? ''}` },
+        }) as unknown as IUnsignedTxPro,
+    );
+    const firstSign = createDeferred<unknown>();
+    mockBatchSignAndSendTransaction
+      .mockReturnValueOnce(firstSign.promise)
+      .mockResolvedValueOnce(signResultOf('tx-2'));
+    mockRouteParams = {
+      unsignedTxs: [createTronTx('tx-1'), createTronTx('tx-2')],
+      contractMap: {},
+    };
+
+    render(<BulkRevoke />);
+    fireEvent.click(getConfirmButton());
+
+    await waitFor(() =>
+      expect(mockBatchSignAndSendTransaction).toHaveBeenCalledTimes(1),
+    );
+    // The second tx waits for its turn: refreshing it now would start its ten
+    // minutes while the first one is still being signed.
+    expect(mockRefreshExpiringUnsignedTx).toHaveBeenCalledTimes(1);
+    expect(mockRefreshExpiringUnsignedTx).toHaveBeenCalledWith({
+      accountId: TRON_ACCOUNT,
+      networkId: TRON,
+      unsignedTx: expect.objectContaining({
+        uuid: 'tx-1',
+        encodedTx: { txID: 'stale-tx-1' },
+      }),
+    });
+
+    await act(async () => {
+      firstSign.resolve(signResultOf('tx-1'));
+    });
+    await waitFor(() =>
+      expect(mockBatchSignAndSendTransaction).toHaveBeenCalledTimes(2),
+    );
+
+    expect(signedUnsignedTxs().map((tx) => [tx.uuid, tx.encodedTx])).toEqual([
+      ['tx-1', { txID: 'fresh-tx-1' }],
+      ['tx-2', { txID: 'fresh-tx-2' }],
+    ]);
+    // The fee is asked for the tx that is signed.
+    expect(
+      mockBuildEstimateFeeParams.mock.calls.map(([params]) => params.encodedTx),
+    ).toEqual([{ txID: 'fresh-tx-1' }, { txID: 'fresh-tx-2' }]);
+    await waitFor(() =>
+      expect(screen.getByTestId('revoke-item-tx-2').textContent).toBe(
+        ERevokeTxStatus.Succeeded,
+      ),
+    );
+    expect(screen.getByTestId('revoke-item-tx-1').textContent).toBe(
+      ERevokeTxStatus.Succeeded,
+    );
+  });
+
+  it('goes on with the tx as it was built when it cannot be refreshed', async () => {
+    mockRefreshExpiringUnsignedTx.mockRejectedValue(new Error('network'));
+    mockBatchSignAndSendTransaction.mockResolvedValue(signResultOf('tx-1'));
+    mockRouteParams = {
+      unsignedTxs: [createTronTx('tx-1')],
+      contractMap: {},
+    };
+
+    render(<BulkRevoke />);
+    fireEvent.click(getConfirmButton());
+
+    await waitFor(() =>
+      expect(screen.getByTestId('revoke-item-tx-1').textContent).toBe(
+        ERevokeTxStatus.Succeeded,
+      ),
+    );
+    expect(signedUnsignedTxs()[0].encodedTx).toEqual({ txID: 'stale-tx-1' });
+  });
+
+  it('signs an EVM revoke exactly as it was queued', async () => {
+    mockBatchSignAndSendTransaction.mockResolvedValue(signResultOf('tx-1'));
+    const queuedTx = createTx('tx-1');
+    mockRouteParams = { unsignedTxs: [queuedTx], contractMap: {} };
+
+    render(<BulkRevoke />);
+    fireEvent.click(getConfirmButton());
+
+    await waitFor(() =>
+      expect(screen.getByTestId('revoke-item-tx-1').textContent).toBe(
+        ERevokeTxStatus.Succeeded,
+      ),
+    );
+    expect(signedUnsignedTxs()).toEqual([queuedTx]);
+    expect(signedUnsignedTxs()[0]).toBe(queuedTx);
+  });
+
+  it('does not refresh a tx that is not signed', async () => {
+    mockRouteParams = {
+      unsignedTxs: [
+        { ...createTronTx('tx-1'), accountId: 'watching--195--placeholder' },
+      ],
+      contractMap: {},
+    };
+
+    render(<BulkRevoke />);
+    fireEvent.click(getConfirmButton());
+
+    await waitFor(() =>
+      expect(screen.getByTestId('revoke-item-tx-1').textContent).toBe(
+        ERevokeTxStatus.Skipped,
+      ),
+    );
+    expect(mockRefreshExpiringUnsignedTx).not.toHaveBeenCalled();
+    expect(mockBatchSignAndSendTransaction).not.toHaveBeenCalled();
   });
 });
