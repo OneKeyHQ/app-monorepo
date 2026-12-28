@@ -54,6 +54,8 @@ export type IStockShareTitleQuote = {
    * only the quote's last price, which nothing can be measured from.
    */
   isCloseConfirmed: boolean;
+  /** The daily closes may still add the move or the time `main` is missing. */
+  isMainPending: boolean;
   /** The newest trade has not been read yet, as opposed to not existing. */
   isLatestPending: boolean;
 };
@@ -336,6 +338,7 @@ export function resolveStockShareTitleQuote({
       main: quote,
       isRegular: true,
       isCloseConfirmed: true,
+      isMainPending: false,
       ...state,
       isLatestPending: false,
     };
@@ -437,6 +440,7 @@ export function resolveStockShareTitleQuote({
     };
   }
 
+  const isDailyPending = dailyPoints === undefined && !isDailyFailed;
   const closeTime = main.time;
   // Without a close, the quote itself is the price shown: only a trade made
   // after it is newer.
@@ -487,12 +491,17 @@ export function resolveStockShareTitleQuote({
       : undefined,
     isRegular: false,
     isCloseConfirmed,
+    isMainPending:
+      isDailyPending &&
+      (main.time === undefined ||
+        (main.priceChangeValue === undefined &&
+          main.priceChangePercent === undefined)),
     ...state,
     isLatestPending:
       !newest &&
       ((tradePoints === undefined && !isTradesFailed) ||
         // The daily closes may yet confirm one for a trade to be told from.
-        (!isCloseConfirmed && dailyPoints === undefined && !isDailyFailed)),
+        (!isCloseConfirmed && isDailyPending)),
   };
 }
 
