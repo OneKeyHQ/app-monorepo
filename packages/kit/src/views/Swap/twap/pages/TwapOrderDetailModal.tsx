@@ -444,7 +444,10 @@ function TwapOrderDetailContent({
       logTwapOrderAction({
         action: 'warning',
         networkId,
-        reason: nextPartWarning.kind,
+        reason:
+          nextPartWarning.kind === 'balance'
+            ? 'insufficient balance'
+            : nextPartWarning.kind,
       });
     }
   }, [
