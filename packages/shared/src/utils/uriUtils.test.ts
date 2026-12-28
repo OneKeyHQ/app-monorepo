@@ -2,6 +2,7 @@ import { EOneKeyDeepLinkPath } from '../consts/deeplinkConsts';
 import platformEnv from '../platformEnv';
 
 import uriUtils, {
+  addressIsEnsFormat,
   buildGoogleSearchUrl,
   containsPunycode,
   ensureHttpPrefix,
@@ -695,5 +696,30 @@ describe('containsPunycode', () => {
   test('returns false for plain ASCII domains', () => {
     expect(containsPunycode('https://google.com')).toBe(false);
     expect(containsPunycode('https://example.co.uk')).toBe(false);
+  });
+});
+
+describe('addressIsEnsFormat', () => {
+  it.each(['vitalik.eth', 'pay.vitalik.eth', '元宇宙.bnb', 'vitalik.x'])(
+    'reads %s as a name',
+    (text) => {
+      expect(addressIsEnsFormat(text)).toBe(true);
+    },
+  );
+
+  it.each(['vitalik', '.eth', 'vitalik..eth', ' vitalik.eth', 'vitalik. eth'])(
+    'does not read %j as a name',
+    (text) => {
+      expect(addressIsEnsFormat(text)).toBe(false);
+    },
+  );
+
+  it.each([
+    'my vitalik.eth',
+    'vitalik.eth vitalik.eth',
+    'vitalik.eth\tpay',
+    'my\u00a0vitalik.eth',
+  ])('does not read %j with white space inside a part as a name', (text) => {
+    expect(addressIsEnsFormat(text)).toBe(false);
   });
 });
