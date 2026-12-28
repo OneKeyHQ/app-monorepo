@@ -166,6 +166,65 @@ class ServiceApproval extends ServiceBase {
     };
   }
 
+  // The networks this account can be asked for approvals on, each with the
+  // account to ask. A standalone account (imported, watch-only, external)
+  // answers only for networks of its own chain. An HD or hardware account
+  // answers only where its address is created.
+  @backgroundMethod()
+  public async getApprovalQueryAccounts({
+    accountId,
+    indexedAccountId,
+  }: {
+    accountId: string;
+    indexedAccountId: string | undefined;
+  }): Promise<Record<string, string>> {
+    const { serviceAccount, serviceNetwork } = this.backgroundApi;
+    const networkIds = Object.keys(getNetworksSupportBulkRevokeApproval());
+    let queryAccountIds: (string | undefined)[] = [];
+
+    if (indexedAccountId) {
+      const { accounts } =
+        await serviceAccount.getAccountsInSameIndexedAccountId({
+          indexedAccountId,
+        });
+      const createdAccountIds = new Set(accounts.map((account) => account.id));
+      queryAccountIds = await Promise.all(
+        networkIds.map(async (networkId) => {
+          const deriveType = await serviceNetwork.getGlobalDeriveTypeOfNetwork({
+            networkId,
+          });
+          const dbAccountId =
+            await serviceAccount.getDbAccountIdFromIndexedAccountId({
+              indexedAccountId,
+              networkId,
+              deriveType,
+            });
+          return createdAccountIds.has(dbAccountId) ? dbAccountId : undefined;
+        }),
+      );
+    } else {
+      const account = accountId
+        ? await serviceAccount.getDBAccountSafe({ accountId })
+        : undefined;
+      if (account) {
+        queryAccountIds = networkIds.map((networkId) =>
+          accountUtils.isAccountCompatibleWithNetwork({ account, networkId })
+            ? account.id
+            : undefined,
+        );
+      }
+    }
+
+    const result: Record<string, string> = {};
+    networkIds.forEach((networkId, index) => {
+      const queryAccountId = queryAccountIds[index];
+      if (queryAccountId) {
+        result[networkId] = queryAccountId;
+      }
+    });
+    return result;
+  }
+
   @backgroundMethod()
   public async fetchAccountApprovals(params: IFetchAccountApprovalsParams) {
     const { accountId, networkId, indexedAccountId, networksEnabledOnly } =
