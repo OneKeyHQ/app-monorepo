@@ -54,12 +54,14 @@ it.each(['success', 'failed'] as const)(
       isExist: () => true,
     });
     const params: IClaimConversionParams = {
+      isCurrent: () => true,
       intl: createIntl({
         locale: 'zh-CN',
         messages: await loadLocaleMessages('zh-CN'),
       }),
       request: {
         accountId: 'account-a',
+        expectedAccountAddress: '0xaccount',
         networkId: 'evm--56',
         provider: 'unitas',
         symbol: 'USDT',
@@ -82,6 +84,7 @@ it.each(['success', 'failed'] as const)(
     await expect(outcome).resolves.toBe('dismissed');
     expect(waitForOrder).toHaveBeenCalledWith({
       accountId: 'account-a',
+      expectedAccountAddress: '0xaccount',
       networkId: 'evm--56',
       orderId: 'order-a',
       refreshScope: { provider: 'unitas', vault: 'vault-a' },

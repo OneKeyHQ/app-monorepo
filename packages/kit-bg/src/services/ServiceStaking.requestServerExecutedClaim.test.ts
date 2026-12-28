@@ -1,161 +1,295 @@
-import type { IStakeTxResponse } from '@onekeyhq/shared/types/staking';
+import axios, { AxiosError } from 'axios';
+
+import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors/errors/baseErrors';
+
+import evmSettings from '../vaults/impls/evm/settings';
 
 import ServiceStaking from './ServiceStaking';
 
-// Server-executed claim step (OK-61790, Unitas): after the claim transaction
-// is broadcast the client asks the server to convert the claimed amount. Until
-// that transaction is mined the server answers "no claimable amount", so the
-// request is retried on that answer only.
-
-const NO_CLAIMABLE_AMOUNT = 70_813;
-
-function serverError(code: number | string) {
-  return Object.assign(new Error(`server error ${code}`), { code });
-}
-
-function createHarness(responses: Array<IStakeTxResponse | Error>) {
-  const service = new ServiceStaking({ backgroundApi: {} });
-  const buildClaimTransaction = jest.spyOn(service, 'buildClaimTransaction');
-  responses.forEach((response) => {
-    if (response instanceof Error) {
-      buildClaimTransaction.mockRejectedValueOnce(response);
-    } else {
-      buildClaimTransaction.mockResolvedValueOnce(response);
-    }
-  });
-  return { service, buildClaimTransaction };
-}
-
-// @backgroundMethod guards against UI-thread calls; the service is exercised
-// directly here.
-beforeAll(() => {
-  (globalThis as { $onekeyIsInBackground?: boolean }).$onekeyIsInBackground =
-    true;
-});
-
-afterAll(() => {
-  delete (globalThis as { $onekeyIsInBackground?: boolean })
-    .$onekeyIsInBackground;
-});
-
-const claim = {
+const accountAddress = '0x1111111111111111111111111111111111111111';
+const orderId = 'c1ebd8af-e053-43b0-b560-b2b4bad7fc54';
+const accepted = { tx: null, orderId };
+const params = {
   networkId: 'evm--56',
   accountId: 'hd-1--evm--56',
+  expectedAccountAddress: accountAddress,
   symbol: 'USDT',
   provider: 'unitas',
   vault: '0xe9e8573bb351da16c6ee7ddac0cbc70b7f9784ae',
-  amount: '10',
+  amount: '2.1',
   identity: 'convert',
+  intervalMs: 1,
+  timeoutMs: 200,
 };
-const params = { ...claim, intervalMs: 1, timeoutMs: 200 };
-const accepted: IStakeTxResponse = { tx: null, orderId: 'order-1' };
+
+const mockGetAccount = jest.fn(async () => ({ address: accountAddress }));
+jest.mock('../vaults/factory', () => ({
+  vaultFactory: {
+    getVault: async () => ({
+      getAccount: mockGetAccount,
+    }),
+  },
+}));
+
+function serverError(code: number, httpStatusCode = 200) {
+  return new OneKeyServerApiError({
+    code,
+    httpStatusCode,
+    message: 'Server response',
+  });
+}
+
+function createHarness() {
+  const service = new ServiceStaking({
+    backgroundApi: {
+      serviceNetwork: { getVaultSettings: async () => evmSettings },
+      serviceAccount: { getAccount: mockGetAccount },
+    },
+  });
+  const client = axios.create();
+  const post = jest
+    .spyOn(client, 'post')
+    .mockRejectedValue(new Error('Unexpected POST'));
+  jest.spyOn(service, 'getClient').mockResolvedValue(client);
+  const get = jest
+    .spyOn(client, 'get')
+    .mockRejectedValue(new Error('Unexpected GET'));
+  return { service, post, get };
+}
+
+const previousBackground = globalThis.$onekeyIsInBackground;
+beforeAll(() => {
+  globalThis.$onekeyIsInBackground = true;
+});
+
+afterAll(() => {
+  globalThis.$onekeyIsInBackground = previousBackground;
+});
 
 describe('ServiceStaking.requestServerExecutedClaim', () => {
-  it('returns the order as soon as the server accepts the step', async () => {
-    const { service, buildClaimTransaction } = createHarness([accepted]);
+  it('returns the accepted order and keeps polling options off the wire', async () => {
+    const { service, post } = createHarness();
+    post.mockResolvedValueOnce({ data: { code: 0, data: accepted } });
 
     await expect(service.requestServerExecutedClaim(params)).resolves.toEqual({
       status: 'accepted',
-      orderId: 'order-1',
+      orderId,
     });
-    expect(buildClaimTransaction).toHaveBeenCalledTimes(1);
-    // The polling options stay local; only the claim itself goes to the server.
-    expect(buildClaimTransaction).toHaveBeenCalledWith(claim);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith('/earn/v2/claim', {
+      accountAddress,
+      networkId: params.networkId,
+      provider: params.provider,
+      symbol: params.symbol,
+      identity: params.identity,
+      amount: params.amount,
+      vault: params.vault,
+    });
   });
 
-  it('retries while the claim transaction is not mined yet', async () => {
-    const { service, buildClaimTransaction } = createHarness([
-      serverError(NO_CLAIMABLE_AMOUNT),
-      serverError(String(NO_CLAIMABLE_AMOUNT)),
-      accepted,
-    ]);
+  it('retries only while the server has no claimable amount', async () => {
+    const { service, post } = createHarness();
+    post
+      .mockRejectedValueOnce(serverError(70_813))
+      .mockRejectedValueOnce(
+        Object.assign(serverError(70_813), { code: '70813' }),
+      )
+      .mockResolvedValueOnce({ data: { code: 0, data: accepted } });
 
     await expect(service.requestServerExecutedClaim(params)).resolves.toEqual({
       status: 'accepted',
-      orderId: 'order-1',
+      orderId,
     });
-    expect(buildClaimTransaction).toHaveBeenCalledTimes(3);
+    expect(post).toHaveBeenCalledTimes(3);
   });
 
-  it('reports a timeout, not a failure, when the claim never shows up', async () => {
-    const service = new ServiceStaking({ backgroundApi: {} });
-    const buildClaimTransaction = jest
-      .spyOn(service, 'buildClaimTransaction')
-      .mockRejectedValue(serverError(NO_CLAIMABLE_AMOUNT));
+  it('does not repeat a conversion for a new account at the same ID', async () => {
+    const { service, post } = createHarness();
+    mockGetAccount
+      .mockResolvedValueOnce({ address: accountAddress })
+      .mockResolvedValueOnce({
+        address: '0x2222222222222222222222222222222222222222',
+      });
+    post.mockRejectedValueOnce(serverError(70_813));
+    await expect(service.requestServerExecutedClaim(params)).resolves.toEqual({
+      status: 'unconfirmed',
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+  });
 
+  it('blocks duplicate submissions only while the matching request is active', async () => {
+    const { service, post } = createHarness();
+    const pending = Promise.withResolvers<{
+      data: { data: typeof accepted };
+    }>();
+    post
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(serverError(70_903))
+      .mockRejectedValueOnce(serverError(70_903));
+    const first = service.requestServerExecutedClaim(params);
+    const duplicate = service.requestServerExecutedClaim(params);
+    pending.resolve({ data: { data: accepted } });
+    await expect(first).resolves.toEqual({ status: 'accepted', orderId });
+    await expect(duplicate).resolves.toEqual({ status: 'unconfirmed' });
+    expect(post).toHaveBeenCalledTimes(1);
     await expect(
-      service.requestServerExecutedClaim({ ...params, timeoutMs: 20 }),
+      service.requestServerExecutedClaim(params),
+    ).resolves.toMatchObject({ status: 'rejected' });
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores unscoped and stale results before settling the original order', async () => {
+    const { service, get } = createHarness();
+    const { networkId, accountId, provider, expectedAccountAddress } = params;
+    const order = {
+      orderId,
+      networkId,
+      provider,
+      status: 'failed',
+      action: 'unstake',
+    };
+    for (const data of [
+      { status: 'failed' },
+      { ...order, orderId: 'another-order' },
+      { ...order, networkId: 'evm--1' },
+      { ...order, provider: 'other' },
+      { ...order, status: 'success' },
+    ]) {
+      get.mockResolvedValueOnce({ data: { code: 0, data } });
+    }
+    const result = await service.waitForServerExecutedOrder({
+      networkId,
+      accountId,
+      orderId,
+      expectedAccountAddress,
+      refreshScope: { provider: 'Unitas' },
+      intervalMs: 1,
+      timeoutMs: 200,
+    });
+    expect(result.status).toBe('success');
+    expect(get).toHaveBeenCalledTimes(5);
+  });
+
+  it('never queries the original order under a replacement address', async () => {
+    const { service, get } = createHarness();
+    mockGetAccount.mockResolvedValueOnce({
+      address: '0x2222222222222222222222222222222222222222',
+    });
+    const result = await service.waitForServerExecutedOrder({
+      networkId: params.networkId,
+      accountId: params.accountId,
+      orderId,
+      expectedAccountAddress: accountAddress,
+      timeoutMs: 0,
+    });
+    expect(result.status).toBe('timeout');
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('does not settle a late response against a replacement account', async () => {
+    const { service, get } = createHarness();
+    const { networkId, accountId, provider, expectedAccountAddress } = params;
+    mockGetAccount
+      .mockResolvedValueOnce({ address: accountAddress })
+      .mockResolvedValueOnce({
+        address: '0x2222222222222222222222222222222222222222',
+      });
+    get.mockResolvedValueOnce({
+      data: {
+        code: 0,
+        data: {
+          networkId,
+          provider,
+          orderId,
+          action: 'unstake',
+          status: 'failed',
+        },
+      },
+    });
+    await expect(
+      service.waitForServerExecutedOrder({
+        networkId,
+        accountId,
+        orderId,
+        expectedAccountAddress,
+        refreshScope: { provider },
+      }),
+    ).resolves.toEqual({ status: 'accountChanged' });
+  });
+
+  it.each([0, 30])(
+    'bounds the wait for the claim at %i ms',
+    async (timeoutMs) => {
+      const { service, post } = createHarness();
+      post.mockRejectedValue(serverError(70_813));
+
+      await expect(
+        service.requestServerExecutedClaim({ ...params, timeoutMs }),
+      ).resolves.toEqual({ status: 'timeout' });
+      if (timeoutMs === 0) expect(post).toHaveBeenCalledTimes(1);
+      else expect(post.mock.calls.length).toBeGreaterThan(1);
+    },
+  );
+
+  it('does not replay a POST if the wait outlives the deadline', async () => {
+    const { service, post } = createHarness();
+    post.mockRejectedValue(serverError(70_813));
+    await expect(
+      service.requestServerExecutedClaim({
+        ...params,
+        intervalMs: 25,
+        timeoutMs: 10,
+      }),
     ).resolves.toEqual({ status: 'timeout' });
-    expect(buildClaimTransaction.mock.calls.length).toBeGreaterThan(1);
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
-  it('asks once even when the deadline is already over', async () => {
-    const { service, buildClaimTransaction } = createHarness([accepted]);
+  it.each([70_008, 70_022, 70_028, 70_902, 70_903, 70_905])(
+    'keeps the reason for an explicit rejection (%i)',
+    async (code) => {
+      const { service, post } = createHarness();
+      const rejection = serverError(code);
+      post.mockRejectedValueOnce(rejection);
+      await expect(service.requestServerExecutedClaim(params)).resolves.toEqual(
+        {
+          status: 'rejected',
+          message: rejection.message,
+        },
+      );
+      expect(post).toHaveBeenCalledTimes(1);
+    },
+  );
 
-    await expect(
-      service.requestServerExecutedClaim({ ...params, timeoutMs: 0 }),
-    ).resolves.toEqual({ status: 'accepted', orderId: 'order-1' });
-    expect(buildClaimTransaction).toHaveBeenCalledTimes(1);
-  });
-
-  it('reports a server rejection with the server’s wording and does not retry', async () => {
-    const rejection = Object.assign(serverError(70_903), {
-      className: 'OneKeyServerApiError',
-      message: 'Amount exceeds your redeemable limit of 10 USDu.',
-    });
-    const { service, buildClaimTransaction } = createHarness([
-      rejection,
-      accepted,
-    ]);
-
-    // Returned, not thrown: an error crossing the background bridge would
-    // raise the global error toast on top of the caller's own dialog.
+  it.each([
+    new AxiosError('Network Error', AxiosError.ERR_NETWORK),
+    new AxiosError('timeout of 30000ms exceeded', AxiosError.ECONNABORTED),
+    serverError(50_000),
+    serverError(70_018),
+    serverError(70_906),
+    serverError(70_813, 503),
+    serverError(70_905, 502),
+    Object.assign(new Error('Local error'), { code: 70_813 }),
+  ])('does not replay or report a failed conversion for %p', async (error) => {
+    const { service, post } = createHarness();
+    post.mockRejectedValueOnce(error);
     await expect(service.requestServerExecutedClaim(params)).resolves.toEqual({
-      status: 'rejected',
-      message: 'Amount exceeds your redeemable limit of 10 USDu.',
+      status: 'unconfirmed',
     });
-    expect(buildClaimTransaction).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
-  it('reports a rejection without wording when the server sent none', async () => {
-    const rejection = Object.assign(serverError(70_905), {
-      className: 'OneKeyServerApiError',
-      message: '',
-    });
-    const { service } = createHarness([rejection]);
-
+  it.each([
+    { tx: null },
+    { tx: null, orderId: '   ' },
+    { tx: null, orderId: 'not-a-uuid' },
+    { tx: null, orderId: 42 },
+    { tx: { to: '0x1', data: '0x', value: '0' }, orderId },
+  ])('does not accept or replay an invalid order response %p', async (data) => {
+    const { service, post } = createHarness();
+    post.mockResolvedValueOnce({ data: { code: 0, data } });
     await expect(service.requestServerExecutedClaim(params)).resolves.toEqual({
-      status: 'rejected',
+      status: 'unconfirmed',
     });
-  });
-
-  it('keeps a non-server error message to itself, such as a network failure', async () => {
-    const { service, buildClaimTransaction } = createHarness([
-      new Error('Network Error'),
-      accepted,
-    ]);
-
-    await expect(service.requestServerExecutedClaim(params)).resolves.toEqual({
-      status: 'rejected',
-    });
-    expect(buildClaimTransaction).toHaveBeenCalledTimes(1);
-  });
-
-  it('rejects a response that carries a transaction to sign', async () => {
-    const { service } = createHarness([
-      { tx: { to: '0x1', data: '0x', value: '0' } as IStakeTxResponse['tx'] },
-    ]);
-
-    await expect(service.requestServerExecutedClaim(params)).resolves.toEqual({
-      status: 'rejected',
-    });
-  });
-
-  it('rejects a response that has neither a transaction nor an order', async () => {
-    const { service } = createHarness([{ tx: null }]);
-
-    await expect(service.requestServerExecutedClaim(params)).resolves.toEqual({
-      status: 'rejected',
-    });
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });

@@ -419,20 +419,23 @@ export type IEarnServerOrderDetail = {
 };
 
 export type IEarnServerOrderWaitResult = {
-  status: 'success' | 'failed' | 'submitted' | 'timeout';
+  status: 'success' | 'failed' | 'submitted' | 'timeout' | 'accountChanged';
   order?: IEarnServerOrderDetail;
 };
 
+export type IEarnServerClaimRequest = IStakeClaimBaseParams & {
+  identity: string;
+  expectedAccountAddress: string;
+};
+
 /**
- * Outcome of asking the server to run a claim step itself (OK-61790). A
- * timeout means the claim transaction was not mined in time; it is not a
- * failure, because the server runs the step on its own once it is. A
- * rejection carries the server's own wording when it sent one (redeem limit,
- * vault paused): the caller shows it in its own dialog, so the request never
- * throws and the global error toast stays out of the way.
+ * A timeout ends the wait for the claim to become available. An unconfirmed
+ * conversion may already have executed even though we have no order to poll.
+ * Only a confirmed rejection allows another attempt.
  */
 export type IEarnServerClaimRequestResult =
   | { status: 'accepted'; orderId: string }
+  | { status: 'unconfirmed' }
   | { status: 'timeout' }
   | { status: 'rejected'; message?: string };
 

@@ -412,7 +412,10 @@ it('runs a direct conversion without building a claim transaction', async () => 
   expect(mockBuildClaim).not.toHaveBeenCalled();
   expect(mockConversion).toHaveBeenCalledWith(
     expect.objectContaining({
-      request: expect.objectContaining({ identity: 'convert' }),
+      request: expect.objectContaining({
+        identity: 'convert',
+        expectedAccountAddress: '0xaccount',
+      }),
     }),
   );
   expect(onSuccess).toHaveBeenCalledWith([]);
@@ -549,7 +552,10 @@ it('records a broadcast claim before running its conversion and refreshing', asy
   expect(events).toEqual(['record', 'convert', 'refresh']);
   expect(mockConversion).toHaveBeenCalledWith(
     expect.objectContaining({
-      request: expect.objectContaining({ identity: 'convert' }),
+      request: expect.objectContaining({
+        identity: 'convert',
+        expectedAccountAddress: '0xaccount',
+      }),
     }),
   );
 });

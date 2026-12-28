@@ -393,12 +393,8 @@ const handleServerExecutedOrder = async ({
   return true;
 };
 
-const runClaimConversion = async (
-  params: IClaimConversionParams,
-  isCurrent: () => boolean,
-) => {
+const runClaimConversion = async (params: IClaimConversionParams) => {
   const module = await import('../components/ClaimConversionDialog');
-  if (!isCurrent()) return 'dismissed' as const;
   return module.runClaimConversion(params);
 };
 
@@ -4019,6 +4015,7 @@ export function useUniversalClaim({
         const claimRequest = {
           networkId,
           accountId,
+          expectedAccountAddress: accountAddress,
           symbol,
           provider,
           amount: normalizedAmount,
@@ -4036,15 +4033,13 @@ export function useUniversalClaim({
             }))
           )
             return false;
-          const outcome = await runClaimConversion(
-            {
-              intl,
-              request: { ...claimRequest, identity: claimFollowUp.identity },
-              symbol,
-              amount: normalizedAmount,
-            },
-            isCurrent,
-          );
+          const outcome = await runClaimConversion({
+            intl,
+            isCurrent: isResultCurrent,
+            request: { ...claimRequest, identity: claimFollowUp.identity },
+            symbol,
+            amount: normalizedAmount,
+          });
           if (outcome !== 'failed' && isResultCurrent()) {
             await Promise.resolve(onSuccess?.([]));
           }
@@ -4086,16 +4081,8 @@ export function useUniversalClaim({
           try {
             const stakeTx =
               await backgroundApiProxy.serviceStaking.buildClaimTransaction({
-                networkId,
-                accountId,
-                expectedAccountAddress: accountAddress,
-                symbol,
-                provider,
-                amount: normalizedAmount,
+                ...claimRequest,
                 identity,
-                claimTokenAddress,
-                claimType,
-                vault,
               });
             claimOwnerPublicKey = stakeTx.claimOwnerPublicKey;
             if (!stakeTx.tx) {
@@ -4267,15 +4254,13 @@ export function useUniversalClaim({
             if (confirmationClosed || !isResultCurrent()) return;
             if (!confirmationClosed && isResultCurrent()) {
               if (followUpIdentity) {
-                await runClaimConversion(
-                  {
-                    intl,
-                    request: { ...claimRequest, identity: followUpIdentity },
-                    symbol,
-                    amount: normalizedAmount,
-                  },
-                  isResultCurrent,
-                );
+                await runClaimConversion({
+                  intl,
+                  isCurrent: isResultCurrent,
+                  request: { ...claimRequest, identity: followUpIdentity },
+                  symbol,
+                  amount: normalizedAmount,
+                });
               }
               if (isResultCurrent()) await Promise.resolve(onSuccess?.(data));
             }
