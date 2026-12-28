@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import { getBorrowMarketAlerts } from '@onekeyhq/kit/src/utils/borrowMarketAlerts';
 import {
   getBorrowMarketLabel,
   getMarketProtocol,
@@ -55,7 +56,7 @@ export type IEarnLendingBorrowedReserve =
 export type IEarnLendingMarketSummary = {
   /** The position's Net APY in %, the Loans window's figure, as "3.06%" */
   netApyText?: string;
-  /** The market's warnings and the health factor's, in that order */
+  /** Market warnings followed by any additional health-factor warnings */
   alerts: IBorrowAlert[];
   /** OneKey's bonus on the market, while it runs one */
   platformBonus?: IBorrowReserveItem['overview']['platformBonus'];
@@ -197,7 +198,7 @@ export function buildLendingMarketSummary({
   }
   return {
     netApyText,
-    alerts: [...(reserves.alerts ?? []), ...(healthFactor?.alerts ?? [])],
+    alerts: getBorrowMarketAlerts(reserves.alerts, healthFactor?.alerts),
     platformBonus: reserves.overview?.platformBonus,
     // Listed unless the server says there is nothing, as the market page read it
     hasHistory: !reserves.overview?.history?.disabled,

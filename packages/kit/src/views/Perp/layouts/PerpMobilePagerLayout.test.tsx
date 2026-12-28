@@ -6,6 +6,7 @@ import { act, fireEvent, render, within } from '@testing-library/react';
 
 import type { IAppPagerProps } from '@onekeyhq/kit/src/components/AppPager/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
 import MobilePerpMarket from '../pages/MobilePerpMarket';
 
@@ -43,6 +44,8 @@ const mockOrders = [
 ];
 
 let mockTwapStart: number | undefined;
+let mockFrontTab = ETabRoutes.Perp;
+const mockTabListeners = new Set<() => void>();
 let mockMode: 'perp' | 'spot' = 'perp';
 let mockCoin = 'ETH';
 let mockInfoLoading = false;
@@ -182,6 +185,22 @@ jest.mock('@onekeyhq/components', () => {
   const Stack = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
     Page: Object.assign(Stack, { Header: () => null, Body: Stack }),
+    rootNavigationRef: {
+      current: {
+        getRootState: () => ({
+          routes: [
+            {
+              name: ERootRoutes.Main,
+              state: { index: 0, routes: [{ name: mockFrontTab }] },
+            },
+          ],
+        }),
+        addListener: (_event: string, listener: () => void) => {
+          mockTabListeners.add(listener);
+          return () => mockTabListeners.delete(listener);
+        },
+      },
+    },
     Checkbox: () => null,
     Button: ({
       children,
@@ -772,6 +791,11 @@ it('previews unvisited tabs and retains filtered orders without interaction betw
 
 it('pauses the mounted TWAP clock offscreen and catches up immediately on return', () => {
   jest.useFakeTimers();
+  const showTab = (tab: ETabRoutes) =>
+    act(() => {
+      mockFrontTab = tab;
+      mockTabListeners.forEach((listener) => listener());
+    });
   mockFocusedTab = ETabName.Positions;
   mockCoin = 'ETH';
   mockTwapStart = Date.now();
@@ -794,7 +818,13 @@ it('pauses the mounted TWAP clock offscreen and catches up immediately on return
       jest.advanceTimersByTime(1000);
     });
     expect(orders.getByText('00:00:07 / 5m')).toBe(clock);
+    showTab(ETabRoutes.Home);
+    act(() => jest.advanceTimersByTime(3000));
+    expect(orders.getByText('00:00:07 / 5m')).toBe(clock);
+    showTab(ETabRoutes.Perp);
+    expect(orders.getByText('00:00:10 / 5m')).toBe(clock);
   } finally {
+    mockFrontTab = ETabRoutes.Perp;
     mockTwapStart = undefined;
     jest.useRealTimers();
   }

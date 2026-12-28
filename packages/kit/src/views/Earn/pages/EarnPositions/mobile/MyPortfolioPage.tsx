@@ -865,7 +865,7 @@ export function MyPortfolioPage({
   const handleRedeem = useCallback(
     async (
       target: IEarnPositionManageTarget,
-      { byOrder }: { byOrder: boolean },
+      { byOrder, tokenImageUri }: { byOrder: boolean; tokenImageUri?: string },
     ) => {
       const onSuccess = () => {
         void refreshAll({ provider: target.provider });
@@ -876,6 +876,7 @@ export function MyPortfolioPage({
           params: {
             networkId: target.networkId,
             symbol: target.symbol,
+            tokenImageUri,
             provider: target.provider,
             vault: target.vault,
             tab: 'withdraw',
@@ -1024,6 +1025,10 @@ export function MyPortfolioPage({
       selectedNetworkIds={selectedNetworkIds}
       networkAssetCounts={networkAssetCounts}
       countLabel={intl.formatMessage({ id: ETranslations.earn_positions })}
+      allNetworksCount={Object.values(networkAssetCounts).reduce(
+        (total, count) => total + count,
+        0,
+      )}
       onSelectionChange={setSelectedNetworkIds}
       variant="compact"
       PillComponent={tableLayout ? NetworkFilterPill : undefined}

@@ -256,6 +256,8 @@ export type IModalStakingParamList = {
     // compared (the Loans button opens the loan side on Stable Tokens)
     collateralContractAddress?: string;
     borrowContractAddress?: string;
+    // Exact source market and reserve when the detail quotes wrapped SOL.
+    borrowReserveKey?: string;
     collateralClass?: IEarnAssetClass;
     borrowClass?: IEarnAssetClass;
     // The one network both sides are on (a loan is one market's); unset,

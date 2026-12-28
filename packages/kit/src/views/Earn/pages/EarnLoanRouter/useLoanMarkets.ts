@@ -53,6 +53,7 @@ export function useLoanMarkets({
   networkId,
   stableSymbols,
   directoryRouteKey,
+  borrowReserveKey,
 }: {
   collateral: IEarnAssetPick;
   borrow: IEarnAssetPick;
@@ -60,6 +61,7 @@ export function useLoanMarkets({
   networkId?: string;
   stableSymbols: Set<string>;
   directoryRouteKey?: string;
+  borrowReserveKey?: string;
 }) {
   const source = useEarnDesktopMarkets({
     isActive: true,
@@ -177,8 +179,10 @@ export function useLoanMarkets({
         borrow: borrowScoped,
         stableSymbols,
         directoryRouteKey,
+        borrowReserveKey,
       }),
     [
+      borrowReserveKey,
       borrowScoped,
       collateralScoped,
       directoryRouteKey,

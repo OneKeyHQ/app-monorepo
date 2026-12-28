@@ -31,6 +31,7 @@ import type {
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { getEarnFunding } from './earnFundingRegistry';
+import { buildEarnSwapToken, listPayTokens } from './earnRouter.utils';
 import {
   confirmEarnSwap,
   fetchEarnSwapQuote,
@@ -969,6 +970,153 @@ it.each<[string, ISwapToken]>([
     expect(mockFetchQuote).not.toHaveBeenCalled();
   },
 );
+
+it.each(['payer', 'receiver'])(
+  'refuses a scaled bridge %s before requesting a quote (OK-69814)',
+  async (side) => {
+    mockFetchQuote.mockRejectedValueOnce(
+      new OneKeyLocalError('unexpected quote'),
+    );
+    await expect(
+      fetchEarnSwapQuote({
+        fromToken: {
+          ...fromToken,
+          balanceMultiplier: side === 'payer' ? '1.5' : '1',
+        },
+        toToken: {
+          ...toToken,
+          networkId: 'evm--56',
+          balanceMultiplier: side === 'receiver' ? '1.5' : '1',
+        },
+        account: payer,
+        toAccount: { ...payer, networkId: 'evm--56' },
+        amount: '1',
+        standalone: true,
+      }),
+    ).rejects.toMatchObject({ reason: 'unsupported' });
+    expect(mockFetchQuote).not.toHaveBeenCalled();
+  },
+);
+
+it('rejects a standalone payer scaled only on the wallet fiat snapshot (OK-69814)', async () => {
+  const networkId = 'sol--101';
+  const [holding] = listPayTokens({
+    depositSymbol: 'USDG',
+    group: {
+      networkId,
+      tokens: [
+        {
+          $key: 'xstock',
+          networkId,
+          symbol: 'TSLAx',
+          name: 'TSLAx',
+          address: 'ScaledMint',
+          decimals: 6,
+          isNative: false,
+        },
+      ],
+      map: {
+        xstock: {
+          balance: '2000000',
+          balanceParsed: '2',
+          fiatValue: '900',
+          price: 300,
+          currency: 'usd',
+          balanceMultiplier: '1.5',
+        },
+      },
+    },
+  });
+  expect(holding.amount).toBe('3');
+  mockFetchQuote.mockRejectedValueOnce(
+    new OneKeyLocalError('unexpected quote'),
+  );
+  await expect(
+    fetchEarnSwapQuote({
+      fromToken: buildEarnSwapToken({ networkId, token: holding.token }),
+      toToken: {
+        ...toToken,
+        networkId,
+        contractAddress: 'USDGmint',
+        isNative: false,
+      },
+      amount: holding.amount,
+      account: { ...payer, networkId },
+      standalone: true,
+    }),
+  ).rejects.toMatchObject({ reason: 'unsupported' });
+  expect(mockFetchQuote).not.toHaveBeenCalled();
+});
+
+it('quotes a standalone same-network swap into a non-EVM contract token while rejecting native or scaled outputs (OK-69814)', async () => {
+  const solFrom: ISwapToken = {
+    networkId: 'sol--101',
+    contractAddress: '',
+    isNative: true,
+    symbol: 'SOL',
+    name: 'Solana',
+    decimals: 9,
+  };
+  const solUsdg: ISwapToken = {
+    networkId: 'sol--101',
+    contractAddress: '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+    isNative: false,
+    symbol: 'USDG',
+    name: 'Global Dollar',
+    decimals: 6,
+  };
+  const solPayer = {
+    accountId: 'hd-1--sol',
+    networkId: 'sol--101',
+    address: '5UCR1uEB52',
+  };
+  await expect(
+    fetchEarnSwapQuote({
+      fromToken: {
+        ...solUsdg,
+        contractAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        symbol: 'USDC',
+      },
+      toToken: solFrom,
+      amount: '1',
+      account: solPayer,
+      standalone: true,
+    }),
+  ).rejects.toMatchObject({ reason: 'unsupported' });
+  await expect(
+    fetchEarnSwapQuote({
+      fromToken: { ...solFrom, balanceMultiplier: '1.2' },
+      toToken: solUsdg,
+      amount: '1',
+      account: solPayer,
+      standalone: true,
+    }),
+  ).rejects.toMatchObject({ reason: 'unsupported' });
+  expect(mockFetchQuote).not.toHaveBeenCalled();
+
+  const quotePromise = fetchEarnSwapQuote({
+    fromToken: solFrom,
+    toToken: solUsdg,
+    amount: '0.03901829',
+    account: solPayer,
+    standalone: true,
+  });
+  const best = {
+    info: { provider: 'jupiter', providerName: 'Jupiter' },
+    fromTokenInfo: solFrom,
+    toTokenInfo: solUsdg,
+    fromAmount: '0.03901829',
+    toAmount: '2.41',
+  };
+  emitQuoteEvent({
+    type: 'message',
+    data: JSON.stringify({ data: [best] }),
+    lastEventId: null,
+    url: '',
+  });
+  emitQuoteEvent({ type: 'done' });
+  await expect(quotePromise).resolves.toMatchObject(best);
+});
 
 it('takes the same EVM funding hash in another casing as the one it recorded', async () => {
   const { confirm, prepared, reservation, onAccepted, result } =
@@ -1947,16 +2095,23 @@ describe('standalone Pay with', () => {
         ).getEarnFunding,
       );
   });
-  async function openTransfer() {
+  async function openTransfer(options?: {
+    conflictScopes?: string[];
+    minimum: string;
+    beforeSend: (amount: string) => Promise<boolean>;
+  }) {
     const prepared = prepareSwapFixture();
     const quote = {
       ...prepared.buildRes.result,
       fromAmount: '1',
       toAmount: '4',
+      minToAmount: '3.95',
       allowanceResult: { amount: '1', allowanceTarget: '0xspender' },
     };
     mockCheckAllowance.mockResolvedValue({ isApproved: true });
-    mockBuildSwap.mockResolvedValue({ result: quote });
+    mockBuildSwap.mockResolvedValue({
+      result: options ? { ...quote, minToAmount: options.minimum } : quote,
+    });
     jest
       .mocked(buildMarketExecutionPayload)
       .mockResolvedValue(prepared.execution);
@@ -1981,6 +2136,8 @@ describe('standalone Pay with', () => {
       isCurrent,
       currencyInfo: { id: 'usd', symbol: '$' },
       onBroadcast,
+      beforeSend: options?.beforeSend,
+      conflictScopes: options?.conflictScopes,
       navigateToConfirm: async (callbacks) => opened.resolve(callbacks),
     });
     const confirm = await Promise.race([
@@ -1991,6 +2148,47 @@ describe('standalone Pay with', () => {
     ]);
     return { confirm, result, onBroadcast, isCurrent, prepared };
   }
+
+  it('blocks a payment if another tab claims the WETH supply during confirmation (OK-70213)', async () => {
+    const reserve = (address: string) =>
+      JSON.stringify([
+        'loan-operation',
+        'supply',
+        payer.accountId,
+        'evm--1',
+        payer.address,
+        'aave',
+        '0xmarket',
+        address,
+      ]);
+    const legacy = reserve('0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2');
+    const payment = await openTransfer({
+      minimum: '3.95',
+      beforeSend: async () => true,
+      conflictScopes: [reserve(''), legacy],
+    });
+    const prior = await mockFunding.changeFunding(legacy, {
+      type: 'claim',
+      attemptId: 'old-tab',
+      intentAmount: '1',
+    });
+    expect(prior.applied).toBe(true);
+    await expectClosesPage(
+      payment.confirm.onBeforeSend?.(swapSend(payment.prepared)),
+    );
+    await expect(payment.result).rejects.toThrow();
+    expect(payment.onBroadcast).not.toHaveBeenCalled();
+    expect((await mockFunding.getFunding(legacy))?.status).toBe('unknown');
+  });
+
+  it('stops before confirmation when the built minimum no longer backs the loan (OK-69814)', async () => {
+    const beforeSend = jest.fn(async (amount: string) => Number(amount) >= 3.9);
+    await expect(openTransfer({ minimum: '3.7', beforeSend })).rejects.toThrow(
+      'Transfer did not open',
+    );
+    expect(beforeSend).toHaveBeenLastCalledWith('3.7', '4');
+    expect(persistEarnSwapHistory).not.toHaveBeenCalled();
+  });
 
   it('does not open a new payment after an ambiguous send and close', async () => {
     const first = await openTransfer();
@@ -2080,6 +2278,7 @@ describe('standalone Pay with', () => {
       ]);
       await expect(result).resolves.toBe(!cancelled);
       expect(onBroadcast).toHaveBeenCalledTimes(1);
+      expect(onBroadcast).toHaveBeenCalledWith(fact.txid);
       expect(persistEarnSwapHistory).toHaveBeenCalledTimes(1);
       expect(persistEarnSwapHistory).toHaveBeenCalledWith(
         expect.objectContaining({
