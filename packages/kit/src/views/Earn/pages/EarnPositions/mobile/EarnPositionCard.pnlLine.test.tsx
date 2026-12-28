@@ -338,6 +338,20 @@ describe('once My portfolio has the answer (state B)', () => {
     expect(getPosition).not.toHaveBeenCalled();
   });
 
+  it('marks both the Pendle loss and its rate in red', () => {
+    const pendle = positionOf({
+      provider: 'pendle',
+      pnl: { amount: '-0.02', fiatValue: '-0.02', percent: '-2.32' },
+    });
+    renderWithAnswer(<PositionPnlLine position={pendle} />, {
+      [pendle.groupId]: figureOf(),
+    });
+    expect([
+      screen.getByText('-$0.02').dataset.color,
+      screen.getByText('(-2.32%)').dataset.color,
+    ]).toEqual(['$textCritical', '$textCritical']);
+  });
+
   it('says why a figure still syncing waits, and opens nothing for no history or hidden amounts', () => {
     const holding = positionOf({});
     const { rerender } = renderWithAnswer(

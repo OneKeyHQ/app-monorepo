@@ -1192,3 +1192,44 @@ export function resolveTwapEffectiveOrderState(
     parts,
   };
 }
+
+// OverlayDialogPresentation caps centered cards at 90% of the window height
+// (sheets at 92%). Reserve headroom for up to two-line localized Dialog.Header
+// titles, Dialog.Content bottom padding, and the optional pinned footer button
+// + gap so the body scrolls inside the card in short windows while keeping its
+// natural height in tall ones (OK-69994).
+const TWAP_DIALOG_MAX_WINDOW_RATIO = 0.9;
+const TWAP_DIALOG_HEADER_AND_PADDING_HEIGHT_WEB = 120;
+const TWAP_DIALOG_HEADER_AND_PADDING_HEIGHT_NATIVE = 132;
+const TWAP_DIALOG_FOOTER_ACTION_HEIGHT_WEB = 60;
+const TWAP_DIALOG_FOOTER_ACTION_HEIGHT_NATIVE = 72;
+const TWAP_DIALOG_MIN_SCROLL_HEIGHT = 64;
+
+export function getTwapDialogScrollMaxHeight({
+  windowHeight,
+  safeAreaBottom = 0,
+  hasFooterButton = true,
+  isNative = false,
+}: {
+  windowHeight: number;
+  safeAreaBottom?: number;
+  hasFooterButton?: boolean;
+  isNative?: boolean;
+}): number | undefined {
+  if (!(windowHeight > 0)) {
+    return undefined;
+  }
+  const headerAndPadding = isNative
+    ? TWAP_DIALOG_HEADER_AND_PADDING_HEIGHT_NATIVE
+    : TWAP_DIALOG_HEADER_AND_PADDING_HEIGHT_WEB;
+  const footerAction = isNative
+    ? TWAP_DIALOG_FOOTER_ACTION_HEIGHT_NATIVE
+    : TWAP_DIALOG_FOOTER_ACTION_HEIGHT_WEB;
+  return Math.max(
+    TWAP_DIALOG_MIN_SCROLL_HEIGHT,
+    Math.floor(windowHeight * TWAP_DIALOG_MAX_WINDOW_RATIO) -
+      headerAndPadding -
+      (hasFooterButton ? footerAction : 0) -
+      safeAreaBottom,
+  );
+}

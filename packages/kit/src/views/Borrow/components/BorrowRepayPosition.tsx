@@ -42,6 +42,9 @@ import StakingFormWrapper from '@onekeyhq/kit/src/views/Staking/components/Staki
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { readEarnCheckAmountResponse } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import { getServerApiErrorMessage } from '@onekeyhq/shared/src/errors/utils/serverApiErrorMessage';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -243,12 +246,18 @@ function createCollateralSelectPopoverContent({
   };
 }
 
+function hasRemainingCollateralContent(
+  data: IBorrowTransactionConfirmation['remainingCollateral'],
+): data is NonNullable<IBorrowTransactionConfirmation['remainingCollateral']> {
+  return Boolean(data?.title?.text && data?.description?.text);
+}
+
 function RemainingCollateralInfo({
   data,
 }: {
   data: NonNullable<IBorrowTransactionConfirmation['remainingCollateral']>;
 }) {
-  if (!data.title?.text || !data.description?.text) {
+  if (!hasRemainingCollateralContent(data)) {
     return null;
   }
 
@@ -259,6 +268,31 @@ function RemainingCollateralInfo({
       </YStack>
     </BorrowInfoItem>
   );
+}
+
+// Native IPC keeps the localized message but strips the response body.
+// Empty business messages (e.g. 70018) get an internal interceptor fallback.
+function takeRepayBusinessMessage(error: unknown) {
+  if (
+    !error ||
+    typeof error !== 'object' ||
+    !('className' in error) ||
+    error.className !== EOneKeyErrorClassNames.OneKeyServerApiError ||
+    !('httpStatusCode' in error) ||
+    error.httpStatusCode !== 200 ||
+    !('code' in error) ||
+    typeof error.code !== 'number' ||
+    error.code <= 0 ||
+    !('message' in error) ||
+    typeof error.message !== 'string'
+  ) {
+    return undefined;
+  }
+  // The form handles business errors, including late responses. Preserve
+  // separate transport notices, such as the regional restriction on HTTP 403.
+  errorToastUtils.toastIfErrorDisable(error);
+  const message = error.message.trim();
+  return message === getServerApiErrorMessage({}) ? undefined : message;
 }
 
 function RepayWithCollateralForm({
@@ -308,8 +342,9 @@ function RepayWithCollateralForm({
   const { handleOpenWebSite } = useBrowserAction().current;
   const [amountValue, setAmountValue] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [storedQuote, setQuote] = useState<
-    IRepayWithCollateralQuote | undefined
+  const [storedQuoteResult, setQuoteResult] = useState<
+    | { quote: IRepayWithCollateralQuote; errorMessage?: never }
+    | { quote?: never; errorMessage: string }
   >();
   const [storedTransactionConfirmation, setTransactionConfirmation] = useState<
     IBorrowTransactionConfirmation | undefined
@@ -612,11 +647,18 @@ function RepayWithCollateralForm({
             },
           );
         if (repayRequestKeyRef.current === requestKey && isCurrent()) {
-          setQuote(resp);
+          setQuoteResult({ quote: resp });
         }
-      } catch {
+      } catch (error) {
+        const message = takeRepayBusinessMessage(error);
         if (repayRequestKeyRef.current === requestKey && isCurrent()) {
-          setQuote(undefined);
+          setQuoteResult({
+            errorMessage:
+              message ||
+              intl.formatMessage({
+                id: ETranslations.defi_action_unavailable__msg,
+              }),
+          });
         }
       }
     },
@@ -626,7 +668,7 @@ function RepayWithCollateralForm({
   useEffect(() => {
     debouncedFetchQuote.cancel();
     repayRequestKeyRef.current = repayRequestKey;
-    setQuote(undefined);
+    setQuoteResult(undefined);
 
     if (!repayRequestKey || !selectedCollateral) {
       return;
@@ -782,10 +824,12 @@ function RepayWithCollateralForm({
           setCheckAmountAlerts([]);
           setCheckAmountResult(false);
         }
-      } catch {
+      } catch (error) {
+        const message = takeRepayBusinessMessage(error);
         if (checkAmountRequestKeyRef.current === requestKey && isCurrent()) {
           setCheckAmountMessage(
-            intl.formatMessage({ id: ETranslations.global_network_error }),
+            message ||
+              intl.formatMessage({ id: ETranslations.global_network_error }),
           );
           setCheckAmountAlerts([]);
           setCheckAmountResult(false);
@@ -834,7 +878,9 @@ function RepayWithCollateralForm({
   ]);
 
   const isRepayRequestCurrent = repayRequestKeyRef.current === repayRequestKey;
-  const quote = isRepayRequestCurrent ? storedQuote : undefined;
+  const quoteResult = isRepayRequestCurrent ? storedQuoteResult : undefined;
+  const quote = quoteResult?.quote;
+  const quoteErrorMessage = quoteResult?.errorMessage;
   const transactionConfirmation = isRepayRequestCurrent
     ? storedTransactionConfirmation
     : undefined;
@@ -857,6 +903,16 @@ function RepayWithCollateralForm({
     () => amountValue.length > 0 && !!checkAmountMessage,
     [amountValue.length, checkAmountMessage],
   );
+  const showQuoteError =
+    quoteErrorMessage &&
+    quoteErrorMessage !== checkAmountMessage &&
+    !checkAmountAlerts.some(({ title, text, description }) =>
+      [title, text, description].some(
+        (item) =>
+          typeof item?.text === 'string' &&
+          item.text.trim() === quoteErrorMessage,
+      ),
+    );
 
   const isAmountInvalid = useMemo(
     () =>
@@ -979,7 +1035,7 @@ function RepayWithCollateralForm({
     selectedCollateral,
   ]);
 
-  const usingAmountText = useMemo(() => quote?.swapIn ?? '0', [quote?.swapIn]);
+  const usingAmountText = quote?.swapIn ?? (quoteErrorMessage ? '-' : '0');
 
   const priceImpactInfo = useMemo(() => {
     if (!quote?.maxPriceImpact) {
@@ -1185,6 +1241,9 @@ function RepayWithCollateralForm({
             {isCheckAmountMessageError ? (
               <Notice type="critical" announce title={checkAmountMessage} />
             ) : null}
+            {showQuoteError ? (
+              <Notice type="critical" announce title={quoteErrorMessage} />
+            ) : null}
 
             {isRepayBlocked ? (
               <Notice
@@ -1276,13 +1335,17 @@ function RepayWithCollateralForm({
               />
             ) : null}
 
-            {transactionConfirmation?.remainingCollateral ? (
-              <>
-                <Divider />
-                <RemainingCollateralInfo
-                  data={transactionConfirmation.remainingCollateral}
-                />
-              </>
+            {transactionConfirmation?.healthFactor ||
+            transactionConfirmation?.myBorrow ? (
+              <Divider />
+            ) : null}
+
+            {hasRemainingCollateralContent(
+              transactionConfirmation?.remainingCollateral,
+            ) ? (
+              <RemainingCollateralInfo
+                data={transactionConfirmation.remainingCollateral}
+              />
             ) : null}
 
             <BorrowInfoItem

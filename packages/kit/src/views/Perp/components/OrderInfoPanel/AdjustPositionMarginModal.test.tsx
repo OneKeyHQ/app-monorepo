@@ -174,10 +174,18 @@ jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({
   TradingFormInput: ({
     value,
     onChange,
+    keypadShortcuts,
   }: {
     value: string;
     onChange: (next: string) => void;
-  }) => <input value={value} onChange={(e) => onChange(e.target.value)} />,
+    keypadShortcuts?: unknown[];
+  }) => (
+    <input
+      value={value}
+      data-shortcut-count={keypadShortcuts?.length ?? 0}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
 }));
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -302,6 +310,7 @@ describe('AdjustPositionMarginModal', () => {
     env.isNativeAndroid = false;
     env.isNativeIOS = true;
     showAdjustPositionMarginDialog({
+      tradingUiMode: 'simple',
       coin: 'BTC',
       expectedAccountAddress: accountAddress,
       dialog: pageDialog,
@@ -313,10 +322,16 @@ describe('AdjustPositionMarginModal', () => {
 
     mockPositionVisible = true;
     try {
-      const { findByTestId } = render(
+      const { findByTestId, getByRole } = render(
         <>{pageDialogShow.mock.calls[0]?.[0]?.renderContent}</>,
       );
       expect(await findByTestId('perp-keyboard-aware-content')).toBeTruthy();
+      const amount = getByRole('textbox');
+      expect(amount.dataset.shortcutCount).toBe('0');
+      fireEvent.change(amount, { target: { value: '2' } });
+      expect(amount.dataset.shortcutCount).toBe('0');
+      expect(getByRole('button').hasAttribute('disabled')).toBe(false);
+      expect(mockUpdateMargin).not.toHaveBeenCalled();
     } finally {
       mockPositionVisible = false;
     }

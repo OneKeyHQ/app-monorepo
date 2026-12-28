@@ -8,17 +8,18 @@ import {
   useAppUpdateInfo,
   useDownloadPackage,
 } from '@onekeyhq/kit/src/components/AppUpdate';
+import { openUpdateStore } from '@onekeyhq/kit/src/components/AppUpdate/updateDialogs';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
-  EAppUpdateStatus,
   EUpdateFileType,
   getUpdateFileType,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
+import { Machine } from '@onekeyhq/shared/src/appUpdate/formal/generated/UpdatePolicyDecisions';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EAppUpdateRoutes } from '@onekeyhq/shared/src/routes/appUpdate';
-import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import { AppUpdateTestIDs } from '../../testIDs';
 
@@ -36,63 +37,49 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
 
   const navigation = useAppNavigation();
 
-  const { downloadPackage, downloadASC } = useDownloadPackage();
+  const { requestTransfer } = useDownloadPackage();
 
   const updateFileType = getUpdateFileType({
     latestVersion: appUpdateInfo.data?.latestVersion,
     jsBundleVersion: appUpdateInfo.data?.jsBundleVersion,
   });
 
-  const shouldOpenStore =
-    updateFileType === EUpdateFileType.appShell &&
-    !!appUpdateInfo.data?.storeUrl?.startsWith('https://');
-
+  const previewAction = Machine.rules.PreviewAction({
+    shell: updateFileType === EUpdateFileType.appShell,
+    store: !!appUpdateInfo.data?.storeUrl?.startsWith('https://'),
+    source: !!(
+      appUpdateInfo.data?.downloadUrl ||
+      appUpdateInfo.data?.jsBundle?.downloadUrl
+    ),
+  });
+  const shouldOpenStore = Machine.act(previewAction, {
+    Store: () => true,
+    Ignore: () => false,
+    Transfer: () => false,
+  });
   const handleToUpdate: IPageFooterProps['onConfirm'] = useCallback(() => {
-    if (appUpdateInfo.data) {
-      defaultLogger.app.appUpdate.changelogUpdateClicked({
-        action: shouldOpenStore ? 'store' : 'download',
-      });
-      if (
-        shouldOpenStore &&
-        appUpdateInfo.data.storeUrl?.startsWith('https://')
-      ) {
-        // Server-driven store URL must reach the store app via the system
-        // browser; in-app browsers never trigger universal links.
-        openUrlExternal(appUpdateInfo.data.storeUrl, {
-          useSystemBrowser: true,
-        });
-      } else if (
-        appUpdateInfo.data.downloadUrl ||
-        appUpdateInfo.data.jsBundle?.downloadUrl
-      ) {
-        const currentStatus = appUpdateInfo.data.status;
-        if (currentStatus === EAppUpdateStatus.notify) {
-          void downloadPackage();
-        } else if (currentStatus === EAppUpdateStatus.downloadASCFailed) {
-          void downloadASC?.();
-        } else if (
-          [
-            EAppUpdateStatus.done,
-            EAppUpdateStatus.failed,
-            EAppUpdateStatus.updateIncomplete,
-            EAppUpdateStatus.downloadPackageFailed,
-            EAppUpdateStatus.verifyASCFailed,
-            EAppUpdateStatus.verifyPackageFailed,
-          ].includes(currentStatus)
-        ) {
-          void downloadPackage({ userInitiated: true });
-        }
-        navigation.push(EAppUpdateRoutes.DownloadVerify, {
-          isForceUpdate,
-        });
-      }
-    }
+    const data = appUpdateInfo.data;
+    if (!data) return;
+    defaultLogger.app.appUpdate.changelogUpdateClicked({
+      action: shouldOpenStore ? 'store' : 'download',
+    });
+    Machine.act(previewAction, {
+      Store: () => {
+        if (data.storeUrl?.startsWith('https://'))
+          void openUpdateStore(data.storeUrl, !!isForceUpdate);
+      },
+      Transfer: () => {
+        void requestTransfer(data.status, updateIntent(data));
+        navigation.push(EAppUpdateRoutes.DownloadVerify, { isForceUpdate });
+      },
+      Ignore: () => {},
+    });
   }, [
     appUpdateInfo.data,
-    downloadASC,
-    downloadPackage,
+    requestTransfer,
     isForceUpdate,
     navigation,
+    previewAction,
     shouldOpenStore,
   ]);
   const handleContactSupport = useCallback(() => {

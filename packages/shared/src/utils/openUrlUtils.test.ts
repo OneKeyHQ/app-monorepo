@@ -8,6 +8,7 @@ import {
   dismissNativeInAppBrowser,
   getOneKeyStoreHandoffUrl,
   handleOneKeyStoreLink,
+  openStoreUrl,
   openUrlExternal,
   openUrlInApp,
   openUrlInSystemBrowser,
@@ -51,6 +52,7 @@ const mockEnv = platformEnv as unknown as {
   isNativeIOS: boolean;
   isNativeBackgroundThread: boolean;
   isDesktopMac: boolean;
+  isDesktop: boolean;
   isExtension: boolean;
 };
 const mockOpenURL = openURL as jest.Mock;
@@ -64,6 +66,35 @@ const flushPromises = () =>
   new Promise((resolve) => {
     setImmediate(resolve);
   });
+
+describe('store handoff', () => {
+  const url = 'https://apps.apple.com/onekey';
+  test('does not infer launch failure from Electron denying a new renderer', async () => {
+    const open = jest.fn(() => null);
+    const previous = globalThis.window;
+    Object.assign(globalThis, { window: { open } });
+    mockEnv.isNative = false;
+    try {
+      mockEnv.isDesktop = true;
+      await expect(openStoreUrl(url)).resolves.toBeUndefined();
+      mockEnv.isDesktop = false;
+      await expect(openStoreUrl(url)).resolves.toBe(false);
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      mockEnv.isNative = true;
+      mockEnv.isDesktop = false;
+      Object.assign(globalThis, { window: previous });
+    }
+  });
+  test('awaits native handoff, preserves rejection and declines non-HTTPS', async () => {
+    mockOpenURL.mockRejectedValueOnce(new Error('Unavailable'));
+    await expect(openStoreUrl('http://apps.apple.com/onekey')).resolves.toBe(
+      false,
+    );
+    await expect(openStoreUrl(url)).rejects.toThrow('Unavailable');
+    await expect(openStoreUrl(url)).resolves.toBe(true);
+  });
+});
 
 describe('openUrlExternal (native)', () => {
   beforeEach(() => {

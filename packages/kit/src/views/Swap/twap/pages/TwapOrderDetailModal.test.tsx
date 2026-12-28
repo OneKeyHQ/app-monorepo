@@ -89,6 +89,12 @@ let mockIncomingFunds:
     }
   | undefined;
 
+let mockWindowHeight = 800;
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  useWindowDimensions: () => ({ width: 1200, height: mockWindowHeight }),
+}));
+
 jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
   showIntercom: jest.fn(),
 }));
@@ -101,6 +107,21 @@ jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
     useMedia: () => ({ sm: mockSmallScreen }),
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+    Dialog: {
+      ScrollView: ({
+        children,
+        testID,
+        maxHeight,
+      }: PropsWithChildren<{ testID?: string; maxHeight?: number }>) => (
+        <div
+          data-testid={testID}
+          data-max-height={maxHeight !== undefined ? String(maxHeight) : ''}
+        >
+          {children}
+        </div>
+      ),
+    },
     Page: Object.assign(Box, {
       Body: Box,
       Footer: ({
@@ -1726,6 +1747,24 @@ describe('TWAP order details', () => {
     return { ...render(<TwapOrderDetailModal />), balance };
   }
 
+  it('reports insufficient balance only once across detail refreshes', async () => {
+    const event = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapOrderAction',
+    );
+    openShortOrder();
+    await poll();
+
+    expect(
+      event.mock.calls.filter(([item]) => item.action === 'warning'),
+    ).toHaveLength(1);
+    expect(event).toHaveBeenCalledWith({
+      action: 'warning',
+      networkId: mockOrder.networkId,
+      reason: 'insufficient balance',
+    });
+  });
+
   it('allows a top-up only when both the active address and the funding selection belong to the owner', async () => {
     const { rerender } = openShortOrder();
     await act(async () => {});
@@ -1954,6 +1993,10 @@ describe('TWAP order details', () => {
   });
 
   it('keeps a list allowance warning display-only until the detail check settles', async () => {
+    const event = jest.spyOn(
+      defaultLogger.swap.swapTwap,
+      'swapTwapOrderAction',
+    );
     mockInitialOrder = {
       ...mockOrder,
       lastState: confirmedSchedule(mockOrder),
@@ -1972,6 +2015,11 @@ describe('TWAP order details', () => {
     }>();
     mockAllowance.mockReturnValue(allowance.promise);
     render(<TwapOrderDetailModal />);
+    expect(event).toHaveBeenCalledWith({
+      action: 'warning',
+      networkId: mockOrder.networkId,
+      reason: 'allowance',
+    });
     expect(
       screen.getByText(
         ETranslations.swap_twap_insufficient_allowance_for_part__title,
@@ -2140,5 +2188,38 @@ describe('TWAP order details', () => {
     );
     expect(mockSend).not.toHaveBeenCalled();
     expect(screen.getByText('13 USDT before 23:58')).toBeTruthy();
+  });
+
+  // OK-69994: short desktop/web windows must cap TwapCancelDialog inside
+  // Dialog.ScrollView, pin confirm/done buttons outside it, and reclaim footer
+  // height while cancellation is pending without an action button
+  it('caps the cancel dialog body in a Dialog.ScrollView, pins confirm/done buttons outside it, and reclaims footer height while pending (OK-69994)', async () => {
+    mockWindowHeight = 450;
+    try {
+      const { confirm } = await openCancel();
+      const scrollRegion = screen.getByTestId('swap-twap-cancel-scroll');
+      // 450 * 0.9 - 120 - 60 = 225
+      expect(scrollRegion.getAttribute('data-max-height')).toBe('225');
+      expect(scrollRegion.contains(confirm)).toBe(false);
+
+      await act(async () => {
+        fireEvent.click(confirm);
+      });
+      // Pending state hides the footer button -> reclaims +60px (285)
+      expect(
+        screen
+          .getByTestId('swap-twap-cancel-scroll')
+          .getAttribute('data-max-height'),
+      ).toBe('285');
+
+      mockSnapshot = { ...mockSnapshot, manualCancel: true };
+      await poll();
+      const doneBtn = screen.getByTestId('swap-twap-cancel-done');
+      const doneScroll = screen.getByTestId('swap-twap-cancel-scroll');
+      expect(doneScroll.getAttribute('data-max-height')).toBe('225');
+      expect(doneScroll.contains(doneBtn)).toBe(false);
+    } finally {
+      mockWindowHeight = 800;
+    }
   });
 });

@@ -349,12 +349,16 @@ const AdjustPositionMarginForm = memo(
               })}
               value={amount}
               onChange={handleAmountChange}
-              keypadShortcuts={getSizeKeypadShortcuts({
-                intl,
-                maxAmount,
-                decimals: 2,
-                onAmountChange: handleAmountChange,
-              })}
+              keypadShortcuts={
+                tradingUiMode === 'simple'
+                  ? undefined
+                  : getSizeKeypadShortcuts({
+                      intl,
+                      maxAmount,
+                      decimals: 2,
+                      onAmountChange: handleAmountChange,
+                    })
+              }
               customSuffix={customSuffix}
               placeholder="0.00"
               keyboardType="decimal-pad"

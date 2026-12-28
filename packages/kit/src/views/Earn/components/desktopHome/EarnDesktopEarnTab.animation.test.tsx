@@ -321,14 +321,13 @@ it('keeps painted rows through a background ranking change and fades a user sear
   expect(animated[0].contains(usdc)).toBe(true);
 });
 
-it('pins its header, with no label over the tokens (D100)', () => {
+it('pins the asset and network labels above the token rows', () => {
   render(<EarnDesktopEarnTab {...props} />);
   const header = screen.getByTestId('earn-desktop-earn-header');
   // Sticks to the top of the page once scrolled past (HOME-21)
   expect(header.dataset.position).toBe('sticky');
-  // The token column has no label: the symbols name themselves (HOME-17)
   expect(header.textContent).toContain('global.network');
-  expect(header.textContent).not.toContain('global.asset');
+  expect(header.textContent).toContain('global.asset');
 });
 
 it('keeps the header over an empty list, the empty state where the rows go', () => {
@@ -338,6 +337,11 @@ it('keeps the header over an empty list, the empty state where the rows go', () 
   expect(screen.getByTestId('earn-desktop-earn-header')).toBeTruthy();
   const empty = screen.getByTestId('earn-list-empty');
   expect(empty.dataset.filtered).toBe('false');
+  const search = screen.getByRole('textbox');
+  fireEvent.change(search, { target: { value: 'z' } });
+  fireEvent.change(search, { target: { value: 'zz' } });
+  expect(screen.getByTestId('earn-list-empty')).toBe(empty);
+  expect(animated).toHaveLength(0);
   // Grey rows are for a list still on its way
   expect(screen.queryAllByTestId('earn-loading-part')).toHaveLength(0);
 });
@@ -360,6 +364,16 @@ it('draws its grey rows only while the list is on its way', () => {
   expect(screen.queryByTestId('earn-tokens-retry')).toBeNull();
 });
 
+it('keeps a miss outside the preceding search fade when typing quickly', () => {
+  render(<EarnDesktopEarnTab {...props} />);
+  const input = screen.getByRole('textbox');
+  fireEvent.change(input, { target: { value: 'us' } });
+  expect(animated).toHaveLength(1);
+  fireEvent.change(input, { target: { value: 'uszz' } });
+  const miss = screen.getByTestId('earn-search-empty');
+  expect(animated.some((element) => element.contains(miss))).toBe(false);
+});
+
 // OK-69504: the miss drew three of the list's rows as grey outlines over its
 // line, which read as a search still running
 it('shows a search that found nothing as its line and the way back, with no grey rows, and the list again once cleared', () => {
@@ -370,8 +384,13 @@ it('shows a search that found nothing as its line and the way back, with no grey
   const miss = screen.getByTestId('earn-search-empty');
   expect(miss.dataset.kind).toBe('miss');
   expect(miss.textContent).toContain(
-    ETranslations.earn_search_no_tokens_match__title,
+    ETranslations.global_search_no_results_title,
   );
+  fireEvent.change(screen.getByRole('textbox'), {
+    target: { value: 'usd.ai-more-letters' },
+  });
+  expect(screen.getByTestId('earn-search-empty')).toBe(miss);
+  expect(animated).toHaveLength(0);
   expect(screen.queryAllByTestId('earn-loading-part')).toHaveLength(0);
   expect(screen.queryAllByTestId(/^earn-desktop-row-earn:/)).toHaveLength(0);
   // What the list is filtered with stays over the miss

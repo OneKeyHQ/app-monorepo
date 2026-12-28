@@ -445,9 +445,7 @@ function NotificationAccountInfo({
       <Divider mx="$5" />
       <InfoItemGroup>
         <InfoItem
-          label={intl.formatMessage({
-            id: ETranslations.history_notification_receiver_label,
-          })}
+          label={intl.formatMessage({ id: ETranslations.global_account })}
           renderContent={notificationAccountAddress}
           compact
           description={
@@ -2625,9 +2623,9 @@ function HistoryDetails() {
           newLayoutSwapEndpoints ??
           newLayoutLightningEndpoints
         }
-        ownLabel={intl.formatMessage({
-          id: isReceived ? ETranslations.global_to : ETranslations.global_from,
-        })}
+        isReceived={isReceived}
+        // An account since removed has no name to show.
+        isFromNotification={Boolean(notificationAccountId && account)}
         ownAddress={ownUtxoAddress}
         // A red or amber badge stands under the address.
         isFlaggedAddress={(address, addressNetworkId = networkId) => {
@@ -2638,7 +2636,6 @@ function HistoryDetails() {
           return badge?.type === 'critical' || badge?.type === 'warning';
         }}
         txid={txid}
-        notificationAccountId={notificationAccountId}
         onOpenAddressExplorer={
           vaultSettings?.hideBlockExplorer ? undefined : openAddressExplorer
         }

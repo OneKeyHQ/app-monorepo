@@ -2,6 +2,7 @@ import type { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import type {
+  IBorrowAlert,
   IBorrowEModeStatus,
   IBorrowHealthFactor,
   IBorrowMarketItem,
@@ -543,6 +544,38 @@ describe('withLendingMarketPositions', () => {
 });
 
 describe('buildLendingMarketSummary', () => {
+  const liquidation: IBorrowAlert = {
+    title: { text: 'Close to liquidation' },
+    description: { text: 'Add collateral or repay part of the loan.' },
+    badge: 'warning',
+  };
+
+  it('shows the liquidation warning only once when both responses carry it', () => {
+    const market = reserves({ supplied: [['USDC', '5', '5']] });
+    const summary = buildLendingMarketSummary({
+      reserves: { ...market, alerts: [liquidation] },
+      healthFactor: {
+        healthFactor: { text: { text: '1.07' } },
+        alerts: [{ ...liquidation, title: { ...liquidation.title } }],
+      },
+    });
+    expect(summary.alerts).toEqual([liquidation]);
+  });
+
+  it('keeps distinct warnings and actions even when the titles match', () => {
+    const receive: IBorrowAlert = {
+      ...liquidation,
+      buttons: [{ type: 'receive', text: { text: 'Receive' } }],
+    };
+    const critical: IBorrowAlert = { ...liquidation, badge: 'critical' };
+    const frozen = { ...liquidation, description: { text: 'Reserve frozen' } };
+    const summary = buildLendingMarketSummary({
+      reserves: { ...reserves({ supplied: [] }), alerts: [liquidation] },
+      healthFactor: { ...HEALTH, alerts: [receive, critical, frozen] },
+    });
+    expect(summary.alerts).toEqual([liquidation, receive, critical, frozen]);
+  });
+
   const withRates = ({
     supplyApy,
     borrowApy,

@@ -15,7 +15,11 @@ import { atom, createStore } from 'jotai';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
-import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalRoutes,
+  ERootRoutes,
+  ETabRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
@@ -125,6 +129,7 @@ const switchTabAsync = jest.fn();
 const navigation = {
   setOptions: jest.fn(),
   push: jest.fn(),
+  pushModal: jest.fn(),
   popStack: jest.fn(),
   popToTop: jest.fn(),
 };
@@ -231,6 +236,7 @@ const mocks = {
     },
   },
   '@onekeyhq/components': {
+    HeaderIconButton: Box,
     useTabSceneWindow: () => ({ width: 390, height: 844 }),
     useIsModalPage: () => modalPage,
     switchTabAsync,
@@ -299,13 +305,16 @@ const mocks = {
       Header: ({
         headerTitle,
         headerLeft,
+        headerRight,
       }: {
         headerTitle?: () => ReactNode;
         headerLeft?: () => ReactNode;
+        headerRight?: () => ReactNode;
       }) => (
         <>
           {headerLeft?.()}
           {headerTitle?.()}
+          <header>{headerRight?.()}</header>
         </>
       ),
       Body: Box,
@@ -513,7 +522,16 @@ const mocks = {
   '../components/PerpsSlider': { PerpsSlider: Empty },
   '../components/TradingGuardWrapper': { TradingGuardWrapper: Mirror },
   '../components/TradingPanel/inputs/TradingFormInput': {
-    TradingFormInput: Empty,
+    TradingFormInput: ({
+      keypadShortcuts,
+    }: {
+      keypadShortcuts?: unknown[];
+    }) => (
+      <input
+        data-testid="close-amount"
+        data-shortcut-count={keypadShortcuts?.length ?? 0}
+      />
+    ),
   },
   '../components/TradingPanel/inputs/PriceInput': { PriceInput: Empty },
   '../components/TradingPanel/modals/AggressiveLimitPriceWarning': {
@@ -553,9 +571,6 @@ const mocks = {
     PerpOrderBook: ({ summaryMode }: { summaryMode?: string }) => (
       <div data-testid="book-summary">{summaryMode}</div>
     ),
-  },
-  '../components/Simple/SimpleTradeHistory': {
-    SimpleTradeHistory: Empty,
   },
   '../components/TokenSelector/PerpTokenSelectorRow': {
     FavoriteButton: Empty,
@@ -795,6 +810,27 @@ it('centers the visible token group only on iPad without reserving hidden quote 
   expect(
     phone.getByTestId('perps-simple-market-token-selector').dataset.justify,
   ).toBeUndefined();
+});
+
+it('opens trade history for the displayed market from the header even before the instrument switches', () => {
+  const view = render(<PerpSimpleMarket />);
+  try {
+    for (const coin of ['BTC', 'xyz:TSLA']) {
+      route.params = { coin };
+      view.rerender(<PerpSimpleMarket />);
+      const header = within(view.getByRole('banner'));
+      fireEvent.click(header.getByTestId('perps-simple-history'));
+      expect(navigation.pushModal).toHaveBeenLastCalledWith(
+        EModalRoutes.PerpModal,
+        {
+          screen: EModalPerpRoutes.PerpTradersHistoryList,
+          params: { initialTab: 'Trades', coin, sourceSimpleMarketCoin: coin },
+        },
+      );
+    }
+  } finally {
+    route.params = { coin: 'BTC' };
+  }
 });
 
 it('shows mark price and funding and opens all seven live metrics without moving the chart', () => {
@@ -1589,6 +1625,11 @@ it.each(['Easy', 'Pro'] as const)(
       expect(dialog.getByTestId('dialog-body').dataset.hasKeypadAction).toBe(
         String(mode === 'Pro'),
       );
+      if (mode === 'Easy') {
+        expect(dialog.getByTestId('close-amount').dataset.shortcutCount).toBe(
+          '0',
+        );
+      }
       const confirm = () =>
         pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
       getMarketOrderReferencePrice.mockClear();

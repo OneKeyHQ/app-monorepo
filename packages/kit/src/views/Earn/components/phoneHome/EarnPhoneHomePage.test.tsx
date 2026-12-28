@@ -374,9 +374,9 @@ describe("the phone home's Earn tab (P400, P466 to P477)", () => {
     act(() => mockControls.props?.onNetworksChange([]));
     act(() => mockControls.props?.onSearchTextChange('zzz'));
     expect(rowKeys()).toEqual([]);
-    expect(
-      screen.getByText('earn_search_no_tokens_match__title:zzz'),
-    ).toBeTruthy();
+    const title = screen.getByText('global.search_no_results_title');
+    act(() => mockControls.props?.onSearchTextChange('zzzz'));
+    expect(screen.getByText('global.search_no_results_title')).toBe(title);
     fireEvent.click(screen.getByTestId('earn-phone-clear-search'));
     expect(rowKeys()).toHaveLength(3);
   });
