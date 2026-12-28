@@ -994,6 +994,7 @@ describe('addressIsEnsFormat', () => {
     'vitalik',
     '.eth',
     'vitalik..eth',
+    ' vitalik.eth',
     'vitalik. eth',
     'my vitalik.eth',
     'vitalik.eth vitalik.eth',
