@@ -44,7 +44,10 @@ import {
   formatPriceToSignificantDigits,
   formatSpotPriceToValid,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
+import {
+  EPerpsSizeInputMode,
+  ETriggerOrderType,
+} from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { getPerpsMinimumOrderSuggestion } from '../components/TradingPanel/inputs/sizeInputConversion';
 import {
@@ -72,7 +75,10 @@ interface IUseOrderConfirmOptions {
 
 export interface IUseOrderConfirmReturn {
   isSubmitting: boolean;
-  handleConfirm: (overrideSide?: 'long' | 'short') => Promise<void>;
+  handleConfirm: (
+    overrideSide?: 'long' | 'short',
+    reviewedSize?: string,
+  ) => Promise<void>;
 }
 
 function useOrderConfirmWithMarketDataFreshness({
@@ -107,13 +113,21 @@ function useOrderConfirmWithMarketDataFreshness({
   const shortCalculations = useTradingCalculationsForSide('short');
 
   const handleConfirm = useCallback(
-    async (overrideSide?: 'long' | 'short') => {
+    async (overrideSide?: 'long' | 'short', reviewedSize?: string) => {
       const expectedSigner =
         options.expectedSigner ?? hyperliquidActions.current.getOrderSigner();
       const expectedAccountAddress =
         options.expectedAccountAddress ??
         currentUser?.accountAddress ??
         undefined;
+      // Capture the displayed side and quantity before asynchronous market checks.
+      const side = overrideSide ?? formData.side;
+      const calculated =
+        side === 'long'
+          ? longCalculations.computedSizeForSide
+          : shortCalculations.computedSizeForSide;
+      const orderSize =
+        reviewedSize === undefined ? calculated : new BigNumber(reviewedSize);
       if (shouldBlockForMarketData) {
         const blocked =
           getPerpsMarketDataBlockedMessageIds(marketDataFreshness);
@@ -149,11 +163,15 @@ function useOrderConfirmWithMarketDataFreshness({
         return;
       }
 
-      const formDataSnapshot = overrideSide
-        ? { ...formData, side: overrideSide }
-        : { ...formData };
-
-      const side = formDataSnapshot.side;
+      const formDataSnapshot = {
+        ...formData,
+        side,
+        ...((activeTradeInstrument.mode === 'perp' ||
+          (formData.orderMode === 'standard' && formData.type === 'limit')) &&
+          formData.sizeInputMode === EPerpsSizeInputMode.SLIDER && {
+            reviewedSize: orderSize.toFixed(),
+          }),
+      };
 
       if (
         activeTradeInstrument.mode === 'spot' &&
@@ -211,7 +229,7 @@ function useOrderConfirmWithMarketDataFreshness({
             expectedAccountAddress,
             expectedSigner,
             formData: formDataSnapshot,
-            price: '0', // not used for trigger orders
+            price: midPriceBN.toFixed(),
           });
           options?.onSuccess?.();
         } catch (error) {
@@ -268,11 +286,7 @@ function useOrderConfirmWithMarketDataFreshness({
           });
           return;
         }
-        const scaleSize =
-          side === 'long'
-            ? longCalculations.computedSizeForSide
-            : shortCalculations.computedSizeForSide;
-        if (!scaleSize.isFinite() || scaleSize.lte(0)) {
+        if (!orderSize.isFinite() || orderSize.lte(0)) {
           Toast.error({
             title: 'Order Failed',
             message: 'Order size is required',
@@ -284,7 +298,7 @@ function useOrderConfirmWithMarketDataFreshness({
           ? (activeTradeInstrument.universe?.baseSzDecimals ?? 2)
           : (activeTradeInstrument.universe?.szDecimals ?? 2);
         const scaleLegs = buildScaleOrderLegs({
-          totalSize: scaleSize.toFixed(),
+          totalSize: orderSize.toFixed(),
           lowerPrice: formDataSnapshot.scaleLowerPrice ?? '',
           upperPrice: formDataSnapshot.scaleUpperPrice ?? '',
           orderCount,
@@ -326,7 +340,7 @@ function useOrderConfirmWithMarketDataFreshness({
           const reduceOnlyError = getReduceOnlyOrderGuardError({
             reduceOnly: formDataSnapshot.scaleReduceOnly,
             side,
-            size: scaleSize,
+            size: orderSize,
             positionSize: position?.szi,
             missingPositionMessage: intl.formatMessage({
               id: ETranslations.perp_scale_reduce_only_opposite_position_required__msg,
@@ -390,10 +404,6 @@ function useOrderConfirmWithMarketDataFreshness({
         const szDecimals = isSpotOrder
           ? (activeTradeInstrument.universe?.baseSzDecimals ?? 2)
           : (activeTradeInstrument.universe?.szDecimals ?? 2);
-        const twapSize =
-          side === 'long'
-            ? longCalculations.computedSizeForSide
-            : shortCalculations.computedSizeForSide;
         const rawTriggerPrice = formDataSnapshot.twapTriggerPrice?.trim();
         const rawStopPrice = formDataSnapshot.twapStopPrice?.trim();
         if (
@@ -466,7 +476,7 @@ function useOrderConfirmWithMarketDataFreshness({
         }
         if (
           !isTwapTotalNotionalValid({
-            size: twapSize,
+            size: orderSize,
             price: twapReferencePriceBN,
             szDecimals,
           })
@@ -519,7 +529,7 @@ function useOrderConfirmWithMarketDataFreshness({
           const reduceOnlyError = getReduceOnlyOrderGuardError({
             reduceOnly: formDataSnapshot.twapReduceOnly,
             side,
-            size: twapSize,
+            size: orderSize,
             positionSize: position?.szi,
             missingPositionMessage: intl.formatMessage({
               id: ETranslations.perp_twap_reduce_only_opposite_position_required__msg,

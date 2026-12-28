@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
+  Button,
   type IDebugRenderTrackerProps,
+  SizableText,
   Skeleton,
   XStack,
   YStack,
@@ -72,8 +74,11 @@ function PerpAccountList({
   ListHeaderComponent,
 }: IPerpAccountListProps) {
   const intl = useIntl();
-  const [{ updates, isLoaded }] = usePerpsLedgerUpdatesAtom();
+  const [{ updates, isLoaded, isError, accountAddress }] =
+    usePerpsLedgerUpdatesAtom();
   const [currentUser] = usePerpsActiveAccountAtom();
+  const activeAddress = currentUser?.accountAddress?.toLowerCase();
+  const isCurrentLedger = !!activeAddress && accountAddress === activeAddress;
   const actions = useHyperliquidActions();
   const [currentListPage, setCurrentListPage] = useState(1);
   const { perpDepositOrder } = usePerpDepositOrder({
@@ -139,7 +144,13 @@ function PerpAccountList({
     [columnsConfig],
   );
   const mergedData = useMemo(() => {
+    if (!activeAddress) return [];
     const depositUpdates: IUserNonFundingLedgerUpdate[] = perpDepositOrder
+      .filter(
+        (order) =>
+          !order.perpsAccountAddress ||
+          order.perpsAccountAddress.toLowerCase() === activeAddress,
+      )
       .map((order: IPerpsDepositOrderAtom) => {
         const delta: IDepositPending = {
           type: 'deposit',
@@ -154,7 +165,9 @@ function PerpAccountList({
       })
       .filter((update) => update.delta.status === ESwapTxHistoryStatus.PENDING);
 
-    const allUpdates = [...updates, ...depositUpdates];
+    const allUpdates = isCurrentLedger
+      ? [...updates, ...depositUpdates]
+      : depositUpdates;
     const sortedUpdates = allUpdates.toSorted((a, b) => b.time - a.time);
 
     const seenHashes = new Set<string>();
@@ -168,7 +181,7 @@ function PerpAccountList({
       seenHashes.add(update.hash);
       return true;
     });
-  }, [updates, perpDepositOrder]);
+  }, [activeAddress, isCurrentLedger, updates, perpDepositOrder]);
 
   const renderAccountRow = (
     item: IUserNonFundingLedgerUpdate,
@@ -185,7 +198,30 @@ function PerpAccountList({
     );
   };
 
-  return (
+  const failed = isCurrentLedger && isError;
+  const hasRows = mergedData.length > 0;
+  const errorState = failed ? (
+    <YStack
+      flex={hasRows ? undefined : 1}
+      alignItems="center"
+      justifyContent="center"
+      gap="$3"
+    >
+      <SizableText size="$bodyMd" color="$textSubdued">
+        {intl.formatMessage({ id: ETranslations.global_failed })}
+      </SizableText>
+      <Button
+        testID="perp-account-history-retry"
+        size="small"
+        variant="secondary"
+        onPress={() => actions.current.loadLedgerUpdatesByRest()}
+      >
+        {intl.formatMessage({ id: ETranslations.global_retry })}
+      </Button>
+    </YStack>
+  ) : undefined;
+
+  const table = (
     <CommonTableListView
       listViewDebugRenderTrackerProps={useMemo(
         (): IDebugRenderTrackerProps => ({
@@ -209,15 +245,18 @@ function PerpAccountList({
       }
       // If account has no Perp address (unsupported or not created),
       // show empty state instead of skeleton loading.
-      listLoading={currentUser?.accountAddress ? !isLoaded : false}
+      listLoading={
+        !!activeAddress && (!isCurrentLedger || (!isLoaded && !failed))
+      }
       ListEmptyComponent={
-        isMobile ? (
+        errorState ??
+        (isMobile ? (
           <MobileTradingTabEmpty
             title={intl.formatMessage({
               id: ETranslations.perp_trade_history_empty,
             })}
           />
-        ) : undefined
+        ) : undefined)
       }
       emptyMessage={intl.formatMessage({
         id: ETranslations.perp_trade_history_empty,
@@ -225,8 +264,17 @@ function PerpAccountList({
       emptySubMessage={intl.formatMessage({
         id: ETranslations.perp_trade_history_empty_desc,
       })}
-      ListHeaderComponent={mergedData.length > 0 ? ListHeaderComponent : null}
+      ListHeaderComponent={hasRows ? ListHeaderComponent : null}
     />
+  );
+
+  // Pending deposits and incremental updates can arrive before the first
+  // snapshot. The table omits its empty component once it has any rows.
+  return (
+    <>
+      {hasRows ? errorState : null}
+      {table}
+    </>
   );
 }
 

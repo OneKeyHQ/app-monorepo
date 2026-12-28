@@ -92,8 +92,11 @@ function getTriggerPriceErrors(
         { value: 0 },
       );
     }
+    if (!mid.isFinite() || !mid.gt(0)) {
+      return intl.formatMessage({ id: ETranslations.wallet_price_unavailable });
+    }
     const shouldBeAbove = (kind === 'tp') === isLong;
-    if (mid.gt(0) && (shouldBeAbove ? trigger.lte(mid) : trigger.gte(mid))) {
+    if (shouldBeAbove ? trigger.lte(mid) : trigger.gte(mid)) {
       return intl.formatMessage(
         { id: ETranslations.perps_pro_order_trigger_price },
         {

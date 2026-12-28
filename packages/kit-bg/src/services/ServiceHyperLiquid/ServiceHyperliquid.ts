@@ -171,6 +171,7 @@ import {
   perpsSpotBalancesAtom,
   perpsSpotDustingAtom,
   perpsTradesHistoryDataAtom,
+  perpsTradesHistoryRefreshHookAtom,
   perpsUnifoldActiveRecipientAtom,
   perpsUserConfigPersistAtom,
   spotActiveAssetAtom,
@@ -372,8 +373,17 @@ type ILoadTradesHistoryOptions = {
   force?: boolean;
 };
 
-type ITradesHistoryRecovery = {
+type ITradesHistoryRequest = {
+  refresh: boolean;
+  timeBucket: number;
+  refreshHook: number;
   request?: Promise<IFill[]>;
+};
+
+type ITradesHistoryRecovery = {
+  stale: boolean;
+  latest?: ITradesHistoryRequest;
+  pending: Set<ITradesHistoryRequest>;
 };
 
 type IChangeActiveAssetResult = {
@@ -1576,7 +1586,7 @@ export default class ServiceHyperliquid extends ServiceBase {
   }
 
   private _getFillKey(fill: IFill): string {
-    if (typeof fill.tid === 'number') {
+    if (typeof fill.tid === 'number' && fill.tid !== 0) {
       return `tid:${fill.tid}`;
     }
     return `${fill.hash}-${fill.oid}-${fill.time}-${fill.coin}-${fill.side}-${fill.px}-${fill.sz}`;
@@ -1891,7 +1901,10 @@ export default class ServiceHyperliquid extends ServiceBase {
   >();
 
   markTradesHistoryStale(accountAddress: IHex) {
-    this._tradesHistoryRecoveries.set(accountAddress.toLowerCase(), {});
+    this._tradesHistoryRecoveries.set(accountAddress.toLowerCase(), {
+      stale: true,
+      pending: new Set(),
+    });
   }
 
   @backgroundMethod()
@@ -1899,42 +1912,65 @@ export default class ServiceHyperliquid extends ServiceBase {
     accountAddress: IHex,
     options: ILoadTradesHistoryOptions = {},
   ): Promise<IFill[]> {
-    const recovery = this._tradesHistoryRecoveries.get(
-      accountAddress.toLowerCase(),
-    );
-    if (!recovery) {
-      return this._loadTradesHistory(accountAddress, options);
+    // Network recovery can force all panels to refresh before the socket marks
+    // history stale. Share only a pending request for this account and range.
+    const key = accountAddress.toLowerCase();
+    const timeBucket =
+      Math.floor(Date.now() / CACHE_TIME_QUANTIZE_MS) * CACHE_TIME_QUANTIZE_MS;
+    const current = this._tradesHistoryRecoveries.get(key);
+    if (!options.force && !current?.stale) {
+      const cached = jotaiDefaultStore.get(perpsTradesHistoryDataAtom.atom());
+      if (cached.isLoaded && cached.accountAddress?.toLowerCase() === key) {
+        return cached.fills;
+      }
     }
-    recovery.request ??= this._loadTradesHistory(
-      accountAddress,
-      options,
-      recovery,
-    ).finally(() => {
-      recovery.request = undefined;
+    // Resuming after missed fills can require another refresh in the same range.
+    const { refreshHook } = jotaiDefaultStore.get(
+      perpsTradesHistoryRefreshHookAtom.atom(),
+    );
+    const refresh = Boolean(options.force || current?.stale);
+    const shared =
+      current &&
+      Array.from(current.pending).findLast(
+        (item) =>
+          (!refresh || item.refresh) &&
+          item.timeBucket === timeBucket &&
+          item.refreshHook === refreshHook,
+      );
+    if (shared?.request) return shared.request;
+    const recovery: ITradesHistoryRecovery = current ?? {
+      stale: false,
+      pending: new Set<ITradesHistoryRequest>(),
+    };
+    // A disconnect replaces the recovery. Within it, an earlier range may
+    // still be our only good response if a newer refresh fails.
+    const item: ITradesHistoryRequest = { timeBucket, refreshHook, refresh };
+    recovery.latest = item;
+    recovery.pending.add(item);
+    this._tradesHistoryRecoveries.set(key, recovery);
+    item.request = this._loadTradesHistory(accountAddress, item).finally(() => {
+      recovery.pending.delete(item);
+      if (recovery.latest === item) recovery.latest = undefined;
+      if (
+        !recovery.stale &&
+        !recovery.pending.size &&
+        this._tradesHistoryRecoveries.get(key) === recovery
+      ) {
+        this._tradesHistoryRecoveries.delete(key);
+      }
     });
-    return recovery.request;
+    return item.request;
   }
 
   private async _loadTradesHistory(
     accountAddress: IHex,
-    options: ILoadTradesHistoryOptions,
-    recovery?: ITradesHistoryRecovery,
+    request: ITradesHistoryRequest,
   ): Promise<IFill[]> {
     const normalizedAccountAddress = accountAddress.toLowerCase() as IHex;
-    const current = await perpsTradesHistoryDataAtom.get();
-    const isSameAccount =
-      current.accountAddress?.toLowerCase() === normalizedAccountAddress;
 
-    if (!options.force && !recovery && current.isLoaded && isSameAccount) {
-      return current.fills;
-    }
-
-    // Bucket the start time so nearby callers share a memoized request.
     // Hyperliquid defaults the omitted end time to its current time.
-    const timeBucket =
-      Math.floor(Date.now() / CACHE_TIME_QUANTIZE_MS) * CACHE_TIME_QUANTIZE_MS;
     const historyDuration = timerUtils.getTimeDurationMs({ year: 2 });
-    const twoYearsAgo = timeBucket - historyDuration;
+    const twoYearsAgo = request.timeBucket - historyDuration;
 
     const params = {
       user: normalizedAccountAddress,
@@ -1944,15 +1980,12 @@ export default class ServiceHyperliquid extends ServiceBase {
       reversed: true,
     };
 
-    if (options.force) {
-      this._getUserFillsByTimeMemo.clear();
-    } else if (recovery) {
+    if (request.refresh) {
       void this._getUserFillsByTimeMemo.delete(params);
     }
-    const fillsRaw =
-      options.force || recovery
-        ? await this.getUserFillsByTime(params)
-        : await this._getUserFillsByTimeMemo(params);
+    const fillsRaw = request.refresh
+      ? await this.getUserFillsByTime(params)
+      : await this._getUserFillsByTimeMemo(params);
     const fills = filterSupportedTradeHistoryFills(fillsRaw);
 
     let storedFills: IFill[] | undefined;
@@ -1961,12 +1994,14 @@ export default class ServiceHyperliquid extends ServiceBase {
         const activeAccount: IPerpsActiveAccountAtom = jotaiDefaultStore.get(
           perpsActiveAccountAtom.atom(),
         );
-        // The active account or recovery can change during the request.
+        // A concurrent force refresh alone must not discard the first good load.
+        const activeRecovery = this._tradesHistoryRecoveries.get(
+          normalizedAccountAddress,
+        );
         if (
           activeAccount.accountAddress?.toLowerCase() !==
             normalizedAccountAddress ||
-          this._tradesHistoryRecoveries.get(normalizedAccountAddress) !==
-            recovery
+          !activeRecovery?.pending.has(request)
         ) {
           return latest;
         }
@@ -1977,6 +2012,13 @@ export default class ServiceHyperliquid extends ServiceBase {
           sameAccount ? [...latest.fills, ...fills] : fills,
         );
         storedFills = sorted;
+        // Retire older requests only after a successful merge. A newer
+        // failed refresh must not discard the first usable response.
+        if (activeRecovery.latest === request) activeRecovery.stale = false;
+        for (const pending of activeRecovery.pending) {
+          if (pending === request) break;
+          activeRecovery.pending.delete(pending);
+        }
         return {
           fills: sorted,
           isLoaded: true,
@@ -1985,14 +2027,6 @@ export default class ServiceHyperliquid extends ServiceBase {
         };
       },
     );
-
-    if (
-      recovery &&
-      storedFills &&
-      this._tradesHistoryRecoveries.get(normalizedAccountAddress) === recovery
-    ) {
-      this._tradesHistoryRecoveries.delete(normalizedAccountAddress);
-    }
 
     return storedFills ?? this._sortAndDedupeFills(fills);
   }
@@ -2041,10 +2075,8 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   @backgroundMethod()
   async resetTradesHistory(): Promise<void> {
-    if (this._tradesHistoryRecoveries.size) {
-      this._tradesHistoryRecoveries.clear();
-      this._getUserFillsByTimeMemo.clear();
-    }
+    this._tradesHistoryRecoveries.clear();
+    this._getUserFillsByTimeMemo.clear();
     await perpsTradesHistoryDataAtom.set({
       fills: [],
       isLoaded: false,
@@ -2197,6 +2229,20 @@ export default class ServiceHyperliquid extends ServiceBase {
         universes,
         marginTablesMapList,
       });
+      // Any caller can discover a new listing, including after an offline start.
+      if (
+        universes.some((items, dex) =>
+          items.some(
+            (item, index) =>
+              item.name !== prevUniversesByDex[dex]?.[index]?.name,
+          ),
+        )
+      ) {
+        appEventBus.emit(
+          EAppEventBusNames.PerpsTradingUniverseUpdated,
+          undefined,
+        );
+      }
       markPerpsColdStartPerf('service_refresh_trading_meta_persisted', {
         universeCounts: universes.map((items) => items.length),
       });
@@ -3024,6 +3070,8 @@ export default class ServiceHyperliquid extends ServiceBase {
         totalNtlPos: webData2.clearinghouseState?.marginSummary?.totalNtlPos,
         totalRawUsd: webData2.clearinghouseState?.marginSummary?.totalRawUsd,
         withdrawable: webData2.clearinghouseState?.withdrawable,
+        // webData2 reports only the default (USDC) clearinghouse.
+        usdcWithdrawable: webData2.clearinghouseState?.withdrawable,
         totalUnrealizedPnl,
       };
       await perpsActiveAccountSummaryAtom.set((prev) =>
@@ -3545,6 +3593,13 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   @backgroundMethod()
   async getSpotMeta() {
+    // Mappings are published before the asynchronous database write completes.
+    if (
+      !this.usingPersistedSpotMeta &&
+      this.runtimeSpotMeta?.universes.length
+    ) {
+      return this.runtimeSpotMeta;
+    }
     const persisted = await this.backgroundApi.simpleDb.perp.getSpotMeta();
     return persisted.tokens.length > 0 || persisted.universes.length > 0
       ? persisted
@@ -6014,15 +6069,23 @@ export default class ServiceHyperliquid extends ServiceBase {
     try {
       if (!this.allMidsInflightRequest) {
         const { infoClient } = hyperLiquidApiClients;
-        this.allMidsInflightRequest = infoClient.allMids().finally(() => {
-          this.allMidsInflightRequest = null;
-        });
+        const previous = hyperLiquidCache.allMids;
+        this.allMidsInflightRequest = infoClient
+          .allMids()
+          .then((mids) => {
+            // A chart lookup must not replace a newer stream quote or
+            // refresh its timestamp for order validation.
+            if (hyperLiquidCache.allMids === previous) {
+              hyperLiquidCache.allMids = { mids };
+            }
+            return mids;
+          })
+          .finally(() => {
+            this.allMidsInflightRequest = null;
+          });
       }
       const allMids = await this.allMidsInflightRequest;
-      hyperLiquidCache.allMids = {
-        mids: allMids,
-      };
-      const mid = allMids[symbol];
+      const mid = hyperLiquidCache.allMids?.mids?.[symbol] ?? allMids[symbol];
       return typeof mid === 'string' ? mid : undefined;
     } catch (error) {
       console.error(

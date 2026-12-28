@@ -166,6 +166,7 @@ export type IPerpsActiveAccountSummaryAtom =
       totalRawUsd: string | undefined;
       withdrawable: string | undefined;
       usdcWithdrawable?: string;
+      isDisplayCache?: boolean;
       totalUnrealizedPnl: string | undefined;
     }
   | undefined;
@@ -398,6 +399,7 @@ export const { target: perpsSpotBalancesAtom, use: usePerpsSpotBalancesAtom } =
     | {
         accountAddress: IHex | undefined;
         balances: ISpotBalanceItem[];
+        isDisplayCache?: boolean;
         spotTotalUsd: string | undefined;
         spotTokenTotalUsd?: string;
       }

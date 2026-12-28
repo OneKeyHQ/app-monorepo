@@ -31,6 +31,7 @@ import {
 } from '../../states/jotai/atoms/perps';
 import { jotaiDefaultStore } from '../../states/jotai/utils/jotaiDefaultStore';
 
+import hyperLiquidCache from './hyperLiquidCache';
 import ServiceHyperliquid from './ServiceHyperliquid';
 import ServiceHyperliquidExchange from './ServiceHyperliquidExchange';
 import ServiceHyperliquidWallet, {
@@ -73,6 +74,7 @@ let mockUserSettings: IUserSettings;
 const mockPersistSettings = jest.fn<Promise<void>, []>();
 const mockTrackReason = jest.fn<void, [unknown]>();
 const mockUserRole = jest.fn<Promise<{ role: string }>, []>();
+const mockChartMids = jest.fn<Promise<Record<string, string>>, []>();
 const mockExtraAgents = jest.fn<Promise<unknown>, [{ user: string }]>();
 const mockAgentApprovalResponse = jest.fn<
   Promise<{ status: string; response: { type: string } }>,
@@ -96,6 +98,45 @@ const mockTradingStatus = jest.fn<
   }>,
   []
 >();
+const ADDRESS_A = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as const;
+const ADDRESS_B = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const mockWithdrawalMode = atom({
+  accountAddress: ADDRESS_A,
+  mode: EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT,
+});
+const mockWithdrawalBalance = atom({
+  withdrawable: '100',
+  availableUsdc: '100',
+});
+const mockTradingMode = atom<'perp' | 'spot'>('perp');
+const mockAsset = atom({ coin: 'BTC', assetId: 0 });
+const capacity = {
+  accountAddress: ADDRESS_A.toUpperCase(),
+  assetId: 0,
+  coin: 'BTC',
+  markPx: '100',
+  leverage: { value: 10 },
+  maxTradeSzs: ['1', '1'],
+  availableToTrade: ['10', '10'],
+};
+const spotBalances = [
+  { coin: 'BTC', token: 1, total: '0.00246', hold: '0' },
+  { coin: 'USDC', token: 0, total: '73.80', hold: '0' },
+];
+const mockSpotFunds = atom({ isLoaded: true, balances: spotBalances });
+const mockSpotAsset = atom({
+  assetId: 10_001,
+  universe: { baseName: 'BTC', quoteName: 'USDC' },
+});
+const mockSpotAccount = atom({
+  accountAddress: String(ADDRESS_A),
+  balances: spotBalances,
+  isDisplayCache: false,
+});
+const mockCapacity = atom<typeof capacity | undefined>(undefined);
+const mockAssetCtx = atom<
+  { coin: string; assetId: number; ctx: { midPrice: string } } | undefined
+>(undefined);
 const mockActiveAccountAtom = atom<{
   accountAddress?: string;
   accountId?: string;
@@ -161,6 +202,7 @@ jest.mock('p-timeout', () => ({
 jest.mock('./hyperLiquidApiClients', () => ({
   hyperLiquidApiClients: {
     infoClient: {
+      allMids: () => mockChartMids(),
       userRole: () => mockUserRole(),
       extraAgents: (params: { user: string }) => mockExtraAgents(params),
     },
@@ -177,8 +219,9 @@ jest.mock('../../states/jotai/atoms', () => ({
       await mockPersistSettings();
     },
   },
-  spotBalancesAtom: { set: jest.fn() },
-  perpsSpotBalancesAtom: { set: jest.fn() },
+  spotBalancesAtom: { set: jest.fn(), atom: () => mockSpotFunds },
+  spotActiveAssetAtom: { atom: () => mockSpotAsset },
+  perpsSpotBalancesAtom: { set: jest.fn(), atom: () => mockSpotAccount },
   perpsActiveAccountAtom: {
     get: () => Promise.resolve(mockActiveAccountState.value),
     atom: () => mockActiveAccountAtom,
@@ -194,7 +237,16 @@ jest.mock('../../states/jotai/atoms', () => ({
   perpsActiveAccountStatusInfoAtom: {
     set: (update: IStatusUpdate) => mockStatusWrite(update),
   },
-  perpsAbstractionModeAtom: { get: () => Promise.resolve(undefined) },
+  perpsAbstractionModeAtom: {
+    get: () => Promise.resolve(undefined),
+    atom: () => mockWithdrawalMode,
+  },
+  perpsComputedAccountValueAtom: { atom: () => mockWithdrawalBalance },
+  perpsActiveAccountSummaryAtom: { atom: () => mockWithdrawalBalance },
+  perpsActiveAssetCtxAtom: { atom: () => mockAssetCtx },
+  perpsActiveAssetAtom: { atom: () => mockAsset },
+  perpsActiveAssetDataAtom: { atom: () => mockCapacity },
+  tradingModeAtom: { atom: () => mockTradingMode },
 }));
 jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
   appLocale: {
@@ -214,10 +266,10 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   },
 }));
 
-const ADDRESS_A = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as const;
-const ADDRESS_B = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const symbolMeta = { assetId: 0, isSpot: false, universe: { szDecimals: 3 } };
-const tradingUniverse = { universesByDex: [[{ assetId: 0, szDecimals: 3 }]] };
+const tradingUniverse = {
+  universesByDex: [[{ assetId: 0, szDecimals: 3, name: 'BTC' }]],
+};
 const accountChangedMessage = ETranslations.active_trading_account_changed__msg;
 
 const getSymbolMeta = jest.fn();
@@ -225,6 +277,10 @@ const getTradingUniverse = jest.fn();
 const backgroundApi = {
   serviceHyperliquid: {
     getSymbolMeta,
+    getMarketOrderReferencePrice: jest.fn<
+      Promise<string | undefined>,
+      [string]
+    >(),
     isAccountStatusCheckCurrent: jest.fn((seq: number) => seq === 1),
     fetchExtraAgentsWithCache: { clear: jest.fn() },
     getUserApprovedMaxBuilderFeeWithCache: { clear: jest.fn() },
@@ -344,6 +400,10 @@ describe('ServiceHyperliquidExchange account guard', () => {
     mockExchangeClients.length = 0;
     getSymbolMeta.mockResolvedValue(symbolMeta);
     getTradingUniverse.mockResolvedValue(tradingUniverse);
+    jotaiDefaultStore.set(mockAssetCtx, undefined);
+    backgroundApi.serviceHyperliquid.getMarketOrderReferencePrice
+      .mockReset()
+      .mockResolvedValue('100');
     service = new ServiceHyperliquidExchange({
       backgroundApi: {
         ...backgroundApi,
@@ -380,6 +440,487 @@ describe('ServiceHyperliquidExchange account guard', () => {
     type: 'limit' as const,
     expectedAccountAddress: ADDRESS_A,
   };
+
+  describe('reviewed spot limits', () => {
+    const spot = {
+      assetId: 10_001,
+      isBuy: true,
+      sz: '0.00246',
+      limitPx: '30000',
+      orderType: 'limit' as const,
+      expectedAccountAddress: ADDRESS_A,
+      fromSpotSlider: true,
+    };
+    const getMeta = backgroundApi.simpleDb.perp.getSpotMeta;
+    const meta = { universes: [{ assetId: spot.assetId, baseSzDecimals: 5 }] };
+    beforeEach(() => {
+      jotaiDefaultStore.set(mockTradingMode, 'spot');
+      jotaiDefaultStore.set(mockSpotFunds, {
+        isLoaded: true,
+        balances: spotBalances,
+      });
+      jotaiDefaultStore.set(mockSpotAccount, {
+        accountAddress: ADDRESS_A,
+        balances: spotBalances,
+        isDisplayCache: false,
+      });
+      getMeta.mockResolvedValue(meta);
+    });
+    afterEach(() => {
+      getMeta.mockResolvedValue({ universes: [], tokens: [] });
+      jotaiDefaultStore.set(mockSpotAccount, {
+        accountAddress: ADDRESS_A,
+        balances: spotBalances,
+        isDisplayCache: false,
+      });
+      jotaiDefaultStore.set(mockTradingMode, 'perp');
+    });
+
+    it.each([true, false])(
+      'rechecks spendable balance after metadata lookup (buy=%s)',
+      async (isBuy) => {
+        getMeta.mockImplementationOnce(async () => {
+          const balances = spotBalances.map((balance) => ({
+            ...balance,
+            hold: isBuy ? '0.01' : '0.00001',
+          }));
+          jotaiDefaultStore.set(mockSpotFunds, { isLoaded: true, balances });
+          return meta;
+        });
+        await expect(
+          service.placeSpotOrder({ ...spot, isBuy }),
+        ).rejects.toThrow(ETranslations.target_market_data_changed__msg);
+        expect(orderCalls()).toBe(0);
+        jotaiDefaultStore.set(mockSpotFunds, {
+          isLoaded: true,
+          balances: spotBalances,
+        });
+        await service.placeSpotOrder({ ...spot, isBuy });
+        expect(orderCalls()).toBe(1);
+      },
+    );
+
+    it.each([{ accountAddress: ADDRESS_B }, { isDisplayCache: true }])(
+      'rejects an unrelated or cached spot snapshot %#',
+      async (overrides) => {
+        jotaiDefaultStore.set(mockSpotAccount, {
+          accountAddress: ADDRESS_A,
+          balances: spotBalances,
+          isDisplayCache: false,
+          ...overrides,
+        });
+        await expect(service.placeSpotOrder(spot)).rejects.toThrow(
+          ETranslations.target_market_data_changed__msg,
+        );
+        expect(orderCalls()).toBe(0);
+      },
+    );
+  });
+
+  describe('reviewed perpetual slider capacity', () => {
+    const sliderOrder = {
+      ...confirmedOrder,
+      size: '1',
+      fromPerpSlider: true,
+    };
+    const changed = ETranslations.target_market_data_changed__msg;
+
+    beforeEach(() => {
+      jotaiDefaultStore.set(mockTradingMode, 'perp');
+      jotaiDefaultStore.set(mockAsset, { coin: 'BTC', assetId: 0 });
+      jotaiDefaultStore.set(mockCapacity, capacity);
+    });
+
+    it.each(['100', '110'])(
+      'uses the latest mid %s and capacity at market submission',
+      async (markPx) => {
+        getTradingUniverse.mockImplementationOnce(async () => {
+          jotaiDefaultStore.set(mockAssetCtx, {
+            coin: 'BTC',
+            assetId: 0,
+            ctx: { midPrice: '110' },
+          });
+          jotaiDefaultStore.set(mockCapacity, {
+            ...capacity,
+            markPx,
+            maxTradeSzs: [markPx === '110' ? '0.999' : '1', '4'],
+          });
+          return tradingUniverse;
+        });
+        await expect(
+          service.orderOpen({ ...sliderOrder, type: 'market' }),
+        ).rejects.toThrow(changed);
+        expect(orderCalls()).toBe(0);
+        jotaiDefaultStore.set(mockCapacity, { ...capacity, markPx: '110' });
+        await service.orderOpen({ ...sliderOrder, type: 'market' });
+        expect(orderCalls()).toBe(1);
+      },
+    );
+
+    it.each(['market', 'limit', 'scale', 'twap'] as const)(
+      'blocks a late drop before %s submission and permits a retry at the exact cap',
+      async (kind) => {
+        const client = mockExchangeClients[0];
+        client.twapOrder.mockResolvedValue({
+          status: 'ok',
+          response: {
+            type: 'twapOrder',
+            data: { status: { running: { twapId: 1 } } },
+          },
+        });
+        const submit = () => {
+          if (kind === 'scale') {
+            return service.placeScaleOrder({
+              ...sliderOrder,
+              coin: 'BTC',
+              lowerPrice: '90',
+              upperPrice: '110',
+              orderCount: 2,
+              szDecimals: 3,
+            });
+          }
+          if (kind === 'twap') {
+            return service.placeTwapOrder({
+              ...sliderOrder,
+              reduceOnly: false,
+              minutes: 5,
+              randomize: false,
+              referencePrice: '100',
+              markPrice: '100',
+              szDecimals: 3,
+            });
+          }
+          return service.orderOpen({
+            ...sliderOrder,
+            type: kind,
+            tpTriggerPx: '120',
+            slTriggerPx: '80',
+          });
+        };
+        getTradingUniverse.mockImplementationOnce(async () => {
+          jotaiDefaultStore.set(mockCapacity, {
+            ...capacity,
+            maxTradeSzs: ['0.999', '4'],
+          });
+          return tradingUniverse;
+        });
+        await expect(submit()).rejects.toThrow(changed);
+        expect(client.order).not.toHaveBeenCalled();
+        expect(client.twapOrder).not.toHaveBeenCalled();
+        jotaiDefaultStore.set(mockCapacity, capacity);
+        await submit();
+        if (kind === 'twap') {
+          expect(client.twapOrder).toHaveBeenCalledTimes(1);
+          expect(client.twapOrder).toHaveBeenCalledWith({
+            twap: { a: 0, b: true, s: '1', r: false, m: 5, t: false },
+          });
+        } else {
+          expect(client.order).toHaveBeenCalledTimes(1);
+          const orders = client.order.mock.calls[0][0].orders;
+          expect(orders.map((order) => order.s)).toEqual(
+            kind === 'scale' ? ['0.5', '0.5'] : ['1', '1', '1'],
+          );
+        }
+      },
+    );
+
+    it.each([
+      undefined,
+      { ...capacity, accountAddress: ADDRESS_B },
+      { ...capacity, coin: 'xyz:BTC' },
+      { ...capacity, assetId: 1 },
+      { ...capacity, markPx: '0' },
+      { ...capacity, maxTradeSzs: ['1', 'NaN'] },
+    ])('rejects unavailable or unrelated capacity frame %#', async (frame) => {
+      jotaiDefaultStore.set(mockCapacity, frame);
+      await expect(
+        service.orderOpen({ ...sliderOrder, isBuy: false }),
+      ).rejects.toThrow(changed);
+      expect(orderCalls()).toBe(0);
+    });
+
+    it('uses the sell side and the reviewed limit price, not raw base capacity', async () => {
+      jotaiDefaultStore.set(mockCapacity, {
+        ...capacity,
+        maxTradeSzs: ['4', '1.1'],
+      });
+      const sell = { ...sliderOrder, isBuy: false };
+      await expect(
+        service.orderOpen({ ...sell, price: '111' }),
+      ).rejects.toThrow(changed);
+      await service.orderOpen({ ...sell, price: '110' });
+      expect(orderCalls()).toBe(1);
+    });
+
+    it('does not trade against a prior market after a background switch', async () => {
+      jotaiDefaultStore.set(mockTradingMode, 'spot');
+      await expect(service.orderOpen(sliderOrder)).rejects.toThrow(changed);
+      jotaiDefaultStore.set(mockTradingMode, 'perp');
+      jotaiDefaultStore.set(mockAsset, { coin: 'ETH', assetId: 1 });
+      await expect(service.orderOpen(sliderOrder)).rejects.toThrow(changed);
+      expect(orderCalls()).toBe(0);
+    });
+
+    it.each([true, false])(
+      'checks the selected side at the final trigger price (market=%s)',
+      async (market) => {
+        const params = {
+          ...sliderOrder,
+          isBuy: false,
+          triggerPx: '95',
+          reduceOnly: false,
+          tpsl: 'sl' as const,
+          triggerOrderType: market
+            ? ETriggerOrderType.TRIGGER_MARKET
+            : ETriggerOrderType.TRIGGER_LIMIT,
+          executionPx: market ? undefined : '80',
+        };
+        const setBalance = (amount: string) =>
+          jotaiDefaultStore.set(mockCapacity, {
+            ...capacity,
+            availableToTrade: ['100', amount],
+            maxTradeSzs: ['1', '20'],
+          });
+        // The quote is read after the user confirms and can outlive the balance.
+        backgroundApi.serviceHyperliquid.getMarketOrderReferencePrice.mockImplementationOnce(
+          async () => {
+            setBalance(market ? '9.99' : '7.99');
+            return '100';
+          },
+        );
+        await expect(service.orderTrigger(params)).rejects.toThrow(changed);
+        expect(orderCalls()).toBe(0);
+        setBalance(market ? '10' : '8');
+        await service.orderTrigger(params);
+        expect(orderCalls()).toBe(1);
+        expect(
+          mockExchangeClients[0].order.mock.calls[0][0].orders[0],
+        ).toMatchObject({
+          s: '1',
+          b: false,
+          r: false,
+        });
+      },
+    );
+
+    it('leaves manual orders and reductions independent of opening capacity', async () => {
+      jotaiDefaultStore.set(mockCapacity, undefined);
+      await service.orderOpen(confirmedOrder);
+      await service.orderOpen({ ...sliderOrder, reduceOnly: true });
+      expect(orderCalls()).toBe(2);
+    });
+  });
+
+  describe('trigger direction at submission', () => {
+    const mid = backgroundApi.serviceHyperliquid.getMarketOrderReferencePrice;
+    const position = {
+      assetId: 0,
+      expectedAccountAddress: ADDRESS_A,
+      positionSize: '0',
+      isBuy: true,
+    };
+    const amend = (isBuy: boolean, tpsl: 'tp' | 'sl', newPrice: string) =>
+      service.amendOrderPriceByOid({
+        ...chaseParams,
+        isBuy,
+        newPrice,
+        size: '0',
+        reduceOnly: true,
+        amendKind: { kind: 'trigger', isMarket: true, tpsl },
+      });
+
+    it.each([
+      [false, 'tp', '99', '101'],
+      [false, 'sl', '101', '99'],
+      [true, 'tp', '101', '99'],
+      [true, 'sl', '99', '101'],
+    ] as const)(
+      'checks the submitted price when amending buy=%s %s',
+      async (isBuy, tpsl, wrong, right) => {
+        await expect(amend(isBuy, tpsl, wrong)).rejects.toThrow(
+          ETranslations.target_market_data_changed__msg,
+        );
+        await expect(amend(isBuy, tpsl, '100')).rejects.toThrow(
+          ETranslations.target_market_data_changed__msg,
+        );
+        expect(modifyCalls()).toBe(0);
+        await amend(isBuy, tpsl, right);
+        expect(mid).toHaveBeenCalledWith('BTC');
+        expect(mockExchangeClients[0].modify).toHaveBeenCalledWith(
+          expect.objectContaining({
+            oid: 7,
+            order: expect.objectContaining({
+              b: isBuy,
+              r: true,
+              s: '0',
+              t: { trigger: { triggerPx: right, tpsl, isMarket: true } },
+            }),
+          }),
+        );
+      },
+    );
+
+    it('does not borrow another market when creating or dragging a position trigger', async () => {
+      jotaiDefaultStore.set(mockAssetCtx, {
+        coin: 'xyz:BTC',
+        assetId: 100_000,
+        ctx: { midPrice: '95' },
+      });
+      mid.mockResolvedValue(undefined);
+      await expect(amend(false, 'tp', '101')).rejects.toThrow(
+        ETranslations.wallet_price_unavailable,
+      );
+      await expect(
+        service.setPositionTpsl({ ...position, tpTriggerPx: '101' }),
+      ).rejects.toThrow(ETranslations.wallet_price_unavailable);
+      expect(orderCalls() + modifyCalls()).toBe(0);
+      await service.amendOrderPriceByOid(chaseParams);
+      expect(modifyCalls()).toBe(1);
+    });
+
+    it.each(['create', 'amend'])(
+      'keeps a newer quote for %s when a chart request finishes late',
+      async (kind) => {
+        const chart = new ServiceHyperliquid({
+          backgroundApi: backgroundApi as unknown as IBackgroundApi,
+        });
+        const submit = () =>
+          kind === 'create'
+            ? service.setPositionTpsl({ ...position, tpTriggerPx: '1840' })
+            : amend(false, 'tp', '1840');
+        const previous = hyperLiquidCache.allMids;
+        try {
+          for (const [older, newer] of [
+            ['1830', '1850'],
+            ['1850', '1830'],
+          ]) {
+            hyperLiquidCache.allMids = undefined;
+            mockChartMids.mockResolvedValueOnce({ BTC: older, ETH: '5000' });
+            const btc = chart.getTradingviewMidPrice('BTC');
+            const eth = chart.getTradingviewMidPrice('ETH');
+            const current = { mids: { BTC: newer } };
+            hyperLiquidCache.allMids = current;
+            const prices = await Promise.all([btc, eth]);
+            mid.mockResolvedValueOnce(older);
+            if (newer === '1850') {
+              await expect(submit()).rejects.toThrow(
+                ETranslations.target_market_data_changed__msg,
+              );
+              expect(orderCalls() + modifyCalls()).toBe(0);
+            } else {
+              await submit();
+              expect(orderCalls() + modifyCalls()).toBe(1);
+            }
+            expect(prices).toEqual([newer, '5000']);
+            expect(hyperLiquidCache.allMids).toBe(current);
+          }
+          expect(mockChartMids).toHaveBeenCalledTimes(2);
+        } finally {
+          hyperLiquidCache.allMids = previous;
+        }
+      },
+    );
+
+    it.each(['create', 'amend'])(
+      'checks a newer market quote while the reference request is pending (%s)',
+      async (kind) => {
+        const submit = () =>
+          kind === 'create'
+            ? service.setPositionTpsl({ ...position, tpTriggerPx: '1840' })
+            : amend(false, 'tp', '1840');
+        const previous = hyperLiquidCache.allMids;
+        try {
+          mid.mockImplementationOnce(async () => {
+            hyperLiquidCache.allMids = { mids: { BTC: '1850' } };
+            return '1830';
+          });
+          await expect(submit()).rejects.toThrow(
+            ETranslations.target_market_data_changed__msg,
+          );
+          expect(orderCalls() + modifyCalls()).toBe(0);
+          mid.mockImplementationOnce(async () => {
+            hyperLiquidCache.allMids = { mids: { BTC: '1830' } };
+            return '1850';
+          });
+          await submit();
+          expect(orderCalls() + modifyCalls()).toBe(1);
+        } finally {
+          hyperLiquidCache.allMids = previous;
+        }
+      },
+    );
+
+    it('blocks the whole position pair when a rounded trigger touches the mid', async () => {
+      await expect(
+        service.setPositionTpsl({
+          ...position,
+          tpTriggerPx: '100.0001',
+          slTriggerPx: '98',
+        }),
+      ).rejects.toThrow(ETranslations.target_market_data_changed__msg);
+      expect(orderCalls()).toBe(0);
+      await service.setPositionTpsl({
+        ...position,
+        tpTriggerPx: '102',
+        slTriggerPx: '98',
+      });
+      expect(orderCalls()).toBe(1);
+      expect(mockExchangeClients[0].order.mock.calls[0][0].orders).toHaveLength(
+        2,
+      );
+    });
+
+    it('rechecks a standalone trigger after the precision lookup without changing its direction', async () => {
+      const params = {
+        assetId: 0,
+        expectedAccountAddress: ADDRESS_A,
+        isBuy: true,
+        size: '0.1',
+        triggerPx: '101',
+        reduceOnly: false,
+        triggerOrderType: ETriggerOrderType.TRIGGER_MARKET,
+        tpsl: 'sl' as const,
+      };
+      getTradingUniverse.mockImplementationOnce(async () => {
+        jotaiDefaultStore.set(mockAssetCtx, {
+          coin: 'BTC',
+          assetId: 0,
+          ctx: { midPrice: '102' },
+        });
+        return tradingUniverse;
+      });
+      await expect(service.orderTrigger(params)).rejects.toMatchObject({
+        message: ETranslations.target_market_data_changed__msg,
+      });
+      expect(orderCalls()).toBe(0);
+      jotaiDefaultStore.set(mockAssetCtx, {
+        coin: 'BTC',
+        assetId: 0,
+        ctx: { midPrice: '0' },
+      });
+      await service.orderTrigger(params);
+      expect(orderCalls()).toBe(1);
+    });
+
+    it.each(['position', 'amend'])(
+      'rejects a client replacement during the %s price check',
+      async (kind) => {
+        mid.mockImplementationOnce(async () => {
+          await service.setup({
+            userAddress: ADDRESS_A,
+            userAccountId: 'other-wallet',
+          });
+          return '100';
+        });
+        const pending =
+          kind === 'position'
+            ? service.setPositionTpsl({ ...position, tpTriggerPx: '101' })
+            : amend(false, 'tp', '101');
+        await expect(pending).rejects.toThrow(accountChangedMessage);
+        expect(orderCalls() + modifyCalls()).toBe(0);
+      },
+    );
+  });
 
   it.each([
     ['order', UserCancel],
