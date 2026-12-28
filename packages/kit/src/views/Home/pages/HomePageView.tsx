@@ -58,6 +58,7 @@ import { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
 import { homeHeaderLayoutCache } from '@onekeyhq/shared/src/storage/uiSnapshotCaches';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import approvalUtils from '@onekeyhq/shared/src/utils/approvalUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
@@ -521,8 +522,8 @@ function BaseHomePageView({
           accountId: account?.id ?? '',
         })
       ) {
-        return networkUtils.isEvmNetwork({
-          networkId: account?.createAtNetwork ?? '',
+        return approvalUtils.isStandaloneAccountApprovalSupported({
+          createAtNetwork: account?.createAtNetwork,
         });
       }
       return true;

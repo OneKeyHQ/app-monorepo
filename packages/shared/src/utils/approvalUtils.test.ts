@@ -111,3 +111,31 @@ describe('approvalUtils Permit2 helpers', () => {
     ).toBeUndefined();
   });
 });
+
+// The home More menu, the risk dot and the approval list page all ask this
+// before they offer approvals to an imported, watch-only or external account
+// on All Networks.
+describe('approvalUtils.isStandaloneAccountApprovalSupported', () => {
+  test.each([
+    ['an EVM account', 'evm--1'],
+    // All Networks lists the account on the EVM networks that have approvals.
+    ['an EVM account created on a network without approvals', 'evm--250'],
+    ['a TRON account', 'tron--0x2b6653dc'],
+    ['a TRON account created on a testnet', 'tron--0x94a9059e'],
+  ])('offers approvals to %s', (_label, createAtNetwork) => {
+    expect(
+      approvalUtils.isStandaloneAccountApprovalSupported({ createAtNetwork }),
+    ).toBe(true);
+  });
+
+  test.each([
+    ['a BTC account', 'btc--0'],
+    ['a Solana account', 'sol--101'],
+    ['an account whose network is unknown', undefined],
+    ['an account with an empty network', ''],
+  ])('offers none to %s', (_label, createAtNetwork) => {
+    expect(
+      approvalUtils.isStandaloneAccountApprovalSupported({ createAtNetwork }),
+    ).toBe(false);
+  });
+});
