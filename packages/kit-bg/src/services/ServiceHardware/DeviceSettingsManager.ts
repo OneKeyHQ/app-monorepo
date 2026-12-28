@@ -1194,7 +1194,15 @@ export class DeviceSettingsManager extends ServiceHardwareManagerBase {
         },
       );
     }
-    return runReadBack();
+    // A passive refresh must not take the SDK session from an upload or reset.
+    const read =
+      await this.backgroundApi.serviceHardwareUI.tryRunExclusiveOneKeyOperation(
+        runReadBack,
+        { deviceKey: device.id },
+      );
+    return read.acquired
+      ? read.result
+      : { verified: false, activeThemeGuid: null };
   }
 
   @backgroundMethod()

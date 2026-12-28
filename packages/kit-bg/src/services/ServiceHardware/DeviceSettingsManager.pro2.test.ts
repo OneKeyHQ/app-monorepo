@@ -12,6 +12,7 @@ import deviceHomeScreenUtils from '@onekeyhq/shared/src/utils/deviceHomeScreenUt
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
 import localDb from '../../dbs/local/localDb';
+import { HardwareProcessingManager } from '../ServiceHardwareUI/HardwareProcessingManager';
 
 import {
   DEVICE_SETTINGS_ALREADY_MATCHED_MESSAGE,
@@ -870,10 +871,17 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
       .mockResolvedValueOnce(device)
       .mockResolvedValue(updatedDevice ?? device);
 
+    const channel = new HardwareProcessingManager();
     const withHardwareProcessing = jest.fn<
       ReturnType<IWithHardwareProcessing>,
       Parameters<IWithHardwareProcessing>
-    >(async (action) => action());
+    >(async (action) =>
+      channel.runExclusiveOneKeyOperation({ operation: action }),
+    );
+    const tryRunExclusiveOneKeyOperation = (
+      operation: () => Promise<unknown>,
+      options: { deviceKey: string },
+    ) => channel.tryRunExclusiveOneKeyOperation({ operation, ...options });
     const getCompatibleConnectId = jest.fn(async () => device.connectId);
     const getDeviceState = jest.fn(
       liveStateImpl ?? (async () => liveState ?? null),
@@ -887,6 +895,7 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
         },
         serviceHardwareUI: {
           withHardwareProcessing,
+          tryRunExclusiveOneKeyOperation,
         },
       } as unknown as IBackgroundApi,
     });
@@ -914,6 +923,45 @@ describe('DeviceSettingsManager Pro2 theme management', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  test('a passive theme refresh cannot interrupt an upload on the same hardware channel', async () => {
+    const device = buildDevice(EDeviceType.Pro2);
+    const deviceGetTheme = jest.fn(async () => ({
+      success: true as const,
+      payload: { active: true, themeGuid: orangeGuid },
+    }));
+    const deviceUploadTheme = jest.fn();
+    const { manager } = buildThemeManager({
+      device,
+      sdk: { deviceUploadTheme, deviceGetTheme },
+    });
+    let duringUpload: unknown;
+    deviceUploadTheme.mockImplementationOnce(async () => {
+      duringUpload = await manager.readBackDeviceTheme({
+        dbDeviceId: device.id,
+      });
+      return { success: true as const, payload: { themeGuid: orangeGuid } };
+    });
+    await expect(
+      manager.setDeviceTheme({
+        dbDeviceId: device.id,
+        themeParams: orangeParams,
+      }),
+    ).resolves.toMatchObject({
+      readbackConfirmed: true,
+      activeThemeGuid: orangeGuid,
+    });
+    expect(deviceUploadTheme).toHaveBeenCalledTimes(1);
+    expect(deviceGetTheme).not.toHaveBeenCalled();
+    expect(duringUpload).toEqual({ verified: false, activeThemeGuid: null });
+    await expect(
+      manager.readBackDeviceTheme({ dbDeviceId: device.id }),
+    ).resolves.toMatchObject({
+      verified: true,
+      activeThemeGuid: orangeGuid,
+    });
+    expect(deviceGetTheme).toHaveBeenCalledTimes(1);
   });
 
   test('uploads theme with skipPortfolioSync enabled and confirms readback', async () => {

@@ -1,6 +1,7 @@
 import { EDeviceType } from '@onekeyfe/hd-shared';
 
 import { OneKeyLocalError } from '../errors/errors/localError';
+import { PRO2_THEME_HERO_ICON_RADIUS } from '../hardware/themeSdkTypes';
 import { defaultLogger } from '../logger/logger';
 
 import { isProtocolV2ProductType } from './hardwareDeviceTypes';
@@ -322,9 +323,8 @@ async function buildCustomThemeIconBase64({
     originH: 0,
     isMonochrome: false,
     compress,
-    // Firmware display engine requires raw 255x255 RGB565 without alpha; corner radius
-    // rounding is applied by the device at render time.
-    cornerRadius: 0,
+    cornerRadius: sizeInfo.radius ?? PRO2_THEME_HERO_ICON_RADIUS,
+    cornerBackgroundColor: '#000000',
     includeHex: false,
   });
 

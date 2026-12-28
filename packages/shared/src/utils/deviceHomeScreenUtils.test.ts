@@ -139,38 +139,45 @@ describe('deviceHomeScreenUtils.buildCustomThemeIconBase64', () => {
     jest.clearAllMocks();
   });
 
-  it('resizes a theme hero icon without corner radius and strips any data URI prefix', async () => {
-    mockedImageUtils.getBase64FromRequiredImageSource.mockResolvedValue(
-      'data:image/png;base64,BBBB',
-    );
-    mockedImageUtils.resizeImage.mockResolvedValue({
-      hex: '',
-      uri: 'resized-icon-uri',
-      width: 255,
-      height: 255,
-      base64: 'data:image/jpeg;base64,Q1VTVE9NX0lDT04=',
-    });
-
-    await expect(
-      deviceHomeScreenUtils.buildCustomThemeIconBase64({
-        url: 'data:image/png;base64,BBBB',
-        sizeInfo: { width: 255, height: 255 },
-      }),
-    ).resolves.toBe('Q1VTVE9NX0lDT04=');
-
-    expect(mockedImageUtils.resizeImage).toHaveBeenCalledWith(
-      expect.objectContaining({
+  it.each([
+    [undefined, 40],
+    [32, 32],
+  ])(
+    'uses the supplied theme radius %s or the Pro 2 default and strips the data URI prefix',
+    async (radius, expected) => {
+      mockedImageUtils.getBase64FromRequiredImageSource.mockResolvedValue(
+        'data:image/png;base64,BBBB',
+      );
+      mockedImageUtils.resizeImage.mockResolvedValue({
+        hex: '',
+        uri: 'resized-icon-uri',
         width: 255,
         height: 255,
-        originW: 0,
-        originH: 0,
-        isMonochrome: false,
-        cornerRadius: 0,
-        includeHex: false,
-      }),
-    );
-    expect(mockedImageUtils.processImageBlur).not.toHaveBeenCalled();
-  });
+        base64: 'data:image/jpeg;base64,Q1VTVE9NX0lDT04=',
+      });
+
+      await expect(
+        deviceHomeScreenUtils.buildCustomThemeIconBase64({
+          url: 'data:image/png;base64,BBBB',
+          sizeInfo: { width: 255, height: 255, radius },
+        }),
+      ).resolves.toBe('Q1VTVE9NX0lDT04=');
+
+      expect(mockedImageUtils.resizeImage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          width: 255,
+          height: 255,
+          originW: 0,
+          originH: 0,
+          isMonochrome: false,
+          cornerRadius: expected,
+          cornerBackgroundColor: '#000000',
+          includeHex: false,
+        }),
+      );
+      expect(mockedImageUtils.processImageBlur).not.toHaveBeenCalled();
+    },
+  );
 
   it('throws when theme icon image data or resized JPEG base64 is missing', async () => {
     mockedImageUtils.getBase64FromRequiredImageSource.mockResolvedValue('');

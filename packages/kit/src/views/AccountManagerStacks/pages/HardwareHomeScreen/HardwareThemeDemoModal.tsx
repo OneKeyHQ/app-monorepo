@@ -25,6 +25,7 @@ import type {
   EAccountManagerStacksRoutes,
   IAccountManagerStacksParamList,
 } from '@onekeyhq/shared/src/routes';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import {
   themeOptions,
@@ -36,6 +37,7 @@ import {
   themeDemoHomeImages,
   themeDemoPortfolioImages,
 } from './hardwareThemeDemoPortfolio';
+import { themeGuidById } from './hardwareThemeDemoPresets';
 import HardwareThemeDemoError, {
   useThemeDemoTransfer,
 } from './HardwareThemeDemoTransfer';
@@ -56,10 +58,13 @@ export default function HardwareThemeDemoModal({
   const intl = useIntl();
   const zh = intl.locale.startsWith('zh');
   const simCurrent = useCurrentDemoTheme();
-  const devCurrent = useCurrentDeviceTheme(device);
+  const devCurrent = useCurrentDeviceTheme(device, { refreshOnOpen: true });
   const current = isRealDevice ? devCurrent : simCurrent;
 
   const [selected, setSelected] = useState<IThemeDemoId>(current.id);
+  const alreadyActive = isRealDevice
+    ? (devCurrent.activeThemeGuid ?? '') === themeGuidById[selected]
+    : selected === current.id;
   const userTouchedSelection = useRef(false);
   const [showHome, setShowHome] = useState(false);
   const images = showHome ? themeDemoHomeImages : themeDemoPortfolioImages;
@@ -247,18 +252,20 @@ export default function HardwareThemeDemoModal({
             />
           </YStack>
           <YStack gap="$4" minWidth={0} $gtMd={{ flex: 1 }}>
+            {stage === 'error' ? (
+              <HardwareThemeDemoError
+                errorKind={errorKind}
+                isRealDevice={isRealDevice}
+                interrupted={transfer.interrupted}
+              />
+            ) : null}
             <HardwareThemeDemoPicker
               current={current.id}
               selected={selected}
               onSelect={handleSelectTheme}
               disabled={stage !== 'idle'}
             />
-            {stage === 'error' ? (
-              <HardwareThemeDemoError
-                errorKind={errorKind}
-                isRealDevice={isRealDevice}
-              />
-            ) : (
+            {stage === 'error' ? null : (
               <SizableText size="$bodySm" color="$textSubdued">
                 {applyHint}
               </SizableText>
@@ -280,16 +287,11 @@ export default function HardwareThemeDemoModal({
               : 'hardware-theme-transfer-cancel',
         }}
         onConfirm={() => {
-          if (
-            stage === 'idle' &&
-            !requestId.current &&
-            selected !== current.id
-          ) {
-            requestId.current = globalThis.crypto.randomUUID();
+          if (stage === 'idle' && !requestId.current && !alreadyActive) {
+            requestId.current = generateUUID();
             transfer.start(selected);
           } else if (stage === 'error') {
-            if (errorKind !== 'readback')
-              requestId.current = globalThis.crypto.randomUUID();
+            if (errorKind !== 'readback') requestId.current = generateUUID();
             transfer.retry();
           }
         }}
@@ -299,8 +301,7 @@ export default function HardwareThemeDemoModal({
             : undefined
         }
         confirmButtonProps={{
-          disabled:
-            stage === 'idle' ? selected === current.id : stage !== 'error',
+          disabled: stage === 'idle' ? alreadyActive : stage !== 'error',
           loading: stage !== 'idle' && stage !== 'error' && stage !== 'success',
           $gtMd: { minWidth: '$20' },
           testID:

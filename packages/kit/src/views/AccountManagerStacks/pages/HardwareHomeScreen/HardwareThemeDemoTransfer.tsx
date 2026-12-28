@@ -19,6 +19,7 @@ import { UserCancelFromOutside } from '@onekeyhq/shared/src/errors';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { isHardwareErrorByCode } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import {
@@ -52,13 +53,14 @@ type IAttempt = {
   controller: AbortController;
   errorKind?: 'apply' | 'readback';
   sawProgress?: boolean;
+  interrupted?: boolean;
+  mutation?: 'sent' | 'failed';
 };
 
 const USER_CANCEL_HARDWARE_CODES = [
   HardwareErrorCode.ActionCancelled,
   HardwareErrorCode.PinCancelled,
   HardwareErrorCode.DeviceInterruptedFromUser,
-  HardwareErrorCode.CallQueueActionCancelled,
 ];
 
 function isThemeUserCancellation(error: unknown): boolean {
@@ -110,7 +112,7 @@ export function useThemeDemoTransfer({
   }, [stop]);
 
   useEffect(() => {
-    if (!device || !active.current) {
+    if (!device || active.current?.mutation !== 'sent') {
       return;
     }
     const attempt = active.current;
@@ -157,12 +159,16 @@ export function useThemeDemoTransfer({
       !['error', 'confirming', 'sending'].includes(active.current.stage)
     )
       return;
-    if (device?.connectId && active.current.stage !== 'error') {
+    if (
+      device?.connectId &&
+      active.current.mutation === 'sent' &&
+      active.current.stage !== 'error'
+    ) {
       void backgroundApiProxy.serviceHardwareUI
         .deviceStageUserClose({ connectId: device.connectId })
         .catch(() => undefined);
     }
-    if (device) {
+    if (device && active.current.mutation) {
       clearPendingDeviceTheme(device);
     }
     stop();
@@ -196,10 +202,19 @@ export function useThemeDemoTransfer({
           return;
         }
         if (
-          res.verified === false ||
+          !res.verified ||
           (res.activeThemeGuid ?? '') !== themeGuidById[attempt.themeId]
         ) {
-          attempt.errorKind = 'readback';
+          if (res.verified && attempt.mutation === 'failed') {
+            clearPendingDeviceTheme(device);
+            confirmDeviceThemeReadback({
+              device,
+              activeThemeGuid: res.activeThemeGuid,
+            });
+            attempt.errorKind = 'apply';
+          } else {
+            attempt.errorKind = 'readback';
+          }
           attempt.stage = 'error';
           setState({ stage: 'error', progress: 100 });
           return;
@@ -235,20 +250,24 @@ export function useThemeDemoTransfer({
         return;
       }
       const { signal } = attempt.controller;
-      stagePendingDeviceTheme(device, attempt.themeId);
       try {
-        const result =
+        const themeParams =
           attempt.themeId === 'default'
-            ? await backgroundApiProxy.serviceHardware.resetDeviceTheme({
-                dbDeviceId: device.id,
-              })
-            : await backgroundApiProxy.serviceHardware.setDeviceTheme({
-                dbDeviceId: device.id,
-                themeParams: await buildThemeUploadParamsForPreset(
-                  attempt.themeId,
-                  iconSize,
-                ),
-              });
+            ? undefined
+            : await buildThemeUploadParamsForPreset(attempt.themeId, iconSize);
+        if (signal.aborted || active.current !== attempt) {
+          return;
+        }
+        stagePendingDeviceTheme(device, attempt.themeId);
+        attempt.mutation = 'sent';
+        const result = themeParams
+          ? await backgroundApiProxy.serviceHardware.setDeviceTheme({
+              dbDeviceId: device.id,
+              themeParams,
+            })
+          : await backgroundApiProxy.serviceHardware.resetDeviceTheme({
+              dbDeviceId: device.id,
+            });
         if (signal.aborted || active.current !== attempt) {
           return;
         }
@@ -269,17 +288,29 @@ export function useThemeDemoTransfer({
         setState({ stage: 'success', progress: 100 });
         onConfirmed?.();
       } catch (error) {
-        clearPendingDeviceTheme(device);
         if (signal.aborted || active.current !== attempt) {
           return;
         }
-        if (isThemeUserCancellation(error)) {
+        // The App also wraps SDK interruptions as user cancellations.
+        const sdkCode = Number(
+          (error as IOneKeyError | undefined)?.payload?.code,
+        );
+        attempt.interrupted =
+          sdkCode === HardwareErrorCode.DeviceInterruptedFromOutside ||
+          sdkCode === HardwareErrorCode.CallQueueActionCancelled;
+        if (!attempt.interrupted && isThemeUserCancellation(error)) {
+          clearPendingDeviceTheme(device);
           stop();
           setState({ stage: 'idle', progress: 0 });
           onCancelled?.();
           return;
         }
-        attempt.errorKind = 'apply';
+        if (attempt.mutation === 'sent') {
+          attempt.mutation = 'failed';
+          attempt.errorKind = 'readback';
+        } else {
+          attempt.errorKind = 'apply';
+        }
         attempt.stage = 'error';
         setState({ stage: 'error', progress: 0 });
       }
@@ -415,6 +446,8 @@ export function useThemeDemoTransfer({
   return {
     ...state,
     busy,
+    interrupted:
+      state.stage === 'error' && Boolean(active.current?.interrupted),
     errorKind:
       state.stage === 'error' ? (active.current?.errorKind ?? null) : null,
     start,
@@ -428,12 +461,14 @@ export function useThemeDemoTransfer({
 export default function HardwareThemeDemoError({
   errorKind,
   isRealDevice,
+  interrupted,
 }: {
   errorKind?: 'apply' | 'readback' | null;
   isRealDevice?: boolean;
+  interrupted?: boolean;
 }) {
-  const { locale } = useIntl();
-  const zh = locale.startsWith('zh');
+  const intl = useIntl();
+  const zh = intl.locale.startsWith('zh');
   let title = zh ? '主题应用失败' : 'Could not apply theme';
   let message = zh
     ? '已保留原主题。点击「重试」后，请在设备上重新授权。'
@@ -441,9 +476,14 @@ export default function HardwareThemeDemoError({
   if (errorKind === 'readback') {
     title = zh ? '主题状态待确认' : 'Theme status unknown';
     if (isRealDevice) {
+      if (interrupted) {
+        title = intl.formatMessage({
+          id: ETranslations.firmware_update_error_transfer_interrupted,
+        });
+      }
       message = zh
-        ? '主题已下发。点击「重试」从设备重新读取当前主题状态，无需重新上传。'
-        : 'Theme update was sent. Select Retry to read the active theme from your device without uploading again.';
+        ? '点击「重试」从设备重新读取当前主题状态，无需重新上传。'
+        : 'Select Retry to read the active theme from your device without uploading again.';
     } else {
       message = zh
         ? '请重新连接设备，以确认当前使用的主题。'

@@ -1,29 +1,17 @@
 // cspell:words Kuro Pitlane
 import {
   type IDeviceUploadThemeParams,
-  type IPro2ThemeHeroIcons,
   PRO2_THEME_HERO_ICON_SIZE,
+  PRO2_THEME_HERO_ICON_SLOTS,
 } from '@onekeyhq/shared/src/hardware/themeSdkTypes';
 import deviceHomeScreenUtils from '@onekeyhq/shared/src/utils/deviceHomeScreenUtils';
 
-import BinanceGallery from './theme-demo-assets/binance-gallery.png';
-import BinanceScan from './theme-demo-assets/binance-scan.png';
-import BinanceSettings from './theme-demo-assets/binance-settings.png';
-import KuroGallery from './theme-demo-assets/kuro-gallery.png';
-import KuroScan from './theme-demo-assets/kuro-scan.png';
-import KuroSettings from './theme-demo-assets/kuro-settings.png';
-import NoirGallery from './theme-demo-assets/noir-gallery.png';
-import NoirScan from './theme-demo-assets/noir-scan.png';
-import NoirSettings from './theme-demo-assets/noir-settings.png';
-import PitlaneGallery from './theme-demo-assets/pitlane-gallery.png';
-import PitlaneScan from './theme-demo-assets/pitlane-scan.png';
-import PitlaneSettings from './theme-demo-assets/pitlane-settings.png';
-import SoftiesGallery from './theme-demo-assets/softies-gallery.png';
-import SoftiesScan from './theme-demo-assets/softies-scan.png';
-import SoftiesSettings from './theme-demo-assets/softies-settings.png';
-import StudioGallery from './theme-demo-assets/studio-gallery.png';
-import StudioScan from './theme-demo-assets/studio-scan.png';
-import StudioSettings from './theme-demo-assets/studio-settings.png';
+import { themeHeroIcons } from './hardwareThemeDemoIcons';
+
+function previewIcons(id: keyof typeof themeHeroIcons) {
+  const { scan, nftGallery, settings } = themeHeroIcons[id];
+  return [scan, nftGallery, settings];
+}
 
 export const themeOptions = {
   default: { zh: '默认', en: 'Default', main: '#466BC1', soft: '#BC9CD4' },
@@ -54,42 +42,42 @@ export const themeOptions = {
     en: 'Softies',
     main: '#F6AFC8',
     soft: '#C0ADF9',
-    icons: [SoftiesScan, SoftiesGallery, SoftiesSettings],
+    icons: previewIcons('softies'),
   },
   noir: {
     zh: '墨黑',
     en: 'Noir',
     main: '#F3F3F5',
     soft: '#B9BBC1',
-    icons: [NoirScan, NoirGallery, NoirSettings],
+    icons: previewIcons('noir'),
   },
   studio: {
     zh: '键帽',
     en: 'Studio',
     main: '#FF6B0B',
     soft: '#E4DBCF',
-    icons: [StudioScan, StudioGallery, StudioSettings],
+    icons: previewIcons('studio'),
   },
   kuro: {
     zh: '黑猫',
     en: 'Kuro',
     main: '#FFDF60',
     soft: '#94CFF1',
-    icons: [KuroScan, KuroGallery, KuroSettings],
+    icons: previewIcons('kuro'),
   },
   pitlane: {
     zh: '赛车',
     en: 'Pit Lane',
     main: '#FF4329',
     soft: '#FFF1D9',
-    icons: [PitlaneScan, PitlaneGallery, PitlaneSettings],
+    icons: previewIcons('pitlane'),
   },
   binance: {
     zh: '币安',
     en: 'Binance',
     main: '#FCD535',
     soft: '#F9E9A3',
-    icons: [BinanceScan, BinanceGallery, BinanceSettings],
+    icons: previewIcons('binance'),
   },
 } as const;
 
@@ -104,8 +92,8 @@ export const featuredThemeIds = themeIds.filter(
   (id) => 'icons' in themeOptions[id],
 );
 
-// A preset keeps its package identity across reconnects and locked reads.
-export const themeGuidById: Record<IThemeDemoId, string> = {
+// Resolve installed 1.0 packages for display. The device requires a new GUID for an upgrade.
+const legacyThemeGuidById: Record<IThemeDemoId, string> = {
   default: '',
   orange: 'b86cc246-33e2-4c55-a56a-daedf8f0354f',
   green: 'fe7d80f9-6d12-4b26-b714-3ce88490a4b2',
@@ -122,8 +110,27 @@ export const themeGuidById: Record<IThemeDemoId, string> = {
   binance: 'ed417da6-3b72-4df5-aadc-97a07bb7cd21',
 };
 
+export const themeGuidById: Record<IThemeDemoId, string> = {
+  default: '',
+  orange: '22cbbb74-0029-42f0-b7de-fac0d98d971c',
+  green: '77b3f2ce-135a-4064-a868-59bdfbe2cb29',
+  pink: 'ffe4a253-274e-405c-b33e-0b2d8d2b6e0d',
+  aqua: '02fb420a-b95f-440c-9d73-fdb50d9dd8d0',
+  lilac: 'cf617e54-576d-480b-8ea7-1bca4091cc2e',
+  butter: 'b935ea52-481f-4a42-827c-720490824c47',
+  cherry: '3567f3b0-67a8-4166-9da5-ae483b9dd504',
+  softies: 'cc85a186-c843-4c63-bff6-b15c111c7bc9',
+  noir: '77822b2f-1b32-4b9d-9b03-bfeb7d322ee1',
+  studio: 'a535d16e-ea4a-40a8-99a1-d225279100dd',
+  kuro: 'feb17006-2d29-46ea-a8e9-2dc2dcc9f9c6',
+  pitlane: '019cf13e-e4f9-4457-aaa3-eacb33fba421',
+  binance: 'f8802927-4fcc-4a03-aef9-1882b7dc062e',
+};
+
 export function presetForGuid(guid: string | null | undefined) {
-  return themeIds.find((id) => themeGuidById[id] === guid);
+  return themeIds.find(
+    (id) => themeGuidById[id] === guid || legacyThemeGuidById[id] === guid,
+  );
 }
 
 export function resolveThemeDemoId(
@@ -144,42 +151,30 @@ export function resolveThemeDemoId(
 
 export async function buildThemeUploadParamsForPreset(
   themeId: Exclude<IThemeDemoId, 'default'>,
-  iconSize: { width: number; height: number } = {
+  iconSize: { width: number; height: number; radius?: number } = {
     width: PRO2_THEME_HERO_ICON_SIZE,
     height: PRO2_THEME_HERO_ICON_SIZE,
   },
 ): Promise<IDeviceUploadThemeParams> {
   const option = themeOptions[themeId];
-
-  let heroIcons: IPro2ThemeHeroIcons | undefined;
-  if ('icons' in option) {
-    const [scanAsset, galleryAsset, settingsAsset] = option.icons;
-    const [scanBase64, nftGalleryBase64, settingsBase64] = await Promise.all([
-      deviceHomeScreenUtils.buildCustomThemeIconBase64({
-        url: scanAsset,
-        sizeInfo: iconSize,
+  const assets = themeHeroIcons[themeId];
+  const heroIcons = Object.fromEntries(
+    await Promise.all(
+      PRO2_THEME_HERO_ICON_SLOTS.map(async (slot) => {
+        const data = await deviceHomeScreenUtils.buildCustomThemeIconBase64({
+          url: assets[slot],
+          sizeInfo: iconSize,
+        });
+        return [slot, data] as const;
       }),
-      deviceHomeScreenUtils.buildCustomThemeIconBase64({
-        url: galleryAsset,
-        sizeInfo: iconSize,
-      }),
-      deviceHomeScreenUtils.buildCustomThemeIconBase64({
-        url: settingsAsset,
-        sizeInfo: iconSize,
-      }),
-    ]);
-    heroIcons = {
-      scan: scanBase64,
-      nftGallery: nftGalleryBase64,
-      settings: settingsBase64,
-    };
-  }
+    ),
+  );
 
   return {
     guid: themeGuidById[themeId],
     name: option.en,
-    version: '1.0',
+    version: '1.1',
     portfolioGradient: themeId !== 'noir' && themeId !== 'studio',
-    ...(heroIcons ? { heroIcons } : {}),
+    heroIcons,
   };
 }

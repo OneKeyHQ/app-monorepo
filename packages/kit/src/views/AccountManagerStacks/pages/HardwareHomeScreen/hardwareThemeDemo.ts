@@ -10,14 +10,12 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import {
-  getDeviceActiveThemeGuid,
-  hasThemeGuidCapability,
-} from '@onekeyhq/shared/src/hardware/themeSdkTypes';
+import { getDeviceActiveThemeGuid } from '@onekeyhq/shared/src/hardware/themeSdkTypes';
 
 import {
   presetForGuid,
   resolveThemeDemoId,
+  themeGuidById,
   themeIds,
   themeOptions,
 } from './hardwareThemeDemoPresets';
@@ -185,13 +183,21 @@ export function confirmDeviceThemeReadback({
   device: Pick<IDBDevice, 'id' | 'uuid' | 'deviceId'>;
   activeThemeGuid: string | null;
 }): { verified: boolean; activeId: IThemeDemoId } {
-  const deviceKey = getDeviceThemeKey(device);
+  return confirmThemeForDeviceKey(getDeviceThemeKey(device), activeThemeGuid);
+}
+
+function confirmThemeForDeviceKey(
+  deviceKey: string,
+  activeThemeGuid: string | null,
+) {
   const existing = deviceKey ? readDeviceThemeRecord(deviceKey) : undefined;
   const resolvedThemeId = presetForGuid(activeThemeGuid);
   if (existing?.pending) {
     const { id: expectedId, expectedActive } = existing.pending;
     if (
-      expectedActive ? resolvedThemeId !== expectedId : Boolean(activeThemeGuid)
+      expectedActive
+        ? activeThemeGuid !== themeGuidById[expectedId]
+        : Boolean(activeThemeGuid)
     ) {
       return { verified: false, activeId: existing.id };
     }
@@ -215,9 +221,9 @@ function getDeviceThemeSnapshotKey(device?: IDBDevice) {
   const deviceKey = getDeviceThemeKey(device);
   const stored = deviceKey ? readDeviceThemeRecord(deviceKey) : undefined;
   const activeGuid =
-    stored?.liveSession || stored?.pending || !hasThemeGuidCapability(device)
+    stored?.liveSession || stored?.pending
       ? stored?.activeThemeGuid
-      : getDeviceActiveThemeGuid(device);
+      : (getDeviceActiveThemeGuid(device) ?? stored?.activeThemeGuid);
   const id = presetForGuid(activeGuid);
   return `${id ?? 'default'}|${activeGuid ?? ''}|${stored?.pending?.id ?? ''}|${
     activeGuid && !id ? '1' : '0'
@@ -275,7 +281,10 @@ export function useCurrentDemoTheme() {
   return { id, label };
 }
 
-export function useCurrentDeviceTheme(device?: IDBDevice) {
+export function useCurrentDeviceTheme(
+  device?: IDBDevice,
+  { refreshOnOpen = false } = {},
+) {
   const { locale } = useIntl();
   const snapshotKey = useSyncExternalStore(
     subscribe,
@@ -290,10 +299,11 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
   }>({ deviceKey: '', initialized: false, guid: null });
 
   useEffect(() => {
-    if (!device?.id || !deviceKey || !hasThemeGuidCapability(device)) {
+    const normalizedDbGuid = getDeviceActiveThemeGuid(device);
+    // The SDK uses null while invalidating its cache and '' for a confirmed reset.
+    if (!device?.id || !deviceKey || normalizedDbGuid === null) {
       return;
     }
-    const normalizedDbGuid = getDeviceActiveThemeGuid(device) || null;
     const prev = observedDbGuidRef.current;
     if (!prev.initialized || prev.deviceKey !== deviceKey) {
       observedDbGuidRef.current = {
@@ -326,14 +336,19 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
         (device.connectId && event.connectId === device.connectId);
       if (
         !matches ||
-        !hasThemeGuidCapability({ deviceStateInfo: event.state })
+        !event.changedKeys.some(
+          (key) =>
+            key === '*' || key === 'settings' || key === 'settings.themeGuid',
+        )
       ) {
         return;
       }
       const nextGuid = getDeviceActiveThemeGuid({
         deviceStateInfo: event.state,
       });
-      confirmDeviceThemeReadback({ device, activeThemeGuid: nextGuid });
+      if (nextGuid !== null) {
+        confirmDeviceThemeReadback({ device, activeThemeGuid: nextGuid });
+      }
     };
     appEventBus.on(
       EAppEventBusNames.HardwareDeviceStateUpdate,
@@ -348,9 +363,11 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
   }, [device]);
 
   const deviceActiveGuid = getDeviceActiveThemeGuid(device) || null;
+  const dbDeviceId = device?.id;
+  const openedDevice = useRef('');
 
   useEffect(() => {
-    if (!device?.id || !deviceKey) {
+    if (!dbDeviceId || !deviceKey) {
       return undefined;
     }
     const record = readDeviceThemeRecord(deviceKey);
@@ -359,8 +376,12 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
     const needsLiveRead =
       Boolean(deviceActiveGuid) &&
       (!record?.liveSession || record.activeThemeGuid !== deviceActiveGuid);
+    const opening = refreshOnOpen && openedDevice.current !== deviceKey;
+    openedDevice.current = deviceKey;
     if (
       !hasPending &&
+      !opening &&
+      !inFlightDeviceQueries.has(dbDeviceId) &&
       (!needsLiveRead || attemptedDeviceQueries.has(attemptKey))
     ) {
       return undefined;
@@ -370,7 +391,7 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
     }
 
     let cancelled = false;
-    let request = inFlightDeviceQueries.get(device.id) as
+    let request = inFlightDeviceQueries.get(dbDeviceId) as
       | Promise<
           | {
               verified?: boolean;
@@ -382,29 +403,28 @@ export function useCurrentDeviceTheme(device?: IDBDevice) {
     if (!request) {
       request = Promise.resolve(
         backgroundApiProxy.serviceHardware.readBackDeviceTheme({
-          dbDeviceId: device.id,
+          dbDeviceId,
         }),
       ).finally(() => {
-        inFlightDeviceQueries.delete(device.id);
+        inFlightDeviceQueries.delete(dbDeviceId);
       });
-      inFlightDeviceQueries.set(device.id, request);
+      inFlightDeviceQueries.set(dbDeviceId, request);
     }
     void request
       .then((res) => {
-        if (!cancelled && res && res.verified !== false) {
-          confirmDeviceThemeReadback({
-            device,
-            activeThemeGuid: res.activeThemeGuid,
-          });
+        if (!res || res.verified === false) {
+          attemptedDeviceQueries.delete(attemptKey);
+        } else if (!cancelled) {
+          confirmThemeForDeviceKey(deviceKey, res.activeThemeGuid);
         }
       })
       .catch(() => {
-        // Keep the last confirmed setting until the device can be read back.
+        attemptedDeviceQueries.delete(attemptKey);
       });
     return () => {
       cancelled = true;
     };
-  }, [device, deviceActiveGuid, deviceKey]);
+  }, [dbDeviceId, deviceActiveGuid, deviceKey, refreshOnOpen]);
 
   return useMemo(() => {
     const [rawId, rawGuid, , customFlag] = snapshotKey.split('|');
