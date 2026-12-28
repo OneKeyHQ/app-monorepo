@@ -11,10 +11,13 @@ import {
 import {
   EAppUpdateStatus,
   EUpdateStrategy,
+  updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+
+import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 
 import { registerDesktopUpdateDialogEscape } from './desktopUpdateDialogEscape.desktop';
 import {
@@ -56,8 +59,16 @@ function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
         onManualInstall={() => {
           void close()
             .then(async () => {
-              if (!(await appIsLocked.get()))
-                await onUpdateActionWithInfo(data);
+              const live =
+                await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+              if (
+                live.status !== EAppUpdateStatus.manualInstall ||
+                updateIntent(live) !== updateIntent(data) ||
+                (await appIsLocked.get()) ||
+                hasBlockingUpdateOverlay(true)
+              )
+                return;
+              await onUpdateActionWithInfo(live);
             })
             .catch(() =>
               defaultLogger.update.app.log(

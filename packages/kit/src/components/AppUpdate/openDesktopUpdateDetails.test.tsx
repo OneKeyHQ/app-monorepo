@@ -1,5 +1,7 @@
 /** @jest-environment jsdom */
-import { act } from '@testing-library/react';
+import type { ReactNode } from 'react';
+
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import {
   EAppUpdateStatus,
@@ -30,7 +32,10 @@ type IMockDialogInstance = {
 };
 const mockDialogInstances: IMockDialogInstance[] = [];
 const mockDialog = jest.fn(
-  (props: { onClose?: () => void }): IMockDialogInstance => {
+  (props: {
+    onClose?: () => void;
+    renderContent?: ReactNode;
+  }): IMockDialogInstance => {
     let open = true;
     const instance = {
       close: async () => {
@@ -107,9 +112,21 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
   appIsLocked: { get: async () => mockLocked },
 }));
 
+const mockLive = jest.fn<Promise<IAppUpdateInfo>, []>();
+const mockManual = jest.fn<void, [IAppUpdateInfo]>();
+jest.mock('../../background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: { serviceAppUpdate: { getUpdateInfo: () => mockLive() } },
+}));
+jest.mock('../TabPageHeader/components/UpdateCapsule.desktop', () => ({
+  UpdateCapsule: ({ onManualInstall }: { onManualInstall: () => void }) => (
+    <button onClick={onManualInstall}>Install</button>
+  ),
+}));
 jest.mock('./useAppUpdate', () => ({
   useAppUpdateInfo: () => ({
-    data: mockInfo,
+    data: { ...mockInfo, status: EAppUpdateStatus.manualInstall },
+    onUpdateActionWithInfo: mockManual,
     onViewReleaseInfo: jest.fn(),
   }),
 }));
@@ -449,3 +466,25 @@ test('a dialog creation failure logs its stage and leaves the next request free 
   expect(isDesktopUpdateDetailsOpen()).toBe(false);
   await expect(openDesktopUpdateDetails(mockInfo, options)).resolves.toBe(true);
 });
+
+test.each(['current', 'replaced', 'finished', 'locked'])(
+  'checks the manual install target after closing details (%s)',
+  async (phase) => {
+    const live = { ...mockInfo, status: EAppUpdateStatus.manualInstall };
+    if (phase === 'replaced') live.latestVersion = '7.0.0';
+    if (phase === 'finished') live.status = EAppUpdateStatus.done;
+    mockLive.mockResolvedValue(live);
+    await openDesktopUpdateDetails(mockInfo, {
+      formatMessage: mockFormatMessage,
+    });
+    render(<>{mockDialog.mock.calls[0][0].renderContent}</>);
+    const install = await screen.findByRole('button', { name: 'Install' });
+    await act(async () => {
+      fireEvent.click(install);
+      mockLocked = phase === 'locked';
+    });
+    expect(mockLive).toHaveBeenCalledTimes(1);
+    if (phase === 'current') expect(mockManual).toHaveBeenCalledWith(live);
+    else expect(mockManual).not.toHaveBeenCalled();
+  },
+);
