@@ -1,0 +1,290 @@
+import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
+import {
+  getRevokeFillUpAmount,
+  getRevokeGroupKey,
+  orderRevokeTxsByGroup,
+  prepareRevokeGroup,
+} from './bulkRevokeUtils';
+
+type IEstimateFeeParams = {
+  accountId: string;
+  networkId: string;
+  accountAddress: string;
+  encodedTx: { txID: string };
+};
+
+const mockGetAccountAddressForApi = jest.fn<Promise<string>, unknown[]>();
+const mockEstimateFee = jest.fn<Promise<unknown>, [IEstimateFeeParams]>();
+
+jest.mock('../../../background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceAccount: {
+      getAccountAddressForApi: (...args: unknown[]) =>
+        mockGetAccountAddressForApi(...args),
+    },
+    serviceGas: {
+      buildEstimateFeeParams: async ({
+        encodedTx,
+      }: {
+        encodedTx: unknown;
+      }) => ({
+        encodedTx,
+        estimateFeeParams: undefined,
+      }),
+      estimateFee: (params: IEstimateFeeParams) => mockEstimateFee(params),
+    },
+  },
+}));
+jest.mock('@onekeyhq/shared/src/utils/feeUtils', () => ({
+  calculateFeeForSend: ({
+    feeInfo,
+  }: {
+    feeInfo: { gas: { gasPrice: string } };
+  }) => ({
+    totalNative: feeInfo.gas.gasPrice,
+    totalNativeForDisplay: feeInfo.gas.gasPrice,
+  }),
+}));
+
+const TRON = 'tron--0x2b6653dc';
+const ETH = 'evm--1';
+const TRON_ACCOUNT = "hd-1--m/44'/195'/0'/0/0";
+const EVM_ACCOUNT = "hd-1--m/44'/60'/0'/0/0";
+
+function tx(uuid: string, accountId = TRON_ACCOUNT, networkId = TRON) {
+  return {
+    uuid,
+    accountId,
+    networkId,
+    encodedTx: { txID: uuid },
+  } as unknown as IUnsignedTxPro;
+}
+
+// What each tx pays, by its id.
+let feeNativeByTx: Record<string, string> = {};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  feeNativeByTx = {};
+  mockGetAccountAddressForApi.mockResolvedValue('TOwnerPlaceholder');
+  mockEstimateFee.mockImplementation(async ({ encodedTx }) => ({
+    common: { nativeSymbol: 'TRX', nativeTokenPrice: 1 },
+    gas: [{ gasPrice: feeNativeByTx[encodedTx.txID] ?? '0', gasLimit: '1' }],
+  }));
+});
+
+describe('getRevokeGroupKey', () => {
+  it('is the same for one account on one network only', () => {
+    const key = getRevokeGroupKey(tx('a'));
+
+    expect(getRevokeGroupKey(tx('b'))).toBe(key);
+    expect(getRevokeGroupKey(tx('c', EVM_ACCOUNT, TRON))).not.toBe(key);
+    expect(getRevokeGroupKey(tx('d', TRON_ACCOUNT, ETH))).not.toBe(key);
+  });
+});
+
+describe('orderRevokeTxsByGroup', () => {
+  const uuids = (txs: IUnsignedTxPro[]) => txs.map((item) => item.uuid);
+
+  it('puts the txs of a group next to each other, groups in the order they first appear', () => {
+    const ordered = orderRevokeTxsByGroup([
+      tx('evm-1', EVM_ACCOUNT, ETH),
+      tx('tron-1'),
+      tx('evm-2', EVM_ACCOUNT, ETH),
+      tx('bsc-1', EVM_ACCOUNT, 'evm--56'),
+      tx('tron-2'),
+      tx('evm-3', EVM_ACCOUNT, ETH),
+    ]);
+
+    expect(uuids(ordered)).toEqual([
+      'evm-1',
+      'evm-2',
+      'evm-3',
+      'tron-1',
+      'tron-2',
+      'bsc-1',
+    ]);
+  });
+
+  it('keeps a list that is already grouped as it is', () => {
+    const txs = [tx('a'), tx('b'), tx('c', EVM_ACCOUNT, ETH)];
+
+    expect(orderRevokeTxsByGroup(txs)).toEqual(txs);
+    expect(orderRevokeTxsByGroup([])).toEqual([]);
+  });
+
+  it('returns the very txs it was given, and leaves the given list alone', () => {
+    const first = tx('evm-1', EVM_ACCOUNT, ETH);
+    const second = tx('tron-1');
+    const third = tx('evm-2', EVM_ACCOUNT, ETH);
+    const txs = [first, second, third];
+
+    const ordered = orderRevokeTxsByGroup(txs);
+
+    expect(ordered[0]).toBe(first);
+    expect(ordered[1]).toBe(third);
+    expect(ordered[2]).toBe(second);
+    expect(txs).toEqual([first, second, third]);
+  });
+
+  it('tells two accounts on one network apart', () => {
+    const ordered = orderRevokeTxsByGroup([
+      tx('a-1', 'imported--195--a', TRON),
+      tx('b-1', 'imported--195--b', TRON),
+      tx('a-2', 'imported--195--a', TRON),
+    ]);
+
+    expect(uuids(ordered)).toEqual(['a-1', 'a-2', 'b-1']);
+  });
+});
+
+describe('getRevokeFillUpAmount', () => {
+  it('is what the balance is short of, rounded up to four significant digits', () => {
+    expect(
+      getRevokeFillUpAmount({ feeNative: '12', nativeBalance: '10' }),
+    ).toBe('2');
+    expect(
+      getRevokeFillUpAmount({ feeNative: '27.123451', nativeBalance: '0' }),
+    ).toBe('27.13');
+    expect(
+      getRevokeFillUpAmount({ feeNative: '0.000123411', nativeBalance: '0' }),
+    ).toBe('0.0001235');
+  });
+});
+
+describe('prepareRevokeGroup', () => {
+  const group = [tx('tx-1'), tx('tx-2'), tx('tx-3')];
+  const prepare = (
+    overrides: Partial<Parameters<typeof prepareRevokeGroup>[0]> = {},
+  ) =>
+    prepareRevokeGroup({
+      accountId: TRON_ACCOUNT,
+      networkId: TRON,
+      unsignedTxs: group,
+      nativeBalance: '10',
+      nonceRequired: false,
+      ...overrides,
+    });
+
+  it('lets a group through when the balance covers the fees of all its txs', async () => {
+    feeNativeByTx = { 'tx-1': '3', 'tx-2': '3', 'tx-3': '3' };
+
+    await expect(prepare()).resolves.toEqual({ isReady: true });
+    expect(mockEstimateFee).toHaveBeenCalledTimes(3);
+    expect(mockGetAccountAddressForApi).toHaveBeenCalledTimes(1);
+    expect(mockGetAccountAddressForApi).toHaveBeenCalledWith({
+      accountId: TRON_ACCOUNT,
+      networkId: TRON,
+    });
+    mockEstimateFee.mock.calls.forEach(([params]) => {
+      expect(params).toMatchObject({
+        accountId: TRON_ACCOUNT,
+        networkId: TRON,
+        accountAddress: 'TOwnerPlaceholder',
+      });
+    });
+  });
+
+  it('lets a group through when the fees take the whole balance', async () => {
+    feeNativeByTx = { 'tx-1': '3', 'tx-2': '3', 'tx-3': '4' };
+
+    await expect(prepare()).resolves.toEqual({ isReady: true });
+  });
+
+  it('holds a group back with what the balance is short of for all its txs', async () => {
+    // Each tx alone could be paid for.
+    feeNativeByTx = { 'tx-1': '4', 'tx-2': '4', 'tx-3': '4.5' };
+
+    await expect(prepare()).resolves.toEqual({
+      isReady: false,
+      fillUpAmount: '2.5',
+      nativeSymbol: 'TRX',
+    });
+  });
+
+  it('holds a group back when the account has nothing', async () => {
+    feeNativeByTx = { 'tx-1': '4', 'tx-2': '4', 'tx-3': '4' };
+
+    await expect(prepare({ nativeBalance: '0' })).resolves.toEqual({
+      isReady: false,
+      fillUpAmount: '12',
+      nativeSymbol: 'TRX',
+    });
+  });
+
+  it('estimates a few txs at a time', async () => {
+    const many = Array.from({ length: 8 }, (_, index) => tx(`tx-${index}`));
+    let inFlight = 0;
+    let maxInFlight = 0;
+    mockEstimateFee.mockImplementation(async () => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 2);
+      });
+      inFlight -= 1;
+      return {
+        common: { nativeSymbol: 'TRX', nativeTokenPrice: 1 },
+        gas: [{ gasPrice: '1', gasLimit: '1' }],
+      };
+    });
+
+    await expect(prepare({ unsignedTxs: many })).resolves.toEqual({
+      isReady: true,
+    });
+    expect(mockEstimateFee).toHaveBeenCalledTimes(8);
+    expect(maxInFlight).toBe(3);
+  });
+
+  it('does not check a group on a network with a nonce', async () => {
+    feeNativeByTx = { 'tx-1': '40', 'tx-2': '40', 'tx-3': '40' };
+
+    await expect(
+      prepare({
+        accountId: EVM_ACCOUNT,
+        networkId: ETH,
+        nonceRequired: true,
+      }),
+    ).resolves.toEqual({ isReady: true });
+    expect(mockEstimateFee).not.toHaveBeenCalled();
+    expect(mockGetAccountAddressForApi).not.toHaveBeenCalled();
+  });
+
+  it('leaves a single tx to the check at its own turn', async () => {
+    feeNativeByTx = { 'tx-1': '40' };
+
+    await expect(prepare({ unsignedTxs: [group[0]] })).resolves.toEqual({
+      isReady: true,
+    });
+    expect(mockEstimateFee).not.toHaveBeenCalled();
+  });
+
+  it('lets a group through when its balance is not known', async () => {
+    feeNativeByTx = { 'tx-1': '40', 'tx-2': '40', 'tx-3': '40' };
+
+    await expect(prepare({ nativeBalance: undefined })).resolves.toEqual({
+      isReady: true,
+    });
+    expect(mockEstimateFee).not.toHaveBeenCalled();
+  });
+
+  it('lets a group through when a fee cannot be read', async () => {
+    feeNativeByTx = { 'tx-1': '40', 'tx-2': '40', 'tx-3': '40' };
+    mockEstimateFee.mockRejectedValueOnce(new OneKeyLocalError('network'));
+
+    await expect(prepare()).resolves.toEqual({ isReady: true });
+  });
+
+  it('lets a group through when the address of the account cannot be read', async () => {
+    feeNativeByTx = { 'tx-1': '40', 'tx-2': '40', 'tx-3': '40' };
+    mockGetAccountAddressForApi.mockRejectedValueOnce(
+      new OneKeyLocalError('no account'),
+    );
+
+    await expect(prepare()).resolves.toEqual({ isReady: true });
+    expect(mockEstimateFee).not.toHaveBeenCalled();
+  });
+});

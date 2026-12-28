@@ -39,17 +39,13 @@ import type {
 } from '@onekeyhq/shared/src/routes/approvalManagement';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   ERevokeProgressState,
   ERevokeTxStatus,
   type IRevokeTxStatus,
 } from '@onekeyhq/shared/types/approval';
-import type {
-  IFeeInfoUnit,
-  ISendSelectedFeeInfo,
-} from '@onekeyhq/shared/types/fee';
+import type { ISendSelectedFeeInfo } from '@onekeyhq/shared/types/fee';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
@@ -61,6 +57,14 @@ import {
 } from '../../Prime/hooks/usePrimeFreeTrialUsage';
 import BulkRevokeItem from '../components/BulkRevokeItem';
 import { ApprovalManagementTestIDs } from '../testIDs';
+import {
+  estimateRevokeTxFee,
+  getRevokeFeeNative,
+  getRevokeFillUpAmount,
+  getRevokeGroupKey,
+  orderRevokeTxsByGroup,
+  prepareRevokeGroup,
+} from '../utils/bulkRevokeUtils';
 
 import type { RouteProp } from '@react-navigation/core';
 
@@ -123,8 +127,11 @@ function BulkRevoke() {
   const startingRef = useRef(false);
   const [isStarting, setIsStarting] = useState(false);
 
-  const [unsignedTxs, setUnsignedTxs] = useState<IUnsignedTxPro[]>(
-    route.params.unsignedTxs,
+  // The revokes of one account on one network are signed one after another,
+  // so what a group needs before signing is prepared once, ahead of its
+  // first revoke.
+  const [unsignedTxs, setUnsignedTxs] = useState<IUnsignedTxPro[]>(() =>
+    orderRevokeTxsByGroup(route.params.unsignedTxs),
   );
 
   const networkStatusRef = useRef<
@@ -197,6 +204,46 @@ function BulkRevoke() {
     }, [revokeTxsStatusMap]);
 
   const runRevokeLoop = useCallback(async () => {
+    // The balance can't pay: this revoke fails with what to top up, and the
+    // rest of its network is skipped from here on.
+    const failForInsufficientFunds = ({
+      uuid,
+      networkId,
+      fillUpAmount,
+      nativeSymbol,
+    }: {
+      uuid: string;
+      networkId: string;
+      fillUpAmount: string;
+      nativeSymbol: string | undefined;
+    }) => {
+      networkStatusRef.current[networkId] = {
+        ...networkStatusRef.current[networkId],
+        isInsufficientFunds: true,
+        fillUpAmount,
+        nativeSymbol: nativeSymbol ?? '',
+      };
+      setRevokeTxsStatusMap((prev) => ({
+        ...prev,
+        [uuid]: {
+          isInsufficientFunds: true,
+          status: ERevokeTxStatus.Failed,
+          skippedReason: intl.formatMessage(
+            {
+              id: ETranslations.msg__str_is_required_for_network_fees_top_up_str_to_make_tx,
+            },
+            {
+              symbol: nativeSymbol,
+              amount: fillUpAmount,
+            },
+          ),
+        },
+      }));
+    };
+    // Per run: a retry prepares the groups it signs again.
+    const preparedGroups = new Set<string>();
+    const nonceRequiredByNetwork = new Map<string, boolean>();
+
     for (let i = 0; i < unsignedTxs?.length; i += 1) {
       const tx = unsignedTxs[i];
 
@@ -290,6 +337,49 @@ function BulkRevoke() {
           },
         }));
 
+        let nonceRequired = nonceRequiredByNetwork.get(tx.networkId);
+        if (isUndefined(nonceRequired)) {
+          ({ nonceRequired } =
+            await backgroundApiProxy.serviceNetwork.getVaultSettings({
+              networkId: tx.networkId,
+            }));
+          nonceRequiredByNetwork.set(tx.networkId, nonceRequired);
+          if (!(await waitUntilInProgress())) {
+            break;
+          }
+        }
+
+        const groupKey = getRevokeGroupKey(tx);
+        if (!preparedGroups.has(groupKey)) {
+          // Once per run, also when this revoke is tried again after the
+          // device was interrupted.
+          preparedGroups.add(groupKey);
+          const prepared = await prepareRevokeGroup({
+            accountId: tx.accountId,
+            networkId: tx.networkId,
+            unsignedTxs: unsignedTxs
+              .slice(i)
+              .filter((item) => getRevokeGroupKey(item) === groupKey),
+            nativeBalance:
+              networkStatusRef.current[tx.networkId]?.nativeBalance,
+            nonceRequired,
+          });
+          if (!(await waitUntilInProgress())) {
+            break;
+          }
+          if (!prepared.isReady) {
+            failForInsufficientFunds({
+              uuid,
+              networkId: tx.networkId,
+              fillUpAmount: prepared.fillUpAmount,
+              nativeSymbol:
+                prepared.nativeSymbol ??
+                networkStatusRef.current[tx.networkId]?.nativeSymbol,
+            });
+            continue;
+          }
+        }
+
         // The txs were built together before this page opened, and a network
         // may refuse a tx that was built too long ago (TRON, ten minutes). The
         // tx is refreshed when its turn comes, under the same uuid; most
@@ -320,76 +410,26 @@ function BulkRevoke() {
           break;
         }
 
-        const { encodedTx, estimateFeeParams } =
-          await backgroundApiProxy.serviceGas.buildEstimateFeeParams({
-            accountId: tx.accountId,
-            networkId: tx.networkId,
-            encodedTx: updatedTx.encodedTx,
-          });
-
-        const resp = await backgroundApiProxy.serviceGas.estimateFee({
+        const { feeInfo, feeResult } = await estimateRevokeTxFee({
           accountId: tx.accountId,
           networkId: tx.networkId,
-          encodedTx,
           accountAddress,
+          unsignedTx: updatedTx,
         });
+        const feeNative = getRevokeFeeNative(feeResult);
 
-        const feeInfo: IFeeInfoUnit = {
-          common: {
-            baseFee: resp.common.baseFee,
-            feeDecimals: resp.common.feeDecimals,
-            feeSymbol: resp.common.feeSymbol,
-            nativeDecimals: resp.common.nativeDecimals,
-            nativeSymbol: resp.common.nativeSymbol,
-            nativeTokenPrice: resp.common.nativeTokenPrice,
-          },
-          gas: resp.gas?.[1] ?? resp.gas?.[0],
-          gasEIP1559: resp.gasEIP1559?.[1] ?? resp.gasEIP1559?.[0],
-          feeTron: resp.feeTron?.[1] ?? resp.feeTron?.[0],
-        };
-
-        const feeResult = calculateFeeForSend({
-          feeInfo,
-          nativeTokenPrice: resp.common.nativeTokenPrice ?? 0,
-          txSize: updatedTx.txSize,
-          estimateFeeParams,
-        });
-
+        const nativeBalance =
+          networkStatusRef.current[tx.networkId]?.nativeBalance;
         if (
-          !isNil(networkStatusRef.current[tx.networkId ?? '']?.nativeBalance) &&
-          new BigNumber(
-            networkStatusRef.current[tx.networkId ?? '']?.nativeBalance,
-          ).lt(feeResult.totalNativeForDisplay ?? feeResult.totalNative)
+          !isNil(nativeBalance) &&
+          new BigNumber(nativeBalance).lt(feeNative)
         ) {
-          const fillUpAmount = new BigNumber(
-            feeResult.totalNativeForDisplay ?? feeResult.totalNative,
-          )
-            .minus(networkStatusRef.current[tx.networkId ?? '']?.nativeBalance)
-            .sd(4, BigNumber.ROUND_UP)
-            .toFixed();
-
-          networkStatusRef.current[tx.networkId ?? ''].isInsufficientFunds =
-            true;
-          networkStatusRef.current[tx.networkId ?? ''].fillUpAmount =
-            fillUpAmount;
-          networkStatusRef.current[tx.networkId ?? ''].nativeSymbol =
-            feeInfo.common.nativeSymbol;
-          setRevokeTxsStatusMap((prev) => ({
-            ...prev,
-            [uuid]: {
-              isInsufficientFunds: true,
-              status: ERevokeTxStatus.Failed,
-              skippedReason: intl.formatMessage(
-                {
-                  id: ETranslations.msg__str_is_required_for_network_fees_top_up_str_to_make_tx,
-                },
-                {
-                  symbol: feeInfo.common.nativeSymbol,
-                  amount: fillUpAmount,
-                },
-              ),
-            },
-          }));
+          failForInsufficientFunds({
+            uuid,
+            networkId: tx.networkId,
+            fillUpAmount: getRevokeFillUpAmount({ feeNative, nativeBalance }),
+            nativeSymbol: feeInfo.common.nativeSymbol,
+          });
           continue;
         }
 
@@ -425,16 +465,20 @@ function BulkRevoke() {
         }
 
         if (isUndefined(updatedTx.nonce)) {
-          const nonce = await backgroundApiProxy.serviceSend.getNextNonce({
-            accountId: tx.accountId,
-            networkId: tx.networkId,
-            accountAddress,
-          });
+          // A network without a nonce (TRON) has none to ask for: the tx
+          // only takes its fee.
+          const nonce = nonceRequired
+            ? await backgroundApiProxy.serviceSend.getNextNonce({
+                accountId: tx.accountId,
+                networkId: tx.networkId,
+                accountAddress,
+              })
+            : undefined;
           updatedTx = await backgroundApiProxy.serviceSend.updateUnsignedTx({
             networkId: tx.networkId,
             accountId: tx.accountId,
             unsignedTx: updatedTx,
-            nonceInfo: { nonce },
+            nonceInfo: isUndefined(nonce) ? undefined : { nonce },
             feeInfo,
           });
         }
@@ -478,7 +522,7 @@ function BulkRevoke() {
             new BigNumber(
               networkStatusRef.current[tx.networkId ?? '']?.nativeBalance,
             )
-              .minus(feeResult.totalNativeForDisplay ?? feeResult.totalNative)
+              .minus(feeNative)
               .toFixed();
         }
         if (!(await waitUntilInProgress())) {
@@ -495,7 +539,7 @@ function BulkRevoke() {
             status: ERevokeTxStatus.Succeeded,
             txId,
             feeBalance: feeResult.totalNativeForDisplay,
-            feeSymbol: resp.common.nativeSymbol,
+            feeSymbol: feeInfo.common.nativeSymbol,
             feeFiat: feeResult.totalFiatForDisplay,
           },
         }));

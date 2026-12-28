@@ -24806,6 +24806,7 @@
     "packages/kit/src/views/ApprovalManagement/pages/RevokeSuggestion.tsx": 18599,
     "packages/kit/src/views/ApprovalManagement/router/index.ts": 10944,
     "packages/kit/src/views/ApprovalManagement/testIDs.ts": 18013,
+    "packages/kit/src/views/ApprovalManagement/utils/bulkRevokeUtils.ts": 11681,
     "packages/kit/src/views/ApprovalManagement/utils/revokeConfirmUtils.ts": 16004,
     "packages/kit/src/views/ApproveEditor/ApproveEditor.tsx": 15597,
     "packages/kit/src/views/ApproveEditor/index.ts": 20527,
