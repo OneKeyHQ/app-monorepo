@@ -1,344 +1,321 @@
 /* oxlint-disable @cspell/spellchecker */
 import { EDeviceType } from '@onekeyfe/hd-shared';
 
+import { ethers } from '@onekeyhq/core/src/chains/evm/sdkEvm/ethers';
 import {
   PQ_DEMO_GAS_LIMIT,
-  PQ_DEMO_NETWORK_ID,
   computePQTokenTransferData,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
+import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import {
+  PQ_FIRMWARE_BUILD_ID,
+  PQ_SEPOLIA_NETWORK_ID,
+  getPqDemoPresetDeployment,
+} from '@onekeyhq/shared/src/config/pqDemo';
+import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 
-import { executeEvmPQDualSignTransaction } from '../../../services/ServiceHardware/pqDevnetManager';
-import { pqDemoSettingsPersistAtom } from '../../../states/jotai/atoms';
+import {
+  assertPQEvmProvider,
+  executeEvmPQDualSignTransaction,
+  prepareSepoliaPQAccount,
+} from '../../../services/ServiceHardware/pqDevnetManager';
 
 import { KeyringHardware } from './KeyringHardware';
 import VaultEvm from './Vault';
 
-jest.mock('../../../states/jotai/atoms', () => ({
-  pqDemoSettingsPersistAtom: {
-    get: jest.fn(),
-  },
+jest.mock('../../../services/ServiceHardware/pqDemoSettingsStore', () => ({
+  getPersistedPqDemoSettings: jest.fn().mockResolvedValue({
+    enabled: false,
+    protocolMode: 'legacy_transfer',
+    deploymentsByChainId: {},
+  }),
+  setPersistedPqDemoSettings: jest.fn(),
 }));
-
 jest.mock('../../../services/ServiceHardware/pqDevnetManager', () => ({
   executeEvmPQDualSignTransaction: jest.fn(),
+  prepareSepoliaPQAccount: jest.fn(),
+  assertPQEvmProvider: jest.fn(),
 }));
 
-describe('EVM PQ Demo routing in KeyringHardware and Vault', () => {
-  afterEach(() => {
+const owner = '0x1111111111111111111111111111111111111111';
+const recipient = '0x2222222222222222222222222222222222222222';
+const account = '0x8888888888888888888888888888888888888888';
+const token = getPqDemoPresetDeployment(11_155_111)?.tokenAddress ?? '';
+const send = {
+  isInternalTransfer: true,
+  encodedTx: {
+    from: owner,
+    to: recipient,
+    value: '0x38d7ea4c68000',
+    data: '0x',
+    nonce: '0x0',
+    gasLimit: '0x5208',
+    gasPrice: '0x3b9aca00',
+  },
+  transfersInfo: [
+    {
+      from: owner,
+      to: recipient,
+      amount: '0.001',
+      tokenInfo: { isNative: true, decimals: 18 },
+    },
+  ],
+} as IUnsignedTxPro;
+const path = "m/44'/60'/0'/0/0";
+const funding = jest.fn(async (params: object) => ({ ...params, nonce: 0 }));
+const makeVault = (
+  networkId = PQ_SEPOLIA_NETWORK_ID,
+  deviceType = EDeviceType.Pro2,
+  build = PQ_FIRMWARE_BUILD_ID,
+) =>
+  Object.assign(Object.create(VaultEvm.prototype), {
+    networkId,
+    walletId: 'hw-1',
+    accountId: 'hw-1--0',
+    getAccountAddress: async () => owner,
+    getAccountPath: async () => path,
+    backgroundApi: {
+      serviceHardware: {
+        getDeviceStateByWallet: async () => ({
+          verification: { firmwareBuildId: build },
+        }),
+      },
+      serviceAccount: { getWalletDeviceSafe: async () => ({ deviceType }) },
+      serviceSend: { prepareSendConfirmUnsignedTx: funding },
+    },
+  }) as VaultEvm;
+
+const sdk = { evmSignTransaction: jest.fn() };
+const sign = (tx: IUnsignedTxPro, chainId = '11155111') => {
+  const keyring = Object.assign(Object.create(KeyringHardware.prototype), {
+    getHardwareSDKInstance: async () => sdk,
+    getNetworkChainId: async () => chainId,
+    vault: makeVault(),
+  }) as KeyringHardware;
+  return keyring.signTransaction({
+    unsignedTx: tx,
+    signOnly: false,
+    password: '',
+    deviceParams: {
+      dbDevice: {
+        deviceType: EDeviceType.Pro2,
+        deviceId: 'dev-1',
+        connectId: 'PR2-01',
+      },
+      deviceCommonParams: {},
+    } as never,
+  });
+};
+
+describe('Pro 2 Sepolia send', () => {
+  beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(prepareSepoliaPQAccount).mockResolvedValue({
+      account,
+      balance: ethers.utils.parseEther('0.0004'),
+    });
+    sdk.evmSignTransaction.mockResolvedValue({
+      success: true,
+      payload: {
+        v: '0x1b',
+        r: `0x${'11'.repeat(32)}`,
+        s: `0x${'22'.repeat(32)}`,
+      },
+    });
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
-  test('KeyringHardware.signTransaction routes to executeEvmPQDualSignTransaction only on Pro 2 + 31337 + account #0', async () => {
-    const sdk = {
-      evmSignTransaction: jest.fn().mockResolvedValue({
-        success: true,
-        payload: {
-          v: '0x1b',
-          r: `0x${'11'.repeat(32)}`,
-          s: `0x${'22'.repeat(32)}`,
-        },
-      }),
-    };
-
-    const makeKeyring = ({
-      path,
-      chainId,
-    }: {
-      path: string;
-      chainId: string;
-    }) =>
-      Object.assign(Object.create(KeyringHardware.prototype), {
-        getHardwareSDKInstance: jest.fn().mockResolvedValue(sdk),
-        getNetworkChainId: jest.fn().mockResolvedValue(chainId),
-        vault: {
-          getAccountPath: jest.fn().mockResolvedValue(path),
-          getAccountAddress: jest
-            .fn()
-            .mockResolvedValue('0x1111111111111111111111111111111111111111'),
-        },
-      }) as KeyringHardware;
-
-    const baseUnsignedTx = {
-      encodedTx: {
-        from: '0x1111111111111111111111111111111111111111',
-        to: '0x2222222222222222222222222222222222222222',
-        value: '0x0',
-        data: '0x',
-        nonce: '0x0',
-        gasLimit: '0x5208',
-        gasPrice: '0x3b9aca00',
-      },
-    };
-    const pro2DeviceParams = {
-      dbDevice: {
-        connectId: 'PR2-01',
-        deviceId: 'dev-1',
-        deviceType: EDeviceType.Pro2,
-      },
-      deviceCommonParams: { passphraseState: 'ps-1' },
-    };
-
-    jest.mocked(pqDemoSettingsPersistAtom.get).mockResolvedValue({
-      enabled: true,
-      rpcUrl: 'http://127.0.0.1:8545',
-    } as never);
-    jest.mocked(executeEvmPQDualSignTransaction).mockResolvedValue({
-      rawTx: '0x02deadbeef',
-      txid: `0x${'ab'.repeat(32)}`,
-      encodedTx: baseUnsignedTx.encodedTx,
+  test('asks to fund only the shortfall, then signs the original ETH amount through the same account', async () => {
+    const vault = makeVault();
+    const first = await vault.prepareSendConfirmation([send], true);
+    expect(first.prerequisite).toBeUndefined();
+    expect(first.unsignedTxs).toHaveLength(2);
+    expect(first.unsignedTxs[1]).toMatchObject({
+      nonce: 1,
+      encodedTx: { nonce: 1 },
     });
-
-    // Eligible: enabled + chain 31337 + m/44'/60'/0'/0/0 + Pro 2
-    const pqResult = await makeKeyring({
-      path: "m/44'/60'/0'/0/0",
-      chainId: '31337',
-    }).signTransaction({
-      unsignedTx: baseUnsignedTx as never,
-      deviceParams: pro2DeviceParams as never,
-      signOnly: false,
-      password: '',
-    });
-    expect(pqResult.rawTx).toBe('0x02deadbeef');
-    expect(executeEvmPQDualSignTransaction).toHaveBeenCalledTimes(1);
-    expect(sdk.evmSignTransaction).not.toHaveBeenCalled();
-
-    // Non-Pro2 hardware device rejected when PQ demo applies.
-    await expect(
-      makeKeyring({
-        path: "m/44'/60'/0'/0/0",
-        chainId: '31337',
-      }).signTransaction({
-        unsignedTx: baseUnsignedTx as never,
-        signOnly: false,
-        password: '',
-        deviceParams: {
-          ...pro2DeviceParams,
-          dbDevice: {
-            ...pro2DeviceParams.dbDevice,
-            deviceType: EDeviceType.Pro,
-          },
-        } as never,
-      }),
-    ).rejects.toThrow('only supported on OneKey Pro 2');
-
-    // Account index #2 on Devnet 31337 also routes cleanly in multi-account PQ demo.
-    const pqAcct2Result = await makeKeyring({
-      path: "m/44'/60'/0'/0/2",
-      chainId: '31337',
-    }).signTransaction({
-      unsignedTx: baseUnsignedTx as never,
-      deviceParams: pro2DeviceParams as never,
-      signOnly: false,
-      password: '',
-    });
-    expect(pqAcct2Result.rawTx).toBe('0x02deadbeef');
-
-    // Non-31337 native ETH (empty data) falls back to normal evmSignTransaction.
-    await makeKeyring({
-      path: "m/44'/60'/0'/0/0",
-      chainId: '1',
-    }).signTransaction({
-      unsignedTx: baseUnsignedTx as never,
-      deviceParams: pro2DeviceParams as never,
-      signOnly: false,
-      password: '',
-    });
-    expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(1);
-
-    // Sepolia 11155111 ERC-20 transfer routes to PQ dual-sign when configured.
-    const tokenAddr = '0x7777777777777777777777777777777777777777';
-    const leanAccAddr = '0x8888888888888888888888888888888888888888';
-    const thirdPartyRecipient = '0x9999999999999999999999999999999999999999';
-    jest.mocked(pqDemoSettingsPersistAtom.get).mockResolvedValue({
-      enabled: true,
-      deploymentsByChainId: {
-        '11155111': {
-          accountAddress: leanAccAddr,
-          tokenAddress: tokenAddr,
-        },
-      },
-    } as never);
-    const erc20SendTx = {
-      encodedTx: {
-        from: '0x1111111111111111111111111111111111111111',
-        to: tokenAddr,
-        value: '0x0',
-        data: computePQTokenTransferData({
-          recipient: thirdPartyRecipient,
-          amount: '1500000',
-        }),
-      },
-    };
-    await makeKeyring({
-      path: "m/44'/60'/0'/0/0",
-      chainId: '11155111',
-    }).signTransaction({
-      unsignedTx: erc20SendTx as never,
-      deviceParams: pro2DeviceParams as never,
-      signOnly: false,
-      password: '',
-    });
-    expect(executeEvmPQDualSignTransaction).toHaveBeenLastCalledWith(
+    expect(first.unsignedTxs[1].transfersInfo).toEqual([
       expect.objectContaining({
-        chainId: 11_155_111,
-        tokenAddress: tokenAddr,
-        recipientAddress: thirdPartyRecipient,
-        amount: '1500000',
+        amount: '0.001',
+        to: recipient,
+        pqAccountAddress: account,
       }),
+    ]);
+    expect(first.unsignedTxs[0].transfersInfo).toEqual([
+      expect.objectContaining({
+        to: account,
+        amount: '0.0006',
+        pqFunding: true,
+      }),
+    ]);
+    expect(
+      first.unsignedTxs[0].transfersInfo?.[0].pqAccountAddress,
+    ).toBeUndefined();
+    expect(executeEvmPQDualSignTransaction).not.toHaveBeenCalled();
+    jest.mocked(prepareSepoliaPQAccount).mockResolvedValue({
+      account,
+      balance: ethers.utils.parseEther('0.001'),
+    });
+    const ready = await vault.prepareSendConfirmation(
+      [{ ...send, transfersInfo: first.unsignedTxs[1].transfersInfo }],
+      true,
     );
-
-    // ERC-20 transfer depositing directly into LeanAccount falls back to normal EOA send!
-    const fundAccountTx = {
-      encodedTx: {
-        from: '0x1111111111111111111111111111111111111111',
-        to: tokenAddr,
-        value: '0x0',
-        nonce: '0x0',
-        gasLimit: '0x10000',
-        gasPrice: '0x3b9aca00',
-        data: computePQTokenTransferData({
-          recipient: leanAccAddr,
-          amount: '1500000',
-        }),
-      },
-    };
-    await makeKeyring({
-      path: "m/44'/60'/0'/0/0",
-      chainId: '11155111',
-    }).signTransaction({
-      unsignedTx: fundAccountTx as never,
-      deviceParams: pro2DeviceParams as never,
-      signOnly: false,
-      password: '',
+    expect(ready.prerequisite).toBeUndefined();
+    expect(prepareSepoliaPQAccount).toHaveBeenLastCalledWith({
+      owner,
+      accountAddress: account,
     });
-    expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(2);
-
-    // Opt-in native ETH routing routes non-funding native ETH transfers when enabled in pq_digest mode,
-    // while keeping direct native transfers to configured LeanAccount / Relayer normal.
-    const relayerAddr = '0x5555555555555555555555555555555555555555';
-    jest.mocked(pqDemoSettingsPersistAtom.get).mockResolvedValue({
-      enabled: true,
-      protocolMode: 'pq_digest',
-      routeNativeEthSends: true,
-      deploymentsByChainId: {
-        '11155111': {
-          accountAddress: leanAccAddr,
-          relayerAddress: relayerAddr,
-        },
-      },
-    } as never);
-    await makeKeyring({
-      path: "m/44'/60'/0'/0/0",
-      chainId: '11155111',
-    }).signTransaction({
-      unsignedTx: {
-        encodedTx: {
-          from: '0x1111111111111111111111111111111111111111',
-          to: thirdPartyRecipient,
-          value: '0x38d7ea4c68000',
-          data: '0x',
-        },
-      } as never,
-      deviceParams: pro2DeviceParams as never,
-      signOnly: false,
-      password: '',
-    });
-    expect(executeEvmPQDualSignTransaction).toHaveBeenLastCalledWith(
+    expect(ready.unsignedTxs).toHaveLength(1);
+    await sign(first.unsignedTxs[1]);
+    expect(executeEvmPQDualSignTransaction).toHaveBeenCalledWith(
       expect.objectContaining({
         chainId: 11_155_111,
         isNativeTransfer: true,
-        recipientAddress: thirdPartyRecipient,
-        amount: '0x38d7ea4c68000',
+        recipientAddress: recipient,
+        amount: '1000000000000000',
+        settings: {
+          protocolMode: 'pq_digest',
+          deploymentsByChainId: { '11155111': { accountAddress: account } },
+        },
       }),
     );
-
-    await makeKeyring({
-      path: "m/44'/60'/0'/0/0",
-      chainId: '11155111',
-    }).signTransaction({
-      unsignedTx: {
-        encodedTx: {
-          from: '0x1111111111111111111111111111111111111111',
-          to: relayerAddr,
-          value: '0x38d7ea4c68000',
-          data: '0x',
-          nonce: '0x0',
-          gasLimit: '0x5208',
-          gasPrice: '0x3b9aca00',
-        },
-      } as never,
-      deviceParams: pro2DeviceParams as never,
-      signOnly: false,
-      password: '',
-    });
-    expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(3);
+    expect(funding).toHaveBeenCalledTimes(1);
+    expect(sdk.evmSignTransaction).not.toHaveBeenCalled();
   });
 
-  test('Vault.estimateFee upgrades Sepolia legacy ERC-20 quotes to EIP-1559 with PQ_DEMO_GAS_LIMIT', async () => {
-    jest.mocked(pqDemoSettingsPersistAtom.get).mockResolvedValue({
-      enabled: true,
-      deploymentsByChainId: {
-        '11155111': {
-          accountAddress: '0x8888888888888888888888888888888888888888',
-          tokenAddress: '0x7777777777777777777777777777777777777777',
-        },
+  test('routes only preset mUSDC through PQ without an ETH deposit', async () => {
+    const tx = {
+      ...send,
+      encodedTx: {
+        from: owner,
+        to: token,
+        value: '0x0',
+        data: computePQTokenTransferData({ recipient, amount: '1500000' }),
       },
-    } as never);
-    const superEstimateFee = jest
+    };
+    const vault = makeVault();
+    const ready = await vault.prepareSendConfirmation([tx], true);
+    expect(ready.prerequisite).toBeUndefined();
+    await sign(ready.unsignedTxs[0]);
+    expect(executeEvmPQDualSignTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isNativeTransfer: false,
+        tokenAddress: token,
+        recipientAddress: recipient,
+        amount: '1500000',
+      }),
+    );
+    const other = { ...tx, encodedTx: { ...tx.encodedTx, to: owner } };
+    expect(await vault.prepareSendConfirmation([other], true)).toEqual({
+      unsignedTxs: [other],
+    });
+    expect(prepareSepoliaPQAccount).toHaveBeenCalledTimes(1);
+  });
+
+  test('leaves mainnet, other firmware, other hardware, calls and non-wallet sends unchanged', async () => {
+    for (const vault of [
+      makeVault('evm--1'),
+      makeVault(undefined, EDeviceType.Pro),
+      makeVault(undefined, undefined, 'stock'),
+    ]) {
+      expect(await vault.prepareSendConfirmation([send], true)).toEqual({
+        unsignedTxs: [send],
+      });
+    }
+    const v = makeVault();
+    await v.prepareSendConfirmation([send], false);
+    await v.prepareSendConfirmation(
+      [{ ...send, isInternalTransfer: false }],
+      true,
+    );
+    await v.prepareSendConfirmation(
+      [
+        {
+          ...send,
+          encodedTx: {
+            from: owner,
+            to: recipient,
+            data: '0x12345678',
+            value: '0x1',
+          },
+        },
+      ],
+      true,
+    );
+    await v.prepareSendConfirmation(
+      [
+        {
+          ...send,
+          encodedTx: { from: owner, to: recipient, data: '0x', value: '0x0' },
+        },
+      ],
+      true,
+    );
+    expect(prepareSepoliaPQAccount).not.toHaveBeenCalled();
+    await sign(send, '1');
+    await sign(send);
+    expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(2);
+    expect(executeEvmPQDualSignTransaction).not.toHaveBeenCalled();
+  });
+
+  test('a failed PQ operation never falls back to ordinary signing', async () => {
+    jest
+      .mocked(executeEvmPQDualSignTransaction)
+      .mockRejectedValueOnce(new Error('session expired'));
+    const marked = {
+      ...send,
+      transfersInfo: send.transfersInfo?.map((t) => ({
+        ...t,
+        pqAccountAddress: account,
+      })),
+    };
+    await expect(sign(marked)).rejects.toThrow('session expired');
+    expect(sdk.evmSignTransaction).not.toHaveBeenCalled();
+  });
+
+  test('waits for a successful receipt and reports reverted funding', async () => {
+    const getTransactionReceipt = jest
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ status: 0 })
+      .mockResolvedValueOnce({ status: 1 });
+    jest
+      .mocked(assertPQEvmProvider)
+      .mockResolvedValue({ getTransactionReceipt } as never);
+    const vault = makeVault();
+    for (const status of [
+      EOnChainHistoryTxStatus.Pending,
+      EOnChainHistoryTxStatus.Failed,
+      EOnChainHistoryTxStatus.Success,
+    ]) {
+      await expect(vault.getSendPrerequisiteProgress('0x01')).resolves.toEqual({
+        status,
+      });
+    }
+  });
+
+  test('limits PQ fee adjustment to the prepared payment', async () => {
+    jest
       .spyOn(Object.getPrototypeOf(VaultEvm.prototype), 'estimateFee')
-      .mockResolvedValueOnce({
+      .mockImplementation(async () => ({
         data: {
           data: {
             isEIP1559: false,
-            gas: [{ gasPrice: '1.5', gasLimit: '65000' }],
+            gas: [{ gasPrice: '1.5', gasLimit: '21000' }],
           },
         },
-      } as never);
-    const vault = Object.assign(Object.create(VaultEvm.prototype), {
-      networkId: 'evm--11155111',
-    }) as VaultEvm;
+      }));
+    const vault = makeVault();
     const fee = await vault.estimateFee({
-      encodedTx: {
-        to: '0x7777777777777777777777777777777777777777',
-        data: computePQTokenTransferData({
-          recipient: '0x9999999999999999999999999999999999999999',
-          amount: '1000000',
-        }),
-      },
+      ...send,
+      transfersInfo: [{ pqAccountAddress: account }],
     } as never);
-    expect(fee.data.data.isEIP1559).toBe(true);
-    expect(fee.data.data.gasEIP1559?.[0]?.gasLimit).toBe(
+    expect(fee.data.data.gasEIP1559?.[0].gasLimit).toBe(
       String(PQ_DEMO_GAS_LIMIT),
     );
-    superEstimateFee.mockRestore();
-  });
-
-  test('Vault.estimateFee returns fixed PQ EIP-1559 fee quote on Devnet 31337 when enabled', async () => {
-    jest.mocked(pqDemoSettingsPersistAtom.get).mockResolvedValue({
-      enabled: true,
-    } as never);
-    const vault = Object.assign(Object.create(VaultEvm.prototype), {
-      networkId: PQ_DEMO_NETWORK_ID,
-      getNetwork: jest.fn().mockResolvedValue({
-        symbol: 'ETH',
-        decimals: 18,
-        feeMeta: { symbol: 'Gwei', decimals: 9 },
-      }),
-    }) as VaultEvm;
-
-    const fee = await vault.estimateFee({ encodedTx: {} } as never);
-    expect(fee.data.data).toMatchObject({
-      isEIP1559: true,
-      baseFee: '1.9',
-      gasEIP1559: [
-        {
-          baseFeePerGas: '1.9',
-          maxFeePerGas: '2',
-          maxPriorityFeePerGas: '0.1',
-          gasLimit: String(PQ_DEMO_GAS_LIMIT),
-          gasLimitForDisplay: String(PQ_DEMO_GAS_LIMIT),
-        },
-      ],
-    });
+    const normal = await vault.estimateFee(send as never);
+    expect(normal.data.data.gas?.[0].gasLimit).toBe('21000');
   });
 });

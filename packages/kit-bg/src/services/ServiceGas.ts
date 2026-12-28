@@ -335,7 +335,11 @@ class ServiceGas extends ServiceBase {
       networkId: params.networkId,
       accountId: params.accountId,
     });
-    const resp = await vault.estimateFee(rest);
+    const resp = await vault.estimateFee(
+      transfersInfo?.[0]?.pqAccountAddress
+        ? { ...rest, transfersInfo, gasAccountEnabled: false }
+        : rest,
+    );
 
     this._estimateFeeController = null;
 

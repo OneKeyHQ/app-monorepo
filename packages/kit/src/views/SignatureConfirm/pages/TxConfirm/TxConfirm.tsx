@@ -155,6 +155,7 @@ import {
   getWalletSendPreview,
   keepWalletSendTokenImage,
 } from '../../pageModel/signatureConfirmPageModel';
+import { getPQFundingPair } from '../../pqTransfer';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 
 import { TxConfirmState, useTxConfirmDecodedTxs } from './TxConfirmState';
@@ -1085,8 +1086,13 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     }
   };
 
+  const pqPair = getPQFundingPair(networkId, unsignedTxs);
+  const pqPayment = pqPair?.payment ?? unsignedTxs[0]?.transfersInfo?.[0];
   usePreCheckTokenBalance({
     networkId,
+    pqOwnerAmount: pqPayment?.pqAccountAddress
+      ? (pqPair?.funding.amount ?? '0')
+      : undefined,
     transferPayload,
   });
 
@@ -1526,6 +1532,34 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
               {...confirmModal.headerProps}
             />
             <Page.Body testID={SignatureConfirmTestIDs.TxConfirmBody} px="$5">
+              {pqPair ? (
+                <Notice
+                  mb="$3"
+                  type="warning"
+                  title={
+                    intl.locale.startsWith('zh')
+                      ? 'Sepolia · 充值和付款'
+                      : 'Sepolia · Fund and pay'
+                  }
+                  description={
+                    intl.locale.startsWith('zh')
+                      ? `1. 充值 ${pqPair.funding.amount} ETH 至 PQ 账户 ${pqPair.funding.to}\n2. 从 PQ 账户支付 ${pqPair.payment.amount} ETH 至 ${pqPair.payment.to}\n请在 Pro 2 上确认 3 次。充值到账后自动请求付款签名。若取消付款或付款失败，充值的 ETH 会留在 PQ 账户。`
+                      : `1. Fund your PQ account ${pqPair.funding.to} with ${pqPair.funding.amount} ETH.\n2. Pay ${pqPair.payment.amount} ETH from that account to ${pqPair.payment.to}.\nReview 3 signatures on Pro 2. Payment starts after funding confirms. If payment fails or you cancel, the ETH stays in your PQ account.`
+                  }
+                />
+              ) : null}
+              {!pqPair && pqPayment?.pqAccountAddress ? (
+                <Notice
+                  mb="$3"
+                  type="info"
+                  title="Sepolia · Pro 2 PQ"
+                  description={
+                    intl.locale.startsWith('zh')
+                      ? `从 PQ 账户 ${pqPayment.pqAccountAddress} 付款。请通过 USB 连接 Pro 2 并确认两次签名。`
+                      : `Your PQ account sends the payment. Review both signatures on your Pro 2 over USB. Contract ${pqPayment.pqAccountAddress}`
+                  }
+                />
+              ) : null}
               {renderTxQueueController()}
               {renderTxConfirmContent()}
             </Page.Body>

@@ -26,7 +26,10 @@ import * as pqDemoSharedConfig from '@onekeyhq/shared/src/config/pqDemo';
 
 import {
   assertPQDistinctNonZeroAddresses,
+  deployAndVerifyPQContracts,
   executeEvmPQDualSignTransaction,
+  preparePQDeploymentPlan,
+  prepareSepoliaPQAccount,
 } from './pqDevnetManager';
 
 jest.mock('axios', () => ({
@@ -52,6 +55,82 @@ describe('pqDevnetManager', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     jest.clearAllMocks();
+  });
+
+  test('checks the Sepolia account on chain before funding and rejects an owner mismatch', async () => {
+    const preset = pqDemoSharedConfig.getPqDemoPresetDeployment(11_155_111);
+    const account = `0x${'88'.repeat(20)}`;
+    const balance = ethers.utils.parseEther('0.001');
+    jest.spyOn(ethers.providers, 'JsonRpcProvider').mockImplementation(
+      () =>
+        ({
+          getNetwork: async () => ({ chainId: 11_155_111 }),
+          getCode: async () => '0x1234',
+          getBalance: async () => balance,
+        }) as never,
+    );
+    const hash = ethers.utils.keccak256;
+    jest
+      .spyOn(ethers.utils, 'keccak256')
+      .mockImplementation((data) =>
+        data === '0x1234' ? PQ_DEMO_LEANSPHINCS_RUNTIME_CODEHASH : hash(data),
+      );
+    jest.spyOn(ethers, 'Contract').mockImplementation(
+      () =>
+        ({
+          owner: async () => OWNER,
+          verifier: async () => preset?.verifierAddress,
+          relayer: async () => preset?.relayerAddress,
+        }) as never,
+    );
+    await expect(
+      prepareSepoliaPQAccount({ owner: OWNER, accountAddress: account }),
+    ).resolves.toEqual({ account, balance });
+    await expect(
+      prepareSepoliaPQAccount({
+        owner: `0x${'99'.repeat(20)}`,
+        accountAddress: account,
+      }),
+    ).rejects.toThrow('verification failed');
+    expect(jest.mocked(axios).post.mock.calls).toHaveLength(0);
+  });
+
+  test('keeps the Sepolia session key while a prior owner transaction is pending', async () => {
+    const account = `0x${'88'.repeat(20)}`;
+    const chainId = 11_155_111;
+    jest.spyOn(ethers.providers, 'JsonRpcProvider').mockImplementation(
+      () =>
+        ({
+          getNetwork: async () => ({ chainId }),
+          getCode: async () => '0x1234',
+          getTransactionCount: async (_owner: string, tag: string) =>
+            tag === 'pending' ? 8 : 7,
+        }) as never,
+    );
+    jest
+      .spyOn(ethers, 'Contract')
+      .mockImplementation(
+        () => ({ nonce: async () => ethers.BigNumber.from(1) }) as never,
+      );
+    const settings = {
+      protocolMode: 'pq_digest' as const,
+      deploymentsByChainId: { '11155111': { accountAddress: account } },
+    };
+    const plan = await preparePQDeploymentPlan({
+      owner: OWNER,
+      chainId,
+      transferKind: 'native',
+      settings,
+    });
+    await expect(
+      deployAndVerifyPQContracts({
+        plan,
+        settings,
+        sessionId: SESSION_ID,
+        publicKey: PUBLIC_KEY,
+      }),
+    ).rejects.toThrow('pending Sepolia transaction');
+    expect(jest.mocked(axios).post.mock.calls).toHaveLength(0);
   });
 
   test('assertPQDistinctNonZeroAddresses enforces non-zero distinct addresses', () => {
@@ -1319,7 +1398,6 @@ describe('pqDevnetManager', () => {
       };
     }) as never);
 
-    const { preparePQDeploymentPlan } = await import('./pqDevnetManager');
     const plan = await preparePQDeploymentPlan({
       owner: OWNER,
       chainId: 11_155_111,

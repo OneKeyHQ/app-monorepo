@@ -18,6 +18,8 @@ import {
   PQ_DEMO_PATH,
   PQ_DEMO_PUBLIC_KEY_BYTES,
   PQ_DEMO_SIGNATURE_BYTES,
+  PQ_SEPOLIA_CHAIN_ID,
+  getPqDemoPresetDeployment,
   resolvePQHardwarePath,
 } from '@onekeyhq/shared/src/config/pqDemo';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -27,6 +29,8 @@ import {
   PQ_DEMO_LEAN_ACCOUNT_ABI,
   PQ_DEMO_MOCK_USDC_ABI,
 } from './pqDemoArtifacts';
+
+import type { IEncodedTxEvm } from '../types';
 
 export {
   type IPQDemoProtocolMode,
@@ -131,6 +135,43 @@ export function computePQTokenTransferData({
     normalizedRecipient,
     ethers.BigNumber.from(amount),
   ]);
+}
+
+export function parseSepoliaPQTransfer(tx: IEncodedTxEvm) {
+  const preset = getPqDemoPresetDeployment(PQ_SEPOLIA_CHAIN_ID);
+  if (
+    !tx?.to ||
+    tx.txType === 4 ||
+    (tx.chainId !== undefined && Number(tx.chainId) !== PQ_SEPOLIA_CHAIN_ID)
+  )
+    return undefined;
+  const value = ethers.BigNumber.from(tx.value || '0');
+  if (!tx.data || tx.data === '0x') {
+    if (
+      !value.gt(0) ||
+      tx.to.toLowerCase() === preset?.relayerAddress?.toLowerCase()
+    )
+      return undefined;
+    return {
+      isNativeTransfer: true,
+      recipientAddress: tx.to,
+      amount: value.toString(),
+      tokenAddress: undefined,
+    };
+  }
+  if (
+    !value.isZero() ||
+    tx.to.toLowerCase() !== preset?.tokenAddress?.toLowerCase()
+  )
+    return undefined;
+  const transfer = decodePQERC20TransferData(tx.data);
+  if (!transfer || transfer.amount === '0') return undefined;
+  return {
+    isNativeTransfer: false,
+    recipientAddress: transfer.recipient,
+    amount: transfer.amount,
+    tokenAddress: tx.to,
+  };
 }
 
 export function decodePQERC20TransferData(data?: string):

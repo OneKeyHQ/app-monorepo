@@ -2,6 +2,9 @@
 import { OneKeyLocalError } from '../errors';
 
 export const PQ_DEMO_PATH = "m/44'/60'/0'/0/0";
+export const PQ_SEPOLIA_CHAIN_ID = 11_155_111;
+export const PQ_SEPOLIA_NETWORK_ID = 'evm--11155111';
+export const PQ_FIRMWARE_BUILD_ID = 'b8bdd90d8532+';
 export const PQ_DEMO_CHAIN_ID = 31_337;
 export const PQ_DEMO_NETWORK_ID = 'evm--31337';
 export const PQ_DEMO_NETWORK_NAME = 'OneKey PQ Devnet (31337)';
@@ -104,7 +107,8 @@ export const PQ_DEMO_PRESET_DEPLOYMENTS: Record<
   number,
   Partial<IPQDemoChainDeployment>
 > = {
-  11_155_111: {
+  [PQ_SEPOLIA_CHAIN_ID]: {
+    relayerAddress: '0xbE84731f64162A7C839363c9C3795396c2190b51',
     rpcUrl: 'https://ethereum-sepolia-rpc.publicnode.com',
     verifierAddress: '0x148E83a2bEcB93e9ef288e7336b990593a9B722a',
     tokenAddress: '0x03861b4891577B184fd1595ABa05f5Ba92fd6FFb',

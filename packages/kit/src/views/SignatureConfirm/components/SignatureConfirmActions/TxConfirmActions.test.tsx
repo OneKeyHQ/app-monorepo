@@ -33,6 +33,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes/scanQrCode';
 import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnect/payTypes';
+import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
 
 import TxConfirmActions from './TxConfirmActions';
@@ -48,6 +49,8 @@ type IFooterActions = {
 };
 
 const mockFooterActions = jest.fn<null, [IFooterActions]>(() => null);
+const mockFundingReceipt = jest.fn<Promise<unknown>, [unknown]>();
+let mockPair: unknown[] | undefined;
 const mockBatchSend = jest.fn<Promise<unknown>, [unknown]>();
 const mockAbortGasAccountSubmit = jest.fn<Promise<void>, [unknown]>(
   async () => undefined,
@@ -211,7 +214,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceSend: {
       releaseUnsignedTxs: jest.fn(async () => undefined),
       precheckUnsignedTxs: jest.fn(async () => undefined),
-      updateUnSignedTxBeforeSending: jest.fn(async () => mockUnsignedTxs),
+      getSendPrerequisiteProgress: (params: unknown) =>
+        mockFundingReceipt(params),
+      updateUnSignedTxBeforeSending: jest.fn(
+        async () => mockPair ?? mockUnsignedTxs,
+      ),
       batchSignAndSendTransaction: (params: unknown) => mockBatchSend(params),
       getBroadcastAcceptanceFact: (params: unknown) =>
         mockBroadcastFact(params),
@@ -258,7 +265,13 @@ jest.mock('@onekeyhq/kit/src/hooks/useShouldRejectDappAction', () => ({
   default: () => ({ shouldRejectDappAction: () => false }),
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
-  useSendSelectedFeeInfoAtom: () => [{ feeInfos: [] }],
+  useSendSelectedFeeInfoAtom: () => [
+    {
+      feeInfos: mockPair
+        ? [{ totalNative: '0.01' }, { totalNative: '0.02' }]
+        : [],
+    },
+  ],
   useSendFeeStatusAtom: () => [{}],
   useSendTxStatusAtom: () => [mockTxStatus],
   useEffectiveFeePayerAtom: () => ['gasAccount'],
@@ -267,7 +280,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
   ],
   useIsGasAccountSubmitResultUnknown: (txUuid?: string) =>
     mockLatchedTxUuids.has(txUuid ?? ''),
-  useUnsignedTxsAtom: () => [mockUnsignedTxs],
+  useUnsignedTxsAtom: () => [mockPair ?? mockUnsignedTxs],
   useNativeTokenInfoAtom: () => [{ isLoading: false }],
   usePayWithTokenInfoAtom: () => [{ enabled: false }],
   useFeeCustomSaveAtom: () => [undefined],
@@ -392,6 +405,99 @@ describe('TxConfirmActions Gas Account failure exit', () => {
     jest.runOnlyPendingTimers();
     jest.useRealTimers();
   });
+
+  it.each(['confirmed', 'reverted', 'cancelled'] as const)(
+    'gates the PQ payment on funding after one App confirmation (%s)',
+    async (outcome) => {
+      mockPayer = 'native';
+      mockGetWallet.mockResolvedValue(undefined);
+      mockGetDevice.mockResolvedValue(undefined);
+      const funding = {
+        ...mockUnsignedTxs[0],
+        uuid: 'fund',
+        transfersInfo: [{ pqFunding: true, to: '0xabc', amount: '0.6' }],
+      };
+      const payment = {
+        ...mockUnsignedTxs[0],
+        uuid: 'pay',
+        isInternalTransfer: true,
+        transfersInfo: [
+          { pqAccountAddress: '0xabc', to: '0xdef', amount: '1' },
+        ],
+      };
+      mockPair = [funding, payment];
+      const onSuccess = jest.fn();
+      mockBatchSend.mockResolvedValueOnce([{ signedTx: { txid: 'fund-id' } }]);
+      try {
+        render(
+          <TxConfirmActions
+            accountId="hw-1--0"
+            networkId="evm--11155111"
+            securityCheckConfirmation="none"
+            securityCheckAcknowledgementKey="pq"
+            onSuccess={onSuccess}
+          />,
+        );
+        let pending: Promise<void> | undefined;
+        await act(async () => {
+          pending = getFooterActions().onConfirm?.();
+        });
+        expect(mockBatchSend).toHaveBeenCalledTimes(1);
+        expect(mockBatchSend).toHaveBeenCalledWith(
+          expect.objectContaining({
+            unsignedTxs: [funding],
+            feeInfos: [{ totalNative: '0.01' }],
+            transferPayload: undefined,
+            gasAccountUiState: undefined,
+          }),
+        );
+        if (outcome === 'cancelled') {
+          await act(async () => {
+            getFooterActions().onCancel(jest.fn(), jest.fn());
+          });
+        } else {
+          mockFundingReceipt.mockResolvedValueOnce({
+            status:
+              outcome === 'confirmed'
+                ? EOnChainHistoryTxStatus.Success
+                : EOnChainHistoryTxStatus.Failed,
+          });
+        }
+        if (outcome === 'confirmed')
+          mockBatchSend.mockResolvedValueOnce([
+            { signedTx: { txid: 'pay-id' }, decodedTx: { actions: [] } },
+          ]);
+        await act(async () => {
+          jest.advanceTimersByTime(2000);
+          if (outcome === 'reverted') {
+            await expect(pending).rejects.toThrow();
+          } else {
+            await pending;
+          }
+        });
+        if (outcome === 'confirmed') {
+          expect(mockFundingReceipt).toHaveBeenCalledWith(
+            expect.objectContaining({ txid: 'fund-id' }),
+          );
+          expect(mockBatchSend).toHaveBeenCalledTimes(2);
+          expect(mockBatchSend).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+              unsignedTxs: [payment],
+              feeInfos: [{ totalNative: '0.02' }],
+            }),
+          );
+          expect(onSuccess).toHaveBeenCalledWith([
+            expect.objectContaining({ signedTx: { txid: 'pay-id' } }),
+          ]);
+        } else {
+          expect(mockBatchSend).toHaveBeenCalledTimes(1);
+          expect(onSuccess).not.toHaveBeenCalled();
+        }
+      } finally {
+        mockPair = undefined;
+      }
+    },
+  );
 
   it('preserves the rental when the quote expires after signing', async () => {
     jest

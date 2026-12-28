@@ -20,12 +20,12 @@ jest.mock('../../dbs/local/localDb', () => ({
   },
 }));
 
-describe('HardwareVerifyManager PQ Demo onboarding bypass', () => {
+describe('HardwareVerifyManager with legacy PQ settings', () => {
   afterEach(() => {
     jest.clearAllMocks();
   });
 
-  test('skips Pro 2 genuine check and firmware hash checks only when PQ Demo is enabled', async () => {
+  test('keeps firmware checks enabled even with the old PQ switch on', async () => {
     const manager = new HardwareVerifyManager({
       backgroundApi: {} as never,
     });
@@ -62,36 +62,14 @@ describe('HardwareVerifyManager PQ Demo onboarding bypass', () => {
       .mockResolvedValue({ enabled: true } as never);
     await expect(
       manager.shouldAuthenticateFirmware({ device: pro2Device }),
-    ).resolves.toBe(false);
-    await expect(
-      manager.firmwareAuthenticate({ device: pro2Device }),
-    ).resolves.toMatchObject({
-      verified: false,
-      skipVerification: true,
-    });
-    await expect(
-      manager.fetchFirmwareVerifyHash({
-        deviceType: EDeviceType.Pro2,
-        onekeyFeatures: undefined,
-      } as never),
-    ).resolves.toEqual([]);
-    await expect(
-      manager.shouldAuthenticateFirmwareByHash({
-        features: { onekey_device_type: 'pro2' } as never,
-      }),
-    ).resolves.toBe(false);
-    await expect(
-      manager.verifyFirmwareHash({
-        deviceType: EDeviceType.Pro2,
-        onekeyFeatures: { onekey_serial_no: 'PR2-01' } as never,
-      }),
-    ).resolves.toMatchObject({
-      certificate: { isMatch: false, format: 'PR2-01' },
-      firmware: { isMatch: false },
-      bootloader: { isMatch: false },
-    });
-
-    // Non-Pro2 devices still go through normal verification even when PQ Demo is on.
+    ).resolves.toBe(true);
+    const fetchHashes = jest
+      .spyOn(manager, 'fetchFirmwareVerifyHashWithCache')
+      .mockResolvedValue([]);
+    await manager.fetchFirmwareVerifyHash({
+      deviceType: EDeviceType.Pro2,
+    } as never);
+    expect(fetchHashes).toHaveBeenCalledTimes(1);
     await expect(
       manager.shouldAuthenticateFirmware({ device: proDevice }),
     ).resolves.toBe(true);

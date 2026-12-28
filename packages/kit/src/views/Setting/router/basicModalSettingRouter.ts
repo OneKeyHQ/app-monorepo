@@ -171,9 +171,6 @@ const AlignPrimaryAccountModal = LazyLoadPage(
 const CustomTransactionModal = LazyLoadPage(
   () => import('@onekeyhq/kit/src/views/Setting/pages/CustomTransaction'),
 );
-const SettingPQDemoModal = LazyLoadPage(
-  () => import('@onekeyhq/kit/src/views/Setting/pages/PQDemo'),
-);
 
 // OneKey ID sub-pages
 const OneKeyIdPersonalInfoPage = LazyLoadPage(
@@ -381,10 +378,6 @@ export const BasicModalSettingStack: IModalFlowNavigatorConfig<
   {
     name: EModalSettingRoutes.SettingCustomTransaction,
     component: CustomTransactionModal,
-  },
-  {
-    name: EModalSettingRoutes.SettingPQDemoModal,
-    component: SettingPQDemoModal,
   },
   {
     name: EModalSettingRoutes.SettingFloatingIconModal,

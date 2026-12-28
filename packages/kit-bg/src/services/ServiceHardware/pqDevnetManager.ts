@@ -41,6 +41,7 @@ import {
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import type { ISignedTxPro } from '@onekeyhq/core/src/types';
 import {
+  PQ_SEPOLIA_CHAIN_ID,
   getDefaultPQRpcUrl,
   getPqDemoPresetDeployment,
 } from '@onekeyhq/shared/src/config/pqDemo';
@@ -827,6 +828,61 @@ export async function getPQChainStatusSummary({
   return summary;
 }
 
+export async function prepareSepoliaPQAccount({
+  owner,
+  accountAddress,
+}: {
+  owner: string;
+  accountAddress?: string;
+}) {
+  const chainId = PQ_SEPOLIA_CHAIN_ID;
+  const preset = getPqDemoPresetDeployment(chainId);
+  if (
+    !preset?.rpcUrl ||
+    !preset.tokenAddress ||
+    !preset.verifierAddress ||
+    !preset.relayerAddress
+  ) {
+    throw new OneKeyLocalError('Missing Sepolia PQ deployment');
+  }
+  const provider = await assertPQEvmProvider(preset.rpcUrl, chainId);
+  const account = assertPQAddress(
+    accountAddress ||
+      (
+        await prepareDevnetEnvironment({
+          ownerAddress: owner,
+          chainId,
+          deployAccount: true,
+        })
+      ).account ||
+      '',
+    'PQ account',
+  );
+  const contract = new ethers.Contract(
+    account,
+    PQ_DEMO_LEAN_ACCOUNT_ABI,
+    provider,
+  ) as IPQLeanAccountContract;
+  // Check the account independently before presenting a funding transaction.
+  const [actualOwner, verifier, relayer, balance, validVerifier] =
+    await Promise.all([
+      contract.owner(),
+      contract.verifier(),
+      contract.relayer?.(),
+      provider.getBalance(account),
+      verifyLeanSphincsAt(provider, preset.verifierAddress),
+    ]);
+  if (
+    !validVerifier ||
+    actualOwner.toLowerCase() !== owner.toLowerCase() ||
+    verifier.toLowerCase() !== preset.verifierAddress.toLowerCase() ||
+    relayer?.toLowerCase() !== preset.relayerAddress.toLowerCase()
+  ) {
+    throw new OneKeyLocalError('Sepolia PQ account verification failed');
+  }
+  return { account, balance };
+}
+
 export async function prepareDevnetEnvironment({
   settings,
   chainId,
@@ -1546,6 +1602,19 @@ export async function deployAndVerifyPQContracts({
   const provider = await assertPQEvmProvider(plan.rpcUrl, plan.chainId);
 
   if (plan.externalDeployerUrl) {
+    if (plan.chainId === PQ_SEPOLIA_CHAIN_ID && plan.isPersistentAccount) {
+      // A new session key invalidates an earlier execute still in the mempool.
+      // Check immediately before asking the relayer to replace the key.
+      const [confirmed, pending] = await Promise.all([
+        provider.getTransactionCount(plan.owner, 'latest'),
+        provider.getTransactionCount(plan.owner, 'pending'),
+      ]);
+      if (pending > confirmed) {
+        throw new OneKeyLocalError(
+          'Wait for the pending Sepolia transaction to confirm before starting a new PQ payment.',
+        );
+      }
+    }
     await axios.post(`${plan.externalDeployerUrl}/deploy`, {
       owner: plan.owner,
       publicKey: normPk,

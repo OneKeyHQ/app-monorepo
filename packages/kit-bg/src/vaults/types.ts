@@ -737,6 +737,8 @@ export type ITransferInfo = {
   note?: string; // Algo chain note
 
   hexData?: string; // evm tx hex data
+  pqAccountAddress?: string;
+  pqFunding?: boolean;
 
   xrpMemoFields?: IXrpMemoField[]; // https://xrpl.org/docs/references/protocol/transactions/common-fields#memos-field
 

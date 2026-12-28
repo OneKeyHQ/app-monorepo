@@ -48,7 +48,6 @@ export enum EModalSettingRoutes {
   SettingFloatingIconModal = 'SettingFloatingIconModal',
   SettingPrivacy = 'SettingPrivacy',
   SettingPrivacyNetwork = 'SettingPrivacyNetwork',
-  SettingPQDemoModal = 'SettingPQDemoModal',
   SettingDevZcashRuntimeModal = 'SettingDevZcashRuntimeModal',
   // Dev JS Bundle Manager
   SettingDevBundleManagerModal = 'SettingDevBundleManagerModal',
@@ -185,5 +184,4 @@ export type IModalSettingParamList = {
   [EModalSettingRoutes.SettingOneKeyIdPersonalInfo]: undefined;
   [EModalSettingRoutes.SettingOneKeyIdSignInSecurity]: undefined;
   [EModalSettingRoutes.SettingOneKeyIdKeylessWallet]: undefined;
-  [EModalSettingRoutes.SettingPQDemoModal]: undefined;
 };

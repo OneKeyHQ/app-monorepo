@@ -170,7 +170,8 @@ describe('useSignatureConfirm', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockPrepareUnsigned.mockResolvedValue(unsignedTx);
+    mockWaitForPrerequisite.mockReset();
+    mockPrepareUnsigned.mockReset().mockResolvedValue(unsignedTx);
     mockPrepareUnsignedTxs.mockImplementation(
       async (params) => params.unsignedTxs,
     );
@@ -200,6 +201,29 @@ describe('useSignatureConfirm', () => {
       );
     },
   );
+
+  it('opens one review for Sepolia funding and the PQ payment', async () => {
+    const pair = [{ uuid: 'fund' }, { uuid: 'pay' }] as IUnsignedTxPro[];
+    mockPrepareUnsignedTxs.mockResolvedValueOnce(pair);
+    const { result } = renderHook(() =>
+      useSignatureConfirm({
+        accountId: 'account-id',
+        networkId: 'evm--11155111',
+      }),
+    );
+    await act(async () =>
+      result.current.navigationToTxConfirm({
+        transfersInfo: [{ from: '0x12', to: '0x34', amount: '1' }],
+        isInternalTransfer: true,
+        prerequisites: { isCurrent: () => true },
+        sameModal: true,
+      }),
+    );
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush.mock.calls[0][1].unsignedTxs).toEqual(pair);
+    expect(mockPush.mock.calls[0][1].transactionStep).toBeUndefined();
+    expect(mockWaitForPrerequisite).not.toHaveBeenCalled();
+  });
 
   it.each([true, false])(
     'opens the transfer only after its prerequisite confirms (submit=%s)',

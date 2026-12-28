@@ -1,4 +1,5 @@
 import { defaultAbiCoder } from '@ethersproject/abi';
+import { EDeviceType } from '@onekeyfe/hd-shared';
 import BigNumber from 'bignumber.js';
 import { isEmpty, isNil, isNumber } from 'lodash';
 
@@ -14,18 +15,29 @@ import {
 import {
   PQ_DEMO_GAS_LIMIT,
   PQ_DEMO_MIN_GAS_LIMIT,
-  PQ_DEMO_NETWORK_ID,
-  decodePQERC20TransferData,
+  isPQDemoEligiblePath,
+  parseSepoliaPQTransfer,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
 import { verifyPersonalSignMessage } from '@onekeyhq/core/src/chains/evm/sdkEvm/signMessage';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import { ON_CHAIN_SERVICE_BUSY_ERROR_CODE } from '@onekeyhq/core/src/chains/sol/constants';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
-import { getPersistedPqDemoSettings } from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqDemoSettingsStore';
-import { resolveEffectiveRpcUrl } from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqDevnetManager';
+import {
+  getPersistedPqDemoSettings,
+  setPersistedPqDemoSettings,
+} from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqDemoSettingsStore';
+import {
+  assertPQEvmProvider,
+  prepareSepoliaPQAccount,
+} from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqDevnetManager';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import { getPqDemoPresetDeployment } from '@onekeyhq/shared/src/config/pqDemo';
+import {
+  PQ_FIRMWARE_BUILD_ID,
+  PQ_SEPOLIA_CHAIN_ID,
+  PQ_SEPOLIA_NETWORK_ID,
+  getDefaultPQRpcUrl,
+} from '@onekeyhq/shared/src/config/pqDemo';
 import { getBulkSendContractAddress } from '@onekeyhq/shared/src/consts/bulkSendContractAddress';
 import { SEND_TX_SERVER_ERROR_CODES } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
@@ -69,6 +81,7 @@ import type {
   IFeeInfoUnit,
   IServerEstimateFeeResponse,
 } from '@onekeyhq/shared/types/fee';
+import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import type {
   IServerFetchAccountHistoryDetailParams,
   IServerFetchAccountHistoryDetailResp,
@@ -146,6 +159,7 @@ import type {
   IGetPrivateKeyFromImportedParams,
   IGetPrivateKeyFromImportedResult,
   INativeAmountInfo,
+  ISendConfirmationPreparation,
   ISignTransactionParams,
   ITokenApproveInfo,
   ITransferInfo,
@@ -2066,46 +2080,174 @@ export default class Vault extends VaultBase {
     return resp;
   }
 
+  override async prepareSendConfirmation(
+    unsignedTxs: IUnsignedTxPro[],
+    confirmPrerequisites: boolean,
+  ): Promise<ISendConfirmationPreparation> {
+    const unchanged = { unsignedTxs };
+    const [tx] = unsignedTxs;
+    const info = tx?.transfersInfo?.[0];
+    if (
+      this.networkId !== PQ_SEPOLIA_NETWORK_ID ||
+      !confirmPrerequisites ||
+      unsignedTxs.length !== 1 ||
+      !tx?.isInternalTransfer ||
+      tx.revokeDelegation ||
+      tx.transfersInfo?.length !== 1 ||
+      !info ||
+      info.nftInfo ||
+      info.pqFunding ||
+      !accountUtils.isHwWallet({ walletId: this.walletId })
+    )
+      return unchanged;
+    const transfer = parseSepoliaPQTransfer(tx.encodedTx as IEncodedTxEvm);
+    if (!transfer) return unchanged;
+    const device = await this.backgroundApi.serviceAccount.getWalletDeviceSafe({
+      walletId: this.walletId,
+    });
+    if (device?.deviceType !== EDeviceType.Pro2) return unchanged;
+    const state =
+      await this.backgroundApi.serviceHardware.getDeviceStateByWallet({
+        walletId: this.walletId,
+        params: { scope: 'firmware' },
+      });
+    if (state.verification?.firmwareBuildId !== PQ_FIRMWARE_BUILD_ID) {
+      if (info.pqAccountAddress)
+        throw new OneKeyLocalError('Reconnect the Pro 2 with PQ firmware');
+      return unchanged;
+    }
+    const owner = await this.getAccountAddress();
+    if (
+      info.from.toLowerCase() !== owner.toLowerCase() ||
+      !isPQDemoEligiblePath(await this.getAccountPath())
+    ) {
+      throw new OneKeyLocalError('Check the Pro 2 account before sending');
+    }
+    const { deploymentsByChainId } = await getPersistedPqDemoSettings();
+    const key = `${PQ_SEPOLIA_CHAIN_ID}:${owner.toLowerCase()}`;
+    const saved =
+      deploymentsByChainId[key] ??
+      deploymentsByChainId[String(PQ_SEPOLIA_CHAIN_ID)];
+    const previous =
+      saved?.ownerAddress?.toLowerCase() === owner.toLowerCase()
+        ? saved.accountAddress
+        : undefined;
+    const { account, balance } = await prepareSepoliaPQAccount({
+      owner,
+      accountAddress: info.pqAccountAddress || previous,
+    });
+    if (account !== previous) {
+      await setPersistedPqDemoSettings({
+        deploymentsByChainId: {
+          ...deploymentsByChainId,
+          [key]: { ownerAddress: owner, accountAddress: account },
+        },
+      });
+    }
+    if (transfer.recipientAddress.toLowerCase() === account.toLowerCase())
+      return unchanged;
+    const transfersInfo = [{ ...info, pqAccountAddress: account }];
+    const prepared = { unsignedTxs: [{ ...tx, transfersInfo }] };
+    if (!transfer.isNativeTransfer || balance.gte(transfer.amount))
+      return prepared;
+
+    const shortfall = ethers.BigNumber.from(transfer.amount).sub(balance);
+    const funding =
+      await this.backgroundApi.serviceSend.prepareSendConfirmUnsignedTx({
+        networkId: this.networkId,
+        accountId: this.accountId,
+        isInternalTransfer: true,
+        transfersInfo: [
+          {
+            from: owner,
+            to: account,
+            amount: ethers.utils.formatEther(shortfall),
+            tokenInfo: info.tokenInfo,
+            pqFunding: true,
+          },
+        ],
+      });
+    // One review, two independent broadcasts. The payment is signed only
+    // after the funding receipt succeeds, using the live owner nonce.
+    if (funding.nonce === undefined) {
+      throw new OneKeyLocalError('Missing Sepolia funding nonce');
+    }
+    const payment = await this.updateUnsignedTx({
+      unsignedTx: prepared.unsignedTxs[0],
+      nonceInfo: { nonce: funding.nonce + 1 },
+    });
+    return { unsignedTxs: [funding, payment] };
+  }
+
+  override async getSendPrerequisiteProgress(txid: string) {
+    if (this.networkId !== PQ_SEPOLIA_NETWORK_ID)
+      return super.getSendPrerequisiteProgress(txid);
+    const provider = await assertPQEvmProvider(
+      getDefaultPQRpcUrl(PQ_SEPOLIA_CHAIN_ID),
+      PQ_SEPOLIA_CHAIN_ID,
+    );
+    const receipt = await provider.getTransactionReceipt(txid);
+    if (!receipt) return { status: EOnChainHistoryTxStatus.Pending };
+    return {
+      status:
+        receipt.status === 1
+          ? EOnChainHistoryTxStatus.Success
+          : EOnChainHistoryTxStatus.Failed,
+    };
+  }
+
   override async estimateFee(
     params: IEstimateGasParams,
   ): Promise<IServerEstimateFeeResponse> {
     const tx = params.encodedTx as IEncodedTxEvm | undefined;
-    if (tx?.txType === 4) {
-      // EIP-7702 revocations are handled immediately below without touching PQ demo stores.
-    } else if (this.networkId === PQ_DEMO_NETWORK_ID) {
-      const pqDemoSettings = await getPersistedPqDemoSettings();
-      if (pqDemoSettings?.enabled) {
-        let nativeSymbol = 'ETH';
-        let nativeDecimals = 18;
-        let feeSymbol = 'Gwei';
-        let feeDecimals = 9;
-        try {
-          const network = await this.getNetwork();
-          nativeSymbol = network.symbol || nativeSymbol;
-          nativeDecimals = network.decimals ?? nativeDecimals;
-          feeSymbol = network.feeMeta?.symbol || feeSymbol;
-          feeDecimals = network.feeMeta?.decimals ?? feeDecimals;
-        } catch {
-          // Fall back to standard Devnet 31337 ETH defaults when offline.
-        }
+    if (
+      this.networkId === PQ_SEPOLIA_NETWORK_ID &&
+      params.transfersInfo?.[0]?.pqAccountAddress &&
+      tx &&
+      parseSepoliaPQTransfer(tx)
+    ) {
+      let result: IServerEstimateFeeResponse;
+      try {
+        result = await super.estimateFee({
+          ...params,
+          transfersInfo: undefined,
+          gasAccountEnabled: false,
+        });
+      } catch {
+        const fallbackRpc = getDefaultPQRpcUrl(PQ_SEPOLIA_CHAIN_ID);
+        const network = await this.getNetwork();
+        const provider = new ethers.providers.JsonRpcProvider({
+          url: fallbackRpc,
+        });
+        const feeData = await provider.getFeeData();
+        const priorityWei =
+          feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas.gt(0)
+            ? feeData.maxPriorityFeePerGas
+            : ethers.utils.parseUnits('1', 'gwei');
+        const maxFeeWei =
+          feeData.maxFeePerGas && feeData.maxFeePerGas.gt(0)
+            ? feeData.maxFeePerGas
+            : (feeData.lastBaseFeePerGas?.mul(2).add(priorityWei) ??
+              ethers.utils.parseUnits('2', 'gwei'));
+        const baseWei = feeData.lastBaseFeePerGas ?? maxFeeWei.sub(priorityWei);
         return {
           data: {
             data: {
-              nativeSymbol,
-              nativeDecimals,
-              nativeTokenPrice: {
-                price: 0,
-                price24h: 0,
-              },
-              feeSymbol,
-              feeDecimals,
-              baseFee: '1.9',
+              nativeSymbol: network.symbol || 'ETH',
+              nativeDecimals: network.decimals ?? 18,
+              nativeTokenPrice: { price: 0, price24h: 0 },
+              feeSymbol: network.feeMeta?.symbol || 'Gwei',
+              feeDecimals: network.feeMeta?.decimals ?? 9,
+              baseFee: ethers.utils.formatUnits(baseWei, 9),
               isEIP1559: true,
               gasEIP1559: [
                 {
-                  baseFeePerGas: '1.9',
-                  maxFeePerGas: '2',
-                  maxPriorityFeePerGas: '0.1',
+                  baseFeePerGas: ethers.utils.formatUnits(baseWei, 9),
+                  maxFeePerGas: ethers.utils.formatUnits(maxFeeWei, 9),
+                  maxPriorityFeePerGas: ethers.utils.formatUnits(
+                    priorityWei,
+                    9,
+                  ),
                   gasLimit: String(PQ_DEMO_GAS_LIMIT),
                   gasLimitForDisplay: String(PQ_DEMO_GAS_LIMIT),
                 },
@@ -2114,145 +2256,40 @@ export default class Vault extends VaultBase {
           },
         } as unknown as IServerEstimateFeeResponse;
       }
-    } else if (tx) {
-      const pqDemoSettings = await getPersistedPqDemoSettings();
-      if (pqDemoSettings?.enabled) {
-        const decodedTransfer = tx.data
-          ? decodePQERC20TransferData(tx.data)
-          : undefined;
-        const isEmptyData = !tx.data || tx.data === '0x';
-        const chainIdNum = Number(
-          networkUtils.getNetworkChainId({ networkId: this.networkId }),
-        );
-        const chainDep =
-          pqDemoSettings.deploymentsByChainId?.[String(chainIdNum)];
-        const configuredAccount = chainDep?.accountAddress;
-        const configuredRelayer = chainDep?.relayerAddress;
-        const recipientAddr = (
-          decodedTransfer?.recipient ||
-          (isEmptyData ? tx.to : '') ||
-          ''
-        ).toLowerCase();
-        const isFundingLeanAccount = Boolean(
-          recipientAddr &&
-          ((configuredAccount &&
-            recipientAddr === configuredAccount.toLowerCase()) ||
-            (configuredRelayer &&
-              recipientAddr === configuredRelayer.toLowerCase())),
-        );
-        const presetDep = getPqDemoPresetDeployment(chainIdNum);
-        const hasConfiguredLivePq = Boolean(
-          chainDep?.accountAddress ||
-          chainDep?.tokenAddress ||
-          pqDemoSettings.deployerPrivateKey ||
-          pqDemoSettings.externalDeployerUrl ||
-          presetDep?.externalDeployerUrl,
-        );
-        const isOptInNativeEth = Boolean(
-          pqDemoSettings.routeNativeEthSends &&
-          (pqDemoSettings.protocolMode ?? 'pq_digest') === 'pq_digest' &&
-          isEmptyData &&
-          tx.to,
-        );
-        if (
-          (decodedTransfer || isOptInNativeEth) &&
-          !isFundingLeanAccount &&
-          hasConfiguredLivePq
-        ) {
-          let result: IServerEstimateFeeResponse;
-          try {
-            result = await super.estimateFee(params);
-          } catch (err) {
-            const customRpc = await this.backgroundApi.serviceCustomRpc
-              .getCustomRpcForNetwork(this.networkId)
-              .catch(() => undefined);
-            const fallbackRpc = resolveEffectiveRpcUrl({
-              chainId: chainIdNum,
-              customRpcUrl:
-                customRpc?.enabled && customRpc.rpc ? customRpc.rpc : undefined,
-              settings: pqDemoSettings,
-            });
-            if (!fallbackRpc) {
-              throw err;
-            }
-            const network = await this.getNetwork();
-            const provider = new ethers.providers.JsonRpcProvider({
-              url: fallbackRpc,
-            });
-            const feeData = await provider.getFeeData();
-            const priorityWei =
-              feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas.gt(0)
-                ? feeData.maxPriorityFeePerGas
-                : ethers.utils.parseUnits('1', 'gwei');
-            const maxFeeWei =
-              feeData.maxFeePerGas && feeData.maxFeePerGas.gt(0)
-                ? feeData.maxFeePerGas
-                : (feeData.lastBaseFeePerGas?.mul(2).add(priorityWei) ??
-                  ethers.utils.parseUnits('2', 'gwei'));
-            const baseWei =
-              feeData.lastBaseFeePerGas ?? maxFeeWei.sub(priorityWei);
-            return {
-              data: {
-                data: {
-                  nativeSymbol: network.symbol || 'ETH',
-                  nativeDecimals: network.decimals ?? 18,
-                  nativeTokenPrice: { price: 0, price24h: 0 },
-                  feeSymbol: network.feeMeta?.symbol || 'Gwei',
-                  feeDecimals: network.feeMeta?.decimals ?? 9,
-                  baseFee: ethers.utils.formatUnits(baseWei, 9),
-                  isEIP1559: true,
-                  gasEIP1559: [
-                    {
-                      baseFeePerGas: ethers.utils.formatUnits(baseWei, 9),
-                      maxFeePerGas: ethers.utils.formatUnits(maxFeeWei, 9),
-                      maxPriorityFeePerGas: ethers.utils.formatUnits(
-                        priorityWei,
-                        9,
-                      ),
-                      gasLimit: String(PQ_DEMO_GAS_LIMIT),
-                      gasLimitForDisplay: String(PQ_DEMO_GAS_LIMIT),
-                    },
-                  ],
-                },
-              },
-            } as unknown as IServerEstimateFeeResponse;
-          }
-          const quote = result.data.data;
-          if (quote.gasEIP1559?.length) {
-            quote.isEIP1559 = true;
-            quote.gasEIP1559 = quote.gasEIP1559.map((fee) => {
-              const limitBn = new BigNumber(fee.gasLimit || 0);
-              const bumpedLimit = limitBn.lt(PQ_DEMO_MIN_GAS_LIMIT)
-                ? String(PQ_DEMO_GAS_LIMIT)
-                : fee.gasLimit;
-              return {
-                ...fee,
-                gasLimit: bumpedLimit,
-                gasLimitForDisplay: bumpedLimit,
-              };
-            });
-          } else if (quote.gas?.length) {
-            quote.isEIP1559 = true;
-            quote.baseFee = quote.baseFee || quote.gas[0]?.gasPrice || '1';
-            quote.gasEIP1559 = quote.gas.map((fee) => {
-              const limitBn = new BigNumber(fee.gasLimit || 0);
-              const bumpedLimit = limitBn.lt(PQ_DEMO_MIN_GAS_LIMIT)
-                ? String(PQ_DEMO_GAS_LIMIT)
-                : fee.gasLimit;
-              const gasPrice = fee.gasPrice || '2';
-              const priority = BigNumber.min(gasPrice, '0.5').toFixed();
-              return {
-                baseFeePerGas: gasPrice,
-                maxFeePerGas: gasPrice,
-                maxPriorityFeePerGas: priority,
-                gasLimit: bumpedLimit,
-                gasLimitForDisplay: bumpedLimit,
-              };
-            });
-          }
-          return result;
-        }
+      const quote = result.data.data;
+      if (quote.gasEIP1559?.length) {
+        quote.isEIP1559 = true;
+        quote.gasEIP1559 = quote.gasEIP1559.map((fee) => {
+          const limitBn = new BigNumber(fee.gasLimit || 0);
+          const bumpedLimit = limitBn.lt(PQ_DEMO_MIN_GAS_LIMIT)
+            ? String(PQ_DEMO_GAS_LIMIT)
+            : fee.gasLimit;
+          return {
+            ...fee,
+            gasLimit: bumpedLimit,
+            gasLimitForDisplay: bumpedLimit,
+          };
+        });
+      } else if (quote.gas?.length) {
+        quote.isEIP1559 = true;
+        quote.baseFee = quote.baseFee || quote.gas[0]?.gasPrice || '1';
+        quote.gasEIP1559 = quote.gas.map((fee) => {
+          const limitBn = new BigNumber(fee.gasLimit || 0);
+          const bumpedLimit = limitBn.lt(PQ_DEMO_MIN_GAS_LIMIT)
+            ? String(PQ_DEMO_GAS_LIMIT)
+            : fee.gasLimit;
+          const gasPrice = fee.gasPrice || '2';
+          const priority = BigNumber.min(gasPrice, '0.5').toFixed();
+          return {
+            baseFeePerGas: gasPrice,
+            maxFeePerGas: gasPrice,
+            maxPriorityFeePerGas: priority,
+            gasLimit: bumpedLimit,
+            gasLimitForDisplay: bumpedLimit,
+          };
+        });
       }
+      return result;
     }
 
     if (tx?.txType !== 4) return super.estimateFee(params);

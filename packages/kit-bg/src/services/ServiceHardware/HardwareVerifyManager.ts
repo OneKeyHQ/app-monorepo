@@ -45,7 +45,6 @@ import type {
 import localDb from '../../dbs/local/localDb';
 import { settingsPersistAtom } from '../../states/jotai/atoms';
 
-import { getPersistedPqDemoSettings } from './pqDemoSettingsStore';
 import { ServiceHardwareManagerBase } from './ServiceHardwareManagerBase';
 
 import type {
@@ -522,19 +521,6 @@ export class HardwareVerifyManager extends ServiceHardwareManagerBase {
     return deviceUtils.isFirmwareVerifySupported(deviceType);
   }
 
-  private async shouldEnableFirmwareVerification(deviceType?: IDeviceType) {
-    if (!this.isFirmwareVerificationEnabled(deviceType)) {
-      return false;
-    }
-    if (!deviceType || deviceType === EDeviceType.Pro2) {
-      const pqDemoSettings = await getPersistedPqDemoSettings();
-      if (pqDemoSettings.enabled) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   @backgroundMethod()
   async getDeviceCertWithSig({
     connectId,
@@ -560,7 +546,7 @@ export class HardwareVerifyManager extends ServiceHardwareManagerBase {
   async shouldAuthenticateFirmware({
     device,
   }: IShouldAuthenticateFirmwareParams) {
-    if (!(await this.shouldEnableFirmwareVerification(device.deviceType))) {
+    if (!this.isFirmwareVerificationEnabled(device.deviceType)) {
       return false;
     }
 
@@ -589,7 +575,7 @@ export class HardwareVerifyManager extends ServiceHardwareManagerBase {
     skipDeviceCancel,
   }: IFirmwareAuthenticateParams): Promise<IFirmwareVerifyResult> {
     const { connectId, deviceType } = device;
-    if (!(await this.shouldEnableFirmwareVerification(deviceType))) {
+    if (!this.isFirmwareVerificationEnabled(deviceType)) {
       return buildSkippedFirmwareAuthenticateResult(device);
     }
 
@@ -665,7 +651,7 @@ export class HardwareVerifyManager extends ServiceHardwareManagerBase {
     const deviceType = features
       ? await deviceUtils.getDeviceTypeFromFeatures({ features })
       : undefined;
-    if (!(await this.shouldEnableFirmwareVerification(deviceType))) {
+    if (!this.isFirmwareVerificationEnabled(deviceType)) {
       return false;
     }
 
@@ -726,7 +712,7 @@ export class HardwareVerifyManager extends ServiceHardwareManagerBase {
   async fetchFirmwareVerifyHash(
     params: IFetchFirmwareVerifyHashParams,
   ): Promise<IFirmwareVerifyInfo[]> {
-    if (!(await this.shouldEnableFirmwareVerification(params.deviceType))) {
+    if (!this.isFirmwareVerificationEnabled(params.deviceType)) {
       return [];
     }
 
@@ -776,7 +762,7 @@ export class HardwareVerifyManager extends ServiceHardwareManagerBase {
     deviceType: IDeviceType;
     onekeyFeatures: OnekeyFeatures | undefined;
   }): Promise<IDeviceVerifyVersionCompareResult> {
-    if (!(await this.shouldEnableFirmwareVerification(deviceType))) {
+    if (!this.isFirmwareVerificationEnabled(deviceType)) {
       return buildSkippedFirmwareHashResult(onekeyFeatures);
     }
 
