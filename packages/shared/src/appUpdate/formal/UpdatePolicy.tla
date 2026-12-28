@@ -184,24 +184,25 @@ Installation == {
   Input("Pending", [Startup |-> StartupCheck, InstallNow |-> Gate]),
   Row("Confirm",{"ApplyPending"},[
     HandedOff |-> Wait("Confirm"), Busy |-> Wait("Gate"), Cancelled |-> Wait("Deferred"),
-    AlreadyTried |-> Wait("Deferred"), NotStarted |-> Wait("Deferred"), Aligned |-> Wait("AwaitUnlock"),
+    NotStarted |-> Wait("Deferred"), Aligned |-> Wait("AwaitUnlock"),
     RetryScheduled |-> Wait("RetryTask"), Superseded |-> Stop, Rejected |-> Stop]),
   Input("Cold", [Startup |-> StartupCheck, InstallNow |-> Wait("Cold")]),
-  Row("LegacyTask", {"MigrateLegacy"}, [Migrated |-> <<"Confirm","ApplyPending">>, Rejected |-> Stop]),
+  Row("LegacyTask", {"MigrateLegacy"}, [Migrated |-> <<"StartupCheck","ReadStartupTask">>, Rejected |-> Stop]),
   Row("StartupCheck", {"ReadStartup"}, [
-    PreApplied |-> Inspect, BootFailed |-> Isolate, InvalidTask |-> <<"Stopped","Retire">>,
+    BootFailed |-> Isolate, NoTask |-> Stop, LegacyReady |-> <<"LegacyTask","MigrateLegacy">>,
+    TaskPresent |-> <<"StartupCheck","ReadStartupTask">>]),
+  Row("StartupCheck", {"ReadStartupTask"}, [
+    PreApplied |-> Inspect, InvalidTask |-> <<"Stopped","Retire">>,
     Withdrawn |-> <<"Stopped","Retire">>,
     Aligned |-> <<"AwaitUnlock","Acknowledge">>,
     PendingValid |-> <<"Confirm","ApplyPending">>,
-    LegacyReady |-> <<"LegacyTask","MigrateLegacy">>,
     AlreadyTried |-> Wait("Deferred"),
     Running |-> Wait("Deferred"),
     StaleRunning |-> <<"RetryTask","RetryInterrupted">>,
     NotDue |-> <<"RetryTask","LogBackoff">>,
     Expired |-> <<"Stopped","ExpireTask">>,
     BuildChanged |-> <<"Stopped","Retire">>,
-    Missing |-> <<"Confirm","ApplyPending">>,
-    NoTask |-> Stop]),
+    Missing |-> <<"Confirm","ApplyPending">>]),
   Row("Missing", {"ReadRollback"}, [
     OlderCustom |-> <<"Confirm","RestoreBuiltin">>, AlreadyBuiltin |-> <<"Stopped","ClearBuiltin">>,
     OtherTarget |-> Wait("Recovery")]),
@@ -287,7 +288,7 @@ Reads == {"CommitCompletion","ShowChangelog","NotifyDesktop","HandleCheckOffline
           "ReadTransfer","Finalize","ReadRelease","AssessTarget","ReadChannel","ReadMode","ReadPreference","ReadRevision",
           "ReadArtifact","DisableDiff","ClearOldDownload","FetchSignature","VerifySignature",
           "CheckPackage","PrepareTarget","ReadRollback","ReadBudget","ReadRecoveryBudget","ReadLossKind","ReadMissingBudget","Freeze",
-          "ReadReadyMode","CheckManualGate","CheckGate","ReadStartup","InspectActivation","InspectStore"}
+          "ReadReadyMode","CheckManualGate","CheckGate","ReadStartup","ReadStartupTask","InspectActivation","InspectStore"}
 \* UI actions publish idempotent views. Input is delivered on a later turn.
 Views == {"DismissOffer","NotifyRestartFailure","RequestTransfer","ShowStore","ShowForcedStore","ShowOffer","ShowForced",
           "ShowOptIn","ShowUpdateDetails","ShowCheckRetry","ShowUpToDate","ShowReady","ShowForcedReady"}
@@ -996,6 +997,8 @@ PolicyChecks ==
   /\ Decide("StartupCheck","Missing") = <<"Confirm","ApplyPending">>
   /\ Decide("StartupCheck","InvalidTask") = <<"Stopped","Retire">>
   /\ Decide("StartupCheck","LegacyReady") = <<"LegacyTask","MigrateLegacy">>
+  /\ Decide("StartupCheck","TaskPresent") = <<"StartupCheck","ReadStartupTask">>
+  /\ Decide("LegacyTask","Migrated") = Decide("StartupCheck","TaskPresent")
   /\ Decide("CheckLater","Eligible") = <<"Recovery","ClaimReentry">>
   /\ Decide("RetryDownload","Available") = Enqueue
   /\ (\A f \in DOMAIN MachineRules.CheckOffline :
@@ -1187,7 +1190,7 @@ AdvanceFacts(f,s,e,a,o) ==
         /\ Assert(op \notin {"CheckPackage","CheckFullPackage"} \/ ProofOf(f) = "signed", "Unsigned package")
         /\ Assert(op # "PrepareTarget" \/ ProofOf(f) = "checked", "Unverified package")
         /\ Assert(op \notin {"QueueTarget","QueueRollback"} \/ ProofOf(f) = "ready", "Unprepared task")
-        /\ Assert(op # "ApplyPending" \/ (((s = "StartupCheck" /\ e \in {"PendingValid","Missing"}) \/ (s = "LegacyTask" /\ e = "Migrated")) /\ Resume(op) = "InspectActivation"), "Invalid queued handoff")
+        /\ Assert(op # "ApplyPending" \/ (s = "StartupCheck" /\ e \in {"PendingValid","Missing"} /\ Resume(op) = "InspectActivation"), "Invalid queued handoff")
         /\ Assert(op # "RevalidateAndApply" \/ ProofOf(f) = "gate", "Unsafe apply")
         /\ Assert(op \notin {"ShowChangelog","NotifyDesktop"} \/ ProofOf(f) = "active", "Unconfirmed UI success")
         /\ Assert(op # "Finalize" \/ ProofOf(f) = "active" \/ s = "AwaitUnlock", "Missing activation evidence")
@@ -1346,6 +1349,8 @@ AdvanceFacts(f,s,e,a,o) ==
 \* @state LegacyTask 迁移旧版桌面待安装状态
 \* @action HandleCheckOffline 根据触发入口决定离线重试或提示
 \* @action MigrateLegacy 将旧版就绪记录补齐为持久化任务
+\* @event TaskPresent 已读取现有持久化任务
+\* @action ReadStartupTask 核对现有或本次迁移写入的启动任务
 \* @action ClaimReentry 认领续传会话并扣减恢复配额
 \* @action ShowOptIn 提示用户确认或开启自动下载
 \* @action ShowUpdateDetails 打开更新详情与进度面板

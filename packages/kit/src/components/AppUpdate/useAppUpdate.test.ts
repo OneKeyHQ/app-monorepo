@@ -20,6 +20,11 @@
 // All mock objects are created INSIDE jest.mock factories (which jest hoists)
 // and exposed via globalThis so test code can reference them.
 
+const mockOpenFeatured = jest.fn();
+jest.mock('../../views/AppUpdate/dialogs/showFeaturedChangelogDialog', () => ({
+  showFeaturedChangelogDialog: () => mockOpenFeatured(),
+}));
+
 jest.mock('../../background/instance/backgroundApiProxy', () => {
   const svc = {
     claimUiInstall: jest.fn(async () => 'ui'),
@@ -3990,6 +3995,30 @@ describe('useAppUpdateInfo useEffect', () => {
       expect(svc.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
     });
 
+    test('first launch shows WhatsNew before committing when featured cards disappear', async () => {
+      await clearWhatsNewShown();
+      setAtom({
+        status: EAppUpdateStatus.notify,
+        latestVersion: '1.0.0',
+        featuredChangelog: { features: [{ title: 'Updates' }] },
+      });
+      mockOpenFeatured.mockReturnValueOnce(undefined);
+      const hooks = requireFreshHooks();
+      renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+
+      expect(mockOpenFeatured).toHaveBeenCalledTimes(1);
+      expect(nav.pushModal).toHaveBeenCalledWith('AppUpdateModal', {
+        params: { bundle: false },
+        screen: 'WhatsNew',
+      });
+      expect(nav.pushModal.mock.invocationCallOrder[0]).toBeLessThan(
+        svc.recordCompletion.mock.invocationCallOrder[0],
+      );
+    });
+
     test('first manual launch waits for current-version featured refresh before showing WhatsNew', async () => {
       await clearWhatsNewShown();
       // isFirstLaunchAfterUpdated returns true when status !== done
@@ -4973,6 +5002,151 @@ describe('useAppUpdateInfo useEffect', () => {
               isForceUpdate: true,
             }),
           }),
+        );
+      },
+    );
+
+    const cachedForce = {
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.notify,
+      updateStrategy: EUpdateStrategy.force,
+      sha256: 'a'.repeat(64),
+    };
+
+    test.each([
+      ['same release', {}, '2.0.0'],
+      ['new version', { latestVersion: '3.0.0' }, '3.0.0'],
+      ['new digest', { sha256: 'b'.repeat(64) }, '2.0.0'],
+      ['new store', { storeUrl: 'https://apps.apple.com/app/id123' }, '2.0.0'],
+      ['withdrawn', { status: EAppUpdateStatus.done }, undefined],
+      ['relaxed', { updateStrategy: EUpdateStrategy.manual }, undefined],
+    ] as const)(
+      'only the current force prompt opens when startup refresh wins navigation (%s)',
+      async (_change, patch, expected) => {
+        mockPlatformEnv.isDesktop = true;
+        setAtom(cachedForce);
+        const fresh = { ...cachedForce, ...patch };
+        svc.fetchAppUpdateInfo.mockImplementationOnce(async () => {
+          setAtom(fresh);
+          return fresh;
+        });
+
+        const hooks = requireFreshHooks();
+        renderHook(() => hooks.useAppUpdateInfo(false, true));
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+
+        expect(svc.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
+        expect(nav.pushFullModal).toHaveBeenCalledTimes(expected ? 1 : 0);
+        if (expected) {
+          expect(nav.pushFullModal).toHaveBeenCalledWith(
+            'AppUpdateModal',
+            expect.objectContaining({
+              screen: 'UpdatePreview',
+              params: expect.objectContaining({
+                latestVersion: expected,
+                isForceUpdate: true,
+              }),
+            }),
+          );
+        }
+        expect(mockDialogShow).not.toHaveBeenCalled();
+      },
+    );
+
+    test('a ready force prompt can be replaced during startup background sync', async () => {
+      mockPlatformEnv.isNative = true;
+      setAtom({ ...cachedForce, status: EAppUpdateStatus.ready });
+      const fresh = { ...cachedForce, latestVersion: '3.0.0' };
+      svc.fetchAppUpdateInfo.mockImplementationOnce(async () => {
+        setAtom(fresh);
+        return fresh;
+      });
+
+      const hooks = requireFreshHooks();
+      renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+
+      expect(nav.pushFullModal).toHaveBeenCalledTimes(1);
+      expect(nav.pushFullModal).toHaveBeenCalledWith(
+        'AppUpdateModal',
+        expect.objectContaining({
+          params: expect.objectContaining({
+            latestVersion: '3.0.0',
+            isForceUpdate: true,
+          }),
+        }),
+      );
+    });
+
+    test('an already visible force page follows the new release without a second push', async () => {
+      setAtom(cachedForce);
+      let refresh!: () => void;
+      svc.fetchAppUpdateInfo.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            refresh = () => {
+              const fresh = { ...cachedForce, latestVersion: '3.0.0' };
+              setAtom(fresh);
+              resolve(fresh);
+            };
+          }),
+      );
+      const hooks = requireFreshHooks();
+      renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushFullModal).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        refresh();
+        await jest.runAllTimersAsync();
+      });
+      expect(nav.pushFullModal).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([true, false])(
+      'force preview skips its fallback only if the featured dialog opens (%s)',
+      async (opened) => {
+        setAtom({
+          ...cachedForce,
+          featuredChangelog: { features: [{ title: 'Updates' }] },
+        });
+        svc.fetchAppUpdateInfo.mockResolvedValueOnce(mockAtomHolder.value);
+        mockOpenFeatured.mockReturnValueOnce(opened ? {} : undefined);
+        const hooks = requireFreshHooks();
+        renderHook(() => hooks.useAppUpdateInfo(false, true));
+        await act(async () => {
+          await jest.runAllTimersAsync();
+        });
+        expect(mockOpenFeatured).toHaveBeenCalledTimes(1);
+        expect(nav.pushFullModal).toHaveBeenCalledTimes(opened ? 0 : 1);
+      },
+    );
+
+    test.each(['UpdatePreview', 'WhatsNew'] as const)(
+      'manual %s falls back when featured cards disappear during lazy loading',
+      async (screen) => {
+        setAtom({
+          ...cachedForce,
+          featuredChangelog: { features: [{ title: 'Updates' }] },
+        });
+        mockOpenFeatured.mockReturnValueOnce(undefined);
+        const hooks = requireFreshHooks();
+        const { result } = renderHook(() => hooks.useAppUpdateInfo());
+        await act(async () => {
+          if (screen === 'UpdatePreview') result.current.toUpdatePreviewPage();
+          else result.current.onViewReleaseInfo();
+          await jest.runAllTimersAsync();
+        });
+        expect(mockOpenFeatured).toHaveBeenCalledTimes(1);
+        expect(nav.pushModal).toHaveBeenCalledWith(
+          'AppUpdateModal',
+          expect.objectContaining({ screen }),
         );
       },
     );

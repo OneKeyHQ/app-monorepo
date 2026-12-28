@@ -3252,6 +3252,44 @@ describe('ServiceAppUpdate state transitions', () => {
   // clearCache
   // =========================================================================
   describe('clearCache', () => {
+    test('a shell deletion error is reported after logical cleanup and can be retried', async () => {
+      const { AppUpdate, BundleUpdate } = jest.requireMock<{
+        AppUpdate: { clearPackage: jest.Mock };
+        BundleUpdate: { clearDownload: jest.Mock };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const previous = platformEnv.isDesktop;
+      Object.assign(platformEnv, { isDesktop: true });
+      try {
+        resetAtom({ status: EAppUpdateStatus.ready, latestVersion: '2.0.0' });
+        resetPendingTask({
+          status: EPendingInstallTaskStatus.pending,
+          type: EPendingInstallTaskType.appInstall,
+          targetAppVersion: '2.0.0',
+        });
+        AppUpdate.clearPackage.mockRejectedValueOnce(
+          buildUpdateError({
+            code: EUpdateErrorCode.storageError,
+            step: 'cleanup',
+          }),
+        );
+        await expect(service.clearCache()).rejects.toMatchObject({
+          autoToast: true,
+          data: {
+            updateError: {
+              code: EUpdateErrorCode.storageError,
+              step: 'cleanup',
+            },
+          },
+        });
+        expect(BundleUpdate.clearDownload).toHaveBeenCalled();
+        expect(atomValue.status).toBe(EAppUpdateStatus.done);
+        expect(pendingInstallTaskValue).toBeUndefined();
+        await expect(service.clearCache()).resolves.toEqual({ cleared: true });
+      } finally {
+        Object.assign(platformEnv, { isDesktop: previous });
+      }
+    });
+
     test('clears native caches and resets atom', async () => {
       const {
         AppUpdate,
@@ -4341,6 +4379,41 @@ describe('ServiceAppUpdate state transitions', () => {
     function mockLatestInfo(info: any) {
       jest.spyOn(service, 'getAppLatestInfo').mockResolvedValue(info);
     }
+
+    test.each([0, 1])(
+      'an idle extension records a successful sync and waits a day (count=%s)',
+      async (jsBundleCount) => {
+        const previous = platformEnv.isExtension;
+        Object.assign(platformEnv, { isExtension: true });
+        try {
+          resetAtom({
+            latestVersion: '0.0.0',
+            updateAt: 0,
+            status: EAppUpdateStatus.done,
+          });
+          mockLatestInfo({
+            version: '1.0.0',
+            jsBundleCount,
+            summary: 'current release',
+            updateStrategy: EUpdateStrategy.manual,
+          });
+          const now = Date.now();
+          await service.fetchAppUpdateInfo(true);
+          expect(atomValue).toMatchObject({
+            latestVersion: '1.0.0',
+            summary: 'current release',
+            status: EAppUpdateStatus.done,
+            updateAt: now,
+          });
+          jest.setSystemTime(now + 90 * 60_000);
+          await expect(service.isNeedSyncAppUpdateInfo()).resolves.toBe(false);
+          jest.setSystemTime(now + 25 * 3_600_000);
+          await expect(service.isNeedSyncAppUpdateInfo()).resolves.toBe(true);
+        } finally {
+          Object.assign(platformEnv, { isExtension: previous });
+        }
+      },
+    );
 
     test('fetch traces fallback reads without exposing the underlying errors', async () => {
       const { devSettingsPersistAtom } = jest.requireMock<{
@@ -5497,6 +5570,30 @@ describe('ServiceAppUpdate state transitions', () => {
         expect(atomValue.status).toBe(EAppUpdateStatus.ready);
       });
 
+      test.each([0, 1, undefined])(
+        'a force exemption is independent of the OTA count with a queued shell (%s)',
+        async (jsBundleCount) => {
+          mockLatestInfo({
+            ...receipt,
+            version: receipt.latestVersion,
+            updateStrategy: EUpdateStrategy.force,
+          });
+          expect((await service.fetchAppUpdateInfo(true)).updateStrategy).toBe(
+            EUpdateStrategy.force,
+          );
+          mockLatestInfo({
+            version: '1.0.0',
+            jsBundleCount,
+            updateStrategy: EUpdateStrategy.manual,
+          });
+          const response = await service.fetchAppUpdateInfo(true);
+          expect(response.updateStrategy).toBe(EUpdateStrategy.manual);
+          expect(atomValue.updateStrategy).toBe(EUpdateStrategy.manual);
+          expect(pendingInstallTaskValue?.taskId).toBe('shell');
+          expect(AppUpdate.prepareQuitInstall).not.toHaveBeenCalled();
+        },
+      );
+
       test('empty OTA metadata alone does not cancel an unrelated prepared shell', async () => {
         BundleUpdate.getJsBundlePath.mockResolvedValueOnce('');
         mockLatestInfo({
@@ -5554,13 +5651,30 @@ describe('ServiceAppUpdate state transitions', () => {
       },
     );
 
-    test.each([0, 1, undefined])(
-      'only an explicit empty set stops an active OTA (count=%s)',
-      async (jsBundleCount) => {
+    test.each([
+      [0, false],
+      [0, true],
+      [1, false],
+      [undefined, false],
+    ] as const)(
+      'only an explicit empty set stops an active OTA (count=%s, native lookup fails=%s)',
+      async (jsBundleCount, unavailable) => {
         const { BundleUpdate } = jest.requireMock<{
-          BundleUpdate: { getJsBundlePath: jest.Mock };
+          BundleUpdate: {
+            getJsBundlePath: jest.Mock;
+            getNativeBuildNumber: jest.Mock;
+          };
         }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
-        BundleUpdate.getJsBundlePath.mockResolvedValue('');
+        if (jsBundleCount === 0) {
+          BundleUpdate.getJsBundlePath.mockResolvedValueOnce(
+            unavailable ? '/custom' : '',
+          );
+          if (unavailable) {
+            BundleUpdate.getNativeBuildNumber.mockRejectedValueOnce(
+              new Error('native identity unavailable'),
+            );
+          }
+        }
         resetAtom({
           latestVersion: '1.0.0',
           jsBundleVersion: '5',
@@ -9486,7 +9600,12 @@ describe('update self-healing and startup self-check', () => {
       .spyOn(service, 'fetchAppUpdateInfo')
       .mockResolvedValue(await service.getUpdateInfo());
 
-    await expect(service.clearCache()).resolves.toEqual({ cleared: true });
+    await expect(service.clearCache()).rejects.toMatchObject({
+      autoToast: true,
+      data: {
+        updateError: { code: EUpdateErrorCode.unknown, step: 'cleanup' },
+      },
+    });
     expect(mockUpdateLogger.log).toHaveBeenCalledWith(
       'clearCache: BundleUpdate.clearDownload failed: UNKNOWN',
     );

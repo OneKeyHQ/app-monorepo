@@ -1035,8 +1035,10 @@ class ServicePendingInstallTask {
     traceId,
     stage,
     appInfo,
+    legacyMigration = false,
   }: {
     releaseInfo: IResponseAppUpdateInfo | undefined;
+    legacyMigration?: boolean;
     requestSeq: number;
     traceId: string;
     stage: 'fetch' | 'ready_to_install';
@@ -1180,9 +1182,15 @@ class ServicePendingInstallTask {
           const targetKey = getTargetKey(task);
           const commit = async () => {
             const existingRaw = await getPendingInstallTask();
+            // Migration can only fill the empty slot observed at startup.
+            if (legacyMigration && existingRaw) return;
             const isCurrentTarget = async () => {
               const current = await updateStore.get();
               const sameTarget =
+                (!legacyMigration ||
+                  (current.status === EAppUpdateStatus.ready &&
+                    current.readyAt === runtimeAppInfo.readyAt &&
+                    !current.storeUrl)) &&
                 (current.status === EAppUpdateStatus.verifyPackage ||
                   current.status === EAppUpdateStatus.ready) &&
                 current.latestVersion === runtimeAppInfo.latestVersion &&
@@ -3046,7 +3054,7 @@ class ServicePendingInstallTask {
       let retireConsent: (() => Promise<void>) | undefined;
       let invalidRawTask: IPendingInstallTask | undefined;
       let legacyAppInfo: IAppUpdateInfo | undefined;
-      let legacyMigrated = false;
+      let startupTask: unknown;
       let controlCleaned = false;
       const ensureControlCleaned = async () => {
         if (controlCleaned) return;
@@ -3142,6 +3150,12 @@ class ServicePendingInstallTask {
           }
           return noTask();
         }
+        startupTask = rawTask;
+        return PolicyEvent.TaskPresent as const;
+      };
+
+      const readStartupTask = async () => {
+        const rawTask = startupTask;
         started = true;
         processedTaskSnapshot = rawTask as Partial<IPendingInstallTask>;
 
@@ -3340,7 +3354,8 @@ class ServicePendingInstallTask {
           // desktop installer still owns its original startup window.
           await ensureControlCleaned();
           if (!legacyAppInfo) return PolicyEvent.Rejected as const;
-          await this.syncPendingInstallTaskWithReleaseInfo({
+          const { written } = await this.syncPendingInstallTaskWithReleaseInfo({
+            legacyMigration: true,
             releaseInfo: {
               version: legacyAppInfo.latestVersion,
               jsBundleVersion: legacyAppInfo.jsBundleVersion,
@@ -3352,24 +3367,13 @@ class ServicePendingInstallTask {
             traceId,
             stage: 'ready_to_install',
           });
-          const migrated = await getPendingInstallTask();
-          if (!migrated || !this.isValidPendingInstallTask(migrated)) {
+          if (!written || !pendingTaskMatches(written)) {
             return PolicyEvent.Rejected as const;
           }
-          started = true;
-          processedTaskSnapshot = migrated;
-          task = migrated;
-          legacyMigrated = true;
-          defaultLogger.app.appUpdate.pendingTaskValidation({
-            traceId,
-            requestSeq,
-            isValid: true,
-            invalidReason: null,
-            ...this.buildTaskLogFields(task),
-          });
-          clock = await this.readTaskClock(task);
+          startupTask = written;
           return PolicyEvent.Migrated as const;
         },
+        onReadStartupTask: readStartupTask,
         onInspectActivation: async () => {
           await ensureControlCleaned();
           const outcome = Machine.rules.ActivationResult({
@@ -3480,26 +3484,6 @@ class ServicePendingInstallTask {
         },
         onApplyPending: async () => {
           await ensureControlCleaned();
-          if (legacyMigrated) {
-            const start = globalThis.desktopApi?.processStartAt;
-            const info = await updateStore.get();
-            const admitted = Machine.flow(
-              'ProcessAdmission',
-              {
-                valid: !!start && Number.isFinite(start) && start > 0,
-                fresh: !!info.readyAt && !!start && info.readyAt >= start,
-                attempted: task.startupProcessStartAt === start,
-              },
-              {
-                false: () => false,
-                true: () => {
-                  processStartAt = start;
-                  return true;
-                },
-              },
-            );
-            if (!admitted) return PolicyEvent.AlreadyTried as const;
-          }
           // Claim this exact revision before Gate rechecks whether a rollback is allowed.
           return launch(processStartAt);
         },

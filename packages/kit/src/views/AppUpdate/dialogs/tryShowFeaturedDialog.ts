@@ -27,7 +27,5 @@ export async function tryShowFeaturedDialog(
   isPreInstall: boolean,
 ): Promise<boolean> {
   const show = await prepareFeaturedDialog(isPreInstall);
-  if (!show) return false;
-  show();
-  return true;
+  return !!show?.();
 }

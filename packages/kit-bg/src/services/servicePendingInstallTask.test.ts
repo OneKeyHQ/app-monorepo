@@ -1033,6 +1033,100 @@ describe('servicePendingInstallTask', () => {
     },
   );
 
+  describe('legacy desktop startup migration', () => {
+    const {
+      AppUpdate,
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const receipt = {
+      latestVersion: '2.0.0',
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.pkg',
+    };
+
+    beforeEach(() => {
+      setState({
+        status: EAppUpdateStatus.ready,
+        latestVersion: receipt.latestVersion,
+        downloadedEvent: receipt,
+      });
+    });
+
+    test.each([
+      'matching',
+      'app mismatch',
+      'build changed',
+      'unavailable',
+    ] as const)(
+      'the migrated installer goes through the startup environment check (%s)',
+      async (scenario) => {
+        if (scenario === 'app mismatch') {
+          BundleUpdate.getNativeAppVersion.mockResolvedValueOnce('1.1.0');
+        } else if (scenario === 'build changed') {
+          BundleUpdate.getNativeBuildNumber.mockResolvedValueOnce('99');
+        } else if (scenario === 'unavailable') {
+          BundleUpdate.getNativeBuildNumber
+            .mockResolvedValueOnce('100')
+            .mockRejectedValueOnce(new Error('native identity unavailable'));
+        }
+        await createService().processPendingInstallTask();
+
+        if (scenario === 'matching') {
+          expect(AppUpdate.installPackage).toHaveBeenCalledTimes(1);
+          expect(pendingTaskValue).toMatchObject({
+            status: 'applied_waiting_verify',
+            startupProcessStartAt: globalThis.desktopApi?.processStartAt,
+          });
+        } else {
+          expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+          if (scenario === 'unavailable') {
+            expect(pendingTaskValue).toMatchObject({
+              status: 'pending',
+              retryCount: 0,
+            });
+            expect(pendingTaskValue.startupProcessStartAt).toBeUndefined();
+          } else {
+            expect(pendingTaskValue).toBeUndefined();
+          }
+        }
+      },
+    );
+
+    test.each(['replacement', 'backoff'] as const)(
+      'migration cannot claim or replace a concurrent task (%s)',
+      async (scenario) => {
+        const other =
+          scenario === 'replacement'
+            ? makeSwitchTask({ revision: 1000 })
+            : makeAppShellInstallTask({
+                revision: 0,
+                retryCount: 1,
+                nextRetryAt: Date.now() + 60_000,
+                payload: {
+                  ...makeAppShellInstallTask().payload,
+                  updateStrategy: EUpdateStrategy.manual,
+                },
+              });
+        BundleUpdate.getNativeAppVersion.mockImplementationOnce(async () => {
+          if (scenario === 'replacement') {
+            setState({
+              status: EAppUpdateStatus.ready,
+              latestVersion: '1.0.0',
+              jsBundleVersion: '2',
+              updateStrategy: EUpdateStrategy.silent,
+            });
+          }
+          pendingTaskValue = other;
+          return '1.0.0';
+        });
+        await createService().processPendingInstallTask();
+        expect(pendingTaskValue).toEqual(other);
+        expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+        expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+        expect(BundleUpdate.isBundleExists).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   test('recovering and rescheduling a six-day-old manual update keeps its original expiry', async () => {
     const {
       AppUpdate,

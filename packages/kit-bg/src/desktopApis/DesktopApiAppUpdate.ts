@@ -1,3 +1,4 @@
+// cspell:words HKCU HKLM LOCALAPPDATA
 import { execFileSync, spawn } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -401,7 +402,11 @@ class DesktopApiAppUpdate {
 
   private macFeedServer?: http.Server;
 
-  private macStagedIdentity?: string;
+  private macStagedIdentity?: {
+    latestVersion: string;
+    downloadUrl: string;
+    checksumKey: string;
+  };
 
   private macInstallInProgress = false;
 
@@ -950,8 +955,18 @@ class DesktopApiAppUpdate {
   }
 
   private async stageMacUpdate(record: ICacheRecord): Promise<void> {
-    const identity = `${record.version}:${getArtifactChecksumKey(record)}:${record.url}`;
-    if (this.macStagedIdentity === identity) return;
+    const identity = {
+      latestVersion: record.version,
+      downloadUrl: record.url,
+      checksumKey: getArtifactChecksumKey(record),
+    };
+    const staged = this.macStagedIdentity;
+    if (
+      staged?.latestVersion === identity.latestVersion &&
+      staged.downloadUrl === identity.downloadUrl &&
+      staged.checksumKey === identity.checksumKey
+    )
+      return;
     this.macFeedServer?.close();
     const user = 'autoupdater';
     const pass = crypto.randomBytes(48).toString('base64url');
@@ -1268,6 +1283,17 @@ class DesktopApiAppUpdate {
     }
   }
 
+  private commitWindowsHandoff(buildNumber: string): void {
+    // The installer already owns the package, even if bookkeeping fails.
+    this.installHandoffStarted = true;
+    this.quitInstallParams = undefined;
+    try {
+      store.setUpdateBuildNumber(buildNumber);
+    } catch {
+      logger.warn('auto-updater', 'Failed to record update build number');
+    }
+  }
+
   private canAutoInstallAppImage(): boolean {
     const current = process.env.APPIMAGE;
     if (!current || !path.isAbsolute(current)) return false;
@@ -1452,15 +1478,6 @@ class DesktopApiAppUpdate {
     options?: { forCacheClear?: boolean },
   ): Promise<void> {
     if (!params) {
-      if (
-        this.installInProgress ||
-        (options?.forCacheClear && this.macStagedIdentity)
-      ) {
-        throw createUpdateError({
-          code: EUpdateErrorCode.installFailed,
-          step: 'install',
-        });
-      }
       const matches = (
         target?: Pick<IInstallUpdateParams, 'latestVersion' | 'downloadUrl'>,
       ) =>
@@ -1468,6 +1485,18 @@ class DesktopApiAppUpdate {
         (!expectedTarget ||
           (target.latestVersion === expectedTarget.latestVersion &&
             target.downloadUrl === expectedTarget.downloadUrl));
+      // Squirrel retains the staged update even if quitAndInstall throws.
+      if (
+        this.installInProgress ||
+        (this.macStagedIdentity &&
+          (options?.forCacheClear ||
+            (expectedTarget && matches(this.macStagedIdentity))))
+      ) {
+        throw createUpdateError({
+          code: EUpdateErrorCode.installFailed,
+          step: 'install',
+        });
+      }
       if (matches(this.quitInstallParams)) this.quitInstallParams = undefined;
       if (matches(this.preparingQuitInstall)) {
         this.preparingQuitInstall = undefined;
@@ -1500,7 +1529,10 @@ class DesktopApiAppUpdate {
       }
       await this.getInstallRecord(params);
       if (isAppImage && !this.canAutoInstallAppImage()) return;
-      if (this.quitInstallGeneration === generation)
+      if (
+        this.quitInstallGeneration === generation &&
+        !this.installHandoffStarted
+      )
         this.quitInstallParams = params;
     } catch (error) {
       throw wrapAppUpdateOperationError(error, 'install');
@@ -1541,13 +1573,7 @@ class DesktopApiAppUpdate {
         if (getWindowsInstallScope() !== 'currentUser') return false;
         fs.accessSync(path.dirname(process.execPath), fs.constants.W_OK);
         await this.launchWindowsInstaller(record, false);
-        // The installer already owns the package, even if bookkeeping fails.
-        this.installHandoffStarted = true;
-        try {
-          store.setUpdateBuildNumber(params.buildNumber);
-        } catch {
-          logger.warn('auto-updater', 'Failed to record update build number');
-        }
+        this.commitWindowsHandoff(params.buildNumber);
         return true;
       }
       if (isAppImage && this.canAutoInstallAppImage()) {
@@ -1712,10 +1738,8 @@ class DesktopApiAppUpdate {
         }
         throw error;
       }
-      store.setUpdateBuildNumber(params.buildNumber);
-      this.quitInstallParams = undefined;
+      this.commitWindowsHandoff(params.buildNumber);
       app.quit();
-      this.installHandoffStarted = true;
       return true;
     }
     if (isAppImage) {

@@ -703,6 +703,74 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
     expect(AppUpdate.installPackage).not.toHaveBeenCalled();
   });
 
+  test('a withdrawn OTA cannot launch while native identity is unavailable for rollback', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const identity = createDeferred<string>();
+    const reading = createDeferred();
+    BundleUpdate.getJsBundlePath
+      .mockResolvedValueOnce('/custom')
+      .mockResolvedValueOnce('/custom');
+    BundleUpdate.getNativeBuildNumber.mockImplementationOnce(() => {
+      reading.resolve();
+      return identity.promise;
+    });
+    setReadyState({ status: EAppUpdateStatus.ready });
+    resetPendingTask(makeSwitchTask());
+    mockReleaseInfoForFetch({
+      version: '1.0.0',
+      jsBundleCount: 0,
+      updateStrategy: EUpdateStrategy.manual,
+    });
+    const refresh = service.fetchAppUpdateInfo(true);
+    await reading.promise;
+    const beforeRead = pendingTaskValue;
+    identity.reject(new Error('native identity unavailable'));
+    await refresh;
+    expect(beforeRead).toBeUndefined();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.done);
+    await createService().processPendingInstallTask();
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    await service.fetchAppUpdateInfo(true);
+    expect(pendingTaskValue?.targetBundleVersion).toBe('0');
+  });
+
+  test('a manual OTA can retire its exact queued revision after isolated atom loss', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    setReadyState();
+    const { jsBundle } = appUpdateState;
+    await service.readyToInstall();
+    expect(pendingTaskValue?.targetBundleVersion).toBe('2');
+    BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+    BundleUpdate.switchBundle.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.networkError,
+        step: 'install',
+      }),
+    );
+    await createService().processPendingInstallTask();
+    expect(pendingTaskValue?.retryCount).toBe(1);
+    const nextRetryAt = Number(pendingTaskValue.nextRetryAt);
+    BundleUpdate.switchBundle.mockClear();
+    resetAppUpdateState();
+    mockReleaseInfoForFetch({
+      version: '1.0.0',
+      jsBundleVersion: '2',
+      jsBundle,
+      updateStrategy: EUpdateStrategy.manual,
+    });
+    await service.fetchAppUpdateInfo(true);
+    expect(pendingTaskValue).toBeUndefined();
+    expect(appUpdateState).toMatchObject(INITIAL_APP_UPDATE_VALUE);
+    jest.setSystemTime(nextRetryAt + 1);
+    await createService().processPendingInstallTask();
+    expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+  });
+
   test.each([0, 1, undefined])(
     'only an explicit empty OTA collection retires a legacy switch on builtin (%s)',
     async (jsBundleCount) => {

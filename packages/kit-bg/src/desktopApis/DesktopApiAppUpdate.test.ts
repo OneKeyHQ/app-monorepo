@@ -299,7 +299,7 @@ afterEach(async () => {
       macInstallInProgress: boolean;
       appImageInstallInProgress: boolean;
       installInProgress: boolean;
-      macStagedIdentity?: string;
+      macStagedIdentity?: unknown;
     };
     state.macInstallInProgress = false;
     state.appImageInstallInProgress = false;
@@ -909,6 +909,33 @@ test('macOS staged package cannot be cleared and remains installable', async () 
   expect(mockNativeUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
 });
 
+test('macOS refuses to acknowledge withdrawal of a staged target after failed quit and can retry it', async () => {
+  const { api, params } = await preparePackage('darwin');
+  await api.prepareQuitInstall(params);
+  mockNativeUpdater.quitAndInstall.mockImplementationOnce(() => {
+    throw new OneKeyLocalError('native handoff failed');
+  });
+  const install = () => api.installPackage({ ...params, userInitiated: true });
+  await expect(install()).rejects.toThrow('"code":"INSTALL_FAILED"');
+  expect(api.hasPreparedQuitInstall()).toBe(false);
+  await expect(api.prepareQuitInstall(undefined, params)).rejects.toMatchObject(
+    {
+      data: { updateError: { code: 'INSTALL_FAILED', step: 'install' } },
+    },
+  );
+  const other = { ...params, downloadUrl: `${params.downloadUrl}?new` };
+  await api.prepareQuitInstall(other);
+  await expect(api.prepareQuitInstall(undefined, params)).rejects.toThrow(
+    '"code":"INSTALL_FAILED"',
+  );
+  expect(api.hasPreparedQuitInstall()).toBe(true);
+  await api.prepareQuitInstall(undefined, other);
+  expect(api.hasPreparedQuitInstall()).toBe(false);
+  await expect(install()).resolves.toBe(true);
+  expect(mockNativeUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+  expect(mockNativeUpdater.quitAndInstall).toHaveBeenCalledTimes(2);
+});
+
 test('macOS restages when the checksum changes at the same cache path', async () => {
   const { api } = await preparePackage('darwin');
   const internal = api as unknown as {
@@ -935,6 +962,38 @@ test('Windows launches only the verified NSIS installer and then quits', async (
   );
   expect(mockAppQuit).toHaveBeenCalledTimes(1);
 });
+
+test.each(['legacy', 'startup'] as const)(
+  'Windows %s handoff stays locked and quits once if recording the build fails',
+  async (installSource) => {
+    const { api, params } = await preparePackage('win32');
+    await api.prepareQuitInstall(params);
+    expect(api.hasPreparedQuitInstall()).toBe(true);
+    mockStore.setUpdateBuildNumber.mockImplementationOnce(() => {
+      throw new OneKeyLocalError('storage unavailable');
+    });
+    await expect(
+      api.installPackage({
+        ...params,
+        installSource,
+        userInitiated: installSource === 'legacy',
+      }),
+    ).resolves.toBe(true);
+    expect(mockStore.setUpdateBuildNumber).toHaveBeenCalledWith(
+      params.buildNumber,
+    );
+    expect(mockAppQuit).toHaveBeenCalledTimes(1);
+    expect(api.hasPreparedQuitInstall()).toBe(false);
+    await api.prepareQuitInstall(params);
+    expect(api.hasPreparedQuitInstall()).toBe(false);
+    await expect(api.installOnQuit()).resolves.toBe(false);
+    await expect(api.installPackage(params)).resolves.toBe(false);
+    await expect(
+      api.clearUpdateCache({ cancelIncoming: true }),
+    ).rejects.toThrow('"code":"INSTALL_FAILED"');
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+  },
+);
 
 test.each(['allUsers', 'unknown'] as const)(
   'Windows %s startup defers installation without elevation and preserves explicit installation',
@@ -1835,7 +1894,7 @@ test('rebinds metadata HTTP failure to the public downloadASC step', async () =>
   expect(mockStore.setASCFile).not.toHaveBeenCalled();
 });
 
-describe('install-stage IPC error step rebinding (missing file & SHA mismatch)', () => {
+describe('desktop updater IPC error step rebinding', () => {
   function simulateElectronIpcRoundtrip(err: unknown): unknown {
     const { makeIpcSafeError, unwrapElectronIpcError } =
       require('@onekeyhq/shared/src/errors/utils/electronIpcError') as typeof import('@onekeyhq/shared/src/errors/utils/electronIpcError');
@@ -1845,6 +1904,37 @@ describe('install-stage IPC error step rebinding (missing file & SHA mismatch)',
     );
     return unwrapElectronIpcError(ipcWrapped);
   }
+
+  test('cache deletion failure reaches the renderer as a cleanup storage error and permits retry', async () => {
+    const { getUpdateError } =
+      require('@onekeyhq/shared/src/modules3rdParty/auto-update/error') as typeof import('@onekeyhq/shared/src/modules3rdParty/auto-update/error');
+    const { api, file, params } = await preparePackage('win32');
+    await api.prepareQuitInstall(params);
+    const remove = jest.spyOn(fs, 'rmSync').mockImplementationOnce(() => {
+      throw Object.assign(new OneKeyLocalError('file locked'), {
+        code: 'EACCES',
+      });
+    });
+    try {
+      const failure = await api
+        .clearUpdateCache({ cancelIncoming: true })
+        .catch(simulateElectronIpcRoundtrip);
+      expect(remove).toHaveBeenCalledWith(path.dirname(file), {
+        recursive: true,
+        force: true,
+      });
+      expect(getUpdateError(failure, 'cleanup')).toEqual({
+        code: 'STORAGE_ERROR',
+        step: 'cleanup',
+      });
+      expect(fs.existsSync(file)).toBe(true);
+      expect(api.hasPreparedQuitInstall()).toBe(false);
+    } finally {
+      remove.mockRestore();
+    }
+    await api.clearUpdateCache({ cancelIncoming: true });
+    expect(fs.existsSync(file)).toBe(false);
+  });
 
   test('prepareMacInstall rebinds SHA mismatch and missing installer to install step across IPC', async () => {
     const { getUpdateError } =

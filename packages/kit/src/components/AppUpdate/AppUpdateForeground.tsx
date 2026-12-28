@@ -241,15 +241,14 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     async (bundle: boolean) => {
       if (platformEnv.isE2E) return () => undefined;
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      return (
-        (await prepareFeaturedDialog(false)) ??
-        (() => {
-          navigation.pushModal(EModalRoutes.AppUpdateModal, {
-            screen: EAppUpdateRoutes.WhatsNew,
-            params: { bundle },
-          });
-        })
-      );
+      const showFeatured = await prepareFeaturedDialog(false);
+      return () => {
+        if (showFeatured?.()) return;
+        navigation.pushModal(EModalRoutes.AppUpdateModal, {
+          screen: EAppUpdateRoutes.WhatsNew,
+          params: { bundle },
+        });
+      };
     },
     [navigation],
   );
@@ -259,6 +258,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       isFull = false,
       params?: { latestVersion?: string; isForceUpdate?: boolean },
       guard?: (live: IAppUpdateInfo) => boolean,
+      onPresented?: () => void,
     ) => {
       scheduleUpdateUi(async () => {
         const snapshot =
@@ -271,13 +271,15 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         await Machine.flow(
           'GuardRevision',
           {
-            same: !guard || (guard(snapshot) && guard(currentAppUpdateInfo)),
+            same:
+              mounted.current &&
+              (!guard || (guard(snapshot) && guard(currentAppUpdateInfo))),
           },
           {
             Discard: async () => undefined,
             Commit: async () => {
-              if (showFeatured) {
-                showFeatured();
+              if (showFeatured?.()) {
+                onPresented?.();
                 return;
               }
               const pushModal = isFull
@@ -295,6 +297,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                   ...params,
                 },
               });
+              onPresented?.();
             },
           },
         );
@@ -307,6 +310,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     (
       latestVersion: string | undefined,
       guard?: (live: IAppUpdateInfo) => boolean,
+      onPresented?: () => void,
     ) =>
       toUpdatePreviewPage(
         true,
@@ -316,6 +320,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           live.status !== EAppUpdateStatus.done &&
           isForceUpdateStrategy(live.updateStrategy) &&
           (!guard || guard(live)),
+        onPresented,
       ),
     [toUpdatePreviewPage],
   );
@@ -465,7 +470,14 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     didRunFirstLaunchDispatch = true;
     const releaseStartup = holdDeferredGuides();
 
-    let isShowForceUpdatePreviewPage = false;
+    // An open preview follows the live release. A queued preview is pinned to
+    // its artifact, so a newer forced release must be allowed to replace it.
+    let forcePreview: { intent: string; presented: boolean } | undefined;
+    const prompted = (current: IAppUpdateInfo) =>
+      !!forcePreview &&
+      (forcePreview.presented ||
+        !isForceUpdateStrategy(current.updateStrategy) ||
+        forcePreview.intent === presentationIntent(current));
     let cancelled = false;
     const completion = new AbortController();
     let hasTriggeredUpdateCheck = false;
@@ -474,11 +486,18 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     let awaitingUpdateCheck = false;
 
     const force = (current: IAppUpdateInfo) => {
-      if (cancelled) return;
-      const expected = presentationIntent(current);
+      if (cancelled || forcePreview?.presented) return;
+      const preview = { intent: presentationIntent(current), presented: false };
+      forcePreview = preview;
       onForceUpdate(
         current.latestVersion,
-        (live) => !cancelled && presentationIntent(live) === expected,
+        (live) =>
+          !cancelled &&
+          forcePreview === preview &&
+          presentationIntent(live) === preview.intent,
+        () => {
+          preview.presented = true;
+        },
       );
     };
     const fetchUpdateInfo = (_trigger: string) => {
@@ -512,7 +531,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               : undefined,
           };
         },
-        prompted: () => !!isShowForceUpdatePreviewPage,
+        prompted,
         readAutoPreference: (release) =>
           Machine.flow(
             'ReadPreference',
@@ -571,7 +590,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               Machine.flow(
                 'SyncPrompt',
                 {
-                  prompted: isShowForceUpdatePreviewPage,
+                  prompted: prompted(response),
                   status: response.status,
                   forced: isForceUpdateStrategy(response.updateStrategy),
                   auto: isAutoUpdateStrategy(updateStrategy),
@@ -579,10 +598,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                   host: !!(platformEnv.isNative || platformEnv.isDesktop),
                 },
                 {
-                  Force: () => {
-                    isShowForceUpdatePreviewPage = true;
-                    force(response);
-                  },
+                  Force: () => force(response),
                   Offer: () => {
                     scheduleUpdateUi(() => {
                       showUpdateDialog(false, response);
@@ -944,7 +960,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 Machine.flow(
                   'ColdReady',
                   {
-                    prompted: isShowForceUpdatePreviewPage,
+                    prompted: prompted(info),
                     silent: info.updateStrategy === EUpdateStrategy.silent,
                     seamless: info.updateStrategy === EUpdateStrategy.seamless,
                     bundle:
@@ -1046,7 +1062,6 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               }),
             Force: () => {
               // Use hydrated force semantics for the first render of the modal.
-              isShowForceUpdatePreviewPage = true;
               force(info);
               dispatch();
             },

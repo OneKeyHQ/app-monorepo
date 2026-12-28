@@ -88,10 +88,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
       const currentAppUpdateInfo =
         await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
       if (canOpen && !(await canOpen(currentAppUpdateInfo))) return;
-      if (showFeatured) {
-        showFeatured();
-        return;
-      }
+      if (showFeatured?.()) return;
       const pushModal = isFull
         ? navigation.pushFullModal
         : navigation.pushModal;

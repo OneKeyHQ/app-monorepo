@@ -44,7 +44,7 @@ export type IReleaseAssessmentOptions = {
     current: boolean;
     release?: IAssessedRelease;
   }>;
-  prompted?: () => boolean;
+  prompted?: (info: IAppUpdateInfo) => boolean;
   canShowMenuDetails?: (info: IAppUpdateInfo) => boolean;
   readLocalInfo?: () => Promise<IAppUpdateInfo | undefined>;
   readAutoPreference?: (
@@ -138,7 +138,7 @@ export async function runReleaseAssessment(options: IReleaseAssessmentOptions) {
         Machine.rules.StartOffer({
           update: !!assessed?.isNeedUpdate,
           ready: response?.status === EAppUpdateStatus.ready,
-          prompted: !!options.prompted?.(),
+          prompted: !!response && !!options.prompted?.(response),
           shell,
           rollback: !!assessed?.isRollback,
           notify: response?.status === EAppUpdateStatus.notify,

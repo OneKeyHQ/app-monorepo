@@ -175,6 +175,27 @@ type IReleasePolicy = {
   releaseInfo: IResponseAppUpdateInfo;
 };
 
+// A zero bundle count says nothing about the installed shell. Route ordinary
+// refreshes through the regular release publisher unless an OTA actually exists.
+function hasWithdrawableBundle(
+  info: IAppUpdateInfo,
+  task?: IPendingInstallTask,
+) {
+  if (task) {
+    return (
+      task.type === EPendingInstallTaskType.jsBundleSwitch &&
+      task.targetAppVersion === platformEnv.version &&
+      task.targetBundleVersion !== '0' &&
+      !task.restartOnly
+    );
+  }
+  return (
+    info.latestVersion === platformEnv.version &&
+    !!info.jsBundleVersion &&
+    info.jsBundleVersion !== String(platformEnv.bundleVersion)
+  );
+}
+
 function forceRelaxationFacts(
   current: IAppUpdateInfo,
   { decision, releaseInfo }: IReleasePolicy,
@@ -706,12 +727,14 @@ class ServiceAppUpdate extends ServiceBase {
   private async scheduleRollbackToBuiltinTask({
     policy,
     existingTask,
+    withdraw,
     reason,
     requestSeq,
     appVersion,
   }: {
     policy: IReleasePolicy;
     existingTask?: IPendingInstallTask;
+    withdraw: boolean;
     reason: string;
     requestSeq: number;
     appVersion: string;
@@ -719,9 +742,18 @@ class ServiceAppUpdate extends ServiceBase {
     defaultLogger.app.appUpdate.log(
       `fetchAppUpdateInfo: ${reason} — scheduling rollback to builtin for next cold start`,
     );
+    // A pending OTA can be claimed during the native probe. Retire that
+    // revision first, but keep an unqueued snapshot subject to the final CAS.
+    let expected = existingTask;
+    if (withdraw && existingTask) {
+      if (!(await this.withdrawBundleRelease(policy, existingTask)))
+        return false;
+      expected = undefined;
+    }
     const { nativeAppVersion, nativeBuildNumber, unavailable } =
       await readNativeBuildIdentity();
     if (unavailable) {
+      if (withdraw && !existingTask) await this.withdrawBundleRelease(policy);
       return false;
     }
     const now = Date.now();
@@ -746,7 +778,7 @@ class ServiceAppUpdate extends ServiceBase {
       },
     };
     return withQuitRevocation(() =>
-      this.withdrawBundleRelease(policy, existingTask, rollback),
+      this.withdrawBundleRelease(policy, expected, rollback),
     );
   }
 
@@ -759,16 +791,8 @@ class ServiceAppUpdate extends ServiceBase {
   ) {
     const snapshot = await updateStore.get();
     if (!pendingTaskMatches(task) || task?.restartOnly) return false;
-    const bundleTask =
-      task?.type === EPendingInstallTaskType.jsBundleSwitch &&
-      task.targetAppVersion === platformEnv.version &&
-      task.targetBundleVersion !== '0';
-    const currentBundle =
-      snapshot.latestVersion === platformEnv.version &&
-      !!snapshot.jsBundleVersion &&
-      snapshot.jsBundleVersion !== String(platformEnv.bundleVersion);
-    if (!rollback && task && !bundleTask) return false;
-    const retire = !!rollback || bundleTask || currentBundle;
+    const currentBundle = hasWithdrawableBundle(snapshot);
+    if (!rollback && !hasWithdrawableBundle(snapshot, task)) return false;
     let expected = task;
     if (
       rollback &&
@@ -789,13 +813,8 @@ class ServiceAppUpdate extends ServiceBase {
     let committed = false;
     await updateStore.set((prev) => {
       if (!matchesExpectedUpdateSnapshot(prev, snapshot)) return prev;
-      const owned = retire
-        ? replacePendingTask(expected, rollback)
-        : pendingTaskMatches(expected);
-      if (!owned) return prev;
+      if (!replacePendingTask(expected, rollback)) return prev;
       committed = true;
-      // An open force page reads the returned strategy even when there is
-      // no OTA to retire. Use the same rule as normal release discovery.
       const next = Machine.flow(
         'RelaxForce',
         forceRelaxationFacts(prev, policy),
@@ -4594,10 +4613,12 @@ class ServiceAppUpdate extends ServiceBase {
                     },
                   });
                   clearTimeout(downloadTimeoutId);
+                  let cleanupError: IUpdateErrorDTO | undefined;
                   try {
                     await AppUpdate.clearPackage({ cancelIncoming: true });
                   } catch (error) {
-                    const { code } = getUpdateError(error, 'cleanup');
+                    cleanupError = getUpdateError(error, 'cleanup');
+                    const { code } = cleanupError;
                     defaultLogger.app.appUpdate.log(
                       `clearCache: AppUpdate.clearPackage failed: ${code}`,
                     );
@@ -4612,8 +4633,10 @@ class ServiceAppUpdate extends ServiceBase {
                   try {
                     await BundleUpdate.clearDownload();
                   } catch (error) {
+                    const failure = getUpdateError(error, 'cleanup');
+                    cleanupError ??= failure;
                     defaultLogger.app.appUpdate.log(
-                      `clearCache: BundleUpdate.clearDownload failed: ${getUpdateError(error, 'cleanup').code}`,
+                      `clearCache: BundleUpdate.clearDownload failed: ${failure.code}`,
                     );
                   }
                   await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
@@ -4624,6 +4647,15 @@ class ServiceAppUpdate extends ServiceBase {
                   this.updateAt = 0;
                   void this.fetchAppChangeLog.clear();
                   await this.resetUnlocked();
+                  // Keep logical cancellation even when a file could not be
+                  // deleted. Only a busy installer should produce "skipped".
+                  if (cleanupError) {
+                    throw new OneKeyLocalError({
+                      key: ETranslations.global_failed,
+                      autoToast: true,
+                      data: { updateError: cleanupError },
+                    });
+                  }
                   return { cleared: true };
                 },
               },
@@ -5313,6 +5345,18 @@ class ServiceAppUpdate extends ServiceBase {
               await this.appShellTargetMutex.runExclusive(async () => {
                 if (!pendingTask) return;
                 const snapshot = await updateStore.get();
+                // The atom and queue have separate storage keys. RetainTask
+                // already matched the artifact and excluded corrective rollback.
+                if (
+                  pendingTask.type === EPendingInstallTaskType.jsBundleSwitch &&
+                  !pendingTask.restartOnly &&
+                  snapshot.status === EAppUpdateStatus.done &&
+                  (!snapshot.latestVersion ||
+                    snapshot.latestVersion === '0.0.0')
+                ) {
+                  replacePendingTask(pendingTask);
+                  return;
+                }
                 if (!ownsRelease(snapshot)) return;
                 await retireUnapprovedTask(pendingTask, snapshot);
               });
@@ -5462,6 +5506,11 @@ class ServiceAppUpdate extends ServiceBase {
         },
         decision.isValid ? 'info' : 'warn',
       );
+      const withdraw =
+        empty &&
+        releaseInfo.version === platformEnv.version &&
+        !releaseInfo.jsBundleVersion &&
+        hasWithdrawableBundle(await updateStore.get(), pendingTask);
       const schedule = async () => {
         await this.appShellTargetMutex.runExclusive(() =>
           queueBuiltin(
@@ -5474,6 +5523,7 @@ class ServiceAppUpdate extends ServiceBase {
                 const stored = await this.scheduleRollbackToBuiltinTask({
                   policy: { decision, releaseInfo },
                   existingTask: pendingTask,
+                  withdraw,
                   reason: 'jsBundleCount_is_zero',
                   requestSeq,
                   appVersion: platformEnv.version || '',
@@ -5493,9 +5543,7 @@ class ServiceAppUpdate extends ServiceBase {
           revalidate: !!revalidation,
           kind: decision.decision,
           version: !!(releaseInfo.version || releaseInfo.jsBundleVersion),
-          withdraw:
-            releaseInfo.version === platformEnv.version &&
-            !releaseInfo.jsBundleVersion,
+          withdraw,
         },
         {
           Schedule: schedule,
