@@ -13,7 +13,6 @@ import {
 } from 'react';
 
 import { consts } from '@onekeyfe/cross-inpage-provider-core';
-import { JsBridgeDesktopHost } from '@onekeyfe/onekey-cross-webview';
 
 import { Stack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -25,6 +24,7 @@ import {
 } from '@onekeyhq/shared/src/utils/uriUtils';
 
 import { getDesktopBridgeMessage } from './desktopBridgeMessage';
+import { DesktopSitePageBridge } from './DesktopSitePageBridge';
 import ErrorView from './ErrorView';
 import { WEBVIEW_LOAD_TIMEOUT_MS, createMessageInjectedScript } from './utils';
 
@@ -440,7 +440,7 @@ const DesktopWebView = forwardRef(
 
     // TODO extract to hooks
     const jsBridgeHost = useMemo(() => {
-      const b = new JsBridgeDesktopHost({
+      const b = new DesktopSitePageBridge({
         webviewRef,
         receiveHandler,
       });

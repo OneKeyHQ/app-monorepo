@@ -16,7 +16,7 @@ function buildDesktopWebviewPreload(providerSource) {
     target: 'es2020',
     external: ['electron'],
   });
-  return `(function () {\n${result.outputFiles[0].text}\nif (onekeyGuestPreload.installCaptchaBridge()) return;\nonekeyGuestPreload.attachSenderOriginToHostMessages();\n${providerSource}\n})();\n`;
+  return `(function () {\n${result.outputFiles[0].text}\nif (onekeyGuestPreload.installCaptchaBridge()) return;\nonekeyGuestPreload.attachSenderOriginToHostMessages();\nonekeyGuestPreload.deliverHostMessagesToTargetOrigin();\n${providerSource}\n})();\n`;
 }
 
 function writeDesktopWebviewPreload() {

@@ -12,6 +12,7 @@ const page = 'https://login.onekeytest.com/captcha#requestId=current';
 function loadPreload(url = page, isMainFrame = true, preload = source) {
   const exposed = {};
   const sendToHost = jest.fn();
+  const on = jest.fn();
   const location = { href: url, origin: new URL(url).origin };
   // Electron returns the same module object for every require('electron').
   const electron = {
@@ -20,7 +21,7 @@ function loadPreload(url = page, isMainFrame = true, preload = source) {
         exposed[key] = value;
       },
     },
-    ipcRenderer: { sendToHost, on: jest.fn() },
+    ipcRenderer: { sendToHost, on },
     webFrame: { executeJavaScript: () => Promise.resolve() },
   };
   const context = vm.createContext({
@@ -34,7 +35,7 @@ function loadPreload(url = page, isMainFrame = true, preload = source) {
     },
   });
   vm.runInContext(preload, context);
-  return { exposed, sendToHost, location, context };
+  return { exposed, sendToHost, on, location, context };
 }
 
 const message = {
@@ -100,19 +101,24 @@ test('preserves the existing provider preload on ordinary DApps', () => {
   expect(context.providerLoaded).toBe(true);
 });
 
-test('the provider preload attaches the sending document origin to host messages', () => {
-  const providerSource = fs.readFileSync(
-    path.join(
-      __dirname,
-      '../../node_modules/@onekeyfe/cross-inpage-provider-injected/dist/injected/injectedDesktopPreload.js',
-    ),
-    'utf8',
-  );
-  const { exposed, sendToHost, location } = loadPreload(
+const providerSource = fs.readFileSync(
+  path.join(
+    __dirname,
+    '../../node_modules/@onekeyfe/cross-inpage-provider-injected/dist/injected/injectedDesktopPreload.js',
+  ),
+  'utf8',
+);
+
+function loadProviderPreload() {
+  return loadPreload(
     'https://app.example/swap',
     true,
     buildDesktopWebviewPreload(providerSource),
   );
+}
+
+test('the provider preload attaches the sending document origin to host messages', () => {
+  const { exposed, sendToHost, location } = loadProviderPreload();
   const bridge = exposed.__onekeyDesktopBridge;
   const data = JSON.stringify({ origin: 'https://other.example' });
 
@@ -125,4 +131,26 @@ test('the provider preload attaches the sending document origin to host messages
     ['bridge-channel', data, 'https://app.example'],
     ['bridge-channel', data, 'https://next.example'],
   ]);
+});
+
+test.each([
+  ['delivers a host message for the open site', ['https://app.example'], 1],
+  [
+    'does not deliver a host message for another site',
+    ['https://b.example'],
+    0,
+  ],
+  ['delivers a host message without a site', [], 1],
+])('%s', (_name, target, deliveries) => {
+  const { exposed, on } = loadProviderPreload();
+  const received = jest.fn();
+  exposed.__onekeyDesktopBridge.onHostMessage(received);
+  const [channel, listener] = on.mock.calls[0];
+
+  listener({}, 'host-data', ...target);
+
+  expect(channel).toBe('JsBridgeDesktopHostToInjected');
+  expect(received.mock.calls).toEqual(
+    Array.from({ length: deliveries }, () => ['host-data']),
+  );
 });
