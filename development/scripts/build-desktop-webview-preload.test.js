@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const vm = require('vm');
 
 const {
@@ -7,10 +9,20 @@ const {
 const source = buildDesktopWebviewPreload('globalThis.providerLoaded = true;');
 const page = 'https://login.onekeytest.com/captcha#requestId=current';
 
-function loadPreload(url = page, isMainFrame = true) {
+function loadPreload(url = page, isMainFrame = true, preload = source) {
   const exposed = {};
   const sendToHost = jest.fn();
-  const location = { href: url };
+  const location = { href: url, origin: new URL(url).origin };
+  // Electron returns the same module object for every require('electron').
+  const electron = {
+    contextBridge: {
+      exposeInMainWorld: (key, value) => {
+        exposed[key] = value;
+      },
+    },
+    ipcRenderer: { sendToHost, on: jest.fn() },
+    webFrame: { executeJavaScript: () => Promise.resolve() },
+  };
   const context = vm.createContext({
     URL,
     URLSearchParams,
@@ -18,17 +30,10 @@ function loadPreload(url = page, isMainFrame = true) {
     process: { isMainFrame },
     require: (name) => {
       if (name !== 'electron') throw new Error(`Unexpected import: ${name}`);
-      return {
-        contextBridge: {
-          exposeInMainWorld: (key, value) => {
-            exposed[key] = value;
-          },
-        },
-        ipcRenderer: { sendToHost },
-      };
+      return electron;
     },
   });
-  vm.runInContext(source, context);
+  vm.runInContext(preload, context);
   return { exposed, sendToHost, location, context };
 }
 
@@ -93,4 +98,31 @@ test.each([
 test('preserves the existing provider preload on ordinary DApps', () => {
   const { context } = loadPreload('https://app.uniswap.org');
   expect(context.providerLoaded).toBe(true);
+});
+
+test('the provider preload attaches the sending document origin to host messages', () => {
+  const providerSource = fs.readFileSync(
+    path.join(
+      __dirname,
+      '../../node_modules/@onekeyfe/cross-inpage-provider-injected/dist/injected/injectedDesktopPreload.js',
+    ),
+    'utf8',
+  );
+  const { exposed, sendToHost, location } = loadPreload(
+    'https://app.example/swap',
+    true,
+    buildDesktopWebviewPreload(providerSource),
+  );
+  const bridge = exposed.__onekeyDesktopBridge;
+  const data = JSON.stringify({ origin: 'https://other.example' });
+
+  bridge.sendToHost('bridge-channel', data, 'https://other.example');
+  location.href = 'https://next.example/';
+  location.origin = 'https://next.example';
+  bridge.sendToHost('bridge-channel', data);
+
+  expect(sendToHost.mock.calls).toEqual([
+    ['bridge-channel', data, 'https://app.example'],
+    ['bridge-channel', data, 'https://next.example'],
+  ]);
 });
