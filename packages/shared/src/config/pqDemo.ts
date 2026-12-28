@@ -4,7 +4,6 @@ import { OneKeyLocalError } from '../errors';
 export const PQ_DEMO_PATH = "m/44'/60'/0'/0/0";
 export const PQ_SEPOLIA_CHAIN_ID = 11_155_111;
 export const PQ_SEPOLIA_NETWORK_ID = 'evm--11155111';
-export const PQ_FIRMWARE_BUILD_ID = 'b8bdd90d8532+';
 export const PQ_DEMO_CHAIN_ID = 31_337;
 export const PQ_DEMO_NETWORK_ID = 'evm--31337';
 export const PQ_DEMO_NETWORK_NAME = 'OneKey PQ Devnet (31337)';

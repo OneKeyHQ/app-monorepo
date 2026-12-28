@@ -33,7 +33,6 @@ import {
 } from '@onekeyhq/kit-bg/src/services/ServiceHardware/pqDevnetManager';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
-  PQ_FIRMWARE_BUILD_ID,
   PQ_SEPOLIA_CHAIN_ID,
   PQ_SEPOLIA_NETWORK_ID,
   getDefaultPQRpcUrl,
@@ -2106,16 +2105,8 @@ export default class Vault extends VaultBase {
       walletId: this.walletId,
     });
     if (device?.deviceType !== EDeviceType.Pro2) return unchanged;
-    const state =
-      await this.backgroundApi.serviceHardware.getDeviceStateByWallet({
-        walletId: this.walletId,
-        params: { scope: 'firmware' },
-      });
-    if (state.verification?.firmwareBuildId !== PQ_FIRMWARE_BUILD_ID) {
-      if (info.pqAccountAddress)
-        throw new OneKeyLocalError('Reconnect the Pro 2 with PQ firmware');
-      return unchanged;
-    }
+    // All Pro 2 builds use the same Sepolia route. Missing PQ support
+    // must fail at the device, never silently turn a payment into an EOA send.
     const owner = await this.getAccountAddress();
     if (
       info.from.toLowerCase() !== owner.toLowerCase() ||

@@ -8,6 +8,9 @@ import {
   buildSignedTxFromSignatureEvm,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm';
 import {
+  PQ_DEMO_ALGORITHM,
+  PQ_DEMO_PUBLIC_KEY_BYTES,
+  assertPQFixedHexBytes,
   isPQDemoEligiblePath,
   parseSepoliaPQTransfer,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
@@ -133,6 +136,38 @@ export class KeyringHardware extends KeyringHardwareBase {
         },
         deviceCommonParams,
       });
+    }
+    if (
+      numericChainId === PQ_SEPOLIA_CHAIN_ID &&
+      unsignedTx.transfersInfo?.[0]?.pqFunding
+    ) {
+      const { dbDevice, deviceCommonParams } = checkIsDefined(
+        params.deviceParams,
+      );
+      if (
+        dbDevice.deviceType !== EDeviceType.Pro2 ||
+        params.signOnly ||
+        !unsignedTx.isInternalTransfer
+      ) {
+        throw new OneKeyLocalError('Invalid Pro 2 PQ funding request');
+      }
+      // A deposit is irreversible. Check the USB command before signing it.
+      // EVM signing clears this temporary session, so never register this key.
+      const probe = await convertDeviceResponse(async () =>
+        sdk.pqGetPublicKey(dbDevice.connectId || '', dbDevice.deviceId, {
+          ...deviceCommonParams,
+          keepSession: false,
+        }),
+      );
+      if (probe.algorithm !== PQ_DEMO_ALGORITHM) {
+        throw new OneKeyLocalError('Unsupported Pro 2 PQ algorithm');
+      }
+      assertPQFixedHexBytes(
+        probe.publicKey,
+        PQ_DEMO_PUBLIC_KEY_BYTES,
+        'publicKey',
+      );
+      assertPQFixedHexBytes(probe.sessionId, 16, 'sessionId');
     }
     if (unsignedTx.revokeDelegation) {
       const { dbDevice, deviceCommonParams } = checkIsDefined(

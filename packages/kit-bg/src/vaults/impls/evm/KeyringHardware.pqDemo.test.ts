@@ -3,12 +3,12 @@ import { EDeviceType } from '@onekeyfe/hd-shared';
 
 import { ethers } from '@onekeyhq/core/src/chains/evm/sdkEvm/ethers';
 import {
+  PQ_DEMO_ALGORITHM,
   PQ_DEMO_GAS_LIMIT,
   computePQTokenTransferData,
 } from '@onekeyhq/core/src/chains/evm/sdkEvm/pqDemo';
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import {
-  PQ_FIRMWARE_BUILD_ID,
   PQ_SEPOLIA_NETWORK_ID,
   getPqDemoPresetDeployment,
 } from '@onekeyhq/shared/src/config/pqDemo';
@@ -66,7 +66,7 @@ const funding = jest.fn(async (params: object) => ({ ...params, nonce: 0 }));
 const makeVault = (
   networkId = PQ_SEPOLIA_NETWORK_ID,
   deviceType = EDeviceType.Pro2,
-  build = PQ_FIRMWARE_BUILD_ID,
+  build?: string,
 ) =>
   Object.assign(Object.create(VaultEvm.prototype), {
     networkId,
@@ -85,7 +85,7 @@ const makeVault = (
     },
   }) as VaultEvm;
 
-const sdk = { evmSignTransaction: jest.fn() };
+const sdk = { evmSignTransaction: jest.fn(), pqGetPublicKey: jest.fn() };
 const sign = (tx: IUnsignedTxPro, chainId = '11155111') => {
   const keyring = Object.assign(Object.create(KeyringHardware.prototype), {
     getHardwareSDKInstance: async () => sdk,
@@ -214,11 +214,94 @@ describe('Pro 2 Sepolia send', () => {
     expect(prepareSepoliaPQAccount).toHaveBeenCalledTimes(1);
   });
 
-  test('leaves mainnet, other firmware, other hardware, calls and non-wallet sends unchanged', async () => {
+  test.each(['unlisted', undefined])(
+    'routes ETH and mUSDC self-transfers through PQ with build %s',
+    async (build) => {
+      const vault = makeVault(PQ_SEPOLIA_NETWORK_ID, EDeviceType.Pro2, build);
+      jest.mocked(prepareSepoliaPQAccount).mockResolvedValue({
+        account,
+        balance: ethers.utils.parseEther('0.001'),
+      });
+      for (const encodedTx of [
+        { ...(send.encodedTx as object), to: owner },
+        {
+          from: owner,
+          to: token,
+          value: '0x0',
+          data: computePQTokenTransferData({
+            recipient: owner,
+            amount: '1000000',
+          }),
+        },
+      ]) {
+        const transfer = {
+          ...send,
+          encodedTx,
+          transfersInfo: [
+            {
+              from: owner,
+              to: owner,
+              amount: encodedTx.to === owner ? '0.001' : '1',
+            },
+          ],
+        } as IUnsignedTxPro;
+        const { unsignedTxs } = await vault.prepareSendConfirmation(
+          [transfer],
+          true,
+        );
+        expect(unsignedTxs).toHaveLength(1);
+        expect(unsignedTxs[0].transfersInfo?.[0].pqAccountAddress).toBe(
+          account,
+        );
+        await sign(unsignedTxs[0]);
+      }
+      expect(executeEvmPQDualSignTransaction).toHaveBeenCalledTimes(2);
+      expect(sdk.evmSignTransaction).not.toHaveBeenCalled();
+      expect(sdk.pqGetPublicKey).not.toHaveBeenCalled();
+    },
+  );
+
+  const topUp = {
+    ...send,
+    encodedTx: { ...(send.encodedTx as object), to: account },
+    transfersInfo: [
+      { from: owner, to: account, amount: '0.001', pqFunding: true },
+    ],
+  } as IUnsignedTxPro;
+
+  test('does not sign a deposit when the device cannot start a PQ session', async () => {
+    sdk.pqGetPublicKey.mockResolvedValueOnce({
+      success: false,
+      payload: { error: 'Unsupported PQ command' },
+    });
+    await expect(sign(topUp)).rejects.toThrow();
+    expect(sdk.evmSignTransaction).not.toHaveBeenCalled();
+    expect(executeEvmPQDualSignTransaction).not.toHaveBeenCalled();
+  });
+
+  test('checks PQ support before funding without registering a throwaway key', async () => {
+    sdk.pqGetPublicKey.mockResolvedValueOnce({
+      success: true,
+      payload: {
+        algorithm: PQ_DEMO_ALGORITHM,
+        publicKey: `0x${'12'.repeat(40)}`,
+        sessionId: `0x${'34'.repeat(16)}`,
+      },
+    });
+    await sign(topUp);
+    expect(sdk.pqGetPublicKey).toHaveBeenCalledWith(
+      'PR2-01',
+      'dev-1',
+      expect.objectContaining({ keepSession: false }),
+    );
+    expect(sdk.evmSignTransaction).toHaveBeenCalledTimes(1);
+    expect(executeEvmPQDualSignTransaction).not.toHaveBeenCalled();
+  });
+
+  test('leaves mainnet, other hardware, calls and non-wallet sends unchanged', async () => {
     for (const vault of [
       makeVault('evm--1'),
       makeVault(undefined, EDeviceType.Pro),
-      makeVault(undefined, undefined, 'stock'),
     ]) {
       expect(await vault.prepareSendConfirmation([send], true)).toEqual({
         unsignedTxs: [send],
