@@ -1197,6 +1197,22 @@ export const { target: perpsDepositOrderAtom, use: usePerpsDepositOrderAtom } =
     },
   });
 
+export interface IPerpsDepositSending {
+  id: string;
+  // Lowercase
+  receiverAddress: string;
+  startedAt: number;
+}
+
+// Deposits that are being signed or sent. Not persisted: a restart ends them.
+export const {
+  target: perpsDepositSendingAtom,
+  use: usePerpsDepositSendingAtom,
+} = globalAtom<IPerpsDepositSending[]>({
+  name: EAtomNames.perpsDepositSendingAtom,
+  initialValue: [],
+});
+
 // Unifold executions still in flight after the deposit modal closed. The bg
 // fetch loop keeps polling these and fires the standard perps deposit toast on
 // terminal status; entries age out after 48h (the server keeps reconciling —
