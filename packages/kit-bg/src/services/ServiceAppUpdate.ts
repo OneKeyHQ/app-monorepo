@@ -12,6 +12,7 @@ import type {
 import {
   APP_UPDATE_DOWNLOAD_ENTRY_STATUSES,
   APP_UPDATE_FAILED_STATUSES,
+  APP_UPDATE_IN_FLIGHT_STATUSES,
   EAppUpdateStatus,
   EPendingInstallTaskAction,
   EPendingInstallTaskStatus,
@@ -106,9 +107,12 @@ import {
   commandStorage,
   completionStore,
   launchStorage,
+  markQuitRevocation,
   readTask,
   retireTransferCommandSessions,
+  retireUnapprovedTask,
   updateStore,
+  withQuitRevocation,
 } from './appUpdateStorage';
 import ServiceBase from './ServiceBase';
 import {
@@ -722,26 +726,84 @@ class ServiceAppUpdate extends ServiceBase {
         signature: PLACEHOLDER_SIGNATURE,
       },
     };
-    let scheduled = false;
+    return withQuitRevocation(() =>
+      this.withdrawBundleRelease(existingTask, rollback),
+    );
+  }
+
+  // Called under appShellTargetMutex. An empty OTA list only retires the
+  // current app's OTA unless a builtin rollback must take the install slot.
+  private async withdrawBundleRelease(
+    task?: IPendingInstallTask,
+    rollback?: IPendingInstallTask,
+  ) {
+    const snapshot = await updateStore.get();
+    if (!pendingTaskMatches(task) || task?.restartOnly) return false;
+    const bundleTask =
+      task?.type === EPendingInstallTaskType.jsBundleSwitch &&
+      task.targetAppVersion === platformEnv.version &&
+      task.targetBundleVersion !== '0';
+    const currentBundle =
+      snapshot.latestVersion === platformEnv.version &&
+      !!snapshot.jsBundleVersion &&
+      snapshot.jsBundleVersion !== String(platformEnv.bundleVersion);
+    if (!rollback && ((task && !bundleTask) || (!bundleTask && !currentBundle)))
+      return false;
+
+    let expected = task;
+    if (
+      rollback &&
+      platformEnv.isDesktop &&
+      getUpdateFileType(snapshot) === EUpdateFileType.appShell &&
+      snapshot.downloadedEvent?.downloadUrl
+    ) {
+      if (task?.type === EPendingInstallTaskType.appInstall) {
+        if (task.status !== EPendingInstallTaskStatus.pending) return false;
+        expected = markQuitRevocation(task, 'withdraw');
+        if (!expected) return false;
+      }
+      await AppUpdate.prepareQuitInstall?.(undefined, {
+        latestVersion: snapshot.latestVersion,
+        downloadUrl: snapshot.downloadedEvent.downloadUrl,
+      });
+    }
+    let committed = false;
     await updateStore.set((prev) => {
-      if (!replacePendingTask(existingTask, rollback)) return prev;
-      scheduled = true;
-      clearTimeout(downloadTimeoutId);
-      clearTimeout(failedRecoveryTimerId);
+      if (
+        !matchesExpectedUpdateSnapshot(prev, snapshot) ||
+        !replacePendingTask(expected, rollback)
+      )
+        return prev;
+      committed = true;
+      if (!rollback && !currentBundle) return prev;
       return {
         ...prev,
         status: EAppUpdateStatus.done,
         jsBundleVersion: undefined,
         jsBundle: undefined,
         downloadedEvent: undefined,
+        currentUpdateAttemptId: undefined,
         readyAt: undefined,
+        installSource: undefined,
         isRollbackTarget: false,
         errorText: undefined,
         updateError: undefined,
         updateAt: Date.now(),
       };
     });
-    return scheduled;
+    if (committed && (rollback || currentBundle)) {
+      clearTimeout(downloadTimeoutId);
+      clearTimeout(failedRecoveryTimerId);
+      this.recoveryOffer = undefined;
+      if (
+        APP_UPDATE_IN_FLIGHT_STATUSES.has(snapshot.status) ||
+        snapshot.currentUpdateAttemptId
+      ) {
+        await retireTransferCommandSessions();
+        appEventBus.emit(EAppEventBusNames.CancelAppUpdateTransfer, undefined);
+      }
+    }
+    return committed;
   }
 
   private async nextRequestSeq() {
@@ -1253,6 +1315,7 @@ class ServiceAppUpdate extends ServiceBase {
     if (
       !platformEnv.isDesktop ||
       task?.type !== EPendingInstallTaskType.appInstall ||
+      task.quitRevocation ||
       task.status !== EPendingInstallTaskStatus.pending
     )
       return;
@@ -1423,6 +1486,7 @@ class ServiceAppUpdate extends ServiceBase {
       ui: blocked,
       bg: activeTaskCalls > 0,
       busy:
+        !!task?.quitRevocation ||
         task?.status === EPendingInstallTaskStatus.running ||
         task?.status === EPendingInstallTaskStatus.appliedWaitingVerify,
     };
@@ -4164,6 +4228,28 @@ class ServiceAppUpdate extends ServiceBase {
               }
               return 'Published' as const;
             };
+            const publishAndPrepareQuitInstall = async () => {
+              const result = await publishReady();
+              return Machine.flow(
+                'Prepared',
+                { result },
+                {
+                  Stop: () => result,
+                  Publish: async () => {
+                    // Electron can quit independently of the target mutex.
+                    // Authorize installation only after publication commits.
+                    // A lost IPC reply cannot undo the persisted Ready state.
+                    await AppUpdate.prepareQuitInstall?.(latest).catch(
+                      (error) =>
+                        defaultLogger.app.appUpdate.log(
+                          `Quit handoff unavailable: ${getUpdateError(error, 'install').code}`,
+                        ),
+                    );
+                    return result;
+                  },
+                },
+              );
+            };
             return Machine.flow(
               'Prepare',
               {
@@ -4215,36 +4301,12 @@ class ServiceAppUpdate extends ServiceBase {
                           );
                         }
                         await AppUpdate.preflightMacInstall(latest);
-                        const result = await publishReady();
-                        return Machine.flow(
-                          'Prepared',
-                          { result },
-                          {
-                            Stop: () => result,
-                            Publish: async () => {
-                              // Arm only a revocable quit intent, under the same
-                              // target mutex as publication and withdrawal.
-                              // A lost quit-intent reply cannot undo Ready. The
-                              // published task still provides startup recovery.
-                              await AppUpdate.prepareQuitInstall?.(
-                                latest,
-                              ).catch((error) =>
-                                defaultLogger.app.appUpdate.log(
-                                  `Quit handoff unavailable: ${getUpdateError(error, 'install').code}`,
-                                ),
-                              );
-                              return result;
-                            },
-                          },
-                        );
+                        return publishAndPrepareQuitInstall();
                       },
                     },
                   );
                 },
-                Quit: async () => {
-                  await AppUpdate.prepareQuitInstall?.(latest);
-                  return publishReady();
-                },
+                Quit: publishAndPrepareQuitInstall,
                 Skip: publishReady,
               },
             );
@@ -4796,12 +4858,17 @@ class ServiceAppUpdate extends ServiceBase {
     decision: ReturnType<typeof resolveUpdateDecision>;
     hasActiveCustomBundle: boolean;
   }): Promise<IAppUpdateInfo> {
+    const store =
+      decision.decision === 'appShellUpdate' &&
+      (!!releaseInfo.storeUrl?.startsWith('https://') ||
+        !!platformEnv.isDesktopStore);
     let isPendingTaskSameTarget = false;
     if (pendingTask?.status === EPendingInstallTaskStatus.pending) {
       isPendingTaskSameTarget = sameUpdateArtifact(
         pendingTask.targetAppVersion === releaseInfo.version &&
           (pendingTask.type === EPendingInstallTaskType.appInstall
-            ? decision.decision === 'appShellUpdate'
+            ? decision.decision === 'appShellUpdate' &&
+              (pendingTask.payload.channel === 'store') === store
             : pendingTask.targetBundleVersion ===
               String(releaseInfo.jsBundleVersion || '')),
         pendingTask.payload,
@@ -4878,6 +4945,7 @@ class ServiceAppUpdate extends ServiceBase {
             return;
           blockedByControl = Boolean(await blocked());
         }
+        let expectedTask = pendingTask;
         let supersededQuitTarget:
           | { latestVersion?: string; downloadUrl?: string }
           | undefined;
@@ -4885,7 +4953,7 @@ class ServiceAppUpdate extends ServiceBase {
         let withdrawal: IAppUpdateInfo | undefined;
         const publishReleaseInfo = (prev: IAppUpdateInfo): IAppUpdateInfo => {
           published = undefined;
-          if (!pendingTaskMatches(pendingTask)) return prev;
+          if (!pendingTaskMatches(expectedTask)) return prev;
           if (revalidation && !revalidation.matchesTarget(prev)) return prev;
           const consider = (shouldUpdate: boolean) => {
             const isUpdating = prev.status !== EAppUpdateStatus.done;
@@ -4903,8 +4971,9 @@ class ServiceAppUpdate extends ServiceBase {
                 !!pendingTask.payload &&
                 !isPendingTaskSameTarget) ||
               (shell &&
-                (prev.sha256?.toLowerCase() !==
-                  releaseInfo.sha256?.toLowerCase() ||
+                (isStoreUpdateChannel(prev) !== store ||
+                  prev.sha256?.toLowerCase() !==
+                    releaseInfo.sha256?.toLowerCase() ||
                   prev.sha512 !== releaseInfo.sha512)) ||
               Boolean(prev.isRollbackTarget) !== isRollbackDecision;
 
@@ -5008,7 +5077,7 @@ class ServiceAppUpdate extends ServiceBase {
                         {
                           false: () => undefined,
                           true: () => {
-                            owned = replacePendingTask(pendingTask);
+                            owned = replacePendingTask(expectedTask);
                             if (owned)
                               defaultLogger.app.appUpdate.pendingTaskCleared?.({
                                 traceId,
@@ -5142,18 +5211,29 @@ class ServiceAppUpdate extends ServiceBase {
             },
           );
         };
-        for (;;) {
-          supersededQuitTarget = undefined;
-          await updateStore.set(publishReleaseInfo);
-          if (withdrawal) {
-            await this.withdrawDesktopHandoff(withdrawal, pendingTask);
-            return;
+        await withQuitRevocation(async () => {
+          for (;;) {
+            supersededQuitTarget = undefined;
+            await updateStore.set(publishReleaseInfo);
+            if (withdrawal) {
+              await this.withdrawDesktopHandoff(withdrawal, pendingTask);
+              return;
+            }
+            if (!supersededQuitTarget) break;
+            if (!pendingTaskMatches(expectedTask)) return;
+            if (expectedTask?.type === EPendingInstallTaskType.appInstall) {
+              if (expectedTask.status !== EPendingInstallTaskStatus.pending)
+                return;
+              expectedTask = markQuitRevocation(expectedTask, 'withdraw');
+              if (!expectedTask) return;
+            }
+            await AppUpdate.prepareQuitInstall?.(
+              undefined,
+              supersededQuitTarget,
+            );
+            revokedQuitTarget = supersededQuitTarget;
           }
-          if (!supersededQuitTarget) break;
-          if (!pendingTaskMatches(pendingTask)) return;
-          await AppUpdate.prepareQuitInstall?.(undefined, supersededQuitTarget);
-          revokedQuitTarget = supersededQuitTarget;
-        }
+        });
       });
 
       await this.publishPostSyncSignal({
@@ -5174,7 +5254,6 @@ class ServiceAppUpdate extends ServiceBase {
         same: isPendingTaskSameTarget,
         forced: releaseInfo.updateStrategy === EUpdateStrategy.force,
         rollback: decision.decision === 'jsBundleRollback',
-        empty: releaseInfo.jsBundleCount === 0,
         consent: Machine.rules.ConsentWithdrawn({
           manual: releaseInfo.updateStrategy === EUpdateStrategy.manual,
           bundle: pendingTask?.type === EPendingInstallTaskType.jsBundleSwitch,
@@ -5206,41 +5285,7 @@ class ServiceAppUpdate extends ServiceBase {
                 if (!pendingTask) return;
                 const snapshot = await updateStore.get();
                 if (!ownsRelease(snapshot)) return;
-                if (
-                  pendingTask.type === EPendingInstallTaskType.appInstall &&
-                  snapshot.latestVersion === pendingTask.targetAppVersion &&
-                  snapshot.downloadedEvent?.downloadUrl
-                ) {
-                  await AppUpdate.prepareQuitInstall?.(undefined, {
-                    latestVersion: snapshot.latestVersion,
-                    downloadUrl: snapshot.downloadedEvent.downloadUrl,
-                  }).catch((e: unknown) =>
-                    defaultLogger.app.appUpdate.log(
-                      `Withdraw prepareQuitInstall cleanup failed: ${getUpdateError(e, 'cleanup').code}`,
-                    ),
-                  );
-                }
-                await updateStore.set((prev) => {
-                  if (
-                    updateIntent(prev) !== updateIntent(snapshot) ||
-                    prev.latestVersion !== pendingTask.targetAppVersion ||
-                    (pendingTask.type ===
-                      EPendingInstallTaskType.jsBundleSwitch &&
-                      prev.jsBundleVersion !==
-                        pendingTask.targetBundleVersion) ||
-                    !replacePendingTask(pendingTask)
-                  )
-                    return prev;
-                  return {
-                    ...prev,
-                    updateStrategy: releaseInfo.updateStrategy,
-                    status: EAppUpdateStatus.notify,
-                    readyAt: undefined,
-                    installSource: undefined,
-                    currentUpdateAttemptId: undefined,
-                    updateAt: Date.now(),
-                  };
-                });
+                await retireUnapprovedTask(pendingTask, snapshot);
               });
               return null;
             },
@@ -5389,22 +5434,24 @@ class ServiceAppUpdate extends ServiceBase {
         decision.isValid ? 'info' : 'warn',
       );
       const schedule = async () => {
-        await queueBuiltin(
-          {
-            taskId: `jsbundle:${platformEnv.version || ''}:builtin`,
-            revision: requestSeq,
-          },
-          {
-            onQueueBuiltin: async () => {
-              const stored = await this.scheduleRollbackToBuiltinTask({
-                existingTask: pendingTask,
-                reason: 'jsBundleCount_is_zero',
-                requestSeq,
-                appVersion: platformEnv.version || '',
-              });
-              return PolicyEvent[Machine.rules.QueueResult({ stored })];
+        await this.appShellTargetMutex.runExclusive(() =>
+          queueBuiltin(
+            {
+              taskId: `jsbundle:${platformEnv.version || ''}:builtin`,
+              revision: requestSeq,
             },
-          },
+            {
+              onQueueBuiltin: async () => {
+                const stored = await this.scheduleRollbackToBuiltinTask({
+                  existingTask: pendingTask,
+                  reason: 'jsBundleCount_is_zero',
+                  requestSeq,
+                  appVersion: platformEnv.version || '',
+                });
+                return PolicyEvent[Machine.rules.QueueResult({ stored })];
+              },
+            },
+          ),
         );
         return updateStore.get();
       };
@@ -5416,9 +5463,18 @@ class ServiceAppUpdate extends ServiceBase {
           revalidate: !!revalidation,
           kind: decision.decision,
           version: !!(releaseInfo.version || releaseInfo.jsBundleVersion),
+          withdraw:
+            releaseInfo.version === platformEnv.version &&
+            !releaseInfo.jsBundleVersion,
         },
         {
           Schedule: schedule,
+          Withdraw: async () => {
+            await this.appShellTargetMutex.runExclusive(() =>
+              this.withdrawBundleRelease(pendingTask),
+            );
+            return updateStore.get();
+          },
           Review: () =>
             this.commitReleaseRevision({
               traceId,
@@ -5518,9 +5574,15 @@ class ServiceAppUpdate extends ServiceBase {
         revalidation,
         pendingTask,
       });
-    const task = await this.releaseCommitMutex.runExclusive(() =>
-      getPendingInstallTask(),
-    );
+    const task = await this.releaseCommitMutex.runExclusive(async () => {
+      const current = readTask();
+      if (!current?.quitRevocation) return current;
+      await this.appShellTargetMutex.runExclusive(async () =>
+        retireUnapprovedTask(current, await updateStore.get()),
+      );
+      return readTask();
+    });
+    if (task?.quitRevocation) return updateStore.get();
     return Machine.flow(
       'RefreshOwner',
       {

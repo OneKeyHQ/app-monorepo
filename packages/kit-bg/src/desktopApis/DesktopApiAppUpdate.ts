@@ -1541,7 +1541,13 @@ class DesktopApiAppUpdate {
         if (getWindowsInstallScope() !== 'currentUser') return false;
         fs.accessSync(path.dirname(process.execPath), fs.constants.W_OK);
         await this.launchWindowsInstaller(record, false);
-        store.setUpdateBuildNumber(params.buildNumber);
+        // The installer already owns the package, even if bookkeeping fails.
+        this.installHandoffStarted = true;
+        try {
+          store.setUpdateBuildNumber(params.buildNumber);
+        } catch {
+          logger.warn('auto-updater', 'Failed to record update build number');
+        }
         return true;
       }
       if (isAppImage && this.canAutoInstallAppImage()) {

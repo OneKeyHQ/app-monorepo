@@ -2324,18 +2324,27 @@ describe('ServiceAppUpdate state transitions', () => {
       },
     );
 
-    test.each(['Rejected', 'Superseded', 'Published'] as const)(
-      'macOS only arms quit installation after Ready is committed (%s)',
-      async (result) => {
+    test.each([
+      [true, 'Rejected'],
+      [true, 'Superseded'],
+      [true, 'Published'],
+      [false, 'Rejected'],
+      [false, 'Superseded'],
+      [false, 'Published'],
+    ] as const)(
+      'desktop only arms quit installation after Ready is committed (mac=%s, %s)',
+      async (mac, result) => {
         const {
           AppUpdate,
         } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
         const platform = require('@onekeyhq/shared/src/platformEnv').default;
         platform.isDesktop = true;
-        platform.isDesktopMac = true;
+        platform.isDesktopMac = mac;
         const receipt = {
           latestVersion: '2.0.0',
-          downloadUrl: 'https://cdn.onekey.so/release.zip',
+          downloadUrl: mac
+            ? 'https://cdn.onekey.so/release.zip'
+            : 'https://cdn.onekey.so/release.exe',
         };
         resetAtom({
           ...receipt,
@@ -2352,7 +2361,9 @@ describe('ServiceAppUpdate state transitions', () => {
             'syncPendingInstallTaskWithReleaseInfo',
           )
           .mockImplementationOnce(async () => {
-            expect(AppUpdate.preflightMacInstall).toHaveBeenCalledTimes(1);
+            expect(AppUpdate.preflightMacInstall).toHaveBeenCalledTimes(
+              mac ? 1 : 0,
+            );
             expect(AppUpdate.prepareQuitInstall).not.toHaveBeenCalled();
             if (result === 'Superseded') {
               atomValue = { ...atomValue, latestVersion: '3.0.0' };
@@ -2362,19 +2373,22 @@ describe('ServiceAppUpdate state transitions', () => {
               rollback: false,
             };
           });
+        let statusAtArm: EAppUpdateStatus | undefined;
         AppUpdate.prepareQuitInstall.mockImplementationOnce(
           async (target?: IAppUpdateInfo) => {
-            if (target) expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+            if (target) statusAtArm = atomValue.status;
           },
         );
         try {
           await expect(service.readyToInstall()).resolves.toBe(result);
+          expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(1);
           if (result === 'Published') {
+            expect(statusAtArm).toBe(EAppUpdateStatus.ready);
             expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(
               expect.objectContaining({ downloadedEvent: receipt }),
             );
           } else {
-            expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(1);
+            expect(statusAtArm).toBeUndefined();
             expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(
               undefined,
               receipt,
@@ -2387,7 +2401,40 @@ describe('ServiceAppUpdate state transitions', () => {
       },
     );
 
-    test('a rejected queue write revokes the staged quit installer', async () => {
+    test('a lost quit registration reply leaves the committed Ready state intact', async () => {
+      const { AppUpdate } = jest.requireMock<{
+        AppUpdate: { prepareQuitInstall: jest.Mock };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const prevDesktop = platformEnv.isDesktop;
+      platformEnv.isDesktop = true;
+      const receipt = {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/release.exe',
+      };
+      resetAtom({
+        ...receipt,
+        status: EAppUpdateStatus.verifyPackage,
+        downloadedEvent: receipt,
+        updateStrategy: EUpdateStrategy.silent,
+      });
+      AppUpdate.prepareQuitInstall.mockRejectedValueOnce(
+        new Error('IPC unavailable'),
+      );
+      try {
+        await expect(service.readyToInstall()).resolves.toBe('Published');
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(1);
+        expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+        expect(atomValue.downloadedEvent).toEqual(receipt);
+        expect(pendingInstallTaskValue).toMatchObject({
+          type: EPendingInstallTaskType.appInstall,
+          targetAppVersion: receipt.latestVersion,
+        });
+      } finally {
+        platformEnv.isDesktop = prevDesktop;
+      }
+    });
+
+    test('a rejected queue write never arms a quit installer', async () => {
       const {
         AppUpdate,
       } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
@@ -2414,7 +2461,8 @@ describe('ServiceAppUpdate state transitions', () => {
           'queue unavailable',
         );
         expect(atomValue.status).toBe(EAppUpdateStatus.verifyPackage);
-        expect(AppUpdate.prepareQuitInstall).toHaveBeenLastCalledWith(
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(1);
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(
           undefined,
           receipt,
         );
@@ -5319,6 +5367,184 @@ describe('ServiceAppUpdate state transitions', () => {
         expect(pendingInstallTaskValue?.payload.sha256).not.toBe('old');
         expect(atomValue.jsBundle?.sha256).toBe(digest);
         expect(atomValue.jsBundle?.signature).toBe('new');
+      },
+    );
+
+    describe('desktop release withdrawal', () => {
+      const { AppUpdate, BundleUpdate } = jest.requireMock<{
+        AppUpdate: { prepareQuitInstall: jest.Mock };
+        BundleUpdate: { getJsBundlePath: jest.Mock };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const receipt = {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/OneKey-2.0.0.zip',
+        sha256: 'b'.repeat(64),
+      };
+      const target = {
+        latestVersion: receipt.latestVersion,
+        downloadUrl: receipt.downloadUrl,
+      };
+      const previous = platformEnv.isDesktop;
+      beforeEach(() => {
+        Object.assign(platformEnv, { isDesktop: true });
+        resetAtom({
+          ...receipt,
+          status: EAppUpdateStatus.ready,
+          updateStrategy: EUpdateStrategy.silent,
+          readyAt: Date.now(),
+          downloadedEvent: receipt,
+        });
+        resetPendingTask({
+          taskId: 'shell',
+          revision: 1,
+          action: EPendingInstallTaskAction.installApp,
+          type: EPendingInstallTaskType.appInstall,
+          targetAppVersion: receipt.latestVersion,
+          targetBundleVersion: '1',
+          scheduledEnvAppVersion: '1.0.0',
+          scheduledEnvBundleVersion: '1',
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 86_400_000,
+          retryCount: 0,
+          status: EPendingInstallTaskStatus.pending,
+          payload: {
+            ...receipt,
+            updateStrategy: EUpdateStrategy.silent,
+            channel: 'direct',
+          },
+        });
+      });
+      afterEach(() => {
+        Object.assign(platformEnv, { isDesktop: previous });
+      });
+
+      test.each([
+        EUpdateStrategy.silent,
+        EUpdateStrategy.manual,
+        EUpdateStrategy.force,
+      ])(
+        'switching the same version to a store replaces the direct channel (%s)',
+        async (updateStrategy) => {
+          const storeUrl = 'https://apps.microsoft.com/detail/example';
+          mockLatestInfo({
+            version: receipt.latestVersion,
+            storeUrl,
+            updateStrategy,
+          });
+          await service.fetchAppUpdateInfo(true);
+          expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(
+            undefined,
+            target,
+          );
+          expect(pendingInstallTaskValue).toBeUndefined();
+          expect(atomValue).toMatchObject({
+            storeUrl,
+            updateStrategy,
+            status: EAppUpdateStatus.notify,
+          });
+          expect(atomValue.downloadUrl).toBeUndefined();
+          expect(atomValue.downloadedEvent).toBeUndefined();
+        },
+      );
+
+      test('a failed quit revocation stays fenced until the next sync confirms it', async () => {
+        mockLatestInfo({
+          ...receipt,
+          version: receipt.latestVersion,
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        AppUpdate.prepareQuitInstall.mockRejectedValueOnce(
+          new Error('ipc failed'),
+        );
+        await expect(service.fetchAppUpdateInfo(true)).rejects.toThrow();
+        expect(pendingInstallTaskValue).toMatchObject({
+          quitRevocation: 'manual',
+          status: EPendingInstallTaskStatus.pending,
+        });
+        expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+        expect(await service.claimUiInstall()).toBeUndefined();
+        await service.fetchAppUpdateInfo(true);
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(2);
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenLastCalledWith(
+          undefined,
+          target,
+        );
+        expect(pendingInstallTaskValue).toBeUndefined();
+        expect(atomValue).toMatchObject({
+          updateStrategy: EUpdateStrategy.manual,
+          status: EAppUpdateStatus.notify,
+        });
+      });
+
+      test('builtin rollback cannot replace a shell while revocation is unconfirmed', async () => {
+        const previousTask = pendingInstallTaskValue;
+        BundleUpdate.getJsBundlePath.mockResolvedValueOnce('/custom');
+        mockLatestInfo({
+          version: '1.0.0',
+          jsBundleCount: 0,
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        AppUpdate.prepareQuitInstall.mockRejectedValueOnce(new Error('busy'));
+        await expect(service.fetchAppUpdateInfo(true)).rejects.toThrow();
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(
+          undefined,
+          target,
+        );
+        expect(pendingInstallTaskValue).toMatchObject({
+          taskId: previousTask.taskId,
+          revision: previousTask.revision,
+        });
+        expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+      });
+
+      test('empty OTA metadata alone does not cancel an unrelated prepared shell', async () => {
+        BundleUpdate.getJsBundlePath.mockResolvedValueOnce('');
+        mockLatestInfo({
+          version: '1.0.0',
+          jsBundleCount: 0,
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        await service.fetchAppUpdateInfo(true);
+        expect(pendingInstallTaskValue?.taskId).toBe('shell');
+        expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+        expect(AppUpdate.prepareQuitInstall).not.toHaveBeenCalled();
+      });
+    });
+
+    test.each([0, 1, undefined])(
+      'only an explicit empty set stops an active OTA (count=%s)',
+      async (jsBundleCount) => {
+        const { BundleUpdate } = jest.requireMock<{
+          BundleUpdate: { getJsBundlePath: jest.Mock };
+        }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+        BundleUpdate.getJsBundlePath.mockResolvedValue('');
+        resetAtom({
+          latestVersion: '1.0.0',
+          jsBundleVersion: '5',
+          status: EAppUpdateStatus.downloadPackage,
+          currentUpdateAttemptId: 'active',
+        });
+        mockLatestInfo({
+          version: '1.0.0',
+          jsBundleCount,
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        const onCancel = jest.fn();
+        appEventBus.on(EAppEventBusNames.CancelAppUpdateTransfer, onCancel);
+        try {
+          await service.fetchAppUpdateInfo(true);
+          expect(atomValue.status).toBe(
+            jsBundleCount === 0
+              ? EAppUpdateStatus.done
+              : EAppUpdateStatus.downloadPackage,
+          );
+          expect(atomValue.currentUpdateAttemptId).toBe(
+            jsBundleCount === 0 ? undefined : 'active',
+          );
+          expect(onCancel).toHaveBeenCalledTimes(jsBundleCount === 0 ? 1 : 0);
+        } finally {
+          appEventBus.off(EAppEventBusNames.CancelAppUpdateTransfer, onCancel);
+        }
       },
     );
 

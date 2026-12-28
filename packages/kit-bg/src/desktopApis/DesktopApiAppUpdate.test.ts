@@ -1035,6 +1035,7 @@ test('Windows quit update never asks for elevation after a direct launch error',
   expect(await api.installOnQuit()).toBe(false);
   expect(mockSpawn).toHaveBeenCalledTimes(1);
   expect(mockSpawn.mock.calls[0][0]).not.toContain('elevate.exe');
+  await expect(api.clearUpdateCache()).resolves.toBeUndefined();
 });
 
 test('Windows quit update hands off the verified installer without relaunching', async () => {
@@ -1054,6 +1055,27 @@ test('Windows quit update hands off the verified installer without relaunching',
   expect(await api.installOnQuit()).toBe(false);
   expect(mockSpawn).toHaveBeenCalledTimes(1);
 });
+
+test.each([false, true])(
+  'Windows quit handoff locks out a second installer and cache clear until exit (build write fails=%s)',
+  async (writeFails) => {
+    const { api, params } = await preparePackage('win32');
+    await api.prepareQuitInstall(params);
+    if (writeFails) {
+      mockStore.setUpdateBuildNumber.mockImplementationOnce(() => {
+        throw new OneKeyLocalError('storage unavailable');
+      });
+    }
+    await expect(api.installOnQuit()).resolves.toBe(true);
+    await expect(
+      api.installPackage({ ...params, userInitiated: true }),
+    ).resolves.toBe(false);
+    await expect(
+      api.clearUpdateCache({ cancelIncoming: true }),
+    ).rejects.toThrow('"code":"INSTALL_FAILED"');
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+  },
+);
 
 test('macOS preflight and withdrawal never call Squirrel or write a build number', async () => {
   const { api, params } = await preparePackage('darwin');

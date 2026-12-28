@@ -14,6 +14,7 @@ import {
   EUpdateStrategy,
   getUpdateFileType,
   isAutoUpdateStrategy,
+  isStoreUpdateChannel,
   resolveUpdateDecision,
   updateIntent,
 } from '@onekeyhq/shared/src/appUpdate';
@@ -68,6 +69,7 @@ import {
   pendingTaskMatches,
   readTask,
   replacePendingTask,
+  retireUnapprovedTask,
   sameTask,
   updateStore,
 } from './appUpdateStorage';
@@ -596,6 +598,69 @@ class ServicePendingInstallTask {
     return (
       task.type === EPendingInstallTaskType.jsBundleSwitch &&
       task.targetBundleVersion === '0'
+    );
+  }
+
+  // An older release could update the live strategy without replacing the
+  // queued task. Check the live grant before expiry can turn it into a new
+  // manual desktop task, and again after the last asynchronous host probe.
+  private consentRetirement(
+    task: IPendingInstallTask,
+    control: IAppUpdateInfo,
+  ) {
+    const shell = task.type === EPendingInstallTaskType.appInstall;
+    const ownsReady =
+      control.status === EAppUpdateStatus.ready &&
+      control.latestVersion === task.targetAppVersion &&
+      (shell ||
+        !control.jsBundleVersion ||
+        control.jsBundleVersion === task.targetBundleVersion);
+    const rollback =
+      !shell &&
+      resolveUpdateDecision({
+        currentAppVersion: platformEnv.version,
+        currentBundleVersion: platformEnv.bundleVersion,
+        remoteAppVersion: task.targetAppVersion,
+        remoteBundleVersion: task.targetBundleVersion,
+        allowRollback: true,
+      }).decision === 'jsBundleRollback';
+    return Machine.flow(
+      'StartupConsent',
+      {
+        unresolved: !!task.quitRevocation,
+        store:
+          shell &&
+          task.payload.channel === 'direct' &&
+          (isStoreUpdateChannel(control) || !!task.payload.storeUrl),
+        rollback,
+        withdrawn: Machine.rules.ConsentWithdrawn({
+          manual:
+            ownsReady && control.updateStrategy === EUpdateStrategy.manual,
+          bundle: !shell,
+          wasManual:
+            shell &&
+            !!platformEnv.isDesktop &&
+            task.payload.updateStrategy === EUpdateStrategy.manual,
+        }),
+      },
+      {
+        Continue: () => undefined,
+        Retire: () => async () => {
+          if (!ownsReady || (!shell && !control.jsBundleVersion)) {
+            // No matching release survives. Discard only this queue entry.
+            replacePendingTask(task, undefined, true);
+            return;
+          }
+          try {
+            await retireUnapprovedTask(task, control);
+          } catch (error) {
+            // The durable revocation must be reconciled before another launch.
+            defaultLogger.app.appUpdate.log(
+              `Startup consent revocation deferred: ${getUpdateError(error, 'cleanup').code}`,
+            );
+          }
+        },
+      },
     );
   }
 
@@ -2015,6 +2080,11 @@ class ServicePendingInstallTask {
         step: 'install',
       });
     };
+    const retire = this.consentRetirement(task, control);
+    if (retire) {
+      await retire();
+      return cancel();
+    }
     return Machine.flow(
       'CanHandOff',
       {
@@ -2973,6 +3043,7 @@ class ServicePendingInstallTask {
           );
         }
       };
+      let retireConsent: (() => Promise<void>) | undefined;
       let invalidRawTask: IPendingInstallTask | undefined;
       let legacyAppInfo: IAppUpdateInfo | undefined;
       let legacyMigrated = false;
@@ -3110,6 +3181,13 @@ class ServicePendingInstallTask {
         });
 
         clock = await this.readTaskClock(task);
+        if (
+          task.status === EPendingInstallTaskStatus.pending &&
+          !clock.clock.aligned
+        ) {
+          retireConsent = this.consentRetirement(task, await updateStore.get());
+          if (retireConsent) return PolicyEvent.Withdrawn as const;
+        }
         const pending = async () => {
           const currentAppVersion = platformEnv.version || '';
           const currentBundleVersion = String(platformEnv.bundleVersion || '');
@@ -3374,6 +3452,11 @@ class ServicePendingInstallTask {
         },
         onRetire: async () => {
           await ensureControlCleaned();
+          if (retireConsent) {
+            cancelled = true;
+            await retireConsent();
+            return null;
+          }
           this.clearPendingTaskWithLog({
             traceId,
             task: invalidRawTask ?? task,

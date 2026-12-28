@@ -4941,11 +4941,15 @@ describe('useAppUpdateInfo useEffect', () => {
           latestVersion: '1.0.0',
           updateStrategy: EUpdateStrategy.manual,
         });
-        svc.fetchAppUpdateInfo.mockResolvedValue({
+        const release = {
           storeUrl,
           latestVersion: '2.0.0',
           updateStrategy: EUpdateStrategy.force,
           status: EAppUpdateStatus.notify,
+        };
+        svc.fetchAppUpdateInfo.mockImplementationOnce(async () => {
+          setAtom(release);
+          return release;
         });
 
         const hooks = requireFreshHooks();
@@ -4960,7 +4964,69 @@ describe('useAppUpdateInfo useEffect', () => {
           jest.runAllTimers();
         });
 
-        expect(svc.fetchAppUpdateInfo).toHaveBeenCalled();
+        expect(nav.pushFullModal).toHaveBeenCalledWith(
+          'AppUpdateModal',
+          expect.objectContaining({
+            screen: 'UpdatePreview',
+            params: expect.objectContaining({
+              latestVersion: '2.0.0',
+              isForceUpdate: true,
+            }),
+          }),
+        );
+      },
+    );
+
+    test.each(['withdrawn', 'relaxed', 'replaced', 'progress'] as const)(
+      'revalidates the cold-start force prompt after the release is %s',
+      async (change) => {
+        mockPlatformEnv.isNative = true;
+        const release = {
+          latestVersion: '2.0.0',
+          status: EAppUpdateStatus.notify,
+          updateStrategy: EUpdateStrategy.force,
+          sha256: 'a'.repeat(64),
+        };
+        svc.fetchAppUpdateInfo.mockImplementationOnce(async () => {
+          setAtom(release);
+          return release;
+        });
+        const original = svc.runUpdateStep;
+        let intercepted = false;
+        svc.runUpdateStep = async (
+          message: Parameters<ReturnType<typeof createCommandHost>>[0],
+        ) => {
+          const reply = await original(message);
+          if (reply.method === 'onShowForced') {
+            intercepted = true;
+            if (change === 'withdrawn')
+              setAtom({ ...release, status: EAppUpdateStatus.done });
+            if (change === 'relaxed')
+              setAtom({ ...release, updateStrategy: EUpdateStrategy.manual });
+            if (change === 'replaced')
+              setAtom({ ...release, sha256: 'b'.repeat(64) });
+            if (change === 'progress')
+              setAtom({
+                ...release,
+                status: EAppUpdateStatus.downloadPackage,
+                currentUpdateAttemptId: 'new-attempt',
+              });
+          }
+          return reply;
+        };
+        try {
+          const hooks = requireFreshHooks();
+          renderHook(() => hooks.useAppUpdateInfo(false, true));
+          await act(async () => {
+            await jest.runAllTimersAsync();
+          });
+          expect(intercepted).toBe(true);
+          expect(nav.pushFullModal).toHaveBeenCalledTimes(
+            change === 'progress' ? 1 : 0,
+          );
+        } finally {
+          svc.runUpdateStep = original;
+        }
       },
     );
 
@@ -9265,7 +9331,10 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     svc.getUpdateInfo.mockResolvedValue(pausedInfo);
     svc.shouldResumeStalledDownload.mockResolvedValue(null);
     svc.fetchAppUpdateInfo.mockClear();
-    svc.fetchAppUpdateInfo.mockResolvedValue(newerForceInfo);
+    svc.fetchAppUpdateInfo.mockImplementationOnce(async () => {
+      svc.getUpdateInfo.mockResolvedValue(newerForceInfo);
+      return newerForceInfo;
+    });
     nav.pushFullModal.mockClear();
 
     const { unmount } = renderHook(() => useAppUpdateForegroundEffects(true));

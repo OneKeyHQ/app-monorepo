@@ -711,6 +711,7 @@ describe('servicePendingInstallTask', () => {
     const replacement = makeAppShellInstallTask({ revision: 2 });
     pendingTaskValue = makeAppShellInstallTask();
     setState({
+      updateStrategy: EUpdateStrategy.seamless,
       latestVersion: '2.0.0',
       status: EAppUpdateStatus.ready,
       downloadedEvent: {
@@ -2195,6 +2196,7 @@ describe('servicePendingInstallTask', () => {
       const task = makeAppShellInstallTask();
       pendingTaskValue = task;
       setState({
+        updateStrategy: EUpdateStrategy.seamless,
         latestVersion: task.targetAppVersion,
         status: 'ready' as any,
         sha512: digest,
@@ -2675,16 +2677,22 @@ describe('servicePendingInstallTask', () => {
     );
   });
 
-  test('missing extracted OTA bundle on startup transitions manual ready atom to updateIncomplete', async () => {
+  test('missing OTA bundle enters updateIncomplete when the live strategy changes to manual during lookup', async () => {
     const service = createService();
     const autoUpdate = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
-    autoUpdate.BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+    autoUpdate.BundleUpdate.isBundleExists.mockImplementationOnce(async () => {
+      appUpdateState = {
+        ...appUpdateState,
+        updateStrategy: EUpdateStrategy.manual,
+      };
+      return false;
+    });
 
     setState({
       latestVersion: '1.0.0',
       jsBundleVersion: '2',
       status: EAppUpdateStatus.ready,
-      updateStrategy: EUpdateStrategy.manual,
+      updateStrategy: EUpdateStrategy.silent,
       downloadedEvent: {
         latestVersion: '1.0.0',
         bundleVersion: '2',
@@ -2700,10 +2708,16 @@ describe('servicePendingInstallTask', () => {
     expect(appUpdateState.downloadedEvent).toBeUndefined();
   });
 
-  test('tampered extracted OTA bundle (SHA mismatch) on startup transitions manual ready atom to verifyPackageFailed and clears staging download', async () => {
+  test('a SHA mismatch still clears the OTA download when its strategy changes to manual during lookup', async () => {
     const service = createService();
     const autoUpdate = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
-    autoUpdate.BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+    autoUpdate.BundleUpdate.isBundleExists.mockImplementationOnce(async () => {
+      appUpdateState = {
+        ...appUpdateState,
+        updateStrategy: EUpdateStrategy.manual,
+      };
+      return true;
+    });
     autoUpdate.BundleUpdate.verifyExtractedBundle.mockRejectedValueOnce(
       createUpdateError({
         code: EUpdateErrorCode.integrityFailed,
@@ -2717,7 +2731,7 @@ describe('servicePendingInstallTask', () => {
       latestVersion: '1.0.0',
       jsBundleVersion: '2',
       status: EAppUpdateStatus.ready,
-      updateStrategy: EUpdateStrategy.manual,
+      updateStrategy: EUpdateStrategy.silent,
       downloadedEvent: {
         latestVersion: '1.0.0',
         bundleVersion: '2',

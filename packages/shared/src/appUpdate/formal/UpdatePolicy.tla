@@ -190,6 +190,7 @@ Installation == {
   Row("LegacyTask", {"MigrateLegacy"}, [Migrated |-> <<"Confirm","ApplyPending">>, Rejected |-> Stop]),
   Row("StartupCheck", {"ReadStartup"}, [
     PreApplied |-> Inspect, BootFailed |-> Isolate, InvalidTask |-> <<"Stopped","Retire">>,
+    Withdrawn |-> <<"Stopped","Retire">>,
     Aligned |-> <<"AwaitUnlock","Acknowledge">>,
     PendingValid |-> <<"Confirm","ApplyPending">>,
     LegacyReady |-> <<"LegacyTask","MigrateLegacy">>,
@@ -533,8 +534,9 @@ MachineRules == [
   RestartProbe |-> [f \in [allowed:BOOLEAN] |-> IF f.allowed THEN "Proceed" ELSE "Busy"],
   AcceptRelease |-> [f \in [kind:ReleaseKinds,desktop:BOOLEAN,compatible:BOOLEAN,store:BOOLEAN] |->
     f.kind \in Rollbacks \cup {"jsBundleUpgrade"} \/ (f.kind = "appShellUpdate" /\ (~f.desktop \/ f.compatible \/ f.store))],
-  Discovery |-> [f \in [empty:BOOLEAN,custom:BOOLEAN,revalidate:BOOLEAN,kind:ReleaseKinds,version:BOOLEAN] |->
+  Discovery |-> [f \in [empty:BOOLEAN,custom:BOOLEAN,revalidate:BOOLEAN,kind:ReleaseKinds,version:BOOLEAN,withdraw:BOOLEAN] |->
     IF f.empty /\ f.custom /\ (~f.revalidate \/ f.kind = "jsBundleRollbackToBuiltin") THEN "Schedule"
+    ELSE IF f.empty /\ ~f.custom /\ ~f.revalidate /\ f.withdraw /\ f.kind = "none" THEN "Withdraw"
     ELSE IF f.version THEN "Review" ELSE "Missing"],
   SyncRequest |-> [f \in [due:BOOLEAN,revalidate:BOOLEAN] |-> IF f.revalidate \/ f.due THEN "Fetch" ELSE "Skip"],
   PublishClaim |-> [f \in [step:BOOLEAN,same:BOOLEAN,allowed:BOOLEAN] |-> f.step /\ f.same /\ f.allowed],
@@ -552,6 +554,8 @@ MachineRules == [
     IF f.locked THEN "Unlock" ELSE IF f.expired \/ f.approval THEN "Wait" ELSE "Present"],
   DeferredTarget |-> [f \in [present:BOOLEAN,same:BOOLEAN] |-> IF f.present /\ f.same THEN "Continue" ELSE "Skip"],
   AutoConsent |-> [f \in [enabled:BOOLEAN,allowed:BOOLEAN] |-> IF f.enabled /\ f.allowed THEN "Start" ELSE "Ignore"],
+  StartupConsent |-> [f \in [unresolved:BOOLEAN,store:BOOLEAN,rollback:BOOLEAN,withdrawn:BOOLEAN] |->
+    IF f.unresolved \/ f.store \/ (~f.rollback /\ f.withdrawn) THEN "Retire" ELSE "Continue"],
   ConsentWithdrawn |-> [f \in [manual:BOOLEAN,bundle:BOOLEAN,wasManual:BOOLEAN] |-> f.manual /\ (f.bundle \/ ~f.wasManual)],
   RevisionPlan |-> [f \in [hold:BOOLEAN,preserve:BOOLEAN,relax:BOOLEAN] |->
     IF f.hold /\ f.relax THEN "Relax" ELSE IF f.hold \/ f.preserve THEN "Keep" ELSE "Publish"],
@@ -648,9 +652,9 @@ MachineRules == [
     f.forced /\ f.known /\ ~f.nextForce /\ f.kind \notin {"invalidLocal","invalidRemote"}],
   PreserveTransfer |-> [f \in [active:BOOLEAN,update:BOOLEAN,revalidate:BOOLEAN,changed:BOOLEAN,diff:BOOLEAN,allowed:BOOLEAN] |->
     f.active /\ f.update /\ ~f.revalidate /\ (f.changed \/ (f.diff /\ ~f.allowed))],
-  RetainTask |-> [f \in [same:BOOLEAN,forced:BOOLEAN,rollback:BOOLEAN,empty:BOOLEAN,consent:BOOLEAN] |->
-    IF f.same /\ ~f.rollback /\ ~f.empty /\ f.consent THEN "Retire"
-    ELSE IF f.same /\ ~f.forced /\ ~f.rollback /\ ~f.empty THEN "Retain" ELSE "Review"],
+  RetainTask |-> [f \in [same:BOOLEAN,forced:BOOLEAN,rollback:BOOLEAN,consent:BOOLEAN] |->
+    IF f.same /\ ~f.rollback /\ f.consent THEN "Retire"
+    ELSE IF f.same /\ ~f.forced /\ ~f.rollback THEN "Retain" ELSE "Review"],
   DropPending |-> [f \in [pending:BOOLEAN,same:BOOLEAN,publish:BOOLEAN] |-> f.pending /\ ~f.same /\ f.publish],
   ProbeBuiltin |-> [f \in [bundle:BOOLEAN,empty:BOOLEAN] |-> f.bundle \/ f.empty],
   Sync |-> [f \in [launch:BOOLEAN,forced:BOOLEAN,extension:BOOLEAN,hour:BOOLEAN,day:BOOLEAN] |->
@@ -988,6 +992,7 @@ PolicyChecks ==
   /\ (\A f \in DOMAIN MachineRules.PostUpdateSurface : f.standalone => MachineRules.PostUpdateSurface[f] = "Defer")
   /\ (\A f \in DOMAIN MachineRules.DownloadProbe : MachineRules.DownloadProbe[f] = "Superseded" <=> ~f.same)
   /\ Decide("Gate","PackageMissing") = Wait("Recovery")
+  /\ Decide("StartupCheck","Withdrawn") = <<"Stopped","Retire">>
   /\ Decide("StartupCheck","Missing") = <<"Confirm","ApplyPending">>
   /\ Decide("StartupCheck","InvalidTask") = <<"Stopped","Retire">>
   /\ Decide("StartupCheck","LegacyReady") = <<"LegacyTask","MigrateLegacy">>
@@ -1053,8 +1058,12 @@ PolicyChecks ==
         f.desktop /\ f.source = "Capsule" => MachineRules.RestartGate[f] = "Probe")
   /\ (\A f \in DOMAIN MachineRules.Sweep :
         MachineRules.Sweep[f] = "Clear" => ~f.blocked /\ (f.apk => f.android /\ f.status = "done"))
+  /\ (\A f \in DOMAIN MachineRules.Discovery :
+        MachineRules.Discovery[f] = "Withdraw" => f.empty /\ ~f.custom /\ f.withdraw /\ f.kind = "none")
+  /\ (\A f \in DOMAIN MachineRules.StartupConsent :
+        f.unresolved \/ f.store \/ (~f.rollback /\ f.withdrawn) => MachineRules.StartupConsent[f] = "Retire")
   /\ (\A f \in DOMAIN MachineRules.RetainTask :
-        f.same /\ ~f.empty /\ ~f.rollback /\ f.consent => MachineRules.RetainTask[f] = "Retire")
+        f.same /\ ~f.rollback /\ f.consent => MachineRules.RetainTask[f] = "Retire")
   /\ (\A f \in DOMAIN MachineRules.CompletionCommit :
         MachineRules.CompletionCommit[f] = "Commit" => f.same /\ f.installed /\ ~f.locked /\ ~f.defer)
   /\ (\A f \in DOMAIN MachineRules.Activated :

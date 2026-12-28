@@ -299,6 +299,77 @@ test('first silent discovery keeps background ownership and opens status instead
   );
 });
 
+test.each([
+  'progress',
+  'ready',
+  'replaced',
+  'withdrawn',
+  'strategy',
+  'locked',
+  'protected',
+  'cancelled',
+] as const)(
+  'silent discovery presents only the live details after %s during the preference read',
+  async (change) => {
+    const response = {
+      ...mockInfo,
+      status: EAppUpdateStatus.notify,
+      updateStrategy: EUpdateStrategy.silent,
+      sha256: 'a'.repeat(64),
+    };
+    const live: IAppUpdateInfo = {
+      ...response,
+      status: EAppUpdateStatus.downloadPackage,
+      currentUpdateAttemptId: 'started',
+    };
+    if (change === 'ready') {
+      live.status = EAppUpdateStatus.ready;
+      live.readyAt = 1234;
+      live.downloadedEvent = {
+        latestVersion: response.latestVersion,
+        downloadUrl: response.downloadUrl,
+        sha256: response.sha256,
+      };
+    }
+    if (change === 'replaced') live.sha256 = 'b'.repeat(64);
+    if (change === 'withdrawn') live.status = EAppUpdateStatus.done;
+    if (change === 'strategy') live.updateStrategy = EUpdateStrategy.manual;
+    mockCheck.mockResolvedValueOnce({ isNeedUpdate: true, response });
+    mockAutoDownload.mockImplementationOnce(async () => {
+      mockLocalInfo.mockResolvedValue(live);
+      return true;
+    });
+    mockAfterReply = (reply) => {
+      if (reply.kind !== 'action' || reply.method !== 'onShowUpdateDetails')
+        return;
+      mockLocked = change === 'locked';
+      mockProtected = change === 'protected';
+      if (change === 'cancelled')
+        appEventBus.emitToSelf({
+          type: EAppEventBusNames.CancelAppUpdateTransfer,
+          payload: undefined,
+        });
+    };
+    const host = jest.fn(() => true);
+    const unregister = registerUpdateDetailsHost(host);
+    try {
+      const { result } = renderHook(useDesktopUpdateMenu);
+      await act(async () => {
+        await result.current();
+      });
+      if (change === 'progress' || change === 'ready')
+        expect(host).toHaveBeenCalledWith(live);
+      else expect(host).not.toHaveBeenCalled();
+      expect(mockLoadingClose).toHaveBeenCalledTimes(1);
+      expect(mockDialog).not.toHaveBeenCalled();
+      expect(mockAction).not.toHaveBeenCalled();
+      expect(mockDownload).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
+  },
+);
+
 test.each([true, false])(
   'menu details use an interactive host or immediately fall back when modal-covered (handled=%s)',
   async (handled) => {

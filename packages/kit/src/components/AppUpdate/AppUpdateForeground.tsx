@@ -53,7 +53,7 @@ import { whenAppUnlocked } from '../../utils/passwordUtils';
 import { prepareFeaturedDialog } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
 import { runFromSnapshot } from './commandClient';
-import { runReleaseAssessment } from './releaseAssessment';
+import { presentationIntent, runReleaseAssessment } from './releaseAssessment';
 import { buildSoftwareUpdateParams } from './updateAnalytics';
 // OK-55397: showSilentUpdateDialogUI no longer used — silent updates are
 // applied via a pending install task on restart instead of a "ready" dialog.
@@ -258,23 +258,20 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     (
       isFull = false,
       params?: { latestVersion?: string; isForceUpdate?: boolean },
-      guard?: { expectedIntent: string; requireNotify?: boolean },
+      guard?: (live: IAppUpdateInfo) => boolean,
     ) => {
       scheduleUpdateUi(async () => {
         const snapshot =
           await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
         const showFeatured = await prepareFeaturedDialog(true, snapshot);
-        const currentAppUpdateInfo = showFeatured
-          ? await backgroundApiProxy.serviceAppUpdate.getUpdateInfo()
-          : snapshot;
+        const currentAppUpdateInfo =
+          showFeatured || guard
+            ? await backgroundApiProxy.serviceAppUpdate.getUpdateInfo()
+            : snapshot;
         await Machine.flow(
           'GuardRevision',
           {
-            same:
-              !guard ||
-              (updateIntent(currentAppUpdateInfo) === guard.expectedIntent &&
-                (!guard.requireNotify ||
-                  currentAppUpdateInfo.status === EAppUpdateStatus.notify)),
+            same: !guard || (guard(snapshot) && guard(currentAppUpdateInfo)),
           },
           {
             Discard: async () => undefined,
@@ -308,10 +305,18 @@ export function useAppUpdateForegroundEffects(enabled = true) {
 
   const onForceUpdate = useCallback(
     (
-      latestVersion: string,
-      guard?: { expectedIntent: string; requireNotify?: boolean },
+      latestVersion: string | undefined,
+      guard?: (live: IAppUpdateInfo) => boolean,
     ) =>
-      toUpdatePreviewPage(true, { latestVersion, isForceUpdate: true }, guard),
+      toUpdatePreviewPage(
+        true,
+        { latestVersion, isForceUpdate: true },
+        (live) =>
+          live.latestVersion === latestVersion &&
+          live.status !== EAppUpdateStatus.done &&
+          isForceUpdateStrategy(live.updateStrategy) &&
+          (!guard || guard(live)),
+      ),
     [toUpdatePreviewPage],
   );
   const downloadPackage = useCallback(
@@ -468,11 +473,15 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     let cleanupPruneStaleArtifacts: (() => void) | undefined;
     let awaitingUpdateCheck = false;
 
+    const force = (current: IAppUpdateInfo) => {
+      if (cancelled) return;
+      const expected = presentationIntent(current);
+      onForceUpdate(
+        current.latestVersion,
+        (live) => !cancelled && presentationIntent(live) === expected,
+      );
+    };
     const fetchUpdateInfo = (_trigger: string) => {
-      const force = (current: IAppUpdateInfo) => {
-        if (!cancelled)
-          toUpdatePreviewPage(true, { ...current, isForceUpdate: true });
-      };
       const prompt = (current: IAppUpdateInfo) => {
         Machine.flow(
           'OfferHost',
@@ -572,10 +581,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                 {
                   Force: () => {
                     isShowForceUpdatePreviewPage = true;
-                    toUpdatePreviewPage(true, {
-                      ...response,
-                      isForceUpdate: true,
-                    });
+                    force(response);
                   },
                   Offer: () => {
                     scheduleUpdateUi(() => {
@@ -1041,10 +1047,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
             Force: () => {
               // Use hydrated force semantics for the first render of the modal.
               isShowForceUpdatePreviewPage = true;
-              toUpdatePreviewPage(true, {
-                ...info,
-                isForceUpdate: forceUpdate,
-              });
+              force(info);
               dispatch();
             },
             Continue: dispatch,
@@ -1133,10 +1136,13 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               const capturedIntent = payload.intent;
               const showForce = (info: IAppUpdateInfo) => {
                 if (!disposed && capturedIntent && info.latestVersion) {
-                  onForceUpdate(info.latestVersion, {
-                    expectedIntent: capturedIntent,
-                    requireNotify: true,
-                  });
+                  onForceUpdate(
+                    info.latestVersion,
+                    (live) =>
+                      !disposed &&
+                      live.status === EAppUpdateStatus.notify &&
+                      updateIntent(live) === capturedIntent,
+                  );
                 }
               };
               await runReleaseAssessment({

@@ -33,7 +33,7 @@ import { getUpdateError } from '@onekeyhq/shared/src/modules3rdParty/auto-update
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 
-import { runReleaseAssessment } from './releaseAssessment';
+import { presentationIntent, runReleaseAssessment } from './releaseAssessment';
 import {
   hasBlockingUpdateOverlay,
   tryOpenUpdateDetails,
@@ -347,15 +347,31 @@ export function useDesktopUpdateMenu() {
         onShowForcedStore: preview,
         onShowOptIn: preview,
         onShowUpdateDetails: async (target, source) => {
-          if (!(await current(target))) return;
-          openDetails(target);
-          if (source === 'offline') {
-            Toast.error({
-              title: intl.formatMessage({
-                id: ETranslations.global_network_error,
-              }),
-            });
-          }
+          const live =
+            await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+          if (!(await current())) return;
+          Machine.flow(
+            'GuardRevision',
+            {
+              same:
+                live.status !== EAppUpdateStatus.done &&
+                presentationIntent(live) === presentationIntent(target) &&
+                canShowPackageDetails(live),
+            },
+            {
+              Discard: () => undefined,
+              Commit: () => {
+                openDetails(live);
+                if (source === 'offline') {
+                  Toast.error({
+                    title: intl.formatMessage({
+                      id: ETranslations.global_network_error,
+                    }),
+                  });
+                }
+              },
+            },
+          );
         },
         onShowCheckRetry: retry,
         onRequestTransfer: async (target) => {

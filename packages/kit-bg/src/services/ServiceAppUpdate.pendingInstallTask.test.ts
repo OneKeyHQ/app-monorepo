@@ -510,10 +510,328 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
           : { updateStrategy: EUpdateStrategy.manual }),
       });
       await service.reconcileForeground();
-      expect(pendingTaskValue?.status).toBe('pending');
-      expect(AppUpdate.prepareQuitInstall).not.toHaveBeenCalled();
+      if (changed === 'strategy') {
+        expect(pendingTaskValue).toBeUndefined();
+        expect(appUpdateState.status).toBe(EAppUpdateStatus.notify);
+        expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(undefined, {
+          latestVersion: installer.latestVersion,
+          downloadUrl: installer.downloadUrl,
+        });
+      } else {
+        expect(pendingTaskValue?.status).toBe('pending');
+        expect(AppUpdate.prepareQuitInstall).not.toHaveBeenCalled();
+      }
     },
   );
+
+  async function queueSilentInstaller() {
+    resetAppUpdateState({
+      ...installer,
+      status: EAppUpdateStatus.verifyPackage,
+      updateStrategy: EUpdateStrategy.silent,
+      downloadedEvent: installer,
+    });
+    await expect(service.readyToInstall()).resolves.toBe('Published');
+  }
+
+  test.each([0, 1, undefined])(
+    'a manual downgrade revokes the same installer regardless of OTA count (%s)',
+    async (jsBundleCount) => {
+      const {
+        AppUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      await queueSilentInstaller();
+      mockReleaseInfoForFetch({
+        ...installer,
+        version: installer.latestVersion,
+        jsBundleCount,
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      await service.fetchAppUpdateInfo(true);
+      expect(pendingTaskValue).toBeUndefined();
+      expect(appUpdateState).toMatchObject({
+        status: EAppUpdateStatus.notify,
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      expect(AppUpdate.prepareQuitInstall).toHaveBeenLastCalledWith(undefined, {
+        latestVersion: installer.latestVersion,
+        downloadUrl: installer.downloadUrl,
+      });
+      await createService().reconcileForeground();
+      expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+      expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  test.each([
+    'manual',
+    'expired',
+    'missing strategy',
+    'store',
+    'revocation pending',
+  ] as const)(
+    'startup cannot reuse or recreate a withdrawn desktop installer (%s)',
+    async (scenario) => {
+      const {
+        AppUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      await queueSilentInstaller();
+      const store = scenario === 'store';
+      const pending = scenario === 'revocation pending';
+      resetAppUpdateState({
+        ...appUpdateState,
+        updateStrategy:
+          pending || store ? EUpdateStrategy.silent : EUpdateStrategy.manual,
+        storeUrl: store ? 'https://apps.apple.com/app/onekey' : undefined,
+        readyAt: Date.now() - 60_000,
+      });
+      if (pending) pendingTaskValue.quitRevocation = 'manual';
+      if (scenario === 'expired') pendingTaskValue.expiresAt = Date.now() - 1;
+      if (scenario === 'missing strategy')
+        delete pendingTaskValue.payload.updateStrategy;
+
+      await service.reconcileForeground();
+      await createService().reconcileForeground();
+
+      expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+      expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(2);
+      expect(AppUpdate.prepareQuitInstall).toHaveBeenLastCalledWith(undefined, {
+        latestVersion: installer.latestVersion,
+        downloadUrl: installer.downloadUrl,
+      });
+      expect(pendingTaskValue).toBeUndefined();
+      expect(appUpdateState.status).toBe(EAppUpdateStatus.notify);
+      expect(appUpdateState.readyAt).toBeUndefined();
+      expect(appUpdateState.downloadedEvent).toBeUndefined();
+      expect(appUpdateState.updateStrategy).toBe(
+        store ? EUpdateStrategy.silent : EUpdateStrategy.manual,
+      );
+    },
+  );
+
+  test('startup honors the live desktop strategy after an asynchronous package probe', async () => {
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    await queueSilentInstaller();
+    AppUpdate.checkPackageAvailability.mockImplementationOnce(async () => {
+      resetAppUpdateState({
+        ...appUpdateState,
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      return { status: 'available' };
+    });
+    await service.processPendingInstallTask();
+    expect(AppUpdate.checkPackageAvailability).toHaveBeenCalledTimes(1);
+    expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.notify);
+    expect(appUpdateState.installSource).toBeUndefined();
+  });
+
+  test.each(['startup', 'verification', 'rollback'] as const)(
+    'startup rechecks an old OTA queue against the live grant and bundle order (%s)',
+    async (scenario) => {
+      const env = require('@onekeyhq/shared/src/platformEnv').default;
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      const rollback = scenario === 'rollback';
+      env.bundleVersion = rollback ? '3' : '1';
+      setReadyState({
+        status: EAppUpdateStatus.ready,
+        updateStrategy:
+          scenario === 'verification'
+            ? EUpdateStrategy.seamless
+            : EUpdateStrategy.manual,
+        // A cached flag alone must not authorize a newer bundle.
+        isRollbackTarget: !rollback,
+      });
+      resetPendingTask(
+        makeSwitchTask({ scheduledEnvBundleVersion: env.bundleVersion }),
+      );
+      if (scenario !== 'startup')
+        BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+      if (scenario === 'verification') {
+        BundleUpdate.verifyExtractedBundle.mockImplementationOnce(async () => {
+          resetAppUpdateState({
+            ...appUpdateState,
+            updateStrategy: EUpdateStrategy.manual,
+          });
+        });
+      }
+      await service.processPendingInstallTask();
+      expect(BundleUpdate.switchBundle).toHaveBeenCalledTimes(rollback ? 1 : 0);
+      expect(BundleUpdate.verifyExtractedBundle).toHaveBeenCalledTimes(
+        scenario === 'startup' ? 0 : 1,
+      );
+      if (rollback) {
+        expect(pendingTaskValue?.status).toBe('applied_waiting_verify');
+      } else {
+        expect(pendingTaskValue).toBeUndefined();
+        expect(appUpdateState.status).toBe(EAppUpdateStatus.notify);
+        expect(appUpdateState.downloadedEvent).toBeUndefined();
+        expect(
+          appUpdateState.fullFlowRetryByTarget?.['1.0.0:2'],
+        ).toBeUndefined();
+      }
+    },
+  );
+
+  test('startup retries an unconfirmed quit revocation without consuming an install attempt', async () => {
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    await queueSilentInstaller();
+    pendingTaskValue.quitRevocation = 'manual';
+    AppUpdate.prepareQuitInstall.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.storageError,
+        step: 'cleanup',
+      }),
+    );
+    await service.reconcileForeground();
+    expect(pendingTaskValue).toMatchObject({
+      status: 'pending',
+      quitRevocation: 'manual',
+      retryCount: 0,
+    });
+    expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(2);
+    await createService().reconcileForeground();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.notify);
+    expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+  });
+
+  test.each([0, 1, undefined])(
+    'only an explicit empty OTA collection retires a legacy switch on builtin (%s)',
+    async (jsBundleCount) => {
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      setReadyState({ status: EAppUpdateStatus.ready });
+      resetPendingTask(makeSwitchTask());
+      mockReleaseInfoForFetch({
+        version: '1.0.0',
+        jsBundleCount,
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      await service.fetchAppUpdateInfo(true);
+      if (jsBundleCount === 0) {
+        expect(pendingTaskValue).toBeUndefined();
+        expect(appUpdateState.status).toBe(EAppUpdateStatus.done);
+        expect(appUpdateState.downloadedEvent).toBeUndefined();
+      } else {
+        expect(pendingTaskValue?.status).toBe('pending');
+      }
+      if (jsBundleCount !== 0)
+        BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+      await createService().processPendingInstallTask();
+      expect(BundleUpdate.switchBundle).toHaveBeenCalledTimes(
+        jsBundleCount === 0 ? 0 : 1,
+      );
+    },
+  );
+
+  test.each(['builtin', 'store'])(
+    'startup during %s revocation cannot claim the old installer',
+    async (channel) => {
+      const { AppUpdate, BundleUpdate } = jest.requireMock<{
+        AppUpdate: { prepareQuitInstall: jest.Mock; installPackage: jest.Mock };
+        BundleUpdate: { getJsBundlePath: jest.Mock };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      await queueSilentInstaller();
+      if (channel === 'builtin')
+        BundleUpdate.getJsBundlePath.mockResolvedValueOnce('/custom');
+      mockReleaseInfoForFetch(
+        channel === 'builtin'
+          ? {
+              version: '1.0.0',
+              jsBundleCount: 0,
+              updateStrategy: EUpdateStrategy.manual,
+            }
+          : {
+              version: installer.latestVersion,
+              storeUrl: 'https://apps.microsoft.com/detail/abc',
+              updateStrategy: EUpdateStrategy.manual,
+            },
+      );
+      const revoked = createDeferred();
+      const reply = createDeferred();
+      AppUpdate.prepareQuitInstall.mockImplementationOnce(() => {
+        revoked.resolve();
+        return reply.promise;
+      });
+      const refresh = service.fetchAppUpdateInfo(true);
+      await revoked.promise;
+      const launch = service.processPendingInstallTask();
+      await jest.advanceTimersByTimeAsync(0);
+      try {
+        expect(pendingTaskValue?.quitRevocation).toBe('withdraw');
+        expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+      } finally {
+        reply.resolve();
+        await Promise.all([refresh, launch]);
+      }
+      expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+      expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(2);
+      if (channel === 'builtin')
+        expect(pendingTaskValue?.targetBundleVersion).toBe('0');
+      else
+        expect(appUpdateState.storeUrl).toBe(
+          'https://apps.microsoft.com/detail/abc',
+        );
+    },
+  );
+
+  test('an interrupted replacement never reoffers the superseded installer', async () => {
+    const { AppUpdate } = jest.requireMock<{
+      AppUpdate: { prepareQuitInstall: jest.Mock; installPackage: jest.Mock };
+    }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    await queueSilentInstaller();
+    pendingTaskValue.quitRevocation = 'withdraw';
+    await createService().reconcileForeground();
+    expect(AppUpdate.installPackage).not.toHaveBeenCalled();
+    expect(pendingTaskValue).toBeUndefined();
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.done);
+    expect(appUpdateState.downloadUrl).toBeUndefined();
+    expect(appUpdateState.downloadedEvent).toBeUndefined();
+  });
+
+  test('builtin rollback revokes the prepared shell before replacing its queue entry', async () => {
+    const {
+      AppUpdate,
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    await queueSilentInstaller();
+    BundleUpdate.getJsBundlePath.mockResolvedValueOnce('/custom/bundle.js');
+    mockReleaseInfoForFetch({
+      version: '1.0.0',
+      jsBundleCount: 0,
+      updateStrategy: EUpdateStrategy.manual,
+    });
+    const revoked = createDeferred();
+    const reply = createDeferred();
+    AppUpdate.prepareQuitInstall.mockImplementationOnce(() => {
+      revoked.resolve();
+      return reply.promise;
+    });
+    const refresh = service.fetchAppUpdateInfo(true);
+    await revoked.promise;
+    expect(pendingTaskValue?.type).toBe('app-install');
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.ready);
+    reply.resolve();
+    await refresh;
+    expect(AppUpdate.prepareQuitInstall).toHaveBeenLastCalledWith(undefined, {
+      latestVersion: installer.latestVersion,
+      downloadUrl: installer.downloadUrl,
+    });
+    expect(pendingTaskValue).toMatchObject({
+      type: 'jsbundle-switch',
+      targetBundleVersion: '0',
+    });
+    expect(appUpdateState.status).toBe(EAppUpdateStatus.done);
+  });
 
   test('a previous OTA crash does not suppress an unrelated legacy desktop installer', async () => {
     const {
@@ -1001,6 +1319,7 @@ describe('processPendingInstallTask', () => {
   ])('%s ends the task without a network or full-flow retry', async (code) => {
     resetAppUpdateState({
       latestVersion: '1.0.0',
+      updateStrategy: EUpdateStrategy.seamless,
       status: EAppUpdateStatus.ready,
     });
     autoUpdate.BundleUpdate.switchBundle.mockRejectedValueOnce(
