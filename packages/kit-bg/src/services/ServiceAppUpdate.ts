@@ -4518,9 +4518,7 @@ class ServiceAppUpdate extends ServiceBase {
                     await BundleUpdate.clearDownload();
                   } catch (error) {
                     defaultLogger.app.appUpdate.log(
-                      `clearCache: BundleUpdate.clearDownload failed: ${
-                        (error as Error)?.message ?? String(error)
-                      }`,
+                      `clearCache: BundleUpdate.clearDownload failed: ${getUpdateError(error, 'cleanup').code}`,
                     );
                   }
                   await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
@@ -5352,7 +5350,16 @@ class ServiceAppUpdate extends ServiceBase {
           true: async () => {
             try {
               return !!(await BundleUpdate.getJsBundlePath());
-            } catch {
+            } catch (error) {
+              defaultLogger.app.appUpdate.appUpdateFetchResult(
+                {
+                  traceId,
+                  requestSeq,
+                  reason: 'builtin_probe_failed',
+                  errorCode: getUpdateError(error, 'download').code,
+                },
+                'warn',
+              );
               return false;
             }
           },
@@ -5490,8 +5497,16 @@ class ServiceAppUpdate extends ServiceBase {
         );
         return await updateStore.get();
       }
-    } catch {
-      // ignore — proceed with normal flow
+    } catch (error) {
+      defaultLogger.app.appUpdate.appUpdateFetchResult(
+        {
+          traceId,
+          requestSeq,
+          reason: 'dev_override_check_failed',
+          errorCode: getUpdateError(error, 'download').code,
+        },
+        'warn',
+      );
     }
 
     const run = (pendingTask?: IPendingInstallTask) =>

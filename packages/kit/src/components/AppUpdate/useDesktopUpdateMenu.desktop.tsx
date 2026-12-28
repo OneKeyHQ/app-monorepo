@@ -298,7 +298,13 @@ export function useDesktopUpdateMenu() {
         await onUpdateActionWithInfo(target, (live) => current(target, live));
     };
     const retry = async () => {
-      if (await current().catch(() => false)) showCheckRetry();
+      const allowed = await current().catch((error: unknown) => {
+        defaultLogger.update.app.log(
+          `app-update Retry guard failed: ${getUpdateError(error, 'download').code}`,
+        );
+        return false;
+      });
+      if (allowed) showCheckRetry();
     };
     try {
       await runReleaseAssessment({

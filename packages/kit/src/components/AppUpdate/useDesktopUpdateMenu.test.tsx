@@ -34,6 +34,7 @@ const mockLocalInfo = jest.fn<Promise<IAppUpdateInfo | undefined>, []>(
 let mockCommands: string | null = null;
 let mockAfterReply: ((reply: CommandReply) => void) | undefined;
 let mockLocked = false;
+const mockReadLock = jest.fn(async () => mockLocked);
 let mockProtected = false;
 const mockDialog = jest.fn((props: { onClose?: () => void }) => ({
   close: async () => {
@@ -86,7 +87,7 @@ jest.mock('@onekeyfe/react-native-native-overlay', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
   useAppIsLockedAtom: () => [mockLocked],
-  appIsLocked: { get: async () => mockLocked },
+  appIsLocked: { get: () => mockReadLock() },
 }));
 jest.mock('../../background/instance/backgroundApiProxy', () => {
   const { createCommandHost } = jest.requireActual<
@@ -139,6 +140,12 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
     update: { app: { log: jest.fn() } },
   },
 }));
+const { defaultLogger } = jest.requireMock<{
+  defaultLogger: {
+    app: { appUpdate: { log: jest.Mock } };
+    update: { app: { log: jest.Mock } };
+  };
+}>('@onekeyhq/shared/src/logger/logger');
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -185,6 +192,38 @@ test('first check shows loading, coalesces clicks and reports an up-to-date resu
   );
   expect(mockLoadingClose).toHaveBeenCalledTimes(1);
 });
+
+test.each([true, false])(
+  'offline read failures preserve the retry guard (lock readable=%s)',
+  async (readable) => {
+    mockCheck.mockRejectedValueOnce(new Error('private URL'));
+    mockLocalInfo.mockRejectedValueOnce(new Error('private path'));
+    if (!readable)
+      mockReadLock.mockRejectedValueOnce(new Error('private lock'));
+    const { result } = renderHook(useDesktopUpdateMenu);
+    await act(async () => {
+      await result.current();
+    });
+    expect(defaultLogger.app.appUpdate.log).toHaveBeenCalledWith(
+      'app-update ReadRelease failed: UNKNOWN',
+    );
+    expect(defaultLogger.app.appUpdate.log).toHaveBeenCalledWith(
+      'app-update ReadLocalInfo failed: UNKNOWN',
+    );
+    if (readable) {
+      expect(mockDialog).toHaveBeenCalledWith(
+        expect.objectContaining({ onConfirmText: ETranslations.global_retry }),
+      );
+    } else {
+      expect(defaultLogger.update.app.log).toHaveBeenCalledWith(
+        'app-update Retry guard failed: UNKNOWN',
+      );
+      expect(mockDialog).not.toHaveBeenCalled();
+    }
+    expect(mockLoadingClose).toHaveBeenCalledTimes(1);
+    expect(mockDownload).not.toHaveBeenCalled();
+  },
+);
 
 test.each(['network', 'empty'])(
   'first check failure (%s) offers retry and releases the request lock',
@@ -446,6 +485,9 @@ test.each([EUpdateStrategy.silent, EUpdateStrategy.seamless])(
     await act(async () => {
       await result.current();
     });
+    expect(defaultLogger.app.appUpdate.log).toHaveBeenCalledWith(
+      'app-update ReadPreference failed: UNKNOWN',
+    );
     expect(mockDialog).toHaveBeenCalledWith(
       expect.objectContaining({ onConfirmText: ETranslations.global_retry }),
     );

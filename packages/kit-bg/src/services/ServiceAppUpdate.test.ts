@@ -261,6 +261,21 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   },
 }));
 
+const mockUpdateLogger = jest.requireMock<{
+  defaultLogger: {
+    app: {
+      appUpdate: {
+        log: jest.Mock;
+        appUpdateFetchStart: jest.Mock<
+          void,
+          [{ traceId: string; requestSeq: number }]
+        >;
+        appUpdateFetchResult: jest.Mock;
+      };
+    };
+  };
+}>('@onekeyhq/shared/src/logger/logger').defaultLogger.app.appUpdate;
+
 // ---------------------------------------------------------------------------
 // Mock cacheUtils (memoizee + memoFn)
 // ---------------------------------------------------------------------------
@@ -2753,9 +2768,7 @@ describe('ServiceAppUpdate state transitions', () => {
       const { AppUpdate } = jest.requireMock<{
         AppUpdate: { prepareQuitInstall: jest.Mock };
       }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
-      const { defaultLogger } = jest.requireMock<{
-        defaultLogger: { app: { appUpdate: { log: jest.Mock } } };
-      }>('@onekeyhq/shared/src/logger/logger');
+
       const prevDesktop = platformEnv.isDesktop;
       platformEnv.isDesktop = true;
       try {
@@ -2774,7 +2787,7 @@ describe('ServiceAppUpdate state transitions', () => {
 
         await service.resetToManualInstall();
 
-        expect(defaultLogger.app.appUpdate.log).toHaveBeenCalledWith(
+        expect(mockUpdateLogger.log).toHaveBeenCalledWith(
           `Manual install quit revocation failed: ${EUpdateErrorCode.installFailed}`,
         );
         expect(atomValue.status).toBe(EAppUpdateStatus.manualInstall);
@@ -4280,6 +4293,45 @@ describe('ServiceAppUpdate state transitions', () => {
     function mockLatestInfo(info: any) {
       jest.spyOn(service, 'getAppLatestInfo').mockResolvedValue(info);
     }
+
+    test('fetch traces fallback reads without exposing the underlying errors', async () => {
+      const { devSettingsPersistAtom } = jest.requireMock<{
+        devSettingsPersistAtom: { get: jest.Mock };
+      }>('../states/jotai/atoms/devSettings');
+      const { BundleUpdate } = jest.requireMock<{
+        BundleUpdate: { getJsBundlePath: jest.Mock };
+      }>('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      devSettingsPersistAtom.get.mockRejectedValueOnce(
+        new Error('private setting'),
+      );
+      BundleUpdate.getJsBundlePath.mockRejectedValueOnce(
+        new Error('private path'),
+      );
+      resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
+      mockLatestInfo({
+        version: '1.0.0',
+        jsBundleCount: 0,
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+      jest.spyOn(service, 'refreshUpdateStatus').mockResolvedValue(undefined);
+
+      await service.fetchAppUpdateInfo(true);
+
+      expect(pendingInstallTaskValue).toBeUndefined();
+      expect(atomValue.status).toBe(EAppUpdateStatus.done);
+      const { traceId, requestSeq } =
+        mockUpdateLogger.appUpdateFetchStart.mock.calls[0][0];
+      for (const reason of [
+        'dev_override_check_failed',
+        'builtin_probe_failed',
+      ]) {
+        expect(mockUpdateLogger.appUpdateFetchResult).toHaveBeenCalledWith(
+          { traceId, requestSeq, reason, errorCode: EUpdateErrorCode.unknown },
+          'warn',
+        );
+      }
+    });
 
     test('does NOT trigger jsBundleRollbackToBuiltin when jsBundleCount is undefined and custom bundle is active', async () => {
       const {
@@ -9166,6 +9218,9 @@ describe('update self-healing and startup self-check', () => {
       .mockResolvedValue(await service.getUpdateInfo());
 
     await expect(service.clearCache()).resolves.toEqual({ cleared: true });
+    expect(mockUpdateLogger.log).toHaveBeenCalledWith(
+      'clearCache: BundleUpdate.clearDownload failed: UNKNOWN',
+    );
     expect((await service.getUpdateInfo()).status).toBe(EAppUpdateStatus.done);
   });
 

@@ -39,6 +39,9 @@ const appUpdatePersistAtom = {
 
 jest.mock('../states/jotai/atoms', () => ({
   appUpdatePersistAtom,
+  settingsPersistAtom: {
+    get: async () => ({ enableAutoDownloadAppUpdate: true }),
+  },
 }));
 
 jest.mock('../states/jotai/atoms/devSettings', () => ({
@@ -370,6 +373,8 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
     [true, 'reset'],
     [false, 'downgrade'],
     [true, 'downgrade'],
+    [false, 'replace'],
+    [true, 'replace'],
   ] as const)(
     'foreground recovery cannot re-arm a revoked quit install (mac=%s, %s)',
     async (isMac, operation) => {
@@ -391,11 +396,20 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
         await expect(service.readyToInstall()).resolves.toBe('Published');
         expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledTimes(1);
         jest.spyOn(service, 'canRestartForUpdate').mockResolvedValue(false);
-        mockReleaseInfoForFetch({
-          ...installer,
-          version: installer.latestVersion,
-          updateStrategy: EUpdateStrategy.manual,
-        });
+        mockReleaseInfoForFetch(
+          operation === 'replace'
+            ? {
+                version: '3.0.0',
+                downloadUrl: 'https://cdn.onekey.so/OneKey-3.0.0.zip',
+                sha256: 'c'.repeat(64),
+                updateStrategy: EUpdateStrategy.silent,
+              }
+            : {
+                ...installer,
+                version: installer.latestVersion,
+                updateStrategy: EUpdateStrategy.manual,
+              },
+        );
         // Electron revokes the intent before the renderer receives its IPC reply.
         AppUpdate.prepareQuitInstall.mockImplementationOnce(() => {
           revoked.resolve();
@@ -410,6 +424,9 @@ describe('ServiceAppUpdate pendingInstallTask scheduling', () => {
         await jest.advanceTimersByTimeAsync(0);
         reply.resolve();
         await Promise.all([withdraw, launch]);
+        if (operation === 'replace') {
+          expect(appUpdateState.latestVersion).toBe('3.0.0');
+        }
         expect(appUpdateState.status).toBe(
           operation === 'reset'
             ? EAppUpdateStatus.done

@@ -52,6 +52,15 @@ export type IReleaseAssessmentOptions = {
   onRequestTransfer?: (info: IAppUpdateInfo) => Promise<void> | void;
 };
 
+function logAssessmentFailure(
+  action: 'ReadRelease' | 'ReadLocalInfo' | 'ReadPreference',
+  error: unknown,
+) {
+  defaultLogger.app.appUpdate.log(
+    `app-update ${action} failed: ${getUpdateError(error, 'download').code}`,
+  );
+}
+
 export async function runReleaseAssessment(options: IReleaseAssessmentOptions) {
   let assessed: IAssessedRelease | undefined;
   let offlineLocal: IAppUpdateInfo | undefined;
@@ -71,14 +80,20 @@ export async function runReleaseAssessment(options: IReleaseAssessmentOptions) {
             available: !!assessed?.response,
           })
         ];
-      } catch {
+      } catch (error) {
+        logAssessmentFailure('ReadRelease', error);
         return PolicyEvent.Offline;
       }
     },
     onHandleCheckOffline: async () => {
-      offlineLocal = options.manual
-        ? await options.readLocalInfo?.().catch(() => undefined)
-        : undefined;
+      try {
+        offlineLocal = options.manual
+          ? await options.readLocalInfo?.()
+          : undefined;
+      } catch (error) {
+        logAssessmentFailure('ReadLocalInfo', error);
+        offlineLocal = undefined;
+      }
       detailsSource = 'offline';
       return PolicyEvent[
         Machine.rules.CheckOffline({
@@ -148,9 +163,7 @@ export async function runReleaseAssessment(options: IReleaseAssessmentOptions) {
           })
         ];
       } catch (error) {
-        defaultLogger.app.appUpdate.log(
-          `app-update ReadPreference failed: ${getUpdateError(error, 'download').code}`,
-        );
+        logAssessmentFailure('ReadPreference', error);
         return PolicyEvent.Offline;
       }
     },
