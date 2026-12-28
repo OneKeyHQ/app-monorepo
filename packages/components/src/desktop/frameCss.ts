@@ -231,9 +231,9 @@ html[data-ws-instant] .ws-only-open { transition: none !important; }
   background: var(--bgCriticalEmphasis, #e5484d); color: var(--textOnColor, #fff); font: 700 9px/12px var(--f-family, system-ui);
   text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none;
 }
-/* Before the notifications guide has been opened: today's bell shows a white dot in the badge instead of a count. */
-.ws-count[data-dot] { display: flex; align-items: center; justify-content: center; }
-.ws-count[data-dot]::after { content: ""; width: 4px; height: 4px; border-radius: var(--ws-radius-round); background: currentColor; }
+/* Before the notifications guide has been opened there is no count but a dot. Smaller, so it is set on the bell's own
+   curve rather than on the button's corner, and stands off it by as much as the bell's line is thick (1.5). */
+.ws-count[data-dot] { right: 3.5px; top: 2.5px; min-width: 0; width: 6px; height: 6px; padding: 0; }
 
 /* Long names fade out at their right edge instead of ending in "…". The fade
    sits at the label's own edge, so a name that fits is untouched. */
