@@ -1299,6 +1299,10 @@ export interface ISwapTxHistory {
   };
   txInfo: {
     txId?: string;
+    /** The first deposit hash before local or provider-reported replacements. */
+    replacedOriginalTxId?: string;
+    /** The current locally broadcast hash while a provider reports another ID. */
+    walletTxId?: string;
     useOrderId?: boolean;
     orderId?: string; // swft orderId
     sender: string;

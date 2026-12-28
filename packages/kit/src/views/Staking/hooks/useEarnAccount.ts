@@ -110,14 +110,20 @@ export function useEarnAccount({
   // NEVER use account?.id — it's network-specific and will mismatch in cross-network scenarios.
   const resolvedAccountId =
     accountId || selectedAccount.othersWalletAccountId || '';
+  const isOthersAccountScope = Boolean(
+    resolvedAccountId &&
+    accountUtils.isOthersAccount({ accountId: resolvedAccountId }),
+  );
   // For indexedAccountId: selectedAccount is available immediately from storage sync,
-  // bypassing the async activeAccount resolution delay.
-  const resolvedIndexedAccountId =
-    indexedAccountId || selectedAccount.indexedAccountId || indexedAccount?.id;
+  // bypassing the async activeAccount resolution delay. Never fall back to async
+  // activeAccount.indexedAccount when an others wallet is selected.
+  const resolvedIndexedAccountId = isOthersAccountScope
+    ? undefined
+    : indexedAccountId ||
+      selectedAccount.indexedAccountId ||
+      indexedAccount?.id;
   const isIndexedAccountScope = Boolean(
-    resolvedIndexedAccountId &&
-    (!resolvedAccountId ||
-      !accountUtils.isOthersAccount({ accountId: resolvedAccountId })),
+    resolvedIndexedAccountId && !isOthersAccountScope,
   );
   const fixedDeriveType: IAccountDeriveTypes | undefined =
     isIndexedAccountScope &&

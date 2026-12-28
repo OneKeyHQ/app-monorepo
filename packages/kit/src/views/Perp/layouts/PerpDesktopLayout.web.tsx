@@ -313,7 +313,7 @@ function PerpDesktopLayout() {
       }}
     >
       <YStack flex={1}>
-        <PerpOrderInfoPanel />
+        <PerpOrderInfoPanel isVisible={!chartExpanded} />
       </YStack>
     </XStack>
   );
