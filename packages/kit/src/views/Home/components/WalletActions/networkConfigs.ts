@@ -91,6 +91,7 @@ export const detailedNetworkConfigs: Record<
       'dustSweep',
       'explorer',
       'copy',
+      'approvals',
       'bulkSend',
       'sign',
       'vote',
@@ -106,7 +107,15 @@ export const detailedNetworkConfigs: Record<
       },
       {
         type: 'tools',
-        actions: ['explorer', 'copy', 'bulkSend', 'sign', 'vote', 'reward'],
+        actions: [
+          'explorer',
+          'copy',
+          'approvals',
+          'bulkSend',
+          'sign',
+          'vote',
+          'reward',
+        ],
         order: 2,
       },
       {
