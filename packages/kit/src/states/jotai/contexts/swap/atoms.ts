@@ -1465,9 +1465,9 @@ export const {
 export const {
   atom: swapTwapPriceProtectionConfirmedAtom,
   use: useSwapTwapPriceProtectionConfirmedAtom,
-} = contextAtom<{ orderKey: string; maxPercent: number } | undefined>(
-  undefined,
-);
+} = contextAtom<
+  { orderKey: string; maxPercent: number; confirmedAtMs: number } | undefined
+>(undefined);
 
 // The detail loader is debounced, so "not fetching" also covers the time
 // before either token has had its first chance to supply a price.

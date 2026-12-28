@@ -1,5 +1,9 @@
 const path = require('path');
 
+const {
+  NATIVE_ASSET_REGISTRY,
+  WEB_ASSET_REGISTRY,
+} = require('../module-resolver/web-asset-registry');
 const { iconAssetsAlias } = require('../onekey-icons/build');
 
 function createBaseResolveOptions({
@@ -38,10 +42,8 @@ function createBaseResolveOptions({
         'react-native-web/dist/vendor/react-native/NativeEventEmitter',
       // React Native 0.88 removed both asset registry paths below, but some
       // third-party web entries (graphics and svg libraries) still import them.
-      'react-native/Libraries/Image/AssetRegistry$':
-        'react-native-web/dist/modules/AssetRegistry',
-      '@react-native/assets-registry/registry$':
-        'react-native-web/dist/modules/AssetRegistry',
+      'react-native/Libraries/Image/AssetRegistry$': WEB_ASSET_REGISTRY,
+      [`${NATIVE_ASSET_REGISTRY}$`]: WEB_ASSET_REGISTRY,
       '@react-aria/focus': path.join(
         basePath,
         '../../node_modules/@react-aria/focus/src/index.ts',

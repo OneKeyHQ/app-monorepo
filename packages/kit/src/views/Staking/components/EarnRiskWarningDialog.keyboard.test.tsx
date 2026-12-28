@@ -43,17 +43,21 @@ jest.mock('@onekeyhq/components', () => {
       value,
       onChange,
       shouldStopPropagation,
-      containerProps,
+      containerProps: { flexShrink, ...containerProps } = {},
+      my,
       testID,
     }: {
       value: boolean;
       onChange: (value: boolean) => void;
       shouldStopPropagation?: boolean;
-      containerProps?: HTMLAttributes<HTMLDivElement>;
+      containerProps?: HTMLAttributes<HTMLDivElement> & { flexShrink?: number };
+      my?: string;
       testID?: string;
     }) =>
       createElement('div', {
         ...containerProps,
+        'data-flex-shrink': flexShrink,
+        'data-my': my,
         'data-testid': testID,
         onClick: (event: MouseEvent<HTMLDivElement>) => {
           if (shouldStopPropagation) event.stopPropagation();
@@ -117,6 +121,15 @@ beforeEach(() => {
   platformEnv.isNative = false;
 });
 
+function expectFirstLineAlignment(checkbox: HTMLElement) {
+  expect({
+    gap: checkbox.parentElement?.getAttribute('gap'),
+    shrink: checkbox.dataset.flexShrink,
+    padding: checkbox.getAttribute('py'),
+    margin: checkbox.dataset.my,
+  }).toEqual({ gap: '$2', shrink: '0', padding: '$0', margin: '$0' });
+}
+
 it('allows keyboard acknowledgement without enabling confirmation prematurely', async () => {
   void showEarnRiskWarningDialog({
     provider: 'test',
@@ -129,6 +142,7 @@ it('allows keyboard acknowledgement without enabling confirmation prematurely', 
   render(options.renderContent);
   const confirm = screen.getByRole('button', { name: 'global.confirm' });
   const checkbox = screen.getByRole('checkbox', { name: /I agree to Terms/ });
+  expectFirstLineAlignment(checkbox);
   expect(confirm).toHaveProperty('disabled', true);
   checkbox.focus();
   fireEvent.keyDown(checkbox, { key: ' ' });
@@ -189,6 +203,7 @@ it('preserves checkbox click behavior on native', async () => {
   render(options.renderContent);
   const confirm = screen.getByRole('button', { name: 'global.confirm' });
   const checkbox = screen.getByTestId('earn-risk-warning-checkbox');
+  expectFirstLineAlignment(checkbox);
   expect(confirm).toHaveProperty('disabled', true);
   fireEvent.click(checkbox);
   expect(confirm).toHaveProperty('disabled', false);

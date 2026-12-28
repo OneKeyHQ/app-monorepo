@@ -32,14 +32,27 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => {
       deriveType: 'default',
     },
   };
+  const activeIndexedAccount: {
+    current: { id: string } | undefined;
+  } = {
+    current: undefined,
+  };
   (
     globalThis as unknown as {
       __earnSelectedAccountMock: typeof selectedAccount;
+      __earnActiveIndexedAccountMock: typeof activeIndexedAccount;
     }
   ).__earnSelectedAccountMock = selectedAccount;
+  (
+    globalThis as unknown as {
+      __earnActiveIndexedAccountMock: typeof activeIndexedAccount;
+    }
+  ).__earnActiveIndexedAccountMock = activeIndexedAccount;
 
   return {
-    useActiveAccount: () => ({ activeAccount: { indexedAccount: undefined } }),
+    useActiveAccount: () => ({
+      activeAccount: { indexedAccount: activeIndexedAccount.current },
+    }),
     useSelectedAccount: () => ({ selectedAccount: selectedAccount.current }),
   };
 });
@@ -127,6 +140,13 @@ const selectedAccountMock = (
     };
   }
 ).__earnSelectedAccountMock;
+const activeIndexedAccountMock = (
+  globalThis as unknown as {
+    __earnActiveIndexedAccountMock: {
+      current: { id: string } | undefined;
+    };
+  }
+).__earnActiveIndexedAccountMock;
 const promiseResultMock = (
   globalThis as unknown as {
     __earnAccountPromiseResultMock: {
@@ -171,6 +191,7 @@ describe('useEarnAccount cache identity', () => {
     selectedAccountMock.current.indexedAccountId = 'wallet-1--1';
     selectedAccountMock.current.othersWalletAccountId = undefined;
     selectedAccountMock.current.deriveType = 'default';
+    activeIndexedAccountMock.current = undefined;
     promiseResultMock.deriveResult = undefined;
     promiseResultMock.deriveMethod = undefined;
     promiseResultMock.deriveDeps = undefined;
@@ -513,5 +534,31 @@ describe('useEarnAccount cache identity', () => {
     expect(result.current.earnAccount).toBeNull();
     expect(result.current.isError).toBe(false);
     expect(result.current.isLoading).toBe(false);
+  });
+
+  it('does not pollute an others wallet swrKey with a stale activeAccount.indexedAccount during wallet switch (OK-70212)', async () => {
+    activeIndexedAccountMock.current = { id: 'wallet-1--1' };
+    selectedAccountMock.current.indexedAccountId = '';
+    selectedAccountMock.current.othersWalletAccountId = 'watching--60--0xWatch';
+
+    renderHook(() =>
+      useEarnAccount({
+        networkId: 'evm--1',
+        accountId: 'watching--60--0xWatch',
+        indexedAccountId: undefined,
+      }),
+    );
+
+    expect(promiseResultMock.accountOptions?.swrKey).toBe(
+      'earnAccount:v3:evm--1:watching--60--0xWatch:::1',
+    );
+
+    await promiseResultMock.accountMethod?.();
+    expect(earnAccountServiceMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountId: 'watching--60--0xWatch',
+        indexedAccountId: undefined,
+      }),
+    );
   });
 });

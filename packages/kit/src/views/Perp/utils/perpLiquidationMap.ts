@@ -190,11 +190,19 @@ export interface IPerpLiquidationMapTradedPriceRange {
 }
 
 /**
+ * The start of the minute a snapshot was taken in, in seconds. Candles that
+ * opened then or later count as opened since the snapshot: none is shorter.
+ */
+export function getPerpLiquidationMapSnapshotStart(asOf: number) {
+  return Math.floor(asOf / 60_000) * 60;
+}
+
+/**
  * Adds to `range` the prices since its snapshot was taken (`asOf`, in
  * milliseconds): `prices`, and those `candles`, oldest first, show, which also
- * cover the time the map was off. The candle the snapshot was taken in does not
- * tell which of its prices came later, so only a high or low it reached since
- * the map first saw it counts.
+ * cover the time the map was off. A candle that opened before the snapshot does
+ * not tell which of its prices came later, so only a high or low it reached
+ * since the map first saw it counts.
  */
 export function extendPerpLiquidationMapTradedRange<
   T extends IPerpLiquidationMapTradedPriceRange,
@@ -209,12 +217,13 @@ export function extendPerpLiquidationMapTradedRange<
   prices: readonly number[];
   range: T;
 }): T {
+  const start = getPerpLiquidationMapSnapshotStart(asOf);
   let { snapshotCandle } = range;
   let high = Math.max(range.high, ...prices);
   let low = Math.min(range.low, ...prices);
   for (let index = candles.length - 1; index >= 0; index -= 1) {
     const candle = candles[index];
-    if (candle.t * 1000 < asOf) {
+    if (candle.t < start) {
       if (snapshotCandle?.t !== candle.t) snapshotCandle = candle;
       if (candle.h > snapshotCandle.h) high = Math.max(high, candle.h);
       if (candle.l < snapshotCandle.l) low = Math.min(low, candle.l);
